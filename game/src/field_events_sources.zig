@@ -117,9 +117,9 @@ pub const VillageDialogue = struct {
     population: std.json.Parsed(population.Packet),
 
     pub fn load(allocator: std.mem.Allocator) !VillageDialogue {
-        const content = try std.json.parseFromSlice(runtime.Content, allocator, data.village_dialogue_events, .{ .allocate = .alloc_always });
+        const content = try runtime.Content.load(allocator, data.village_dialogue_events, .{ .allocate = .alloc_always });
         errdefer content.deinit();
-        const exit_content = try std.json.parseFromSlice(runtime.Content, allocator, data.village_exit_events, .{ .allocate = .alloc_always });
+        const exit_content = try runtime.Content.load(allocator, data.village_exit_events, .{ .allocate = .alloc_always });
         errdefer exit_content.deinit();
         const exit_context = try std.json.parseFromSlice(Context, allocator, data.village_exit_context, .{ .allocate = .alloc_always });
         errdefer exit_context.deinit();
@@ -214,9 +214,8 @@ pub const Owned = struct {
         }
         const context = try std.json.parseFromSlice(Context, allocator, files.context, .{ .allocate = .alloc_always });
         errdefer context.deinit();
-        const events = try std.json.parseFromSlice(runtime.Content, allocator, files.events, .{ .allocate = .alloc_always });
+        const events = try runtime.Content.load(allocator, files.events, .{ .allocate = .alloc_always });
         errdefer events.deinit();
-        try events.value.validate();
         const graphics = try std.json.parseFromSlice(GraphicsData, allocator, data.graphics, .{ .allocate = .alloc_always });
         errdefer graphics.deinit();
         try graphics.value.validate();
@@ -253,8 +252,7 @@ pub const Owned = struct {
         if (bundle) |value| {
             for (value.value.contents) |entry| if (entry.content) |content| {
                 if (result.dispatch_count == result.dispatch_contents.len - 1) return error.InvalidDispatchContent;
-                try content.validate();
-                result.dispatch_contents[result.dispatch_count] = content;
+                result.dispatch_contents[result.dispatch_count] = try content.prepare(value.arena.allocator());
                 result.dispatch_count += 1;
             };
             result.dispatch_contents[result.dispatch_count] = events.value;
@@ -304,7 +302,7 @@ pub const FollowonCandidate = struct {
 
     pub fn load(init: std.process.Init, base: *const Owned, with_dialogue: bool) !FollowonCandidate {
         if (base.dispatch_packet == null or base.dispatch_bundle == null or base.dispatch_predicates == null) return error.MissingFieldDispatch;
-        const content = try candidateJson(runtime.Content, init, "game/assets/events/vb6_room6_followons.json", false);
+        var content = try candidateJson(runtime.Content, init, "game/assets/events/vb6_room6_followons.json", false);
         errdefer content.deinit();
         const context = try candidateJson(Context, init, if (with_dialogue) "game/assets/vb6_field_context_dialogue.json" else "game/assets/vb6_field_context_followons.json", false);
         errdefer context.deinit();
@@ -319,10 +317,11 @@ pub const FollowonCandidate = struct {
         try dispatch.validate(policy.value);
         const bundle = try candidateJson(DispatchBundle, init, "game/assets/scenes/events/vb6_room6_followons.json", true);
         errdefer bundle.deinit();
+        content.value = try content.value.prepare(content.arena.allocator());
         var result: FollowonCandidate = .{ .content = content, .context = context, .dialogue = dialogue, .actors = actors, .animations = animations, .policy = policy, .bundle = bundle };
         for (bundle.value.contents) |entry| if (entry.content) |value| {
             if (result.count == result.contents.len - 1) return error.InvalidDispatchContent;
-            result.contents[result.count] = value;
+            result.contents[result.count] = try value.prepare(bundle.arena.allocator());
             result.count += 1;
         };
         result.contents[result.count] = base.events.value;

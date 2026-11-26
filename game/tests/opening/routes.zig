@@ -97,6 +97,9 @@ test "scripted battle retries defeat and resumes the field event through the Jou
     binding.dispatch = null;
     binding.population.schema = "suikoden-scene-population/2";
     binding.population.story_values = &.{.{ .id = "scenario_0001", .storage = .scenario, .byte_index = 1 }};
+    var event_arena = std.heap.ArenaAllocator.init(allocator);
+    defer event_arena.deinit();
+    binding.content = try binding.content.prepare(event_arena.allocator());
     binding.population.programs = &.{.{ .id = "battle_test", .namespace = runtime.schema, .content_id = binding.content.id }};
     binding.population.entities = &.{
         .{

@@ -28,7 +28,7 @@ fn load() !Loaded {
         allocator.free(contents);
     }
     for (data.content_json, 0..) |raw, index| {
-        parsed[index] = try std.json.parseFromSlice(events.Content, allocator, raw, .{ .allocate = .alloc_always });
+        parsed[index] = try events.Content.load(allocator, raw, .{ .allocate = .alloc_always });
         count += 1;
         try parsed[index].value.validate();
         contents[index] = parsed[index].value;

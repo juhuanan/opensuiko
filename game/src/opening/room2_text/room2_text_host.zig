@@ -46,8 +46,10 @@ pub fn open(allocator: std.mem.Allocator, native_bytes: []const u8, packet_bytes
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(packet_bytes, &digest, .{});
     if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), destination_data.asset_sha256)) return error.Room2EventIdentityMismatch;
-    const packet = try std.json.parseFromSlice(Packet, allocator, packet_bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    var packet = try std.json.parseFromSlice(Packet, allocator, packet_bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer packet.deinit();
+    const events = &packet.value.constructor.va1_room2.events;
+    events.* = try events.prepare(packet.arena.allocator());
     const canonical = try std.json.Stringify.valueAlloc(allocator, packet.value.constructor.va1_room2.events, .{});
     errdefer allocator.free(canonical);
     const result: Opened = .{ .allocator = allocator, .text_source = text_source, .packet = packet, .canonical_event = canonical };
@@ -62,20 +64,20 @@ fn equalJson(allocator: std.mem.Allocator, a: anytype, b: @TypeOf(a)) !bool {
     defer allocator.free(y);
     return std.mem.eql(u8, x, y);
 }
-fn action(effect: runtime.Command, serial: u64, batch: u64) !?room.Action {
-    const off = effect.source_offset orelse return null;
-    return switch (off) {
-        0x3d193 => if (effect.kind == .open_box and effect.box == 0 and effect.layout == 0) .{ .open = .layout_zero } else error.InvalidRoom2EventEffect,
-        0x3d195, 0x3d1cb => if (effect.kind == .native_slot_prefix and effect.box == 0 and effect.code == 108)
-            .{ .native = .{ .slot = .first, .code = 108, .command = .{ .instance = serial, .batch = batch, .origin = effect.origin } } }
-        else
-            error.InvalidRoom2EventEffect,
-        0x3d198 => if (effect.kind == .text and effect.box == 0 and effect.text != null and std.mem.eql(u8, effect.text.?, "va1_r02_text_5")) .{ .body = .entry5 } else error.InvalidRoom2EventEffect,
-        0x3d1c5 => if (effect.kind == .source_spawn_text and effect.box == 0 and effect.x == 10 and effect.y == 10 and effect.width == 12 and effect.height == 2) .{ .open = .fixed_10_10_12_2 } else error.InvalidRoom2EventEffect,
-        0x3d1ce => if (effect.kind == .text and effect.box == 0 and effect.text != null and std.mem.eql(u8, effect.text.?, "va1_r02_text_47")) .{ .body = .entry47 } else error.InvalidRoom2EventEffect,
-        0x3d19d => if (effect.kind == .close_box and effect.box == 0) .close_0c else error.InvalidRoom2EventEffect,
-        0x3d1d3 => if (effect.kind == .source_close_keep_image and effect.box == 0) .close_01 else error.InvalidRoom2EventEffect,
-        0x3d1d5 => if (effect.kind == .end_stream) .fd else error.InvalidRoom2EventEffect,
+fn action(effect: runtime.Effect, serial: u64, batch: u64) !?room.Action {
+    return switch (effect.operation) {
+        .open_box => |box| if (box.box == 0 and box.layout == 0) .{ .open = .layout_zero } else error.InvalidRoom2EventEffect,
+        .native_slot_prefix => .{ .native = .{ .slot = .first, .code = 108, .command = .{ .instance = serial, .batch = batch, .origin = effect.origin } } },
+        .show_dialogue => |text| text_entry: {
+            if (text.box != 0) return error.InvalidRoom2EventEffect;
+            if (std.mem.eql(u8, text.text, "va1_r02_text_5")) break :text_entry .{ .body = .entry5 };
+            if (std.mem.eql(u8, text.text, "va1_r02_text_47")) break :text_entry .{ .body = .entry47 };
+            return error.InvalidRoom2EventEffect;
+        },
+        .source_spawn_text => .{ .open = .fixed_10_10_12_2 },
+        .close_box => |slot| if (slot == 0) .close_0c else error.InvalidRoom2EventEffect,
+        .source_close_keep_image => .close_01,
+        .end_stream => .fd,
         else => null,
     };
 }
@@ -229,7 +231,8 @@ pub fn pass(allocator: std.mem.Allocator, opened: *const Opened, instance: *runt
     if (stepped.batch) |batch| {
         if (batch.effect_count != 1 or next_instance.pending.?.story_write_count != 0) return error.UnsupportedRoom2TextEffect;
         try validatePending(allocator, c, next_instance, next_story);
-        const selected = (try action(batch.effects[0], serial, batch.id)) orelse return error.UnsupportedRoom2TextEffect;
+        const effect = next_instance.pendingEffect(c) orelse return error.UnsupportedRoom2TextEffect;
+        const selected = (try action(effect, serial, batch.id)) orelse return error.UnsupportedRoom2TextEffect;
         const slot_result = try next_text.pass(tb, .{ .action = selected, .pressed = pad.pressed, .held = pad.held });
         if (slot_result == .advance) {
             try runtime.acknowledge(c, &next_instance, &next_story, batch.id);

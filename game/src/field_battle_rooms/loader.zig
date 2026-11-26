@@ -109,7 +109,7 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, package: field.Pack
         if (room.queues) |room_queues| if (!field_room.canStand(room_queues.anchor.x, room_queues.anchor.y)) return error.InvalidFieldPartyAnchor;
         for (packet.rooms[0..index]) |prior| if (std.mem.eql(u8, prior.room, room.room)) return error.DuplicateEventRoom;
         try population.validate(room.population);
-        try room.content.validate();
+        const prepared = try room.content.prepare(parsed.arena.allocator());
         if (room.content.hasSceneryMutations() and !with_scenery_mutations) return error.UnsupportedBattleFieldCommand;
         if (room.content.hasCameraPush() and !with_camera_push) return error.UnsupportedBattleFieldCommand;
         if (room.content.hasActorOwners() and !with_actor_owners) return error.UnsupportedBattleFieldCommand;
@@ -282,7 +282,7 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, package: field.Pack
                 .ordinary_sha256 = if (compiled.packet) |value| value.content_sha256 else null,
                 .content_sha256 = try digest(allocator, room),
             },
-            .content = room.content,
+            .content = prepared,
             .population = room.population,
             .party = &.{},
             .queues = compiled_queues,
@@ -292,7 +292,7 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, package: field.Pack
             .hero_sha256 = hero_hash,
         };
         try binding.validateRoomScene(field_room.*);
-        content.* = room.content;
+        content.* = prepared;
     }
     const result = try allocator.create(BattleRooms);
     result.* = .{ .bindings = bindings, .initial_story = try runtime.StoryState.init(contents), .opening_route = packet.opening_route, .opening_world_exits = exits, .opening_battles = packet.opening_battles };

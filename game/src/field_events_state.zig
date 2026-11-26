@@ -184,7 +184,7 @@ pub const Session = struct {
             if (std.mem.eql(u8, content.id, reference.content_id) and std.mem.eql(u8, content.content_sha256, reference.content_sha256)) break content;
         } else return error.MissingDispatchProgramContent;
         const source_program = source.program(reference.program_id) orelse return error.MissingDispatchProgramContent;
-        if (!semanticEqual(host_program, source_program)) return error.FieldDispatchProgramMismatch;
+        if (!host_program.sameSource(source_program)) return error.FieldDispatchProgramMismatch;
         for (source.actors) |actor| {
             const host_actor = binding.content.actor(actor.id) orelse return error.FieldDispatchProgramMismatch;
             if (!semanticEqual(host_actor, actor)) return error.FieldDispatchProgramMismatch;

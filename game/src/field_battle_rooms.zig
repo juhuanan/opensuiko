@@ -329,42 +329,33 @@ pub const BattleRooms = struct {
             // Room entry runs one pump per initializer, then continues the scan.
             const step = try runtime.step(binding.content, &instance, story, .{});
             if (step.batch) |batch| {
-                for (batch.slice()) |effect| switch (effect.kind) {
-                    .area_action => try local_flags.orByte(effect.area.?.id, effect.area.?.bits),
-                    .set_camera => view.camera = .{ .x = effect.x.?, .y = effect.y.? },
-                    .set_hero_display => view.hero = .{ .x = effect.x.?, .y = effect.y.? },
-                    .field_music => music = effect.music.?,
+                var effects = try batch.operations(binding.content.program(instance.program_id).?);
+                while (effects.next()) |effect| switch (effect.operation) {
+                    .area_action => |action| if (action == .room_flag) try local_flags.orByte(action.room_flag.index, action.room_flag.bits),
+                    .set_camera => |point| view.camera = .{ .x = point.x, .y = point.y },
+                    .set_hero_display => |point| view.hero = .{ .x = point.x, .y = point.y },
+                    .field_music => |track| music = track,
                     .place_actor, .actor_motion, .actor_transition => {
-                        const facing = effect.actorFacing();
-                        if (facing) |turn| if (std.mem.eql(u8, turn.actor, "hero")) {
-                            hero_facing = events.fieldDirection(turn.variant.direction());
+                        if (effect.operation == .actor_transition and std.mem.eql(u8, effect.operation.actor_transition.actor, "hero")) {
+                            hero_facing = events.fieldDirection(effect.operation.actor_transition.variant.direction());
                             continue;
-                        };
+                        }
                         const actors = if (construction) |*value| value else return error.MissingFieldActorConstruction;
                         const packet = binding.ordinary.?;
-                        const change: struct { result: anyerror!void, if_constructed: bool } = switch (effect.kind) {
-                            .place_actor => blk: {
-                                const placement = effect.actorPlacement() orelse return error.InvalidEventCommand;
-                                break :blk .{ .result = actors.place(packet, placement.actor, placement.x, placement.y), .if_constructed = placement.if_constructed };
-                            },
-                            .actor_motion => blk: {
-                                const restore = effect.actorMotionRestore() orelse return error.InvalidEventCommand;
-                                break :blk .{ .result = actors.restoreMotion(packet, restore.actor, restore.speed), .if_constructed = restore.if_constructed };
-                            },
-                            .actor_transition => blk: {
-                                const turn = facing orelse return error.InvalidEventCommand;
-                                break :blk .{ .result = actors.transition(packet, binding.animations, turn.actor, @backingInt(turn.variant)), .if_constructed = turn.if_constructed };
-                            },
+                        const change: struct { result: anyerror!void, if_constructed: bool } = switch (effect.operation) {
+                            .place_actor => |placement| .{ .result = actors.place(packet, placement.actor, placement.x, placement.y), .if_constructed = placement.if_constructed },
+                            .actor_motion => |restore| .{ .result = actors.restoreMotion(packet, restore.actor, restore.speed), .if_constructed = restore.if_constructed },
+                            .actor_transition => |turn| .{ .result = actors.transition(packet, binding.animations, turn.actor, @backingInt(turn.variant)), .if_constructed = turn.if_constructed },
                             else => unreachable,
                         };
                         change.result catch |err| {
                             if (err != error.FieldActorNotConstructed or !change.if_constructed) return err;
                         };
                     },
-                    .place_hero => {
+                    .place_hero => |position| {
                         const room = field_room orelse return error.MissingFieldEventRoomPackage;
-                        const x = effect.x.?;
-                        const y = effect.y.?;
+                        const x = position.x;
+                        const y = position.y;
                         if (x < 0 or x > 2040 or y < 0 or y > 2040 or
                             @mod(x, 8) != 0 or @mod(y, 8) != 0) return error.InvalidFieldEventTransition;
                         // Room initializers can stage the hero offscreen before a scene.
@@ -379,9 +370,8 @@ pub const BattleRooms = struct {
                         hero_placed = true;
                         cell = population.Cell.fromPixels(hero_position.x, hero_position.y);
                     },
-                    .scenery_stage, .scenery_append => {
+                    .scenery => |operation| if (operation != .restore_instance) {
                         const room = field_room orelse return error.MissingFieldEventRoomPackage;
-                        const operation = effect.sceneryOperation() orelse return error.InvalidFieldSceneryState;
                         try room.mutateScenery(&scenery_state, operation);
                     },
                     else => {},

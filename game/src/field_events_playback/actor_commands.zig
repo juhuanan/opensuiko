@@ -3,6 +3,7 @@ const field = @import("field");
 const ordinary = @import("field_actors");
 const events = @import("../field_events.zig");
 const runtime = @import("event_runtime");
+const native = runtime.native;
 const motion = @import("opening_audience");
 const room2_movement = @import("movement_batch");
 const room2DescriptorBinding = @import("../field_events_begin.zig").room2DescriptorBinding;
@@ -11,24 +12,24 @@ const descriptorInitializerPositions = @import("../field_events_validate_checks.
 const Session = events.Session;
 const Binding = events.Binding;
 
-pub fn applySpawnActor(self: *Session, binding: Binding, command: runtime.Command) !bool {
+pub fn applySpawnActor(self: *Session, binding: Binding, actor: []const u8) !bool {
     if (!binding.content.hasSceneActors()) return false;
     const packet = binding.ordinary orelse return false;
     const actors = if (self.ordinary_actors) |*value| value else return false;
-    try actors.spawn(packet, binding.animations, command.actor.?);
+    try actors.spawn(packet, binding.animations, actor);
     return true;
 }
 
-pub fn applyReleaseActor(self: *Session, binding: Binding, command: runtime.Command) !bool {
+pub fn applyReleaseActor(self: *Session, binding: Binding, actor: []const u8) !bool {
     // Ordinary and scene-owned actors share animation and movement ownership.
     if (!binding.content.hasActorPositions()) return false;
     const packet = binding.ordinary orelse return false;
     const actors = if (self.ordinary_actors) |*value| value else return false;
-    const avatar = actors.actor(packet, command.actor.?) catch return false;
+    const avatar = actors.actor(packet, actor) catch return false;
     if (avatar.support != null or avatar.motion.moving()) return false;
     const jobs = self.tracks();
-    for (jobs) |job| if (job != null and job.?.state.active and std.mem.eql(u8, binding.content.tracks[job.?.track].actor, command.actor.?)) return false;
-    try actors.release(packet, command.actor.?);
+    for (jobs) |job| if (job != null and job.?.state.active and std.mem.eql(u8, binding.content.tracks[job.?.track].actor, actor)) return false;
+    try actors.release(packet, actor);
     return true;
 }
 
@@ -122,12 +123,12 @@ pub fn applyActorTransition(self: *Session, binding: Binding, facing: runtime.Ac
     return true;
 }
 
-pub fn applyQueueTrack(self: *Session, binding: Binding, command: runtime.Command) !bool {
-    const track = binding.content.track(command.track.?) orelse return false;
+pub fn queueMovement(self: *Session, binding: Binding, track_id: []const u8) !bool {
+    const track = binding.content.track(track_id) orelse return false;
     if (runtime.partyActorIndex(track.actor) != null) {
         if (!binding.context.party_queue or !binding.queues.isRoom() or !self.selected_program) return false;
         const queue = if (self.party_queue) |*queue| queue else return false;
-        return queue.startTrack(binding.content, command.track.?);
+        return queue.startTrack(binding.content, track_id);
     }
     const access = binding.movement orelse return false;
     if (!access.event_active or (!self.selected_program and !std.mem.eql(u8, self.schema, "suikoden-field-event/17"))) return false;
@@ -160,13 +161,13 @@ pub fn applyQueueTrack(self: *Session, binding: Binding, command: runtime.Comman
     };
     const next_job = if (std.mem.eql(u8, track.actor, "hero")) blk: {
         var hero = self.heroAvatar();
-        const job = try ordinary.TrackJob.startHero(&hero, binding.content, command.track.?);
+        const job = try ordinary.TrackJob.startHero(&hero, binding.content, track_id);
         self.setHeroAvatar(hero);
         break :blk job;
     } else blk: {
         const actors = if (self.ordinary_actors) |*value| value else return false;
         const packet = binding.ordinary orelse return false;
-        break :blk ordinary.TrackJob.start(actors, packet, binding.content, command.track.?) catch |err| switch (err) {
+        break :blk ordinary.TrackJob.start(actors, packet, binding.content, track_id) catch |err| switch (err) {
             error.UnknownFieldActor, error.FieldActorNotConstructed, error.FieldActorReleased => return false,
             else => return err,
         };
@@ -183,18 +184,18 @@ pub fn applyQueueTrack(self: *Session, binding: Binding, command: runtime.Comman
     return true;
 }
 
-pub fn applyRequestAreaPartyPrefix(self: *Session, command: runtime.Command) !bool {
-    if (command.requested_prefix.?.len > self.active_party_count) return false;
+pub fn applyRequestAreaPartyPrefix(self: *Session, prefix: []const u8) !bool {
+    if (prefix.len > self.active_party_count) return false;
     const previous = self.area_party;
     self.area_party = @splat(255);
     var count: usize = 0;
-    for (command.requested_prefix.?) |id| {
+    for (prefix) |id| {
         if (count == self.area_party.len) return error.InvalidAreaPartyPrefix;
         self.area_party[count] = id;
         count += 1;
     }
     for (previous) |id| {
-        if (id == 255 or std.mem.indexOfScalar(u8, command.requested_prefix.?, id) != null) continue;
+        if (id == 255 or std.mem.indexOfScalar(u8, prefix, id) != null) continue;
         if (count >= self.active_party_count) break;
         self.area_party[count] = id;
         count += 1;
@@ -202,10 +203,10 @@ pub fn applyRequestAreaPartyPrefix(self: *Session, command: runtime.Command) !bo
     return true;
 }
 
-pub fn applyQueueGlyphs(self: *Session, binding: Binding, command: runtime.Command) !bool {
+pub fn applyQueueGlyphs(self: *Session, binding: Binding, spread: bool) !bool {
     if (!binding.context.party_queue) return false;
     if (self.hero.x != binding.queues.anchor.x or self.hero.y != binding.queues.anchor.y or self.hero.moving() or self.alignment != null) return error.UnsupportedFieldPartyAnchor;
-    if (command.kind == .queue_glyphs_a) {
+    if (spread) {
         if (self.party_queue != null) return error.FieldPartyQueueBusy;
         if (self.active_party_count > 1) {
             self.party_queue = .{ .facing = self.facing, .count = self.active_party_count - 1 };
@@ -232,8 +233,8 @@ pub fn applyQueueGlyphs(self: *Session, binding: Binding, command: runtime.Comma
     return true;
 }
 
-pub fn applySourceMoveBatch(self: *Session, command: runtime.Command) !bool {
-    if (!std.mem.eql(u8, self.schema, "suikoden-field-event/22") or command.source_offset != 0x3d17c or command.origin != 2) return false;
+pub fn applySourceMoveBatch(self: *Session, group: native.MovementGroup, origin: u16) !bool {
+    if (!std.mem.eql(u8, self.schema, "suikoden-field-event/22") or group != .approach or origin != 2) return false;
     var descriptor = self.room2_descriptor orelse return error.InvalidDescriptorInitialization;
     if (descriptor.history_len != 2 or descriptor.movement != null or self.instance.?.pending.?.batch.id != 3) return false;
     var owner: room2_movement.Owner = .{};
@@ -244,14 +245,13 @@ pub fn applySourceMoveBatch(self: *Session, command: runtime.Command) !bool {
     return true;
 }
 
-pub fn applyDescriptorDisplay(self: *Session, binding: Binding, command: runtime.Command) !bool {
+pub fn applyDescriptorDisplay(self: *Session, binding: Binding, command: native.DescriptorDisplay, origin: u16) !bool {
     if (std.mem.eql(u8, self.schema, "suikoden-field-event/22")) {
         const descriptor_binding = try room2DescriptorBinding(binding);
         var descriptor = self.room2_descriptor orelse return error.InvalidDescriptorInitialization;
         const expected_index: u16 = @intCast(descriptor.history_len);
-        if (expected_index >= 2 or command.origin != expected_index or command.selector != 0 or
-            command.parameter != @as(u8, @intCast(expected_index + 1)) or command.source_offset != (if (expected_index == 0) @as(u32, 0x3d174) else 0x3d178) or
-            command.value != (if (expected_index == 0) @as(u8, 0x23) else 0x10)) return false;
+        if (expected_index >= 2 or origin != expected_index or command.slot != 0 or
+            !command.room2_setup or (if (expected_index == 0) command.edit != .x_cells else command.edit != .y_cells)) return false;
         const batch = self.instance.?.pending.?.batch.id;
         if (batch != @as(u64, expected_index) + 1) return error.InvalidFieldEventReceipt;
         const actors = if (self.ordinary_actors) |*present| present else return false;
@@ -269,27 +269,26 @@ pub fn applyDescriptorDisplay(self: *Session, binding: Binding, command: runtime
         !std.mem.eql(u8, self.instance.?.program_id, "va1_r01_init_03")) return false;
     var projection: [3]ordinary.Position = undefined;
     _ = try descriptorInitializerPositions(self, binding, &projection);
-    const index = command.selector.?;
+    const index = command.slot;
     if (index >= 3) return false;
     const actors = if (self.ordinary_actors) |*present| present else return false;
     const avatar = if (actors.slots[index].?.avatar) |*present| present else return false;
     if (avatar.motion.moving() or avatar.support != null) return false;
-    switch (command.parameter.?) {
-        0 => {
-            if (command.value.? != 0) return false;
+    switch (command.edit) {
+        .auto_animate => |value| {
+            if (value != 0) return false;
             avatar.auto_animate = false;
         },
-        1 => avatar.motion.x = field.halfCellsToPixels(command.value.?),
-        2 => avatar.motion.y = field.halfCellsToPixels(command.value.?),
-        else => return false,
+        .x_cells => |value| avatar.motion.x = field.halfCellsToPixels(value),
+        .y_cells => |value| avatar.motion.y = field.halfCellsToPixels(value),
     }
     avatar.pose = null;
     return true;
 }
 
-pub fn applySpatialObjectProbe(self: *Session, binding: Binding, command: runtime.Command) bool {
+pub fn applySpatialObjectProbe(self: *Session, binding: Binding) bool {
     const source = binding.spatial_source orelse return false;
-    if (command.selector != 0x80 or !std.mem.eql(u8, binding.room, "va1_room_0") or
+    if (!std.mem.eql(u8, binding.room, "va1_room_0") or
         !std.mem.eql(u8, source.source_sha256, "dcca6119f28f3863250f31be8cd164d4795eaa493aeec5b51ca0737690979fed") or
         source.room != 0 or source.levels.len != 253 or self.hero_sprite == null or self.hero_descriptor_state == null) return false;
     // This source-bound scene has no eligible flags&0x02 records.
@@ -298,9 +297,9 @@ pub fn applySpatialObjectProbe(self: *Session, binding: Binding, command: runtim
     return true;
 }
 
-pub fn applyDescriptorFlags(self: *Session, binding: Binding, command: runtime.Command) !bool {
+pub fn applyDescriptorFlags(self: *Session, binding: Binding, origin: u16) !bool {
     const change = for (binding.dialogue.descriptor_changes) |entry| {
-        if (entry.command == command.origin and std.mem.eql(u8, entry.program, self.instance.?.program_id)) break entry;
+        if (entry.command == origin and std.mem.eql(u8, entry.program, self.instance.?.program_id)) break entry;
     } else return false;
     const queue = if (self.party_queue) |*present| present else return false;
     if (change.follower >= queue.count) return false;

@@ -64,8 +64,8 @@ fn inputFor(content: runtime.Content, instance: runtime.Instance, stage: *audien
     }
     if (instance.pending == null and instance.execution.active) {
         const program = content.program(instance.program_id).?;
-        const command = program.commands[instance.execution.pc];
-        if (command.requires) |required| if (required.kind == .variant) {
+        const instruction = (try program.instructions())[instance.execution.pc];
+        if (instruction.requires) |required| if (required.kind == .variant) {
             const actor = try stage.avatar(required.id);
             if (!actor.sprite.active) {
                 ids[count] = required.id;
@@ -149,14 +149,15 @@ pub fn initializeRoom(content: runtime.Content, stage: *audience.State, story: *
         var instance = try runtime.start(content, story, program.id);
         const stepped = try runtime.step(content, &instance, story, .{});
         if (stepped.batch) |batch| {
-            for (batch.slice()) |effect| switch (effect.kind) {
-                .cue => {
-                    if (stage.cached_cue != effect.cue) result.cues[result.count] = effect.cue;
-                    stage.cue = effect.cue.?;
-                    if (effect.cue.? >= 0x201 and effect.cue.? <= 0x445) stage.cached_cue = effect.cue;
+            var effects = try batch.operations(program);
+            while (effects.next()) |effect| switch (effect.operation) {
+                .cue => |cue| {
+                    if (stage.cached_cue != cue) result.cues[result.count] = cue;
+                    stage.cue = cue;
+                    if (cue >= 0x201 and cue <= 0x445) stage.cached_cue = cue;
                 },
-                .release_actor => {
-                    const actor = try stage.avatar(effect.actor.?);
+                .release_actor => |id| {
+                    const actor = try stage.avatar(id);
                     if (actor.attached and !actor.released) {
                         actor.motion.speed = 0;
                         actor.released = true;

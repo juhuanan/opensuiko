@@ -514,9 +514,9 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, geometry_bytes: []c
     std.crypto.hash.sha2.Sha256.hash(geometry_bytes, &digest, .{});
     const ground_hex = std.fmt.bytesToHex(digest, .lower);
     if (!std.mem.eql(u8, &ground_hex, ground_asset_sha256)) return error.InvalidDestinationGroundDigest;
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    var parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer parsed.deinit();
-    const a = parsed.value;
+    const a = &parsed.value;
     if (!std.mem.eql(u8, a.schema, schema) or a.content_sha256.len != 64 or
         !std.mem.eql(u8, a.ground_sha256, ground_asset_sha256) or a.ground_rooms.len != 5 or
         !std.mem.eql(u8, a.ground_rooms[0].id, "vaa_room_0") or a.ground_rooms[0].sha256.len != 64 or
@@ -575,12 +575,12 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, geometry_bytes: []c
     try scene_population.validate(a.constructor.va1_room0.population);
     try scene_population.validate(a.constructor.va1_room1.population);
     try scene_population.validate(a.constructor.va1_room2.population);
-    try a.constructor.events.validate();
-    try a.constructor.route_events.validate();
-    try a.constructor.room10_events.validate();
-    try a.constructor.va1_room0.events.validate();
-    try a.constructor.va1_room1.events.validate();
-    try a.constructor.va1_room2.events.validate();
+    a.constructor.events = try a.constructor.events.prepare(parsed.arena.allocator());
+    a.constructor.route_events = try a.constructor.route_events.prepare(parsed.arena.allocator());
+    a.constructor.room10_events = try a.constructor.room10_events.prepare(parsed.arena.allocator());
+    a.constructor.va1_room0.events = try a.constructor.va1_room0.events.prepare(parsed.arena.allocator());
+    a.constructor.va1_room1.events = try a.constructor.va1_room1.events.prepare(parsed.arena.allocator());
+    a.constructor.va1_room2.events = try a.constructor.va1_room2.events.prepare(parsed.arena.allocator());
     try a.constructor.field_actors.validate(a.constructor.animations);
     try a.constructor.room10_field_actors.validate(a.constructor.room10_animations);
     try a.constructor.va1_room0.field_actors.validate(a.constructor.va1_room0.animations);

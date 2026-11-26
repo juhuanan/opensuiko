@@ -64,13 +64,10 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(As
 }
 
 pub fn openPrograms(allocator: std.mem.Allocator) !std.json.Parsed(events.Content) {
-    const parsed = try std.json.parseFromSlice(events.Content, allocator, data.programs_json, .{
+    return events.Content.load(allocator, data.programs_json, .{
         .allocate = .alloc_always,
         .ignore_unknown_fields = true,
     });
-    errdefer parsed.deinit();
-    try parsed.value.validate();
-    return parsed;
 }
 
 pub fn startProgram(content: events.Content, story: *events.StoryState, id: []const u8) !events.Instance {

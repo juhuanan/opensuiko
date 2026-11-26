@@ -166,13 +166,13 @@ fn loadContents(scene_id: []const u8) !Contents {
     var result: Contents = .{ .bundle = try std.json.parseFromSlice(LinkedBundle, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true }) };
     errdefer result.deinit();
     for (result.bundle.value.contents) |record| if (record.content) |content| {
-        result.values[result.count] = content;
+        result.values[result.count] = try content.prepare(result.bundle.arena.allocator());
         result.count += 1;
     };
     if (std.mem.eql(u8, scene_id, "vb6_room6")) {
         const external = try read("game/assets/events/vb6_room6_field_host.json");
         defer allocator.free(external);
-        result.external = try std.json.parseFromSlice(event_runtime.Content, allocator, external, .{ .allocate = .alloc_always });
+        result.external = try event_runtime.Content.load(allocator, external, .{ .allocate = .alloc_always });
         result.values[result.count] = result.external.?.value;
         result.count += 1;
     }

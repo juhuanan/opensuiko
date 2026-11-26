@@ -1,24 +1,24 @@
 const std = @import("std");
 const events = @import("../field_events.zig");
-const runtime = @import("event_runtime");
+const native = @import("event_runtime").native;
 const motion = @import("opening_audience");
 const audio_route = @import("audio_route");
 
 const Session = events.Session;
 const Binding = events.Binding;
 
-pub fn applyOpenFixedBox(self: *Session, binding: Binding, command: runtime.Command) !bool {
+pub fn applyOpenFixedBox(self: *Session, binding: Binding, box_spec: native.FixedBox) !bool {
     if (!binding.content.hasFixedBoxes()) return false;
-    const box = &self.boxes[command.box.?];
+    const box = &self.boxes[box_spec.box];
     if (box.phase != .closed) return error.FieldDialogueBusy;
-    box.* = .{ .phase = .opening, .transition = 20, .fixed = .{ .x = command.x.?, .y = command.y.?, .w = command.width.?, .h = command.height.? } };
+    box.* = .{ .phase = .opening, .transition = 20, .fixed = .{ .x = box_spec.x, .y = box_spec.y, .w = box_spec.width, .h = box_spec.height } };
     self.sound_effect = audio_route.SoundContent.window_open;
     return true;
 }
 
-pub fn applyOpenBox(self: *Session, binding: Binding, command: runtime.Command) !bool {
+pub fn applyOpenBox(self: *Session, binding: Binding, command: native.OpenBox, origin: u16) !bool {
     const definition = for (binding.dialogue.anchors) |anchor| {
-        if (anchor.command == command.origin and std.mem.eql(u8, anchor.program, self.instance.?.program_id)) break anchor;
+        if (anchor.command == origin and std.mem.eql(u8, anchor.program, self.instance.?.program_id)) break anchor;
     } else return false;
     if (self.boxes[definition.box].phase != .closed) return error.FieldDialogueBusy;
     if (definition.interaction_actor != null) {
@@ -55,18 +55,18 @@ pub fn applyOpenBox(self: *Session, binding: Binding, command: runtime.Command) 
     return true;
 }
 
-pub fn applyCloseBox(self: *Session, command: runtime.Command) !bool {
-    const box = &self.boxes[command.box.?];
+pub fn applyCloseBox(self: *Session, slot: u8) !bool {
+    const box = &self.boxes[slot];
     if (box.phase != .open) return error.FieldDialogueBusy;
     box.phase = .closing;
     box.transition = 20;
     box.image = null;
-    if (self.text_job != null and self.text_job.?.box == command.box.?) self.text_job = null;
+    if (self.text_job != null and self.text_job.?.box == slot) self.text_job = null;
     return true;
 }
 
-pub fn applyDialoguePrefix(self: *Session, binding: Binding, command: runtime.Command) !bool {
-    const prefix = binding.dialogue.prefixFor(self.instance.?.program_id, command.origin) orelse return false;
+pub fn applyDialoguePrefix(self: *Session, binding: Binding, origin: u16) !bool {
+    const prefix = binding.dialogue.prefixFor(self.instance.?.program_id, origin) orelse return false;
     const box = &self.boxes[prefix.box];
     if (box.phase == .closed or box.phase == .closing) return error.FieldDialogueBusy;
     if (prefix.text != null and self.text_job != null and !self.text_job.?.state.done) return error.FieldDialogueBusy;
@@ -86,9 +86,9 @@ pub fn applyDialoguePrefix(self: *Session, binding: Binding, command: runtime.Co
     return true;
 }
 
-pub fn applyText(self: *Session, binding: Binding, command: runtime.Command) !bool {
+pub fn show(self: *Session, binding: Binding, command: native.ShowText) !bool {
     const index = for (binding.dialogue.texts, 0..) |text, i| {
-        if (std.mem.eql(u8, text.id, command.text.?)) break i;
+        if (std.mem.eql(u8, text.id, command.text)) break i;
     } else return false;
     for (binding.dialogue.texts[index].tokens) |token| switch (token.kind) {
         .glyph, .newline, .countdown, .pace => {},
@@ -97,12 +97,11 @@ pub fn applyText(self: *Session, binding: Binding, command: runtime.Command) !bo
     };
     if (self.text_job != null and !self.text_job.?.state.done) return error.FieldDialogueBusy;
     const pace = binding.dialogue.configuration[@backingInt(self.text_speed)].normal_pace;
-    self.text_job = .{ .box = command.box.?, .text = @intCast(index), .state = motion.TextState.start(binding.dialogue.texts[index], pace), .kind = .body_staged, .current_pace = pace };
+    self.text_job = .{ .box = command.box, .text = @intCast(index), .state = motion.TextState.start(binding.dialogue.texts[index], pace), .kind = .body_staged, .current_pace = pace };
     return true;
 }
 
-pub fn applyChoice(self: *Session, command: runtime.Command) !bool {
-    const slot = command.box.?;
+pub fn applyChoice(self: *Session, slot: u8) !bool {
     const job = if (self.text_job) |*job| job else return error.FieldDialogueBusy;
     if (self.boxes[slot].phase != .open) return error.FieldDialogueBusy;
     if (!job.hasChoiceRows(slot)) return error.InvalidFieldChoices;

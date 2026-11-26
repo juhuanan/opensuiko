@@ -24,7 +24,7 @@ fn load() !Loaded {
     var count: usize = 0;
     errdefer for (0..count) |index| result.parsed[index].deinit();
     for (raw_contents, 0..) |raw, index| {
-        result.parsed[index] = try std.json.parseFromSlice(events.Content, allocator, raw, .{ .allocate = .alloc_always });
+        result.parsed[index] = try events.Content.load(allocator, raw, .{ .allocate = .alloc_always });
         count += 1;
         try result.parsed[index].value.validate();
         result.contents[index] = result.parsed[index].value;

@@ -23,7 +23,7 @@ pub const Source = struct {
         var ground_hash: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(data.village_initial_ground, &ground_hash, .{});
         if (!std.mem.eql(u8, &std.fmt.bytesToHex(ground_hash, .lower), "58973ba301a26c89621335ddf5b69f83d72eb13370e14d5241cd8953fcb4e324")) return error.InvalidVillageSource;
-        const content = try std.json.parseFromSlice(runtime.Content, allocator, data.village_initializer, .{ .allocate = .alloc_always });
+        const content = try runtime.Content.load(allocator, data.village_initializer, .{ .allocate = .alloc_always });
         errdefer content.deinit();
         const packet = try std.json.parseFromSlice(ordinary.Packet, allocator, data.village_actors, .{ .allocate = .alloc_always });
         errdefer packet.deinit();
@@ -111,9 +111,11 @@ pub const State = struct {
             var next_story = story;
             var instance = try runtime.start(content, &next_story, program.id);
             const batch = (try runtime.step(content, &instance, &next_story, .{})).batch orelse return error.InvalidVillageInitializer;
-            if (batch.id != 1 or batch.effect_count != 1 or batch.effects[0].kind != .release_actor or batch.effects[0].origin != 1 or !std.mem.eql(u8, batch.effects[0].actor orelse return error.InvalidVillageInitializer, "vb6_room0_entity_08")) return error.InvalidVillageInitializer;
+            var effects = try batch.operations(program);
+            const effect = effects.next() orelse return error.InvalidVillageInitializer;
+            if (batch.id != 1 or effects.next() != null or effect.origin != 1 or effect.operation != .release_actor or !std.mem.eql(u8, effect.operation.release_actor, "vb6_room0_entity_08")) return error.InvalidVillageInitializer;
             var actors = result.actors.expand();
-            try actors.release(source.packet.value, "vb6_room0_entity_08");
+            try actors.release(source.packet.value, effect.operation.release_actor);
             result.actors = try Actors.from(actors);
             try runtime.acknowledge(content, &instance, &next_story, batch.id);
             if (instance.execution.pc != 3 or !std.meta.eql(story, next_story)) return error.InvalidVillageInitializer;

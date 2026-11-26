@@ -3,6 +3,7 @@ const field = @import("field");
 const events = @import("../field_events.zig");
 const runtime = @import("event_runtime");
 const motion = @import("opening_audience");
+const native = runtime.native;
 const state_mod = @import("../field_events_state.zig");
 const actor_commands = @import("actor_commands.zig");
 const dialogue_commands = @import("dialogue_commands.zig");
@@ -10,29 +11,28 @@ const dialogue_commands = @import("dialogue_commands.zig");
 const Session = events.Session;
 const Binding = events.Binding;
 
-fn applyCameraPush(self: *Session, binding: Binding, command: runtime.Command) !bool {
+fn applyCameraPush(self: *Session, binding: Binding, request: runtime.camera_push.Request, origin: u16) !bool {
     if (!binding.content.hasCameraPush() or !binding.scripted_motion or !self.selected_program or !self.initialization_done or binding.room_package == null)
         return false;
     if (self.camera_push != null or self.alignment != null or self.activeTracks() != 0 or
         (self.scripted_camera != null and self.scripted_camera.?.pan != null)) return error.FieldEventBusy;
     const start: motion.Point = .{ .x = self.hero.x, .y = self.hero.y };
-    self.camera_push = .{ .command = command.origin, .start = start, .model = try runtime.camera_push.State.begin(command.push.?, &self.hero) };
+    self.camera_push = .{ .command = origin, .start = start, .model = try runtime.camera_push.State.begin(request, &self.hero) };
     return true;
 }
 
-fn applyWheel(self: *Session, binding: Binding, command: runtime.Command, state: *field.State) !bool {
+fn applyWheel(self: *Session, binding: Binding, action: native.WheelAction, state: *field.State) !bool {
     if (!binding.content.hasWheelMotion() or !self.initialization_done or binding.room_package == null) return false;
-    if (state.wheel_state == null and command.kind == .wheel_turn) state.wheel_state = .{};
+    if (state.wheel_state == null and action == .turn) state.wheel_state = .{};
     const wheel = if (state.wheel_state) |*present| present else return error.MissingWheelState;
     if (wheel.clock.phase != null) return error.WheelStillActive;
-    switch (command.kind) {
-        .wheel_restore => wheel.clock.restore(),
-        .wheel_turn => {
-            wheel.clock.turnFor(@intCast(command.updates.?));
+    switch (action) {
+        .restore => wheel.clock.restore(),
+        .turn => |duration| {
+            wheel.clock.turnFor(duration);
             wheel.sample = .{};
         },
-        .wheel_align => wheel.clock.alignToCenter(),
-        else => unreachable,
+        .align_center => wheel.clock.alignToCenter(),
     }
     return true;
 }
@@ -48,10 +48,10 @@ fn applyFieldEffect(self: *Session, binding: Binding, operation: runtime.FieldEf
     return true;
 }
 
-fn applyPlaceHero(self: *Session, binding: Binding, command: runtime.Command, state: *field.State) !bool {
+fn applyPlaceHero(self: *Session, binding: Binding, point: native.Point, state: *field.State) !bool {
     const package = binding.room_package orelse return false;
-    const x = command.x.?;
-    const y = command.y.?;
+    const x = point.x;
+    const y = point.y;
     const scenery = if (state.room_scenery) |*value| value else null;
     if (!package.rooms[state.room].canStandWithScenery(scenery, x, y)) return error.InvalidFieldEventTransition;
     self.hero = .{ .x = x, .y = y, .speed = self.hero.speed };
@@ -61,41 +61,42 @@ fn applyPlaceHero(self: *Session, binding: Binding, command: runtime.Command, st
     return true;
 }
 
-fn applyPan(self: *Session, binding: Binding, command: runtime.Command) !bool {
+fn applyPan(self: *Session, binding: Binding, pan: native.Pan) !bool {
     if (!binding.scripted_motion or !self.selected_program) return false;
     var camera: state_mod.ScriptedCamera = self.scripted_camera orelse .{};
-    camera.pan = .{ .dx = command.dx.?, .dy = command.dy.?, .remaining = command.updates.? };
+    camera.pan = .{ .dx = pan.dx, .dy = pan.dy, .remaining = pan.updates };
     try camera.validate();
     self.scripted_camera = camera;
     return true;
 }
 
-fn applyCue(self: *Session, binding: Binding, command: runtime.Command) bool {
+fn applyCue(self: *Session, binding: Binding, cue: u16, origin: u16) bool {
     const access = binding.audio orelse return false;
     const previous = access.initial_cached_command orelse return false;
-    if (!self.selected_program or !std.mem.eql(u8, self.instance.?.program_id, "vaa_room2_audience") or command.origin != 28 or command.cue != 0x422 or access.identity.len != 64 or !std.mem.eql(u8, access.audience_path, "audience.wav") or self.audio_cached_command != null or self.audio_request != null) return false;
+    if (!self.selected_program or !std.mem.eql(u8, self.instance.?.program_id, "vaa_room2_audience") or origin != 28 or cue != 0x422 or access.identity.len != 64 or !std.mem.eql(u8, access.audience_path, "audience.wav") or self.audio_cached_command != null or self.audio_request != null) return false;
     self.audio_identity = access.identity;
     self.audio_cached_command = 0x422;
     self.area_command = 0x422;
-    if (previous != 0x422) self.audio_request = .{ .batch = self.instance.?.pending.?.batch.id, .command = 0x422, .origin = command.origin, .track = .audience };
+    if (previous != 0x422) self.audio_request = .{ .batch = self.instance.?.pending.?.batch.id, .command = 0x422, .origin = origin, .track = .audience };
     self.schema = "suikoden-field-event/14";
     return true;
 }
 
-fn applyAreaAction(binding: Binding, command: runtime.Command, state: *field.State) !bool {
-    const action = command.area.?;
+fn applyAreaAction(binding: Binding, action: native.AreaAction, state: *field.State) !bool {
     if (binding.room_package == null) return false;
-    if (action.kind == .room_flag) {
-        try state.local_flags.orByte(action.id, action.bits);
-    } else if (action.isAuxiliaryPartyEdit()) {
-        var auxiliary = state.auxiliary_party orelse return error.MissingAuxiliaryPartyState;
-        field.editAuxiliaryParty(&auxiliary, action.kind == .auxiliary_party_add, action.character);
-        state.auxiliary_party = auxiliary;
-    } else return false;
+    switch (action) {
+        .room_flag => |flag| try state.local_flags.orByte(flag.index, flag.bits),
+        .auxiliary_party => |edit| {
+            var auxiliary = state.auxiliary_party orelse return error.MissingAuxiliaryPartyState;
+            field.editAuxiliaryParty(&auxiliary, edit.add, edit.character);
+            state.auxiliary_party = auxiliary;
+        },
+        .unsupported => return false,
+    }
     return true;
 }
 
-fn applyRoomTransition(self: *Session, binding: Binding, transition: runtime.RoomTransition, state: *field.State) !bool {
+fn enterRoom(self: *Session, binding: Binding, transition: runtime.RoomTransition, state: *field.State) !bool {
     const package = binding.room_package orelse return false;
     const room = package.roomIndex(transition.destination) orelse return error.UnknownEventRoom;
     const spawn: field.Point = .{ .x = transition.x, .y = transition.y };
@@ -117,7 +118,7 @@ fn applyRoomTransition(self: *Session, binding: Binding, transition: runtime.Roo
     return true;
 }
 
-fn applyWorldTransition(self: *Session, binding: Binding, transition: runtime.WorldTransition, state: *field.State) !bool {
+fn enterWorld(self: *Session, binding: Binding, transition: runtime.WorldTransition, state: *field.State) !bool {
     const package = binding.room_package orelse return false;
     const target: struct { room: []const u8, spawn: field.Point } = switch (transition) {
         .destination => |destination| .{
@@ -144,12 +145,14 @@ fn applyWorldTransition(self: *Session, binding: Binding, transition: runtime.Wo
     return true;
 }
 
-fn applyMoneyEdit(binding: Binding, command: runtime.Command, state: *field.State) bool {
+fn applyMoneyEdit(binding: Binding, operation: native.MoneyEdit, state: *field.State) bool {
     if (!binding.content.isCampaign()) return false;
-    const amt = command.amount.?;
-    switch (command.parameter.?) {
-        0, 3 => {
-            const sum = @as(u64, state.progress.money) + @as(u64, amt);
+    switch (operation) {
+        .add => |amount| {
+            // Known source divergence: field opcode 0x4C operation 3 uses an
+            // uncapped 32-bit add; this runtime retains the established
+            // max_money clamp. Compiler packet parity does not remove it.
+            const sum = @as(u64, state.progress.money) + @as(u64, amount);
             state.progress.money = @intCast(@min(sum, field.game_state.max_money));
         },
         1 => state.progress.money -|= amt,
@@ -160,80 +163,73 @@ fn applyMoneyEdit(binding: Binding, command: runtime.Command, state: *field.Stat
                 member.balloons = 0;
             }
         },
-        else => return false,
+        .unsupported => return false,
     }
     return true;
 }
 
-fn applyTileVariant(binding: Binding, command: runtime.Command, state: *field.State) bool {
+fn applyTileVariant(binding: Binding, operation: native.TileVariant, state: *field.State) bool {
     if (!binding.content.isCampaign()) return false;
-    const slot = command.index.? & 31;
-    switch (command.parameter.?) {
-        0 => state.tile_variants[slot] +%= 1,
-        1 => state.tile_variants[slot] -%= 1,
-        2 => {},
-        3 => state.tile_variants[slot] = command.value orelse 0,
-        else => return false,
+    const variant = &state.tile_variants[operation.slot];
+    switch (operation.change) {
+        .increment => variant.* +%= 1,
+        .decrement => variant.* -%= 1,
+        .keep => {},
+        .set => |value| variant.* = value,
     }
     return true;
 }
 
-pub noinline fn apply(self: *Session, binding: Binding, command: runtime.Command, state: *field.State) !bool {
-    switch (command.kind) {
-        .camera_push => return applyCameraPush(self, binding, command),
+pub noinline fn apply(self: *Session, binding: Binding, operation: native.Operation, origin: u16, state: *field.State) !bool {
+    switch (operation) {
         .hide_hero => return binding.content.hasHeroVisibility() and self.initialization_done and !self.hero.moving(),
-        .wheel_restore, .wheel_turn, .wheel_align => return applyWheel(self, binding, command, state),
-        .field_effect => return applyFieldEffect(self, binding, command.fieldEffectOperation() orelse return error.InvalidEventCommand),
-        .field_music => {
-            if (self.instance == null or binding.content.program(self.instance.?.program_id).?.entry != .initialization or command.music != .headquarters) return false;
+        .align_hero => |point| self.alignment = try motion.Alignment.start(self.hero.x, self.hero.y, point.x, point.y),
+        .place_hero => |point| return applyPlaceHero(self, binding, point, state),
+        .spawn_actor => |id| return actor_commands.applySpawnActor(self, binding, id),
+        .release_actor => |id| return actor_commands.applyReleaseActor(self, binding, id),
+        .place_actor => |placement| return actor_commands.applyPlaceActor(self, binding, placement),
+        .move_actor_axis => |move| return actor_commands.applyActorAxis(self, binding, move),
+        .actor_transition => |facing| return actor_commands.applyActorTransition(self, binding, facing),
+        .move_actor => |track| return actor_commands.queueMovement(self, binding, track),
+        .source_move_batch => |group| return actor_commands.applySourceMoveBatch(self, group, origin),
+        .descriptor_display => |edit| return actor_commands.applyDescriptorDisplay(self, binding, edit, origin),
+        .spatial_object_probe => return actor_commands.applySpatialObjectProbe(self, binding),
+        .descriptor_flags => return actor_commands.applyDescriptorFlags(self, binding, origin),
+        .queue_glyphs_a => return actor_commands.applyQueueGlyphs(self, binding, true),
+        .queue_glyphs_b => return actor_commands.applyQueueGlyphs(self, binding, false),
+        .open_fixed_box => |box| return dialogue_commands.applyOpenFixedBox(self, binding, box),
+        .open_box => |box| return dialogue_commands.applyOpenBox(self, binding, box, origin),
+        .close_box => |slot| return dialogue_commands.applyCloseBox(self, slot),
+        .start_or_wait_dialogue, .speaker => return dialogue_commands.applyDialoguePrefix(self, binding, origin),
+        .show_dialogue => |line| return dialogue_commands.show(self, binding, line),
+        .choice => |choice| return dialogue_commands.applyChoice(self, choice.box),
+        .camera_push => |request| return applyCameraPush(self, binding, request, origin),
+        .set_camera => |point| {
+            if (!binding.content.hasFadeIn() or !self.initialization_done) return false;
+            self.scripted_camera = .{ .scroll = .{ .x = point.x, .y = point.y }, .absolute = true };
+        },
+        .pan => |pan| return applyPan(self, binding, pan),
+        .field_music => |music| {
+            if (self.instance == null or binding.content.program(self.instance.?.program_id).?.entry != .initialization or music != .headquarters) return false;
             state.music = .headquarters;
         },
-        .set_camera => {
-            if (!binding.content.hasFadeIn() or !self.initialization_done) return false;
-            self.scripted_camera = .{ .scroll = .{ .x = command.x.?, .y = command.y.? }, .absolute = true };
-        },
-        .align_hero => self.alignment = try motion.Alignment.start(self.hero.x, self.hero.y, command.x.?, command.y.?),
-        .place_hero => return applyPlaceHero(self, binding, command, state),
-        .pan => return applyPan(self, binding, command),
-        .spawn_actor => return actor_commands.applySpawnActor(self, binding, command),
-        .release_actor => return actor_commands.applyReleaseActor(self, binding, command),
-        .place_actor => return actor_commands.applyPlaceActor(self, binding, command.actorPlacement() orelse return error.InvalidEventCommand),
-        .actor_x, .actor_y => return actor_commands.applyActorAxis(self, binding, command.actorAxisMove() orelse return error.InvalidEventCommand),
-        .actor_transition, .source_hero_transition => return actor_commands.applyActorTransition(self, binding, command.actorFacing() orelse return error.InvalidEventCommand),
-        .queue_track => return actor_commands.applyQueueTrack(self, binding, command),
-        .delay, .source_timer => {
-            const duration = command.updates orelse return false;
-            if (duration == 0 or self.delay_remaining != 0) return false;
-            self.delay_remaining = duration;
-        },
-        .cue => return applyCue(self, binding, command),
-        .play_sound => {
+        .cue => |cue| return applyCue(self, binding, cue, origin),
+        .play_sound => |cue| {
             if (binding.room_package == null) return false;
-            self.sound_effect = command.cue.?;
+            self.sound_effect = cue;
         },
-        .show_prop => {
+        .source_area_command => return false,
+        .field_effect => |effect| return applyFieldEffect(self, binding, effect),
+        .show_prop => |prop| {
             if (!binding.content.hasProps() or binding.room_package == null) return false;
-            state.shown_props |= @as(u64, 1) << command.prop.?;
+            state.shown_props |= @as(u64, 1) << prop;
         },
-        .scenery_stage, .scenery_restore, .scenery_append => {
+        .scenery => |mutation| {
             if (!binding.content.hasSceneryMutations() or !self.initialization_done) return false;
             const package = binding.room_package orelse return false;
-            const operation = command.sceneryOperation() orelse return error.InvalidFieldSceneryState;
-            try package.rooms[state.room].mutateScenery(&state.room_scenery, operation);
+            try package.rooms[state.room].mutateScenery(&state.room_scenery, mutation);
         },
-        .area_action => return applyAreaAction(binding, command, state),
-        .request_area_party_prefix => return actor_commands.applyRequestAreaPartyPrefix(self, command),
-        .queue_glyphs_a, .queue_glyphs_b => return actor_commands.applyQueueGlyphs(self, binding, command),
-        .open_fixed_box => return dialogue_commands.applyOpenFixedBox(self, binding, command),
-        .open_box => return dialogue_commands.applyOpenBox(self, binding, command),
-        .close_box => return dialogue_commands.applyCloseBox(self, command),
-        .start_or_wait_dialogue, .speaker => return dialogue_commands.applyDialoguePrefix(self, binding, command),
-        .text => return dialogue_commands.applyText(self, binding, command),
-        .choice => return dialogue_commands.applyChoice(self, command),
-        .source_move_batch => return actor_commands.applySourceMoveBatch(self, command),
-        .descriptor_display => return actor_commands.applyDescriptorDisplay(self, binding, command),
-        .spatial_object_probe => return actor_commands.applySpatialObjectProbe(self, binding, command),
-        .descriptor_flags => return actor_commands.applyDescriptorFlags(self, binding, command),
+        .area_action => |action| return applyAreaAction(binding, action, state),
         .fade_in => {
             if (!self.initialization_done or !binding.content.hasFadeIn()) return false;
             try self.fade_state.requestIn();
@@ -243,33 +239,40 @@ pub noinline fn apply(self: *Session, binding: Binding, command: runtime.Command
             if (!self.initialization_done) return false;
             try self.fade_state.request();
         },
-        .room_transition => return applyRoomTransition(self, binding, command.roomTransition() orelse return error.InvalidEventCommand, state),
-        .world_transition => return applyWorldTransition(self, binding, command.worldTransition() orelse return error.InvalidEventCommand, state),
-        .room_flag_clear => {
-            if (binding.room_package == null) return false;
-            const index = command.index.?;
-            if (index >= state.local_flags.values.len) return false;
-            state.local_flags.values[index] &= ~command.mask.?;
-        },
-        .money_edit => return applyMoneyEdit(binding, command, state),
-        .tile_variant => return applyTileVariant(binding, command, state),
-        .auto_route => {
+        .tile_variant => |variant| return applyTileVariant(binding, variant, state),
+        .enter_room => |entry| return enterRoom(self, binding, entry, state),
+        .enter_world => |destination| return enterWorld(self, binding, destination, state),
+        .auto_route => |route| {
             if (!binding.content.isCampaign()) return false;
-            state.auto_route_id = if (command.value.? == 255) null else command.value.?;
+            state.auto_route_id = route;
         },
-        .service => {
-            if (!binding.content.isCampaign()) return false;
-            state.pending_service = .{ .kind = command.fieldService().?, .id = command.index orelse 0, .shop_items = command.shop_items };
+        .money_edit => |edit| return applyMoneyEdit(binding, edit, state),
+        .grant_item => {}, // The pump commits staged inventory and story writes together.
+        .request_area_party_prefix => |prefix| return actor_commands.applyRequestAreaPartyPrefix(self, prefix),
+        .party_restore, .recruit_toggle, .recruit_mark_loaded => {},
+        .room_flag_clear => |flag| {
+            if (binding.room_package == null or flag.index >= state.local_flags.values.len) return false;
+            state.local_flags.values[flag.index] &= ~flag.mask;
         },
-        .special_checkpoint => {
+        .world_mode, .soul_eater_advance, .story_or, .story_andnot, .sequence_input => {},
+        .wheel => |action| return applyWheel(self, binding, action, state),
+        .open_service => |request| {
             if (!binding.content.isCampaign()) return false;
-            state.pending_checkpoint = .{ .selector = command.selector.?, .code = command.code orelse 0 };
+            state.pending_service = .{ .kind = request.facility, .id = request.id, .shop_items = request.shop_items };
+        },
+        .special_checkpoint => |checkpoint| {
+            if (!binding.content.isCampaign()) return false;
+            state.pending_checkpoint = .{ .selector = checkpoint.selector, .code = checkpoint.code };
+        },
+        .inn_stay => {},
+        .delay, .source_timer => |duration| {
+            if (duration == 0 or self.delay_remaining != 0) return false;
+            self.delay_remaining = duration;
         },
         .end_stream => if (self.field_effect) |effect| {
-            // shortcut: effects finish within this stream; add visit ownership for a source that outlives it.
+            // Effects finish within their event stream.
             if (effect.model.clock.callback != null) return error.FieldEffectStillActive;
         },
-        .world_mode, .soul_eater_advance, .recruit_toggle, .recruit_mark_loaded, .chest_grant, .inn_stay, .party_restore, .story_or, .story_andnot, .sequence_input => {}, // Progress and branch effects commit in pump below.
         else => return false,
     }
     return true;

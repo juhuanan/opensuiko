@@ -18,6 +18,8 @@ test "recruitment registration refreshes the castle tier" {
 }
 
 test "camera push IR requires its capability and holds the issuing command" {
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
     const request: runtime.camera_push.Request = .{ .dx = -16, .dy = -8, .updates = 8, .repeats = 1 };
     var commands = [_]runtime.Command{
         .{ .kind = .camera_push, .push = request, .wait = .{ .kind = .camera_push, .id = "camera_push" } },
@@ -30,6 +32,7 @@ test "camera push IR requires its capability and holds the issuing command" {
         .forward_branches = true,
         .programs = &.{.{ .id = "push", .entry = .ordinary, .entity = 0, .trigger = .none, .commands = &commands }},
     };
+    content = try content.prepare(program_arena.allocator());
     try content.validate();
     var story = try runtime.StoryState.init(&.{content});
     var instance = try runtime.start(content, &story, "push");
@@ -58,6 +61,7 @@ test "camera push IR requires its capability and holds the issuing command" {
 fn load(comptime T: type, path: []const u8) !std.json.Parsed(T) {
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, .limited(1024 * 1024));
     defer allocator.free(bytes);
+    if (T == runtime.Content) return runtime.Content.load(allocator, bytes, .{ .allocate = .alloc_always });
     return std.json.parseFromSlice(T, allocator, bytes, .{ .allocate = .alloc_always });
 }
 
@@ -150,7 +154,7 @@ test "battle dice and party selection requests remain isolated across a core res
             .{ .kind = .story_or, .flag = .{ .id = "scenario_0001", .mask = 2 } },
             .{ .kind = .end_stream },
         };
-        const content: runtime.Content = .{
+        var content: runtime.Content = .{
             .schema = if (request.kind == .party_select) runtime.party_select_schema else runtime.campaign_schema,
             .id = "battle_test",
             .content_sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
@@ -162,6 +166,9 @@ test "battle dice and party selection requests remain isolated across a core res
             legacy.schema = runtime.field_effect_schema;
             try std.testing.expectError(error.InvalidEventCommand, legacy.validate());
         }
+        var program_arena = std.heap.ArenaAllocator.init(allocator);
+        defer program_arena.deinit();
+        content = try content.prepare(program_arena.allocator());
         var story = try runtime.StoryState.init(&.{content});
         var instance = try runtime.start(content, &story, "battle_test");
         const prefix = (try runtime.step(content, &instance, &story, .{})).batch.?;
@@ -223,6 +230,8 @@ test "village world exit commits its story prefix before waiting and resumes onc
 }
 
 test "castle tier branches resume at the matching transition" {
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
     const commands: []const runtime.Command = &.{
         .{ .kind = .branch_castle_tier, .targets = &.{ 1, 3, 5 } },
         .{ .kind = .room_transition, .destination = "lower", .x = 8, .y = 8 },
@@ -231,12 +240,13 @@ test "castle tier branches resume at the matching transition" {
         .{ .kind = .end_stream },
         .{ .kind = .room_transition, .destination = "upper", .x = 8, .y = 8 },
     };
-    const content: runtime.Content = .{
+    const raw_content: runtime.Content = .{
         .schema = runtime.branch_history_schema,
         .id = "castle_entry",
         .content_sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
         .programs = &.{.{ .id = "castle_entry", .entry = .ordinary, .entity = 0, .trigger = .none, .commands = commands }},
     };
+    const content = try raw_content.prepare(program_arena.allocator());
     for ([_][]const u8{ "lower", "lower", "lower", "middle", "upper" }, 0..) |room, tier| {
         var story = try runtime.StoryState.init(&.{content});
         story.castle_tier = @intCast(tier);
@@ -252,6 +262,8 @@ test "castle tier branches resume at the matching transition" {
 }
 
 test "inline room transition waits, commits once and exits without a second terminal" {
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
     const commands = [_]runtime.Command{
         .{ .kind = .continue_tick },
         .{ .kind = .story_or, .flag = .{ .id = "scenario_0015", .mask = 0x40 } },
@@ -259,7 +271,8 @@ test "inline room transition waits, commits once and exits without a second term
     };
     const programs = [_]runtime.Program{.{ .id = "transition_test", .entry = .ordinary, .entity = 7, .trigger = .none, .commands = &commands }};
     const values = [_]runtime.StoryValue{.{ .id = "scenario_0015", .storage = .scenario, .byte_index = 15, .initial = 0x28 }};
-    const content: runtime.Content = .{ .schema = runtime.schema, .id = "transition_test", .content_sha256 = "0000000000000000000000000000000000000000000000000000000000000000", .story_values = &values, .programs = &programs };
+    const raw_content: runtime.Content = .{ .schema = runtime.schema, .id = "transition_test", .content_sha256 = "0000000000000000000000000000000000000000000000000000000000000000", .story_values = &values, .programs = &programs };
+    const content = try raw_content.prepare(program_arena.allocator());
     var story = try runtime.StoryState.init(&.{content});
     var instance = try runtime.start(content, &story, "transition_test");
     const prefix = (try runtime.step(content, &instance, &story, .{})).batch.?;
@@ -452,6 +465,9 @@ test "initialization keeps source order, one pump, story gate and resumable yiel
     var prop_content = reviewContent(&.{.{ .id = "ladder_init", .entry = .initialization, .entity = 5, .trigger = .none, .commands = &prop_commands }});
     prop_content.schema = runtime.prop_schema;
     var prop_story = try runtime.StoryState.init(&.{prop_content});
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
+    prop_content = try prop_content.prepare(program_arena.allocator());
     var prop_instance = try runtime.start(prop_content, &prop_story, "ladder_init");
     const prop_batch = (try runtime.step(prop_content, &prop_instance, &prop_story, .{})).batch.?;
     try std.testing.expectEqual(@as(u16, 1), prop_batch.effect_count);
@@ -818,6 +834,9 @@ test "identity, missing references and malformed cycles fail without mutation" {
         .commands = &cycle_commands,
     }};
     cyclic.programs = &cycle_program;
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
+    cyclic = try cyclic.prepare(program_arena.allocator());
     var cycle = try runtime.start(cyclic, &story, "cycle");
     const cycle_before = cycle;
     try std.testing.expectError(error.EventCycleBound, runtime.step(cyclic, &cycle, &story, .{}));
@@ -833,7 +852,64 @@ fn reviewContent(programs: []const runtime.Program) runtime.Content {
     };
 }
 
+test "event asset lowering keeps serialized identity and resolves combat launch types" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const memory = arena.allocator();
+    const commands = [_]runtime.Command{
+        .{ .kind = .battle, .battle = "encounter" },
+        .{ .kind = .battle, .battle = "duel:trial" },
+        .{ .kind = .battle, .battle = "war:trial" },
+        .{ .kind = .battle, .battle = "ending:credits" },
+        .{ .kind = .end_stream },
+    };
+    const source = reviewContent(&.{.{ .id = "p", .entry = .ordinary, .entity = 0, .trigger = .none, .commands = &commands }});
+    const bytes = try std.json.Stringify.valueAlloc(memory, source, .{});
+    const loaded = try runtime.Content.load(allocator, bytes, .{ .allocate = .alloc_always });
+    defer loaded.deinit();
+    const program = loaded.value.program("p").?;
+    try std.testing.expect(program.sameSource(source.programs[0]));
+    try std.testing.expectEqualStrings(bytes, try std.json.Stringify.valueAlloc(memory, loaded.value, .{}));
+    const instructions = try program.instructions();
+    try std.testing.expectEqualStrings("encounter", instructions[0].operation.start_battle.launch.battle);
+    try std.testing.expectEqualStrings("trial", instructions[1].operation.start_battle.launch.duel);
+    try std.testing.expectEqualStrings("trial", instructions[2].operation.start_battle.launch.war);
+    try std.testing.expectEqual(.ending, std.meta.activeTag(instructions[3].operation.start_battle.launch));
+    try std.testing.expect(instructions[4].ends_stream);
+}
+
+test "typed text queue waits preserve whether the queue is released" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const source = reviewContent(&.{.{
+        .id = "p",
+        .entry = .ordinary,
+        .entity = 0,
+        .trigger = .none,
+        .commands = &.{
+            .{ .kind = .wait_text_queue_empty },
+            .{ .kind = .wait_text_queue_drain_and_release },
+            .{ .kind = .end_stream },
+        },
+    }});
+    const content = try source.prepare(arena.allocator());
+    const instructions = try content.program("p").?.instructions();
+    var story: runtime.StoryState = .{};
+    var instance = try runtime.start(content, &story, "p");
+    for (instructions[0..2], 0..) |instruction, index| {
+        const wait = instruction.operation.wait;
+        try std.testing.expectEqual(index == 1, wait.release_party_queue);
+        try std.testing.expectEqual(.text_queue, wait.condition.kind);
+        try std.testing.expectEqual(.waiting, (try runtime.step(content, &instance, &story, .{})).status);
+        try std.testing.expectEqual(index, instance.execution.pc);
+        try std.testing.expect((try runtime.step(content, &instance, &story, .{ .completions = &.{"text_queue"} })).batch == null);
+        try std.testing.expectEqual(index + 1, instance.execution.pc);
+    }
+}
+
 test "wheel music requires its namespace and emits an isolated receipt" {
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
     const commands = [_]runtime.Command{ .{ .kind = .field_music, .music = .wheel }, .{ .kind = .end_stream } };
     const programs = [_]runtime.Program{.{ .id = "p", .entry = .ordinary, .entity = 0, .trigger = .none, .commands = &commands }};
     var content = reviewContent(&programs);
@@ -841,6 +917,7 @@ test "wheel music requires its namespace and emits an isolated receipt" {
     try std.testing.expectError(error.InvalidEventCommand, content.validate());
     content.schema = runtime.wheel_music_schema;
     try content.validate();
+    content = try content.prepare(program_arena.allocator());
     var story = try runtime.StoryState.init(&.{content});
     var instance = try runtime.start(content, &story, "p");
     const batch = (try runtime.step(content, &instance, &story, .{})).batch.?;
@@ -850,6 +927,8 @@ test "wheel music requires its namespace and emits an isolated receipt" {
 }
 
 test "scene experience requires its namespace and emits an isolated receipt" {
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
     const commands = [_]runtime.Command{ .{ .kind = .party_gain_experience }, .{ .kind = .party_lose_experience }, .{ .kind = .end_stream } };
     const programs = [_]runtime.Program{.{ .id = "p", .entry = .ordinary, .entity = 0, .trigger = .none, .commands = &commands }};
     var content = reviewContent(&programs);
@@ -857,6 +936,7 @@ test "scene experience requires its namespace and emits an isolated receipt" {
     try std.testing.expectError(error.InvalidEventCommand, content.validate());
     content.schema = runtime.party_experience_schema;
     try content.validate();
+    content = try content.prepare(program_arena.allocator());
     var story = try runtime.StoryState.init(&.{content});
     var instance = try runtime.start(content, &story, "p");
     const first = (try runtime.step(content, &instance, &story, .{})).batch.?;
@@ -868,6 +948,8 @@ test "scene experience requires its namespace and emits an isolated receipt" {
 }
 
 test "blocked open emits staged close once and rechecks after acknowledgement" {
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
     const commands = [_]runtime.Command{
         .{ .kind = .continue_tick },
         .{ .kind = .close_box, .box = 0 },
@@ -875,7 +957,8 @@ test "blocked open emits staged close once and rechecks after acknowledgement" {
         .{ .kind = .end_stream },
     };
     const programs = [_]runtime.Program{.{ .id = "p", .entry = .ordinary, .entity = 0, .trigger = .none, .commands = &commands }};
-    const content = reviewContent(&programs);
+    const raw_content = reviewContent(&programs);
+    const content = try raw_content.prepare(program_arena.allocator());
     var story = try runtime.StoryState.init(&.{content});
     var instance = try runtime.start(content, &story, "p");
     const closed = try runtime.step(content, &instance, &story, .{});
@@ -909,6 +992,8 @@ test "blocked open emits staged close once and rechecks after acknowledgement" {
 }
 
 test "canonical story identities and adjacent upper bytes validate before mutation" {
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
     const commands = [_]runtime.Command{
         .{ .kind = .story_or, .flag = .{ .id = "scenario_0239", .mask = 32 } },
         .{ .kind = .end_stream },
@@ -920,6 +1005,7 @@ test "canonical story identities and adjacent upper bytes validate before mutati
         .{ .id = "scenario_0239", .storage = .scenario, .byte_index = 239, .initial = 8 },
     };
     try runtime.validate(content);
+    content = try content.prepare(program_arena.allocator());
     var story = try runtime.StoryState.init(&.{content});
     var instance = try runtime.start(content, &story, "p");
     const result = try runtime.step(content, &instance, &story, .{});
@@ -944,17 +1030,21 @@ test "canonical story identities and adjacent upper bytes validate before mutati
 }
 
 test "unterminated programs and invalid cursors fail before mutation" {
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
     const unterminated_commands = [_]runtime.Command{.{ .kind = .label }};
     const unterminated_programs = [_]runtime.Program{.{ .id = "p", .entry = .ordinary, .entity = 0, .trigger = .none, .commands = &unterminated_commands }};
     const unterminated = reviewContent(&unterminated_programs);
     try std.testing.expectError(error.InvalidEventProgram, runtime.validate(unterminated));
     var story: runtime.StoryState = .{};
     try std.testing.expectError(error.InvalidEventProgram, runtime.StoryState.init(&.{unterminated}));
-    try std.testing.expectError(error.InvalidEventProgram, runtime.start(unterminated, &story, "p"));
+    try std.testing.expectError(error.InvalidEventProgram, unterminated.prepare(program_arena.allocator()));
 
     const commands = [_]runtime.Command{ .{ .kind = .label }, .{ .kind = .end_stream } };
     const programs = [_]runtime.Program{.{ .id = "p", .entry = .ordinary, .entity = 0, .trigger = .none, .commands = &commands }};
-    const content = reviewContent(&programs);
+    const raw_content = reviewContent(&programs);
+    try std.testing.expectError(error.EventContentNotPrepared, runtime.start(raw_content, &story, "p"));
+    const content = try raw_content.prepare(program_arena.allocator());
     var instance = try runtime.start(content, &story, "p");
     instance.execution.pc = commands.len;
     const before = instance;
@@ -1023,6 +1113,8 @@ test "scene actor lifetime starts absent and preserves creation and release acro
 }
 
 test "wheel motion branches all seven results under the existing reloop policy" {
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
     const commands = [_]runtime.Command{
         .{ .kind = .wheel_spin },
         .{ .kind = .branch_wheel, .targets = &.{ 2, 4, 6, 8, 10, 12, 14 } },
@@ -1056,7 +1148,9 @@ test "wheel motion branches all seven results under the existing reloop policy" 
         content.schema = case.namespace;
         content.forward_branches = case.forward_branches;
         programs[0].commands = if (case.forward_branches == false) &backward_graph else &commands;
+        content.programs = &programs;
         try content.validate();
+        content = try content.prepare(program_arena.allocator());
         for (0..7) |outcome| {
             var story = try runtime.StoryState.init(&.{content});
             var instance = try runtime.start(content, &story, "p");
@@ -1142,12 +1236,15 @@ test "wheel timed controls preserve zero operand and reject durations above one 
 }
 
 test "Hero visibility follows acknowledged release and restoration across serialization" {
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
     const commands = [_]runtime.Command{ .{ .kind = .hide_hero }, .{ .kind = .wait_for_accept }, .{ .kind = .place_hero, .x = 168, .y = 328 }, .{ .kind = .end_stream } };
     const programs = [_]runtime.Program{.{ .id = "p", .entry = .ordinary, .entity = 3, .trigger = .none, .commands = &commands }};
     var content = reviewContent(&programs);
     content.schema = runtime.item_overload_schema;
     try std.testing.expectError(error.InvalidEventCommand, content.validate());
     content.schema = runtime.hero_visibility_schema;
+    content = try content.prepare(program_arena.allocator());
     var story = try runtime.StoryState.init(&.{content});
     var instance = try runtime.start(content, &story, "p");
     const hidden = (try runtime.step(content, &instance, &story, .{})).batch.?;
@@ -1165,12 +1262,15 @@ test "Hero visibility follows acknowledged release and restoration across serial
 }
 
 test "item overload holds its isolated receipt until the modal closes" {
+    var program_arena = std.heap.ArenaAllocator.init(allocator);
+    defer program_arena.deinit();
     const commands = [_]runtime.Command{ .{ .kind = .item_overload, .item_name = "medicine" }, .{ .kind = .end_stream } };
     const programs = [_]runtime.Program{.{ .id = "p", .entry = .ordinary, .entity = 0, .trigger = .none, .commands = &commands }};
     var content = reviewContent(&programs);
     content.schema = runtime.wheel_motion_schema;
     try std.testing.expectError(error.InvalidEventCommand, content.validate());
     content.schema = runtime.item_overload_schema;
+    content = try content.prepare(program_arena.allocator());
     var story = try runtime.StoryState.init(&.{content});
     var instance = try runtime.start(content, &story, "p");
     const request = (try runtime.step(content, &instance, &story, .{})).batch.?;

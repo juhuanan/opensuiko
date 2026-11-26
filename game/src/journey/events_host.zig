@@ -106,28 +106,25 @@ pub fn beginScriptedBattle(state: *journey.State, event: *field_events.Session, 
     try event.validate(binding);
     const request = event.queuedBattle() orelse return error.MissingScriptedBattleRequest;
     try checkScriptedBattleField(state, event, binding);
-    if (std.mem.startsWith(u8, request.id, "war:")) {
-        const seed: u32 = @truncate(state.elapsed_ticks +% 1);
-        try modes.startWarById(state, std.heap.page_allocator, request.id["war:".len..], if (seed == 0) 1 else seed);
-        state.scripted_battle = .{ .owner = event, .request = event.takeBattle().?, .opening = false };
-        return;
+    const effect = event.instance.?.pendingEffect(binding.content) orelse return error.MissingScriptedBattleRequest;
+    if (effect.operation != .start_battle) return error.MissingScriptedBattleRequest;
+    var opening_battle = false;
+    switch (effect.operation.start_battle.launch) {
+        .war => |id| {
+            const seed: u32 = @truncate(state.elapsed_ticks +% 1);
+            try modes.startWarById(state, std.heap.page_allocator, id, if (seed == 0) 1 else seed);
+        },
+        .duel => |id| try modes.startDuelById(state, std.heap.page_allocator, id),
+        .ending => try modes.startEnding(state, std.heap.page_allocator),
+        .battle => |id| {
+            const encounter = battle_flow.encounterIndex(state.combat.content, id) orelse return error.UnknownEncounter;
+            opening_battle = if (state.room_battles) |rooms|
+                event == &rooms.session and rooms.isOpeningBattle(binding.room, request.receipt.program)
+            else
+                false;
+            try battle_flow.beginCombat(state, encounter);
+        },
     }
-    if (std.mem.startsWith(u8, request.id, "duel:")) {
-        try modes.startDuelById(state, std.heap.page_allocator, request.id["duel:".len..]);
-        state.scripted_battle = .{ .owner = event, .request = event.takeBattle().?, .opening = false };
-        return;
-    }
-    if (std.mem.startsWith(u8, request.id, "ending:")) {
-        try modes.startEnding(state, std.heap.page_allocator);
-        state.scripted_battle = .{ .owner = event, .request = event.takeBattle().?, .opening = false };
-        return;
-    }
-    const encounter = battle_flow.encounterIndex(state.combat.content, request.id) orelse return error.UnknownEncounter;
-    const opening_battle = if (state.room_battles) |rooms|
-        event == &rooms.session and rooms.isOpeningBattle(binding.room, request.receipt.program)
-    else
-        false;
-    try battle_flow.beginCombat(state, encounter);
     state.scripted_battle = .{ .owner = event, .request = event.takeBattle().?, .opening = opening_battle };
 }
 
@@ -135,14 +132,14 @@ pub fn resumeScriptedBattle(state: *journey.State, event: *field_events.Session,
     const active = state.scripted_battle orelse return error.MissingScriptedBattleRequest;
     const result = active.confirmed orelse return error.ScriptedBattleNotReady;
     if (active.owner != event) return error.ScriptedBattleFieldMismatch;
-    const special_mode: ?journey.Mode = if (std.mem.startsWith(u8, active.request.id, "war:"))
-        .war
-    else if (std.mem.startsWith(u8, active.request.id, "duel:"))
-        .duel
-    else if (std.mem.startsWith(u8, active.request.id, "ending:"))
-        .ending
-    else
-        null;
+    const effect = (event.instance orelse return error.MissingScriptedBattleRequest).pendingEffect(binding.content) orelse return error.MissingScriptedBattleRequest;
+    if (effect.operation != .start_battle) return error.MissingScriptedBattleRequest;
+    const special_mode: ?journey.Mode = switch (effect.operation.start_battle.launch) {
+        .war => .war,
+        .duel => .duel,
+        .ending => .ending,
+        .battle => null,
+    };
     if (special_mode) |mode| {
         const has_active = switch (mode) {
             .war => state.active_war != null,

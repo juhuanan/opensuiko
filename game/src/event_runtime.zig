@@ -5,6 +5,7 @@ pub const schema_versions = @import("event_runtime/schema.zig");
 const story_mod = @import("event_runtime/story.zig");
 const validate_mod = @import("event_runtime/validate.zig");
 const vm = @import("event_runtime/vm.zig");
+pub const native = @import("event_runtime/instruction.zig");
 
 pub const schema = schema_versions.schema;
 pub const campaign_schema = schema_versions.campaign_schema;
@@ -641,6 +642,19 @@ pub const Command = struct {
     }
 };
 
+pub const CompiledProgram = struct {
+    instructions: []const native.Instruction,
+    tracks_branches: bool,
+
+    pub fn jsonParse(_: std.mem.Allocator, _: anytype, _: std.json.ParseOptions) !CompiledProgram {
+        return error.UnexpectedToken;
+    }
+
+    pub fn jsonParseFromValue(_: std.mem.Allocator, _: std.json.Value, _: std.json.ParseOptions) !CompiledProgram {
+        return error.UnexpectedToken;
+    }
+};
+
 pub const Program = struct {
     id: []const u8,
     entry: enum { ordinary, initialization },
@@ -651,10 +665,26 @@ pub const Program = struct {
     commands: []const Command,
     owner_actor: ?[]const u8 = null,
     owner_actors: ?[]const []const u8 = null,
+    compiled: ?CompiledProgram = null,
+
+    pub fn instructions(self: Program) ![]const native.Instruction {
+        const compiled = self.compiled orelse return error.EventContentNotPrepared;
+        if (compiled.instructions.len != self.commands.len) return error.InvalidEventProgram;
+        return compiled.instructions;
+    }
+
+    pub fn sameSource(self: Program, other: Program) bool {
+        inline for (comptime std.meta.fieldNames(Program)) |name| {
+            if (comptime std.mem.eql(u8, name, "compiled")) continue;
+            if (!validate_mod.semanticEqual(@field(self, name), @field(other, name))) return false;
+        }
+        return true;
+    }
 
     pub fn jsonStringify(self: Program, writer: anytype) !void {
         try writer.beginObject();
         inline for (comptime std.meta.fieldNames(Program)) |name| {
+            if (comptime std.mem.eql(u8, name, "compiled")) continue;
             if (comptime !std.mem.eql(u8, name, "owner_actor") and !std.mem.eql(u8, name, "owner_actors")) {
                 try writer.objectField(name);
                 try writer.write(@field(self, name));
@@ -677,6 +707,37 @@ pub const Content = struct {
     tracks: []const Track = &.{},
     programs: []const Program,
     forward_branches: ?bool = null,
+
+    pub fn load(allocator: std.mem.Allocator, bytes: []const u8, options: std.json.ParseOptions) !std.json.Parsed(Content) {
+        var parsed = try std.json.parseFromSlice(Content, allocator, bytes, options);
+        errdefer parsed.deinit();
+        parsed.value = try parsed.value.prepare(parsed.arena.allocator());
+        return parsed;
+    }
+
+    /// The caller owns the allocator and the serialized content backing these instructions.
+    pub fn prepare(self: Content, allocator: std.mem.Allocator) !Content {
+        try self.validate();
+        const programs = try allocator.dupe(Program, self.programs);
+        var prepared: usize = 0;
+        errdefer {
+            for (programs[0..prepared]) |entry| allocator.free(entry.compiled.?.instructions);
+            allocator.free(programs);
+        }
+        for (programs) |*entry| {
+            const instructions = try allocator.alloc(native.Instruction, entry.commands.len);
+            for (instructions, entry.commands, 0..) |*instruction, command, index| {
+                var source = command;
+                source.origin = @intCast(index);
+                instruction.* = native.Instruction.lower(source);
+            }
+            entry.compiled = .{ .instructions = instructions, .tracks_branches = self.tracksBranchHistory(entry.*) };
+            prepared += 1;
+        }
+        var result = self;
+        result.programs = programs;
+        return result;
+    }
 
     pub fn program(self: Content, id: []const u8) ?Program {
         for (self.programs) |entry| if (std.mem.eql(u8, entry.id, id)) return entry;
@@ -835,6 +896,7 @@ pub const Execution = vm.Execution;
 pub const BranchPath = vm.BranchPath;
 pub const CommandHistory = vm.CommandHistory;
 pub const EventBatch = vm.EventBatch;
+pub const Effect = vm.Effect;
 pub const PendingBatch = vm.PendingBatch;
 pub const Instance = vm.Instance;
 pub const StepResult = vm.StepResult;

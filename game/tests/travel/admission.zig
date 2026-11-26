@@ -64,12 +64,12 @@ fn loadContents(allocator: std.mem.Allocator, scene_id: []const u8) !Contents {
     };
     errdefer result.bundle.deinit();
     for (result.bundle.value.contents) |record| if (record.content) |content| {
-        result.values[result.count] = content;
+        result.values[result.count] = try content.prepare(result.bundle.arena.allocator());
         result.count += 1;
     };
     const external = try readFile(allocator, "game/assets/events/vb6_room6_field_host.json");
     defer allocator.free(external);
-    result.external = try std.json.parseFromSlice(runtime.Content, allocator, external, .{ .allocate = .alloc_always });
+    result.external = try runtime.Content.load(allocator, external, .{ .allocate = .alloc_always });
     result.values[result.count] = result.external.value;
     result.count += 1;
     return result;

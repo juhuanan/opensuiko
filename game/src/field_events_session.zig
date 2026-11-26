@@ -91,7 +91,10 @@ pub noinline fn tickPad(self: *Session, binding: Binding, state: *field.State, p
     }
     if (self.blocker != null) return .blocked;
     if (self.instance == null) return .idle;
-    if (self.instance.?.pendingBattle() != null or self.instance.?.pendingFixedDice() or self.instance.?.pendingPartySelect() or self.instance.?.pendingItemOverload()) return .running;
+    if (self.instance.?.pendingEffect(binding.content)) |effect| switch (effect.operation) {
+        .start_battle, .fixed_dice, .party_select, .item_overload => return .running,
+        else => {},
+    };
     if (!self.instance.?.execution.active and self.instance.?.pending == null) return .idle;
     var next = self.*;
     var next_state_progress: field.game_state.Progress = undefined;
