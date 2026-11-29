@@ -1,6 +1,5 @@
 const std = @import("std");
 pub const filename = "settings.zon";
-pub const legacy_filename = "settings.json";
 pub const Value = struct {
     schema: []const u8 = "suikoden-settings/1",
     music: u8 = 8,
@@ -28,10 +27,7 @@ pub const Value = struct {
     }
 };
 pub fn read(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir) !Value {
-    const bytes = directory.readFileAlloc(io, filename, allocator, .limited(4096)) catch |err| switch (err) {
-        error.FileNotFound => return readLegacyJson(io, allocator, directory),
-        else => return err,
-    };
+    const bytes = try directory.readFileAlloc(io, filename, allocator, .limited(4096));
     defer allocator.free(bytes);
     const source = try allocator.allocSentinel(u8, bytes.len, 0);
     defer allocator.free(source);
@@ -50,16 +46,6 @@ pub fn read(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir) !Va
     return value;
 }
 
-fn readLegacyJson(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir) !Value {
-    const bytes = try directory.readFileAlloc(io, legacy_filename, allocator, .limited(4096));
-    defer allocator.free(bytes);
-    const parsed = try std.json.parseFromSlice(Value, allocator, bytes, .{});
-    defer parsed.deinit();
-    try parsed.value.validate();
-    var value = parsed.value;
-    value.schema = "suikoden-settings/1";
-    return value;
-}
 pub fn write(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir, value: Value) !void {
     try value.validate();
     const bytes = try std.fmt.allocPrint(allocator, "{f}", .{std.zon.fmt(value, .{})});
