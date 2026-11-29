@@ -18,7 +18,6 @@ const TestState = struct {
     rules: items.Rules,
     members: [1]game_state.Member,
     state: field.State,
-    progress: field.game_state.Progress,
     adapter: service_engines.Adapter,
 };
 
@@ -60,13 +59,12 @@ fn initState(t: *TestState, money: u32) void {
         .goods = &.{},
         .stock = &.{ .medicine, .antitoxin },
     };
-    t.progress = .{ .money = money, .party = .init(t.members[0..1]) };
     t.state = .{
         .room = 0,
         .x = 0,
         .y = 0,
         .destination = .{ .x = 0, .y = 0 },
-        .progress = &t.progress,
+        .progress = .{ .money = money, .party = .init(t.members[0..1]) },
         .item_rules = t.rules,
     };
     t.adapter = .{ .state = &t.state };

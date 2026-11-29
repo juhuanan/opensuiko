@@ -173,7 +173,7 @@ fn drawScene(context: *const ui.Context, state: battle.State, atlas: rl.Texture2
     };
     if (minimum_depth == null) drawSpellVfx(state, data);
 }
-// Actor/background pass only; shares draw() camera and sampling, excludes placeholder VFX.
+// Actor/background pass only; shares draw(context, ) camera and sampling, excludes placeholder VFX.
 pub fn pixels(allocator: std.mem.Allocator, state: battle.State, atlas: []const rl.Color, floor: []const rl.Color) ![]rl.Color {
     for (0..state.partyCount() + state.enemyCount()) |index| if (state.spellReaction(index)) |reaction| if (reaction.entry != null) return error.SpellReactionAtlasRequired;
     const data = battle.layout.sceneArt(state);

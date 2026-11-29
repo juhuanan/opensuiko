@@ -39,7 +39,7 @@ pub const Binding = struct {
     members: []const []const u8,
     owner_program: []const u8,
     recipient_program: []const u8,
-    initial_camera: ?InitialCamera,
+    initial_camera: ?InitialCamera = null,
     recipient_dispatch_signal: u16,
     damage_signal: u16,
     ready_signal: u16,

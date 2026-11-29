@@ -5,6 +5,7 @@
 //! limits and explicit blockers.  No original address, LBA or offset reaches
 //! gameplay code.
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema_id = "suikoden-service-callers/1";
 pub const max_json_bytes = 1024 * 1024;
@@ -216,9 +217,11 @@ fn serviceFamily(services: []const Service, id: ServiceId) ServiceFamily {
     unreachable;
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub const ParsedPacket = zon_load.Parsed(Packet);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPacket {
     if (bytes.len == 0 or bytes.len > max_json_bytes) return error.ServiceCallerPacketTooLarge;
-    const parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

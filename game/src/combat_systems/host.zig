@@ -27,6 +27,7 @@ const std = @import("std");
 const poses_mod = @import("poses/root.zig");
 const effects_mod = @import("effects/root.zig");
 const camera_mod = @import("camera/root.zig");
+const zon_load = @import("zon_load");
 const dialogue_mod = @import("dialogue/root.zig");
 const menu_mod = @import("menu/root.zig");
 const audio_mod = @import("audio/root.zig");
@@ -85,9 +86,9 @@ pub const AudioSink = struct {
 pub const Host = struct {
     allocator: std.mem.Allocator,
     poses: poses_mod.Catalogue,
-    effects: std.json.Parsed(effects_mod.Packet),
-    camera: std.json.Parsed(camera_mod.Packet),
-    dialogue: std.json.Parsed(dialogue_mod.model.Pipeline),
+    effects: zon_load.Parsed(effects_mod.Packet),
+    camera: zon_load.Parsed(camera_mod.Packet),
+    dialogue: zon_load.Parsed(dialogue_mod.model.Pipeline),
     menus: menu_mod.vocabulary.Opened,
     audio_content: audio_mod.plan.Asset,
     streams: streams_mod.Opened,

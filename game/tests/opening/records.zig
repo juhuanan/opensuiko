@@ -5,6 +5,7 @@ const entry = rec.entry;
 const records = rec.field_records;
 const ted = rec.ted_party_add;
 const checkpoint = rec.ted_party_checkpoint;
+const witness = @import("record_witness.zig");
 
 fn heroMember() field.game_state.Member {
     return .{ .id = "hero", .name = "Tir", .hp = 17, .max_hp = 17, .status = .healthy, .rune_charges = @splat(0), .max_rune_charges = @splat(0) };
@@ -18,6 +19,63 @@ fn loadedEntryState() entry.EntryState {
 
 fn tedAddRequest() ted.Request {
     return .{ .content_id = "va1_room2_field_events", .content_sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", .program = "va1_r02_e02_ordinary", .instance = 2, .batch = 3, .origin = 9, .source_offset = 0x3d1a6, .source_character_id = 108 };
+}
+
+test "field party record seeds match source bytes and equipment slots" {
+    const Item = field.items.Id;
+    const thresholds = [4][9]u8{ .{ 15, 25, 35, 50, 70, 95, 120, 140, 170 }, .{ 40, 60, 80, 100, 123, 145, 160, 175, 193 }, .{ 75, 90, 110, 130, 150, 165, 188, 205, 220 }, .{ 130, 143, 155, 168, 183, 200, 215, 230, 240 } };
+    for (witness.records) |record| {
+        var raw: [80]u8 = undefined;
+        _ = try std.fmt.hexToBytes(&raw, record.raw_hex);
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(&raw, &digest, .{});
+        try std.testing.expectEqualStrings(record.sha256, &std.fmt.bytesToHex(digest, .lower));
+        const member = try records.seedMember(record.id);
+        try std.testing.expectEqualStrings(record.name, member.id);
+        try std.testing.expectEqualStrings(record.display, member.name);
+        try std.testing.expectEqual(std.mem.readInt(u16, raw[4..6], .little), member.max_hp);
+        try std.testing.expectEqual(std.mem.readInt(u16, raw[6..8], .little), member.hp);
+        for (thresholds, 0..) |row, i| {
+            var max: u16 = 0;
+            for (row) |threshold| max += @intFromBool(raw[20] > threshold);
+            try std.testing.expectEqual(max, member.max_rune_charges[i]);
+            try std.testing.expectEqual(@as(u16, raw[9 + i]), member.rune_charges[i]);
+        }
+        var expected_slots: [5]?u8 = @splat(null);
+        var expected_locked: [5]bool = @splat(false);
+        for (member.inventory.slots, 0..) |slot, i| {
+            if (i >= raw[31]) {
+                try std.testing.expect(slot == null);
+                continue;
+            }
+            const offset = 32 + 4 * i;
+            const expected: Item = switch (std.mem.readInt(u16, raw[offset..][0..2], .little)) {
+                1 => .bandanna,
+                2 => .headband,
+                9 => .robe,
+                10 => .tunic,
+                11 => .leather_coat,
+                25 => .medicine,
+                28 => .boots,
+                32 => .gloves,
+                38 => .cape,
+                42 => .circlet,
+                else => return error.UnmappedSourceItem,
+            };
+            try std.testing.expectEqual(expected, slot.?.id);
+            try std.testing.expectEqual(raw[offset + 3], slot.?.uses);
+            try std.testing.expect(slot.?.identified);
+            const status = raw[offset + 2];
+            if (status != 0) {
+                const index = (status & 0x7f) - 1;
+                expected_slots[index] = @intCast(i);
+                expected_locked[index] = status & 0x80 != 0;
+            }
+        }
+        const equipment = try records.seedEquipment(member, record.id);
+        try std.testing.expectEqual(expected_slots, equipment.inventory_indices);
+        try std.testing.expectEqual(expected_locked, equipment.locked);
+    }
 }
 
 test "source seed, field materialization and active slot order" {

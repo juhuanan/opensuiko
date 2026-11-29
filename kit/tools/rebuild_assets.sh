@@ -49,7 +49,7 @@ if [ -n "${DISC_IMAGE:-}" ]; then
 fi
 
 # Build outputs live under work/build; BUILD_ROOT redirects them for comparison.
-# prepare_layout exposes the disc catalogs and local output directories.
+# prepare_layout also restores ignored aliases for historical input paths.
 if [ -n "${BUILD_ROOT:-}" ]; then
     SRC_ROOT="$BUILD_ROOT/src"
     OUT_SPRITES="$BUILD_ROOT/dump_sprites"
@@ -98,7 +98,7 @@ safe_wipe() {
         echo "safe_wipe: PRESERVING files this build does not generate:"
         for f in $keep; do echo "    $f"; done
         # move them aside, wipe, restore
-        local tmp; tmp="$(mktemp -d)"
+        local tmp; tmp="$(mktemp -d "$(dirname "$dir")/.preserve.XXXXXXXX")"
         for f in $keep; do
             mkdir -p "$tmp/$(dirname "${f#$dir/}")"
             mv "$f" "$tmp/${f#$dir/}"

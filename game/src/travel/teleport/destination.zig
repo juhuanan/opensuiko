@@ -12,6 +12,7 @@
 //! point resolver consumes, not coordinates.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema_viki = "suikoden-viki-destinations/2";
 pub const schema_mirror = "suikoden-mirror-destinations/2";
@@ -91,6 +92,57 @@ pub const Arrival = struct {
     world_camera: ?Spawn = null,
 };
 
+pub const SpawnRecord = struct { x: u32, y: u32 };
+
+pub const DestinationProvenance = struct {
+    table_index: u32,
+    record: struct {
+        region_table: []const u8,
+        record_offset: u32,
+        record_stride: u8,
+        kind: u8,
+        room: u8,
+        camera_x: i32,
+        camera_y: i32,
+        source_spawn: SpawnRecord,
+        command: u8,
+        byte9: u8,
+        byte10: u8,
+    },
+    descriptor: struct { table: []const u8, address: []const u8, index: u32 },
+};
+
+pub const CoverageMask = struct { id: []const u8, mask: u8 };
+
+pub const VikiCoverage = struct {
+    destinations: u32,
+    unlock_bytes: u32,
+    unlock_bits: u32,
+    regions: []const u8,
+    areas: u32,
+    rooms: []const u8,
+    unresolved: u32,
+};
+
+pub const MirrorCoverage = struct {
+    items: u32,
+    tiers: u32,
+    distinct_tier_areas: u32,
+    handlers: []const u8,
+    unresolved: u32,
+};
+
+pub const WorldModeEvidence = struct {
+    field: []const u8,
+    outside_value: u8,
+    field_value: u8,
+    outside_writers: []const []const u8,
+    field_writers: []const []const u8,
+    semantics: []const u8,
+};
+
+pub const WriteBase = enum { game_state, area_state };
+
 pub const Destination = struct {
     id: []const u8,
     source_order: u8,
@@ -101,7 +153,7 @@ pub const Destination = struct {
     point: u8,
     point_id: []const u8,
     arrival: Arrival,
-    provenance: std.json.Value = .null,
+    provenance: DestinationProvenance,
 };
 
 pub const Word = struct {
@@ -186,7 +238,7 @@ pub const UnlockSpace = struct {
     storage: []const u8,
     bytes: []const u8,
     mask_values: []const u8,
-    coverage: std.json.Value = .null,
+    coverage: []const CoverageMask = &.{},
     semantics: []const u8,
 };
 
@@ -217,7 +269,7 @@ pub const Viki = struct {
     admission: Admission,
     widget: Widget,
     destinations: []const Destination,
-    coverage: std.json.Value = .null,
+    coverage: VikiCoverage,
     content_sha256: []const u8,
 
     pub fn digest(self: Viki) [64]u8 {
@@ -379,7 +431,7 @@ pub const WriteAudit = struct {
     ranges: []const struct { start: []const u8, end: []const u8, label: []const u8 },
     game_state_allowance: []const u8,
     area_state_allowance: []const u8,
-    stores: []const struct { address: []const u8, range: []const u8, base: []const u8, width: u8, offset: i32 },
+    stores: []const struct { address: []const u8, range: []const u8, base: WriteBase, width: u8, offset: i32 },
     observation: []const u8,
 };
 
@@ -392,10 +444,10 @@ pub const Mirror = struct {
     tier_table: struct { address: []const u8, bytes: []const u8, count: u8, source: []const u8, semantics: []const u8 },
     tiers: []const Tier,
     resolver: struct { address: []const u8, contract: []const u8 },
-    world_mode: std.json.Value = .null,
+    world_mode: WorldModeEvidence,
     write_audit: WriteAudit,
     words: []const Word = &.{},
-    coverage: std.json.Value = .null,
+    coverage: MirrorCoverage,
     content_sha256: []const u8,
 
     pub fn digest(self: Mirror) [64]u8 {
@@ -481,9 +533,12 @@ fn hashSlice(hasher: *std.crypto.hash.sha2.Sha256, value: []const u8) void {
     hasher.update(&[_]u8{0});
 }
 
+pub const ParsedViki = zon_load.Parsed(Viki);
+pub const ParsedMirror = zon_load.Parsed(Mirror);
+
 pub const Loaded = struct {
-    viki: std.json.Parsed(Viki),
-    mirror: std.json.Parsed(Mirror),
+    viki: ParsedViki,
+    mirror: ParsedMirror,
 
     pub fn deinit(self: *Loaded) void {
         self.viki.deinit();
@@ -495,9 +550,9 @@ pub const Loaded = struct {
 /// `Session` opened from it: the plan slices borrow these rows.
 pub fn load(allocator: std.mem.Allocator, viki_bytes: []const u8, mirror_bytes: []const u8) !Loaded {
     if (viki_bytes.len > 256 * 1024 or mirror_bytes.len > 128 * 1024) return error.PacketTooLarge;
-    const viki = try std.json.parseFromSlice(Viki, allocator, viki_bytes, .{ .allocate = .alloc_always });
+    const viki = try zon_load.parseWire(Viki, allocator, viki_bytes, .{});
     errdefer viki.deinit();
-    const mirror = try std.json.parseFromSlice(Mirror, allocator, mirror_bytes, .{ .allocate = .alloc_always });
+    const mirror = try zon_load.parseWire(Mirror, allocator, mirror_bytes, .{});
     errdefer mirror.deinit();
     try viki.value.validate();
     try mirror.value.validate();

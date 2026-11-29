@@ -3,7 +3,7 @@ const h = @import("helpers.zig");
 const battle = h.battle;
 const allocator = h.allocator;
 
-fn load() !std.json.Parsed(battle.spell_scene.Packet) {
+fn load() !battle.spell_scene.ParsedPacket {
     return battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
 }
 
@@ -11,9 +11,9 @@ fn allStatuses(state: *battle.State) void {
     for (state.progress.party.items(), 0..) |member, index| {
         member.status = .poisoned;
         member.balloons = 3;
-        state.actor_conditions[index].sleep_turns = 1;
-        state.actor_conditions[index].accuracy_reduced = true;
-        state.actor_conditions[index].rune_blocked = true;
+        state.asleep[index] = 1;
+        state.accuracy_reduced[index] = true;
+        state.rune_blocked[index] = true;
         state.unbalanced[index] = 2;
     }
 }
@@ -145,7 +145,7 @@ test "Status art keeps independent acquisition phases and removes cured or depar
     try std.testing.expect(!combat.inflictStatus(1, .sleep));
     try std.testing.expectEqualDeep(started, combat.status_icons[1]);
     try std.testing.expectEqual(@as(usize, 2), combat.spellSceneFrame().count);
-    combat.progress.party.at(0).rune = combat.content.systems.?.runeIndex("water");
+    combat.characterMut(0).rune = combat.content.systems.?.runeIndex("water");
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     const spell = for (combat.content.systems.?.spells, 0..) |entry, index| {
         if (std.mem.eql(u8, entry.name, "Drops of Kindness")) break index;
@@ -197,15 +197,15 @@ test "Balloon departure uses source motion and keeps symbols attached in both vi
         try std.testing.expect(!combat.departed[1] and combat.departures[1] == null);
         combat.markPartyKnockout(1);
         combat.beginDeparture(1);
-        try std.testing.expect(combat.party_knockouts[1].pending and !combat.departed[1] and combat.departures[1] == null);
-        combat.party_knockouts[1].pending = false;
-        combat.party_knockouts[1].prior_status = null;
+        try std.testing.expect(combat.knockout_pending[1] and !combat.departed[1] and combat.departures[1] == null);
+        combat.knockout_pending[1] = false;
+        combat.knockout_status[1] = null;
         combat.progress.party.at(1).hp = 1;
         combat.progress.party.at(1).status = .healthy;
-        combat.party_knockouts[1].revival = .{ .started_at = start, .origin = battle.layout.worldPosition(&combat, 1), .original_status = .healthy };
+        combat.revivals[1] = .{ .started_at = start, .origin = battle.layout.worldPosition(&combat, 1), .original_status = .healthy };
         combat.beginDeparture(1);
-        try std.testing.expect(combat.party_knockouts[1].revival != null and !combat.departed[1] and combat.departures[1] == null);
-        combat.party_knockouts[1].revival = null;
+        try std.testing.expect(combat.revivals[1] != null and !combat.departed[1] and combat.departures[1] == null);
+        combat.revivals[1] = null;
         const checks = [_]struct { age: u32, x: i32, y: i32, z: i32 }{
             .{ .age = 0, .x = 0, .y = 0, .z = 0 },
             .{ .age = 1, .x = 14180, .y = 8208, .z = -8533 },
@@ -289,7 +289,7 @@ test "Status art attaches to the current source body pose and scale in both worl
         combat.content.world_art = art;
         combat.phase = .command;
         for (0..6) |actor| {
-            combat.actor_transforms[actor].scale_q12 = size;
+            combat.actor_sizes[actor] = size;
             combat.progress.party.at(actor).hp = combat.progress.party.at(actor).max_hp / 8;
             try std.testing.expect(combat.inflictStatus(actor, .sleep));
         }
@@ -316,7 +316,7 @@ test "Status art follows idle attack and cast source poses for every exported pa
     defer parsed.deinit();
     const content = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.json"));
     defer content.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     try std.testing.expectEqual(@as(usize, 44), content.value.party.len);
     for (content.value.party) |profile| {
@@ -367,7 +367,7 @@ test "Status art keeps idle attachments throughout Shining Wind support reaction
         combat.integration = .{ .host = host };
         try combat.attachSpellScenes(&parsed.value);
         if (with_world) combat.content.world_art = world.value;
-        combat.progress.party.at(0).rune = found: {
+        combat.characterMut(0).rune = found: {
             for (combat.content.systems.?.runes, 0..) |rune, index| for (rune.spells) |slot| {
                 if (slot != null and slot.? == spell_index) break :found index;
             };

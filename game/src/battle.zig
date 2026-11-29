@@ -1,3 +1,4 @@
+const character = @import("character");
 const std = @import("std");
 const damage_rules = @import("battle_damage");
 const field = @import("field");
@@ -27,10 +28,12 @@ pub const systems = @import("battle_rules");
 const types_mod = @import("battle_types.zig");
 const content_mod = @import("battle_content.zig");
 pub const Content = content_mod.Content;
+pub const OwnedCharacter = character.OwnedCharacter;
 pub const battleSchemaVersion = types_mod.battleSchemaVersion;
 pub const validateWeapon = content_mod.validateWeapon;
 pub const validateProfile = content_mod.validateProfile;
 pub const load = content_mod.load;
+pub const ParsedContent = content_mod.ParsedContent;
 pub const physicalDamage = damage_rules.physicalDamage;
 pub const hits = damage_rules.hits;
 pub const hitsWithAccuracyPenalty = damage_rules.hitsWithAccuracyPenalty;
@@ -65,8 +68,7 @@ pub const UniteTrack = types_mod.UniteTrack;
 pub const UniteScene = types_mod.UniteScene;
 pub const Profile = types_mod.Profile;
 pub const Encounter = types_mod.Encounter;
-pub const OwnedMember = field.game_state.Character;
-pub const OwnedMemberRecord = types_mod.OwnedMemberRecord;
+pub const OwnedMember = types_mod.OwnedMember;
 pub const equippedStats = battle_stats_mod.equippedStats;
 pub const Protection = types_mod.Protection;
 pub const PartyAttackTiming = types_mod.PartyAttackTiming;
@@ -100,10 +102,7 @@ const battle_scene_host_mod = @import("battle_scene_host.zig");
 const battle_stats_mod = @import("battle_stats.zig");
 const battle_gear_runes_mod = @import("battle_gear_runes.zig");
 const battle_turn_tick_mod = @import("battle_turn_tick.zig");
-const battle_rewards = @import("battle_rewards.zig");
-const battle_status = @import("battle_status.zig");
 const battle_turn_dispatch_mod = @import("battle_turn_dispatch.zig");
-const presentation_flow = @import("battle_presentation_flow.zig");
 const battle_coordinator_mod = @import("battle_coordinator.zig");
 const battle_actions_mod = @import("battle_actions.zig");
 const battle_unite_host_mod = @import("battle_unite_host.zig");
@@ -115,33 +114,13 @@ const battle_commander_host_mod = @import("battle_commander_host.zig");
 const battle_enemy_wave_host_mod = @import("battle_enemy_wave_host.zig");
 pub const revival = @import("battle_revival.zig");
 
-const ActorTransform = struct {
-    node_angles: [3]i16 = @splat(0),
-    scale_q12: i32 = 4096,
-    world_offset: Position = .{ .x = 0, .y = 0, .z = 0 },
-    screen_offset: [2]i8 = .{ 0, 0 },
-};
-
-const ActorConditions = struct {
-    sleep_turns: u8 = 0,
-    accuracy_reduced: bool = false,
-    rune_blocked: bool = false,
-    stat_modifiers: TemporaryStats = .{},
-    protection_rounds: u8 = 0,
-};
-
-const PartyKnockout = struct {
-    pending: bool = false,
-    prior_status: ?field.game_state.Status = null,
-    revival: ?revival.Revival = null,
-};
-
 pub const State = struct {
     content: Content,
     progress: field.game_state.Progress,
+    characters: [Party.roster_capacity]character.State = @splat(.{}),
+    formation: character.Formation = .{},
     rules: field.items.Rules,
     random: std.Random.DefaultPrng,
-    drops_art: ?drops.Art = null,
     spell_scenes: ?*const spell_scene.Packet = null,
     unite_actors: ?*const actor_host.Bundle = null,
     unite_vm: unite_playback.State = .{},
@@ -149,6 +128,7 @@ pub const State = struct {
     unite_scene: ?UniteScenePlayback = null,
     trick_wave: ?struct { owner: usize, wave: unite_trick.State, updated_at: ?u32 = null } = null,
     martial_queue: ?struct { owner: usize, queue: unite_queue.State, updated_at: ?u32 = null } = null,
+    actor_node_angles: [12][3]i16 = @splat(@splat(0)),
     source_camera_hold: ?@import("battle_camera").Block = null,
     source_camera_return: ?struct { from: @import("battle_camera").Block, started: u32 } = null,
     unite_trails: [6]UniteTrailState = @splat(.{}),
@@ -170,7 +150,9 @@ pub const State = struct {
     last_targets: [6]i8 = @splat(-1),
     presentation_tick: u32 = 0,
     camera_ticks: u32 = 0,
-    actor_transforms: [12]ActorTransform = @splat(.{}),
+    actor_sizes: [12]i32 = @splat(4096),
+    actor_world_offsets: [12]Position = @splat(.{ .x = 0, .y = 0, .z = 0 }),
+    actor_screen_offsets: [12][2]i8 = @splat(.{ 0, 0 }),
     formation_shifts: [6]?struct { from_slot: usize, started_at: u32 } = @splat(null),
     pending_enemy_actor: ?usize = null,
     pending_party_actor: ?usize = null,
@@ -183,7 +165,9 @@ pub const State = struct {
     front_projectiles: [6]?FrontProjectile = @splat(null),
     medicine_action: ?MedicineAction = null,
     item_impacts: [6]?types_mod.ItemImpact = @splat(null),
-    party_knockouts: [6]PartyKnockout = @splat(.{}),
+    revivals: [6]?revival.Revival = @splat(null),
+    knockout_pending: [6]bool = @splat(false),
+    knockout_status: [6]?field.game_state.Status = @splat(null),
     round_menu_pending: bool = false,
     roc_cover: bool = false,
     roc_attack_from_settled: bool = false,
@@ -224,13 +208,16 @@ pub const State = struct {
     seed: u64,
     item_slot: usize = 0,
     spell_slot: usize = 0,
-    formation: field.game_state.Formation = .{},
     double_beat_pending: [6]bool = @splat(false),
     spark_pending: bool = false,
     departed: [6]bool = @splat(false),
     departures: [6]?struct { started_at: u32, origin: Position } = @splat(null),
-    actor_conditions: [12]ActorConditions = @splat(.{}),
-    status_icons: [6]battle_status.IconClock = @splat(.{}),
+    asleep: [12]u8 = @splat(0),
+    status_icons: [6]@import("battle_status").IconClock = @splat(.{}),
+    accuracy_reduced: [12]bool = @splat(false),
+    rune_blocked: [12]bool = @splat(false),
+    temporary_stats: [12]TemporaryStats = @splat(.{}),
+    protection: [12]u8 = @splat(0),
     unbalanced: [6]u8 = @splat(0),
     escape_allowed: bool = true,
     rewards_committed: bool = false,
@@ -246,7 +233,7 @@ pub const State = struct {
     pub fn init(content: Content, rules: field.items.Rules, members: []Member, seed: u64) !State {
         try content.validate();
         try rules.validate();
-        if (members.len != content.initialPartyCount()) return error.InvalidParty;
+        if (members.len > Party.capacity or members.len != content.initialPartyCount()) return error.InvalidParty;
         var result = State{ .content = content, .progress = .{ .money = 350, .party = .init(members) }, .rules = rules, .random = .init(seed), .seed = seed, .picker = try menu.Picker.init(.{ true, true, false, true, false }, .attack) };
         result.restart();
         return result;
@@ -255,23 +242,24 @@ pub const State = struct {
     pub fn restart(self: *State) void {
         for (self.progress.party.items(), 0..) |member, i| {
             const profile = self.content.initialProfile(i);
-            member.* = .{
-                .id = profile.id,
-                .name = profile.name,
-                .hp = profile.max_hp,
-                .max_hp = profile.max_hp,
-                .status = .healthy,
-                .rune_charges = @splat(0),
-                .max_rune_charges = @splat(0),
+            member.* = .{ .id = profile.id, .name = profile.name, .hp = profile.max_hp, .max_hp = profile.max_hp, .status = .healthy, .rune_charges = .{ 0, 0, 0, 0 }, .max_rune_charges = .{ 0, 0, 0, 0 } };
+            for (0..2) |slot| member.inventory.slots[slot] = .{ .id = .medicine, .uses = self.rules.medicine.uses };
+        }
+        for (self.progress.party.items(), 0..) |_, i| {
+            const profile = self.partyProfile(i);
+            const member_state = self.characterMut(i);
+            member_state.* = .{
                 .level = profile.level,
                 .weapon_level = if (profile.weapon) |weapon| weapon.initial_level else 1,
-                .base_stats = profile.stats,
-                .rune = if (self.content.systems) |rules| if (profile.rune) |id| rules.runeIndex(id) else null else null,
+                .stats = profile.stats,
             };
-            for (0..2) |slot| member.inventory.slots[slot] = .{ .id = .medicine, .uses = self.rules.medicine.uses };
-            if (self.content.systems != null) self.refillMagic(i);
+            if (self.content.systems) |rules| {
+                member_state.rune = if (profile.rune) |id| rules.runeIndex(id) else null;
+                self.refillMagic(i);
+            }
         }
-        self.setFormation(field.game_state.Formation.default_order);
+        self.setFormation(character.Formation.default_order);
+        self.asleep = @splat(0);
         self.unbalanced = @splat(0);
         self.escape_allowed = true;
         self.reward_drop = false;
@@ -283,33 +271,55 @@ pub const State = struct {
         self.phase = .intro;
     }
 
-    pub fn clearSleep(self: *State) void {
-        for (&self.actor_conditions) |*conditions| conditions.sleep_turns = 0;
-    }
-
     pub fn partyCount(self: *const State) usize {
         return self.progress.party.len;
     }
     pub fn partyProfile(self: *const State, member: usize) Profile {
         return self.content.partyProfile(self.progress.party.at(member).id) orelse unreachable;
     }
-    pub fn formationOrder(self: *const State) [6]u8 {
+    pub fn ownedMember(self: *const State, index: usize) OwnedMember {
+        return self.characterAt(index).owned(self.progress.party.at(index).*);
+    }
+    pub fn characterAt(self: *const State, index: usize) *const character.State {
+        return &self.characters[self.progress.party.slot(index)];
+    }
+    pub fn characterMut(self: *State, index: usize) *character.State {
+        return &self.characters[self.progress.party.slot(index)];
+    }
+    pub fn formationOrder(self: *const State) [Party.capacity]u8 {
         return self.formation.ordered(self.progress.party);
     }
-
-    pub fn setFormation(self: *State, order: [6]u8) void {
+    pub fn setFormation(self: *State, order: [Party.capacity]u8) void {
         self.formation = .fromOrder(self.progress.party, order);
     }
-
-    pub fn formationMember(self: *const State, index: usize) u8 {
-        return switch (self.formation.positions[index]) {
-            .member => |slot| @intCast(self.progress.party.indexOf(slot).?),
-            .empty => |slot| slot,
+    pub fn formationMember(self: *const State, position: usize) usize {
+        return switch (self.formation.positions[position]) {
+            .member => |slot| self.progress.party.indexOf(slot).?,
+            .empty => |index| index,
         };
     }
-
-    pub fn ownedMember(self: *const State, index: usize) OwnedMember {
-        return self.progress.party.at(index).*;
+    pub fn activeCharacters(self: *const State) character.ActiveRoster {
+        var result: character.ActiveRoster = .{ .formation = self.formationOrder() };
+        for (0..self.partyCount()) |i| {
+            result.update(i, self.ownedMember(i));
+            result.extras[i] = self.characterAt(i).extra;
+        }
+        return result;
+    }
+    pub fn reserveMember(self: *const State, slot: Party.Slot) character.OwnedCharacter {
+        const data = &self.characters[slot];
+        return .{ .owned = data.owned(self.progress.party.backing()[slot]), .extra = data.extra };
+    }
+    pub fn putRosterMember(self: *State, slot: Party.Slot, record: character.OwnedCharacter) void {
+        const profile = self.content.partyProfile(record.owned.member.id).?;
+        const member = &self.progress.party.backing()[slot];
+        member.* = record.owned.member;
+        member.id = profile.id;
+        member.name = profile.name;
+        const data = &self.characters[slot];
+        data.update(record.owned);
+        data.extra = record.extra;
+        if (data.extra.member_id.len != 0) data.extra.member_id = profile.id;
     }
     pub fn noteItemImpact(self: *State, actor: usize, before: Member) void {
         const member = self.progress.party.at(actor);
@@ -328,13 +338,19 @@ pub const State = struct {
         return if (self.camera_ticks -% impact.issued_at < 30) impact else null;
     }
     pub fn setOwnedMember(self: *State, index: usize, owned: OwnedMember) void {
-        const profile = self.content.partyProfile(owned.id).?;
-        self.progress.party.at(index).* = owned;
+        const profile = self.content.partyProfile(owned.member.id).?;
+        const member_state = self.characterMut(index);
+        if (!std.mem.eql(u8, self.progress.party.at(index).id, owned.member.id)) member_state.extra = .{ .member_id = "" };
+        self.progress.party.at(index).* = owned.member;
         self.progress.party.at(index).id = profile.id;
         self.progress.party.at(index).name = profile.name;
+        member_state.update(owned);
     }
-    pub fn validateOwnedMember(self: *const State, owned: OwnedMember) !void {
-        try self.content.characterRules().validate(owned);
+    pub fn weaponAugment(self: *const State, index: usize) systems.WeaponAugment {
+        return character.weaponAugment(self.characterAt(index).extra);
+    }
+    pub fn validateOwnedMember(self: *const State, owned_member: OwnedMember) !void {
+        try self.content.characterRules().validate(owned_member);
     }
 
     pub const enemyCount = battle_unite_playback_host_mod.enemyCount;
@@ -366,8 +382,6 @@ pub const State = struct {
     pub const advanceUniteReturn = battle_unite_playback_host_mod.advanceUniteReturn;
     pub const finishUniteMember = battle_unite_playback_host_mod.finishUniteMember;
     pub const memberDuration = battle_unite_playback_host_mod.memberDuration;
-    pub const hasDrops = battle_unite_playback_host_mod.hasDrops;
-    pub const dropsFrame = battle_unite_playback_host_mod.dropsFrame;
     pub const hasLiveUniteActors = battle_unite_playback_host_mod.hasLiveUniteActors;
     pub const uniteProgramPose = battle_unite_playback_host_mod.uniteProgramPose;
     pub const uniteVmPose = battle_unite_playback_host_mod.uniteVmPose;
@@ -453,10 +467,10 @@ pub const State = struct {
     pub const attachRune = battle_gear_runes_mod.attachRune;
     pub const detachRune = battle_gear_runes_mod.detachRune;
     pub const hasRune = battle_gear_runes_mod.hasRune;
-    pub const statusImmune = battle_status.statusImmune;
-    pub const requestUniteRecovery = battle_status.requestUniteRecovery;
-    pub const requestActorStatus = battle_status.requestActorStatus;
-    pub const inflictStatus = battle_status.inflictStatus;
+    pub const statusImmune = battle_gear_runes_mod.statusImmune;
+    pub const requestUniteRecovery = battle_gear_runes_mod.requestUniteRecovery;
+    pub const requestActorStatus = battle_gear_runes_mod.requestActorStatus;
+    pub const inflictStatus = battle_gear_runes_mod.inflictStatus;
     pub const runeHint = battle_gear_runes_mod.runeHint;
     pub const spellTier = battle_gear_runes_mod.spellTier;
     pub const canCast = battle_gear_runes_mod.canCast;
@@ -494,11 +508,13 @@ pub const State = struct {
     pub const beginDeparture = battle_turn_dispatch_mod.beginDeparture;
     pub const advanceDefeatDeparture = battle_turn_tick_mod.advanceDefeatDeparture;
     pub const hasDepartureFlights = battle_turn_tick_mod.hasDepartureFlights;
-    pub const advanceStatusIcons = battle_status.advanceIcons;
-    pub const applyRoundBoundaryStatuses = battle_status.applyRoundBoundaryStatuses;
-    pub const attachEffects = presentation_flow.attachEffects;
-    pub const advancePresentation = presentation_flow.advancePresentation;
-    pub const effectFrame = presentation_flow.effectFrame;
+    pub const applyRoundBoundaryStatuses = battle_turn_dispatch_mod.applyRoundBoundaryStatuses;
+    pub const resolveTick = battle_turn_dispatch_mod.resolveTick;
+    pub const attachEffects = battle_turn_dispatch_mod.attachEffects;
+    pub const beginCastPresentation = battle_turn_dispatch_mod.beginCastPresentation;
+    pub const beginAttackPresentation = battle_turn_dispatch_mod.beginAttackPresentation;
+    pub const advancePresentation = battle_turn_dispatch_mod.advancePresentation;
+    pub const effectFrame = battle_turn_dispatch_mod.effectFrame;
     pub const beginSpellAction = battle_turn_dispatch_mod.beginSpellAction;
     pub const beginUniteAction = battle_turn_dispatch_mod.beginUniteAction;
     pub const startUniteAction = battle_turn_dispatch_mod.startUniteAction;
@@ -562,8 +578,10 @@ pub const State = struct {
     pub const advanceMedicine = battle_coordinator_mod.advanceMedicine;
     pub const partyAttackTiming = battle_coordinator_mod.partyAttackTiming;
     pub const resolvePhysicalDamage = battle_stats_mod.resolvePhysicalDamage;
+    pub const beginPartyStrike = battle_coordinator_mod.beginPartyStrike;
     pub const startRangedStrike = battle_coordinator_mod.startRangedStrike;
     pub const advancePartyStrike = battle_coordinator_mod.advancePartyStrike;
+    pub const clearKnockoutStatuses = battle_actions_mod.clearKnockoutStatuses;
     pub const markPartyKnockout = revival.markPartyKnockout;
     pub const commitPartyKnockout = revival.commitPartyKnockout;
     pub const hasPendingRevival = revival.hasPendingRevival;
@@ -575,7 +593,6 @@ pub const State = struct {
     pub const wardReturnTick = battle_actions_mod.wardReturnTick;
     pub const coverDuration = battle_actions_mod.coverDuration;
     pub const protector = battle_actions_mod.protector;
-    pub const integratedProtector = battle_actions_mod.integratedProtector;
     pub const integrationHost = battle_actions_mod.integrationHost;
     pub const protectionFailure = battle_actions_mod.protectionFailure;
     pub const frontProjectileDecision = battle_actions_mod.frontProjectileDecision;
@@ -590,7 +607,7 @@ pub const State = struct {
     pub const followupTarget = battle_actions_mod.followupTarget;
     pub const usesProfileAttack = battle_actions_mod.usesProfileAttack;
     pub const beginAttack = battle_actions_mod.beginAttack;
-    pub const recoverSleep = battle_status.recoverSleep;
+    pub const recoverSleep = battle_actions_mod.recoverSleep;
     pub const chooseEnemyTarget = battle_actions_mod.chooseEnemyTarget;
     pub const applyFieldStatuses = battle_actions_mod.applyFieldStatuses;
     pub const castFieldSpell = battle_actions_mod.castFieldSpell;
@@ -626,11 +643,10 @@ pub const State = struct {
     pub const runeSpells = battle_spell_rewards_mod.runeSpells;
     pub const spellTarget = battle_spell_rewards_mod.spellTarget;
     pub const spellStatus = battle_spell_rewards_mod.spellStatus;
-    pub const applySpellBridge = battle_spell_rewards_mod.applySpellBridge;
     pub const applySpell = battle_spell_rewards_mod.applySpell;
-    pub const rewardReady = battle_rewards.rewardReady;
-    pub const commitRewards = battle_rewards.commitRewards;
-    pub const experienceAward = battle_rewards.experienceAward;
+    pub const rewardReady = battle_spell_rewards_mod.rewardReady;
+    pub const commitRewards = battle_spell_rewards_mod.commitRewards;
+    pub const experienceAward = battle_spell_rewards_mod.experienceAward;
     pub const applyExperience = battle_spell_rewards_mod.applyExperience;
     pub const sceneExperience = battle_spell_rewards_mod.sceneExperience;
     pub const levelUp = battle_spell_rewards_mod.levelUp;

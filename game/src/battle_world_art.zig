@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const battle = @import("battle.zig");
 const p = battle.presentation;
 pub const Frame = struct { pose: u16, ticks: u16 };
@@ -354,12 +355,14 @@ pub const Data = struct {
 fn positionBounds(v: p.Vec3) !void {
     for ([_]f32{ v.x, v.y, v.z }) |x| if (!std.math.isFinite(x) or @abs(x) > 4096) return error.InvalidWorldBattleArt;
 }
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Data) {
+pub const ParsedData = zon_load.Parsed(Data);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedData {
     if (bytes.len > 512 * 1024) return error.InvalidWorldBattleArt;
-    const version = try std.json.parseFromSlice(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true });
+    const version = try zon_load.parseWire(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true });
     defer version.deinit();
     if (!std.mem.eql(u8, version.value.schema, "suikoden-world-battle-art/13") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle-art/12") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle-art/11") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle-art/5") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle-art/6") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle-art/7") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle-art/8") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle-art/9") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle-art/10")) return error.UnsupportedWorldBattleArt;
-    const parsed = try std.json.parseFromSlice(Data, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Data, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;
@@ -486,7 +489,7 @@ fn cActorSample(data: Data, state: *const battle.State, index: usize) Visual {
 pub fn actorSample(data: Data, state: *const battle.State, index: usize) Visual {
     if (state.revivalAge(index)) |age| {
         const spec = state.rules.automatic_revival.?;
-        const instance = state.party_knockouts[index].revival.?;
+        const instance = state.revivals[index].?;
         const pose = if (age < spec.recovery_start) oncePose(data.actors[index], 3, age) else oncePose(data.actors[index], 2, age - spec.recovery_start);
         return .{ .sample = .{ .pose = pose, .position = instance.origin, .offset = instance.screen_offset } };
     }
@@ -629,7 +632,7 @@ pub const quad_capacity = 86;
 pub const List = struct { shadows: [6]p.Shadow = undefined, quads: [quad_capacity]Quad = undefined, length: usize = 0 };
 pub fn actorLayout(data: Data, state: battle.State, index: usize) battle.ActorLayout {
     const visual = actorSample(data, &state, index);
-    const shift = state.actor_transforms[index].world_offset;
+    const shift = state.actor_world_offsets[index];
     const position: p.Vec3 = battle.layout.departurePosition(&state, index) orelse state.uniteActorPosition(index) orelse state.spellActorPosition(index) orelse .{ .x = visual.sample.position.x + shift.x, .y = visual.sample.position.y + shift.y, .z = visual.sample.position.z + shift.z };
     var point = p.project(data.camera, position);
     // Perspective scaling reuses the port's billboard policy; the source camera/anchors remain explicit.

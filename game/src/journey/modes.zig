@@ -1,15 +1,15 @@
 //! Duel, war, ending, and battle mode lifecycle & update handlers for journey.State.
 const std = @import("std");
-const battle_flow = @import("../journey_battle.zig");
-const roster = @import("../journey_roster.zig");
+const battle_flow = @import("journey_battle");
+const roster = @import("journey_roster");
 const party_session = @import("party_session");
 const battle = @import("battle");
 const duel = @import("duel");
 const war = @import("war");
 const war_session = @import("war_session");
 const war_scenarios_data = @import("war_scenarios_data");
-const chapters = @import("chapters");
-const final_assets = @import("final_assets");
+const endings = @import("endings");
+const ending_data = @import("ending_data");
 const journey = @import("../journey.zig");
 
 pub fn deinitActiveModes(state: *journey.State) void {
@@ -35,12 +35,12 @@ pub fn startDuelById(state: *journey.State, allocator: std.mem.Allocator, duel_i
         for (state.combat.progress.party.items(), 0..) |member, index| {
             if (std.mem.eql(u8, member.id, target_id)) break :blk duelFighter(member.*, state.combat.stats(index));
         }
-        for (state.reserve_slots[0..state.reserveCount()]) |slot| {
-            const owned = state.combat.progress.party.backing()[slot.?];
-            if (!std.mem.eql(u8, owned.id, target_id)) continue;
-            const augment = owned.weapon_augment;
-            break :blk duelFighter(owned, battle.equippedStats(state.combat.content, owned, augment));
-        }
+        for (state.roster.reserves) |entry| if (entry) |slot| {
+            const record = state.combat.reserveMember(slot);
+            const owned = record.owned;
+            if (!std.mem.eql(u8, owned.member.id, target_id)) continue;
+            break :blk duelFighter(owned.member, battle.equippedStats(state.combat.content, owned, party_session.weaponAugment(record.extra)));
+        };
         break :blk duel.FighterState{ .maximum_hp = 240, .hp = 240, .attack = 160, .defense = 80 };
     };
     const seed: u32 = @max(@as(u32, 1), @as(u32, @truncate(state.elapsed_ticks +% 1)));
@@ -58,7 +58,7 @@ pub fn startDuel(state: *journey.State, allocator: std.mem.Allocator, duel_id: [
 
 fn startDuelWithOpponent(state: *journey.State, allocator: std.mem.Allocator, duel_id: []const u8, player: duel.FighterState, opponent: ?duel.FighterState, random: duel.Random) !void {
     if (state.mode != .field or state.active_duel != null or state.active_war != null or state.active_ending != null) return error.GameBusy;
-    var parsed = try duel.load(allocator, duel.content_json);
+    var parsed = try duel.load(allocator, duel.content_zon);
     errdefer parsed.deinit();
     const entry = duel.findDuel(&parsed.value, duel_id) orelse return error.UnknownDuel;
     const initial_opponent = opponent orelse entry.initial_opponent orelse return error.InvalidDuelContent;
@@ -113,12 +113,12 @@ pub fn tickDuel(state: *journey.State, up: bool, down: bool, confirm: bool) !voi
 
 pub fn startEnding(state: *journey.State, allocator: std.mem.Allocator) !void {
     if (state.mode != .field or state.active_duel != null or state.active_war != null or state.active_ending != null) return error.GameBusy;
-    var parsed = try chapters.endings.open(allocator, final_assets.endings.json);
+    var parsed = try endings.open(allocator, ending_data.json);
     errdefer parsed.deinit();
     var recruit_flags: [108]u8 = @splat(0);
     if (state.field_state.progress.story.scenario) |story| recruit_flags = roster.recruitFlags(story);
     recruit_flags[8] |= 1;
-    const census = try chapters.endings.census(parsed.value, &recruit_flags);
+    const census = try endings.census(parsed.value, &recruit_flags);
     state.active_ending = .{ .parsed = parsed, .census = census, .recruit_flags = recruit_flags };
     state.mode = .ending;
     state.field_state.walking = false;
@@ -158,7 +158,7 @@ pub fn startWar(state: *journey.State, allocator: std.mem.Allocator, entry: war_
 
 pub fn startWarById(state: *journey.State, allocator: std.mem.Allocator, scenario_id: []const u8, rng_state: u32) !void {
     if (state.mode != .field or state.active_duel != null or state.active_war != null) return error.GameBusy;
-    const parsed = try war.load(allocator, war_scenarios_data.json);
+    const parsed = try war.load(allocator, war_scenarios_data.zon);
     errdefer parsed.deinit();
     const scenario = for (parsed.value.scenarios) |row| {
         if (std.mem.eql(u8, row.id, scenario_id)) break row;

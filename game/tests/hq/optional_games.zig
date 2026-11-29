@@ -92,8 +92,8 @@ fn contracts() game_contracts.Contracts {
             .deal_ticks = 48,
             .moves_cap = 3600,
             .balance_cap = 999999,
-            .flag_mask = 0x00A00000,
-            .flag_value = 0x00200000,
+            .flag_mask = 0xA0000000,
+            .flag_value = 0x20000000,
             .result_bit = 0x40,
         },
     };
@@ -169,16 +169,21 @@ test "ledger: the module table, request path and game selectors are pinned" {
     try std.testing.expectEqualSlices(u8, &(try types.parseHex32("a647a9f6674ccd0ece88294dfcd0b042f0ab5e06dbfbcbaffa91688202c0d03a")), &karuta.overlay.sha256);
     try std.testing.expectEqualSlices(u8, &(try types.parseHex32("cff3f996221e90b6b2571570e8ecda957ed24f4153e438bd255dcf879db0d442")), &dice.overlay.sha256);
 
-    try std.testing.expectEqual(@as(usize, 2), coin.callers.len);
+    try std.testing.expectEqual(@as(usize, 3), coin.callers.len);
+    try std.testing.expectEqual(@as(usize, 2), karuta.callers.len);
     try std.testing.expect(coin.admitsSite(0x26430));
     try std.testing.expectEqual(@as(u16, 0), coin.callers[0].room);
     try std.testing.expectEqual(@as(u16, 42), coin.callers[0].entity);
     try std.testing.expect(coin.admitsSite(0x31641));
     try std.testing.expectEqual(@as(u16, 12), coin.callers[1].entity);
+    try std.testing.expect(coin.admitsSite(0x38D71));
+    try std.testing.expectEqual(@as(u16, 42), coin.callers[2].entity);
+    try std.testing.expectEqual(@as(usize, 2), karuta.callers.len);
     try std.testing.expect(karuta.admitsSite(0x3162D));
     try std.testing.expectEqual(@as(u16, 11), karuta.callers[0].entity);
+    try std.testing.expect(coin.admitsSite(0x38D71));
     try std.testing.expect(!coin.admitsSite(0x29D75));
-    try std.testing.expect(!karuta.admitsSite(0x29D75));
+    try std.testing.expect(karuta.admitsSite(0x29D75));
 }
 
 // ---------------------------------------------------------------------------
@@ -190,10 +195,10 @@ test "admission: proven COIN and dice callers admit their modes" {
     defer game_host.deinit();
     game_host.wallet = .{ .money = 1500 };
 
-    // A rejected candidate offset cannot admit a mode.
+    // A caller for one game cannot admit another mode.
     try std.testing.expectError(error.UnknownCaller, game_host.admit(.{
         .game = .karuta,
-        .caller_site = 0x29D75,
+        .caller_site = 0x38D71,
         .revision = 0,
         .entry = .{ .karuta = .{ .entry_id = 1, .content_id = 15, .receipt_id = 1, .round = 0, .balance = 1500, .best = @splat(0), .flags = 0 } },
         .karuta_eligible = @splat(true),
@@ -550,7 +555,7 @@ test "karuta: the admitted castle caller publishes the record and the flag resul
         .round = 0,
         .balance = 1500,
         .best = @splat(0),
-        .flags = 0x00200000,
+        .flags = 0x20000000,
     };
     const eligible: [game_contracts.face_count]bool = @splat(true);
     var game_host = try newHost();

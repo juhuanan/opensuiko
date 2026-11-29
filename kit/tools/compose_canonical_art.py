@@ -238,36 +238,57 @@ def bind_scenery_prop(candidate, room, data, proof):
             'media_accepted': False}
 
 
-def compose_window_audio(candidate):
-    """Supply the common source window cue required by extended field programs."""
+def compose_dice_presentation(candidate: Path) -> None:
+    """Publish the verified Kaku dice resources to the canonical candidate."""
     import tempfile
-    from export_dice_audio import export_sounds
     import export_battle_sfx as sfx
     from export_common import atomic_write, serialize
+    from export_dice_audio import export as export_audio
+    from export_dice_presentation import build as build_model
 
     candidate = candidate.resolve()
-    if (ROOT / 'kit/work/accepted').resolve() in (candidate, *candidate.parents):
-        raise ValueError('candidate window audio cannot enter accepted staging')
-    output = candidate / 'audio/sfx'
-    manifest = output / 'battle_sfx.json'
-    if any(path.is_symlink() for path in (candidate / 'audio', output, manifest)):
-        raise ValueError('candidate sound paths cannot redirect')
-    packet = json.loads(manifest.read_bytes()) if manifest.exists() else None
-    if packet is not None:
-        sfx.validate(output, packet)
-        if any(cue['id'] == 0x501 for cue in packet['cues']):
-            return
-    with tempfile.TemporaryDirectory(prefix='suikoden-window-cue-') as scratch:
-        stage = Path(scratch)
-        source = export_sounds(stage, common_cues=(0x501,))
-        cue, = [row for row in source['cues'] if row['id'] == 0x501]
-        if packet is None:
-            packet = {**source, 'cues': []}
-        packet['cues'].append(cue)
-        packet['sources'] = [*packet.get('sources', []), *[row for row in source['sources'] if row not in packet.get('sources', [])]]
-        atomic_write(output / cue['path'], (stage / cue['path']).read_bytes())
-        sfx.validate(output, packet)
+    if (ROOT / "kit/work/accepted").resolve() in (candidate, *candidate.parents):
+        raise ValueError("dice candidates cannot enter accepted staging")
+    audio = candidate / "audio"
+    sounds = audio / "sfx"
+    dice = candidate / "dice"
+    manifest = sounds / "battle_sfx.json"
+    if any(path.is_symlink() for path in (audio, sounds, dice, manifest)):
+        raise ValueError("dice candidate paths cannot redirect")
+
+    model, faces, portraits = build_model()
+    with tempfile.TemporaryDirectory(prefix="suikoden-dice-candidate-") as temporary:
+        stage = Path(temporary)
+        tracks = export_audio(stage)
+        generated = json.loads((stage / "sfx/battle_sfx.json").read_bytes())
+        packet = json.loads(manifest.read_bytes()) if manifest.is_file() else generated
+        if manifest.is_file():
+            sfx.validate(sounds, packet)
+            cues = {cue["id"]: cue for cue in packet["cues"]}
+            for cue in generated["cues"]:
+                if cue["id"] in cues and cue != cues[cue["id"]]:
+                    raise ValueError(f"dice cue {cue['id']:#x} conflicts with existing candidate audio")
+                cues[cue["id"]] = cue
+            packet["schema"] = max(packet["schema"], generated["schema"])
+            packet["cues"] = sorted(cues.values(), key=lambda cue: cue["id"])
+            packet["sources"] = [
+                *packet.get("sources", []),
+                *[bank for bank in generated["sources"] if bank not in packet.get("sources", [])],
+            ]
+
+        for cue in generated["cues"]:
+            path = cue["path"]
+            atomic_write(sounds / path, (stage / "sfx" / path).read_bytes())
+        sfx.validate(sounds, packet)
         atomic_write(manifest, serialize(packet))
+        for track in tracks["tracks"]:
+            path = track["path"]
+            atomic_write(audio / path, (stage / path).read_bytes())
+        atomic_write(audio / "dice.json", (stage / "dice.json").read_bytes())
+        for name, image in (("faces.png", faces), ("portraits.png", portraits)):
+            image.save(stage / name)
+            atomic_write(dice / name, (stage / name).read_bytes())
+        atomic_write(dice / "presentation.json", serialize(model))
 
 
 def compose_crossing_audio(candidate):
@@ -320,7 +341,7 @@ def compose_crossing_audio(candidate):
             if cue["id"] in existing and existing[cue["id"]] != cue:
                 raise ValueError("dock cue conflicts with existing candidate audio")
             existing[cue["id"]] = cue
-        packet["schema"] = "suikoden-battle-sfx/5"
+        packet["schema"] = max(packet["schema"], "suikoden-battle-sfx/5")
         packet["cues"] = sorted(existing.values(), key=lambda cue: cue["id"])
         packet["status"] = "candidate; dry; listening and promotion pending"
         for bank in upstream["sources"]:
@@ -839,13 +860,27 @@ def export_crossing_rooms(output):
     return 0
 
 
+def compose_package_media(candidate: Path) -> None:
+    """Add media that does not depend on the room compiler's atlas layout."""
+    compose_dice_presentation(candidate)
+    str_decode.export_runtime_videos(str(candidate / "video"))
+    export_title_screen.export(candidate / "title")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     crossing = parser.add_mutually_exclusive_group()
     crossing.add_argument("--crossing-rooms", type=Path, help="export only initial island/ruins candidates to this directory")
     crossing.add_argument("--crossing-party", type=Path, help="append verified first-dock party sprites to this private candidate")
     crossing.add_argument("--crossing-audio", type=Path, help="bind verified crossing cues and field streams without playback")
+    crossing.add_argument("--package-media", type=Path,
+                          help="export dice, title and video to a candidate without composing room art")
+    parser.add_argument("--skip-title-movies", action="store_true",
+                        help="leave the canonical title and video directories to the native compiler")
     args = parser.parse_args()
+    if args.package_media:
+        compose_package_media(args.package_media)
+        return 0
     if args.crossing_audio:
         print(f"Bound dock and passage audio candidates: {compose_crossing_audio(args.crossing_audio)}")
         return 0
@@ -1051,10 +1086,11 @@ def main() -> int:
     atlas.save(atlas_path)
     from export_world_points import bind_world_points
     bind_world_points(package)
-    compose_window_audio(canonical)
+    compose_dice_presentation(canonical)
     (canonical / "room.json").write_text(json.dumps(package, indent=2) + "\n")
-    str_decode.export_runtime_videos(str(canonical / "video"))
-    export_title_screen.export(canonical / "title")
+    if not args.skip_title_movies:
+        str_decode.export_runtime_videos(str(canonical / "video"))
+        export_title_screen.export(canonical / "title")
     authored = ROOT / "game/assets/campaign/opening/field_rooms"
     if authored.exists():
         bind_field_rooms(canonical, authored)

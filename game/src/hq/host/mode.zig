@@ -72,20 +72,20 @@ pub fn modeProjection(self: *Host) results.Store {
     store.party.count = 0;
     for (self.roster.snapshot.members) |maybe| if (maybe) |member| {
         if (store.party.count == results.max_members) break;
-        const member_state = self.roster.stateOf(member.id) orelse continue;
+        const member_state = self.roster.stateOf(member.owned.member.id) orelse continue;
         if (member_state.presence != .active) continue;
         var slot = results.Member{};
-        slot.id = results.Id.init(member.id) catch continue;
-        slot.hp = member.hp;
-        slot.max_hp = member.max_hp;
-        slot.status = switch (member.status) {
+        slot.id = results.Id.init(member.owned.member.id) catch continue;
+        slot.hp = member.owned.member.hp;
+        slot.max_hp = member.owned.member.max_hp;
+        slot.status = switch (member.owned.member.status) {
             .healthy => .healthy,
             .poisoned => .poisoned,
             .unconscious => .unconscious,
         };
-        slot.level = member.level;
-        slot.experience = member.experience;
-        slot.weapon_level = member.weapon_level;
+        slot.level = member.owned.level;
+        slot.experience = member.owned.experience;
+        slot.weapon_level = member.owned.weapon_level;
         store.party.members[store.party.count] = slot;
         store.party.count += 1;
     };

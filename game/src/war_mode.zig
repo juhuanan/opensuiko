@@ -7,13 +7,8 @@ const content = @import("war_content");
 const view = @import("war_view");
 const view_platform = @import("war_view_platform");
 const audio_platform = @import("war_audio_platform");
-
-fn readWarAsset(io: std.Io, allocator: std.mem.Allocator, repo_rel: []const u8, game_rel: []const u8, limit: usize) ![]u8 {
-    return std.Io.Dir.cwd().readFileAlloc(io, repo_rel, allocator, .limited(limit)) catch |err| switch (err) {
-        error.FileNotFound => try std.Io.Dir.cwd().readFileAlloc(io, game_rel, allocator, .limited(limit)),
-        else => return err,
-    };
-}
+const scenarios_data = @import("war_scenarios_data");
+const manifest_data = @import("war_manifest_data");
 
 fn dirExists(io: std.Io, path: []const u8) bool {
     var dir = std.Io.Dir.cwd().openDir(io, path, .{}) catch return false;
@@ -28,9 +23,7 @@ fn openWarAudio(init: std.process.Init, audio: content.Audio) !audio_platform.Pl
 
 pub fn check(init: std.process.Init) !void {
     const allocator = init.gpa;
-    const rules_bytes = try readWarAsset(init.io, allocator, "game/assets/war/scenarios.json", "assets/war/scenarios.json", war.max_json_bytes);
-    defer allocator.free(rules_bytes);
-    const rules = try war.load(allocator, rules_bytes);
+    const rules = try war.load(allocator, scenarios_data.zon);
     defer rules.deinit();
     std.debug.print("{{\"schema\":\"suikoden-war-check/1\",\"scenarios\":{d}}}\n", .{rules.value.scenarios.len});
 }
@@ -38,17 +31,13 @@ pub fn check(init: std.process.Init) !void {
 pub fn run(init: std.process.Init, selector_arg: ?[]const u8) !void {
     const allocator = init.gpa;
     const selector: u8 = if (selector_arg) |arg| try std.fmt.parseInt(u8, arg, 10) else 0;
-    const rules_bytes = try readWarAsset(init.io, allocator, "game/assets/war/scenarios.json", "assets/war/scenarios.json", war.max_json_bytes);
-    defer allocator.free(rules_bytes);
-    const rules = try war.load(allocator, rules_bytes);
+    const rules = try war.load(allocator, scenarios_data.zon);
     defer rules.deinit();
     if (selector >= rules.value.scenarios.len) return error.UnknownWarScenario;
     const scenario = rules.value.scenarios[selector];
     var session_value = try session.Session.init(allocator, .{ .scenario = scenario, .rng = .{ .state = 1 } });
     defer session_value.deinit();
-    const manifest_bytes = try readWarAsset(init.io, allocator, "game/assets/war/content_manifest.json", "assets/war/content_manifest.json", content.max_json_bytes);
-    defer allocator.free(manifest_bytes);
-    const manifest = try content.load(allocator, manifest_bytes);
+    const manifest = try content.load(allocator, manifest_data.zon);
     defer manifest.deinit();
     var model = try view.View.init(manifest.value, scenario.id);
 

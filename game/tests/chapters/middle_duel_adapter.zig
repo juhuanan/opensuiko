@@ -1,3 +1,4 @@
+const zon_load = @import("zon_load");
 const std = @import("std");
 const duel = @import("duel");
 const campaign = @import("chapters").middle_duel_adapter;
@@ -11,8 +12,8 @@ const low_hp = [2]duel.FighterState{
 };
 
 const Loaded = struct {
-    content: std.json.Parsed(duel.Content),
-    asset: std.json.Parsed(campaign.Asset),
+    content: duel.ParsedContent,
+    asset: zon_load.Parsed(campaign.Asset),
 
     fn deinit(self: *Loaded) void {
         self.content.deinit();
@@ -21,7 +22,7 @@ const Loaded = struct {
 };
 
 fn load() !Loaded {
-    return .{ .content = try duel.load(allocator, duel.content_json), .asset = try campaign.open(allocator, data.json) };
+    return .{ .content = try duel.load(allocator, duel.content_zon), .asset = try campaign.open(allocator, data.json) };
 }
 
 fn entry(asset: campaign.Asset, id: []const u8) !campaign.Entry {

@@ -8,7 +8,6 @@ const boot = @import("journey_boot");
 const field_view = @import("../field_view.zig");
 const battle_spell_view = @import("../battle_spell_view.zig");
 const ui = @import("ui");
-const Preferences = @import("pause_menu").Value;
 const title_view = @import("../title_view.zig");
 const movie_player_mod = @import("../movie_player.zig");
 const journey = @import("journey");
@@ -24,7 +23,7 @@ const dialogue_presentation = journey.field_dialogue_view.presentation;
 pub const WarRenderer = struct {
     canvas: rl.RenderTexture2D,
     platform: ?war_view_platform.Platform = null,
-    manifest: ?std.json.Parsed(war_content.Manifest) = null,
+    manifest: ?war_content.ParsedManifest = null,
     view_model: ?war_view.View = null,
     cached_scenario: [64]u8 = @splat(0),
     cached_len: usize = 0,
@@ -40,8 +39,8 @@ pub const WarRenderer = struct {
         self.* = undefined;
     }
 
-    pub fn prepare(self: *WarRenderer, allocator: std.mem.Allocator, engine: *const journey.war.Engine, command_index: u8, context: *const ui.Context) !void {
-        if (self.manifest == null) self.manifest = try war_content.load(allocator, war_manifest_data.json);
+    pub fn prepare(self: *WarRenderer, allocator: std.mem.Allocator, engine: anytype, command_index: u8, context: *const ui.Context) !void {
+        if (self.manifest == null) self.manifest = try war_content.load(allocator, war_manifest_data.zon);
         if (self.platform == null) self.platform = try war_view_platform.Platform.init();
         const scenario_id = engine.scenario.id;
         if (self.view_model == null or !std.mem.eql(u8, self.cached_scenario[0..self.cached_len], scenario_id)) {
@@ -232,7 +231,7 @@ pub const Resources = struct {
         self.* = undefined;
     }
 
-    pub fn syncAudioVolumes(self: *Resources, preferences: Preferences) void {
+    pub fn syncAudioVolumes(self: *Resources, preferences: anytype) void {
         self.audio_player.setVolume(preferences.musicVolume());
         self.audio_player.setEffectsVolume(preferences.effectsVolume());
     }
@@ -248,17 +247,18 @@ pub const Resources = struct {
 
     pub fn ensureRoomScenery(self: *Resources, path: []const u8, room_index: usize, room: field.Room) !void {
         if (self.scenery_room == room_index) return;
-        const replacement = if (room.scenery_atlas) |image_path| load: {
+        const next = if (room.scenery_atlas) |image_path| load: {
             const texture = try raylib_app.loadPointTexture(self.allocator, path, image_path);
             errdefer rl.unloadTexture(texture);
             try room.validateSceneryAtlas(texture.width, texture.height);
             break :load texture;
         } else null;
-        raylib_app.replaceTexture(&self.scenery, replacement);
+        if (self.scenery) |texture| rl.unloadTexture(texture);
+        self.scenery = next;
         self.scenery_room = room_index;
     }
 
-    pub fn ensureFieldEffectShader(self: *Resources, active: journey.ActiveFieldEvent) !void {
+    pub fn ensureFieldEffectShader(self: *Resources, active: anytype) !void {
         if (active.session.field_effect) |effect| {
             if (active.binding.field_effect_blend != .half) return error.UnqualifiedFieldEffectBlend;
             if (effect.model.ray(0)) |ray| if (ray.semitransparent and self.field_effect_half_shader == null) {

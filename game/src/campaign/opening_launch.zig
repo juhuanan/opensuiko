@@ -67,8 +67,8 @@ pub fn palacePackage(rooms: []const field.Room, clips: []const field.Clip) field
 pub const Loaded = struct {
     allocator: std.mem.Allocator,
     asset: std.json.Parsed(start.Asset),
-    opening: std.json.Parsed(opening.Content),
-    events: std.json.Parsed(events.Content),
+    opening: opening.ParsedContent,
+    events: events.ParsedContent,
     script: std.json.Parsed(audience.Content),
     scene: std.json.Parsed(opening.art.Scene),
     rules: std.json.Parsed(save_policy.Asset),
@@ -119,7 +119,7 @@ pub fn load(allocator: std.mem.Allocator, scene_bytes: []const u8) !Loaded {
     errdefer allocator.destroy(opened);
     opened.* = try destination.open(allocator, destination_data.json, destination_data.ground_json);
     errdefer opened.deinit();
-    var members = [_]field.game_state.Member{content.value.hero.member.character()};
+    var members = [_]field.game_state.Member{content.value.hero.member};
     const owned = try field_events.Owned.load(allocator, &members);
     return .{ .allocator = allocator, .asset = asset, .opening = content, .events = event_content, .script = script, .scene = scene, .rules = rules, .dungeon = dungeon_asset, .battles = battle_asset, .party = party_asset, .opened = opened, .owned = owned };
 }

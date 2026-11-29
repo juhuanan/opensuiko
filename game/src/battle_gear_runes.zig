@@ -1,4 +1,6 @@
 const std = @import("std");
+const status = @import("battle_status");
+const turn = @import("battle_turn");
 const field = @import("field");
 const battle_systems = @import("battle_systems");
 const technique_systems = battle_systems.techniques;
@@ -8,12 +10,13 @@ const battle = @import("battle.zig");
 const types_mod = @import("battle_types.zig");
 const State = battle.State;
 const Member = types_mod.Member;
+const Ailment = types_mod.Ailment;
 const Frame = types_mod.Frame;
 const Input = types_mod.Input;
 
 pub fn headEquipment(self: State) [6]?usize {
     var result: [6]?usize = @splat(null);
-    for (self.progress.party.items(), 0..) |member, i| result[i] = member.loadout.head;
+    for (0..self.partyCount()) |i| result[i] = self.characterAt(i).loadout.head;
     return result;
 }
 pub fn equip(self: *State, member: usize, item: ?usize) !void {
@@ -23,16 +26,19 @@ pub fn equipSlot(self: *State, member: usize, slot: systems.EquipmentSlot, item:
     const rules = self.content.systems orelse return error.InvalidEquipment;
     if (member >= self.partyCount()) return error.InvalidMember;
     if (item) |id| if (id >= rules.equipment.len or !rules.equipment[id].allows(self.partyProfile(member).id, slot)) return error.InvalidEquipment;
-    self.progress.party.at(member).loadout.set(slot, item);
-    refreshMagicCapacity(self, member);
+    var owned_member = self.ownedMember(member);
+    self.content.characterRules().equip(&owned_member, slot, item);
+    self.setOwnedMember(member, owned_member);
 }
 
 pub fn refreshMagicCapacity(self: *State, member: usize) void {
-    self.progress.party.at(member).refreshRuneCapacity(self.content.systems.?);
+    var owned_member = self.ownedMember(member);
+    self.content.characterRules().refreshMagic(&owned_member);
+    self.setOwnedMember(member, owned_member);
 }
 pub fn rune(self: *const State, member: usize) ?systems.Rune {
     const rules = self.content.systems orelse return null;
-    var result = if (self.progress.party.at(member).rune) |i| rules.runes[i] else return null;
+    var result = if (self.characterAt(member).rune) |i| rules.runes[i] else return null;
     if (std.mem.eql(u8, result.id, "soul_eater")) if (self.progress.story.scenario) |story| {
         for (&result.spells, 0..) |*spell, tier| if (tier >= story.soul_eater_spell_slots) {
             spell.* = null;
@@ -44,29 +50,43 @@ pub fn rune(self: *const State, member: usize) ?systems.Rune {
 pub fn checkRuneAttachment(self: State, member: usize, owner: usize, slot: usize) !usize {
     if (member >= self.partyCount() or owner >= self.partyCount()) return error.InvalidRune;
     const rules = self.content.characterRules();
-    try rules.checkRuneTarget(self.progress.party.at(member).*);
-    if (self.progress.party.at(member).rune != null) return error.RuneOccupied;
+    try rules.checkRuneTarget(self.ownedMember(member));
+    if (self.characterAt(member).rune != null) return error.RuneOccupied;
     try self.progress.validate();
     return rules.attachmentRune(self.progress.party.at(member).id, self.progress.party.at(owner).inventory, slot);
 }
 pub fn attachRune(self: *State, member: usize, owner: usize, slot: usize) !void {
     const index = try self.checkRuneAttachment(member, owner, slot);
-    self.progress.party.at(member).rune = index;
+    self.characterMut(member).rune = index;
     self.progress.party.at(owner).inventory.remove(slot);
 }
 pub fn detachRune(self: *State, member: usize) !void {
     if (member >= self.partyCount()) return error.InvalidRune;
     const rules = self.content.characterRules();
-    try rules.checkRuneTarget(self.progress.party.at(member).*);
+    var owned_member = self.ownedMember(member);
+    try rules.checkRuneTarget(owned_member);
     try self.progress.validate();
-    try rules.detachRune(self.progress.party.at(member));
+    try rules.detachRune(&owned_member);
+    self.setOwnedMember(member, owned_member);
 }
 pub fn hasRune(self: *const State, member: usize, id: []const u8) bool {
     const owned = self.rune(member) orelse return false;
     return std.mem.eql(u8, owned.id, id);
 }
+pub fn statusImmune(self: State, actor: usize) bool {
+    return status.statusImmune(self, actor);
+}
+pub fn requestUniteRecovery(self: *State, actor: usize, round_boundaries: u8) !void {
+    try status.requestUniteRecovery(self, actor, round_boundaries);
+}
+pub fn requestActorStatus(self: *State, actor: usize, attempt: @import("battle_actor_program.zig").Status) !void {
+    try status.requestActorStatus(self, actor, attempt);
+}
+pub fn inflictStatus(self: *State, target: usize, ailment: Ailment) bool {
+    return status.inflictStatus(self, target, ailment);
+}
 pub fn runeHint(self: *const State, member: usize) []const u8 {
-    if (self.actor_conditions[member].rune_blocked) return "Runes are blocked by a status condition.";
+    if (self.rune_blocked[member]) return "Runes are blocked by a status condition.";
     if (self.hasRune(member, "double-beat")) return "Passive: follow-up physical attacks.";
     if (self.hasRune(member, "spark")) return "Passive: allies follow an ordinary attack.";
     if (self.hasRune(member, "turtle")) return "Passive: blocks new status changes.";
@@ -92,16 +112,19 @@ pub fn spellTier(self: *const State, member: usize, spell: usize) ?u2 {
 pub fn canCast(self: *const State, member: usize, spell: usize) bool {
     const rules = self.content.systems orelse return false;
     if (member >= self.partyCount() or spell >= rules.spells.len) return false;
-    if (rules.spells[spell].kind == .source_rule and self.integration == null) return false;
+    if (self.integration == null) switch (rules.spells[spell].kind) {
+        .source_rule, .damage, .skill_bonus_scale, .defense_bonus_scale, .protection, .sleep => return false,
+        else => {},
+    };
     const tier = self.spellTier(member, spell) orelse return false;
-    return self.canStartAttack(member) and !self.actor_conditions[member].rune_blocked and self.progress.party.at(member).rune_charges[tier] > 0;
+    return self.canStartAttack(member) and !self.rune_blocked[member] and self.progress.party.at(member).rune_charges[tier] > 0;
 }
 pub fn physicalRune(self: *const State, member: usize) ?systems.PhysicalRune {
     const owned = self.rune(member) orelse return null;
     return owned.physical;
 }
 pub fn canPhysicalRune(self: *const State, member: usize) bool {
-    if (!self.canStartAttack(member) or self.actor_conditions[member].rune_blocked) return false;
+    if (!self.canStartAttack(member) or self.rune_blocked[member]) return false;
     if (self.unite_actors) |bundle| if (bundle.physicalPacket()) |packet| {
         const technique = technique_systems.physical.techniqueForRune(self.runeByteFor(member) orelse return false) orelse return false;
         for (packet.find(technique).?.members) |id| if (std.mem.eql(u8, id, self.progress.party.at(member).id)) return true;
@@ -128,7 +151,9 @@ pub fn hasMagic(self: *const State, member: usize) bool {
     return false;
 }
 pub fn refillMagic(self: *State, member: usize) void {
-    self.progress.party.at(member).refillRuneCharges(self.content.systems.?);
+    var owned_member = self.ownedMember(member);
+    self.content.characterRules().refillMagic(&owned_member);
+    self.setOwnedMember(member, owned_member);
 }
 pub fn uniteDefinition(self: *const State, actor: usize) ?systems.Unite {
     const rules = self.content.systems orelse return null;
@@ -210,7 +235,7 @@ pub fn tickReplay(self: *State, input: Input, draws: *systems.Draws) !void {
 }
 pub fn uniteScreenOffset(self: *const State, member: usize) [2]i8 {
     if (self.unite_vm.pose(member) != null) return self.unite_vm.actors[member].screen_offset;
-    const retained = if (self.content.world_art == null and member < self.actor_transforms.len) self.actor_transforms[member].screen_offset else [2]i8{ 0, 0 };
+    const retained = if (self.content.world_art == null and member < self.actor_screen_offsets.len) self.actor_screen_offsets[member] else [2]i8{ 0, 0 };
     if (member >= self.partyCount() or (!self.activeUniteMember(member) and self.uniteReturnFor(member) == null) or self.uniteMemberWaiting(member)) return retained;
     const track = self.uniteTrack(member) orelse return retained;
     const elapsed = self.animationTick(member);

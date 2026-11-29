@@ -17,7 +17,7 @@ const World = struct {
     journey: journey.Data,
     items: field.items.Rules,
     inn: field.inn.Rules,
-    opening: struct { hero: journey.opening.Hero, money: u32 },
+    opening: @FieldType(engine.State.Start, "opening"),
     field_events: ?std.json.Value = null,
 };
 
@@ -33,12 +33,7 @@ const Replay = struct {
 
     const Step = struct {
         ticks: u32 = 1,
-        input: struct {
-            menu: @FieldType(journey.SimulationInput, "menu") = .{},
-            combat: battle.Input = .{},
-            dice: @FieldType(journey.SimulationInput, "dice") = .{},
-            party: @FieldType(journey.SimulationInput, "party") = null,
-        } = .{},
+        input: journey.SimulationInput = .{},
         checkpoint: ?[]const u8 = null,
     };
 
@@ -86,11 +81,14 @@ fn run(io: std.Io, allocator: std.mem.Allocator, world_path: []const u8, replay_
     try world.inn.validate();
 
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    var combat_backing: battle.State = undefined;
-    var state = try engine.State.initOpening(world.room, world.journey, world.battle, world.items, world.inn, &members, &combat_backing, world.opening.hero, world.opening.money);
+    var state = try engine.State.init(world.room, world.journey, world.battle, world.items, world.inn, &members, .{ .opening = world.opening });
     defer state.releaseRestoredSave();
     state.combat.seed = replay.seed;
     state.combat.random = .init(replay.seed);
+    const has_spells = if (world.battle.systems) |rules| rules.spells.len != 0 else false;
+    if (world.field_events != null or has_spells) {
+        state.combat.integration = .{ .host = try battle.IntegrationHost.init(allocator) };
+    }
     if (world.field_events) |events| {
         const packet = try std.json.Stringify.valueAlloc(allocator, events, .{});
         state.room_battles = try field_events.BattleRooms.open(allocator, packet, state.package);
@@ -127,13 +125,8 @@ fn run(io: std.Io, allocator: std.mem.Allocator, world_path: []const u8, replay_
     for (replay.steps) |step| {
         for (0..step.ticks) |offset| {
             tick += 1;
-            const input: journey.SimulationInput = .{
-                .menu = step.input.menu,
-                .battle = step.input.combat,
-                .dice = step.input.dice,
-                .party = step.input.party orelse .{},
-                .dice_music_ready = state.preTickDiceMusic(step.input.menu),
-            };
+            var input = step.input;
+            input.dice_music_ready = state.preTickDiceMusic(input.menu);
             const update = state.advanceSimulation(input) catch |err| {
                 std.debug.print("Simulation failed at tick {d} ({s}): {s}\n", .{ tick, @tagName(state.mode), @errorName(err) });
                 return err;
@@ -141,9 +134,9 @@ fn run(io: std.Io, allocator: std.mem.Allocator, world_path: []const u8, replay_
             if (update.field_music) |music| try state.completeFieldMusic(music);
             if (update.sounds.field) |cue| try cues.append(allocator, .{ .tick = tick, .field = cue });
             for (update.sounds.battle) |cue| try cues.append(allocator, .{ .tick = tick, .battle = cue.id });
-            switch (update.effect) {
+            switch (update.menu_effect) {
                 .save, .load, .inspect_saves, .new_game => {
-                    std.debug.print("Unsupported host effect at tick {d}: {s}\n", .{ tick, @tagName(update.effect) });
+                    std.debug.print("Unsupported host effect at tick {d}: {s}\n", .{ tick, @tagName(update.menu_effect) });
                     return error.UnsupportedReplayHostEffect;
                 },
                 else => {},
@@ -169,7 +162,7 @@ fn run(io: std.Io, allocator: std.mem.Allocator, world_path: []const u8, replay_
 fn checkpoint(json: *std.json.Stringify, state: *const engine.State, id: []const u8, tick: u32, cues: []const Cue, every_tick: bool, music_request: ?Music) !void {
     const world = &state.field_state;
     const room = state.package.rooms[world.room];
-    const combat = state.combat;
+    const combat = &state.combat;
     const progress = state.progress();
     var flags: [std.meta.fieldNames(field.game_state.StoryFlag).len]field.game_state.StoryFlag = undefined;
     var flag_count: usize = 0;
@@ -205,8 +198,8 @@ fn checkpoint(json: *std.json.Stringify, state: *const engine.State, id: []const
             .id = member.id,
             .hp = member.hp,
             .status = member.status,
-            .level = member.level,
-            .experience = member.experience,
+            .level = combat.characterAt(i).level,
+            .experience = combat.characterAt(i).experience,
             .formation_slot = combat.formationSlot(i),
             .inventory = member.inventory,
             .rune_charges = member.rune_charges,
@@ -287,7 +280,7 @@ const Actor = struct {
 };
 
 fn writeDiagnostics(json: *std.json.Stringify, state: *const engine.State, music_request: ?Music) !void {
-    const combat = state.combat;
+    const combat = &state.combat;
     const world = &state.field_state;
     const in_combat = state.mode == .battle or state.mode == .defeat;
     var stats: [6]struct { max_hp: u16, stats: battle.Stats } = undefined;
@@ -312,7 +305,7 @@ fn writeDiagnostics(json: *std.json.Stringify, state: *const engine.State, music
 
     const Request = std.meta.Tag(field_events.GameplayRequest);
     const request: ?Request = if (state.field_event) |event|
-        if (event.session.queuedGameplayRequest()) |queued| std.meta.activeTag(queued) else null
+        if (event.session.queuedGameplayRequest(event.binding.*)) |queued| std.meta.activeTag(queued) else null
     else
         null;
     try json.objectField("requests");

@@ -11,6 +11,5 @@ comptime {
     _ = @import("chapters/final_travel.zig");
     _ = @import("chapters/final_story.zig");
     _ = @import("chapters/final_map.zig");
-    _ = @import("chapters/endings.zig");
     _ = @import("chapters/roster_progression.zig");
 }

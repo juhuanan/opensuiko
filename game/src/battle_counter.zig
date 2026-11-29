@@ -5,7 +5,7 @@ const vm = @import("battle_actor_program.zig");
 
 pub const Defender = struct { id: []const u8, response_program: []const u8, strike_program: []const u8, hurt_program: []const u8 };
 pub const Attacker = struct { id: []const u8, attack_program: []const u8, return_program: []const u8 };
-pub const Enemy = struct { id: []const u8, counterable: bool, attack_program: ?[]const u8, return_program: ?[]const u8 };
+pub const Enemy = struct { id: []const u8, counterable: bool, attack_program: ?[]const u8 = null, return_program: ?[]const u8 = null };
 pub const ParryBindings = struct { attackers: []const Attacker, defenders: []const Defender };
 pub const MeleeSpecial = struct {
     attack_program: []const u8,

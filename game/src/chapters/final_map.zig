@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-campaign-recruitment-map/1";
 pub const star_count = 108;
@@ -58,7 +59,7 @@ pub const Asset = struct {
 };
 
 pub const Loaded = struct {
-    parsed: std.json.Parsed(Asset),
+    parsed: zon_load.Parsed(Asset),
 
     pub fn deinit(self: Loaded) void {
         self.parsed.deinit();
@@ -66,10 +67,7 @@ pub const Loaded = struct {
 };
 
 pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !Loaded {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{
-        .allocate = .alloc_always,
-        .ignore_unknown_fields = true,
-    });
+    const parsed = try zon_load.parseWire(Asset, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validate(parsed.value);
     return .{ .parsed = parsed };

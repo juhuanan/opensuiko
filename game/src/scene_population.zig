@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const event_runtime = @import("event_runtime");
 
 pub const schema = "suikoden-scene-population/1";
@@ -387,9 +388,11 @@ pub fn validate(packet: Packet) !void {
     }
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub const ParsedPacket = zon_load.Parsed(Packet);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPacket {
     if (bytes.len > max_json_bytes) return error.PopulationContentTooLarge;
-    const parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{});
     errdefer parsed.deinit();
     try validate(parsed.value);
     return parsed;

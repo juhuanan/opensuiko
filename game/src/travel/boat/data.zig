@@ -6,6 +6,7 @@
 //! Strings and slices are borrowed from the parsed JSON owner; nothing
 //! allocates after load.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
 
 pub const schema = "suikoden-campaign-boat-water/1";
@@ -102,7 +103,7 @@ pub const Fragment = struct {
     y: i32,
 };
 pub const Outcome = struct {
-    world_mode: ?u8,
+    world_mode: ?u8 = null,
     vessel: bool,
     camera_x: i32 = 0,
     camera_y: i32 = 0,
@@ -383,9 +384,11 @@ pub fn validate(packet: Packet) !void {
     if (packet.limits.len == 0 or packet.limits.len > max_limits) return error.InvalidBoatLimit;
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub const ParsedPacket = zon_load.Parsed(Packet);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPacket {
     if (bytes.len > max_json_bytes) return error.BoatCatalogueTooLarge;
-    const parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{});
     errdefer parsed.deinit();
     try validate(parsed.value);
     return parsed;

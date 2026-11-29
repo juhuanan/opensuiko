@@ -1,10 +1,11 @@
+const zon_load = @import("zon_load");
 const std = @import("std");
 const battles = @import("chapters").middle_battle_graph;
 const data = @import("middle_assets").battle_graph;
 
 const allocator = std.testing.allocator;
 
-fn load() !std.json.Parsed(battles.Asset) {
+fn load() !zon_load.Parsed(battles.Asset) {
     return battles.open(allocator, data.json);
 }
 

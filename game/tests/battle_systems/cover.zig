@@ -8,7 +8,7 @@ test "Cover integrated source formation resolves relationship and Phero intercep
     defer world.deinit();
     const review = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.json"));
     defer review.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const bundle = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer bundle.deinit();
@@ -49,7 +49,7 @@ test "Cover integrated source formation resolves relationship and Phero intercep
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         for (combat.progress.party.items()) |member| {
             member.max_hp = 5000;
             member.hp = 5000;
@@ -58,7 +58,7 @@ test "Cover integrated source formation resolves relationship and Phero intercep
         const ward: usize = if (scenario == 0) 0 else 2;
         const guard: usize = 1;
         combat.progress.party.at(ward).hp = 1;
-        if (scenario == 1) combat.progress.party.at(ward).rune = combat.content.systems.?.runeIndex("phero").?;
+        if (scenario == 1) combat.characterMut(ward).rune = combat.content.systems.?.runeIndex("phero").?;
         const attacker = combat.partyCount();
         combat.acted[attacker] = false;
         var values: [128]u15 = @splat(12345);

@@ -5,11 +5,11 @@ const population = @import("scene_population");
 const room2_descriptor = @import("descriptor_release");
 const events = @import("field_events.zig");
 const runtime = @import("event_runtime");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 const dispatch = @import("scene_dispatch");
-const records = @import("opening_records");
-const ted_party_add = records.ted_party_add;
-const field_records = records.field_records;
+const field_party = @import("field_party");
+const ted_party_add = field_party.ted_party_add;
+const field_records = field_party.records;
 const room2_movement = @import("movement_batch");
 const room2_text_host = @import("room2_text").host;
 const fade = @import("fade");
@@ -31,7 +31,6 @@ const Room2Descriptor = events.Room2Descriptor;
 const validate_mod = @import("field_events_validate.zig");
 const validate = validate_mod.validate;
 
-/// Start an admitted interaction using the caller's room actor construction.
 pub fn beginInteraction(binding: Binding, state: field.State, serial: u64, entity: u8, construction: ?ordinary.State) !Session {
     try binding.validateContext();
     try population.validate(binding.population);
@@ -175,6 +174,7 @@ pub fn beginRetainedInteraction(self: *const Session, binding: Binding, state: f
             const condition: runtime.Condition = .{ .kind = if (term.kind == .story_mask_set) .story_mask_set else .story_mask_clear, .flag = term.flag.? };
             if (!story.matches(&.{condition})) return error.IneligibleFieldInteraction;
         },
+        .random_chance => {},
         .coordinate_range, .unsupported => return error.UnsupportedFieldEventPredicate,
         else => return error.UnsupportedFieldEventPredicate,
     };

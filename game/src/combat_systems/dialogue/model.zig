@@ -11,6 +11,7 @@
 //! logical contract plus text bytes; media acceptance stays a user gate.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
 
 pub const schema = "suikoden-dialogue-pipeline/1";
@@ -405,9 +406,9 @@ fn validId(id: []const u8) !void {
     if (!validation.isAsciiId(id, 64, "_-")) return error.InvalidId;
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Pipeline) {
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Pipeline) {
     if (bytes.len > 512 * 1024) return error.AssetTooLarge;
-    const parsed = try std.json.parseFromSlice(Pipeline, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const parsed = try zon_load.parseWire(Pipeline, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validate(parsed.value);
     return parsed;

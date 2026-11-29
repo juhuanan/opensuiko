@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-war-rules/4";
 pub const max_json_bytes = 4 * 1024 * 1024;
@@ -65,7 +66,7 @@ pub const ScriptTransition = struct {
     terminal: bool = false,
 };
 pub const Lifecycle = struct {
-    kind: []const u8,
+    kind: enum { scripted, unit_battle },
     wait_phase: u8,
     dispatch_phase: u8,
     confirmation_count: u8,
@@ -104,9 +105,11 @@ pub const Packet = struct {
     }
 };
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub const ParsedPacket = zon_load.Parsed(Packet);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPacket {
     if (bytes.len > max_json_bytes) return error.WarContentTooLarge;
-    const parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validate(parsed.value);
     // Packet metadata leaves saved scenario identities intact.
@@ -126,8 +129,8 @@ pub fn validate(packet: Packet) !void {
     for (packet.scenarios, 0..) |scenario, index| {
         if (scenario.selector != index or scenario.initial.sides.len != 2 or scenario.attacks.len == 0 or scenario.leaders.len != 108) return error.InvalidWarScenario;
         const empty = scenario.initial.sides[0].total_records == 0 and scenario.initial.sides[1].total_records == 0;
-        const scripted = std.mem.eql(u8, scenario.lifecycle.kind, "scripted");
-        if (scripted != empty or (!scripted and !std.mem.eql(u8, scenario.lifecycle.kind, "unit_battle")) or
+        const scripted = scenario.lifecycle.kind == .scripted;
+        if (scripted != empty or (!scripted and scenario.lifecycle.kind != .unit_battle) or
             scenario.lifecycle.confirmation_count != (if (scripted) @as(u8, 2) else @as(u8, 4))) return error.InvalidWarLifecycle;
         for (scenario.lifecycle.transitions) |transition| {
             if (transition.ticks == 0 or transition.phase >= 17 or transition.next >= 17) return error.InvalidWarLifecycle;
@@ -147,7 +150,7 @@ pub fn validate(packet: Packet) !void {
 }
 
 pub fn isScripted(scenario: Scenario) bool {
-    return std.mem.eql(u8, scenario.lifecycle.kind, "scripted");
+    return scenario.lifecycle.kind == .scripted;
 }
 
 pub fn teamStrength(scenario: Scenario, team: u8, recruited: []const bool, charge_boost: u8) !u8 {

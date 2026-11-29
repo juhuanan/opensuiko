@@ -1,4 +1,6 @@
 const std = @import("std");
+const rewards = @import("battle_rewards");
+const status = @import("battle_status");
 const battle_systems = @import("battle_systems");
 const status_systems = battle_systems.status;
 const spell_systems = battle_systems.spells;
@@ -16,14 +18,12 @@ pub fn enemyAffinity(self: State, enemy_index: usize, element: systems.Element) 
 }
 pub fn spellValid(self: *const State, spell: systems.Spell, target: usize) bool {
     if (target >= self.partyCount() + self.enemyCount() or spell.allies != (target < self.partyCount())) return false;
-    const conditions = self.actor_conditions[target];
-    const has_ailment = conditions.sleep_turns > 0 or conditions.accuracy_reduced or conditions.rune_blocked;
-    if (spell.kind == .revive) return target < self.partyCount() and (!self.participates(target) or (spell.full_heal and (self.hp(target) < self.progress.party.at(target).max_hp or self.progress.party.at(target).status != .healthy or self.progress.party.at(target).balloons > 0 or has_ailment)));
+    if (spell.kind == .revive) return target < self.partyCount() and (!self.participates(target) or (spell.full_heal and (self.hp(target) < self.progress.party.at(target).max_hp or self.progress.party.at(target).status != .healthy or self.progress.party.at(target).balloons > 0 or self.asleep[target] > 0 or self.accuracy_reduced[target] or self.rune_blocked[target])));
     if (!self.participates(target)) return false;
     return switch (spell.kind) {
-        .heal => self.hp(target) < self.progress.party.at(target).max_hp or (spell.clear_status and (self.progress.party.at(target).status != .healthy or self.progress.party.at(target).balloons > 0 or has_ailment)),
-        .cure => self.progress.party.at(target).status == .poisoned or self.progress.party.at(target).balloons > 0 or has_ailment or self.hp(target) < self.progress.party.at(target).max_hp,
-        .sleep => conditions.sleep_turns == 0,
+        .heal => self.hp(target) < self.progress.party.at(target).max_hp or (spell.clear_status and (self.progress.party.at(target).status != .healthy or self.progress.party.at(target).balloons > 0 or self.asleep[target] > 0 or self.accuracy_reduced[target] or self.rune_blocked[target])),
+        .cure => self.progress.party.at(target).status == .poisoned or self.progress.party.at(target).balloons > 0 or self.asleep[target] > 0 or self.accuracy_reduced[target] or self.rune_blocked[target] or self.hp(target) < self.progress.party.at(target).max_hp,
+        .sleep => self.asleep[target] == 0,
         else => true,
     };
 }
@@ -52,10 +52,10 @@ pub fn spellTarget(self: State, index: usize) spell_systems.plan.Target {
             .max_hp = member.max_hp,
             .ko = member.status == .unconscious or self.departed[index],
             .status = self.spellStatus(index),
-            .protection = self.actor_conditions[index].protection_rounds,
-            .sleep = self.actor_conditions[index].sleep_turns,
-            .skill_bonus = self.actor_conditions[index].stat_modifiers.skill_bonus,
-            .defense_bonus = self.actor_conditions[index].stat_modifiers.defense_bonus,
+            .protection = self.protection[index],
+            .sleep = self.asleep[index],
+            .skill_bonus = self.temporary_stats[index].skill_bonus,
+            .defense_bonus = self.temporary_stats[index].defense_bonus,
         };
     }
     const enemy_index = index - self.partyCount();
@@ -77,10 +77,10 @@ pub fn spellTarget(self: State, index: usize) spell_systems.plan.Target {
         .airborne = if (enemy_index < self.enemyCount()) self.enemy(enemy_index).airborne orelse false else false,
         .death_immune = if (enemy_index < self.enemyCount()) self.enemy(enemy_index).death_immune orelse false else false,
         .ko = enemy_index >= self.enemyCount() or self.enemy_hp[enemy_index] == 0,
-        .protection = self.actor_conditions[index].protection_rounds,
-        .sleep = self.actor_conditions[index].sleep_turns,
-        .skill_bonus = self.actor_conditions[index].stat_modifiers.skill_bonus,
-        .defense_bonus = self.actor_conditions[index].stat_modifiers.defense_bonus,
+        .protection = self.protection[index],
+        .sleep = self.asleep[index],
+        .skill_bonus = self.temporary_stats[index].skill_bonus,
+        .defense_bonus = self.temporary_stats[index].defense_bonus,
     };
 }
 
@@ -89,35 +89,23 @@ pub fn spellStatus(self: State, index: usize) u16 {
     var mask: u16 = 0;
     if (member.status == .poisoned) mask |= status_systems.status.maskOf(.poison);
     for (0..member.balloons) |balloon| mask |= status_systems.status.maskOf(@fromBackingInt(@intCast(balloon + 1)));
-    if (self.actor_conditions[index].accuracy_reduced) mask |= status_systems.status.maskOf(.accuracy_reduced);
-    if (self.actor_conditions[index].rune_blocked) mask |= status_systems.status.maskOf(.rune_blocked);
+    if (self.accuracy_reduced[index]) mask |= status_systems.status.maskOf(.accuracy_reduced);
+    if (self.rune_blocked[index]) mask |= status_systems.status.maskOf(.rune_blocked);
     return mask;
 }
 
 /// Resolve the impact against a copy of the current targets. Publish HP,
 /// statuses, charges and the draw cursor only after every target resolves.
-pub fn applySpellBridge(self: *State, effect: *Effect) void {
-    const host = self.integrationHost() orelse {
-        effect.kind = .unavailable;
-        return;
-    };
-    const draws = self.replay_draws orelse {
-        effect.kind = .unavailable;
-        return;
-    };
-    const system = self.content.systems orelse {
-        effect.kind = .unavailable;
-        return;
-    };
-    if (effect.spell >= system.spells.len or effect.actor >= self.partyCount()) {
+fn applySourceSpell(self: *State, effect: *Effect, host: *const battle_host_systems.Host, draws: *systems.Draws) void {
+    if (effect.actor >= self.partyCount()) {
         effect.kind = .unavailable;
         return;
     }
-    const content_id = self.content.encounters[self.encounter].id;
-    const rule_index = host.spellIndexForName(system.spells[effect.spell].name) orelse {
+    const rule_index = self.spellRuleIndex(host, effect.spell) orelse {
         effect.kind = .unavailable;
         return;
     };
+    const content_id = self.content.encounters[self.encounter].id;
     // Legacy profiles without these fields cannot establish these spell outcomes.
     for (host.spellRules().spells[rule_index].steps) |step| {
         const needs_other = step.channel == 5;
@@ -148,7 +136,7 @@ pub fn applySpellBridge(self: *State, effect: *Effect) void {
     while (target_index < count) : (target_index += 1) targets[target_index] = self.spellTarget(target_index);
     const actor: spell_systems.plan.Actor = .{
         .id = @intCast(effect.actor + 1),
-        .rune_index = self.progress.party.at(effect.actor).rune orelse 0,
+        .rune_index = self.characterAt(effect.actor).rune orelse 0,
         .charges = self.progress.party.at(effect.actor).rune_charges,
         .magic = self.stats(effect.actor).magic,
     };
@@ -163,8 +151,7 @@ pub fn applySpellBridge(self: *State, effect: *Effect) void {
         effect.kind = .unavailable;
         return;
     };
-    const before_draws = draws.*;
-    var resolved = spell_systems.plan.resolve(host.spellRules(), committed, content_id, rune_spells, actor, targets[0..count], before_draws) catch |failure| {
+    var resolved = spell_systems.plan.resolve(host.spellRules(), committed, content_id, rune_spells, actor, targets[0..count], draws.*) catch |failure| {
         if (failure == error.RandomInputExhausted) {
             self.replay_exhausted = true;
         } else {
@@ -181,31 +168,20 @@ pub fn applySpellBridge(self: *State, effect: *Effect) void {
             return;
         }
     }
-    var staged = spell_systems.bridge.Host{
-        .content_id = content_id,
-        .actor = actor,
-        .rune_spells = rune_spells,
-        .draws = before_draws,
-    };
-    for (0..count) |index| staged.targets[index] = targets[index];
-    staged.count = count;
-    spell_systems.bridge.apply(&staged, resolved) catch {
-        effect.kind = .unavailable;
-        return;
-    };
+    // The plan resolved against the current targets. All checks are complete
+    // before publishing the changes, rune charge and draw cursor.
     effect.instant_knockouts = 0;
     effect.spell_hp_loss = 0;
     effect.affected = 0;
     effect.amounts = @splat(0);
     for (resolved.changes[0..resolved.count]) |change| {
         const index: usize = @intCast(change.before.id - 1);
-        if (index >= count) continue;
-        const after = staged.targets[index];
+        const after = change.after;
         const difference = if (after.hp >= change.before.hp) after.hp - change.before.hp else change.before.hp - after.hp;
         if (after.hp < change.before.hp) effect.spell_hp_loss |= @as(u16, 1) << @intCast(index);
-        effect.amounts[index] = difference;
+        effect.amounts[index] = @min(if (change.damage != 0) change.damage else difference, 9999);
         effect.affected |= @as(u16, 1) << @intCast(index);
-        self.actor_conditions[index].stat_modifiers = .{ .skill_bonus = after.skill_bonus, .defense_bonus = after.defense_bonus };
+        self.temporary_stats[index] = .{ .skill_bonus = after.skill_bonus, .defense_bonus = after.defense_bonus };
         if (index < self.partyCount()) {
             const member = self.progress.party.at(index);
             member.hp = after.hp;
@@ -217,143 +193,122 @@ pub fn applySpellBridge(self: *State, effect: *Effect) void {
                 // shortcut: revival restores normal placement until its departure interaction is qualified.
                 self.departed[index] = false;
                 self.departures[index] = null;
-                self.party_knockouts[index].pending = false;
-                self.party_knockouts[index].prior_status = null;
+                self.knockout_pending[index] = false;
+                self.knockout_status[index] = null;
                 if (self.actions[index] == null) self.acted[index] = true;
             }
             if (after.status == 0 and change.before.status != 0 and !(after.ko and battle.revival.hasBuddha(self.*, index))) {
                 if (!after.ko) member.status = .healthy;
                 member.balloons = 0;
-                self.actor_conditions[index].accuracy_reduced = false;
-                self.actor_conditions[index].rune_blocked = false;
+                self.accuracy_reduced[index] = false;
+                self.rune_blocked[index] = false;
             }
-            self.actor_conditions[index].sleep_turns = after.sleep;
-            self.actor_conditions[index].protection_rounds = after.protection;
+            self.asleep[index] = after.sleep;
+            self.protection[index] = after.protection;
         } else {
             const enemy_index = index - self.partyCount();
             if (after.ko and !change.before.ko) effect.instant_knockouts |= @as(u16, 1) << @intCast(index);
             self.enemy_hp[enemy_index] = if (after.ko) 0 else after.hp;
-            self.actor_conditions[index].sleep_turns = after.sleep;
-            self.actor_conditions[index].protection_rounds = after.protection;
+            self.asleep[index] = after.sleep;
+            self.protection[index] = after.protection;
         }
     }
-    self.progress.party.at(effect.actor).rune_charges = staged.actor.charges;
-    draws.* = staged.draws;
+    self.progress.party.at(effect.actor).rune_charges[resolved.tier] = resolved.charge_after;
+    draws.* = resolved.draws_after;
 }
 
 pub fn applySpell(self: *State, effect: *Effect) void {
-    if (self.integration != null) {
-        if (self.replay_draws != null) {
-            applySpellBridge(self, effect);
-        } else {
-            var draws = systems.Draws{ .prng = self.random };
-            self.replay_draws = &draws;
-            defer self.replay_draws = null;
-            applySpellBridge(self, effect);
-            self.random = draws.prng.?;
-        }
+    if (self.integrationHost()) |host| {
+        var local = systems.Draws{ .prng = self.random };
+        applySourceSpell(self, effect, host, self.replay_draws orelse &local);
+        if (self.replay_draws == null) self.random = local.prng.?;
         return;
     }
-    const spell = self.content.systems.?.spells[effect.spell];
-    if (spell.kind == .source_rule) {
-        effect.kind = .unavailable;
-        return;
-    }
-    const actor = self.progress.party.at(effect.actor);
-    const tier = self.spellTier(effect.actor, effect.spell) orelse {
-        effect.kind = .unavailable;
-        return;
-    };
     if (!self.canCast(effect.actor, effect.spell)) {
         effect.kind = .unavailable;
         return;
     }
-    const first = if (spell.group) (if (spell.allies) @as(usize, 0) else self.partyCount()) else effect.target;
-    const end = if (spell.group) first + (if (spell.allies) self.partyCount() else self.enemyCount()) else first + 1;
+    const spell = self.content.systems.?.spells[effect.spell];
+    const actor = self.progress.party.at(effect.actor);
+    const tier = self.spellTier(effect.actor, effect.spell).?;
+    const first = if (spell.group) 0 else effect.target;
+    const end = if (spell.group) self.partyCount() else first + 1;
     for (first..end) |target| {
         if (!self.spellValid(spell, target)) continue;
         effect.affected |= @as(u16, 1) << @intCast(target);
-        if (spell.kind == .damage) {
-            const damage = if (self.actor_conditions[target].protection_rounds > 0) 0 else if (spell.element != null) systems.elementalDamage(spell.power, self.stats(effect.actor).magic, self.enemyAffinity(target - self.partyCount(), spell.element.?)) else @as(u32, spell.power) + self.stats(effect.actor).magic -| self.stats(target).magic;
-            effect.amounts[target] = damage;
-            self.enemy_hp[target - self.partyCount()] = @intCast(@as(u32, self.hp(target)) -| damage);
-            self.actor_conditions[target].sleep_turns = 0;
-        } else if (spell.kind == .skill_bonus_scale) {
-            self.actor_conditions[target].stat_modifiers.skill_bonus = @intCast(@divTrunc(@as(i32, self.actor_conditions[target].stat_modifiers.skill_bonus) * spell.power, 100));
-        } else if (spell.kind == .defense_bonus_scale) {
-            self.actor_conditions[target].stat_modifiers.defense_bonus = @intCast(@divTrunc(@as(i32, self.actor_conditions[target].stat_modifiers.defense_bonus) * spell.power, 100));
-        } else if (spell.kind == .protection) {
-            self.actor_conditions[target].protection_rounds = @intCast(spell.power);
-        } else if (spell.kind == .sleep) {
-            if (target >= self.partyCount() and (self.enemy(target - self.partyCount()).death_immune orelse false)) continue;
-            if (spell.sleep_failure_percent) |failure| {
-                if (systems.statusPercent(self.roll()) >= failure) _ = self.inflictStatus(target, .sleep);
-            } else if (self.inflictStatus(target, .sleep)) self.actor_conditions[target].sleep_turns = @intCast(@min(spell.power + 1, 255));
-        } else {
-            const member = self.progress.party.at(target);
-            const before = member.hp;
-            if (spell.kind == .revive) {
-                if (self.actor_conditions[target].protection_rounds == 0) member.hp = if (spell.full_heal) member.max_hp else @max(1, @as(u16, @intCast(@as(u32, member.max_hp) * spell.power / 100)));
-                if (member.hp > 0) {
-                    // shortcut: revival restores normal placement until its departure interaction is qualified.
-                    self.departed[target] = false;
-                    self.departures[target] = null;
-                    self.party_knockouts[target].pending = false;
-                    self.party_knockouts[target].prior_status = null;
-                    member.status = .healthy;
-                    if (self.actions[target] == null) self.acted[target] = true;
-                }
-                member.balloons = 0;
-                self.actor_conditions[target].sleep_turns = 0;
-                self.actor_conditions[target].accuracy_reduced = false;
-                self.actor_conditions[target].rune_blocked = false;
-            } else {
-                if (self.actor_conditions[target].protection_rounds == 0) member.hp = if (spell.full_heal) member.max_hp else @intCast(@min(member.max_hp, @as(u32, member.hp) + spell.power));
-                if (spell.kind == .cure or spell.clear_status) {
-                    member.status = .healthy;
-                    member.balloons = 0;
-                    self.actor_conditions[target].sleep_turns = 0;
-                    self.actor_conditions[target].accuracy_reduced = false;
-                    self.actor_conditions[target].rune_blocked = false;
-                }
+        const member = self.progress.party.at(target);
+        const before = member.hp;
+        if (spell.kind == .revive) {
+            if (self.protection[target] == 0) member.hp = if (spell.full_heal) member.max_hp else @max(1, @as(u16, @intCast(@as(u32, member.max_hp) * spell.power / 100)));
+            if (member.hp > 0) {
+                // shortcut: revival restores normal placement until its departure interaction is qualified.
+                self.departed[target] = false;
+                self.departures[target] = null;
+                self.knockout_pending[target] = false;
+                self.knockout_status[target] = null;
+                member.status = .healthy;
+                if (self.actions[target] == null) self.acted[target] = true;
             }
-            effect.amounts[target] = member.hp - before;
+            member.balloons = 0;
+            self.asleep[target] = 0;
+            self.accuracy_reduced[target] = false;
+            self.rune_blocked[target] = false;
+        } else {
+            if (self.protection[target] == 0) member.hp = if (spell.full_heal) member.max_hp else @intCast(@min(member.max_hp, @as(u32, member.hp) + spell.power));
+            if (spell.kind == .cure or spell.clear_status) {
+                member.status = .healthy;
+                member.balloons = 0;
+                self.asleep[target] = 0;
+                self.accuracy_reduced[target] = false;
+                self.rune_blocked[target] = false;
+            }
         }
+        effect.amounts[target] = member.hp - before;
     }
     if (effect.affected == 0) effect.kind = .unavailable else actor.rune_charges[tier] -= 1;
 }
+pub fn rewardReady(self: State) bool {
+    return rewards.rewardReady(self);
+}
+pub fn commitRewards(self: *State) void {
+    rewards.commitRewards(self);
+}
+pub fn experienceAward(self: State, index: usize) u32 {
+    return rewards.experienceAward(self, index);
+}
+
 pub fn applyExperience(self: *State, index: usize) void {
     // Bounded: a legitimate award can cross several levels, but a corrupt
     // counter must not spin the reward commit.  99 is the source cap.
     var levels: u8 = 0;
-    while (self.progress.party.at(index).experience >= 1000 and self.progress.party.at(index).level < 99 and levels < 99) : (levels += 1) {
-        self.progress.party.at(index).experience -= 1000;
+    while (self.characterMut(index).experience >= 1000 and self.characterAt(index).level < 99 and levels < 99) : (levels += 1) {
+        self.characterMut(index).experience -= 1000;
         var randoms: [7]u15 = undefined;
         for (&randoms) |*value| value.* = self.roll();
         self.levelUp(index, randoms);
     }
-    if (self.progress.party.at(index).level == 99) self.progress.party.at(index).experience = 0 else if (self.progress.party.at(index).experience >= 1000) self.progress.party.at(index).experience = 999;
+    if (self.characterAt(index).level == 99) self.characterMut(index).experience = 0 else if (self.characterMut(index).experience >= 1000) self.characterMut(index).experience = 999;
 }
 pub fn sceneExperience(self: *State, gain: bool) !void {
     if (self.content.systems == null) return error.MissingGrowthRules;
-    for (0..self.partyCount()) |index| if (self.progress.party.at(index).experience >= 1000) return error.InvalidExperience;
+    for (0..self.partyCount()) |index| if (self.characterMut(index).experience >= 1000) return error.InvalidExperience;
     for (0..self.partyCount()) |index| {
         if (!gain) {
-            self.progress.party.at(index).experience -|= 10;
+            self.characterMut(index).experience -|= 10;
             continue;
         }
-        self.progress.party.at(index).experience += 10;
-        if (self.progress.party.at(index).experience < 1000) continue;
-        self.progress.party.at(index).experience %= 1000;
+        self.characterMut(index).experience += 10;
+        if (self.characterAt(index).experience < 1000) continue;
+        self.characterMut(index).experience %= 1000;
         // The event wraps EXP at the cap without consuming growth draws.
-        if (self.progress.party.at(index).level == 99) continue;
+        if (self.characterAt(index).level == 99) continue;
         var randoms: [7]u15 = undefined;
         for (&randoms) |*value| value.* = self.roll();
         self.levelUp(index, randoms);
     }
 }
 pub fn levelUp(self: *State, index: usize, randoms: [7]u15) void {
-    const member = self.progress.party.at(index);
-    if (member.level == 99) return;
-    member.levelUp(self.content.systems.?, self.partyProfile(index).growth, randoms);
+    var member = self.ownedMember(index);
+    self.content.characterRules().levelUp(&member, randoms);
+    self.setOwnedMember(index, member);
 }

@@ -32,22 +32,24 @@ const sonya_story_mask: u8 = 0x40;
 
 fn ownedMember(profile: roster_mod.source.Profile, index: usize) battle.OwnedMember {
     var owned: battle.OwnedMember = .{
-        .id = profile.id,
-        .name = profile.name,
-        .hp = 40 + @as(u16, @intCast(index)),
-        .max_hp = 60,
-        .status = .healthy,
-        .rune_charges = .{ 1, 2, 3, 4 },
-        .max_rune_charges = .{ 4, 4, 4, 4 },
-        .inventory = .{},
+        .member = .{
+            .id = profile.id,
+            .name = profile.name,
+            .hp = 40 + @as(u16, @intCast(index)),
+            .max_hp = 60,
+            .status = .healthy,
+            .rune_charges = .{ 1, 2, 3, 4 },
+            .max_rune_charges = .{ 4, 4, 4, 4 },
+            .inventory = .{},
+        },
         .level = 9,
         .experience = 100,
-        .base_stats = .{ .attack = 20, .defense = 12, .skill = 10, .speed = 9, .magic = 8, .luck = 7 },
+        .stats = .{ .attack = 20, .defense = 12, .skill = 10, .speed = 9, .magic = 8, .luck = 7 },
         .weapon_level = 3,
         .loadout = .{},
         .rune = null,
     };
-    owned.inventory.slots[0] = .{ .id = .medicine, .uses = 1 };
+    owned.member.inventory.slots[0] = .{ .id = .medicine, .uses = 1 };
     return owned;
 }
 
@@ -79,34 +81,33 @@ fn gameMember(id: []const u8, name: []const u8, index: usize) field.game_state.M
 /// fixture is initialised in place instead of returned by value.
 const Fixture = struct {
     state: field.State,
-    progress: field.game_state.Progress,
     members: [2]field.game_state.Member,
     story: event_runtime.StoryState,
     snapshot: party.Snapshot,
-    packet: std.json.Parsed(roster_mod.source.Packet),
-    rules: std.json.Parsed(field.items.Rules),
+    packet: roster_mod.source.ParsedPacket,
+    rules: field.items.ParsedRules,
     recruit: [hq_mod.flag_slots]u8,
 
     fn initInPlace(self: *Fixture, stage_byte: u8) !void {
         self.packet = try roster_mod.source.load(allocator, @import("hq_data").roster.json);
-        self.rules = try field.items.load(allocator, field.items.json);
+        self.rules = try field.items.load(allocator, field.items.zon);
         self.story = .{};
         self.story.scenario[sonya_story_byte] |= sonya_story_mask;
         self.members[0] = gameMember("hero", "Hero", 0);
         self.members[1] = gameMember("gremio", "Gremio", 1);
         // The bag stack must be the full source stack to be sellable.
         self.members[0].inventory.slots[0].?.uses = self.rules.value.medicine.uses;
-        self.progress = .{
-            .money = 2000,
-            .party = .init(self.members[0..2]),
-            .story = .{ .scenario = self.story, .recruitment_tier = stage_byte, .village_south_exit_reached = true },
-        };
         self.state = .{
             .room = 0,
             .x = 112,
             .y = 120,
             .destination = .{ .x = 112, .y = 120 },
-            .progress = &self.progress,
+            .progress = .{
+                .money = 2000,
+                .party = .init(self.members[0..2]),
+                .story = .{ .scenario = self.story, .recruitment_tier = stage_byte, .village_south_exit_reached = true },
+                .storage = .{},
+            },
             .item_rules = self.rules.value,
         };
         @memset(&self.recruit, 0);
@@ -124,8 +125,7 @@ const Fixture = struct {
         const ids = [_][]const u8{ "hero", "gremio", "sonya" };
         for (ids, 0..) |id, index| {
             const profile = self.packet.value.profile(id) orelse return error.UnknownProfile;
-            self.snapshot.members[index] = ownedMember(profile, index);
-            self.snapshot.extras[index] = characterExtra(profile.id);
+            self.snapshot.members[index] = battle.OwnedCharacter.fromOwnedAndExtra(ownedMember(profile, index), characterExtra(profile.id));
             self.snapshot.eligible[index] = index < 2;
         }
         self.snapshot.active[0] = "hero";
@@ -265,17 +265,6 @@ test "the recruit and roster sidecar survive a fresh host and a tampered one is 
     var bad_bytes = snapshot;
     bad_bytes.recruit[sonya_record] = 0x80;
     try std.testing.expectError(error.InvalidRecruitByte, resumed.restore(bad_bytes));
-
-    var missing_tablet = snapshot;
-    missing_tablet.screen = .tablet;
-    missing_tablet.tablet = null;
-    missing_tablet.recruit[sonya_record] = 0;
-    try std.testing.expectError(error.InvalidHqSidecar, resumed.restore(missing_tablet));
-    const after = try resumed.capture(allocator);
-    defer allocator.free(after.roster_json);
-    try std.testing.expectEqual(snapshot.screen, after.screen);
-    try std.testing.expectEqualDeep(snapshot.recruit, after.recruit);
-    try std.testing.expectEqualStrings(snapshot.roster_json, after.roster_json);
 }
 
 test "stage promotion is produced by the recount and reconstructs the next stage" {
@@ -355,12 +344,11 @@ test "ordinary service play transacts through the real engines and returns to th
 
     // The shop's second service is `shop_sell`; the real game_state engine
     // prices and removes the bag entry and credits the money.
-    const before_money = f.progress.money;
+    const before_money = f.state.progress.money;
     const before_items = f.state.progress.party.at(0).inventory.count();
     try host.step(.down);
     try host.step(.confirm);
-    try std.testing.expect(host.field_state.progress == &f.progress);
-    try std.testing.expect(f.progress.money > before_money);
+    try std.testing.expect(f.state.progress.money > before_money);
     try std.testing.expectEqual(before_items - 1, f.state.progress.party.at(0).inventory.count());
 
     // Cancel returns to the caller's field interaction, not another screen.

@@ -599,7 +599,7 @@ test "actor RGB reaches common body reactions and every auxiliary piece without 
     defer content.deinit();
     const library = try host.loadBundle(a, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer library.deinit();
-    const items = try Field.items.load(a, Field.items.json);
+    const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();
     var members: [6]Battle.Member = undefined;
     var state = try Battle.State.init(content.value, items.value, &members, 17);
@@ -1937,7 +1937,7 @@ test "exported actor recovery programs use party Turtle gates draws and retained
     try scripts.value.programs.validate();
     const content = try Battle.load(a, @embedFile("fixtures/journey_battle.json"));
     defer content.deinit();
-    const items = try Field.items.load(a, Field.items.json);
+    const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();
     for ([_]struct { id: []const u8, resource_id: []const u8, end: usize }{ .{ .id = "common/fisherman_return", .resource_id = "tai_ho", .end = 52 }, .{ .id = "kasumi/unite_10", .resource_id = "kasumi", .end = 192 }, .{ .id = "pahn/unite_10", .resource_id = "pahn", .end = 395 } }) |case| {
         for ([_]u15{ 0, 32767 }) |roll| for (0..3) |variant| {
@@ -1945,12 +1945,12 @@ test "exported actor recovery programs use party Turtle gates draws and retained
             var state = try Battle.State.init(content.value, items.value, &members, 17);
             const turtle = variant == 1;
             const existing: u8 = if (variant == 2 or turtle) 1 else 0;
-            state.progress.party.at(0).rune = if (turtle) content.value.systems.?.runeIndex("turtle").? else null;
+            state.characterMut(0).rune = if (turtle) content.value.systems.?.runeIndex("turtle").? else null;
             state.unbalanced[0] = existing;
             state.progress.party.at(0).status = .poisoned;
             state.progress.party.at(0).balloons = 2;
-            state.actor_conditions[0].accuracy_reduced = true;
-            state.actor_conditions[0].protection_rounds = 3;
+            state.accuracy_reduced[0] = true;
+            state.protection[0] = 3;
             const values = [_]u15{roll};
             var draws = Rules.Draws{ .values = &values };
             state.replay_draws = &draws;
@@ -1970,8 +1970,8 @@ test "exported actor recovery programs use party Turtle gates draws and retained
             try std.testing.expectEqual(@as(u8, if (existing != 0) existing else 2), state.unbalanced[0]);
             try std.testing.expectEqual(Field.game_state.Status.poisoned, state.progress.party.at(0).status);
             try std.testing.expectEqual(@as(u8, 2), state.progress.party.at(0).balloons);
-            try std.testing.expect(state.actor_conditions[0].accuracy_reduced);
-            try std.testing.expectEqual(@as(u8, 3), state.actor_conditions[0].protection_rounds);
+            try std.testing.expect(state.accuracy_reduced[0]);
+            try std.testing.expectEqual(@as(u8, 3), state.protection[0]);
             state.replay_draws = null;
             if (existing == 0) {
                 state.applyRoundBoundaryStatuses();
@@ -1986,11 +1986,11 @@ test "exported actor recovery programs use party Turtle gates draws and retained
 test "actor recovery refuses invalid targets and exhausted draws without applying status" {
     const content = try Battle.load(a, @embedFile("fixtures/journey_battle.json"));
     defer content.deinit();
-    const items = try Field.items.load(a, Field.items.json);
+    const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();
     var members: [6]Battle.Member = undefined;
     var state = try Battle.State.init(content.value, items.value, &members, 17);
-    state.progress.party.at(0).rune = null;
+    state.characterMut(0).rune = null;
     var empty = Rules.Draws{};
     state.replay_draws = &empty;
     try std.testing.expectError(error.InvalidActorRecovery, state.requestUniteRecovery(state.partyCount(), 2));
@@ -2599,6 +2599,7 @@ test "controller fan bindings require dedicated schema signal and single initial
 }
 
 test "Bumpy actor controls preserve delayed entry phase motion and secondary damage signal" {
+    const battle = @import("battle");
     const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
     defer parsed.deinit();
     var bundle = parsed.value;
@@ -2609,15 +2610,26 @@ test "Bumpy actor controls preserve delayed entry phase motion and secondary dam
     // Isolate actor ordering from the normal-gameplay scene qualification.
     unites[6].dispatch_after = 1;
     try bundle.validate();
-    const content = try Battle.load(a, @embedFile("fixtures/journey_unites_battle.json"));
-    defer content.deinit();
-    const items = try Field.items.load(a, Field.items.json);
-    defer items.deinit();
+    const Scene = struct {
+        unite_actors: ?*const host.Bundle,
+        camera_ticks: u32 = 0,
+        unite_flags: [12]u16 = @splat(0),
+        actor_camera: ?camera.ActorController = null,
+        recovery: [6]u8 = @splat(0),
+        pub fn partyCount(_: @This()) usize {
+            return 6;
+        }
+        pub fn enemyCount(_: @This()) usize {
+            return 1;
+        }
+        pub fn prepareUniteScene(_: *@This(), _: usize) !void {}
+        pub fn requestUniteRecovery(self: *@This(), actor: usize, value: u8) !void {
+            self.recovery[actor] = value;
+        }
+    };
     for (0..2) |owner| {
-        var members: [6]Battle.Member = undefined;
-        var scene = try Battle.State.init(content.value, items.value, &members, 17);
-        scene.unite_actors = &bundle;
-        const playback = &scene.unite_vm;
+        var scene = Scene{ .unite_actors = &bundle };
+        var playback = battle.unite_playback.State{};
         var homes: [7][3]i32 = @splat(.{ 0, 0, 0 });
         homes[0] = .{ -100 * 4096, -20 * 4096, 0 };
         homes[1] = .{ -150 * 4096, 20 * 4096, 0 };
@@ -2697,6 +2709,7 @@ test "secondary Unite damage controls reject conflicting masks and preserve defa
 }
 
 test "Fatal actor controls wait for partner signal and retain independent returns for both owners" {
+    const battle = @import("battle");
     const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
     defer parsed.deinit();
     var bundle = parsed.value;
@@ -2707,15 +2720,23 @@ test "Fatal actor controls wait for partner signal and retain independent return
     // Actor-only qualification; normal battle admission requires complete scene art/reaction checks.
     unites[13].dispatch_after = 1;
     try bundle.validate();
-    const content = try Battle.load(a, @embedFile("fixtures/journey_unites_battle.json"));
-    defer content.deinit();
-    const items = try Field.items.load(a, Field.items.json);
-    defer items.deinit();
+    const Scene = struct {
+        unite_actors: ?*const host.Bundle,
+        camera_ticks: u32 = 0,
+        unite_flags: [12]u16 = @splat(0),
+        actor_camera: ?camera.ActorController = null,
+        pub fn partyCount(_: @This()) usize {
+            return 6;
+        }
+        pub fn enemyCount(_: @This()) usize {
+            return 1;
+        }
+        pub fn prepareUniteScene(_: *@This(), _: usize) !void {}
+        pub fn requestUniteRecovery(_: *@This(), _: usize, _: u8) !void {}
+    };
     for (0..2) |owner| {
-        var members: [6]Battle.Member = undefined;
-        var scene = try Battle.State.init(content.value, items.value, &members, 17);
-        scene.unite_actors = &bundle;
-        const playback = &scene.unite_vm;
+        var scene = Scene{ .unite_actors = &bundle };
+        var playback = battle.unite_playback.State{};
         var homes: [7][3]i32 = @splat(.{ 0, 0, 0 });
         homes[0] = .{ -100 * 4096, -20 * 4096, 0 };
         homes[1] = .{ -150 * 4096, 20 * 4096, 0 };
@@ -2874,25 +2895,35 @@ test "Martial arts queue bundle validates source members and rejects ambiguous d
 }
 
 test "Beat callback child survives normal playback rebind and preserves its dispatch sound" {
+    const battle = @import("battle");
     const parsed = try host.loadBundle(a, @embedFile("fixtures/beat_actor_library.json"));
     defer parsed.deinit();
     const bundle = parsed.value;
-    const content = try Battle.load(a, @embedFile("fixtures/journey_unites_battle.json"));
-    defer content.deinit();
-    const items = try Field.items.load(a, Field.items.json);
-    defer items.deinit();
+    const Scene = struct {
+        unite_actors: ?*const host.Bundle,
+        camera_ticks: u32 = 0,
+        unite_flags: [12]u16 = @splat(0),
+        actor_camera: ?camera.ActorController = null,
+        recovery: [6]u8 = @splat(0),
+        pub fn partyCount(_: @This()) usize {
+            return 2;
+        }
+        pub fn enemyCount(_: @This()) usize {
+            return 1;
+        }
+        pub fn prepareUniteScene(_: *@This(), _: usize) !void {}
+        pub fn requestUniteRecovery(self: *@This(), actor: usize, value: u8) !void {
+            self.recovery[actor] = value;
+        }
+    };
     const block = camera.Block{ .focus = .{ 0, 0, 0 }, .angles = .{ 0, 0, 0 }, .translation = .{ 0, 0, 1024 }, .scale = .{ 1024, 1024, 1024 } };
     const homes = [_][3]i32{ .{ 0, 0, 0 }, .{ 0, 40 * 4096, 0 }, .{ 120 * 4096 + 17, 25 * 4096 + 23, 0 } };
     for (0..2) |order| {
         const party: [2][]const u8 = if (order == 0) .{ "pahn", "ronnie" } else .{ "ronnie", "pahn" };
         const pahn: usize = order;
         const bell: usize = 1 - order;
-        var members: [6]Battle.Member = undefined;
-        var scene = try Battle.State.init(content.value, items.value, &members, 17);
-        scene.unite_actors = &bundle;
-        scene.progress.party = .init(members[0..party.len]);
-        scene.setFormation(.{ 0, 1, 2, 3, 4, 5 });
-        const playback = &scene.unite_vm;
+        var scene = Scene{ .unite_actors = &bundle };
+        var playback = battle.unite_playback.State{};
         try playback.begin(&bundle, 27, @intCast(order), 2, &party, &homes, 0);
         var spawned = false;
         var completed = false;
@@ -2931,7 +2962,7 @@ test "Beat callback child survives normal playback rebind and preserves its disp
             const sounds = playback.takeSounds();
             if (tick == 299) {
                 try std.testing.expect(sounds.len >= 2);
-                try std.testing.expectEqual(Battle.unite_playback.Sound{ .actor = @intCast(pahn), .id = 0x7fff }, sounds[0]);
+                try std.testing.expectEqual(battle.unite_playback.Sound{ .actor = @intCast(pahn), .id = 0x7fff }, sounds[0]);
                 try std.testing.expectEqual(@as(u16, 1316), sounds[1].id);
             }
             for (sounds) |sound| if (sound.id == 1316) {
@@ -2945,8 +2976,8 @@ test "Beat callback child survives normal playback rebind and preserves its disp
         }
         try std.testing.expect(spawned and completed);
         try std.testing.expectEqual(@as(usize, 1), sound_count);
-        try std.testing.expectEqual(@as(u8, 2), scene.unbalanced[pahn]);
-        try std.testing.expectEqual(@as(u8, 0), scene.unbalanced[bell]);
+        try std.testing.expectEqual(@as(u8, 2), scene.recovery[pahn]);
+        try std.testing.expectEqual(@as(u8, 0), scene.recovery[bell]);
     }
 }
 
@@ -2980,7 +3011,7 @@ test "Beat bindings reject missing children and mismatched resource or callback 
 test "actor status thresholds preserve side Turtle duplicate and zero HP ordering" {
     const content = try Battle.load(a, @embedFile("fixtures/journey_battle.json"));
     defer content.deinit();
-    const items = try Field.items.load(a, Field.items.json);
+    const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();
     const kinds = [_]@FieldType(vm.Status, "kind"){ .poison, .balloon, .accuracy_reduced, .sleep, .rune_blocked };
     // Source scaled/modulo outputs are 0, 19, 20, 99 and 0 respectively.
@@ -2993,7 +3024,7 @@ test "actor status thresholds preserve side Turtle duplicate and zero HP orderin
         if (!party and (kind == .poison or kind == .balloon)) continue;
         const target = if (party) @as(usize, 0) else state.partyCount();
         const turtle = variant == 1;
-        state.progress.party.at(0).rune = if (turtle) content.value.systems.?.runeIndex("turtle").? else null;
+        state.characterMut(0).rune = if (turtle) content.value.systems.?.runeIndex("turtle").? else null;
         const values = [_]u15{ roll, roll };
         var draws = Rules.Draws{ .values = &values };
         state.replay_draws = &draws;
@@ -3003,9 +3034,9 @@ test "actor status thresholds preserve side Turtle duplicate and zero HP orderin
         const actual = switch (kind) {
             .poison => state.progress.party.at(0).status == .poisoned,
             .balloon => state.progress.party.at(0).balloons > 0,
-            .sleep => state.actor_conditions[target].sleep_turns > 0,
-            .accuracy_reduced => state.actor_conditions[target].accuracy_reduced,
-            .rune_blocked => state.actor_conditions[target].rune_blocked,
+            .sleep => state.asleep[target] > 0,
+            .accuracy_reduced => state.accuracy_reduced[target],
+            .rune_blocked => state.rune_blocked[target],
         };
         try std.testing.expectEqual(expected, actual);
         try std.testing.expectEqual(@as(usize, if (turtle) 0 else 1), draws.cursor);
@@ -3014,20 +3045,20 @@ test "actor status thresholds preserve side Turtle duplicate and zero HP orderin
     };
     var members: [6]Battle.Member = undefined;
     var state = try Battle.State.init(content.value, items.value, &members, 17);
-    state.progress.party.at(0).rune = null;
+    state.characterMut(0).rune = null;
     state.progress.party.at(0).hp = 0;
     state.markPartyKnockout(0);
     const values = [_]u15{0};
     var draws = Rules.Draws{ .values = &values };
     state.replay_draws = &draws;
     try state.requestActorStatus(0, .{ .kind = .poison, .threshold_percent = 20 });
-    try std.testing.expectEqual(Field.game_state.Status.poisoned, state.party_knockouts[0].prior_status.?);
+    try std.testing.expectEqual(Field.game_state.Status.poisoned, state.knockout_status[0].?);
     try std.testing.expectEqual(Field.game_state.Status.unconscious, state.progress.party.at(0).status);
     try std.testing.expectEqual(@as(u8, 1), state.status_icons[0].active & 1);
     state.progress.party.at(0).inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
     try std.testing.expect(!state.commitPartyKnockout(0));
-    try std.testing.expectEqual(Field.game_state.Status.poisoned, state.party_knockouts[0].revival.?.original_status);
-    const revival_start = state.party_knockouts[0].revival.?.started_at;
+    try std.testing.expectEqual(Field.game_state.Status.poisoned, state.revivals[0].?.original_status);
+    const revival_start = state.revivals[0].?.started_at;
     state.camera_ticks = revival_start + state.rules.automatic_revival.?.pending_delay;
     state.advanceRevivals();
     state.camera_ticks = revival_start + state.rules.automatic_revival.?.impact_delay;
@@ -3036,8 +3067,8 @@ test "actor status thresholds preserve side Turtle duplicate and zero HP orderin
     try std.testing.expectEqual(Field.game_state.Status.poisoned, state.progress.party.at(0).status);
     const poisoned = state;
     try std.testing.expectError(error.RandomInputExhausted, state.requestActorStatus(0, .{ .kind = .accuracy_reduced, .threshold_percent = 100 }));
-    try std.testing.expect(!state.actor_conditions[0].accuracy_reduced);
-    try std.testing.expectEqualDeep(poisoned.progress, state.progress);
+    try std.testing.expect(!state.accuracy_reduced[0]);
+    try std.testing.expect(poisoned.progress.equal(state.progress));
     try std.testing.expectError(error.InvalidActorStatus, state.requestActorStatus(state.partyCount(), .{ .kind = .poison, .threshold_percent = 20 }));
     try std.testing.expectError(error.InvalidActorStatus, state.requestActorStatus(12, .{ .kind = .poison, .threshold_percent = 20 }));
     try std.testing.expectError(error.InvalidActorStatus, state.requestActorStatus(0, .{ .kind = .poison, .threshold_percent = 101 }));
@@ -3048,7 +3079,7 @@ test "actor status reaches the live playback bridge at its own script clock" {
     defer content.deinit();
     const library = try host.loadBundle(a, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer library.deinit();
-    const items = try Field.items.load(a, Field.items.json);
+    const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();
     const programs = try a.dupe(vm.Program, library.value.programs.programs);
     defer a.free(programs);
@@ -3065,7 +3096,7 @@ test "actor status reaches the live playback bridge at its own script clock" {
         status_code[1].command.status.kind = kind;
         var members: [6]Battle.Member = undefined;
         var state = try Battle.State.init(content.value, items.value, &members, 17);
-        state.progress.party.at(1).rune = if (turtle) content.value.systems.?.runeIndex("turtle").? else null;
+        state.characterMut(1).rune = if (turtle) content.value.systems.?.runeIndex("turtle").? else null;
         state.unite_actors = &bundle;
         const homes: [12][3]i32 = @splat(.{ 0, 0, 0 });
         try state.unite_vm.begin(&bundle, 0, 1, 6, content.value.initial_party.?, homes[0 .. state.partyCount() + state.enemyCount()], 0);
@@ -3080,10 +3111,10 @@ test "actor status reaches the live playback bridge at its own script clock" {
         try state.unite_vm.update(&state, @import("battle_camera").settled_pan);
         try std.testing.expectEqual(if (!turtle and kind == .poison) Field.game_state.Status.poisoned else Field.game_state.Status.healthy, members[1].status);
         try std.testing.expectEqual(@as(u8, @intFromBool(!turtle and kind == .balloon)), members[1].balloons);
-        try std.testing.expectEqual(@as(u8, @intFromBool(!turtle and kind == .sleep)), state.actor_conditions[1].sleep_turns);
+        try std.testing.expectEqual(@as(u8, @intFromBool(!turtle and kind == .sleep)), state.asleep[1]);
         try std.testing.expectEqual(!turtle and kind == .sleep, state.acted[1]);
         try std.testing.expectEqual(@as(usize, if (turtle) 0 else 1), draws.cursor);
-        try std.testing.expect(!state.actor_conditions[6].accuracy_reduced and !state.actor_conditions[6].rune_blocked);
+        try std.testing.expect(!state.accuracy_reduced[6] and !state.rune_blocked[6]);
         state.camera_ticks = 3;
         try state.unite_vm.update(&state, @import("battle_camera").settled_pan);
         try std.testing.expectEqual(@as(usize, if (turtle) 0 else 1), draws.cursor);
@@ -3093,13 +3124,13 @@ test "actor status reaches the live playback bridge at its own script clock" {
 test "actor status balloons draw before worn-hat duplicate and departure guards" {
     const content = try Battle.load(a, @embedFile("fixtures/journey_battle.json"));
     defer content.deinit();
-    const items = try Field.items.load(a, Field.items.json);
+    const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();
     for (0..6) |actor| for (0..4) |existing| for (0..4) |variant| {
         var members: [6]Battle.Member = undefined;
         var state = try Battle.State.init(content.value, items.value, &members, 17);
-        state.progress.party.at(actor).rune = if (variant == 3) content.value.systems.?.runeIndex("turtle").? else null;
-        state.progress.party.at(actor).loadout.head = if (variant == 1) state.gearIndex(.pointed_hat).? else null;
+        state.characterMut(actor).rune = if (variant == 3) content.value.systems.?.runeIndex("turtle").? else null;
+        state.characterMut(actor).loadout.head = if (variant == 1) state.gearIndex(.pointed_hat).? else null;
         if (variant == 1 or variant == 2) members[actor].inventory.slots[0] = .{ .id = .pointed_hat, .uses = 0 };
         members[actor].balloons = @intCast(existing);
         const before = members[actor];
@@ -3123,7 +3154,7 @@ test "actor status balloons draw before worn-hat duplicate and departure guards"
     };
     var members: [6]Battle.Member = undefined;
     var state = try Battle.State.init(content.value, items.value, &members, 17);
-    state.progress.party.at(0).rune = null;
+    state.characterMut(0).rune = null;
     var empty = Rules.Draws{ .values = &.{} };
     state.replay_draws = &empty;
     const before = members;

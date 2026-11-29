@@ -1,6 +1,7 @@
 const std = @import("std");
 
-pub const content_json = @import("duel_data").json;
+pub const content_zon = @import("duel_data").zon;
+const zon_load = @import("zon_load");
 pub const schema = "suikoden.duel-rules.v1";
 
 pub const Command = enum(u8) {
@@ -93,8 +94,10 @@ pub const Content = struct {
     }
 };
 
-pub fn load(allocator: std.mem.Allocator, source: []const u8) !std.json.Parsed(Content) {
-    const parsed = try std.json.parseFromSlice(Content, allocator, source, .{ .ignore_unknown_fields = true });
+pub const ParsedContent = zon_load.Parsed(Content);
+
+pub fn load(allocator: std.mem.Allocator, source: []const u8) !ParsedContent {
+    const parsed = try zon_load.parseWire(Content, allocator, source, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

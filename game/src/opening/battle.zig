@@ -233,27 +233,26 @@ pub const CombatCaller = struct {
             if (slot >= result.member_count or seen[slot]) return error.InvalidFormation;
             seen[slot] = true;
         }
-        var members: [6]engine.Member = undefined;
+        var members: [engine.Party.roster_capacity]engine.Member = undefined;
         var next = self.session.state;
         next.content = self.source.content;
         next.encounter = self.source.encounter;
-        next.progress.party = .init(members[0..result.member_count]);
+        next.progress.party = self.source.progress.party.stage(&members);
+        next.characters = self.source.characters;
         for (0..result.member_count) |index| {
-            members[index] = self.admitted[index];
             next.setOwnedMember(index, result.members[index]);
         }
         next.progress.money = result.money;
         next.setFormation(result.formation);
-        next.clearSleep();
+        next.asleep = @splat(0);
         next.clearTemporaryStats();
         next.unbalanced = @splat(0);
         next.medicine_action = null;
         try next.progress.validate();
         var acknowledged = self.session;
         try acknowledged.acknowledge(draws);
-        self.source.progress.party.copyFrom(members[0..result.member_count]);
+        for (self.source.progress.party.items(), next.progress.party.items()) |member, staged| member.* = staged.*;
         next.progress.party = self.source.progress.party;
-        next.setFormation(result.formation);
         self.source = next;
         self.session = acknowledged;
     }

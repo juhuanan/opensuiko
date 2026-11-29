@@ -120,7 +120,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
     defer ranged.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/parry_battle.json"));
     defer content.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/parry_spell_scene_library.json"));
     defer scenes.deinit();
@@ -168,7 +168,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
         const graphics = [_]battle.UniteGraphic{ .{ .id = name, .poses = owner_poses }, .{ .id = "crow", .poses = target_poses } };
         combat.content.unite_graphics = &graphics;
         combat.startEncounter();
-        if (scenario == 0) combat.progress.party.at(0).weapon_augment = .{ .rune = .fire, .fragments = 3 };
+        if (scenario == 0) combat.characterMut(0).extra = .{ .member_id = combat.progress.party.at(0).id, .weapon_element = .fire, .weapon_fragments = .{ 3, 0, 0, 0, 0 } };
         combat.unite_actors = &bundle;
         try combat.attachSpellScenes(&scene_packet);
         combat.phase = .resolving;
@@ -176,10 +176,10 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
         combat.acted[0] = false;
         combat.actions[0] = .{ .attack = 0 };
         if (coordinated) combat.coordinator = .{ .stage = .dispatch, .current_actor = 0 };
-        if (scenario >= 5) combat.progress.party.at(0).rune = for (combat.content.systems.?.runes, 0..) |rune, index| {
+        if (scenario >= 5) combat.characterMut(0).rune = for (combat.content.systems.?.runes, 0..) |rune, index| {
             if (std.mem.eql(u8, rune.id, "double-beat")) break index;
         } else return error.MissingRune;
-        if (scenario == 2) combat.actor_conditions[combat.partyCount()].protection_rounds = 1;
+        if (scenario == 2) combat.protection[combat.partyCount()] = 1;
         if (scenario == 3 or scenario >= 8) combat.enemy_hp[0] = 1;
         const before_hp = combat.enemy_hp[0];
         var values: [256]u15 = @splat(99);
@@ -575,7 +575,7 @@ test "C archer shared actor timeline agrees with retained source boundaries" {
 test "BonBon journey source attack handles hit miss and protection" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
@@ -589,11 +589,11 @@ test "BonBon journey source attack handles hit miss and protection" {
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.progress.party.at(0).inventory.slots = @splat(null);
         combat.progress.party.at(0).max_hp = 5000;
         combat.progress.party.at(0).hp = 5000;
-        if (scenario == 1) combat.actor_conditions[0].protection_rounds = 2;
+        if (scenario == 1) combat.protection[0] = 2;
         const enemy = combat.partyCount();
         combat.acted[enemy] = false;
         var values: [128]u15 = @splat(12345);
@@ -657,7 +657,7 @@ test "BonBon journey source attack handles hit miss and protection" {
 test "Wild boar journey source attack retains queued items damage protection misses knockout and rollback" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
@@ -683,7 +683,7 @@ test "Wild boar journey source attack retains queued items damage protection mis
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.progress.party.at(0).inventory.slots = @splat(null);
         const initial_hp: u16 = if (scenario == 3) 1 else if (queued_item != null) (if (low_hp) @as(u16, 1000) else 2500) else 5000;
         combat.progress.party.at(0).max_hp = if (scenario == 3) 1 else 5000;
@@ -705,8 +705,8 @@ test "Wild boar journey source attack retains queued items damage protection mis
             try combat.swapFormation(1, 3);
         }
         if (scenario == 1) {
-            combat.actor_conditions[0].protection_rounds = 2;
-            combat.actor_conditions[1].protection_rounds = 2;
+            combat.protection[0] = 2;
+            combat.protection[1] = 2;
         }
         const enemy = combat.partyCount();
         combat.acted[enemy] = false;
@@ -815,7 +815,7 @@ test "Wild boar journey source attack retains queued items damage protection mis
 test "opening journey source encounters complete mixed rounds with queued healing and statuses" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
@@ -837,17 +837,17 @@ test "opening journey source encounters complete mixed rounds with queued healin
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         for (combat.progress.party.items(), 0..) |member, actor| {
             member.inventory.slots = @splat(null);
             member.max_hp = 5000;
             member.hp = if (actor == 0) 3000 else 5000;
-            if (condition == 1) combat.actor_conditions[actor].protection_rounds = 2;
+            if (condition == 1) combat.protection[actor] = 2;
         }
         if (condition == 2) {
             combat.progress.party.at(0).status = .poisoned;
             combat.progress.party.at(0).balloons = 2;
-            combat.actor_conditions[0].sleep_turns = 1;
+            combat.asleep[0] = 1;
             combat.actions[0] = null;
         }
         if (condition == 3) {
@@ -927,7 +927,7 @@ test "opening journey source encounters complete mixed rounds with queued healin
         if (condition == 2) {
             try std.testing.expectEqual(field.game_state.Status.poisoned, combat.progress.party.at(0).status);
             try std.testing.expectEqual(@as(u8, 2), combat.progress.party.at(0).balloons);
-            try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[0].sleep_turns);
+            try std.testing.expectEqual(@as(u8, 1), combat.asleep[0]);
         }
         cases += 1;
     };
@@ -937,7 +937,7 @@ test "opening journey source encounters complete mixed rounds with queued healin
 test "opening journey source rounds mix spells healing items and enemy returns" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
@@ -966,7 +966,7 @@ test "opening journey source rounds mix spells healing items and enemy returns" 
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         for (combat.progress.party.items()) |member| {
             member.inventory.slots = @splat(null);
             member.max_hp = 5000;
@@ -980,7 +980,7 @@ test "opening journey source rounds mix spells healing items and enemy returns" 
         const spell = for (content.systems.?.spells, 0..) |entry, index| {
             if (std.mem.eql(u8, entry.id, if (healing) "spell_9" else "spell_1")) break index;
         } else return error.MissingSpell;
-        combat.progress.party.at(caster).rune = content.systems.?.runeIndex(if (healing) "water" else "fire");
+        combat.characterMut(caster).rune = content.systems.?.runeIndex(if (healing) "water" else "fire");
         try std.testing.expect(combat.canCast(caster, spell));
         combat.actions[caster] = .{ .spell = .{ .index = spell, .target = if (healing) 1 else 0 } };
         combat.acted[caster] = false;
@@ -1037,7 +1037,7 @@ test "opening journey source rounds mix spells healing items and enemy returns" 
 test "opening journey source rounds mix physical runes Fisherman and Medicine" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
@@ -1081,8 +1081,8 @@ test "opening journey source rounds mix physical runes Fisherman and Medicine" {
             try std.testing.expect(combat.partyProfile(technique.owner).rune_locked);
             try std.testing.expect(combat.hasRune(technique.owner, technique.rune));
         }
-        for (combat.progress.party.items()) |member| member.rune = null;
-        combat.progress.party.at(technique.owner).rune = content.systems.?.runeIndex(technique.rune);
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
+        combat.characterMut(technique.owner).rune = content.systems.?.runeIndex(technique.rune);
         try std.testing.expect(combat.canPhysicalRune(technique.owner));
         combat.actions = @splat(null);
         combat.choose(4);
@@ -1099,10 +1099,8 @@ test "opening journey source rounds mix physical runes Fisherman and Medicine" {
             member.hp = 3000;
         }
         combat.progress.party.at(1).inventory.slots[0] = .{ .id = .medicine, .uses = 6 };
-        combat.progress.party.at(if (physical_first) technique.owner else 4).base_stats.speed = 999;
-        if (protected) for (&combat.actor_conditions) |*conditions| {
-            conditions.protection_rounds = 2;
-        };
+        combat.characterMut(if (physical_first) technique.owner else 4).stats.speed = 999;
+        if (protected) combat.protection = @splat(2);
         const charges = combat.progress.party.at(technique.owner).rune_charges;
         const defense = combat.stats(combat.partyCount()).defense;
         const physical_damage = battle.physicalDamage(combat.stats(technique.owner).attack, defense, 51, false) * technique.numerator / 10;
@@ -1215,7 +1213,7 @@ test "opening journey source rounds mix physical runes Fisherman and Medicine" {
 test "Crow journey source dive reaches every party row and retains contact rollback" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
@@ -1233,12 +1231,12 @@ test "Crow journey source dive reaches every party row and retains contact rollb
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.progress.party.at(target).inventory.slots = @splat(null);
         const hp: u16 = if (scenario == 3) 1 else 5000;
         combat.progress.party.at(target).hp = hp;
         combat.progress.party.at(target).max_hp = hp;
-        if (scenario == 1) combat.actor_conditions[target].protection_rounds = 2;
+        if (scenario == 1) combat.protection[target] = 2;
         const enemy = combat.partyCount();
         combat.acted[enemy] = false;
         var values: [128]u15 = @splat(24);
@@ -1281,7 +1279,7 @@ test "Crow journey source dive reaches every party row and retains contact rollb
 test "Ant journey plays source ordinary and special attacks" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
@@ -1299,7 +1297,7 @@ test "Ant journey plays source ordinary and special attacks" {
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.progress.party.at(0).inventory.slots = @splat(null);
         const initial_hp: u16 = if (scenario >= 6) 1 else 5000;
         combat.progress.party.at(0).max_hp = if (scenario >= 8) 5000 else initial_hp;
@@ -1308,7 +1306,7 @@ test "Ant journey plays source ordinary and special attacks" {
             combat.progress.party.at(1).max_hp = 5000;
             combat.progress.party.at(1).hp = 5000;
         }
-        if (scenario == 1 or scenario == 5) combat.actor_conditions[0].protection_rounds = 2;
+        if (scenario == 1 or scenario == 5) combat.protection[0] = 2;
         const enemy = combat.partyCount();
         combat.acted[enemy] = false;
         var values: [128]u15 = @splat(12345);
@@ -1370,7 +1368,7 @@ test "Ant journey plays source ordinary and special attacks" {
 test "Ant source coordinator delays selection while its special continues" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
@@ -1388,7 +1386,7 @@ test "Ant source coordinator delays selection while its special continues" {
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.progress.party.at(0).max_hp = 5000;
         combat.progress.party.at(0).hp = 5000;
         const enemy = combat.partyCount();
@@ -1436,7 +1434,7 @@ test "Ant source coordinator delays selection while its special continues" {
 test "Ant special starts the coordinator in an ordinary journey round" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
@@ -1457,8 +1455,8 @@ test "Ant special starts the coordinator in an ordinary journey round" {
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
         combat.actions[1] = if (attack) .{ .attack = 0 } else if (item) .{ .item = .{ .slot = 0, .target = 0, .id = .medicine } } else .defend;
-        for (combat.progress.party.items()) |member| member.rune = null;
-        if (mode == 3) combat.progress.party.at(1).rune = for (combat.content.systems.?.runes, 0..) |rune, index| {
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
+        if (mode == 3) combat.characterMut(1).rune = for (combat.content.systems.?.runes, 0..) |rune, index| {
             if (std.mem.eql(u8, rune.id, "double-beat")) break index;
         } else return error.MissingRune;
         combat.progress.party.at(0).max_hp = 5000;
@@ -1524,7 +1522,7 @@ test "Ant special starts the coordinator in an ordinary journey round" {
 test "Ant coordinator retries rejected targets and rolls back an exhausted choice" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
@@ -1568,7 +1566,7 @@ test "Ant coordinator retries rejected targets and rolls back an exhausted choic
 test "Ant journey target retry keeps its selected actor and priority draw" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
@@ -1611,7 +1609,7 @@ test "Ant journey target retry keeps its selected actor and priority draw" {
 test "Melee live source selection hit miss protected KO and Buddha preserve contact rollback" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/parry_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
     defer bundle.deinit();
@@ -1628,7 +1626,7 @@ test "Melee live source selection hit miss protected KO and Buddha preserve cont
         combat.progress.party.at(0).inventory.slots = @splat(null);
         combat.progress.party.at(0).max_hp = 5000;
         combat.progress.party.at(0).hp = 5000;
-        if (scenario == 1) combat.actor_conditions[0].protection_rounds = 2;
+        if (scenario == 1) combat.protection[0] = 2;
         if (scenario == 2 or scenario == 3) {
             combat.progress.party.at(0).hp = 1;
             for (combat.progress.party.items()[1..]) |member| {
@@ -1719,7 +1717,7 @@ test "Parry bundles preserve legacy counter identities and require the new role 
 test "Parry completes a queued party turn and Kobold counters through its own selected enemy policy" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/parry_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
     defer bundle.deinit();
@@ -1830,7 +1828,7 @@ test "Parry source programs complete for all 58 melee attackers through the shar
 test "Parry live party hurt protection KO Buddha and Double-Beat preserve source ownership and rollback" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/parry_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
     defer actors.deinit();
@@ -1853,7 +1851,7 @@ test "Parry live party hurt protection KO Buddha and Double-Beat preserve source
             combat.progress.party.at(0).max_hp = 5000;
             combat.progress.party.at(0).hp = 5000;
         }
-        if (scenario == 1) combat.actor_conditions[0].protection_rounds = 2;
+        if (scenario == 1) combat.protection[0] = 2;
         combat.progress.party.at(0).inventory.slots = @splat(null);
         if (scenario == 2 or scenario == 3) {
             combat.progress.party.at(0).hp = 1;
@@ -1863,7 +1861,7 @@ test "Parry live party hurt protection KO Buddha and Double-Beat preserve source
             }
         }
         if (scenario == 3) combat.progress.party.at(0).inventory.slots[0] = .{ .id = combat.rules.automatic_revival.?.id, .uses = 0 };
-        if (scenario >= 4) combat.progress.party.at(0).rune = for (combat.content.systems.?.runes, 0..) |rune, index| {
+        if (scenario >= 4) combat.characterMut(0).rune = for (combat.content.systems.?.runes, 0..) |rune, index| {
             if (std.mem.eql(u8, rune.id, "double-beat")) break index;
         } else return error.MissingRune;
         const hp = combat.hp(0);
@@ -1876,7 +1874,7 @@ test "Parry live party hurt protection KO Buddha and Double-Beat preserve source
         values[4] = 0;
         var draws = battle.systems.Draws{ .values = &values };
         combat.replay_draws = &draws;
-        combat.beginAttack(0, target, .ordinary);
+        combat.beginAttack(0, 0, false, null);
         combat.replay_draws = null;
         try std.testing.expect(combat.active != null and combat.active.?.counter_attack);
         try std.testing.expectEqual(@as(usize, 1), draws.cursor);
@@ -1939,7 +1937,7 @@ test "Parry live party hurt protection KO Buddha and Double-Beat preserve source
                     saw_white = true;
                 }
             }
-            if (combat.hp(0) == 0 and combat.party_knockouts[0].pending) {
+            if (combat.hp(0) == 0 and combat.knockout_pending[0]) {
                 saw_pending_ko = true;
                 try std.testing.expect(combat.progress.party.at(0).status == .unconscious);
             }
@@ -2106,7 +2104,7 @@ test "Counter contact stays pending until HP commits and refuses early acknowled
 test "Counter live ordinary miss commits one protected or lethal enemy result and preserves the defender queued turn" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
     defer actors.deinit();
@@ -2133,14 +2131,14 @@ test "Counter live ordinary miss commits one protected or lethal enemy result an
         const attacker = combat.partyCount() + 1;
         combat.enemy_hp[1] = if (scenario >= 2) 1 else 5000;
         if (scenario == 3) combat.enemy_hp[0] = 0;
-        combat.actor_conditions[attacker].protection_rounds = if (scenario == 1) 1 else 0;
+        combat.protection[attacker] = if (scenario == 1) 1 else 0;
         const enemy_hp = combat.enemy_hp[1];
         const defender_hp = combat.hp(0);
         var values: [512]u15 = @splat(12345);
         values[0] = 99;
         var draws = battle.systems.Draws{ .values = &values };
         combat.replay_draws = &draws;
-        combat.beginAttack(attacker, 0, .ordinary);
+        combat.beginAttack(attacker, 0, false, null);
         combat.replay_draws = null;
         try std.testing.expect(combat.active != null and combat.active.?.counter_attack);
         try std.testing.expectEqual(@as(usize, 1), draws.cursor);
@@ -2221,7 +2219,7 @@ test "Counter live ordinary miss commits one protected or lethal enemy result an
 test "Counter live eligibility preserves source slot weapon Defend rune and random draw ordering" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
     defer actors.deinit();
@@ -2243,7 +2241,7 @@ test "Counter live eligibility preserves source slot weapon Defend rune and rand
         var combat = try battle.State.init(content, items.value, &members, 17);
         try combat.attachUniteActors(&actors.value);
         combat.actions[0] = if (scenario == 0 or scenario == 5 or scenario == 6 or scenario == 7) .defend else .{ .attack = 0 };
-        if (scenario == 3 or scenario == 4) combat.progress.party.at(0).rune = for (content.systems.?.runes, 0..) |rune, index| {
+        if (scenario == 3 or scenario == 4) combat.characterMut(0).rune = for (content.systems.?.runes, 0..) |rune, index| {
             if (std.mem.eql(u8, rune.id, "counter")) break index;
         } else return error.MissingCounterRune;
         if (scenario == 4) profiles[0].weapon_range = .long;
@@ -2265,7 +2263,7 @@ test "Counter live eligibility preserves source slot weapon Defend rune and rand
 test "Counter live starts through ordinary journey enemy selection and finishes the queued round" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
     defer actors.deinit();
@@ -2323,7 +2321,7 @@ test "Counter live starts through ordinary journey enemy selection and finishes 
 test "Counter and physical rune simultaneous callbacks consume variance in actor order" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
     defer actors.deinit();
@@ -2343,7 +2341,7 @@ test "Counter and physical rune simultaneous callbacks consume variance in actor
     combat.enemy_hp = @splat(5000);
     const recipient = combat.partyCount();
     const attacker = recipient + 1;
-    combat.progress.party.at(2).rune = for (content.systems.?.runes, 0..) |rune, index| {
+    combat.characterMut(2).rune = for (content.systems.?.runes, 0..) |rune, index| {
         if (std.mem.eql(u8, rune.id, "boar")) break index;
     } else return error.MissingRune;
     try combat.beginSourcePhysicalRune(2, recipient);
@@ -2385,7 +2383,7 @@ test "Counter and physical rune simultaneous callbacks consume variance in actor
 test "Parry and physical rune simultaneous contacts restore party HP after a later exhausted draw" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/parry_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
     defer actors.deinit();
@@ -2407,7 +2405,7 @@ test "Parry and physical rune simultaneous contacts restore party HP after a lat
     combat.progress.party.at(0).hp = 5000;
     const attacker = combat.partyCount();
     const recipient = attacker + 1;
-    combat.progress.party.at(2).rune = for (content.systems.?.runes, 0..) |rune, index| {
+    combat.characterMut(2).rune = for (content.systems.?.runes, 0..) |rune, index| {
         if (std.mem.eql(u8, rune.id, "boar")) break index;
     } else return error.MissingRune;
     try combat.beginSourcePhysicalRune(2, recipient);
@@ -2433,7 +2431,7 @@ test "Parry and physical rune simultaneous contacts restore party HP after a lat
     try std.testing.expectEqualDeep(before.unite_vm, combat.unite_vm);
     try std.testing.expectEqualDeep(before.enemy_hp, combat.enemy_hp);
     try std.testing.expectEqualDeep(before_member, combat.progress.party.at(0).*);
-    try std.testing.expectEqualDeep(before.party_knockouts, combat.party_knockouts);
+    try std.testing.expectEqualDeep(before.knockout_pending, combat.knockout_pending);
     try std.testing.expectEqualDeep(before.actor_camera, combat.actor_camera);
     try std.testing.expectEqual(before.camera_ticks, combat.camera_ticks);
     try std.testing.expectEqual(@as(usize, 0), draws.cursor);

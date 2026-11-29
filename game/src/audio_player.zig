@@ -1,5 +1,6 @@
 //! raylib music and optional sound effects.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const rl = @import("raylib");
 const route = @import("audio_route");
 const Track = route.Track;
@@ -25,15 +26,15 @@ pub const Player = struct {
     mansion: ?rl.Music = null,
     wheel: ?rl.Music = null,
     restart_ticks: u32 = 0,
-    field_content: ?std.json.Parsed(route.FieldContent) = null,
+    field_content: ?zon_load.Parsed(route.FieldContent) = null,
     field_stop_level: ?u8 = null,
     queued_stop_level: ?u8 = null,
-    dice_content: ?std.json.Parsed(route.DiceContent) = null,
+    dice_content: ?zon_load.Parsed(route.DiceContent) = null,
     field_music: ?Track = null,
     stream_restore: ?route.StreamRestore = null,
-    defeat_content: ?std.json.Parsed(route.DefeatContent) = null,
-    battle_content: ?std.json.Parsed(route.BattleContent) = null,
-    sound_content: ?std.json.Parsed(route.SoundContent) = null,
+    defeat_content: ?zon_load.Parsed(route.DefeatContent) = null,
+    battle_content: ?zon_load.Parsed(route.BattleContent) = null,
+    sound_content: ?zon_load.Parsed(route.SoundContent) = null,
     allocator: ?std.mem.Allocator = null,
     root_dir: ?[]u8 = null,
     region_bgm: ?route.RegionBgmContent = null,

@@ -812,7 +812,7 @@ def _room_requests(binding, encounter_ids, with_choices, transition_rooms, exit_
         for term in selection:
             kind = term.get('kind')
             if trigger == 'interaction' and kind not in ('party_absent', 'party_contains') and not (
-                    with_campaign and kind in ('hero_x_inclusive', 'hero_y_inclusive', 'hero_x_strict', 'hero_y_strict', 'room_mask_set', 'room_mask_clear', 'recruit_present', 'recruit_absent', 'recruit_ever', 'recruit_count_at_least', 'stage_at_least', 'money_at_least', 'level_at_least', 'has_item', 'party_count_equals')):
+                    with_campaign and kind in ('hero_x_inclusive', 'hero_y_inclusive', 'hero_x_strict', 'hero_y_strict', 'room_mask_set', 'room_mask_clear', 'recruit_present', 'recruit_absent', 'recruit_ever', 'recruit_count_at_least', 'stage_at_least', 'money_at_least', 'level_at_least', 'has_item', 'party_count_equals', 'random_chance')):
                 raise ValueError(f'program {program_id!r} has an unsupported interaction selection predicate')
             mask = term.get('mask')
             if kind == 'pressed_mask' and type(mask) is int and mask in (0x1000, 0x2000, 0x4000, 0x8000):
@@ -855,6 +855,8 @@ def _room_requests(binding, encounter_ids, with_choices, transition_rooms, exit_
                         and type(term.get('require_key', False)) is bool
                         and set(term) <= {'kind', 'index', 'require_key'}):
                     continue
+            if kind == 'random_chance' and type(term.get('divisor')) is int and 2 <= term['divisor'] <= 255 and set(term) == {'kind', 'divisor'}:
+                continue
             raise ValueError(f'program {program_id!r} has an unsupported room selection predicate')
         battles = []
         commands = object_rows(program.get('commands'), 'program.commands')

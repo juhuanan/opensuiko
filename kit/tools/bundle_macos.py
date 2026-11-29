@@ -32,7 +32,11 @@ OPTIONAL_FILES = DIALOGUE_FILES | SPELL_FILES | BATTLE_AUDIO_FILES | DEFEAT_AUDI
 
 
 def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    hasher = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def checked_content(root):
@@ -74,6 +78,22 @@ def checked_content(root):
         if sound_files != expected:
             raise ValueError("incomplete battle sound files")
     return manifest
+
+
+def canonical_manifest(root):
+    journey_path = root / "journey.json"
+    if journey_path.is_symlink() or not journey_path.is_file():
+        raise ValueError("missing canonical journey.json")
+    journey = json.loads(journey_path.read_text())
+    if not isinstance(journey, dict) or journey.get("schema") != "suikoden-journey/3":
+        raise ValueError("unmanifested content must be a canonical Journey package")
+    files = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or (not path.is_dir() and not path.is_file()):
+            raise ValueError(f"invalid canonical content file: {path.relative_to(root)}")
+        if path.is_file():
+            files[path.relative_to(root).as_posix()] = digest(path)
+    return dict(schema="suikoden-journey-manifest/1", status="candidate", files=files)
 
 
 def notices(destination):
@@ -144,7 +164,13 @@ def bundle(content, output, binary, opening=None):
         raise ValueError("output must be a candidate .app outside accepted staging")
     if output.exists():
         raise FileExistsError(output)
-    manifest = checked_content(content)
+    manifest_path = content / "manifest.json"
+    if manifest_path.is_symlink():
+        raise ValueError("the Journey manifest must be a regular file")
+    has_manifest = manifest_path.exists()
+    if opening is not None and not has_manifest:
+        raise ValueError("an opening overlay requires a historical Journey manifest")
+    manifest = checked_content(content) if has_manifest else canonical_manifest(content)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="suikoden-bundle-", dir=output.parent) as temporary:
         app = Path(temporary) / output.name
@@ -153,7 +179,7 @@ def bundle(content, output, binary, opening=None):
         executable = app / "Contents/MacOS/Suikoden"
         executable.parent.mkdir(parents=True)
         payload.mkdir(parents=True)
-        for name in sorted(set(manifest["files"]) | {"manifest.json"}):
+        for name in sorted(manifest["files"]):
             target = payload / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(content / name, target)
@@ -176,6 +202,9 @@ def bundle(content, output, binary, opening=None):
             opening_files = {path.relative_to(payload).as_posix(): digest(path)
                              for path in sorted((payload / 'opening').rglob('*')) if path.is_file()}
             manifest = {**manifest, 'files': {**manifest['files'], **opening_files}}
+        if has_manifest and opening is None:
+            shutil.copyfile(manifest_path, payload / "manifest.json")
+        else:
             (payload / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
         shutil.copyfile(binary, executable)
         executable.chmod(0o755)
@@ -187,7 +216,7 @@ def bundle(content, output, binary, opening=None):
         (resources / "NOTICE.txt").write_text(
             "Private behavior-based Suikoden prototype. Candidate content; review/promotion remains separate.\n"
             "Original game content belongs to Konami and comes from the owner's private disc dump. Do not redistribute it.\n"
-            "Extraction provenance is in content/provenance.json and content/battle/provenance.json.\n"
+            "Extraction provenance accompanies the packaged content.\n"
             "Raylib uses the zlib license with embedded third-party notices retained in licenses/.\n"
             "The complete pinned raylib-zig package is retained because it supplies no top-level license file.\n"
             "This local package does not grant a redistribution license for project code or game assets.\n"

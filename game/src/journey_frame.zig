@@ -36,23 +36,6 @@ fn inspectTitleSaves(init: std.process.Init, save_path: ?[]const u8, state: *jou
     }
 }
 
-pub const SimulationInput = journey.SimulationInput;
-
-pub fn stepWithAudio(state: *journey.State, input: SimulationInput, audio_player: anytype) !journey.SimulationStep {
-    var frame = input;
-    frame.party = input.party orelse .{};
-    if (state.preTickDiceMusic(frame.menu)) |request| {
-        try audio_player.requestDiceMusic(audio_sync.diceMusicToTrack(request));
-        frame.dice_music_ready = request;
-    }
-    const step = try state.advanceSimulation(frame);
-    if (step.field_music) |request| {
-        if (try audio_sync.pollFieldMusic(audio_player, request, state.field_state.music))
-            try state.completeFieldMusic(request);
-    }
-    return step;
-}
-
 const App = struct {
     init_ctx: std.process.Init,
     boot_state: *boot.Boot,
@@ -171,12 +154,23 @@ const App = struct {
     fn stepSimulationTick(self: *App, held_direction: ?field.Direction) !bool {
         const package = self.boot_state.bundle.package;
         const crossing_before = render_mod.crossingState(&self.state);
-        const step = try stepWithAudio(&self.state, .{
+        const party_input = self.input.samplePartySelection();
+        const dice_music_ready = if (self.state.preTickDiceMusic(self.input.menu_input)) |request|
+            try audio_sync.loadDiceMusic(&self.resources.audio_player, request)
+        else
+            null;
+        const step = try self.state.advanceSimulation(.{
             .menu = self.input.menu_input,
-            .battle = self.input.battle_input,
+            .combat = self.input.battle_input,
             .dice = self.input.dice_input,
-            .party = self.input.samplePartySelection(),
-        }, &self.resources.audio_player);
+            .dice_music_ready = dice_music_ready,
+            .party = party_input,
+        });
+
+        if (step.field_music) |request| {
+            if (try audio_sync.pollFieldMusic(&self.resources.audio_player, request, self.state.field_state.music))
+                try self.state.completeFieldMusic(request);
+        }
 
         if (render_mod.crossingState(&self.state)) |current| {
             const view = self.resources.crossing_view orelse return error.MissingCrossingArt;
@@ -203,7 +197,7 @@ const App = struct {
         }
 
         try audio_sync.syncTickAudio(&self.state, package, &self.resources.audio_player, step.dice_audio, step.sounds);
-        try self.applyMenuEffect(step.effect);
+        try self.applyMenuEffect(step.menu_effect);
         self.input.clearStepEdges(held_direction);
         return true;
     }
@@ -215,11 +209,11 @@ const App = struct {
         if (focused) {
             const frame_input = self.input.pollFocused(self.title.phase, &self.state, frame_seconds);
             if (self.title.phase != .playing) {
-                if (!try self.stepTitle(frame_input, frame_seconds)) return .{ .running = false, .gameplay_ticks = gameplay_ticks };
+                if (!try self.stepTitle(frame_input, frame_seconds)) return .{ .running = false, .gameplay_ticks = 0 };
             } else {
                 self.input.accumulateGameplay(frame_input.safe);
                 self.simulation_clock.addFrame(frame_seconds);
-                // A session reset inside the update precedes the clock debit.
+                // A simulation tick can reset the session clock before completing.
                 while (self.simulation_clock.tickReady()) : (self.simulation_clock.finishTick()) {
                     gameplay_ticks += 1;
                     if (!try self.stepSimulationTick(frame_input.safe.direction)) break;

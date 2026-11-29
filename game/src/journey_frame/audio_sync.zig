@@ -6,7 +6,9 @@ const audio_route = @import("audio_route");
 const journey = @import("journey");
 const FieldMusic = field.game_state.event_runtime.FieldMusic;
 
-fn fieldMusicToTrack(music: FieldMusic) audio_route.Track {
+pub const DiceAudioEvents = journey.dice.AudioEvents;
+
+pub fn fieldMusicToTrack(music: field.game_state.event_runtime.FieldMusic) audio_route.Track {
     return switch (music) {
         .stop, .fade => .none,
         .ruins => .ruins,
@@ -20,14 +22,15 @@ fn fieldMusicToTrack(music: FieldMusic) audio_route.Track {
     };
 }
 
-pub fn diceMusicToTrack(requested: journey.dice.MusicRequest) audio_route.Track {
-    return switch (requested) {
+pub fn loadDiceMusic(audio_player: *audio.Player, requested: journey.dice.MusicRequest) !journey.dice.MusicRequest {
+    try audio_player.requestDiceMusic(switch (requested) {
         .entry, .exit => .dice,
         .restore_area_b => .area_b,
-    };
+    });
+    return requested;
 }
 
-pub fn pollFieldMusic(audio_player: anytype, requested: FieldMusic, current: ?FieldMusic) !bool {
+pub fn pollFieldMusic(audio_player: *audio.Player, requested: FieldMusic, current: ?FieldMusic) !bool {
     if (requested == .fade) {
         audio_player.requestFieldFade();
         return true;

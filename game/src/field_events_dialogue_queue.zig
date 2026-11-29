@@ -1,16 +1,17 @@
 const std = @import("std");
 const field = @import("field");
 const runtime = @import("event_runtime");
-const records = @import("opening_records");
-const ted_party_add = records.ted_party_add;
-const field_records = records.field_records;
+const field_party = @import("field_party");
+const ted_party_add = field_party.ted_party_add;
+const field_records = field_party.records;
 const room2_descriptor = @import("descriptor_release");
 const room2_movement = @import("movement_batch");
 const room2_text_host = @import("room2_text").host;
 const fade = @import("fade");
 const population = @import("scene_population");
 const dispatch = @import("scene_dispatch");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
+const dialogue = @import("field_dialogue");
 const hero_descriptor = @import("hero_descriptor");
 const data = @import("field_events_data");
 const ordinary = @import("field_actors");
@@ -29,7 +30,7 @@ pub const DialogueData = struct {
     schema: []const u8,
     content_sha256: []const u8,
     anchors: []const struct { program: []const u8, command: u16, box: u8, follower: ?u8 = null, actor: ?[]const u8 = null, point: ?field.Point = null, interaction_actor: ?bool = null },
-    texts: []const motion.Text,
+    texts: []const dialogue.Text,
     prefixes: []const Prefix,
     images: []const struct { id: []const u8, character: u8, width: u8, height: u8, plane_sha256: []const u8, palette_sha256: []const u8, domain: enum { active_party, area_custom, room } = .active_party, resource: ?[]const u8 = null, atlas_rect: ?field.Rect = null },
     descriptor_changes: []const struct { program: []const u8, command: u16, follower: u8, direction: motion.Direction },
@@ -120,7 +121,7 @@ pub const DialogueData = struct {
     }
 };
 pub const DialogueBox = struct {
-    phase: @FieldType(motion.Box, "phase") = .closed,
+    phase: @FieldType(dialogue.Box, "phase") = .closed,
     transition: u8 = 0,
     anchor: ?field.Point = null,
     fixed: ?field.Rect = null,
@@ -141,7 +142,7 @@ pub const DialogueBox = struct {
         return self.phase == .opening or self.phase == .closing;
     }
     pub fn tick(self: *DialogueBox) void {
-        var box: motion.Box = .{ .phase = self.phase, .transition = self.transition };
+        var box: dialogue.Box = .{ .phase = self.phase, .transition = self.transition };
         box.tickTransition();
         self.phase = box.phase;
         self.transition = box.transition;
@@ -156,7 +157,7 @@ pub const DialogueBox = struct {
 pub const TextJob = struct {
     box: u8,
     text: u16,
-    state: motion.TextState,
+    state: dialogue.TextState,
     kind: enum { prefix, body_staged, body, body_done } = .prefix,
     current_pace: u8 = 0,
 

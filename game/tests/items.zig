@@ -8,7 +8,7 @@ fn hero() field.game_state.Member {
 }
 
 test "all source appraisal goods preserve names prices hidden state and inventory identity" {
-    const parsed = try std.json.parseFromSlice(field.items.Rules, allocator, field.items.json, .{ .allocate = .alloc_always });
+    const parsed = try field.items.load(allocator, field.items.zon);
     defer parsed.deinit();
     for (parsed.value.goods) |good| try std.testing.expectEqualStrings(good.id.name(), good.name);
     try parsed.value.validate();
@@ -55,7 +55,7 @@ test "legacy stored counts default newly represented rune pieces to zero" {
 }
 
 test "healing and cure items agree with independent native vectors" {
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const Vector = struct { id: field.items.Id, hp_before: u16, max_hp: u16, status_before: field.game_state.Status, balloons_before: u8, uses_before: u16, hp_after: u16, status_after: field.game_state.Status, balloons_after: u8, uses_after: u16, changed: bool };
     const vectors = try std.json.parseFromSlice([]Vector, allocator, @embedFile("fixtures/consumables.json"), .{});
@@ -84,7 +84,7 @@ test "healing and cure items agree with independent native vectors" {
 }
 
 test "catalog validation, legacy rules and purchase boundaries preserve inventory and money" {
-    const parsed = try field.items.load(allocator, field.items.json);
+    const parsed = try field.items.load(allocator, field.items.zon);
     defer parsed.deinit();
     const rules = parsed.value;
     var invalid = rules;
@@ -141,7 +141,7 @@ test "catalog validation, legacy rules and purchase boundaries preserve inventor
 }
 
 test "selling supported supplies pays the native bundle price and rejects unsafe transactions atomically" {
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     for (rules.value.consumables) |item| {
         for ([_]u16{ 1, item.uses }) |uses| {
@@ -178,7 +178,7 @@ test "selling supported supplies pays the native bundle price and rejects unsafe
 }
 
 test "Medicine agrees with original effect and consumption instructions" {
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const Vector = struct { hp_before: u16, max_hp: u16, uses_before: u16, hp_after: u16, uses_after: u16, slots_after: usize };
     const vectors = try std.json.parseFromSlice([]Vector, allocator, @embedFile("fixtures/medicine.json"), .{});
@@ -201,7 +201,7 @@ test "Medicine agrees with original effect and consumption instructions" {
 }
 
 test "purchase is atomic for funds and capacity and item removal compacts slots" {
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members = [_]field.game_state.Member{ hero(), hero() };
     members[1].id = "friend";
@@ -229,13 +229,12 @@ test "purchase is atomic for funds and capacity and item removal compacts slots"
 }
 
 test "item menu and shop confirm, cancel, freeze and consume once" {
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const parsed = try field.load(allocator, @embedFile("fixtures/room.json"));
     defer parsed.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&members) };
-    var game = field.State.init(parsed.value, &game_progress);
+    var game = field.State.init(parsed.value, .{ .money = 350, .party = .init(&members) });
     game.item_rules = rules.value;
     var menu = pause.State{ .phase = .shop };
     const action = pause.Input{ .field = .{ .action = true } };
@@ -279,11 +278,10 @@ test "item menu and shop confirm, cancel, freeze and consume once" {
 test "inventory save validates uses, gaps, version and restores independently" {
     const parsed = try field.load(allocator, @embedFile("fixtures/room.json"));
     defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&members) };
-    var game = field.State.init(parsed.value, &game_progress);
+    var game = field.State.init(parsed.value, .{ .money = 350, .party = .init(&members) });
     game.item_rules = rules.value;
     try game.progress.buyMedicine(rules.value, 0);
     try game.progress.useMedicine(rules.value, 0, 0, 0);
@@ -298,12 +296,13 @@ test "inventory save validates uses, gaps, version and restores independently" {
     try std.testing.expectEqual(@as(u16, 5), game.progress.party.at(0).inventory.slots[0].?.uses);
     try std.testing.expect(game.item_rules != null);
     game.progress.party.at(0).inventory.slots[0].?.uses = 7;
-    try std.testing.expectError(error.InvalidInventory, saves.Snapshot.capture(game, parsed.value));
+    var snapshot_members: [6]field.game_state.Member = undefined;
+    try std.testing.expectError(error.InvalidInventory, saves.Snapshot.capture(game, parsed.value, &snapshot_members));
     game.progress.party.at(0).inventory.slots[0].?.uses = 0;
-    try std.testing.expectError(error.InvalidInventory, saves.Snapshot.capture(game, parsed.value));
+    try std.testing.expectError(error.InvalidInventory, saves.Snapshot.capture(game, parsed.value, &snapshot_members));
     game.progress.party.at(0).inventory.slots[0] = null;
     game.progress.party.at(0).inventory.slots[1] = .{ .id = .medicine, .uses = 1 };
-    try std.testing.expectError(error.InvalidInventory, saves.Snapshot.capture(game, parsed.value));
+    try std.testing.expectError(error.InvalidInventory, saves.Snapshot.capture(game, parsed.value, &snapshot_members));
     try std.testing.expectError(error.MissingInventory, saves.decode(allocator,
         \\{"schema":"suikoden-save/3","room":"inn","x":16,"y":16,"facing":"down","money":350,"story":{"village_south_exit_reached":false},"party":[{"id":"hero"}]}
     , parsed.value));
@@ -326,18 +325,18 @@ test "version-two saves load empty inventories and upgrade without losing story"
     ;
     const decoded = try saves.decode(allocator, bytes, package.value);
     defer decoded.deinit();
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&members) };
-    var game = field.State.init(package.value, &game_progress);
+    var game = field.State.init(package.value, .{ .money = 350, .party = .init(&members) });
     try decoded.value.apply(package.value, &game);
     try std.testing.expectEqual(@as(usize, 0), game.progress.party.at(0).inventory.count());
     try std.testing.expectEqual(@as(u32, 173), game.progress.money);
     try std.testing.expect(game.progress.story.village_south_exit_reached);
-    const upgraded = try saves.Snapshot.capture(game, package.value);
+    var snapshot_members: [6]field.game_state.Member = undefined;
+    const upgraded = try saves.Snapshot.capture(game, package.value, &snapshot_members);
     try std.testing.expectEqualStrings("suikoden-save/3", upgraded.schema);
 }
 
 test "battle item tracks reject missing oversized and non-finite geometry" {
-    const parsed = try field.items.load(allocator, field.items.json);
+    const parsed = try field.items.load(allocator, field.items.zon);
     defer parsed.deinit();
     var invalid = parsed.value;
     var definitions: [4]field.items.Consumable = undefined;
@@ -356,7 +355,7 @@ test "battle item tracks reject missing oversized and non-finite geometry" {
 }
 
 test "Incense is a reusable battle-only tool with validated party effect data" {
-    const parsed = try field.items.load(allocator, field.items.json);
+    const parsed = try field.items.load(allocator, field.items.zon);
     defer parsed.deinit();
     const rules = parsed.value;
     const item = rules.consumable(.dragon_seal_incense).?;
@@ -394,7 +393,7 @@ test "Incense is a reusable battle-only tool with validated party effect data" {
 }
 
 test "Buddha is an automatic whole-slot item with a checked source profile" {
-    const parsed = try field.items.load(std.testing.allocator, field.items.json);
+    const parsed = try field.items.load(std.testing.allocator, field.items.zon);
     defer parsed.deinit();
     const rules = parsed.value;
     try std.testing.expectEqualStrings("suikoden-items/7", rules.schema);
@@ -428,14 +427,13 @@ test "Buddha is an automatic whole-slot item with a checked source profile" {
 }
 
 test "Incense field menus show the battle-only notice without target selection or consumption" {
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const room = try field.load(allocator, @embedFile("fixtures/room.json"));
     defer room.deinit();
     var members = [_]field.game_state.Member{hero()};
     members[0].inventory.slots[0] = .{ .id = .dragon_seal_incense, .uses = 0 };
-    var game_progress: field.game_state.Progress = .{ .money = 0, .party = .init(&members) };
-    var game = field.State.init(room.value, &game_progress);
+    var game = field.State.init(room.value, .{ .money = 0, .party = .init(&members) });
     game.item_rules = rules.value;
     const before = members;
     for ([_]pause.Phase{ .items, .item_action }) |phase| {
@@ -448,14 +446,13 @@ test "Incense field menus show the battle-only notice without target selection o
 }
 
 test "Buddha menus explain automatic revival without queuing manual use" {
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const room = try field.load(allocator, @embedFile("fixtures/room.json"));
     defer room.deinit();
     var members = [_]field.game_state.Member{hero()};
     members[0].inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
-    var game_progress: field.game_state.Progress = .{ .money = 0, .party = .init(&members) };
-    var game = field.State.init(room.value, &game_progress);
+    var game = field.State.init(room.value, .{ .money = 0, .party = .init(&members) });
     game.item_rules = rules.value;
     const before = members;
     for ([_]pause.Phase{ .items, .item_action }) |phase| {

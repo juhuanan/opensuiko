@@ -56,12 +56,12 @@ def exchange_clips(overlay, match, cells):
     return clips
 
 
-def export(output):
+def export(output, rules_path=ROOT / 'game/assets/duels.json'):
     output = output.resolve()
     accepted = (ROOT / 'kit/work/accepted').resolve()
     if output == accepted or accepted in output.parents:
         raise ValueError('duel presentation is a candidate')
-    rules = json.loads((ROOT / 'game/assets/duels.json').read_bytes())
+    rules = json.loads(rules_path.read_bytes())
     matches = {match['id']: match for match in rules['duels']}
     overlays = extract()['overlays']
     sources = [Path(overlay['overlay']).name for overlay in overlays]

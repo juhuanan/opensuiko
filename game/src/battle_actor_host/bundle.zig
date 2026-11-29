@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const host = @import("../battle_actor_host.zig");
 const vm = @import("../battle_actor_program.zig");
 const camera = @import("battle_camera");
@@ -441,9 +442,11 @@ pub const Bundle = struct {
     }
 };
 
-pub fn loadBundle(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Bundle) {
+pub const ParsedBundle = zon_load.Parsed(Bundle);
+
+pub fn loadBundle(allocator: std.mem.Allocator, bytes: []const u8) !ParsedBundle {
     if (bytes.len > 16 * 1024 * 1024) return error.InvalidUniteBindings;
-    const parsed = try std.json.parseFromSlice(Bundle, allocator, bytes, .{});
+    const parsed = try zon_load.parseWire(Bundle, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

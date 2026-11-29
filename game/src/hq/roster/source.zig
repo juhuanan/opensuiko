@@ -6,6 +6,7 @@
 //! whose operation effects disagree with the source semantics the roster
 //! engine implements.  It does not trust a caller's string labels as evidence.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
 
 pub const schema = "suikoden-roster-source/1";
@@ -218,9 +219,11 @@ pub const Packet = struct {
     }
 };
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub const ParsedPacket = zon_load.Parsed(Packet);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPacket {
     if (bytes.len > max_packet_bytes) return error.PacketTooLarge;
-    const parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

@@ -16,6 +16,17 @@ from room_battle_package import PATH as ROOM_BATTLE_PATH  # noqa: E402
 CANONICAL = ROOT / "kit/work/build/canonical"
 
 
+def test_canonical_requires_battle_and_field_libraries() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        missing = set(checker.check(root, canonical=True)) - set(checker.check(root))
+        assert missing == {
+            "missing battle/spells.json",
+            "missing battle/unites.json",
+            f"missing {ROOM_BATTLE_PATH}",
+        }
+
+
 def _mutated(mutator) -> list[str]:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "package"
@@ -277,9 +288,16 @@ def test_placeholder_npc_name() -> None:
     _expect(mutate, "placeholder text")
 
 
+def _legacy_encounter(root: Path) -> dict:
+    journey = _load(root, "journey.json")
+    fixture = _load(ROOT / "game/tests/fixtures", "journey.json")
+    journey["encounters"] = [next(row for row in fixture["encounters"] if row["id"] == "world_patrol")]
+    return journey
+
+
 def test_encounter_outside_room() -> None:
     def mutate(root: Path) -> None:
-        journey = _load(root, "journey.json")
+        journey = _legacy_encounter(root)
         journey["encounters"][0]["x"] = 99999
         _save(root, "journey.json", journey)
     _expect(mutate, "outside its room")
@@ -287,7 +305,7 @@ def test_encounter_outside_room() -> None:
 
 def test_duplicate_encounter_flags() -> None:
     def mutate(root: Path) -> None:
-        journey = _load(root, "journey.json")
+        journey = _legacy_encounter(root)
         journey["encounters"].append(dict(journey["encounters"][0], id="duplicate"))
         _save(root, "journey.json", journey)
     _expect(mutate, "flags are not unique")
@@ -296,16 +314,17 @@ def test_duplicate_encounter_flags() -> None:
 def test_encounter_with_no_walkable_cell() -> None:
     def mutate(root: Path) -> None:
         package = _load(root, "room.json")
-        journey = _load(root, "journey.json")
+        journey = _legacy_encounter(root)
         room = next(room for room in package["rooms"] if room["id"] == journey["encounters"][0]["room"])
         room["walkable"] = "0" * len(room["walkable"])
         _save(root, "room.json", package)
+        _save(root, "journey.json", journey)
     _expect(mutate, "covers no walkable cell")
 
 
 def test_misaligned_encounter() -> None:
     def mutate(root: Path) -> None:
-        journey = _load(root, "journey.json")
+        journey = _legacy_encounter(root)
         journey["encounters"][0]["x"] += 1
         _save(root, "journey.json", journey)
     _expect(mutate, "not cell-aligned")
@@ -313,7 +332,7 @@ def test_misaligned_encounter() -> None:
 
 def test_encounter_zero_size() -> None:
     def mutate(root: Path) -> None:
-        journey = _load(root, "journey.json")
+        journey = _legacy_encounter(root)
         journey["encounters"][0]["w"] = 0
         _save(root, "journey.json", journey)
     _expect(mutate, "invalid size")

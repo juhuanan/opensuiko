@@ -12,6 +12,7 @@
 //! source.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const catalogue = @import("catalogue.zig");
 pub const compose = @import("compose.zig");
@@ -54,6 +55,6 @@ pub const beginCast = compose.beginCast;
 pub const beginAttack = compose.beginAttack;
 
 /// Load the generated packet embedded in the owned asset module.
-pub fn loadAsset(allocator: std.mem.Allocator) !std.json.Parsed(Packet) {
+pub fn loadAsset(allocator: std.mem.Allocator) !zon_load.Parsed(Packet) {
     return catalogue.load(allocator, data.effect_composition_json);
 }

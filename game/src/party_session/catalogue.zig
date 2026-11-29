@@ -1,15 +1,13 @@
-//! Maps source seed facts into existing battle ownership only when every named
+//! Maps source seed facts into persistent character records only when every named
 //! item, rune and profile has an explicit, compatible runtime representation.
 const std = @import("std");
-const character_state = @import("field").game_state;
-const types = @import("battle_rules");
-const field = @import("field");
-const session = @import("session.zig");
+const character_domain = @import("character");
+const items = @import("game_state").items;
 
 pub const Item = struct {
     id: []const u8,
     uses: u16,
-    slot: ?types.EquipmentSlot,
+    slot: ?character_domain.systems.EquipmentSlot,
     locked: bool,
     identified: bool,
 };
@@ -28,7 +26,7 @@ pub const Seed = struct {
     rune_source_id: u8,
     rune_unresolved: bool,
     rune_locked: bool,
-    weapon_element: @FieldType(session.CharacterExtra, "weapon_element"),
+    weapon_element: @FieldType(character_domain.CharacterExtra, "weapon_element"),
     weapon_fragments: [5]u8,
 };
 pub const Character = struct { id: []const u8, name: []const u8, source_character_id: u32, resource: []const u8 = "", resource_sha256: []const u8 = "", growth: [6]u4, seed: Seed };
@@ -57,13 +55,13 @@ pub fn decodeBindings(allocator: std.mem.Allocator, bytes: []const u8, roster_by
         !std.mem.eql(u8, parsed.value.ted.display_name, "??????") or !parsed.value.ted.locked) return error.InvalidBindings;
     return parsed;
 }
-pub const Materialized = struct { owned: character_state.Character, extra: session.CharacterExtra };
+pub const Materialized = character_domain.OwnedCharacter;
 
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Catalogue) {
     if (bytes.len > 1024 * 1024) return error.CatalogueTooLarge;
     const parsed = try std.json.parseFromSlice(Catalogue, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer parsed.deinit();
-    if (!std.mem.eql(u8, parsed.value.schema, "suikoden-party-source-facts/1") or parsed.value.characters.len != session.max_owned) return error.InvalidCatalogue;
+    if (!std.mem.eql(u8, parsed.value.schema, "suikoden-party-source-facts/1") or parsed.value.characters.len != character_domain.max_owned) return error.InvalidCatalogue;
     for (parsed.value.characters, 0..) |character, i| {
         if (character.id.len == 0 or character.name.len == 0) return error.InvalidCatalogue;
         for (parsed.value.characters[0..i]) |other| if (std.mem.eql(u8, character.id, other.id)) return error.InvalidCatalogue;
@@ -71,10 +69,10 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(
     return parsed;
 }
 
-pub fn materialize(rules: character_state.CharacterRules, catalog: Catalogue, id: []const u8) !Materialized {
+pub fn materialize(rules: character_domain.Rules, catalog: Catalogue, id: []const u8) !Materialized {
     return materializeBound(rules, catalog, id, null);
 }
-pub fn materializeBound(rules: character_state.CharacterRules, catalog: Catalogue, id: []const u8, bindings: ?OwnershipBindings) !Materialized {
+pub fn materializeBound(rules: character_domain.Rules, catalog: Catalogue, id: []const u8, bindings: ?OwnershipBindings) !Materialized {
     const character = for (catalog.characters) |candidate| {
         if (std.mem.eql(u8, candidate.id, id)) break candidate;
     } else return error.UnknownCharacter;
@@ -105,34 +103,30 @@ pub fn materializeBound(rules: character_state.CharacterRules, catalog: Catalogu
         masked_rune = binding.ted.rune_id;
     }
     const base_attack = std.math.add(u16, seed.stats[0], weapon.powers[seed.weapon.level - 1]) catch return error.InvalidSeed;
-    var owned: character_state.Character = .{
-        .id = profile.id,
-        .name = profile.name,
-        .hp = seed.hp,
-        .max_hp = seed.max_hp,
-        .status = .healthy,
-        .rune_charges = seed.charges,
-        .max_rune_charges = @splat(0),
-        .level = seed.level,
-        .experience = seed.experience,
-        .base_stats = .{ .attack = base_attack, .skill = seed.stats[1], .defense = seed.stats[2], .speed = seed.stats[3], .magic = seed.stats[4], .luck = seed.stats[5] },
-        .weapon_level = seed.weapon.level,
-        .loadout = .{},
-        .rune = null,
+    var char: character_domain.OwnedCharacter = .{
+        .owned = .{
+            .member = .{ .id = profile.id, .name = profile.name, .hp = seed.hp, .max_hp = seed.max_hp, .status = .healthy, .rune_charges = seed.charges, .max_rune_charges = @splat(0) },
+            .level = seed.level,
+            .experience = seed.experience,
+            .stats = .{ .attack = base_attack, .skill = seed.stats[1], .defense = seed.stats[2], .speed = seed.stats[3], .magic = seed.stats[4], .luck = seed.stats[5] },
+            .weapon_level = seed.weapon.level,
+            .loadout = .{},
+            .rune = null,
+        },
+        .extra = .{ .member_id = profile.id, .weapon_element = seed.weapon_element, .weapon_fragments = seed.weapon_fragments },
     };
-    var extra: session.CharacterExtra = .{ .member_id = profile.id, .weapon_element = seed.weapon_element, .weapon_fragments = seed.weapon_fragments };
     for (seed.inventory, 0..) |item, i| {
-        const item_id = std.meta.stringToEnum(field.items.Id, item.id) orelse return error.ItemUnavailable;
+        const item_id = std.meta.stringToEnum(items.Id, item.id) orelse return error.ItemUnavailable;
         const uses: u16 = if (item_id.maxUses() == 0) 0 else if (item.uses == 0) item_id.maxUses() else item.uses;
-        owned.inventory.slots[i] = .{ .id = item_id, .uses = uses, .identified = item.identified };
+        char.owned.member.inventory.slots[i] = .{ .id = item_id, .uses = uses, .identified = item.identified };
         if (item.slot) |slot| {
             var equipment: ?usize = null;
             for (systems.equipment, 0..) |entry, index| if (std.mem.eql(u8, entry.id, item.id)) {
                 equipment = index;
                 break;
             };
-            if (equipment == null or owned.loadout.get(slot) != null) return error.EquipmentUnavailable;
-            owned.loadout.set(slot, equipment);
+            if (equipment == null or char.owned.loadout.get(slot) != null) return error.EquipmentUnavailable;
+            char.owned.loadout.set(slot, equipment);
             const index: usize = switch (slot) {
                 .head => 0,
                 .body => 1,
@@ -140,24 +134,24 @@ pub fn materializeBound(rules: character_state.CharacterRules, catalog: Catalogu
                 .accessory_one => 3,
                 .accessory_two => 4,
             };
-            extra.locked_equipment[index] = item.locked;
+            char.extra.locked_equipment[index] = item.locked;
         } else if (item.locked) return error.UnsupportedSeed;
     }
     if (masked_rune) |rune_id| {
         for (systems.runes, 0..) |rune, i| if (std.mem.eql(u8, rune.id, rune_id)) {
             if (!std.mem.eql(u8, rune.name, "??????")) return error.InvalidBindings;
-            owned.rune = i;
+            char.owned.rune = i;
             break;
         };
-        if (owned.rune == null) return error.RuneUnavailable;
+        if (char.owned.rune == null) return error.RuneUnavailable;
     } else if (seed.rune_name) |name| {
         for (systems.runes, 0..) |rune, i| if (std.mem.eql(u8, rune.name, name)) {
-            owned.rune = i;
+            char.owned.rune = i;
             break;
         };
-        if (owned.rune == null) return error.RuneUnavailable;
+        if (char.owned.rune == null) return error.RuneUnavailable;
     }
-    owned.max_rune_charges = owned.runeCapacity(systems);
-    try rules.validate(owned);
-    return .{ .owned = owned, .extra = extra };
+    char.owned.member.max_rune_charges = rules.magicCapacity(char.owned);
+    try rules.validateCharacter(char);
+    return char;
 }

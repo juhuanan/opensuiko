@@ -1,9 +1,9 @@
 const std = @import("std");
 const field = @import("field");
 const runtime = @import("event_runtime");
-const records = @import("opening_records");
-const ted_party_add = records.ted_party_add;
-const field_records = records.field_records;
+const field_party = @import("field_party");
+const ted_party_add = field_party.ted_party_add;
+const field_records = field_party.records;
 const room2_descriptor = @import("descriptor_release");
 const room2_movement = @import("movement_batch");
 const room2_text_host = @import("room2_text").host;
@@ -18,12 +18,12 @@ pub const fade = @import("fade");
 const population = @import("scene_population");
 pub const source_dispatch = @import("scene_dispatch");
 const dispatch = source_dispatch;
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 pub const hero_descriptor = @import("hero_descriptor");
 const data = @import("field_events_data");
 pub const ordinary = @import("field_actors");
 pub const village = @import("village_initializer.zig");
-pub const TextState = motion.TextState;
+pub const TextState = @import("field_dialogue").TextState;
 pub const TextSpeed = enum { fast, normal, slow };
 const sources_mod = @import("field_events_sources.zig");
 const dispatch_mod = @import("field_events_dispatch.zig");
@@ -405,5 +405,6 @@ pub const Session = state_mod.Session;
 
 // Internal restart unit only; this does not grant a pause-menu save during an event.
 const checkpoint = @import("field_events_checkpoint.zig");
+const begin = @import("field_events_session.zig");
 pub const Checkpoint = checkpoint.Checkpoint;
 pub const rebind = checkpoint.rebind;

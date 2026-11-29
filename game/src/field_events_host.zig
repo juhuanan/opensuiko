@@ -5,11 +5,12 @@ const population = @import("scene_population");
 const room2_descriptor = @import("descriptor_release");
 const events = @import("field_events.zig");
 const runtime = @import("event_runtime");
-const motion = @import("opening_audience");
+const native = runtime.native;
+const motion = @import("field_motion");
 const dispatch = @import("scene_dispatch");
-const records = @import("opening_records");
-const ted_party_add = records.ted_party_add;
-const field_records = records.field_records;
+const field_party = @import("field_party");
+const ted_party_add = field_party.ted_party_add;
+const field_records = field_party.records;
 const room2_movement = @import("movement_batch");
 const room2_text_host = @import("room2_text").host;
 const fade = @import("fade");
@@ -49,14 +50,22 @@ fn sourceRequest(self: *const Session, binding: Binding, kind: @FieldType(runtim
     return effect;
 }
 
-pub fn pendingPartyChange(self: *const Session, binding: Binding) !?runtime.Command {
+fn validateBlockedEffect(self: *const Session, binding: Binding, origin: u16) !void {
+    try validate(self, binding);
+    const blocker = self.blocker orelse return error.InvalidFieldEventReceipt;
+    if (blocker.reason != .unimplemented_effect or blocker.command != origin) return error.InvalidFieldEventReceipt;
+}
+
+pub fn pendingPartyChange(self: *const Session, binding: Binding) !?native.Operation {
     if (binding.room_package == null) return null;
     const owner = self.instance orelse return null;
-    const pending = owner.pending orelse return null;
-    if (pending.batch.effect_count != 1) return null;
-    const kind = pending.batch.effects[0].kind;
-    if (kind != .party_join and kind != .party_load and kind != .party_leave and kind != .party_dismiss) return null;
-    return try sourceRequest(self, binding, kind);
+    const effect = owner.pendingEffect(binding.content) orelse return null;
+    switch (effect.operation) {
+        .party_join, .party_load, .party_leave, .party_dismiss => {},
+        else => return null,
+    }
+    try validateBlockedEffect(self, binding, effect.origin);
+    return effect.operation;
 }
 
 pub noinline fn acknowledgePartyChange(self: *Session, binding: Binding, slot: usize, next_party: []const u8, story: *runtime.StoryState) !void {
@@ -70,21 +79,21 @@ pub fn acknowledgePartyLoad(self: *Session, binding: Binding, character: u8, nex
 fn acknowledgeChange(self: *Session, binding: Binding, slot: usize, next_party: []const u8, loaded: ?u8, story: *runtime.StoryState) !void {
     const effect = (try pendingPartyChange(self, binding)) orelse return error.InvalidFieldEventReceipt;
     const previous = binding.party;
-    if ((effect.kind == .party_load) != (loaded != null)) return error.InvalidFieldEventReceipt;
+    if ((effect == .party_load) != (loaded != null)) return error.InvalidFieldEventReceipt;
     if (loaded) |id| if (id >= 108) return error.InvalidFieldEventReceipt;
     const unchanged = if (loaded) |id| previous.len == 6 or std.mem.indexOfScalar(u8, previous, id) != null else false;
-    if (effect.kind == .party_dismiss) {
+    if (effect == .party_dismiss) {
         if (previous.len == 0) return error.FieldEventPartyMismatch;
         const keep = std.mem.indexOfScalar(u8, previous, 8) orelse previous.len - 1;
         if (slot != keep or next_party.len != 1 or next_party[0] != previous[keep]) return error.FieldEventPartyMismatch;
     } else if (unchanged) {
         if (!std.mem.eql(u8, previous, next_party)) return error.FieldEventPartyMismatch;
-    } else if (effect.kind == .party_join or effect.kind == .party_load) {
+    } else if (effect == .party_join or effect == .party_load) {
         if (slot != previous.len or next_party.len != previous.len + 1 or next_party.len > self.source_party.len or
             !std.mem.eql(u8, next_party[0..slot], previous)) return error.FieldEventPartyMismatch;
         const id = next_party[slot];
         if ((loaded != null and id != loaded.?) or id == 255 or std.mem.indexOfScalar(u8, previous, id) != null) return error.FieldEventPartyMismatch;
-    } else if (effect.value == 1 and slot == previous.len) {
+    } else if (effect.party_leave.allow_absent and slot == previous.len) {
         if (!std.mem.eql(u8, previous, next_party)) return error.FieldEventPartyMismatch;
     } else {
         if (slot >= previous.len or next_party.len == 0 or next_party.len + 1 != previous.len or
@@ -116,9 +125,10 @@ fn acknowledgeChange(self: *Session, binding: Binding, slot: usize, next_party: 
 
 pub fn pendingWheelSpin(self: *const Session, binding: Binding) !bool {
     if (binding.room_package == null or !binding.content.hasWheelMotion()) return false;
-    const pending = (self.instance orelse return false).pending orelse return false;
-    if (pending.batch.effect_count != 1 or pending.batch.effects[0].kind != .wheel_spin) return false;
-    _ = try sourceRequest(self, binding, .wheel_spin);
+    const owner = self.instance orelse return false;
+    const effect = owner.pendingEffect(binding.content) orelse return false;
+    if (effect.operation != .wheel_spin) return false;
+    try validateBlockedEffect(self, binding, effect.origin);
     return true;
 }
 
@@ -141,24 +151,50 @@ pub fn acknowledgeWheelSpin(self: *Session, binding: Binding, state: *field.Stat
     state.progress.story.scenario = story;
 }
 
-pub fn pendingPartyEdit(self: *const Session, binding: Binding) !?runtime.Command {
+pub const PartyEdit = struct {
+    origin: u16,
+    operation: union(enum) {
+        party_gain_experience,
+        party_lose_experience,
+        advance_character: native.AdvanceCharacter,
+        warehouse_deposit: []const u8,
+        shared_inventory: runtime.InventoryEdit,
+        member_inventory: native.MemberInventoryEdit,
+        rune_grant: native.RuneGrant,
+    },
+};
+
+pub fn pendingPartyEdit(self: *const Session, binding: Binding) !?PartyEdit {
     if (binding.room_package == null) return null;
-    const pending = (self.instance orelse return null).pending orelse return null;
-    if (pending.batch.effect_count != 1) return null;
-    const kind = pending.batch.effects[0].kind;
-    if (kind != .rune_grant and kind != .inventory_edit and kind != .shared_inventory_edit and kind != .warehouse_deposit and kind != .advance_character and kind != .party_gain_experience and kind != .party_lose_experience) return null;
-    return try sourceRequest(self, binding, kind);
+    const owner = self.instance orelse return null;
+    const effect = owner.pendingEffect(binding.content) orelse return null;
+    const operation: @FieldType(PartyEdit, "operation") = switch (effect.operation) {
+        .party_gain_experience => .party_gain_experience,
+        .party_lose_experience => .party_lose_experience,
+        .advance_character => |advance| .{ .advance_character = advance },
+        .warehouse_deposit => |id| .{ .warehouse_deposit = id },
+        .shared_inventory_edit => |edit| .{ .shared_inventory = edit },
+        .inventory_edit => |edit| .{ .member_inventory = edit },
+        .rune_grant => |grant| .{ .rune_grant = grant },
+        else => return null,
+    };
+    try validateBlockedEffect(self, binding, effect.origin);
+    return .{ .origin = effect.origin, .operation = operation };
 }
 
 pub noinline fn acknowledgePartyEdit(self: *Session, binding: Binding, applied: bool, story: *runtime.StoryState) !void {
     const effect = (try pendingPartyEdit(self, binding)) orelse return error.InvalidFieldEventReceipt;
-    if (!applied and effect.inventory == null) return error.InvalidFieldEventReceipt;
+    const failure: ?u16 = if (applied) null else switch (effect.operation) {
+        .shared_inventory => |edit| edit.failure_target,
+        .member_inventory => |edit| edit.inventory.failure_target,
+        else => return error.InvalidFieldEventReceipt,
+    };
     try self.validateStory(story);
     var staged = self.*;
     var next_story = story.*;
     const batch = staged.instance.?.pending.?.batch.id;
     try runtime.acknowledge(binding.content, &staged.instance.?, &next_story, batch);
-    if (!applied) try staged.instance.?.redirect(binding.content, effect.origin, effect.inventory.?.failure_target);
+    if (failure) |target| try staged.instance.?.redirect(binding.content, effect.origin, target);
     staged.receipt = .{ .content_sha256 = binding.content.content_sha256, .program = staged.instance.?.program_id, .instance = staged.serial, .batch = batch };
     staged.blocker = null;
     try validate(&staged, binding);
@@ -182,10 +218,13 @@ pub fn sourceTedAddRequest(self: *const Session, binding: Binding) !?ted_party_a
 /// Commit VM and roster facts together; the caller stages and owns the party storage.
 pub fn acknowledgeTedAdd(self: *Session, old_binding: Binding, new_binding: Binding, request: ted_party_add.Request, proposal: ted_party_add.Proposal, state: *field.State) !void {
     const expected = (try self.sourceTedAddRequest(old_binding)) orelse return error.InvalidFieldEventReceipt;
+    var members: [6]field.game_state.Member = undefined;
+    const active = members[0..state.progress.party.len];
+    state.progress.party.copyTo(active);
     if (!semanticEqual(expected, request) or !semanticEqual(request, proposal.request) or
         proposal.after.count == 0 or proposal.after.count > 6 or
         !std.mem.eql(u8, new_binding.party, proposal.active_ids[0..proposal.after.count]) or
-        !semanticEqual(state.progress.party.values()[0..state.progress.party.len], proposal.after.active[0..proposal.after.count])) return error.InvalidFieldEventReceipt;
+        !semanticEqual(@as([]const field.game_state.Member, active), proposal.after.active[0..proposal.after.count])) return error.InvalidFieldEventReceipt;
     var roster: field_records.Owner = .{ .state = proposal.before };
     try roster.validate();
     var prior_ids: [6]u8 = @splat(0xff);
@@ -193,8 +232,7 @@ pub fn acknowledgeTedAdd(self: *Session, old_binding: Binding, new_binding: Bind
     if (!std.mem.eql(u8, old_binding.party, prior_ids[0..roster.state.count])) return error.InvalidFieldEventReceipt;
     try ted_party_add.commit(&roster, request, proposal);
     var staged = self.*;
-    var draft: field.game_state.Progress = undefined;
-    var next_state = state.stageProgress(&draft);
+    var next_state = state.*;
     var story = next_state.progress.story.scenario orelse return error.MissingSourceStoryState;
     try staged.validateStory(&story);
     var owner = staged.instance.?;
@@ -209,7 +247,7 @@ pub fn acknowledgeTedAdd(self: *Session, old_binding: Binding, new_binding: Bind
     try next_state.progress.validate();
     try staged.validate(new_binding);
     self.* = staged;
-    state.commitProgress(next_state);
+    state.* = next_state;
 }
 
 /// Return a source-qualified cue request from the retained pending batch.
@@ -243,8 +281,7 @@ pub fn acknowledgeSourceCue(self: *Session, binding: Binding, request: SourceCue
         !std.mem.eql(u8, request.program, owner.program_id) or request.instance != self.serial or
         request.batch != owner.pending.?.batch.id or request.origin != effect.origin or request.cue != effect.cue.?) return error.InvalidFieldEventReceipt;
     var staged = self.*;
-    var draft: field.game_state.Progress = undefined;
-    var next_state = state.stageProgress(&draft);
+    var next_state = state.*;
     var story = next_state.progress.story.scenario orelse return error.MissingSourceStoryState;
     try staged.validateStory(&story);
     var next_owner = owner;
@@ -263,7 +300,7 @@ pub fn acknowledgeSourceCue(self: *Session, binding: Binding, request: SourceCue
     try next_state.progress.validate();
     try staged.validate(binding);
     self.* = staged;
-    state.commitProgress(next_state);
+    state.* = next_state;
 }
 
 /// Propose a room transition from the current, retained VM batch. The caller
@@ -272,20 +309,21 @@ pub fn proposeRoomTransition(self: *const Session, binding: Binding) !?RoomTrans
     try validate(self, binding);
     if (self.blocker == null or self.blocker.?.reason != .unimplemented_effect) return null;
     const owner = self.instance orelse return null;
-    const pending = owner.pending orelse return null;
-    if (pending.batch.effect_count != 1 or pending.batch.effects[0].kind != .room_transition) return null;
-    const transition = (try sourceRequest(self, binding, .room_transition)).roomTransition() orelse return error.InvalidFieldEventReceipt;
+    const effect = owner.pendingEffect(binding.content) orelse return null;
+    if (effect.operation != .enter_room) return null;
+    if (self.blocker.?.command != effect.origin) return error.InvalidFieldEventReceipt;
+    const entry = effect.operation.enter_room;
     return .{
         .content_id = binding.content.id,
         .content_sha256 = binding.content.content_sha256,
         .program = owner.program_id,
         .instance = self.serial,
         .batch = owner.pending.?.batch.id,
-        .origin = transition.origin,
-        .destination = transition.destination,
-        .x = transition.x,
-        .y = transition.y,
-        .arrival_facing = if (transition.facing) |facing| events.fieldDirection(facing) else null,
+        .origin = effect.origin,
+        .destination = entry.destination,
+        .x = entry.x,
+        .y = entry.y,
+        .arrival_facing = if (entry.arrival_facing) |facing| events.fieldDirection(facing) else null,
     };
 }
 
@@ -299,15 +337,9 @@ pub fn acknowledgeRoomTransition(
     destination_room: field.Room,
     source_state: field.State,
 ) !TransitionCommit {
-    try validate(self, binding);
-    const transition = (try sourceRequest(self, binding, .room_transition)).roomTransition() orelse return error.InvalidFieldEventReceipt;
+    const expected = (try proposeRoomTransition(self, binding)) orelse return error.InvalidFieldEventReceipt;
+    if (!semanticEqual(proposal, expected)) return error.InvalidFieldEventReceipt;
     const owner = self.instance.?;
-    if (!std.mem.eql(u8, proposal.content_id, binding.content.id) or
-        !std.mem.eql(u8, proposal.content_sha256, binding.content.content_sha256) or
-        !std.mem.eql(u8, proposal.program, owner.program_id) or proposal.instance != self.serial or
-        proposal.batch != owner.pending.?.batch.id or proposal.origin != transition.origin or
-        !std.mem.eql(u8, proposal.destination, transition.destination) or proposal.x != transition.x or proposal.y != transition.y or
-        proposal.arrival_facing != (if (transition.facing) |facing| events.fieldDirection(facing) else null)) return error.InvalidFieldEventReceipt;
     try destination.validateContext();
     if (!std.mem.eql(u8, destination.room, proposal.destination) or proposal.x < 0 or proposal.y < 0 or
         proposal.x >= destination_room.width or proposal.y >= destination_room.height or
@@ -353,7 +385,8 @@ pub fn acknowledgeWorldExit(self: *Session, binding: Binding, story: *runtime.St
     if (blocker.entity != 1 or blocker.command != 1 or blocker.reason != .unimplemented_effect or !std.mem.eql(u8, binding.content.id, "vb6_room0_world_exit")) return error.InvalidFieldEventReceipt;
     var owner = self.instance orelse return error.InvalidFieldEventReceipt;
     const pending = owner.pending orelse return error.InvalidFieldEventReceipt;
-    if (pending.batch.effect_count != 1 or pending.batch.effects[0].kind != .world_transition or pending.batch.effects[0].origin != 1 or pending.story_write_count != 0) return error.InvalidFieldEventReceipt;
+    const effect = owner.pendingEffect(binding.content) orelse return error.InvalidFieldEventReceipt;
+    if (effect.operation != .enter_world or effect.origin != 1 or pending.story_write_count != 0) return error.InvalidFieldEventReceipt;
     try runtime.acknowledge(binding.content, &owner, story, pending.batch.id);
     if (owner.execution.active or owner.pending != null) return error.InvalidFieldEventReceipt;
     self.instance = owner;
@@ -370,11 +403,11 @@ pub fn reconstruct(self: *Session, binding: Binding, state: *field.State) !bool 
     const initial = self.initializations[0] orelse return error.InvalidFieldEventReceipt;
     var owner = self.instance orelse return error.InvalidFieldEventReceipt;
     const pending = owner.pending orelse return error.InvalidFieldEventReceipt;
-    if (pending.batch.effect_count != 1 or pending.story_write_count != 0) return error.InvalidFieldEventReceipt;
-    const transition = pending.batch.effects[0].roomTransition() orelse return error.InvalidFieldEventReceipt;
-    if (transition.origin != 12 or !std.mem.eql(u8, transition.destination, binding.room) or transition.x != 216 or transition.y != 200) return error.InvalidFieldEventReceipt;
-    var draft: field.game_state.Progress = undefined;
-    var next_state = state.stageProgress(&draft);
+    const effect = owner.pendingEffect(binding.content) orelse return error.InvalidFieldEventReceipt;
+    if (effect.operation != .enter_room or effect.origin != 12 or pending.story_write_count != 0) return error.InvalidFieldEventReceipt;
+    const entry = effect.operation.enter_room;
+    if (!std.mem.eql(u8, entry.destination, binding.room) or entry.x != 216 or entry.y != 200) return error.InvalidFieldEventReceipt;
+    var next_state = state.*;
     var story = next_state.progress.story.scenario orelse return error.MissingSourceStoryState;
     try self.validateStory(&story);
     try runtime.acknowledge(binding.content, &owner, &story, pending.batch.id);
@@ -396,6 +429,6 @@ pub fn reconstruct(self: *Session, binding: Binding, state: *field.State) !bool 
     try next.validate(binding);
     try next.validateStory(&next_state.progress.story.scenario.?);
     self.* = next;
-    state.commitProgress(next_state);
+    state.* = next_state;
     return true;
 }

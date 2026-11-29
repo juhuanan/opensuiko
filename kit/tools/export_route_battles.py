@@ -24,9 +24,11 @@ import export_battle_audio  # noqa: E402
 import export_battle_trial as ebt  # noqa: E402
 import export_spell_scenes as ess  # noqa: E402
 import export_va2_battle as evb  # noqa: E402
+import item_tables  # noqa: E402
 import journey_battle as jb  # noqa: E402
 import lzss  # noqa: E402
 import maindec  # noqa: E402
+import preparation  # noqa: E402
 from export_first_room import Atlas, source as disc_source  # noqa: E402
 from war_text import decode as decode_text  # noqa: E402
 
@@ -677,6 +679,41 @@ def bind_toran_intruder(trial, spells, provenance) -> bool:
     return changed
 
 
+def _bind_route_ivies(trial, disc_meta, get_source, route_ids) -> dict[str, str]:
+    """Use the world actors for the relocated copies of the two Ivy species."""
+    profiles = {enemy["id"]: enemy for enemy in trial["enemies"]}
+    replacements = {}
+    proof = {}
+    # Each pair matches its world record, selector, slots 1–5 and 7, and the
+    # complete slot-9 vine controller and animation data after relocation.
+    for old_id, actor, file, offset, digest in (
+        ("vf2_ivy_455c0", "ivy", "DATA/09_AREA.F/VF2.BIN", 0x455C0,
+         "d42a582864182155ab1a2d842db63211482954749457cd10baee9748d479673b"),
+        ("vd6_mad_ivy_5e4dc", "mad_ivy", "DATA/07_AREA.D/VD6.BIN", 0x5E4DC,
+         "b7aa1d1cc5662080911893fd283f9baaaa80f7849e7e37a19cb3d97534f41b02"),
+    ):
+        if old_id not in route_ids:
+            continue
+        _, origin = get_source(file)
+        if origin["sha256"] != digest:
+            raise ValueError(f"{old_id} source changed")
+        profile = profiles.get(actor, {})
+        if profile.get("action_policy") != "source_melee" or not profile.get("unavoidable_attack"):
+            raise ValueError(f"{old_id} requires source-backed actor {actor}")
+        replacements[old_id] = actor
+        proof[old_id.rsplit("_", 1)[0]] = {"source": origin, "record_offset": offset, "actor": actor}
+    if not replacements:
+        return replacements
+
+    for encounter in trial["encounters"]:
+        encounter["enemies"] = [replacements.get(enemy, enemy) for enemy in encounter["enemies"]]
+    trial["enemies"] = [enemy for enemy in trial["enemies"] if enemy["id"] not in replacements]
+    disc_meta["enemies"] = [enemy for enemy in disc_meta["enemies"] if enemy not in replacements]
+    disc_meta.update(proof)
+    # Keep the old hurt-pose rows in the spell packet pinned by existing saves.
+    return replacements
+
+
 def append_route_battles(battle_dir: Path) -> bool:
     """Append source-bound route and disc-wide battlefields, enemies, hurt poses, and encounters idempotently."""
     from export_scripted_travel import kouan_wheel
@@ -701,7 +738,7 @@ def append_route_battles(battle_dir: Path) -> bool:
     disc_meta = provenance.get("disc_encounters") or {}
 
     if (
-        trial.get("schema") == "suikoden-battle-trial/46"
+        trial.get("schema") in ("suikoden-battle-trial/46", "suikoden-battle-trial/47")
         and needed_enemies <= existing_enemies
         and needed_enemies <= existing_hurt
         and needed_fields <= existing_fields
@@ -722,11 +759,13 @@ def append_route_battles(battle_dir: Path) -> bool:
         and set(disc_meta.get("encounters", [])) <= existing_encs
     ):
         changed = bind_toran_intruder(trial, spells, provenance)
-        if changed:
+        ivy_changed = bool(_bind_route_ivies(trial, disc_meta, disc_source, existing_enemies))
+        if changed or ivy_changed:
             trial_path.write_text(json.dumps(trial, separators=(",", ":")) + "\n")
-            spells_path.write_text(json.dumps(spells, separators=(",", ":")) + "\n")
+            if changed:
+                spells_path.write_text(json.dumps(spells, separators=(",", ":")) + "\n")
             proof_path.write_text(json.dumps(provenance, indent=2) + "\n")
-        return changed
+        return changed or ivy_changed
 
     area_cache: dict[str, tuple[bytes, dict]] = {}
 
@@ -739,6 +778,16 @@ def append_route_battles(battle_dir: Path) -> bool:
         return area_cache[path]
 
     disc_info = _discover_disc_encounters(get_source)
+    disc_enc_ids: list[str] = []
+    disc_meta = {
+        "schema": "suikoden-disc-encounters/2",
+        "battlefields": [b[0] for b in (*disc_info["world_battlefields"], *disc_info["area_battlefields"])],
+        "enemies": [e[3] for e in disc_info["enemies"]],
+        "encounters": disc_enc_ids,
+        "skipped": disc_info["skipped"],
+        "room_groups": disc_info["room_groups"],
+    }
+    ivy_bindings = _bind_route_ivies(trial, disc_meta, get_source, existing_enemies | set(disc_meta["enemies"]))
 
     with Image.open(actors_path) as a_im:
         actors_img = a_im.convert("RGBA")
@@ -839,16 +888,30 @@ def append_route_battles(battle_dir: Path) -> bool:
         added_spell_entries.append({"dx": -ax, "dy": -ay, "w": img.width, "h": img.height})
         return idx
 
+    drop_table: dict[int, tuple[str, int, bool]] = {}
+    for item_row in item_tables.items():
+        flags = item_tables.half(item_row["addr"] + item_tables.ITEM_CLASS_OFF)
+        equipment = flags & 0xE0
+        tier = flags & 0x7000
+        usable = bool(flags & 8)
+        drop_name = preparation.stable_id(item_row["name"])
+        if item_row["id"] in (90, 179):
+            continue
+        drop_table[item_row["id"]] = (
+            drop_name,
+            (item_row["kind"] & 255) if (not equipment and not tier and usable) else 0,
+            tier == 0,
+        )
+
     all_enemy_specs = (*ENEMY_SPECS, *disc_info["enemies"])
     for area_path, base, rec_va, stable_id, anim_indices, target_policy in all_enemy_specs:
         raw, origin = get_source(area_path)
         rec_off = rec_va - base
-        if stable_id not in existing_enemies:
+        if stable_id not in existing_enemies and stable_id not in ivy_bindings:
             raw_rec = raw[rec_off : rec_off + 64]
             name, _ = decode_text(raw_rec, length=16)
             lvl = raw_rec[16]
-            max_hp, atk, skl, defn, spd = struct.unpack_from("<5H", raw_rec, 18)
-            mgc, lck = raw_rec[28], raw_rec[29]
+            max_hp, atk, skl, defn, spd, mgc, lck = struct.unpack_from("<7H", raw_rec, 18)
             flags = struct.unpack_from("<H", raw_rec, 38)[0]
             atab_off = struct.unpack_from("<I", raw_rec, 40)[0] - base
             sec_off = struct.unpack_from("<I", raw_rec, 44)[0] - base
@@ -890,6 +953,18 @@ def append_route_battles(battle_dir: Path) -> bool:
                 "action_policy": "attack",
                 "dodges_attacks": False,
                 "unavoidable_attack": False,
+                "drops": [
+                    {
+                        "item": drop_table[item_id][0] if item_id else None,
+                        "uses": drop_table[item_id][1] if item_id else 0,
+                        "rate": rate,
+                        "identified": drop_table[item_id][2] if item_id else True,
+                    }
+                    for item_id, rate in zip(raw_rec[54:60:2], raw_rec[55:60:2], strict=True)
+                    if item_id == 0 or item_id in drop_table or (_ for _ in ()).throw(
+                        ValueError(f"unsupported enemy drop item id {item_id} on {stable_id}")
+                    )
+                ],
             }
             if motion is not None:
                 profile["motion"] = motion
@@ -953,7 +1028,6 @@ def append_route_battles(battle_dir: Path) -> bool:
     all_batches = [
         (*row, LOCAL_ENEMY_MAPS[(row[0], row[1])], False) for row in ENCOUNTER_BATCHES
     ] + disc_info["batches"]
-    disc_enc_ids: list[str] = []
     for area_path, dir_off, base, bf_id, id_prefix, extras, local_map, always_indexed in all_batches:
         raw, _ = get_source(area_path)
         _, raw_encs = bp.directory_encounters(raw, dir_off, base)
@@ -966,10 +1040,11 @@ def append_route_battles(battle_dir: Path) -> bool:
                 continue
             slots = sorted(raw_enc["slots"], key=lambda s: s["slot"])
             roster = [local_map[s["enemy_id"]] for s in slots]
+            roster = [ivy_bindings.get(enemy, enemy) for enemy in roster]
             levels = [enemy_by_id[eid]["level"] for eid in roster]
             exp = exp_award.award_pool([5] * 6, [0] * 6, levels)[1]
             fl_word = struct.unpack_from("<I", raw, raw_enc["descriptor_offset"] + 12)[0]
-            title = " / ".join(dict.fromkeys(enemy_by_id[eid]["name"] for eid in roster))
+            title = " / ".join(dict.fromkeys(enemy_by_id[eid]["name"].strip() for eid in roster))
             enc_obj = {
                 "id": enc_id,
                 "title": title,
@@ -1010,14 +1085,7 @@ def append_route_battles(battle_dir: Path) -> bool:
         if key == 'kouan_wheel':
             provenance[key]['selection_consumer'] = wheel_monster
 
-    provenance["disc_encounters"] = {
-        "schema": "suikoden-disc-encounters/2",
-        "battlefields": [b[0] for b in (*disc_info["world_battlefields"], *disc_info["area_battlefields"])],
-        "enemies": [e[3] for e in disc_info["enemies"]],
-        "encounters": disc_enc_ids,
-        "skipped": disc_info["skipped"],
-        "room_groups": disc_info["room_groups"],
-    }
+    provenance["disc_encounters"] = disc_meta
     bind_toran_intruder(trial, spells, provenance)
     ground_img.save(ground_path)
     actors_img.save(actors_path)
@@ -1025,6 +1093,209 @@ def append_route_battles(battle_dir: Path) -> bool:
     trial_path.write_text(json.dumps(trial, separators=(",", ":")) + "\n")
     spells_path.write_text(json.dumps(spells, separators=(",", ":")) + "\n")
     proof_path.write_text(json.dumps(provenance, indent=2) + "\n")
+    return True
+
+
+def _load_sound_manifest(path):
+    raw = path.read_bytes()
+    if raw.lstrip().startswith(b"."):
+        import re
+        return {"cues": [{"id": int(m.group(1), 0)} for m in re.finditer(rb"\.id = (0x[0-9a-fA-F]+|\d+)", raw)]}
+    return json.loads(raw)
+
+
+def bind_area_c_actors(canonical: Path) -> bool:
+    """Bind qualified Dwarves' Trail and Vault enemies to the actor programs."""
+    import battle_unite_camera
+    import export_battle_sfx
+    import export_counter_actors
+    import export_physical_runes as physical
+    import tempfile
+    from export_common import atomic_write, serialize
+    from export_unite_programs import animation_resource, compile_operations, program_schema
+
+    battle_dir = canonical / "battle"
+    paths = {name: battle_dir / f"{name}.json" for name in ("trial", "unites", "spells", "provenance")}
+    trial, actors, spells, provenance = (json.loads(path.read_bytes()) for path in paths.values())
+    profiles = {profile["id"]: profile for profile in trial["enemies"]}
+    vault_boar = "vc3_death_boar_366fc"
+    boar_spin_hashes = {
+        "vc1_death_boar_2987c": "b4b9a138891e0335874594e5a68fa9147c30672a77b6abda703a19de994ce24c",
+        vault_boar: "948f4a9c760a0fbe53216e84baf3b65a22efb4a007e59b692621acbee4d6096f",
+    }
+    records = (
+        ("vc1_dwarf_27d5c", "VC1", 0x27D5C, 0x0003),
+        ("vc1_eagle_man_25e80", "VC1", 0x25E80, 0x0028),
+        ("vc1_death_boar_2987c", "VC1", 0x2987C, 0),
+        (vault_boar, "VC3", 0x366FC, 0),
+    )
+    counter = actors["counter"]
+    previous = provenance.get("area_c_actors", provenance.get("vc1_actors", {}))
+    installed = {row["id"] for row in previous.get("resources", [])}
+    if previous:
+        cues = {cue["id"] for cue in previous["cues"]}
+        bound = {row["id"] for row in counter["melee"]["enemies"]}
+        if not cues <= set(trial["required_sound_cues"]) or not installed <= bound or any(
+            profiles[identifier]["action_policy"] != "source_melee" or profiles[identifier]["attack"]
+            or "motion" in profiles[identifier] for identifier in installed
+        ):
+            raise ValueError("incomplete Area C actor cutover")
+    records = [row for row in records if row[0] not in installed]
+    if not records:
+        return False
+    identifiers = {row[0] for row in records}
+
+    overlays = {name: disc_source(f"/{name}.BIN") for name in dict.fromkeys(row[1] for row in records)}
+    _, main_origin = disc_source("MAIN.EXE")
+    programs, resources, proofs, roots, sources = [], [], [], [], []
+    for identifier, name, record, feature_bits in records:
+        raw, origin = overlays[name]
+        flags, table, section, callback = struct.unpack_from("<HIII", raw, record + 38)
+        if flags != feature_bits or profiles[identifier]["action_policy"] != "attack":
+            raise ValueError(f"unexpected Area C profile or capabilities for {identifier}")
+        selector = export_counter_actors.ordinary_selector_proof(raw, origin, callback, AREA_BASE)
+        local_effects = None
+        if identifier in boar_spin_hashes:
+            spin = struct.unpack_from("<I", raw, table - AREA_BASE + 20)[0] - AREA_BASE
+            spin_hash = hashlib.sha256(raw[spin:spin + 124]).hexdigest()
+            if spin_hash != boar_spin_hashes[identifier]:
+                raise ValueError(f"Death Boar recipient-spin callback changed for {identifier}")
+            local_effects = {(2, 5): "recipient_spin"}
+        slots = {slot: physical.stream(raw, origin, struct.unpack_from(
+            "<I", raw, table - AREA_BASE + 4 * slot)[0] - AREA_BASE, table - AREA_BASE, AREA_BASE)
+            for slot in ((1, 2, 4, 7) if identifier in boar_spin_hashes else (1, 2, 3, 4, 5, 7))}
+        if identifier == vault_boar and [slots[slot][1][0]["sha256"] for slot in (1, 2, 4)] != [
+                "27953837f16afbdc5a6443e58daa60c4eb45426b94dc5cc016912d2974b3b764",
+                "63d76c833b9b70fd16544b8a1e57db977dde3f9c01eda9da875513175ec57907",
+                "5fceafcce863049718d24726dccb3339216bed83e0292c7c5afd086cb105acf3",
+        ]:
+            raise ValueError("Vault Death Boar source programs changed")
+        ko = slots[7][1]
+        hurt = next(row for row in spells["hurt_poses"] if row["id"] == identifier)
+        if ([span["sha256"] for span in ko] !=
+                ["a70d4a1637045d39c0f6da75a68a0611cc0ab1de2ac8aaa612233a1ff6373608"]
+                or hurt["knockout"]["duration"] != 94):
+            raise ValueError(f"unexpected Area C knockout for {identifier}")
+        groups = [("melee", counter["melee"]["enemies"], (("attack", 1), ("hurt", 2), ("return", 4)))]
+        capability = dict(id=identifier, counterable=bool(flags & 1), attack_program=None, return_program=None)
+        counter["enemies"].append(capability)
+        if flags & 1:
+            groups.append(("counter", None, (("attack", 1), ("return", 4))))
+        if flags & 2:
+            groups.append(("parry", counter["parries"]["defenders"], (("response", 3), ("strike", 5), ("hurt", 2))))
+        selected = {0, 1}
+        child_sources = {}
+        for group, destination, roles in groups:
+            prefix = f"{group}/{identifier}"
+            binding = capability if destination is None else dict(id=identifier)
+            if destination is not None:
+                destination.append(binding)
+            group_roots = []
+            for role, slot in roles:
+                key = f"{prefix}/{role}"
+                binding[f"{role}_program"] = key
+                roots.append((identifier, key))
+                group_roots.append(dict(script=slot, operations=slots[slot][0]))
+            _, children = battle_unite_camera.auxiliary_scripts(raw, origin, group_roots, main_origin, table, AREA_BASE)
+            streams = [(binding[f"{role}_program"], slots[slot][0], prefix) for role, slot in roles]
+            for child in children:
+                name = child["id"].replace(":", "_")
+                key = f"{prefix}/auxiliary/{name}"
+                child_sources[key] = {field: child[field] for field in ("source", "source_offset", "byte_length", "sha256")}
+                streams.append((key, child["operations"],
+                                prefix if child["resource"] == "member" else None))
+            for key, operations, owner in streams:
+                instructions, blocked, effects = compile_operations(operations, owner, local_effects if owner == prefix else None, identifier)
+                permitted = set(local_effects.values()) if local_effects and key == binding.get("hurt_program") else set()
+                if instructions is None or blocked or set(effects) - permitted:
+                    raise ValueError(f"unbound Area C actor program {key}")
+                if identifier == vault_boar:
+                    for instruction in instructions:
+                        command = instruction.get("command", {})
+                        if command.get("sound") == 0x570:
+                            command["sound"] = export_battle_sfx.VAULT_BOAR_ATTACK
+                    # C02 has no tone for note 25. This command consumes no update.
+                    instructions = [instruction for instruction in instructions
+                                    if instruction.get("command", {}).get("sound") != 0x571]
+                programs.append(dict(id=key, instructions=instructions))
+                if owner is not None:
+                    for instruction in instructions:
+                        command = instruction.get("command", {})
+                        if "animation" in command:
+                            selected.add(command["animation"])
+                        if command.get("child", {}).get("resource") == identifier:
+                            selected.add(command["child"]["animation"])
+        resource, proof = animation_resource(identifier, raw, origin, selected, section=section - AREA_BASE, base=AREA_BASE)
+        resources.append(resource)
+        proofs.append(proof)
+        sources.append(dict(id=identifier, source=origin, record_offset=record, flags=flags, selector=selector, children=child_sources,
+                            streams={str(slot): spans for slot, (_, spans) in slots.items()}))
+        if identifier in boar_spin_hashes:
+            sources[-1]["recipient_spin"] = dict(source_offset=spin, byte_length=124, sha256=spin_hash)
+        if identifier == vault_boar:
+            sources[-1]["sound_requests"] = dict(attack=0x570, cue=export_battle_sfx.VAULT_BOAR_ATTACK,
+                                                silent_return=0x571, bank_request=0x38)
+        profile = profiles[identifier]
+        hp, attack, skill, defense, speed, magic, luck = struct.unpack_from("<7H", raw, record + 18)
+        profile.update(max_hp=hp, stats=dict(attack=attack, skill=skill, defense=defense, speed=speed, magic=magic, luck=luck),
+                       target_policy="front_first", action_policy="source_melee", attack=[],
+                       dodges_attacks=bool(flags & 4), unavoidable_attack=bool(flags & 8),
+                       airborne=bool(flags & 32), death_immune=bool(flags & 0x4000))
+        profile.pop("motion", None)
+        for packet in (counter["party_melee"], counter["ranged"]):
+            for owner in packet["attackers"]:
+                roots.extend((identifier, owner[key]) for key in ("hurt_program", "critical_hurt_program") if owner.get(key))
+        roots.extend((identifier, defender["hurt_program"]) for defender in counter["defenders"])
+
+    program_packet = dict(schema=program_schema(programs, 8), programs=programs)
+    physical.merge_libraries(actors, dict(programs=program_packet, animations=dict(
+        schema="suikoden-actor-animations/1", resources=resources)))
+    atlas_path = battle_dir / "actors.png"
+    with Image.open(atlas_path) as image:
+        atlas = Atlas()
+        atlas.image = Image.new("RGBA", (4096, 4096))
+        atlas.image.paste(image, (0, 0))
+        atlas.y = image.height + 1
+    graphics, art_proofs = physical.graphics(actors, dict(resources=proofs), atlas, identifiers, roots, trial["unite_graphics"])
+    trial["unite_graphics"].extend(graphics)
+    sound_dir = canonical / "audio/sfx"
+    manifest = sound_dir / "battle_sfx.json"
+    with tempfile.TemporaryDirectory(prefix="area-c-sounds-") as directory:
+        staged_dir = Path(directory)
+        staged = export_battle_sfx.export(dict(programs=program_packet), staged_dir)
+        export_battle_sfx.validate(staged_dir, staged)
+        cue_ids = {row["id"] for row in staged["cues"]}
+        if cue_ids != set(export_battle_sfx.cues(dict(programs=program_packet))) or staged["unsupported"]:
+            raise ValueError("incomplete Area C actor sound inventory")
+        trial["schema"] = "suikoden-battle-trial/47"
+        trial["required_sound_cues"] = sorted(set(trial.get("required_sound_cues", [])) | cue_ids)
+        sounds = _load_sound_manifest(manifest) if manifest.is_file() else staged
+        if sounds is not staged:
+            export_battle_sfx.validate(sound_dir, sounds)
+            by_id = {cue["id"]: cue for cue in sounds["cues"]}
+            for cue in staged["cues"]:
+                prior = by_id.get(cue["id"])
+                if prior is not None and prior != cue:
+                    raise ValueError(f"conflicting Area C sound {cue['id']:#x}")
+                if prior is None:
+                    sounds["cues"].append(cue)
+            sounds["unsupported"] = [row for row in sounds.get("unsupported", []) if row["id"] not in cue_ids]
+            bank_sources = sounds.setdefault("sources", [])
+            bank_sources.extend(row for row in staged["sources"] if row not in bank_sources)
+            sounds["schema"] = max(sounds["schema"], staged["schema"])
+        for cue in staged["cues"]:
+            atomic_write(sound_dir / cue["path"], (staged_dir / cue["path"]).read_bytes())
+        export_battle_sfx.validate(sound_dir, sounds)
+        atomic_write(manifest, serialize(sounds))
+    previous_records = [{"source": previous.get("source"), **row}
+                        for row in previous.get("records", []) if "id" in row]
+    provenance.pop("vc1_actors", None)
+    provenance["area_c_actors"] = dict(records=previous_records + sources,
+                                    resources=previous.get("resources", []) + proofs, graphics=previous.get("graphics", []) + art_proofs,
+                                    cues=previous.get("cues", []) + [{key: cue[key] for key in ("id", "bank", "sample_sha256")} for cue in staged["cues"]])
+    atlas.save(atlas_path)
+    for key, packet in (("unites", actors), ("trial", trial), ("provenance", provenance)):
+        atomic_write(paths[key], (json.dumps(packet, separators=(",", ":")) + "\n").encode())
     return True
 
 
@@ -1072,10 +1343,10 @@ FIELD_ENCOUNTER_GROUPS = [
 ]
 
 
-def append_field_encounters(canonical: Path) -> bool:
+def append_field_encounters(canonical: Path, *, room_package: Path | None = None) -> bool:
     """Populate canonical journey.json field_encounters (suikoden-field-movement-encounters/3) idempotently."""
     journey_path = canonical / "journey.json"
-    room_path = canonical / "room.json"
+    room_path = room_package if room_package is not None else canonical / "room.json"
     trial_path = canonical / "battle/trial.json"
     if not (journey_path.is_file() and room_path.is_file() and trial_path.is_file()):
         return False
@@ -1146,8 +1417,15 @@ def append_field_encounters(canonical: Path) -> bool:
         package,
         trial,
     )
-    if journey.get("field_encounters") == compiled:
+    encounters = journey.get("encounters", [])
+    if any(room["room"] == "world_a" for room in compiled["rooms"]):
+        retained = [trigger for trigger in encounters
+                    if (trigger.get("id"), trigger.get("room")) != ("world_patrol", "world_a")]
+    else:
+        retained = encounters
+    if journey.get("field_encounters") == compiled and retained == encounters:
         return False
     journey["field_encounters"] = compiled
+    journey["encounters"] = retained
     journey_path.write_text(json.dumps(journey, separators=(",", ":")) + "\n")
     return True

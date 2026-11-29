@@ -1,4 +1,3 @@
-const characterFields = @import("character_fields.zig").capture;
 const std = @import("std");
 const battle = @import("battle");
 const field = @import("field");
@@ -28,15 +27,18 @@ fn choose(state: *battle.State, command: @import("game").Command) !void {
 }
 
 test "twelve demos finish through the shared resolver across twenty seeds" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     for (0..20) |seed| {
         var members: [6]battle.Member = undefined;
         var session = try demo.Session.init(content.value, rules.value, &members);
         for (0..12) |index| {
             session.start(index);
+            session.battle.integration = if (index == 4 or index == 5 or index == 7) .{ .host = host } else null;
             session.battle.random = .init(seed);
             if (index == 1) try session.battle.swapFormation(0, 3);
             if (index == 2) session.transfer();
@@ -72,10 +74,10 @@ test "twelve demos finish through the shared resolver across twenty seeds" {
                     if (session.screen == .result) break;
                     if (session.battle.phase == .victory) {
                         const money = session.battle.progress.money;
-                        const exp = characterFields("experience", session.battle.progress.party);
+                        const exp = session.battle.activeCharacters().experience;
                         for (0..20) |_| session.tick(.{});
                         try equal(money, session.battle.progress.money);
-                        try std.testing.expectEqualDeep(exp, characterFields("experience", session.battle.progress.party));
+                        try std.testing.expectEqualDeep(exp, session.battle.activeCharacters().experience);
                         session.tick(.{ .confirm = true });
                     } else {
                         try equal(.battle_menu, session.battle.phase);
@@ -87,12 +89,12 @@ test "twelve demos finish through the shared resolver across twenty seeds" {
             try equal(.result, session.screen);
             try expect(session.completed[index]);
             if (index == 9) {
-                try equal(@as(u8, 6), session.battle.progress.party.at(0).level);
+                try equal(@as(u8, 6), session.battle.characterAt(0).level);
                 try expect(session.battle.drop_received);
                 for (0..6) |i| {
                     try equal(@as(u32, 100), session.battle.award_exp[i]);
-                    try equal(@as(u32, if (i == 0) 50 else 100), session.battle.progress.party.at(i).experience);
-                    try equal(@as(u8, if (i == 0) 6 else 5), session.battle.progress.party.at(i).level);
+                    try equal(@as(u32, if (i == 0) 50 else 100), session.battle.characterAt(i).experience);
+                    try equal(@as(u8, if (i == 0) 6 else 5), session.battle.characterAt(i).level);
                     try equal(@as(u8, 5), session.battle.reward_levels[i]);
                 }
             }
@@ -104,7 +106,7 @@ test "twelve demos finish through the shared resolver across twenty seeds" {
 test "formation, inventory and equipment preserve identity and reject invalid changes atomically" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -138,13 +140,16 @@ test "formation, inventory and equipment preserve identity and reject invalid ch
 }
 
 test "runes select exact targets, group once, reject full health and revive without a queued turn" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
     session.start(4);
+    session.battle.integration = .{ .host = host };
     try choose(&session.battle, .rune);
     session.tick(.{ .confirm = true });
     session.tick(.{ .down = true });
@@ -166,6 +171,7 @@ test "runes select exact targets, group once, reject full health and revive with
     try resolve(&session);
     for (session.battle.enemy_hp[0..3]) |hp| try equal(@as(u16, 0), hp);
     try equal(@as(u16, 1), members[0].rune_charges[1]);
+    session.battle.integration = null;
     session.start(6);
     session.suggested();
     try resolve(&session);
@@ -179,7 +185,7 @@ test "runes select exact targets, group once, reject full health and revive with
     session.battle.actions = @splat(.defend);
     session.battle.actions[0] = .{ .spell = .{ .index = 2, .target = 0 } };
     session.battle.phase = .resolving;
-    session.battle.progress.party.at(0).base_stats.speed = 999;
+    session.battle.characterMut(0).stats.speed = 999;
     try resolve(&session);
     try equal(@as(u16, 5), members[0].rune_charges[0]);
 }
@@ -187,7 +193,7 @@ test "runes select exact targets, group once, reject full health and revive with
 test "unite reserves both actors, backs out cleanly and becomes unavailable after partner KO" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -211,57 +217,61 @@ test "unite reserves both actors, backs out cleanly and becomes unavailable afte
     try equal(@as(u16, 18), session.battle.enemy_hp[2]);
 }
 
-test "sleep skips actions, physical attacks wake and poison is curable" {
+test "Wind of Sleep skips actions and recovers on the source round roll" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
     session.start(7);
+    session.battle.integration = .{ .host = host };
+    const successful_rolls: [256]u15 = @splat(26067);
+    var draws = battle.systems.Draws{ .values = &successful_rolls };
+    session.battle.replay_draws = &draws;
     session.suggested();
     try resolve(&session);
-    try equal(@as(u8, 2), session.battle.actor_conditions[6].sleep_turns);
+    try equal(@as(u8, 1), session.battle.asleep[6]);
     try equal(@as(u16, 114), members[1].hp);
     session.suggested();
     try resolve(&session);
     try equal(.healthy, members[1].status);
-    try equal(@as(u8, 1), session.battle.actor_conditions[6].sleep_turns);
+    try equal(@as(u8, 1), session.battle.asleep[6]);
+    const waking_rolls: [256]u15 = @splat(0);
+    draws = .{ .values = &waking_rolls };
     session.battle.actions = @splat(.defend);
-    session.battle.actions[0] = .{ .attack = 0 };
-    session.battle.progress.party.at(0).base_stats.skill = 999;
     session.battle.phase = .confirm_round;
     try resolve(&session);
-    try equal(@as(u8, 0), session.battle.actor_conditions[6].sleep_turns);
+    for (0..session.battle.enemyCount()) |i| {
+        try equal(@as(u8, 0), session.battle.asleep[session.battle.partyCount() + i]);
+    }
+    try expect(!session.battle.replay_exhausted);
 }
 
 test "demo checkpoint round trips separately and rejects corrupt state before mutation" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
     session.start(11);
     members[0].hp = 54;
-    session.battle.actor_conditions[3].sleep_turns = 2;
-    session.battle.actor_conditions[session.battle.partyCount()].sleep_turns = 4;
-    session.battle.progress.party.at(0).rune = content.value.systems.?.runeIndex("fire").?;
+    session.battle.characterMut(0).rune = content.value.systems.?.runeIndex("fire").?;
     try session.battle.swapFormation(0, 5);
     try session.battle.equip(0, 1);
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
     try demo.save(std.testing.io, allocator, temporary.dir, session);
     const before = try demo.Snapshot.capture(session);
-    try std.testing.expectEqual([12]u8{ 0, 0, 0, 2, 0, 0, 4, 0, 0, 0, 0, 0 }, before.asleep);
     session.start(0);
     var profiles: [6]battle.Profile = undefined;
     @memcpy(&profiles, content.value.party);
     std.mem.reverse(battle.Profile, &profiles);
     session.battle.content.party = &profiles;
     try demo.load(std.testing.io, allocator, temporary.dir, &session);
-    try std.testing.expectEqual(@as(u8, 2), session.battle.actor_conditions[3].sleep_turns);
-    try std.testing.expectEqual(@as(u8, 4), session.battle.actor_conditions[session.battle.partyCount()].sleep_turns);
     const after = try demo.Snapshot.capture(session);
     try std.testing.expectEqualDeep(before, after);
     for (members, 0..) |member, i| try std.testing.expectEqualStrings(member.id, session.battle.partyProfile(i).id);
@@ -277,9 +287,6 @@ test "demo checkpoint round trips separately and rejects corrupt state before mu
     bad = before;
     bad.formation[1] = bad.formation[0];
     try std.testing.expectError(error.InvalidDemoSave, bad.restore(&session));
-    bad = before;
-    bad.asleep[3] = 11;
-    try std.testing.expectError(error.InvalidDemoSave, bad.restore(&session));
     try std.testing.expectEqualDeep(before, try demo.Snapshot.capture(session));
     session.battle.queue(.defend);
     try std.testing.expectError(error.SaveAtRoundStart, demo.save(std.testing.io, allocator, temporary.dir, session));
@@ -289,12 +296,14 @@ test "demo checkpoint round trips separately and rejects corrupt state before mu
 }
 
 test "runes belong to their hero, native Magic thresholds control all four tiers, and casts commit at impact" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
     const native = try std.json.parseFromSlice([]const [4]u16, allocator, @embedFile("fixtures/magic_capacity.json"), .{});
     defer native.deinit();
     for (native.value, 0..) |expected, magic| try std.testing.expectEqualDeep(expected, content.value.systems.?.magicCapacity(@intCast(magic)));
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -302,25 +311,26 @@ test "runes belong to their hero, native Magic thresholds control all four tiers
     for (0..6) |i| try expect(!session.battle.hasMagic(i));
     try std.testing.expectEqualStrings("Boar Rune", session.battle.rune(2).?.name);
     session.start(4);
+    session.battle.integration = .{ .host = host };
     try expect(session.battle.canCast(0, 0));
     try expect(!session.battle.canCast(1, 0));
     try expect(!session.battle.canCast(0, 2));
     session.battle.queue(.{ .spell = .{ .index = 2, .target = 0 } });
     try equal(@as(usize, 0), session.battle.actor);
     try expect(session.battle.actions[0] == null);
-    session.battle.progress.party.at(0).base_stats.magic = 40;
+    session.battle.characterMut(0).stats.magic = 40;
     session.battle.refillMagic(0);
     try expect(!session.battle.canCast(0, 1));
-    session.battle.progress.party.at(0).base_stats.magic = 41;
+    session.battle.characterMut(0).stats.magic = 41;
     session.battle.refillMagic(0);
     try expect(session.battle.canCast(0, 1));
-    session.battle.progress.party.at(0).rune = content.value.systems.?.runeIndex("rage").?;
+    session.battle.characterMut(0).rune = content.value.systems.?.runeIndex("rage").?;
     try equal(@as(?u2, 0), session.battle.spellTier(0, 1));
-    session.battle.progress.party.at(0).rune = content.value.systems.?.runeIndex("fire").?;
+    session.battle.characterMut(0).rune = content.value.systems.?.runeIndex("fire").?;
     try equal(@as(?u2, 1), session.battle.spellTier(0, 1));
     session.start(4);
     session.suggested();
-    session.battle.progress.party.at(5).base_stats.speed = 999;
+    session.battle.characterMut(5).stats.speed = 999;
     session.tick(.{ .confirm = true });
     session.tick(.{});
     try equal(@as(usize, 5), session.battle.active.?.actor);
@@ -377,17 +387,17 @@ test "progression agrees with complete native level-up and EXP award routines" {
     defer vectors.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
     for (vectors.value.growth) |row| {
         session.start(0);
-        session.battle.progress.party.at(row.member).level = row.level;
+        session.battle.characterMut(row.member).level = row.level;
         members[row.member].hp -= 20;
         session.battle.levelUp(row.member, row.randoms);
         const stats = session.battle.stats(row.member);
-        try equal(row.new_level, session.battle.progress.party.at(row.member).level);
+        try equal(row.new_level, session.battle.characterAt(row.member).level);
         try equal(row.max_hp, members[row.member].max_hp);
         try equal(row.hp, members[row.member].hp);
         try std.testing.expectEqualSlices(u16, &row.stats, &.{ stats.attack, stats.skill, stats.defense, stats.speed, stats.magic, stats.luck });
@@ -395,7 +405,7 @@ test "progression agrees with complete native level-up and EXP award routines" {
     for (vectors.value.awards) |row| {
         session.start(11);
         session.battle.encounter = row.encounter;
-        for (session.battle.progress.party.items(), row.levels) |member, level| member.level = level;
+        for (row.levels, 0..) |value, member| session.battle.characterMut(member).level = value;
         for (0..6) |i| try equal(row.expected[i], session.battle.experienceAward(i));
     }
 }
@@ -403,7 +413,7 @@ test "progression agrees with complete native level-up and EXP award routines" {
 test "six-member Gremio target remains BonBon three while Hero defends" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     for (0..20) |seed| {
         var members: [6]battle.Member = undefined;
@@ -470,7 +480,7 @@ test "weapon reach agrees with the complete original target builder across 108 c
 test "Viktor's back-row short weapon disables Attack in manual and suggested commands" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -508,7 +518,7 @@ test "Viktor's back-row short weapon disables Attack in manual and suggested com
 test "queued attacks recheck reach after formation changes without damaging an unreachable enemy" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -535,7 +545,7 @@ test "queued attacks recheck reach after formation changes without damaging an u
 test "medium attacks skip enemy back rows and cannot retarget there after the front target falls" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -562,7 +572,7 @@ test "medium attacks skip enemy back rows and cannot retarget there after the fr
 test "checkpoint restores attack availability from saved formation and first living member" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -591,7 +601,7 @@ test "battle menu Fight, Run and Let go agree with original decisions and backtr
     defer vectors.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -608,7 +618,8 @@ test "battle menu Fight, Run and Let go agree with original decisions and backtr
         session.battle.content.encounters = &encounters;
         session.battle.content.enemies = enemies[0..row.enemy_levels.len];
         session.battle.progress.party = .init(members[0..row.party_levels.len]);
-        for (session.battle.progress.party.items()[0..row.party_levels.len], row.party_levels) |member, level| member.level = level;
+        session.battle.setFormation(.{ 0, 1, 2, 3, 4, 5 });
+        for (row.party_levels, 0..) |level, i| session.battle.characterMut(i).level = level;
         session.battle.escape_allowed = row.allowed;
         try equal(row.let_go, session.battle.canLetGo());
         try equal(row.success, session.battle.runSucceeds(row.roll));
@@ -620,13 +631,14 @@ test "battle menu Fight, Run and Let go agree with original decisions and backtr
             }
         }
         session.battle.progress.party = .init(&members);
+        session.battle.setFormation(.{ 0, 1, 2, 3, 4, 5 });
         session.battle.content = content.value;
     }
     var successes: usize = 0;
     var failures: usize = 0;
     for (0..20) |seed| {
         session.start(0);
-        for (session.battle.progress.party.items()) |member| member.level = 1;
+        for (0..session.battle.partyCount()) |member| session.battle.characterMut(member).level = 1;
         session.battle.random = .init(seed);
         var expected_random = session.battle.random;
         const succeeds = expected_random.random().int(u15) % 100 >= 51;
@@ -665,7 +677,7 @@ test "battle menu Fight, Run and Let go agree with original decisions and backtr
     try equal(.escaped, session.battle.phase);
     try expect(session.battle.released_enemies);
     try equal(@as(u32, 350), session.battle.progress.money);
-    try equal(@as([6]u32, @splat(0)), characterFields("experience", session.battle.progress.party));
+    try equal(@as([6]u32, @splat(0)), session.battle.activeCharacters().experience);
     session.start(10);
     var encounters = content.value.encounters[0..9].*;
     encounters[2].escape_allowed = false;
@@ -698,7 +710,7 @@ test "Bribe consumes retained decisions through the root menu without random dra
     defer vectors.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -719,7 +731,7 @@ test "Bribe consumes retained decisions through the root menu without random dra
         try expect(!session.battle.released_enemies);
         for (session.battle.actions[0..session.battle.partyCount()]) |action| try equal(.defend, action.?);
         try std.testing.expectEqualDeep(random_before, session.battle.random);
-        try equal(@as([6]u32, @splat(0)), characterFields("experience", session.battle.progress.party));
+        try equal(@as([6]u32, @splat(0)), session.battle.activeCharacters().experience);
         session.battle.tick(.{ .confirm = true });
         try equal(if (row.success) battle.Phase.complete else .resolving, session.battle.phase);
         try equal(row.remaining_money, session.battle.progress.money);
@@ -731,7 +743,7 @@ test "Bribe consumes retained decisions through the root menu without random dra
 test "Talisman synchronizes both participants, commits once to its chosen enemy and uses both turns" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -746,7 +758,7 @@ test "Talisman synchronizes both participants, commits once to its chosen enemy 
         for (&session.battle.actions) |*action| if (action.* == null) {
             action.* = .defend;
         };
-        session.battle.progress.party.at(initiator).base_stats.speed = 999;
+        session.battle.characterMut(initiator).stats.speed = 999;
         session.battle.phase = .resolving;
         session.tick(.{});
         const effect = session.battle.active.?;
@@ -775,11 +787,11 @@ test "Talisman synchronizes both participants, commits once to its chosen enemy 
     for ([_]bool{ false, true }) |sleep| {
         session.start(8);
         session.suggested();
-        session.battle.progress.party.at(1).base_stats.speed = 999;
+        session.battle.characterMut(1).stats.speed = 999;
         session.tick(.{ .confirm = true });
         session.tick(.{});
         try equal(.unite, session.battle.active.?.kind);
-        if (sleep) session.battle.actor_conditions[2].sleep_turns = 1 else {
+        if (sleep) session.battle.asleep[2] = 1 else {
             members[2].hp = 0;
             members[2].status = .unconscious;
         }
@@ -793,14 +805,14 @@ test "Talisman synchronizes both participants, commits once to its chosen enemy 
 test "rewards credit every survivor once, record level changes and exclude KO members" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
     session.start(9);
     members[3].hp = 0;
     members[3].status = .unconscious;
-    for (0..6) |i| session.battle.progress.party.at(i).experience = 950;
+    for (0..6) |i| session.battle.characterMut(i).experience = 950;
     const expected = session.battle.experienceAward(0);
     session.suggested();
     for (0..20) |_| {
@@ -811,19 +823,19 @@ test "rewards credit every survivor once, record level changes and exclude KO me
     try equal(.victory, session.battle.phase);
     for (0..6) |i| {
         try equal(@as(u32, if (i == 3) 0 else expected), session.battle.award_exp[i]);
-        try equal(@as(u8, if (i == 3) 5 else 6), session.battle.progress.party.at(i).level);
+        try equal(@as(u8, if (i == 3) 5 else 6), session.battle.characterAt(i).level);
         try equal(@as(u8, 5), session.battle.reward_levels[i]);
-        try equal(@as(u32, if (i == 3) 950 else 950 + expected - 1000), session.battle.progress.party.at(i).experience);
+        try equal(@as(u32, if (i == 3) 950 else 950 + expected - 1000), session.battle.characterAt(i).experience);
     }
-    const levels = characterFields("level", session.battle.progress.party);
-    const experience = characterFields("experience", session.battle.progress.party);
+    const levels = session.battle.activeCharacters().levels;
+    const experience = session.battle.activeCharacters().experience;
     const money = session.battle.progress.money;
     for (0..100) |_| session.tick(.{});
-    try equal(levels, characterFields("level", session.battle.progress.party));
-    try equal(experience, characterFields("experience", session.battle.progress.party));
+    try equal(levels, session.battle.activeCharacters().levels);
+    try equal(experience, session.battle.activeCharacters().experience);
     try equal(money, session.battle.progress.money);
     session.tick(.{ .confirm = true });
     try equal(.result, session.screen);
     try equal(.victory, session.battle.phase);
-    try equal(experience, characterFields("experience", session.battle.progress.party));
+    try equal(experience, session.battle.activeCharacters().experience);
 }

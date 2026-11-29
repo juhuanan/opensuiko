@@ -10,6 +10,7 @@
 //! No original instruction executes here and no game window or media is used.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-recruitment-windows/1";
 pub const grant_op_code: u8 = 0x45;
@@ -223,7 +224,7 @@ pub const ValidateError = error{
 };
 
 pub const Loaded = struct {
-    parsed: std.json.Parsed(Asset),
+    parsed: zon_load.Parsed(Asset),
 
     pub fn deinit(self: Loaded) void {
         self.parsed.deinit();
@@ -237,10 +238,7 @@ pub const Loaded = struct {
 /// Parse and validate the static ledger.  Validation is deliberately before
 /// any caller state exists: a corrupt or re-labelled asset cannot be used.
 pub fn open(allocator: std.mem.Allocator, source: []const u8) !Loaded {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, source, .{
-        .ignore_unknown_fields = true,
-        .allocate = .alloc_always,
-    });
+    const parsed = try zon_load.parseWire(Asset, allocator, source, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     var loaded = Loaded{ .parsed = parsed };
     try validate(loaded.asset());

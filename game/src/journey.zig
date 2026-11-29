@@ -1,12 +1,12 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const item_ledger = @import("item_ledger");
 pub const opening = @import("opening");
 pub const field_dialogue_view = @import("field_dialogue_view.zig");
 pub const opening_events = @import("opening_events");
 pub const opening_route = @import("route");
-const save_data = @import("journey_save.zig");
-const roster = @import("journey_roster.zig");
-const battle_flow = @import("journey_battle.zig");
+const roster = @import("journey_roster");
+const battle_flow = @import("journey_battle");
 pub const dice = @import("journey_dice.zig");
 pub const side_games = @import("journey_side_games.zig");
 pub const overload = @import("journey_overload.zig");
@@ -24,7 +24,7 @@ const hq_state = @import("hq_state");
 pub const duel = @import("duel");
 pub const war = @import("war");
 pub const war_session = @import("war_session");
-pub const chapters = @import("chapters");
+const endings = @import("endings");
 const Flag = field.game_state.StoryFlag;
 pub const recruitment = @import("recruitment");
 
@@ -38,6 +38,7 @@ pub const Trigger = struct { id: []const u8, room: []const u8, x: i32, y: i32, w
 pub const Treasure = struct { npc: []const u8, room: []const u8, item: field.items.Id, uses: u16, flag: Flag };
 pub const Data = struct {
     pub const max_file_size = 2 * 1024 * 1024;
+    pub const canonical_schema = "suikoden-journey/3";
 
     schema: []const u8,
     title: []const u8,
@@ -48,7 +49,7 @@ pub const Data = struct {
     field_encounters: ?battle_flow.FieldEncounters = null,
 
     pub fn validate(self: Data, package: field.Package, content: battle.Content) !void {
-        const canonical = std.mem.eql(u8, self.schema, "suikoden-journey/3");
+        const canonical = std.mem.eql(u8, self.schema, canonical_schema);
         if ((!std.mem.eql(u8, self.schema, "suikoden-journey/1") and !std.mem.eql(u8, self.schema, "suikoden-journey/2") and !canonical) or !std.mem.eql(u8, self.battle, "battle/trial.json")) return error.InvalidJourney;
         if (std.mem.eql(u8, self.schema, "suikoden-journey/2") and self.recruitment == null) return error.MissingRecruitmentData;
         if (self.title.len == 0 or self.title.len > 80 or (!canonical and self.encounters.len == 0 and self.field_encounters == null) or self.encounters.len > 32 or self.treasures.len > 32) return error.InvalidJourney;
@@ -80,9 +81,11 @@ pub const Data = struct {
         }
     }
 };
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8, package: field.Package, content: battle.Content) !std.json.Parsed(Data) {
+pub const ParsedData = zon_load.Parsed(Data);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8, package: field.Package, content: battle.Content) !ParsedData {
     if (bytes.len > Data.max_file_size) return error.JourneyTooLarge;
-    const parsed = try std.json.parseFromSlice(Data, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Data, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate(package, content);
     return parsed;
@@ -97,20 +100,18 @@ pub const TickSounds = struct {
 
 pub const ModalOwner = dispatch.ModalOwner;
 pub const SimulationInput = dispatch.SimulationInput;
-pub const SimulationStep = dispatch.SimulationStep;
-pub const RoomEventMode = enum { enabled, disabled };
 pub const ActiveDuel = struct {
-    parsed: std.json.Parsed(duel.Content),
+    parsed: duel.ParsedContent,
     state: duel.State,
 };
 pub const ActiveWar = struct {
     session: war_session.Session,
-    parsed: ?std.json.Parsed(war.Packet) = null,
+    parsed: ?war.ParsedPacket = null,
     target_cursor: u8 = 0,
 };
 pub const ActiveEnding = struct {
-    parsed: std.json.Parsed(chapters.endings.Asset),
-    census: chapters.endings.Census,
+    parsed: zon_load.Parsed(endings.Asset),
+    census: endings.Census,
     recruit_flags: [108]u8,
     phase_index: u8 = 0,
     entry_cursor: u16 = 0,
@@ -120,8 +121,9 @@ pub const ActiveFieldEvent = struct {
     session: *field_events.Session,
     binding: *const field_events.Binding,
 };
-pub const Reserves = [72]?battle.OwnedMember;
-pub const SharedItems = @FieldType(party_session.Snapshot, "shared");
+pub const Reserves = roster.Reserves;
+pub const roster_capacity = battle.Party.roster_capacity;
+pub const SharedItems = roster.SharedItems;
 pub fn initialRoute(package: field.Package) opening_route.Controller {
     return opening_route.initial(package);
 }
@@ -134,12 +136,11 @@ pub const State = struct {
     package: field.Package,
     data: Data,
     field_state: field.State,
-    // The session backing outlives copies of the journey and its room state.
-    combat: *battle.State,
+    combat: battle.State,
     menu: pause.State = .{},
     mode: Mode = .field,
     encounter_trigger: ?usize = null,
-    field_encounter_clock: battle_flow.FieldEncounterClock = .{},
+    field_encounter_clock: battle_flow.EncounterClock = .{},
     initialized_room_visit: ?u32 = null,
     checked_arrival_visit: ?u32 = null,
     room_battles: ?*field_events.BattleRooms = null,
@@ -150,7 +151,7 @@ pub const State = struct {
     side_game: ?side_games.Active = null,
     teleport_catalogue: ?*const travel.teleport.catalogue.Loaded = null,
     teleport_session: ?travel.teleport.Session = null,
-    optional_games: side_games.Records = .{},
+    optional_games: campaign_state.OptionalGames = .{},
     party_selection: ?party_selection.Active = null,
     item_overload: ?overload.Active = null,
     item_overload_sound: ?u16 = null,
@@ -166,11 +167,9 @@ pub const State = struct {
     elapsed_ticks: u64 = 0,
     save_name: pause.save_slots.Label = pause.save_slots.defaultLabel(0),
     restored_save_arena: ?*std.heap.ArenaAllocator = null,
-    reserve_slots: [72]?battle.Party.Slot = @splat(null),
+    roster: roster.Party = .{},
     shared_items: SharedItems = @splat(null),
     shared_item_catalogue: ?item_ledger.catalogue.Packet = null,
-    roster_extras: [battle.Party.roster_capacity]party_session.CharacterExtra = @splat(.{ .member_id = "" }),
-    party_backing: ?[]battle.Member = null,
     party_catalog: ?party_session.catalogue.Catalogue = null,
     party_bindings: ?party_session.catalogue.OwnershipBindings = null,
     town_home_ticks: u8 = 0,
@@ -186,82 +185,100 @@ pub const State = struct {
     campaign: ?campaign_state.Snapshot = null,
     hq: ?hq_state.HqState = null,
 
-    pub fn initEpisode(package: field.Package, data: Data, content: battle.Content, rules: field.items.Rules, inn: field.inn.Rules, members: []battle.Member, combat_backing: *battle.State) !State {
-        try package.validate();
-        try data.validate(package, content);
-        if (members.len != battle.Party.roster_capacity or content.initialPartyCount() != 6) return error.InvalidParty;
-        try content.validate();
-        const expected = [_][]const u8{ "hero", "gremio", "pahn", "viktor", "yam_koo", "tai_ho" };
-        for (expected, 0..) |id, i| if (!std.mem.eql(u8, id, content.initialProfile(i).id)) return error.InvalidEpisodeParty;
-        var combat = try battle.State.init(content, rules, members[0..6], battle.trial_seed);
-        combat.progress.party = .selectInitial(members, 6);
-        if (data.recruitment) |definition| try definition.validate(combat.content.characterRules());
-        combat.progress.money = 1200;
-        combat.progress.party.at(0).inventory.slots[2] = .{ .id = .bandanna, .uses = 0 };
-        combat.progress.party.at(3).inventory.slots[2] = .{ .id = .headband, .uses = 0 };
-        try combat.equipOwned(0, 0);
-        combat.progress.party.at(0).experience = 900;
-        var world = field.State.init(package, &combat.progress);
-        if (package.roomIndex(inn.room) != null) try world.configureInn(package, inn);
-        world.item_rules = rules;
-        combat_backing.* = combat;
-        world.progress = &combat_backing.progress;
-        return .{ .package = package, .data = data, .field_state = world, .combat = combat_backing, .route = initialRoute(package), .party_backing = members, .field_encounter_clock = battle_flow.initialFieldEncounterClock(data.field_encounters, world.progress.story.scenario) };
-    }
+    pub const Start = union(enum) {
+        episode,
+        opening: struct { hero: opening.Hero, money: u32 },
+    };
 
-    pub fn initOpening(package: field.Package, data: Data, content: battle.Content, rules: field.items.Rules, inn: field.inn.Rules, members: []battle.Member, combat_backing: *battle.State, hero: opening.Hero, money: u32) !State {
+    pub fn init(package: field.Package, data: Data, content: battle.Content, rules: field.items.Rules, inn: field.inn.Rules, members: []battle.Member, start: Start) !State {
+        if (members.len != battle.Party.roster_capacity) return error.InvalidParty;
         try package.validate();
         try data.validate(package, content);
-        if (members.len != battle.Party.roster_capacity) return error.InvalidParty;
-        var canonical = content;
-        canonical.initial_party = &.{"hero"};
-        canonical.party_positions = canonical.party_positions[0..1];
-        var starting_party: [1]battle.Member = undefined;
-        var combat = try battle.State.init(canonical, rules, &starting_party, battle.trial_seed);
-        combat.progress.party.at(0).* = hero.member.character();
-        combat.progress.party.at(0).rune = null;
-        combat.progress.money = money;
-        combat.progress.party.at(0).level = hero.level;
-        combat.progress.party.at(0).experience = hero.experience;
-        combat.progress.party.at(0).base_stats = .{
-            .attack = hero.base_stats.power,
-            .defense = hero.base_stats.defense,
-            .skill = hero.base_stats.skill,
-            .speed = hero.base_stats.speed,
-            .magic = hero.base_stats.magic,
-            .luck = hero.base_stats.luck,
+        var initial = content;
+        const count: usize = switch (start) {
+            .episode => blk: {
+                if (content.initialPartyCount() != 6) return error.InvalidParty;
+                try content.validate();
+                const expected = [_][]const u8{ "hero", "gremio", "pahn", "viktor", "yam_koo", "tai_ho" };
+                for (expected, 0..) |id, i| if (!std.mem.eql(u8, id, content.initialProfile(i).id)) return error.InvalidEpisodeParty;
+                break :blk 6;
+            },
+            .opening => blk: {
+                if (members.len == 0 or content.party_positions.len == 0) return error.InvalidParty;
+                initial.initial_party = &.{"hero"};
+                initial.party_positions = initial.party_positions[0..1];
+                break :blk 1;
+            },
         };
-        combat.progress.party.at(0).weapon_level = hero.weapon_level;
-        inline for (comptime std.enums.values(battle.systems.EquipmentSlot)) |slot| {
-            if (@field(hero.equipped, @tagName(slot))) |item| {
-                const systems = combat.content.systems orelse return error.InvalidEquipment;
-                const equipment = for (systems.equipment, 0..) |gear, index| {
-                    if (std.mem.eql(u8, gear.id, @tagName(item))) break index;
-                } else return error.InvalidEquipment;
-                try combat.equipSlotOwned(0, slot, equipment);
-            }
+        var staged: [6]battle.Member = undefined;
+        var combat = try battle.State.init(initial, rules, staged[0..count], battle.trial_seed);
+        switch (start) {
+            .episode => {
+                if (data.recruitment) |definition| try definition.validate(combat.content.characterRules());
+                combat.progress.money = 1200;
+                combat.progress.party.at(0).inventory.slots[2] = .{ .id = .bandanna, .uses = 0 };
+                combat.progress.party.at(3).inventory.slots[2] = .{ .id = .headband, .uses = 0 };
+                try combat.equipOwned(0, 0);
+                combat.characterMut(0).experience = 900;
+            },
+            .opening => |seed| {
+                const hero = seed.hero;
+                combat.progress.party.at(0).* = hero.member;
+                combat.characterMut(0).rune = null;
+                combat.progress.money = seed.money;
+                combat.characterMut(0).level = hero.level;
+                combat.characterMut(0).experience = hero.experience;
+                combat.characterMut(0).stats = .{
+                    .attack = hero.base_stats.power,
+                    .defense = hero.base_stats.defense,
+                    .skill = hero.base_stats.skill,
+                    .speed = hero.base_stats.speed,
+                    .magic = hero.base_stats.magic,
+                    .luck = hero.base_stats.luck,
+                };
+                combat.characterMut(0).weapon_level = hero.weapon_level;
+                inline for (comptime std.enums.values(battle.systems.EquipmentSlot)) |slot| {
+                    if (@field(hero.equipped, @tagName(slot))) |item| {
+                        const systems = combat.content.systems orelse return error.InvalidEquipment;
+                        const equipment = for (systems.equipment, 0..) |gear, index| {
+                            if (std.mem.eql(u8, gear.id, @tagName(item))) break index;
+                        } else return error.InvalidEquipment;
+                        try combat.equipSlotOwned(0, slot, equipment);
+                    }
+                }
+            },
         }
-        var world = field.State.init(package, &combat.progress);
+        var world = field.State.init(package, combat.progress);
         if (package.roomIndex(inn.room) != null) try world.configureInn(package, inn);
         world.item_rules = rules;
-        members[0] = starting_party[0];
-        combat.progress.party = .selectInitial(members, 1);
-        combat_backing.* = combat;
-        world.progress = &combat_backing.progress;
-        return .{ .package = package, .data = data, .field_state = world, .combat = combat_backing, .route = initialRoute(package), .party_backing = members, .field_encounter_clock = battle_flow.initialFieldEncounterClock(data.field_encounters, world.progress.story.scenario) };
+        @memcpy(members[0..count], staged[0..count]);
+        combat.progress.party = .selectInitial(members, count);
+        world.progress = combat.progress;
+        return .{ .package = package, .data = data, .field_state = world, .combat = combat, .route = initialRoute(package), .field_encounter_clock = battle_flow.initialFieldEncounterClock(data.field_encounters, world.progress.story.scenario) };
     }
 
     pub fn progress(self: *const State) *const field.game_state.Progress {
         return progress_owner.current(self);
     }
 
-    pub fn requireIdleField(self: *const State) !void {
-        const world = &self.field_state;
-        if (self.mode != .field or self.dice_game != null or self.side_game != null or self.teleport_session != null or self.party_selection != null or self.item_overload != null or self.auto_travel != null or world.auto_route_id != null or world.remaining != 0 or world.dialogue != null or world.rest_ticks != 0) return error.GameBusy;
+    pub fn progressInSync(self: *const State) bool {
+        return progress_owner.inSync(self);
     }
 
-    pub fn stageField(self: *const State, scratch: *field.game_state.Progress, members: *[6]battle.Member) field.State {
-        return progress_owner.stageField(self, scratch, members);
+    pub fn syncProgressToField(self: *State) void {
+        progress_owner.publishToField(self);
+    }
+
+    pub fn syncProgressFromField(self: *State) void {
+        progress_owner.commitFromField(self);
+    }
+
+    pub fn commitProgress(self: *State, next: field.game_state.Progress) void {
+        progress_owner.commitProgress(self, next);
+    }
+
+    pub fn stageField(self: *const State) field.State {
+        return progress_owner.stageField(self);
     }
 
     pub fn commitFieldTransaction(self: *State, next_field: field.State) void {
@@ -276,21 +293,12 @@ pub const State = struct {
         progress_owner.completeStoryFlag(self, flag);
     }
 
+    pub fn commitStoryFromField(self: *State) void {
+        progress_owner.commitStoryFromField(self);
+    }
+
     pub fn recordPahnDuel(self: *State, outcome: u8) void {
         progress_owner.recordPahnDuel(self, outcome);
-    }
-
-    pub fn reserveCount(self: *const State) usize {
-        return std.mem.indexOfScalar(?battle.Party.Slot, &self.reserve_slots, null) orelse self.reserve_slots.len;
-    }
-
-    pub fn reserveMember(self: *const State, index: usize) ?battle.Member {
-        const slot = self.reserve_slots[index] orelse return null;
-        return self.combat.progress.party.backing()[slot];
-    }
-
-    pub fn activeExtra(self: *const State, index: usize) party_session.CharacterExtra {
-        return self.roster_extras[self.combat.progress.party.slot(index)];
     }
 
     pub fn modalOwner(self: *const State, input: pause.Input) ModalOwner {
@@ -306,10 +314,11 @@ pub const State = struct {
         if (!self.package.supportsStoryExits() or self.combat.progress.story.scenario != null) return;
         const rooms = self.room_battles orelse return;
         self.combat.progress.story.scenario = rooms.initial_story;
+        self.field_state.progress.story.scenario = rooms.initial_story;
     }
 
     pub fn bind(self: *State) void {
-        self.menu.combat = self.combat;
+        self.menu.combat = &self.combat;
     }
 
     pub fn initializeRoomVisit(self: *State) !void {
@@ -318,21 +327,6 @@ pub const State = struct {
 
     pub fn deinitActiveModes(self: *State) void {
         modes.deinitActiveModes(self);
-    }
-
-    // Publish only validated startup or restore data into the long-lived session.
-    pub fn bindValidatedStorage(self: *State, combat_backing: *battle.State, members: []battle.Member) void {
-        const source = self.combat.progress.party;
-        const owned_count = source.len + self.reserveCount();
-        std.debug.assert(members.len >= owned_count);
-        std.mem.copyForwards(battle.Member, members[0..owned_count], source.backing()[0..owned_count]);
-        combat_backing.* = self.combat.*;
-        combat_backing.progress.party = .selectInitial(members, source.len);
-        for (0..source.len) |index| combat_backing.progress.party.select(index, source.slot(index));
-        self.combat = combat_backing;
-        self.field_state.progress = &combat_backing.progress;
-        self.party_backing = members;
-        self.menu.combat = null;
     }
 
     pub fn releaseRestoredSave(self: *State) void {
@@ -344,16 +338,16 @@ pub const State = struct {
         allocator.destroy(arena);
     }
 
-    pub fn fromSnapshot(package: field.Package, data: Data, content: battle.Content, rules: field.items.Rules, inn: field.inn.Rules, snapshot: Snapshot, retry_seed: u64, members: []battle.Member, combat_backing: *battle.State) !State {
+    pub fn fromSnapshot(package: field.Package, data: Data, content: battle.Content, rules: field.items.Rules, inn: field.inn.Rules, snapshot: Snapshot, retry_seed: u64, members: []battle.Member) !State {
         try package.validate();
         if (content.systems == null) return error.MissingBattleSystems;
         try content.validate();
         try data.validate(package, content);
         try rules.validate();
-        if (members.len != battle.Party.roster_capacity or snapshot.party_count == 0 or snapshot.party_count > 6) return error.InvalidParty;
-        var owned: [battle.Party.roster_capacity]battle.Member = undefined;
-        for (owned[0..snapshot.party.len], snapshot.party) |*member, record| member.* = record.character();
-        var combat: battle.State = .{
+        if (members.len != roster_capacity or snapshot.party_count == 0 or snapshot.party_count > 6) return error.InvalidParty;
+        var owned: [roster_capacity]battle.Member = undefined;
+        @memcpy(owned[0..snapshot.party_count], snapshot.party[0..snapshot.party_count]);
+        const combat: battle.State = .{
             .content = content,
             .rules = rules,
             .progress = .{ .money = snapshot.money, .party = .selectInitial(&owned, snapshot.party_count) },
@@ -361,15 +355,28 @@ pub const State = struct {
             .seed = retry_seed,
             .picker = try @FieldType(battle.State, "picker").init(.{ true, true, false, true, false }, .attack),
         };
-        var state: State = .{ .package = package, .data = data, .combat = &combat, .field_state = field.State.init(package, &combat.progress), .route = initialRoute(package) };
+        var state: State = .{ .package = package, .data = data, .combat = combat, .field_state = field.State.init(package, combat.progress), .route = initialRoute(package) };
         if (package.roomIndex(inn.room) != null) try state.field_state.configureInn(package, inn);
         state.field_state.item_rules = rules;
         try snapshot.apply(&state);
         if (data.recruitment) |definition| try definition.validate(state.combat.content.characterRules());
-        state.bindValidatedStorage(combat_backing, members);
+        // Publish owned storage only after the entire checkpoint validates and references rebind.
+        const owned_count = state.combat.partyCount() + state.roster.reserveCount();
+        @memcpy(members[0..owned_count], owned[0..owned_count]);
+        state.combat.progress.party = .selectInitial(members, snapshot.party_count);
+        state.syncProgressToField();
+        state.menu.combat = null;
         state.world_battle_enabled = true;
         state.updateOpeningPartyMilestone();
         return state;
+    }
+
+    pub fn requireIdleField(self: *const State) !void {
+        const world = &self.field_state;
+        if (self.mode != .field or self.dice_game != null or self.side_game != null or
+            self.teleport_session != null or self.party_selection != null or self.item_overload != null or
+            self.auto_travel != null or world.auto_route_id != null or world.remaining != 0 or
+            world.dialogue != null or world.rest_ticks != 0) return error.GameBusy;
     }
 
     // Event/service callers must establish recruitment and forced-member rules first.
@@ -466,9 +473,8 @@ pub const State = struct {
             for (self.combat.progress.party.items()) |member| {
                 if (std.mem.eql(u8, member.id, id)) continue :required_members;
             }
-            for (self.reserve_slots) |entry| if (entry) |slot| {
-                const member = self.combat.progress.party.backing()[slot];
-                if (std.mem.eql(u8, member.id, id)) continue :required_members;
+            for (self.roster.reserves) |entry| if (entry) |slot| {
+                if (std.mem.eql(u8, self.combat.progress.party.backing()[slot].id, id)) continue :required_members;
             };
             return;
         }
@@ -574,13 +580,14 @@ pub const State = struct {
     pub fn pendingFieldMusic(self: *const State) ?field.game_state.event_runtime.FieldMusic {
         if (self.mode != .field) return null;
         const owner = self.field_event orelse return null;
-        return owner.session.pendingFieldMusic();
+        return owner.session.pendingFieldMusic(owner.binding.*);
     }
 
     pub fn completeFieldMusic(self: *State, music: field.game_state.event_runtime.FieldMusic) !void {
         if (self.pendingFieldMusic() != music) return error.InvalidFieldMusicReceipt;
         const owner = self.field_event orelse return error.MissingFieldMusicOwner;
         try owner.session.resumeFieldMusic(owner.binding.*, &self.field_state, music);
+        self.syncProgressFromField();
     }
 
     pub fn validateScenePartyChanges(self: *const State) !void {
@@ -600,32 +607,28 @@ pub const State = struct {
 
     pub noinline fn tickWithFieldEvents(self: *State, input: pause.Input, combat_input: battle.Input) !pause.Effect {
         // Field-only callers can still read their queued cues directly.
-        return (try dispatch.advanceMode(self, .{ .menu = input, .battle = combat_input })).effect;
+        return (try dispatch.advanceMode(self, .{ .menu = input, .combat = combat_input })).menu_effect;
     }
 
     pub fn tickPartySelection(self: *State, controls: party_selection.selector.Controls) !void {
         try party_selection.tick(self, controls);
     }
 
-    pub fn buildPartySnapshot(self: *const State) party_session.Snapshot {
-        return roster.buildPartySnapshot(self);
+    pub fn joinPartyMember(self: *State, catalog: party_session.catalogue.Catalogue, bindings: ?party_session.catalogue.OwnershipBindings, id: []const u8) !void {
+        return roster.joinPartyMember(self, catalog, bindings, id);
     }
 
-    pub fn joinPartyMember(self: *State, backing: []battle.Member, catalog: party_session.catalogue.Catalogue, bindings: ?party_session.catalogue.OwnershipBindings, id: []const u8) !void {
-        return roster.joinPartyMember(self, backing, catalog, bindings, id);
-    }
-
-    pub fn joinOnRoomEntry(self: *State, backing: []battle.Member, catalog: party_session.catalogue.Catalogue, bindings: ?party_session.catalogue.OwnershipBindings, room_id: []const u8) !void {
-        return roster.joinOnRoomEntry(self, backing, catalog, bindings, room_id);
+    pub fn joinOnRoomEntry(self: *State, catalog: party_session.catalogue.Catalogue, bindings: ?party_session.catalogue.OwnershipBindings, room_id: []const u8) !void {
+        return roster.joinOnRoomEntry(self, catalog, bindings, room_id);
     }
 
     pub fn tick(self: *State, input: pause.Input, combat_input: battle.Input) pause.Effect {
-        const step = dispatch.advanceMode(self, .{ .menu = input, .battle = combat_input, .room_events = .disabled }) catch |err| {
+        const step = self.tickWithFieldEvents(input, combat_input) catch |err| {
             std.log.warn("Room setup failed: {s}", .{@errorName(err)});
             self.menu.notify("Room setup failed.");
             return .none;
         };
-        return step.effect;
+        return step;
     }
 
     pub fn startDuelById(self: *State, allocator: std.mem.Allocator, duel_id: []const u8) !void {
@@ -664,10 +667,6 @@ pub const State = struct {
         return modes.tickWar(self, input);
     }
 
-    pub fn applyFieldInteractions(self: *State, old_room: usize, old_dialogue: ?field.Dialogue, input: field.Input) void {
-        exploration.applyFieldInteractions(self, old_room, old_dialogue, input);
-    }
-
     pub fn episodeObjective(self: *const State) ?[]const u8 {
         return exploration.episodeObjective(self);
     }
@@ -677,19 +676,16 @@ pub fn usesOpeningSeed(start_room: []const u8) bool {
     return std.mem.eql(u8, start_room, "vaa_room_1") or std.mem.eql(u8, start_room, "vaa_room_2");
 }
 
-pub const Snapshot = save_data.Snapshot;
-pub const encounterIndex = battle_flow.encounterIndex;
+pub const Snapshot = @import("journey_save").Snapshot;
 
-pub const filename = save_data.filename;
-pub const backup_filename = save_data.backup_filename;
-pub const RestoreSource = save_data.RestoreSource;
-pub const validateSnapshotFields = save_data.validateSnapshotFields;
-pub const validateNestedSnapshotFields = save_data.validateNestedSnapshotFields;
-pub const decodeSnapshot = save_data.decodeSnapshot;
-pub const slotFilename = save_data.slotFilename;
-pub const save = save_data.save;
-pub const saveSlot = save_data.saveSlot;
-pub const restoreWithSource = save_data.restoreWithSource;
-pub const restoreSlotWithSource = save_data.restoreSlotWithSource;
-pub const restore = save_data.restore;
-pub const summaries = save_data.summaries;
+pub const filename = @import("journey_save").filename;
+pub const backup_filename = @import("journey_save").backup_filename;
+pub const RestoreSource = @import("journey_save").RestoreSource;
+pub const decodeSnapshot = @import("journey_save").decodeSnapshot;
+pub const slotFilename = @import("journey_save").slotFilename;
+pub const save = @import("journey_save").save;
+pub const saveSlot = @import("journey_save").saveSlot;
+pub const restoreWithSource = @import("journey_save").restoreWithSource;
+pub const restoreSlotWithSource = @import("journey_save").restoreSlotWithSource;
+pub const restore = @import("journey_save").restore;
+pub const summaries = @import("journey_save").summaries;

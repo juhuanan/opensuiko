@@ -29,6 +29,12 @@ const rules = @import("battle_rules");
 
 pub const draws = rules.Draws;
 
+pub const Clock = struct {
+    updates: u16 = 0,
+    ready: bool = false,
+    enabled: bool = true,
+};
+
 /// The runtime content exposes only the two fields the picker needs: a stable
 /// encounter identity and the sum of the six slot levels (0 = empty slot).
 pub const Candidate = struct {

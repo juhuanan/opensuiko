@@ -336,7 +336,7 @@ pub const UniteBinding = struct {
     record: u8,
     name: []const u8,
     members: []const MemberBinding,
-    return_program: ?[]const u8,
+    return_program: ?[]const u8 = null,
     dispatch_after: ?u16 = null,
     assist_after_damage: bool = false,
     transition: ?Transition = null,

@@ -1,5 +1,6 @@
 //! Focused checks: real catalogue data, boundary cells, direction,
 //! ordered prefix commit, stale/repeated cues and unavailable destinations.
+const zon_load = @import("zon_load");
 const std = @import("std");
 const consumer = @import("travel").routes;
 const event_runtime = @import("event_runtime");
@@ -11,7 +12,7 @@ fn read(path: []const u8) ![]u8 {
     return std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, .limited(edges.max_json_bytes));
 }
 
-fn loadCatalogue() !std.json.Parsed(edges.Packet) {
+fn loadCatalogue() !zon_load.Parsed(edges.Packet) {
     const bytes = try read("game/assets/travel/route_edges.json");
     defer allocator.free(bytes);
     return edges.load(allocator, bytes);

@@ -4,7 +4,7 @@ const event_runtime = @import("event_runtime");
 
 const allocator = std.testing.allocator;
 
-fn load(path: []const u8) !std.json.Parsed(population.Packet) {
+fn load(path: []const u8) !population.ParsedPacket {
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, .limited(population.max_json_bytes));
     defer allocator.free(bytes);
     return population.load(allocator, bytes);

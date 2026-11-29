@@ -25,6 +25,13 @@ KIT = Path(__file__).resolve().parents[1]
 CALLBACK_CURSORS = {
     0x80012258: (0x23EC, None, False, '9baa95d3aed5ab3f7cc4ce23935d1544124ad41375aafe80b57225c1eafc2810'),
     0x8001243C: (0x2498, 0, True, 'f6193b34624d0fcaa4c134d00f074865a0493b497afd093e85b51f87763b8476'),
+    # Alternate dice setup reads the count at 0x80012C38 and advances
+    # once per item at 0x80012C90; its wait rewinds at 0x80012D30/54.
+    0x80012B20: (0x2CB4, None, False, '6c89b86c068a28decda004ab7966b4cf02ec7ef0ae3866df24ea0e3a93da3e2d'),
+    0x80012D04: (0x2D60, 0, True, 'f5e58611a7337a1713c327b0e265fdccee7c578cef96ec65ba7d3a9a91ad1cd1'),
+    # Castle-tier result: reads GS+0x34 and writes context[8][0] in the
+    # return delay slot. This routine never touches context[4] (cursor).
+    0x800120C0: (0x215C, 0, False, 'cb94c8d902871b41386517a73db261027cada9693831d8f2bbe6505effa1c050'),
     0x80010188: (0xAA0, 3, True, 'edee8b240558354883a8d92563ae92f56d8be4bcf3af15e3116618b7ed06b867'),
     0x800134C8: (0x3DE0, 3, True, '9a239c1d5dfd6536b34b42a205a3ab944bb4d543c716484143d95bf82c5decaa'),
     0x8001426C: (0x491C, 4, True, '3b77a7430adec57f973a3007bf029122b7d43d66be929f629742fe94980b9607'),
@@ -49,7 +56,7 @@ CALLBACK_CURSORS = {
     0x8001246C: (0x24C8, 0, True, 'c9019d935bbeb0ee81d301a6c989de2dc41bb965910ec511ea648a3e916d1fcf'),  # VF4 0x14
     0x800124C8: (0x2544, 0, True, 'f2522c567906972bfe6d6b6ea494111d88df4fc8ac06a58591e087cde94e1ef8'),  # VF4 0x15
     0x80017AE4: (0x9CC0, 6, True, '9beb3e922af3e0cf0037b521623bbc57d00d2e649bc81f6e193dfdec87e851bd'),  # VF4 0x19
-    0x80010540: (0xC48, 6, True, '1b481bebb77d780bf0e936d8056a3014992f9f54104c1c8a5c6647d2d28f36e4'),  # VA9 0x05
+    0x80010540: (0xC48, 'toran_cast', True, '1b481bebb77d780bf0e936d8056a3014992f9f54104c1c8a5c6647d2d28f36e4'),  # VA9 0x05
     0x80010CDC: (0x138C, 4, True, '3e2a51db798ada1b48f847d8bb60fcc201ae04f884f93f862f8db66ab2e055d7'),  # VA9 0x07
     0x800119B4: (0x1AB4, 3, False, 'e8f5642125cf248d188c97e52c955f06b3b7bf4c809b8e434df4d27e1528b322'),  # VA9 0x0b
     0x80011AB4: (0x1B9C, 2, False, '5c69d2dac8f7394393b171ed6fbd74a0813e4938d11a429aba5ef64e85ff42e4'),  # VA9 0x0c
@@ -73,6 +80,26 @@ CALLBACK_PHASE_TABLES = {
 # Reused overlay addresses can have different bodies. Each immediate contract
 # names its complete function including the return's delay instruction.
 RETRY_CURSORS = (
+    (0x80011C14, 0x2008, 3, '9b5086fd75ba431c26a95527db7dbcadf9f49916ee0db60891e3cb37716af6b3'),  # VI1
+    (0x800153CC, 0x6DCC, 'ff_prefix', '7bb90bdb12fa3c39e0052f1433ad4e237581737537f3501c08212281f326470a'),  # VI1
+    # These three relocated phase handlers consume control, selector and
+    # amount. Setup rewinds those bytes; completion advances all three.
+    (0x80011C08, 0x1FFC, 3, '0843d28bf5ab440c972b9059e8029829034757790bd73927dac05e3c65a0c49a'),
+    (0x80011B7C, 0x1F70, 3, '563e2ede1ad3736f852737a1dd6052389d9294b92bfcf2d8e895650a47deb0cb'),
+    (0x80011BD8, 0x1FCC, 3, 'd663f71540dd55049a962c2f38de7d4f1c28d874caa542d3596a53cc5ac40ae8'),
+    # Toran cast adjustment. B3 reads the header at 0x80014E4C/7C/0x80014F08;
+    # both the update loop and the final snap consume three bytes per actor.
+    # The update rewinds the triples and header at 0x80015310–0x8001543C.
+    # C4 has the same instruction sequence with relocated addresses.
+    (0x80014D6C, 0x5474, 'toran_cast', '1fc0bdac36a9c75d735f65c5289b319038dc99018ee8223f036bf0c5167b1cdd'),
+    (0x800105B8, 0x0CC0, 'toran_cast', 'f4f823fe75886464595c5beb89a3c4d185ac0f5f7569572b5e113c6599e899b6'),
+    (0x800105B8, 0x0CC0, 'toran_cast', '02b1924d1d4237f33ecbc86e19bde2a0eb5817206cf08813755370eb2a37f798'),  # VI1
+    (0x8001054C, 0x0C54, 'toran_cast', '7ee0d133ed3a05f7cdafef71a9f6b231eed0d2d8b2529ae562d468070f08393b'),  # VF1
+    (0x80011404, 0x1680, 2, '438c86a372cc5e9f671ea73292cb34a1e75aa3b83d636e209919f275961f34b8'),  # VI1
+    # Relocations of VS1's wait: the two decrements rewind the opcode
+    # and import selector, not an additional operand.
+    (0x80011680, 0x1930, 0, '9e738e6799cbef02bd94238f7a7c6aa8e42e7377cae5e19793612d5db6a61aa5'),
+    (0x80011614, 0x18C4, 0, '3318e3c7f6bdd2ee4efe938bf953fcf61c1ea3a2f9cbf3cce391a63a773848be'),
     (0x80013070, 0x3F24, 6, '77e3ac0e52595c4ad1d23ff92a055f8a74dfea6406baacf894dd8067057c8a98'),
     (0x80012F1C, 0x3EF8, 2, '6158483722b2cca5d82c2949b3e104b3a02dbc99541527529c25fffd9333bf7e'),
     (0x80017AE4, 0x9CC0, 6, 'b76f05e8c1738139f659959c1f169865005057bb77dfde7d6fafacec12f494f1'),
@@ -82,12 +109,27 @@ RETRY_CURSORS = (
 )
 
 IMMEDIATE_CURSORS = (
+    # VG3 reads and advances two bytes before its mode-dependent comparison.
+    (0x800100A4, 0x270, 2, '58f7056802e88a7f40a47f8d76a7a808ad678fdf6d85111ec0907a0279f73970'),
+    # Later Toran council: party membership (selector 03) and active-party
+    # count (selector 01). Each advances once, then writes the switch mode.
+    (0x80014BE0, 0x4D6C, 1, '56adbf0420e763ee3a036db1f7c79bfa97be5a9fe815999c05d5178f01c666ca'),
+    (0x8001042C, 0x05B8, 1, '9c450c433e1fc26b77e2319da450329a811091d64ecdefcc7f1747964ea6a8f4'),
+    (0x80014ABC, 0x4B60, 1, 'fdb9bac8c5b225cd29da15fb9030cd73510ad75d1ad4833bf4b789fb7c427310'),
+    (0x80010308, 0x03AC, 1, '77e0c46aecbd02365f498f8f235e149945d16700bb2414bd21ab47b7161285df'),
     (0x80010314, 0x394, 1, '905b24769c3165d92eecb2a38ff4a12e818ecf0e292a8a90113fa438f3897bda'),
     (0x80010394, 0x520, 1, '2e1b56943a0fe02668343287b21fd4597fa9ec1eea511b4fefb54a1bf60983a3'),
+    # Relocated six-slot membership test: consume one member ID and
+    # publish switch mode 1 on a hit or 2 after the final miss.
+    (0x8001040C, 0x598, 1, '9b0a3e9c3e6ff392d04601824d1e9bf76c2464c96a91d6db7c73c60bb7d59d68'),
+    (0x800102E8, 0x38C, 1, '781486f6b5466d4eaaeca5d0de1c30650c44c6e27e2b248befaf826935814f7b'),  # VB4 party count
     (0x80012008, 0x20A4, 0, '4a58b88b966105ab8d6208a19423ce2a2e01a5afd710616d5caeb89eee700ed6'),
+    # Same tier selector as VD6, with relocated scratch and jumps.
+    (0x80012040, 0x20DC, 0, '22103253fc7714e31401cfe951c2250f9255b1c731ef690fe29b57625f3fab71'),
     (0x800103A0, 0x420, 1, '16e6c355db0da16c0d6c9fe77313a83f58e641a3810ceb6ba41dc2c39e775afa'),
     (0x80010270, 0x314, 1, 'a16f1584bea11bda9a5badd9e72fd3dc9dbb0322331545b277df9eb218cc71c1'),
     (0x80010270, 0x314, 1, '20491b720f37578281865e3d5ad59c28b7447803140aca5d16d4f789952d4c35'),
+    (0x80010270, 0x314, 1, '2bf876b0dde1cf2fc7b393d3e304e82b8ba868a5cf56058fe8276fa3f8078909'),  # VE6
     (0x800102A8, 0x34C, 1, '804517bd716e0b754f156cb1ff2cbd2fc1b09bce8150cd60566cc7372152133e'),
     (0x80012158, 0x21F0, 2, '2fda691507df11ef921c4b81f68ee7feb77c1b0b65bc4e1ebfa08b8841a16526'),
     (0x80012158, 0x21F0, 2, 'ec292259d6334612bed20415a45d0e60dc8d24cec6e0d99254232fe97c2b9999'),
@@ -98,18 +140,26 @@ IMMEDIATE_CURSORS = (
 )
 
 
-def callback_cursor(data, pc):
-    """Resolve the actual import slot; unknown/mutated sources remain frontiers."""
+def callback_target(data, pc):
+    """Read the import slot without claiming a cursor or effect contract."""
     def pointer(off):
         if not 0 <= off <= len(data) - 4:
             raise ValueError('callback pointer outside source')
         return struct.unpack_from('<I', data, off)[0] - RAM_BASE
-    if pc + 1 >= len(data):
+    if not 0 <= pc < len(data) - 1:
         return None
     try:
         table = pointer(pointer(0) + 0x10)
         target = pointer(table + 4 * (10 + data[pc + 1])) + RAM_BASE
     except ValueError:
+        return None
+    return target if 0 <= target - RAM_BASE < len(data) else None
+
+
+def callback_cursor(data, pc):
+    """Resolve the actual import slot; unknown/mutated sources remain frontiers."""
+    target = callback_target(data, pc)
+    if target is None:
         return None
     start = target - RAM_BASE
     contract = CALLBACK_CURSORS.get(target)
@@ -141,6 +191,15 @@ def callback_cursor(data, pc):
         operands = 2 + count
     elif operands == 'ff_prefix':
         operands = 2 + int(pc + 2 < len(data) and data[pc + 2] == 0xFF)
+    elif operands == 'toran_cast':
+        # Three header bytes (duration, phase, count), then (actor, mode,
+        # amount) triples. The update uses a six-word per-actor accumulator.
+        if pc + 5 > len(data) or data[pc + 4] > 6:
+            return None
+        operands = 3 + 3 * data[pc + 4]
+        # Phase zero snaps and returns immediately. A nonzero phase rewinds
+        # the cursor until the same block can take that final path.
+        retry = data[pc + 3] != 0
     contract = {'target': target, 'operands': operands}
     if not retry:
         contract['retry'] = False

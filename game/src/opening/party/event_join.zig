@@ -80,7 +80,7 @@ pub const Proposal = struct {
 fn selectedRecord(state: creation.OwnerState, source_character_id: u8, member_id: []const u8) !RecordSelection {
     for (state.roster.members, 0..) |maybe_member, index| {
         const member = maybe_member orelse continue;
-        if (std.mem.eql(u8, member.id, member_id)) return .{
+        if (std.mem.eql(u8, member.owned.member.id, member_id)) return .{
             .roster_index = index,
             .source_character_id = source_character_id,
             .member_id = member_id,
@@ -153,7 +153,6 @@ pub fn propose(owner: creation.Owner, context: creation.Context, operation: part
     const owner_proposal = try owner.propose(context, command, checkpoint);
     const after = owner_proposal.after;
     if (!same(before.roster.members, after.roster.members) or
-        !same(before.roster.extras, after.roster.extras) or
         !same(before.initialized, after.initialized) or
         !same(before.recruit_flags, after.recruit_flags)) return error.InvalidEventJoinTransition;
     if (after.count != before.count and after.count != before.count + 1) return error.InvalidEventJoinTransition;

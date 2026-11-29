@@ -1,6 +1,7 @@
 //! Shared parsed rule definitions and JSON wire validation for optional games.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const host_rejection_budget = 65536;
 
@@ -96,7 +97,7 @@ pub const ParsedFamilies = struct {
 };
 
 pub fn parseFamilies(allocator: std.mem.Allocator, bytes: []const u8, expected_schema: []const u8) !ParsedFamilies {
-    const parsed = try std.json.parseFromSlice(Wire, allocator, bytes, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Wire, allocator, bytes, .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const value = parsed.value;
     if (!std.mem.eql(u8, value.schema, expected_schema)) return error.UnsupportedSchema;

@@ -5,11 +5,11 @@ const population = @import("scene_population");
 const room2_descriptor = @import("descriptor_release");
 const events = @import("field_events.zig");
 const runtime = @import("event_runtime");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 const dispatch = @import("scene_dispatch");
-const records = @import("opening_records");
-const ted_party_add = records.ted_party_add;
-const field_records = records.field_records;
+const field_party = @import("field_party");
+const ted_party_add = field_party.ted_party_add;
+const field_records = field_party.records;
 const room2_movement = @import("movement_batch");
 const room2_text_host = @import("room2_text").host;
 const fade = @import("fade");
@@ -215,6 +215,7 @@ pub noinline fn validate(self: *const Session, binding: Binding) !void {
                     const condition: runtime.Condition = .{ .kind = if (term.kind == .story_mask_set) .story_mask_set else .story_mask_clear, .flag = term.flag.? };
                     if (!actors.construction_story.matches(&.{condition})) return error.InvalidFieldEventState;
                 },
+                .random_chance => {},
                 .coordinate_range, .unsupported => return error.UnsupportedFieldEventPredicate,
                 else => return error.UnsupportedFieldEventPredicate,
             };

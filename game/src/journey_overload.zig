@@ -1,8 +1,7 @@
 //! Pending-item overload menu; inventory publishes with the event receipt on close.
-const State = @import("journey.zig").State;
 const std = @import("std");
 const field = @import("field");
-const battle = @import("battle");
+const character = @import("character");
 const events = @import("field_events");
 const pause = @import("pause_menu");
 const catalogue = @import("item_ledger").catalogue;
@@ -20,7 +19,7 @@ pub const Active = struct {
     replacement: ?struct { member: usize, slot: usize } = null,
 };
 
-fn wornSlot(state: *const State, member: usize, slot: usize) !?battle.systems.EquipmentSlot {
+fn wornSlot(state: anytype, member: usize, slot: usize) !?character.systems.EquipmentSlot {
     if (member >= state.combat.partyCount() or slot >= state.combat.progress.party.at(member).inventory.count()) return error.InvalidItem;
     if (!state.combat.itemEquipped(member, slot)) return null;
     const id = state.combat.progress.party.at(member).inventory.slots[slot].?.id;
@@ -29,38 +28,39 @@ fn wornSlot(state: *const State, member: usize, slot: usize) !?battle.systems.Eq
     for (state.combat.progress.party.at(member).inventory.slots[0..slot]) |item| if (item != null and item.?.id == id) {
         ordinal += 1;
     };
-    for (std.enums.values(battle.systems.EquipmentSlot)) |place| if (state.combat.progress.party.at(member).loadout.get(place) == gear) {
+    for (std.enums.values(character.systems.EquipmentSlot)) |place| if (state.combat.characterAt(member).loadout.get(place) == gear) {
         if (ordinal == 0) return place;
         ordinal -= 1;
     };
     return error.InvalidEquipment;
 }
 
-pub fn canDrop(state: *const State, member: usize, slot: usize) !bool {
+pub fn canDrop(state: anytype, member: usize, slot: usize) !bool {
     if (member >= state.combat.partyCount() or slot >= state.combat.progress.party.at(member).inventory.count()) return error.InvalidItem;
     const packet = state.shared_item_catalogue orelse return error.MissingSharedItemCatalogue;
     const id = state.combat.progress.party.at(member).inventory.slots[slot].?.id;
     const item = catalogue.findById(packet, @tagName(id)) orelse return error.UnknownFieldEventItem;
     if (item.ownership != .appraisal and item.price == 0) return false;
-    if (try wornSlot(state, member, slot)) |place| if (state.activeExtra(member).locked_equipment[@backingInt(place)]) return false;
+    if (try wornSlot(state, member, slot)) |place| if (state.combat.characterAt(member).extra.locked_equipment[@backingInt(place)]) return false;
     return true;
 }
 
-pub fn prepareReplacement(state: *const State, member: usize, slot: usize, incoming: field.items.Id) !battle.OwnedMember {
+pub fn prepareReplacement(state: anytype, member: usize, slot: usize, incoming: field.items.Id) !character.OwnedMember {
     if (!try canDrop(state, member, slot)) return error.ItemCannotBeDiscarded;
     const rules = state.combat.content.characterRules();
     var owned = state.combat.ownedMember(member);
     if (try wornSlot(state, member, slot)) |place| try rules.equipOwned(&owned, place, null);
-    owned.inventory.remove(slot);
-    if (!try owned.inventory.receive(incoming)) return error.InventoryFull;
+    const bag = &owned.member.inventory;
+    bag.remove(slot);
+    if (!try bag.receive(incoming)) return error.InventoryFull;
     try rules.validate(owned);
     return owned;
 }
 
-pub fn begin(state: *State) !void {
+pub fn begin(state: anytype) !void {
     if (state.item_overload != null or state.mode != .field or state.combat.partyCount() == 0) return error.InvalidItemOverload;
     const owner = state.field_event orelse return error.MissingFieldEvent;
-    const request = owner.session.queuedItemOverload() orelse return error.MissingItemOverload;
+    const request = owner.session.queuedItemOverload(owner.binding.*) orelse return error.MissingItemOverload;
     const item = std.meta.stringToEnum(field.items.Id, request.item_name) orelse return error.UnknownFieldEventItem;
     for (state.combat.progress.party.items()) |member| {
         try member.inventory.validate();
@@ -75,10 +75,10 @@ fn move(cursor: *usize, count: usize, input: pause.Input) bool {
     return true;
 }
 
-pub fn tick(state: *State, input: pause.Input) !void {
+pub fn tick(state: anytype, input: pause.Input) !void {
     var next = state.item_overload orelse return error.MissingItemOverload;
     const owner = state.field_event orelse return error.MissingFieldEvent;
-    const request = owner.session.queuedItemOverload() orelse return error.MissingItemOverload;
+    const request = owner.session.queuedItemOverload(owner.binding.*) orelse return error.MissingItemOverload;
     if (!std.meta.eql(next.receipt, request.receipt)) return error.InvalidItemOverloadReceipt;
     const confirm = input.field.action;
     const cancel = input.field.cancel;
@@ -165,6 +165,7 @@ pub fn tick(state: *State, input: pause.Input) !void {
         const replacement = if (next.replacement) |selection| try prepareReplacement(state, selection.member, selection.slot, next.item) else null;
         try owner.session.resumeItemOverload(owner.binding.*, &state.field_state, next.receipt);
         if (replacement) |owned| state.combat.setOwnedMember(next.replacement.?.member, owned);
+        state.commitStoryFromField();
         state.item_overload = null;
     } else state.item_overload = next;
     state.item_overload_sound = cue;

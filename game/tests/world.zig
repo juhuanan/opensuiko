@@ -269,8 +269,7 @@ test "real village field controller links world entry, walking and source return
     const package = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var initial_progress: field.game_state.Progress = .{ .money = 1500, .party = .init(&members) };
-    const initial = field.State.init(package.value, &initial_progress);
+    const initial = field.State.init(package.value, .{ .money = 1500, .party = .init(&members) });
     var session = try @import("world_field").Session.open(allocator, data.value, package.value, initial, .north);
     defer session.deinit();
     var draws: world.Draws = .{ .values = &.{} };
@@ -302,8 +301,7 @@ test "field-to-world party and draw continuity survive a supplied battle result 
     const package = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var initial_progress: field.game_state.Progress = .{ .money = 1500, .party = .init(&members) };
-    const initial = field.State.init(package.value, &initial_progress);
+    const initial = field.State.init(package.value, .{ .money = 1500, .party = .init(&members) });
     var session = try @import("world_field").Session.open(allocator, data.value, package.value, initial, .south);
     defer session.deinit();
     var draws: world.Draws = .{ .values = &.{ 0, 4095, 255, 8 } };
@@ -314,7 +312,7 @@ test "field-to-world party and draw continuity survive a supplied battle result 
     try std.testing.expectEqualStrings("world_b_encounter_2", packet.battle.id);
     members[0].hp = 16;
     members[0].status = .poisoned;
-    try session.finishBattle(.fled, session.field_state.progress.*);
+    try session.finishBattle(.fled, session.field_state.progress);
     for (0..16) |_| _ = try session.tickWorld(.{ .direction = .south }, &draws, 1, false, false);
     try std.testing.expectEqual(@as(u16, 13), members[0].hp);
     try std.testing.expectEqual(@as(u32, 1500), session.field_state.progress.money);
@@ -327,30 +325,26 @@ const field = @import("field");
 const world_field = @import("world_field");
 
 test "C region accepts every supported actor overlay schema" {
+    const fixture = try CombatFixture.open();
+    defer fixture.deinit();
     const map = try world.load(allocator, world.json_c);
     defer map.deinit();
     const art = try world_view.load(allocator, world_view.json_c);
     defer art.deinit();
     const source = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.json"));
     defer source.deinit();
-    var region: @import("world_travel").Region = .{ .map = map.value, .art = art.value, .battles = source.value };
+    try std.testing.expectEqualStrings(map.value.id, art.value.region);
+    try source.value.actor_content.?.validate();
+    var overlay = source.value;
     for ([_][]const u8{ "suikoden-world-battle/28", "suikoden-world-battle/29", "suikoden-world-battle/30", "suikoden-world-battle/31" }) |schema| {
-        region.battles.?.schema = schema;
-        try region.validate();
+        overlay.schema = schema;
+        try std.testing.expect(overlay.supportsActorContent());
     }
     for ([_][]const u8{ "suikoden-world-battle/27", "suikoden-world-battle/32" }) |schema| {
-        region.battles.?.schema = schema;
-        try std.testing.expectError(error.WorldRegionMismatch, region.validate());
+        overlay.schema = schema;
+        try std.testing.expectError(error.UnsupportedWorldBattleSchema, overlay.view(map.value, fixture.base.value));
     }
-    const other_map = try world.load(allocator, world.json);
-    defer other_map.deinit();
-    const other_art = try world_view.load(allocator, world_view.json);
-    defer other_art.deinit();
-    region.map = other_map.value;
-    region.art = other_art.value;
-    region.battles.?.schema = source.value.schema;
-    region.battles.?.presentation = null;
-    try std.testing.expectError(error.WorldRegionMismatch, region.validate());
+    try std.testing.expectError(error.WorldRegionMismatch, source.value.view(fixture.map.value, fixture.base.value));
 }
 
 test "C actor world binding preserves legacy identities and rejects missing or mismatched art" {
@@ -374,32 +368,32 @@ test "C actor world binding preserves legacy identities and rejects missing or m
     try std.testing.expect(!overlay.supports(view.encounters[1]));
     var members: [6]battle.Member = undefined;
     const combat = try battle.State.init(fixture.base.value, fixture.items.value, &members, 1);
-    try std.testing.expectError(error.MissingSourceActorPresentation, overlay.bindPresentation(allocator, view, 1, combat.progress.party.values()[0..combat.partyCount()], combat.formationOrder()));
+    try std.testing.expectError(error.MissingSourceActorPresentation, overlay.bindPresentation(allocator, view, 1, combat.progress.party, combat.formationOrder()));
     overlay.actor_content = source;
-    try std.testing.expectError(error.InvalidWorldBattleData, overlay.bindPresentation(allocator, view, 1, combat.progress.party.values()[0..combat.partyCount()], combat.formationOrder()));
+    try std.testing.expectError(error.InvalidWorldBattleData, overlay.bindPresentation(allocator, view, 1, combat.progress.party, combat.formationOrder()));
     overlay.schema = complete.value.schema;
     try std.testing.expect(overlay.supports(view.encounters[1]));
-    const bound = try overlay.bindPresentation(allocator, view, 1, combat.progress.party.values()[0..combat.partyCount()], combat.formationOrder());
+    const bound = try overlay.bindPresentation(allocator, view, 1, combat.progress.party, combat.formationOrder());
     try std.testing.expect(bound.content.presentation_ready and bound.content.world_art == null);
     try std.testing.expectEqualStrings("world_c_encounter_2", bound.content.encounters[bound.encounter].id);
     try std.testing.expectEqual(@as(usize, 3), bound.content.encounters[bound.encounter].enemies.len);
     try std.testing.expect(!overlay.supports(view.encounters[0]));
     overlay.presentation = complete.value.presentation.?;
     try std.testing.expect(overlay.supports(view.encounters[0]));
-    const existing = try overlay.bindPresentation(allocator, view, 0, combat.progress.party.values()[0..combat.partyCount()], combat.formationOrder());
+    const existing = try overlay.bindPresentation(allocator, view, 0, combat.progress.party, combat.formationOrder());
     try std.testing.expect(existing.content.world_art != null and existing.content.presentation_ready);
     try std.testing.expectEqualDeep(source.ground, existing.content.ground);
     var profiles = try allocator.dupe(battle.Profile, source.party);
     defer allocator.free(profiles);
     overlay.actor_content.?.party = profiles;
     profiles[0].stats.attack += 1;
-    try std.testing.expectError(error.WorldPartyArtMismatch, overlay.bindPresentation(allocator, view, 1, combat.progress.party.values()[0..combat.partyCount()], combat.formationOrder()));
+    try std.testing.expectError(error.WorldPartyArtMismatch, overlay.bindPresentation(allocator, view, 1, combat.progress.party, combat.formationOrder()));
     profiles[0] = source.party[0];
     var enemies = try allocator.dupe(battle.Profile, source.enemies);
     defer allocator.free(enemies);
     overlay.actor_content.?.enemies = enemies;
     enemies[0].stats.attack += 1;
-    try std.testing.expectError(error.InvalidWorldBattleData, overlay.bindPresentation(allocator, view, 1, combat.progress.party.values()[0..combat.partyCount()], combat.formationOrder()));
+    try std.testing.expectError(error.InvalidWorldBattleData, overlay.bindPresentation(allocator, view, 1, combat.progress.party, combat.formationOrder()));
     try std.testing.expect(overlay.supports(view.encounters[2]));
 }
 
@@ -424,8 +418,7 @@ test "C actor world transactions run source melee cover Parry and counters throu
         }
         combat.progress.money = 1500;
         const initial_charges = combat.progress.party.at(0).rune_charges;
-        var session_progress = combat.progress;
-        var session = try world_field.Session.open(allocator, map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, &session_progress), .south);
+        var session = try world_field.Session.open(allocator, map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, combat.progress), .south);
         defer session.deinit();
         session.travel.mode = .battle;
         session.travel.selected = map.value.encounters[1].id;
@@ -576,8 +569,7 @@ test "C archer knockout and Buddha survive the world battle transaction" {
         if (buddha) members[1].inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
         try combat.attachUniteActors(&actors.value);
         try combat.attachSpellScenes(&spells.value);
-        var session_progress = combat.progress;
-        var session = try world_field.Session.open(allocator, map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, &session_progress), .south);
+        var session = try world_field.Session.open(allocator, map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, combat.progress), .south);
         defer session.deinit();
         session.travel.mode = .battle;
         session.travel.selected = map.value.encounters[3].id;
@@ -590,8 +582,8 @@ test "C archer knockout and Buddha survive the world battle transaction" {
         try adapter.beginTransactional(&session, &combat, data.value, draws, receipt);
         const retained = &adapter.transaction.?.session.state;
         for (retained.progress.party.items(), 0..) |_, index| {
-            retained.progress.party.at(index).base_stats.defense = 40;
-            retained.progress.party.at(index).base_stats.skill = 0;
+            retained.characterMut(index).stats.defense = 40;
+            retained.characterMut(index).stats.skill = 0;
         }
         const owner = retained.partyCount();
         try std.testing.expectEqualStrings("kobold_type_2", retained.enemy(0).id);
@@ -651,8 +643,7 @@ test "C actor world transactions retain source archers mages and Strong Arm thro
         const charges = members[0].rune_charges;
         try combat.attachUniteActors(&actors.value);
         try combat.attachSpellScenes(&spells.value);
-        var session_progress = combat.progress;
-        var session = try world_field.Session.open(allocator, map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, &session_progress), .south);
+        var session = try world_field.Session.open(allocator, map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, combat.progress), .south);
         defer session.deinit();
         session.travel.mode = .battle;
         session.travel.selected = map.value.encounters[encounter].id;
@@ -731,10 +722,10 @@ test "C actor world transactions retain source archers mages and Strong Arm thro
 
 const CombatFixture = struct {
     map: std.json.Parsed(world.Content),
-    overlay: std.json.Parsed(world_battle.Data),
-    base: std.json.Parsed(battle.Content),
-    rooms: std.json.Parsed(field.Package),
-    items: std.json.Parsed(field.items.Rules),
+    overlay: world_battle.ParsedData,
+    base: battle.ParsedContent,
+    rooms: field.ParsedPackage,
+    items: field.items.ParsedRules,
     fn open() !CombatFixture {
         const map = try content();
         errdefer map.deinit();
@@ -744,7 +735,7 @@ const CombatFixture = struct {
         errdefer base.deinit();
         const rooms = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
         errdefer rooms.deinit();
-        const items = try field.items.load(allocator, field.items.json);
+        const items = try field.items.load(allocator, field.items.zon);
         return .{ .map = map, .overlay = overlay, .base = base, .rooms = rooms, .items = items };
     }
     fn deinit(self: CombatFixture) void {
@@ -766,87 +757,69 @@ fn armBattle(session: *world_field.Session, draws: *world.Draws) !void {
 test "world battle entry carries live roster rune pieces with identity and rollback checks" {
     const fixture = try CombatFixture.open();
     defer fixture.deinit();
-    const art = try world_view.load(allocator, world_view.json);
-    defer art.deinit();
-    for ([_]bool{ false, true }) |transactional| {
-        var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.base.value, fixture.items.value, &members, 1234);
-        combat.progress.party.at(0).base_stats.attack = 500;
-        const field_state = field.State.init(fixture.rooms.value, &combat.progress);
-        var state = try @import("world_travel").State.open(allocator, fixture.map.value, art.value, fixture.overlay.value, fixture.rooms.value, &combat, field_state);
-        defer state.deinit();
-        const progress = state.link.field_state.progress;
-        const bits = progress.money;
-        const count = progress.party.at(0).inventory.count();
-        const medicine = fixture.items.value.medicine;
-        try progress.buyItem(fixture.items.value, .medicine, 0);
-        try std.testing.expectEqual(bits - medicine.price, state.progress().money);
-        try std.testing.expectEqual(.medicine, state.combat.progress.party.at(0).inventory.slots[count].?.id);
-        state.party_transactions = transactional;
-        state.link.travel.mode = .battle_pending;
-        state.link.travel.selected = fixture.map.value.encounters[1].id;
-        var values: [256]u15 = @splat(255);
-        var draws: world.Draws = .{ .values = &values };
-        if (transactional) {
-            try std.testing.expectError(error.UnsupportedCombatSidecar, state.advance(.{}, &draws));
-            try std.testing.expectEqual(.battle_pending, state.link.travel.mode);
-            try std.testing.expectEqual(@as(usize, 0), draws.cursor);
-        }
-        const party = @import("party_session");
-        var roster: party.Snapshot = .{ .entry_id = "world", .content_id = "world", .receipt = "1", .baseline_revision = 0 };
-        for (0..combat.partyCount()) |i| {
-            roster.members[i] = combat.ownedMember(i);
-            roster.extras[i] = .{ .member_id = members[i].id };
-            roster.active[i] = members[i].id;
-            roster.eligible[i] = true;
-        }
-        std.mem.swap(?battle.OwnedMember, &roster.members[0], &roster.members[5]);
-        std.mem.swap(?party.CharacterExtra, &roster.extras[0], &roster.extras[5]);
-        roster.extras[5].?.weapon_element = .fire;
-        roster.extras[5].?.weapon_fragments[0] = 3;
-        try state.attachPartySnapshot(&roster);
-        const saved_id = roster.extras[5].?.member_id;
-        roster.extras[5].?.member_id = "wrong_member";
-        try std.testing.expectError(error.InvalidCharacterExtra, state.advance(.{}, &draws));
-        try std.testing.expectEqual(.battle_pending, state.link.travel.mode);
-        try std.testing.expectEqual(@as(usize, 0), draws.cursor);
-        try std.testing.expect(state.adapter.transaction == null and state.adapter.original == null);
-        roster.extras[5].?.member_id = saved_id;
-        std.mem.swap(?[]const u8, &roster.active[0], &roster.active[1]);
-        try std.testing.expectError(error.WorldPartyMismatch, state.advance(.{}, &draws));
-        try std.testing.expectEqual(.battle_pending, state.link.travel.mode);
-        std.mem.swap(?[]const u8, &roster.active[0], &roster.active[1]);
-        roster.extras[5].?.weapon_fragments[0] = 4;
-        try std.testing.expect((try state.advance(.{}, &draws)) == .battle_started);
-        try std.testing.expectEqual(battle.systems.WeaponRune.fire, state.combat.progress.party.at(0).weapon_augment.rune);
-        try std.testing.expectEqual(@as(u8, 4), state.combat.progress.party.at(0).weapon_augment.fragments);
-        var neutral = state.combat.*;
-        var neutral_members: [6]battle.Member = undefined;
-        const neutral_party = neutral_members[0..neutral.partyCount()];
-        neutral.progress.party.copyTo(neutral_party);
-        neutral.progress.party = .init(neutral_party);
-        neutral.progress.party.at(0).weapon_augment = .{};
-        try std.testing.expect(state.combat.resolvePhysicalDamage(0, state.combat.partyCount(), 0, false) > neutral.resolvePhysicalDamage(0, neutral.partyCount(), 0, false));
-        try std.testing.expectError(error.WorldBattleNotReady, state.attachPartySnapshot(&roster));
-        _ = try state.advance(.{ .combat = .{ .down = true } }, &draws);
-        _ = try state.advance(.{ .combat = .{ .confirm = true } }, &draws);
-        for (0..200) |_| {
-            if (state.combat.phase == .escaped) break;
-            _ = try state.advance(.{}, &draws);
-        }
-        try std.testing.expectEqual(battle.Phase.escaped, state.combat.phase);
-        try std.testing.expect((try state.advance(.{ .combat = .{ .confirm = true } }, &draws)) == .battle_returned);
-        try std.testing.expect(state.link.field_state.progress == progress);
-        try std.testing.expect(state.progress() == progress);
-        try std.testing.expectEqual(.medicine, progress.party.at(0).inventory.slots[count].?.id);
-        roster.extras[5].?.weapon_element = .wind;
-        roster.extras[5].?.weapon_fragments = .{ 0, 0, 5, 0, 0 };
-        state.link.travel.mode = .battle_pending;
-        state.link.travel.selected = fixture.map.value.encounters[1].id;
-        try std.testing.expect((try state.advance(.{}, &draws)) == .battle_started);
-        try std.testing.expectEqual(battle.systems.WeaponRune.wind, state.combat.progress.party.at(0).weapon_augment.rune);
-        try std.testing.expectEqual(@as(u8, 5), state.combat.progress.party.at(0).weapon_augment.fragments);
+    var members: [6]battle.Member = undefined;
+    var combat = try battle.State.init(fixture.base.value, fixture.items.value, &members, 1234);
+    combat.characterMut(0).stats.attack = 500;
+    var session = try world_field.Session.open(allocator, fixture.map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, combat.progress), .south);
+    defer session.deinit();
+    var adapter: world_battle.Adapter = .{};
+    defer adapter.deinit(allocator);
+    var receipt: u64 = 0;
+    session.travel.mode = .battle_pending;
+    session.travel.selected = fixture.map.value.encounters[1].id;
+    const values: [256]u15 = @splat(255);
+    var draws: world.Draws = .{ .values = &values };
+
+    const party = @import("party_session");
+    var roster: party.Snapshot = .{ .entry_id = "world", .content_id = "world", .receipt = "1", .baseline_revision = 0 };
+    for (0..combat.partyCount()) |i| {
+        roster.members[i] = @import("character").OwnedCharacter.fromOwned(combat.ownedMember(i));
+        roster.members[i].?.extra = .{ .member_id = members[i].id };
+        roster.active[i] = members[i].id;
+        roster.eligible[i] = true;
     }
+    std.mem.swap(@TypeOf(roster.members[0]), &roster.members[0], &roster.members[5]);
+    std.mem.swap(party.CharacterExtra, &roster.members[0].?.extra, &roster.members[5].?.extra);
+    roster.members[5].?.extra.weapon_element = .fire;
+    roster.members[5].?.extra.weapon_fragments[0] = 3;
+    const saved_id = roster.members[5].?.extra.member_id;
+    roster.members[5].?.extra.member_id = "wrong_member";
+    try std.testing.expectError(error.InvalidCharacterExtra, party.weaponAugments(combat, roster));
+    roster.members[5].?.extra.member_id = saved_id;
+    std.mem.swap(?[]const u8, &roster.active[0], &roster.active[1]);
+    try std.testing.expectError(error.WorldPartyMismatch, party.weaponAugments(combat, roster));
+    try std.testing.expectEqual(.battle_pending, session.travel.mode);
+    try std.testing.expectEqual(@as(usize, 0), draws.cursor);
+    try std.testing.expect(adapter.transaction == null);
+    std.mem.swap(?[]const u8, &roster.active[0], &roster.active[1]);
+    roster.members[5].?.extra.weapon_fragments[0] = 4;
+    combat.weapon_augments = try party.weaponAugments(combat, roster);
+    try std.testing.expect((try session.tickWorld(.{}, &draws, 30, false, false)) == .battle);
+    try adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt);
+    try std.testing.expectEqual(battle.systems.WeaponRune.fire, combat.weapon_augments[0].rune);
+    try std.testing.expectEqual(@as(u8, 4), combat.weapon_augments[0].fragments);
+    var neutral = combat;
+    neutral.weapon_augments[0] = .{};
+    try std.testing.expect(combat.resolvePhysicalDamage(0, combat.partyCount(), 0, false) > neutral.resolvePhysicalDamage(0, neutral.partyCount(), 0, false));
+    try std.testing.expectError(error.WorldBattleNotReady, adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt));
+    _ = try adapter.tickTransactional(&session, &combat, .{ .down = true }, &draws, &receipt);
+    _ = try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt);
+    for (0..200) |_| {
+        if (combat.phase == .escaped) break;
+        _ = try adapter.tickTransactional(&session, &combat, .{}, &draws, &receipt);
+    }
+    try std.testing.expectEqual(battle.Phase.escaped, combat.phase);
+    try std.testing.expectEqual(.returned, try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt));
+    try std.testing.expectEqual(@as(u64, 1), receipt);
+    roster.members[5].?.extra.weapon_element = .wind;
+    roster.members[5].?.extra.weapon_fragments = .{ 0, 0, 5, 0, 0 };
+    combat.weapon_augments = try party.weaponAugments(combat, roster);
+    session.travel.mode = .battle_pending;
+    session.travel.selected = fixture.map.value.encounters[1].id;
+    try std.testing.expect((try session.tickWorld(.{}, &draws, 30, false, false)) == .battle);
+    try adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt);
+    try std.testing.expectEqual(battle.systems.WeaponRune.wind, combat.weapon_augments[0].rune);
+    try std.testing.expectEqual(@as(u8, 5), combat.weapon_augments[0].fragments);
 }
 
 test "Dodge world schema requires owner signals and defender motion while legacy content remains readable" {
@@ -899,33 +872,51 @@ test "B battle overlay preserves source holes, stats and unsupported policies an
 test "all eight B rosters allow verified Run and Let go without executing unsupported enemy actions" {
     const fixture = try CombatFixture.open();
     defer fixture.deinit();
+    const combat_session = @import("combat_session");
+    const view = try fixture.overlay.value.view(fixture.map.value, fixture.base.value);
     for (0..8) |index| for ([_]bool{ false, true }) |release| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.base.value, fixture.items.value, &members, 1234);
-        for (combat.progress.party.items()) |member| member.level = if (release) 99 else 1;
+        var source = try battle.State.init(fixture.base.value, fixture.items.value, &members, 1234);
+        for (0..6) |slot| source.characterMut(slot).level = if (release) 99 else 1;
         members[0].hp -= 7;
         const original = members;
-        var session_progress = combat.progress;
-        var session = try world_field.Session.open(allocator, fixture.map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, &session_progress), .south);
+        var session = try world_field.Session.open(allocator, fixture.map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, source.progress), .south);
         defer session.deinit();
         session.travel.mode = .battle;
         session.travel.selected = fixture.map.value.encounters[index].id;
         const camera = session.travel.camera;
-        var adapter: world_battle.Adapter = .{};
-        try adapter.begin(&session, &combat, fixture.overlay.value);
-        try std.testing.expectEqual(index, combat.encounter);
-        try std.testing.expectEqual(fixture.overlay.value.encounters[index].enemies.len, combat.enemyCount());
-        if (index == 3) try std.testing.expectEqual(@as(usize, 1), combat.enemySourceSlot(0));
         var draws: world.Draws = .{ .values = &.{255} };
-        _ = try adapter.tick(&session, &combat, .{ .down = true }, &draws);
-        _ = try adapter.tick(&session, &combat, .{ .confirm = true }, &draws);
-        for (0..200) |_| {
-            if (combat.phase == .escaped) break;
-            _ = try adapter.tick(&session, &combat, .{}, &draws);
+        if (!fixture.overlay.value.supports(view.encounters[index])) {
+            var adapter: world_battle.Adapter = .{};
+            defer adapter.deinit(allocator);
+            try std.testing.expectError(error.UnsupportedWorldEncounter, adapter.beginTransactional(&session, &source, fixture.overlay.value, draws, 0));
         }
-        try std.testing.expectEqual(.escaped, combat.phase);
-        try std.testing.expectEqual(release, combat.released_enemies);
-        try std.testing.expect((try adapter.tick(&session, &combat, .{ .confirm = true }, &draws)) == .returned);
+
+        // Exercise the escape rules without admitting an unsupported roster into world gameplay.
+        source.content = view;
+        source.encounter = index;
+        const fingerprint = try combat_session.fingerprint(source);
+        var scratch: [6]battle.Member = undefined;
+        var combat = try combat_session.Session.begin(.{
+            .id = "b_escape_reference",
+            .receipt = "1",
+            .content_id = fixture.map.value.id,
+            .encounter_id = view.encounters[index].id,
+            .content_fingerprint = &fingerprint,
+        }, source, &scratch, draws);
+        try std.testing.expectEqual(index, combat.state.encounter);
+        try std.testing.expectEqual(fixture.overlay.value.encounters[index].enemies.len, combat.state.enemyCount());
+        if (index == 3) try std.testing.expectEqual(@as(usize, 1), combat.state.enemySourceSlot(0));
+        try combat.tick(.{ .down = true }, &draws);
+        try combat.tick(.{ .confirm = true }, &draws);
+        for (0..200) |_| {
+            if (combat.state.phase == .escaped) break;
+            try combat.tick(.{}, &draws);
+        }
+        const result = try combat.result(draws);
+        try std.testing.expectEqual(if (release) combat_session.Outcome.released else .fled, result.outcome);
+        try std.testing.expectEqualDeep(original, scratch);
+        try session.finishBattle(if (release) .released else .fled, source.progress);
         try std.testing.expectEqualDeep(camera, session.travel.camera);
         try std.testing.expectEqualDeep(original, members);
         try std.testing.expectEqual(@as(usize, if (release) 0 else 1), draws.cursor);
@@ -941,8 +932,8 @@ test "world encounter runs actual combat and rewards then resumes without reseed
     members[0].hp -= 7;
     const hp = members[0].hp;
     const inventory = members[0].inventory;
-    var session_progress = combat.progress;
-    var session = try world_field.Session.open(allocator, fixture.map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, &session_progress), .south);
+    const initial_members = members;
+    var session = try world_field.Session.open(allocator, fixture.map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, combat.progress), .south);
     defer session.deinit();
     var values: [4096]u15 = @splat(255);
     values[0] = 0;
@@ -952,7 +943,9 @@ test "world encounter runs actual combat and rewards then resumes without reseed
     const camera = session.travel.camera;
     const random = combat.random;
     var adapter: world_battle.Adapter = .{};
-    try adapter.begin(&session, &combat, fixture.overlay.value);
+    defer adapter.deinit(allocator);
+    var receipt: u64 = 0;
+    try adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt);
     try std.testing.expectEqual(@as(u16, hp), members[0].hp);
     try std.testing.expectEqual(@as(u32, 1500), combat.progress.money);
     try std.testing.expectEqual(@as(usize, 2), combat.enemyCount());
@@ -963,28 +956,39 @@ test "world encounter runs actual combat and rewards then resumes without reseed
         if (combat.phase == .victory) break;
         if (!reward_rollback_checked and combat.active != null and combat.enemy_hp[0] == 0 and combat.enemy_hp[1] == 0 and combat.action_ticks + 1 >= combat.actionDuration()) {
             const before_reward = combat;
-            const before_members = members;
+            const before_members = adapter.transaction.?.scratch;
             const old_cursor = draws.cursor;
             draws.values = values[0..old_cursor];
-            try std.testing.expectError(error.RandomInputExhausted, adapter.tick(&session, &combat, .{}, &draws));
+            adapter.transaction.?.session.draws.values = draws.values;
+            try std.testing.expectError(error.RandomInputExhausted, adapter.tickTransactional(&session, &combat, .{}, &draws, &receipt));
             try std.testing.expectEqualDeep(before_reward, combat);
-            try std.testing.expectEqualDeep(before_members, members);
+            try std.testing.expectEqualDeep(before_members, adapter.transaction.?.scratch);
             try std.testing.expectEqual(old_cursor, draws.cursor);
             draws.values = &values;
+            adapter.transaction.?.session.draws.values = draws.values;
             @memset(values[old_cursor..], 0);
             reward_rollback_checked = true;
         }
-        if (combat.phase == .command) {
-            const target: usize = if (combat.enemy_hp[1] != 0 and combat.canAttackTarget(combat.actor, 1)) 1 else 0;
-            if (combat.canAttackTarget(combat.actor, target)) combat.queue(.{ .attack = target }) else combat.queue(.defend);
-        } else _ = try adapter.tick(&session, &combat, .{ .confirm = combat.phase == .battle_menu or combat.phase == .confirm_round }, &draws);
+        const buttons: battle.Input = switch (combat.phase) {
+            .command => if (combat.firstAttackTarget(combat.actor) != null or combat.picker.selected == .defend)
+                .{ .confirm = true }
+            else
+                .{ .down = true },
+            .target => if (combat.selection == 0 and combat.enemy_hp[1] != 0 and combat.canAttackTarget(combat.actor, 1))
+                .{ .right = true }
+            else
+                .{ .confirm = true },
+            .battle_menu, .confirm_round => .{ .confirm = true },
+            else => .{},
+        };
+        _ = try adapter.tickTransactional(&session, &combat, buttons, &draws, &receipt);
     }
     try std.testing.expectEqual(.victory, combat.phase);
     try std.testing.expect(reward_rollback_checked);
     try std.testing.expectEqual(@as(u32, 200), combat.reward_money);
     try std.testing.expectEqual(@as(u32, 1700), combat.progress.money);
     var living: usize = 0;
-    for (members, 0..) |member, index| {
+    for (combat.progress.party.items(), 0..) |member, index| {
         if (member.hp > 0) {
             living += 1;
             try std.testing.expect(combat.award_exp[index] > 0);
@@ -993,11 +997,15 @@ test "world encounter runs actual combat and rewards then resumes without reseed
     try std.testing.expect(living > 0);
     var rewarded_inventory = inventory;
     rewarded_inventory.slots[rewarded_inventory.count()] = .{ .id = .holy_crystal, .uses = 0 };
-    try std.testing.expectEqualDeep(rewarded_inventory, members[0].inventory);
+    try std.testing.expectEqualDeep(rewarded_inventory, combat.progress.party.at(0).inventory);
     try std.testing.expect(combat.drop_received);
-    const final_hp = members[0].hp;
+    try std.testing.expectEqualDeep(initial_members, members);
+    try std.testing.expectEqual(@as(u32, 1500), session.field_state.progress.money);
+    const final_hp = combat.progress.party.at(0).hp;
     const cursor = draws.cursor;
-    try std.testing.expectEqual(.returned, try adapter.tick(&session, &combat, .{ .confirm = true }, &draws));
+    try std.testing.expectEqual(.returned, try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt));
+    try std.testing.expectEqual(@as(u64, 1), receipt);
+    try std.testing.expectEqualDeep(rewarded_inventory, members[0].inventory);
     try std.testing.expectEqualDeep(camera, session.travel.camera);
     try std.testing.expectEqual(@as(u16, final_hp), session.field_state.progress.party.at(0).hp);
     try std.testing.expectEqual(@as(u32, 1700), session.field_state.progress.money);
@@ -1006,7 +1014,7 @@ test "world encounter runs actual combat and rewards then resumes without reseed
     try std.testing.expectEqualDeep(random, combat.random);
     try std.testing.expectEqualStrings("bonbon", combat.content.enemies[0].id);
     try std.testing.expectEqual(.world, session.travel.mode);
-    try std.testing.expectError(error.WorldBattleNotReady, adapter.tick(&session, &combat, .{ .confirm = true }, &draws));
+    try std.testing.expectError(error.WorldBattleNotReady, adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt));
     try std.testing.expectEqual(@as(u32, 1700), session.field_state.progress.money);
 }
 
@@ -1015,40 +1023,54 @@ test "world battle replay exhaustion preserves owned state and cursors" {
     defer fixture.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.base.value, fixture.items.value, &members, 1234);
-    var session_progress = combat.progress;
-    var session = try world_field.Session.open(allocator, fixture.map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, &session_progress), .south);
+    var session = try world_field.Session.open(allocator, fixture.map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, combat.progress), .south);
     defer session.deinit();
     var draws: world.Draws = .{ .values = &.{ 0, 4095 } };
     try armBattle(&session, &draws);
     var adapter: world_battle.Adapter = .{};
+    defer adapter.deinit(allocator);
+    var receipt: u64 = 0;
     const before_members = members;
     session.travel.selected = "world_b_encounter_2";
-    try adapter.begin(&session, &combat, fixture.overlay.value);
-    _ = try adapter.tick(&session, &combat, .{ .confirm = true }, &draws);
-    for (0..6) |_| combat.queue(.defend);
-    _ = try adapter.tick(&session, &combat, .{ .confirm = true }, &draws);
+    try adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt);
+    _ = try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt);
+    for (0..combat.partyCount()) |_| {
+        try std.testing.expectEqual(.command, combat.phase);
+        if (combat.picker.selected != .defend)
+            _ = try adapter.tickTransactional(&session, &combat, .{ .down = true }, &draws, &receipt);
+        _ = try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt);
+    }
+    try std.testing.expectEqual(.confirm_round, combat.phase);
+    _ = try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt);
     const before = combat;
-    try std.testing.expectError(error.RandomInputExhausted, adapter.tick(&session, &combat, .{}, &draws));
+    try std.testing.expectError(error.RandomInputExhausted, adapter.tickTransactional(&session, &combat, .{}, &draws, &receipt));
     try std.testing.expectEqualDeep(before, combat);
     try std.testing.expectEqualDeep(before_members, members);
     try std.testing.expectEqual(@as(usize, 2), draws.cursor);
+    try std.testing.expectEqual(@as(u64, 0), receipt);
 }
 
 test "world battle Run and Let go resolve through combat while defeat never heals or restarts" {
     const fixture = try CombatFixture.open();
     defer fixture.deinit();
-    for (0..3) |scenario| {
-        var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.base.value, fixture.items.value, &members, 1234);
+    for (0..4) |scenario| {
+        var members: [6]battle.Member = @splat(.{ .id = "", .name = "", .hp = 0, .max_hp = 0, .status = .unconscious, .rune_charges = @splat(0), .max_rune_charges = @splat(0) });
+        var battle_content = fixture.base.value;
+        if (scenario == 3) {
+            battle_content.initial_party = battle_content.initial_party.?[0..3];
+            battle_content.party_positions = battle_content.party_positions[0..3];
+        }
+        const count = battle_content.initialPartyCount();
+        var combat = try battle.State.init(battle_content, fixture.items.value, members[0..count], 1234);
         combat.progress.money = 1500;
         if (scenario == 1) {
-            for (combat.progress.party.items()) |member| member.level = 20;
+            for (0..combat.partyCount()) |member| combat.characterMut(member).level = 20;
         }
         if (scenario == 2) for (&members) |*member| {
             member.hp = 1;
         };
-        var session_progress = combat.progress;
-        var session = try world_field.Session.open(allocator, fixture.map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, &session_progress), .south);
+        const initial_members = members;
+        var session = try world_field.Session.open(allocator, fixture.map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, combat.progress), .south);
         defer session.deinit();
         var values: [4096]u15 = @splat(255);
         values[0] = 0;
@@ -1058,35 +1080,44 @@ test "world battle Run and Let go resolve through combat while defeat never heal
         const original_encounter = combat.encounter;
         const camera = session.travel.camera;
         var adapter: world_battle.Adapter = .{};
-        try adapter.begin(&session, &combat, fixture.overlay.value);
-        _ = try adapter.tick(&session, &combat, .{ .cancel = true }, &draws);
+        defer adapter.deinit(allocator);
+        var receipt: u64 = 0;
+        try adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt);
+        _ = try adapter.tickTransactional(&session, &combat, .{ .cancel = true }, &draws, &receipt);
         try std.testing.expectEqual(.battle_menu, combat.phase);
-        if (scenario < 2) {
-            _ = try adapter.tick(&session, &combat, .{ .down = true }, &draws);
-            _ = try adapter.tick(&session, &combat, .{ .confirm = true }, &draws);
+        if (scenario != 2) {
+            _ = try adapter.tickTransactional(&session, &combat, .{ .down = true }, &draws, &receipt);
+            _ = try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt);
             for (0..200) |_| {
                 if (combat.phase == .escaped) break;
-                _ = try adapter.tick(&session, &combat, .{}, &draws);
+                _ = try adapter.tickTransactional(&session, &combat, .{}, &draws, &receipt);
             }
             try std.testing.expectEqual(.escaped, combat.phase);
             try std.testing.expectEqual(scenario == 1, combat.released_enemies);
             try std.testing.expectEqual(@as(usize, if (scenario == 1) 2 else 3), draws.cursor);
-            try std.testing.expectEqual(.returned, try adapter.tick(&session, &combat, .{ .confirm = true }, &draws));
+            try std.testing.expectEqual(.returned, try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt));
+            try std.testing.expectEqual(@as(u64, 1), receipt);
             try std.testing.expectEqual(original_encounter, combat.encounter);
             try std.testing.expectEqualDeep(camera, session.travel.camera);
             try std.testing.expectEqual(@as(u32, 1500), session.field_state.progress.money);
             try std.testing.expectEqual(@as(u16, 0), session.travel.travel_counter);
+            try std.testing.expectEqualDeep(initial_members[0..count], members[0..count]);
         } else {
             for (0..10000) |_| {
                 if (combat.phase == .defeat) break;
-                if (combat.phase == .command) combat.queue(.defend) else _ = try adapter.tick(&session, &combat, .{ .confirm = combat.phase == .battle_menu or combat.phase == .confirm_round }, &draws);
+                const buttons: battle.Input = switch (combat.phase) {
+                    .battle_menu, .confirm_round => .{ .confirm = true },
+                    .command => if (combat.picker.selected == .defend) .{ .confirm = true } else .{ .down = true },
+                    else => .{},
+                };
+                _ = try adapter.tickTransactional(&session, &combat, buttons, &draws, &receipt);
             }
             try std.testing.expectEqual(.defeat, combat.phase);
-            const before = members;
             const cursor = draws.cursor;
-            try std.testing.expectEqual(.defeated, try adapter.tick(&session, &combat, .{ .confirm = true }, &draws));
-            try std.testing.expectEqualDeep(before, members);
+            try std.testing.expectEqual(.defeated, try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt));
+            try std.testing.expectEqualDeep(initial_members, members);
             try std.testing.expectEqual(cursor, draws.cursor);
+            try std.testing.expectEqual(@as(u64, 0), receipt);
             try std.testing.expectEqual(.battle, session.travel.mode);
             try std.testing.expectEqual(@as(u32, 1500), session.field_state.progress.money);
         }
@@ -1119,7 +1150,7 @@ test "world viewport, idle and start-step double clock, visible water sweep and 
     defer art.deinit();
     const map = try content();
     defer map.deinit();
-    const Step = struct { key: u16, camera: world.Point, origin: world.PixelPoint, heading: u2, remaining: u8, travel_counter: u16, clip: u8, frame: u8, ticks: u16, counter: u32, water: u16, cells_sha256: ?[]const u8, pixels_sha256: ?[]const u8 };
+    const Step = struct { key: u16, camera: world.Cell, origin: world.PixelPoint, heading: u2, remaining: u8, travel_counter: u16, clip: u8, frame: u8, ticks: u16, counter: u32, water: u16, cells_sha256: ?[]const u8, pixels_sha256: ?[]const u8 };
     const Case = struct { name: []const u8, x: i32, y: i32, counter: u32, speed: u8, steps: []const Step };
     const cases = try std.json.parseFromSlice([]const Case, allocator, @embedFile("fixtures/world_visual_steps.json"), .{});
     defer cases.deinit();
@@ -1223,8 +1254,7 @@ test "transactional Bribe charges the party only after the escape commits" {
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.base.value, fixture.items.value, &members, 1234);
     combat.progress.money = 600;
-    var session_progress = combat.progress;
-    var session = try world_field.Session.open(allocator, fixture.map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, &session_progress), .south);
+    var session = try world_field.Session.open(allocator, fixture.map.value, fixture.rooms.value, field.State.init(fixture.rooms.value, combat.progress), .south);
     defer session.deinit();
     session.travel.mode = .battle;
     session.travel.selected = fixture.map.value.encounters[1].id;

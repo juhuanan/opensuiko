@@ -45,7 +45,7 @@ test "Dagon actor admission refuses missing body art before custody" {
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     const graphics = try alloc.dupe(battle.UniteGraphic, data.unite_graphics);
@@ -64,7 +64,7 @@ test "Dagon actor admission completes all six G formations with ordinary and poi
     const actors = try library(alloc);
     const base = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
     const effects = try scenes(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var cases: usize = 0;
     for (base.encounters, 0..) |entry, index| {
         if (!std.mem.startsWith(u8, entry.id, "area_g_")) continue;
@@ -122,7 +122,7 @@ test "Dagon actor admission receives ordinary critical dodged lethal and counter
     } else return error.MissingDagonFormation;
     data.encounters = data.encounters[index..][0..1];
     const effects = try scenes(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for (0..5) |scenario| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -168,7 +168,7 @@ test "Dagon actor special preserves half damage poison spin return and primary-c
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const request = actors.counterPacket().?.meleeEnemy("dagon").?.special.?.return_camera.?;
     const desired = [4][3]i32{ request.target.focus, request.target.angles, request.target.translation, request.target.scale };
     for (0..6) |target| for (0..6) |mode| {
@@ -183,8 +183,8 @@ test "Dagon actor special preserves half damage poison spin return and primary-c
             member.status = .healthy;
         }
         if (mode == 1) state.actions[target] = .defend;
-        if (mode == 2) state.actor_conditions[target].protection_rounds = 2;
-        if (mode == 3) state.progress.party.at(target).rune = data.systems.?.runeIndex("turtle").?;
+        if (mode == 2) state.protection[target] = 2;
+        if (mode == 3) state.characterMut(target).rune = data.systems.?.runeIndex("turtle").?;
         if (mode == 5) {
             members[target].hp = 1;
             members[target].inventory.slots = @splat(null);
@@ -210,7 +210,7 @@ test "Dagon actor special preserves half damage poison spin return and primary-c
                     if (contact == null) contact = at;
                     try std.testing.expectEqual(@as(u32, amount), playback.amount);
                     try std.testing.expect(state.unite_vm.actors[owner].signals & 2 != 0);
-                    saw_poison = saw_poison or (state.party_knockouts[target].prior_status orelse members[target].status) == .poisoned;
+                    saw_poison = saw_poison or (state.knockout_status[target] orelse members[target].status) == .poisoned;
                 }
                 if (playback.action != null and playback.action.?.stage == .returning and returned == null) {
                     returned = state.camera_ticks;
@@ -245,7 +245,7 @@ test "Dagon actor AI uses modulo thresholds and refuses stale source bindings" {
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for ([_]u15{ 75, 76, 100, 32767 }) |secondary| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -289,7 +289,7 @@ test "Dagon actor primary HP and yielded recipient poison roll back the complete
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);
@@ -327,7 +327,7 @@ test "Dagon actor ordinary and special finish full coordinator rounds" {
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for ([_]bool{ false, true }) |special| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);

@@ -104,8 +104,8 @@ test "stale formation and entry identities fail closed" {
 }
 
 const Fixture = struct {
-    content: std.json.Parsed(engine.Content),
-    items: std.json.Parsed(field.items.Rules),
+    content: engine.ParsedContent,
+    items: field.items.ParsedRules,
     members: [6]engine.Member = undefined,
     scratch: [6]engine.Member = undefined,
     source: engine.State = undefined,
@@ -119,7 +119,7 @@ const Fixture = struct {
         defer allocator.free(bytes);
         var result: Fixture = .{
             .content = try engine.load(allocator, bytes),
-            .items = try field.items.load(allocator, field.items.json),
+            .items = try field.items.load(allocator, field.items.zon),
         };
         errdefer result.deinit();
         result.profiles = try allocator.dupe(engine.Profile, result.content.value.enemies);

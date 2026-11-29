@@ -38,7 +38,7 @@ test "Item actor schema31 validates source clips timing and legacy omission" {
 test "Item actors retain self healing ineffective recovery and Incense hold through real ticks" {
     const parsed = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.json"));
     defer parsed.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     try std.testing.expectEqual(@as(usize, 44), parsed.value.party.len);
     for (parsed.value.party) |profile| for ([_]h.field.items.Id{ .medicine, .antitoxin, .dragon_seal_incense }) |id| {
@@ -123,8 +123,8 @@ test "Item actor frozen body copies share source positions scale tint and opacit
         }
         const captured = combat.medicine_action.?;
         for (0..6) |member| {
-            combat.actor_transforms[member].world_offset = .{ .x = 100, .y = -50, .z = 20 };
-            combat.actor_transforms[member].scale_q12 = 8192;
+            combat.actor_world_offsets[member] = .{ .x = 100, .y = -50, .z = 20 };
+            combat.actor_sizes[member] = 8192;
         }
         const effect = fixture.items.value.consumable(id).?.battle.?;
         for (0..29) |age| {

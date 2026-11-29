@@ -21,6 +21,7 @@
 //! stance is a proven status pose; other status poses stay unsupported.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
 
 pub const schema = "suikoden-combat-pose-families/1";
@@ -144,13 +145,10 @@ pub const LoadError = error{
 
 pub const Catalogue = struct {
     allocator: std.mem.Allocator,
-    parsed: std.json.Parsed(Packet),
+    parsed: zon_load.Parsed(Packet),
 
     pub fn load(allocator: std.mem.Allocator, json: []const u8) !Catalogue {
-        const parsed = std.json.parseFromSlice(Packet, allocator, json, .{
-            .ignore_unknown_fields = true,
-            .allocate = .alloc_always,
-        }) catch |err| {
+        const parsed = zon_load.parseWire(Packet, allocator, json, .{ .ignore_unknown_fields = true }) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             return error.InvalidPacket;
         };

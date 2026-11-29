@@ -46,7 +46,7 @@ pub fn acceptsDirections(self: Entry) bool {
     return self.message != .fixed_notice;
 }
 
-pub fn textFor(self: Entry, packet: visual.Packet) !audience.Text {
+pub fn textFor(self: Entry, packet: visual.Packet) !dialogue.Text {
     return messageFor(packet, self.message);
 }
 
@@ -93,13 +93,13 @@ pub const Sampler = struct {
     }
 };
 
-const audience = @import("opening").audience;
+const dialogue = @import("field_dialogue");
 const visual = @import("dice_presentation");
 const Entry = @This();
 pub const Dialogue = struct {
     phase: enum { allocate, opening, submit, reading, request_close, closing, finished } = .allocate,
     remaining: u8 = 0,
-    text: audience.TextState = .{ .pace = 0 },
+    text: dialogue.TextState = .{ .pace = 0 },
     current_pace: u8 = 0,
     page_hold_updates: u8 = 0,
 
@@ -118,7 +118,7 @@ pub const Dialogue = struct {
             .submit => {
                 const message = try flow.textFor(packet);
                 self.current_pace = packet.entry_layout.pacing[speed].normal;
-                self.text = audience.TextState.start(message, self.current_pace);
+                self.text = dialogue.TextState.start(message, self.current_pace);
                 self.phase = .reading;
             },
             .reading => {
@@ -176,7 +176,7 @@ pub const Dialogue = struct {
     }
 };
 
-pub fn messageFor(packet: visual.Packet, message: Message) !audience.Text {
+pub fn messageFor(packet: visual.Packet, message: Message) !dialogue.Text {
     return switch (message) {
         .rules_question => packet.entry_messages.rules_question,
         .rules => packet.entry_messages.rules,

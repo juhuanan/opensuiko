@@ -1,3 +1,4 @@
+const zon_load = @import("zon_load");
 const std = @import("std");
 const battle = @import("battle");
 const events = @import("event_runtime");
@@ -10,8 +11,8 @@ const data = @import("middle_assets").item_progression;
 const allocator = std.testing.allocator;
 
 const Loaded = struct {
-    packet: std.json.Parsed(items.catalogue.Packet),
-    asset: std.json.Parsed(progression.Asset),
+    packet: zon_load.Parsed(items.catalogue.Packet),
+    asset: zon_load.Parsed(progression.Asset),
 
     fn deinit(self: *Loaded) void {
         self.asset.deinit();
@@ -20,7 +21,7 @@ const Loaded = struct {
 };
 
 fn load() !Loaded {
-    const packet = try items.catalogue.load(allocator, item_data.json);
+    const packet = try items.catalogue.load(allocator, item_data.zon);
     errdefer packet.deinit();
     return .{ .packet = packet, .asset = try progression.open(allocator, data.json, packet.value) };
 }
@@ -47,17 +48,19 @@ const catalogue = [_]battle.systems.Equipment{
 
 fn memberRecord(id: []const u8) battle.OwnedMember {
     return .{
-        .id = id,
-        .name = id,
-        .hp = 40,
-        .max_hp = 40,
-        .status = .healthy,
-        .rune_charges = @splat(0),
-        .max_rune_charges = @splat(0),
-        .inventory = .{},
+        .member = .{
+            .id = id,
+            .name = id,
+            .hp = 40,
+            .max_hp = 40,
+            .status = .healthy,
+            .rune_charges = @splat(0),
+            .max_rune_charges = @splat(0),
+            .inventory = .{},
+        },
         .level = 1,
         .experience = 0,
-        .base_stats = .{ .attack = 10, .defense = 9, .skill = 8, .speed = 7 },
+        .stats = .{ .attack = 10, .defense = 9, .skill = 8, .speed = 7 },
         .weapon_level = 1,
         .loadout = .{},
         .rune = null,
@@ -71,17 +74,17 @@ fn depositSnapshot() party.Snapshot {
         .receipt = "middle-battle-receipt",
         .baseline_revision = 7,
     };
-    snapshot.members[0] = memberRecord("hero");
-    snapshot.extras[0] = .{ .member_id = "hero" };
+    snapshot.members[0] = battle.OwnedCharacter.fromOwned(memberRecord("hero"));
+    snapshot.members[0].?.extra = .{ .member_id = "hero" };
     snapshot.eligible[0] = true;
     snapshot.active[0] = "hero";
     var pahn = memberRecord("pahn");
-    pahn.inventory.slots[0] = .{ .id = .bandanna, .uses = 0 };
-    pahn.inventory.slots[1] = .{ .id = .medicine, .uses = 2 };
-    pahn.inventory.slots[2] = .{ .id = .bandanna, .uses = 0 };
+    pahn.member.inventory.slots[0] = .{ .id = .bandanna, .uses = 0 };
+    pahn.member.inventory.slots[1] = .{ .id = .medicine, .uses = 2 };
+    pahn.member.inventory.slots[2] = .{ .id = .bandanna, .uses = 0 };
     pahn.loadout.head = 0;
-    snapshot.members[1] = pahn;
-    snapshot.extras[1] = .{ .member_id = "pahn" };
+    snapshot.members[1] = battle.OwnedCharacter.fromOwned(pahn);
+    snapshot.members[1].?.extra = .{ .member_id = "pahn" };
     return snapshot;
 }
 
@@ -215,13 +218,13 @@ test "Pahn deposits eligible entries backward while his equipped bandanna remain
     var snapshot = depositSnapshot();
     const proposal = try progression.planDeposit(loaded.asset.value, loaded.packet.value, id, facts(&story), snapshot, &catalogue);
     try std.testing.expectEqual(@as(u8, 2), proposal.transferred);
-    try std.testing.expectEqual(@as(usize, 3), snapshot.members[1].?.inventory.count());
+    try std.testing.expectEqual(@as(usize, 3), snapshot.members[1].?.owned.member.inventory.count());
     try progression.commitDeposit(loaded.asset.value, loaded.packet.value, &snapshot, &catalogue, proposal);
-    const bag = snapshot.members[1].?.inventory;
+    const bag = snapshot.members[1].?.owned.member.inventory;
     try std.testing.expectEqual(@as(usize, 1), bag.count());
     try std.testing.expectEqual(@as(u16, 1), snapshot.storage.quantity(.bandanna));
     try std.testing.expectEqual(@as(u16, 1), snapshot.storage.quantity(.medicine));
-    try std.testing.expectEqual(@as(?usize, 0), snapshot.members[1].?.loadout.head);
+    try std.testing.expectEqual(@as(?usize, 0), snapshot.members[1].?.owned.loadout.head);
 }
 
 test "a full warehouse rejects the whole deposit without partial item movement" {

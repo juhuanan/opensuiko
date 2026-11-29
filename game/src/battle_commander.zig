@@ -23,7 +23,7 @@ pub const Event = enum { none, orders, recipient };
 pub const Playback = struct {
     id: []const u8 = "beast_commander",
     owner: u8,
-    recipient: ?u8,
+    recipient: ?u8 = null,
     start_at: u32,
     action: ?Action = null,
     controller_done: bool = false,
@@ -33,7 +33,7 @@ pub const Playback = struct {
 };
 pub const Action = struct {
     owner: u8,
-    recipient: ?u8,
+    recipient: ?u8 = null,
     launched: bool = false,
 
     pub fn begin(binding: Binding, runtime: *host.Runtime, owner: u8, recipient: ?u8) !Action {

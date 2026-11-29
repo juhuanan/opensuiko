@@ -1,6 +1,7 @@
 //! Focused item-ledger gates: reviewed item/shared identity binding, atomic
 //! ordinary-item publication, seven-slot shared ledger receipts, stale and
 //! duplicate rejection, and restart replay for a one-member and a full party.
+const zon_load = @import("zon_load");
 const std = @import("std");
 const battle = @import("battle");
 const field = @import("field");
@@ -12,7 +13,7 @@ const ledger = ledger_mod.ledger;
 const journal = ledger_mod.journal;
 const publish = ledger_mod.publish;
 
-const asset_bytes = @import("campaign_policies_data").item_ledger.json;
+const asset_bytes = @import("campaign_policies_data").item_ledger.zon;
 
 const catalogue = [_]battle.systems.Equipment{
     .{ .id = "bandanna", .name = "Bandanna", .bonuses = @splat(0), .category = .head },
@@ -44,22 +45,24 @@ fn stack(id: field.items.Id, uses: u16) field.items.Stack {
 
 fn memberRecord(id: []const u8, bag: []const field.items.Stack) battle.OwnedMember {
     var owned: battle.OwnedMember = .{
-        .id = id,
-        .name = id,
-        .hp = 10,
-        .max_hp = 10,
-        .status = .healthy,
-        .rune_charges = @splat(0),
-        .max_rune_charges = @splat(0),
-        .inventory = .{},
+        .member = .{
+            .id = id,
+            .name = id,
+            .hp = 10,
+            .max_hp = 10,
+            .status = .healthy,
+            .rune_charges = @splat(0),
+            .max_rune_charges = @splat(0),
+            .inventory = .{},
+        },
         .level = 1,
         .experience = 0,
-        .base_stats = .{ .attack = 1, .defense = 1, .skill = 1, .speed = 1 },
+        .stats = .{ .attack = 1, .defense = 1, .skill = 1, .speed = 1 },
         .weapon_level = 1,
         .loadout = .{},
         .rune = null,
     };
-    for (bag, 0..) |entry, index| owned.inventory.slots[index] = entry;
+    for (bag, 0..) |entry, index| owned.member.inventory.slots[index] = entry;
     return owned;
 }
 
@@ -77,8 +80,8 @@ const Fixture = struct {
             .baseline_revision = revision,
         };
         for (self.ids, 0..) |id, index| {
-            snapshot.members[index] = memberRecord(id, self.bags[index]);
-            snapshot.extras[index] = .{ .member_id = id };
+            snapshot.members[index] = battle.OwnedCharacter.fromOwned(memberRecord(id, self.bags[index]));
+            snapshot.members[index].?.extra = .{ .member_id = id };
             snapshot.eligible[index] = true;
             snapshot.active[index] = id;
         }
@@ -90,7 +93,7 @@ fn emptyBag() []const field.items.Stack {
     return &.{};
 }
 
-fn loadPacket() !std.json.Parsed(packet.Packet) {
+fn loadPacket() !zon_load.Parsed(packet.Packet) {
     return packet.load(std.testing.allocator, asset_bytes);
 }
 
@@ -109,7 +112,7 @@ fn sameSnapshot(a: party.Snapshot, b: party.Snapshot) bool {
 }
 
 fn bagTag(snapshot: party.Snapshot, member_index: usize, slot: usize) []const u8 {
-    return @tagName(snapshot.members[member_index].?.inventory.slots[slot].?.id);
+    return @tagName(snapshot.members[member_index].?.owned.member.inventory.slots[slot].?.id);
 }
 
 test "packet pins all 179 reviewed identities and the runtime controller split" {
@@ -269,16 +272,16 @@ test "ordinary item operations and shared acquisition publish atomically" {
 
     // The medicine moved hero -> gremio, was deposited into the warehouse and
     // withdrawn as a fresh normal-use entry.
-    try std.testing.expectEqual(@as(usize, 2), state.snapshot.members[0].?.inventory.count());
+    try std.testing.expectEqual(@as(usize, 2), state.snapshot.members[0].?.owned.member.inventory.count());
     try std.testing.expectEqualStrings("bandanna", bagTag(state.snapshot, 0, 0));
     try std.testing.expectEqualStrings("water_rune_piece", bagTag(state.snapshot, 0, 1));
-    try std.testing.expectEqual(@as(usize, 1), state.snapshot.members[1].?.inventory.count());
+    try std.testing.expectEqual(@as(usize, 1), state.snapshot.members[1].?.owned.member.inventory.count());
     try std.testing.expectEqualStrings("medicine", bagTag(state.snapshot, 1, 0));
-    try std.testing.expectEqual(@as(u16, 5), state.snapshot.members[1].?.inventory.slots[0].?.uses);
+    try std.testing.expectEqual(@as(u16, 5), state.snapshot.members[1].?.owned.member.inventory.slots[0].?.uses);
     try std.testing.expectEqual(@as(u16, 0), state.snapshot.storage.quantity(.medicine));
     // The equipment owner kept the bag entry; the loadout points at the
     // catalogue entry, exactly like the existing controller.
-    try std.testing.expectEqual(@as(?usize, 0), state.snapshot.members[0].?.loadout.head);
+    try std.testing.expectEqual(@as(?usize, 0), state.snapshot.members[0].?.owned.loadout.head);
     // The shared slot holds the reviewed stable id, not a runtime tag.
     try std.testing.expectEqualStrings("suiko_map", state.snapshot.shared[0].?);
     try std.testing.expectEqual(@as(?[]const u8, null), state.snapshot.shared[1]);
@@ -292,8 +295,8 @@ test "ordinary item operations and shared acquisition publish atomically" {
     try std.testing.expectEqual(baseline.followers, state.snapshot.followers);
     try std.testing.expectEqual(baseline.scene_order, state.snapshot.scene_order);
     try std.testing.expectEqual(baseline.eligible, state.snapshot.eligible);
-    try std.testing.expectEqual(baseline.members[0].?.hp, state.snapshot.members[0].?.hp);
-    try std.testing.expectEqualStrings(baseline.extras[0].?.member_id, state.snapshot.extras[0].?.member_id);
+    try std.testing.expectEqual(baseline.members[0].?.owned.member.hp, state.snapshot.members[0].?.owned.member.hp);
+    try std.testing.expectEqualStrings(baseline.members[0].?.extra.member_id, state.snapshot.members[0].?.extra.member_id);
 }
 
 test "a failure anywhere in the journal publishes nothing" {
@@ -320,7 +323,7 @@ test "a failure anywhere in the journal publishes nothing" {
     try std.testing.expect(sameSnapshot(before, state.snapshot));
     try std.testing.expectEqual(before_revision, state.revision);
     try std.testing.expectEqual(@as(u8, 0), state.receipts.len);
-    try std.testing.expectEqual(@as(usize, 1), state.snapshot.members[0].?.inventory.count());
+    try std.testing.expectEqual(@as(usize, 1), state.snapshot.members[0].?.owned.member.inventory.count());
     try std.testing.expectEqualStrings("medicine", bagTag(state.snapshot, 1, 0));
 }
 
@@ -340,7 +343,7 @@ test "full, locked and unbound cases fail with typed errors and no mutation" {
     var state = try owners.State.init(try (Fixture{ .ids = &ids, .bags = &bags }).build(1));
     // An unconverted urn is identified=false, and the runtime allows that only
     // for decorations; the transfer predicate then demands identification.
-    state.snapshot.members[0].?.inventory.slots[1].?.identified = false;
+    state.snapshot.members[0].?.owned.member.inventory.slots[1].?.identified = false;
     const before = state.snapshot;
 
     const cases = [_]struct { expected: anyerror, command: journal.Command }{
@@ -426,8 +429,8 @@ test "a locked slot and an equipped item are rejected before mutation" {
         .{ .kind = .equip, .member = "hero", .slot = 0, .item = "bandanna", .character_type = lowBit(maskOf(p, "bandanna")) },
     };
     _ = try publish.publish(p, &state, .{}, catalogue_slice, document(&equip_head, "receipt-equip-head", 1));
-    try std.testing.expectEqual(@as(?usize, 0), state.snapshot.members[0].?.loadout.head);
-    state.snapshot.extras[0].?.locked_equipment[0] = true;
+    try std.testing.expectEqual(@as(?usize, 0), state.snapshot.members[0].?.owned.loadout.head);
+    state.snapshot.members[0].?.extra.locked_equipment[0] = true;
     const locked_before = state.snapshot;
 
     const locked = [_]journal.Command{
@@ -449,7 +452,7 @@ test "a locked slot and an equipped item are rejected before mutation" {
         .{ .kind = .equip, .member = "hero", .slot = 1, .item = "tunic", .character_type = lowBit(maskOf(p, "tunic")) },
     };
     _ = try publish.publish(p, &state, .{}, catalogue_slice, document(&equip_body, "receipt-equip", 3));
-    try std.testing.expectEqual(@as(?usize, 2), state.snapshot.members[0].?.loadout.body);
+    try std.testing.expectEqual(@as(?usize, 2), state.snapshot.members[0].?.owned.loadout.body);
     const worn_before = state.snapshot;
     const worn = [_]journal.Command{
         .{ .kind = .discard, .member = "hero", .slot = 1 },
@@ -559,10 +562,10 @@ test "one-member restart replays the journal and keeps future operations working
     try std.testing.expectEqual(owners.stateDigest(published), owners.stateDigest(restored.snapshot));
     try std.testing.expectEqualStrings(published.receipt, restored.snapshot.receipt);
     try std.testing.expectEqual(@as(u8, 1), restored.receipts.len);
-    try std.testing.expectEqual(@as(usize, 2), restored.snapshot.members[0].?.inventory.count());
+    try std.testing.expectEqual(@as(usize, 2), restored.snapshot.members[0].?.owned.member.inventory.count());
     try std.testing.expectEqualStrings("bandanna", bagTag(restored.snapshot, 0, 0));
     try std.testing.expectEqual(@as(u16, 1), restored.snapshot.storage.quantity(.medicine));
-    try std.testing.expectEqual(@as(?usize, 0), restored.snapshot.members[0].?.loadout.head);
+    try std.testing.expectEqual(@as(?usize, 0), restored.snapshot.members[0].?.owned.loadout.head);
     try std.testing.expectEqualStrings("suiko_map", restored.snapshot.shared[0].?);
     try std.testing.expectEqual(@as(?[]const u8, null), restored.snapshot.shared[1]);
     // Roster ownership is untouched by the restore.
@@ -618,14 +621,14 @@ test "full-party restart preserves duplicate-label identities and later operatio
     try std.testing.expectEqual(owners.stateDigest(published), owners.stateDigest(restored.snapshot));
     try std.testing.expectEqualStrings("mathiu_s_letter__source_90", restored.snapshot.shared[0].?);
     try std.testing.expectEqualStrings("mathiu_s_letter__source_179", restored.snapshot.shared[1].?);
-    try std.testing.expectEqual(@as(usize, 2), restored.snapshot.members[5].?.inventory.count());
+    try std.testing.expectEqual(@as(usize, 2), restored.snapshot.members[5].?.owned.member.inventory.count());
     try std.testing.expectEqualStrings("bandanna", bagTag(restored.snapshot, 5, 0));
     try std.testing.expectEqualStrings("medicine", bagTag(restored.snapshot, 5, 1));
-    try std.testing.expectEqual(@as(?usize, 0), restored.snapshot.members[5].?.loadout.head);
+    try std.testing.expectEqual(@as(?usize, 0), restored.snapshot.members[5].?.owned.loadout.head);
     // Every roster slot keeps its identity and its own bag.
     for (ids, 0..) |id, index| {
-        try std.testing.expectEqualStrings(id, restored.snapshot.members[index].?.id);
-        try std.testing.expectEqualStrings(id, restored.snapshot.extras[index].?.member_id);
+        try std.testing.expectEqualStrings(id, restored.snapshot.members[index].?.owned.member.id);
+        try std.testing.expectEqualStrings(id, restored.snapshot.members[index].?.extra.member_id);
     }
 
     const next = [_]journal.Command{
@@ -637,7 +640,7 @@ test "full-party restart preserves duplicate-label identities and later operatio
     try std.testing.expectEqualStrings("mathiu_s_letter__source_179", restored.snapshot.shared[0].?);
     try std.testing.expectEqual(@as(?[]const u8, null), restored.snapshot.shared[1]);
     try std.testing.expectEqualStrings("medicine", bagTag(restored.snapshot, 1, 0));
-    try std.testing.expectEqual(@as(u16, 6), restored.snapshot.members[1].?.inventory.slots[0].?.uses);
+    try std.testing.expectEqual(@as(u16, 6), restored.snapshot.members[1].?.owned.member.inventory.slots[0].?.uses);
     try std.testing.expectEqual(@as(u16, 0), restored.snapshot.storage.quantity(.medicine));
 }
 
@@ -657,9 +660,9 @@ test "equipment locks and weapon fragments stay distinct sidecar owners" {
         .{ .kind = .apply_fragment, .member = "hero", .slot = 0, .other = "gremio" },
     };
     _ = try publish.publish(p, &state, .{}, catalogue_slice, document(&apply_water, "receipt-fragment-water", 1));
-    try std.testing.expectEqual(.water, state.snapshot.extras[1].?.weapon_element);
-    try std.testing.expectEqual(@as(u8, 1), state.snapshot.extras[1].?.weapon_fragments[1]);
-    try std.testing.expectEqual(@as(usize, 1), state.snapshot.members[0].?.inventory.count());
+    try std.testing.expectEqual(.water, state.snapshot.members[1].?.extra.weapon_element);
+    try std.testing.expectEqual(@as(u8, 1), state.snapshot.members[1].?.extra.weapon_fragments[1]);
+    try std.testing.expectEqual(@as(usize, 1), state.snapshot.members[0].?.owned.member.inventory.count());
     try std.testing.expectEqualStrings("earth_rune_piece", bagTag(state.snapshot, 0, 0));
 
     // A different element needs an explicit confirmation.
@@ -673,26 +676,26 @@ test "equipment locks and weapon fragments stay distinct sidecar owners" {
         .{ .kind = .apply_fragment, .member = "hero", .slot = 0, .other = "gremio", .replace = true },
     };
     _ = try publish.publish(p, &state, .{}, catalogue_slice, document(&replace_earth, "receipt-fragment-replace", 2));
-    try std.testing.expectEqual(.earth, state.snapshot.extras[1].?.weapon_element);
-    try std.testing.expectEqual(@as(u8, 1), state.snapshot.extras[1].?.weapon_fragments[4]);
-    try std.testing.expectEqual(@as(u8, 0), state.snapshot.extras[1].?.weapon_fragments[1]);
+    try std.testing.expectEqual(.earth, state.snapshot.members[1].?.extra.weapon_element);
+    try std.testing.expectEqual(@as(u8, 1), state.snapshot.members[1].?.extra.weapon_fragments[4]);
+    try std.testing.expectEqual(@as(u8, 0), state.snapshot.members[1].?.extra.weapon_fragments[1]);
 
     // Nine is the source cap for one element.
-    state.snapshot.extras[1].?.weapon_fragments[4] = 9;
+    state.snapshot.members[1].?.extra.weapon_fragments[4] = 9;
     const hero_bag_again = [_]field.items.Stack{stack(.earth_rune_piece, 0)};
-    state.snapshot.members[0].?.inventory.slots[0] = hero_bag_again[0];
+    state.snapshot.members[0].?.owned.member.inventory.slots[0] = hero_bag_again[0];
     const limit = [_]journal.Command{
         .{ .kind = .apply_fragment, .member = "hero", .slot = 0, .other = "gremio" },
     };
     try std.testing.expectError(error.WeaponPieceLimit, publish.publish(p, &state, .{}, catalogue_slice, document(&limit, "receipt-fragment-limit", 3)));
 
-    state.snapshot.members[0].?.inventory.slots[0] = stack(.fire_rune_piece, 0);
+    state.snapshot.members[0].?.owned.member.inventory.slots[0] = stack(.fire_rune_piece, 0);
     const replace_fire = [_]journal.Command{
         .{ .kind = .apply_fragment, .member = "hero", .slot = 0, .other = "gremio", .replace = true },
     };
     _ = try publish.publish(p, &state, .{}, catalogue_slice, document(&replace_fire, "receipt-fragment-fire", 3));
-    try std.testing.expectEqual(.fire, state.snapshot.extras[1].?.weapon_element);
-    try std.testing.expectEqual(@as(u8, 1), state.snapshot.extras[1].?.weapon_fragments[0]);
+    try std.testing.expectEqual(.fire, state.snapshot.members[1].?.extra.weapon_element);
+    try std.testing.expectEqual(@as(u8, 1), state.snapshot.members[1].?.extra.weapon_fragments[0]);
 }
 
 test "consume previews follow the source use-count rules" {
@@ -759,7 +762,7 @@ test "a forged proposal snapshot is refused before commit" {
     empty_entry.snapshot.entry_id = "";
     try std.testing.expectError(error.InvalidEntry, publish.commit(p, &state, catalogue_slice, empty_entry, "receipt-forged"));
     var bad_equipment = proposal;
-    bad_equipment.snapshot.members[0].?.loadout.head = 99;
+    bad_equipment.snapshot.members[0].?.owned.loadout.head = 99;
     try std.testing.expectError(error.InvalidEquipmentIndex, publish.commit(p, &state, catalogue_slice, bad_equipment, "receipt-forged"));
     var wrong_revision = proposal;
     wrong_revision.snapshot.baseline_revision = 7;

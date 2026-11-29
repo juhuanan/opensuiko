@@ -46,6 +46,9 @@ def test_profile_export_is_idempotent() -> None:
         assert result.returncode == 0, result.stdout + result.stderr
         assert before == hashlib.sha256(atlas.read_bytes()).hexdigest()
         assert "already present" in result.stdout
+        journey = json.loads((candidate / "journey.json").read_text())
+        assert any(room["room"] == "world_a" for room in journey["field_encounters"]["rooms"])
+        assert all(entry["id"] != "world_patrol" for entry in journey["encounters"])
 
 
 def test_luc_counter_strike_has_its_source_poses() -> None:
@@ -131,8 +134,13 @@ def test_canonical_patrol_contract() -> None:
         root = Path(tmp) / "package"
         shutil.copytree(CANONICAL, root)
         mutate(root)
+        assert not checker.check(root, canonical=True)
+        journey = json.loads((root / "journey.json").read_text())
+        journey["field_encounters"]["rooms"] = [room for room in journey["field_encounters"]["rooms"]
+                                                  if room["room"] != "world_a"]
+        (root / "journey.json").write_text(json.dumps(journey))
         errors = checker.check(root, canonical=True)
-        assert any("world patrol" in error for error in errors), errors
+        assert any("world_a movement encounters" in error for error in errors), errors
 
 
 def test_world_collision_uses_source_threshold() -> None:

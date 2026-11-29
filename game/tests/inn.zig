@@ -7,8 +7,7 @@ test "party transactions agree with 30 independent original-instruction vectors"
     const rows = try std.json.parseFromSlice([]const Row, std.testing.allocator, @embedFile("fixtures/inn_transactions.json"), .{});
     defer rows.deinit();
     try std.testing.expectEqual(@as(usize, 30), rows.value.len);
-    const rules = try field.inn.load(std.testing.allocator, field.inn.json);
-    defer rules.deinit();
+    const rules = field.inn.zon;
     const ids = [_][]const u8{ "one", "two", "three", "four", "five", "six" };
     for (rows.value) |row| {
         var members: [6]progress.Member = undefined;
@@ -16,7 +15,7 @@ test "party transactions agree with 30 independent original-instruction vectors"
             member.* = .{ .id = ids[i], .name = "Test member", .hp = @intCast(10 + i), .max_hp = @intCast(100 + i), .status = .poisoned, .rune_charges = .{ 0, 0, 0, 0 }, .max_rune_charges = row.max_rune_charges };
         }
         var state = progress.Progress{ .money = row.money_before, .party = .init(members[0..row.party_size]) };
-        if (row.rested) try state.stay(rules.value.price_per_member) else try std.testing.expectError(error.InsufficientFunds, state.stay(rules.value.price_per_member));
+        if (row.rested) try state.stay(rules.price_per_member) else try std.testing.expectError(error.InsufficientFunds, state.stay(rules.price_per_member));
         try std.testing.expectEqual(row.money_after, state.money);
         for (state.party.items(), 0..) |member, i| {
             try std.testing.expectEqual(@as(u16, @intCast(if (row.rested) 100 + i else 10 + i)), member.hp);
@@ -45,15 +44,13 @@ fn offer(state: *field.State, package: field.Package) void {
 test "inn cancel, decline and insufficient money leave all gameplay state intact" {
     const package = try field.load(std.testing.allocator, @embedFile("fixtures/room.json"));
     defer package.deinit();
-    const rules = try field.inn.load(std.testing.allocator, field.inn.json);
-    defer rules.deinit();
-    var scoped = rules.value;
+    const rules = field.inn.zon;
+    var scoped = rules;
     scoped.room = "inn";
     scoped.npc = "keeper";
     for (0..3) |route| {
         var members = [_]progress.Member{injuredHero()};
-        var state_progress: field.game_state.Progress = .{ .money = 99, .party = .init(&members) };
-        var state = field.State.init(package.value, &state_progress);
+        var state = field.State.init(package.value, .{ .money = 99, .party = .init(&members) });
         try state.configureInn(package.value, scoped);
         offer(&state, package.value);
         try std.testing.expectEqual(.choices, state.dialogue.?.phase);
@@ -81,14 +78,12 @@ test "inn cancel, decline and insufficient money leave all gameplay state intact
 test "confirmation charges once; rest blocks input and returns control after its fade" {
     const package = try field.load(std.testing.allocator, @embedFile("fixtures/room.json"));
     defer package.deinit();
-    const rules = try field.inn.load(std.testing.allocator, field.inn.json);
-    defer rules.deinit();
-    var scoped = rules.value;
+    const rules = field.inn.zon;
+    var scoped = rules;
     scoped.room = "inn";
     scoped.npc = "keeper";
     var members = [_]progress.Member{injuredHero()};
-    var state_progress: field.game_state.Progress = .{ .money = 100, .party = .init(&members) };
-    var state = field.State.init(package.value, &state_progress);
+    var state = field.State.init(package.value, .{ .money = 100, .party = .init(&members) });
     try state.configureInn(package.value, scoped);
     offer(&state, package.value);
     state.tick(package.value, .{ .action = true });
@@ -111,28 +106,24 @@ test "confirmation charges once; rest blocks input and returns control after its
 test "invalid rules, service bindings and party data fail before payment" {
     const package = try field.load(std.testing.allocator, @embedFile("fixtures/room.json"));
     defer package.deinit();
-    const parsed = try field.inn.load(std.testing.allocator, field.inn.json);
-    defer parsed.deinit();
-    var rules = parsed.value;
+    var rules = field.inn.zon;
     rules.schema = "suikoden-inn/999";
     try std.testing.expectError(error.UnsupportedInnSchema, rules.validate());
-    rules = parsed.value;
+    rules = field.inn.zon;
     rules.price_per_member = 0;
     try std.testing.expectError(error.InvalidInn, rules.validate());
-    rules = parsed.value;
+    rules = field.inn.zon;
     rules.choices[0] = "";
     try std.testing.expectError(error.InvalidInn, rules.validate());
-    try std.testing.expectError(error.UnexpectedEndOfInput, field.inn.load(std.testing.allocator, "{"));
     var members = [_]progress.Member{injuredHero()};
-    var state_progress: field.game_state.Progress = .{ .money = 100, .party = .init(&members) };
-    var state = field.State.init(package.value, &state_progress);
-    try std.testing.expectError(error.UnknownInnRoom, state.configureInn(package.value, parsed.value));
-    rules = parsed.value;
+    var state = field.State.init(package.value, .{ .money = 100, .party = .init(&members) });
+    try std.testing.expectError(error.UnknownInnRoom, state.configureInn(package.value, field.inn.zon));
+    rules = field.inn.zon;
     rules.room = "inn";
     try std.testing.expectError(error.UnknownInnNpc, state.configureInn(package.value, rules));
     members[0].hp = 101;
     try std.testing.expectError(error.InvalidMember, state.progress.stay(100));
     try std.testing.expectEqual(@as(u32, 100), state.progress.money);
-    state.progress.party = .{};
+    state.progress.party = .init(&.{});
     try std.testing.expectError(error.InvalidParty, state.progress.stay(100));
 }

@@ -1,3 +1,4 @@
+const character = @import("character");
 const std = @import("std");
 const spell_scene = @import("battle_spell_scene.zig");
 const systems = @import("battle_rules");
@@ -12,7 +13,7 @@ const PartyStrike = types_mod.PartyStrike;
 pub fn resolvePhysicalDamage(self: *const State, attacker: usize, target: usize, roll: u15, defending: bool) u32 {
     const base = systems.physicalDamage(self.stats(attacker).attack, self.stats(target).defense, roll, defending and target < self.partyCount());
     if (attacker >= self.partyCount()) return base;
-    const augment = self.progress.party.at(attacker).weapon_augment;
+    const augment = self.weaponAugment(attacker);
     const weapon = if (self.partyProfile(attacker).weapon) |value| value.element else null;
     const element = systems.weaponElement(weapon, augment.rune);
     const profile = if (target < self.partyCount()) self.partyProfile(target) else self.enemy(target - self.partyCount());
@@ -22,7 +23,6 @@ pub fn resolvePhysicalDamage(self: *const State, attacker: usize, target: usize,
 
 pub fn impactTick(self: *const State) u16 {
     if (self.hasSpellScene()) return self.spell_scenes.?.spells[self.active.?.scene.?.spell].program.?.impact;
-    if (self.hasDrops()) return 306;
     const effect = self.active orelse return 20;
     if (effect.kind == .enemy_magic or effect.kind == .enemy_command) return std.math.maxInt(u16);
     if (effect.kind == .group_order) return self.enemy(effect.actor - self.partyCount()).commander_order.?.launch_tick + self.enemy(effect.ordered.?.actor - self.partyCount()).ordered_attack.?.impact_tick - 1;
@@ -82,7 +82,6 @@ pub fn actionDuration(self: *const State) u16 {
         }
         return duration;
     }
-    if (self.hasDrops()) return 307;
     const effect = self.active orelse return 52;
     if (effect.kind == .enemy_magic or effect.kind == .enemy_command) return std.math.maxInt(u16);
     if (effect.kind == .group_order) return @max(self.enemy(effect.actor - self.partyCount()).commander_order.?.owner_release_tick, self.enemy(effect.actor - self.partyCount()).commander_order.?.launch_tick + self.enemy(effect.ordered.?.actor - self.partyCount()).ordered_attack.?.duration - 1);
@@ -123,7 +122,7 @@ pub fn canLetGo(self: *const State) bool {
     if (!self.canEscape()) return false;
     var party_levels: u32 = 0;
     var enemy_levels: u32 = 0;
-    for (self.progress.party.items()) |member| party_levels += member.level;
+    for (0..self.partyCount()) |i| party_levels += self.characterAt(i).level;
     for (0..self.enemyCount()) |i| enemy_levels += self.enemy(i).level;
     return party_levels * 60 / self.partyCount() >= enemy_levels * 60 / self.enemyCount();
 }
@@ -147,33 +146,17 @@ pub fn enterRoundMenu(self: *State) void {
 
 pub fn stats(self: *const State, index: usize) Stats {
     if (index >= self.partyCount()) return withTemporaryStats(self, index, self.enemy(index - self.partyCount()).stats);
-    const result = equippedStats(self.content, self.ownedMember(index), self.progress.party.at(index).weapon_augment);
+    const result = equippedStats(self.content, self.ownedMember(index), self.weaponAugment(index));
     return self.withTemporaryStats(index, result);
 }
 
-pub fn equippedStats(content: battle.Content, owned: battle.OwnedMember, augment: systems.WeaponAugment) Stats {
-    var result = owned.base_stats;
-    if (content.systems) |rules| if (owned.rune) |index| {
-        const rune = rules.runes[index];
-        if (std.mem.eql(u8, rune.id, "gale")) result.speed = @intCast(@min(9999, @as(u32, result.speed) * 2));
-    };
-    var total: [8]i16 = @splat(0);
-    for (std.enums.values(systems.EquipmentSlot)) |slot| if (owned.loadout.get(slot)) |item| {
-        for (content.systems.?.equipment[item].bonuses, 0..) |value, column| total[column] += value;
-    };
-    if (content.partyProfile(owned.id).?.weapon) |weapon| total[6] += @as(i16, @intCast(weapon.powers[owned.weapon_level - 1])) - @as(i16, @intCast(weapon.powers[weapon.initial_level - 1]));
-    result.attack = bonus(result.attack, total[0] + total[6]);
-    result.skill = bonus(result.skill, total[1] + if (augment.rune == .earth) @as(i16, augment.fragments) * 2 else 0);
-    result.defense = bonus(result.defense, total[2] + total[7] + if (augment.rune == .wind) @as(i16, augment.fragments) * 3 else 0);
-    result.speed = bonus(result.speed, total[3]);
-    result.magic = bonus(result.magic, total[4]);
-    result.luck = bonus(result.luck, total[5]);
-    return result;
+pub fn equippedStats(content: battle.Content, owned_member: battle.OwnedMember, augment: systems.WeaponAugment) Stats {
+    return content.characterRules().equippedStats(owned_member, augment);
 }
 pub fn withTemporaryStats(self: *const State, index: usize, value: Stats) Stats {
     var result = value;
-    result.skill = bonus(result.skill, self.actor_conditions[index].stat_modifiers.skill_bonus);
-    result.defense = bonus(result.defense, self.actor_conditions[index].stat_modifiers.defense_bonus);
+    result.skill = character.bonus(result.skill, self.temporary_stats[index].skill_bonus);
+    result.defense = character.bonus(result.defense, self.temporary_stats[index].defense_bonus);
     return result;
 }
 pub fn clearTemporaryStats(self: *State) void {
@@ -182,19 +165,14 @@ pub fn clearTemporaryStats(self: *State) void {
     self.spark_pending = false;
     self.departed = @splat(false);
     self.departures = @splat(null);
-    for (&self.actor_conditions) |*conditions| {
-        conditions.stat_modifiers = .{};
-        conditions.accuracy_reduced = false;
-        conditions.rune_blocked = false;
-        conditions.protection_rounds = 0;
-    }
+    self.temporary_stats = @splat(.{});
+    self.accuracy_reduced = @splat(false);
+    self.rune_blocked = @splat(false);
+    self.protection = @splat(0);
 }
-fn bonus(value: u16, amount: i16) u16 {
-    return @intCast(std.math.clamp(@as(i32, value) + amount, 0, 9999));
-}
+
 pub fn formationSlot(self: *const State, member: usize) usize {
-    for (self.formationOrder(), 0..) |id, i| if (id == member) return i;
-    unreachable;
+    return self.formation.positionOf(self.progress.party.slot(member));
 }
 pub fn partyRow(self: *const State, member: usize) Row {
     return if (self.formationSlot(member) < 3) .front else .back;
@@ -205,7 +183,7 @@ pub fn effectTicks(self: *const State) u16 {
 pub fn partyInactive(self: *const State, index: usize) bool {
     std.debug.assert(index < self.partyCount());
     if (self.hp(index) > 0) return false;
-    if (self.party_knockouts[index].revival != null) return false;
+    if (self.revivals[index] != null) return false;
     for (self.front_projectiles) |maybe| if (maybe) |shot| if (shot.target == index and !shot.target_released) return false;
     if (self.active) |effect| if (effect.damage_at_impact and self.enemy(effect.actor - self.partyCount()).action_policy == .roc) {
         if (effect.protector == index) return effect.protector_down;
@@ -246,7 +224,7 @@ pub fn combatOutcome(self: *const State, simultaneous_knockout: enum { victory, 
 }
 
 pub fn canStartAttack(self: *const State, member: usize) bool {
-    return member < self.partyCount() and self.participates(member) and self.unbalanced[member] == 0 and self.actor_conditions[member].sleep_turns == 0;
+    return member < self.partyCount() and self.participates(member) and self.unbalanced[member] == 0 and self.asleep[member] == 0;
 }
 pub fn canAttackTarget(self: *const State, member: usize, target: usize) bool {
     if (!self.canStartAttack(member) or target >= self.enemyCount() or self.enemy_hp[target] == 0) return false;
@@ -286,7 +264,7 @@ pub fn chooseFreeWill(self: *State) void {
         self.actions[member] = .defend;
         var reachable = false;
         for (targets[0..count]) |target| reachable = reachable or self.weaponRange(member).reaches(self.partyRow(member), self.enemyRow(target));
-        if (!reachable or self.actor_conditions[member].sleep_turns > 0 or self.unbalanced[member] > 0) continue;
+        if (!reachable or self.asleep[member] > 0 or self.unbalanced[member] > 0) continue;
         // The source cursor advances even for KO owners; range filtering precedes its wrap test.
         var candidate = cursor + 1;
         while (true) {
@@ -304,7 +282,7 @@ pub fn chooseFreeWill(self: *State) void {
 }
 pub fn promoteRearMembers(self: *State) void {
     for (0..self.partyCount()) |fallen| {
-        if (self.participates(fallen) or self.party_knockouts[fallen].pending or self.party_knockouts[fallen].revival != null or self.partyRow(fallen) != .front) continue;
+        if (self.participates(fallen) or self.knockout_pending[fallen] or self.revivals[fallen] != null or self.partyRow(fallen) != .front) continue;
         for (0..self.partyCount()) |replacement| {
             if (!self.participates(replacement) or self.partyRow(replacement) != .back or self.coordinatorLocked(replacement)) continue;
             if (self.content.world_art != null and self.content.world_art.?.c_tracks != null) {
@@ -328,19 +306,15 @@ pub fn swapFormation(self: *State, first: usize, second: usize) !void {
 }
 pub fn weaponName(self: *const State, member: usize) []const u8 {
     const weapon = self.partyProfile(member).weapon orelse return "Weapon";
-    return weapon.names[self.progress.party.at(member).weapon_level - 1];
+    return weapon.names[self.characterAt(member).weapon_level - 1];
 }
 pub fn sharpenPrice(self: *const State, member: usize, limit: u8) !u32 {
-    if (member >= self.partyCount() or limit == 0 or limit > 16) return error.InvalidMember;
-    const weapon = self.partyProfile(member).weapon orelse return error.InvalidWeapon;
-    const level = self.progress.party.at(member).weapon_level;
-    if (level == 0 or level > 16) return error.InvalidWeapon;
-    if (level >= limit) return error.WeaponLimit;
-    return weapon.upgrade_costs[level];
+    if (member >= self.partyCount()) return error.InvalidMember;
+    return self.content.characterRules().sharpenPrice(self.ownedMember(member), limit);
 }
 pub fn sharpen(self: *State, member: usize, limit: u8, money: *u32) !void {
-    const price = try self.sharpenPrice(member, limit);
-    if (money.* < price) return error.InsufficientFunds;
-    self.progress.party.at(member).weapon_level += 1;
-    money.* -= price;
+    if (member >= self.partyCount()) return error.InvalidMember;
+    var owned_member = self.ownedMember(member);
+    try self.content.characterRules().sharpen(&owned_member, limit, money);
+    self.characterMut(member).weapon_level = owned_member.weapon_level;
 }

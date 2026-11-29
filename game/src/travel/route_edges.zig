@@ -5,9 +5,10 @@
 //! types here are a plain data model: they borrow their strings and slices from
 //! the parsed JSON owner and never allocate after load.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
 const event_runtime = @import("event_runtime");
-const route_coordinates = @import("route_coordinates");
+const coordinates = @import("route_coordinates");
 
 pub const schema = "suikoden-campaign-route-edges/1";
 pub const max_json_bytes = 1024 * 1024;
@@ -23,10 +24,10 @@ pub const Source = struct {
     size: u32,
     sha256: []const u8,
 };
-pub const CoordinateContracts = route_coordinates.Contracts;
-pub const CoordinateDomain = route_coordinates.Domain;
-pub const Coordinate = route_coordinates.Coordinate;
-pub const Rectangle = route_coordinates.Rectangle;
+pub const CoordinateContracts = coordinates.Contracts;
+pub const CoordinateDomain = coordinates.Domain;
+pub const Coordinate = coordinates.Coordinate;
+pub const Rectangle = coordinates.Rectangle;
 pub const Direction = enum { up, down, left, right };
 pub const PixelSize = struct { x: u16, y: u16 };
 pub const Location = struct {
@@ -268,7 +269,7 @@ fn checkFamily(packet: Packet, edge: Edge) !void {
     if (edge.destination.spawn.domain != spawn_domain or edge.destination.source_spawn.domain != source_domain) return error.InvalidEdgeCoordinateDomain;
     try validCoordinate(edge.destination.spawn);
     try validCoordinate(edge.destination.source_spawn);
-    const scale: i32 = if (spawn_domain == .world_cell) 1 else 8;
+    const scale: i32 = if (spawn_domain == .world_cell) 1 else coordinates.half_cell_pixels;
     if (edge.destination.spawn.x != edge.destination.source_spawn.x * scale or
         edge.destination.spawn.y != edge.destination.source_spawn.y * scale) return error.EdgeCoordinateMismatch;
     const required = destination.kind == .field_room;
@@ -375,9 +376,9 @@ pub fn validate(packet: Packet) !void {
         coverage.unresolved != 0) return error.InvalidEdgeCoverage;
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Packet) {
     if (bytes.len > max_json_bytes) return error.EdgeContentTooLarge;
-    const parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{});
     errdefer parsed.deinit();
     try validate(parsed.value);
     return parsed;

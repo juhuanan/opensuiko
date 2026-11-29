@@ -1,3 +1,4 @@
+const zon_load = @import("zon_load");
 const std = @import("std");
 const battle = @import("battle");
 const party = @import("party_session");
@@ -15,17 +16,19 @@ const allocator = std.testing.allocator;
 
 fn member(profile: roster_mod.source.Profile, index: usize) battle.OwnedMember {
     return .{
-        .id = profile.id,
-        .name = profile.name,
-        .hp = 40 + @as(u16, @intCast(index % 20)),
-        .max_hp = 99,
-        .status = .healthy,
-        .rune_charges = .{ 1, 2, 3, 4 },
-        .max_rune_charges = .{ 4, 4, 4, 4 },
-        .inventory = .{},
+        .member = .{
+            .id = profile.id,
+            .name = profile.name,
+            .hp = 40 + @as(u16, @intCast(index % 20)),
+            .max_hp = 99,
+            .status = .healthy,
+            .rune_charges = .{ 1, 2, 3, 4 },
+            .max_rune_charges = .{ 4, 4, 4, 4 },
+            .inventory = .{},
+        },
         .level = 1 + @as(u8, @intCast(index % 40)),
         .experience = @intCast((index * 17) % 1000),
-        .base_stats = .{ .attack = 10 + @as(u16, @intCast(index)), .defense = 9, .skill = 8, .speed = 7, .magic = 6, .luck = 5 },
+        .stats = .{ .attack = 10 + @as(u16, @intCast(index)), .defense = 9, .skill = 8, .speed = 7, .magic = 6, .luck = 5 },
         .weapon_level = 1 + @as(u8, @intCast(index % 16)),
         .loadout = .{ .head = 0 },
         .rune = null,
@@ -33,9 +36,9 @@ fn member(profile: roster_mod.source.Profile, index: usize) battle.OwnedMember {
 }
 
 const Fixture = struct {
-    contract: std.json.Parsed(campaign.Asset),
+    contract: zon_load.Parsed(campaign.Asset),
     windows: windows_mod.Loaded,
-    packet: std.json.Parsed(roster_mod.source.Packet),
+    packet: zon_load.Parsed(roster_mod.source.Packet),
     state: campaign.State,
     recruit_flags: [108]u8 = @splat(0),
 
@@ -51,8 +54,8 @@ const Fixture = struct {
             .baseline_revision = 7,
         };
         for (packet.value.profiles, 0..) |profile, index| {
-            snapshot.members[index] = member(profile, index);
-            snapshot.extras[index] = .{ .member_id = profile.id };
+            snapshot.members[index] = battle.OwnedCharacter.fromOwned(member(profile, index));
+            snapshot.members[index].?.extra = .{ .member_id = profile.id };
             snapshot.eligible[index] = index < eligible_count;
         }
         snapshot.active[0] = "hero";
@@ -188,7 +191,7 @@ test "a malformed snapshot fails without changing the live state" {
 
 const CoverageFixture = struct {
     base: Fixture,
-    identities: std.json.Parsed(campaign.RecruitIdentityMap),
+    identities: zon_load.Parsed(campaign.RecruitIdentityMap),
     story: [400]u8 = @splat(0),
     party: [108]u8 = @splat(0),
     levels: [108]u8 = @splat(99),

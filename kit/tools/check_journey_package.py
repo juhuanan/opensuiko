@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image
 
 from room_battle_package import (
-    ROOM_CONDITIONS_SCHEMA, SCENERY_CONDITIONS_SCHEMA, PROP_SCHEMA, WHEEL_MAP_SCHEMA, WORLD_ENTRY_SCHEMA, SCENERY_MODEL_SCHEMA, SCENERY_DRAW_SCHEMA, WORLD_ENTRY_SCHEMAS, SCENERY_SCHEMAS, validate_room_scenery, read_room_events, valid_scenery_path, validate_wheel_map, validate_world_entries,
+    PATH as ROOM_BATTLE_PATH, ROOM_CONDITIONS_SCHEMA, SCENERY_CONDITIONS_SCHEMA, PROP_SCHEMA, WHEEL_MAP_SCHEMA, WORLD_ENTRY_SCHEMA, SCENERY_MODEL_SCHEMA, SCENERY_DRAW_SCHEMA, WORLD_ENTRY_SCHEMAS, SCENERY_SCHEMAS, validate_room_scenery, read_room_events, valid_scenery_path, validate_wheel_map, validate_world_entries,
 )
 
 REQUIRED = (
@@ -212,9 +212,14 @@ def check_rooms(package: dict, journey: dict, atlas, root: Path, canonical: bool
         room_ids_present = {room["id"] for room in package["rooms"]}
         if "world_a" in room_ids_present or (not has_opening_world_exit and not has_walked_world_exit):
             canonical_rooms.add("world_a")
-            patrol = next((entry for entry in journey.get("encounters", []) if entry.get("id") == "world_patrol"), None)
-            if patrol is None or patrol.get("room") != "world_a" or patrol.get("encounter") != "area_a_1":
-                errors.append("canonical package is missing the derived area_a_1 world patrol")
+            movement = journey.get("field_encounters")
+            movement_rooms = movement.get("rooms") if isinstance(movement, dict) else None
+            if not isinstance(movement_rooms, list) or not any(
+                isinstance(room, dict) and room.get("room") == "world_a" for room in movement_rooms
+            ):
+                patrol = next((entry for entry in journey.get("encounters", []) if entry.get("id") == "world_patrol"), None)
+                if patrol is None or patrol.get("room") != "world_a" or patrol.get("encounter") != "area_a_1":
+                    errors.append("canonical package is missing world_a movement encounters or the derived world patrol")
         missing = canonical_rooms - {room["id"] for room in package["rooms"]}
         if missing:
             errors.append(f"canonical package is missing rooms: {sorted(missing)}")
@@ -459,11 +464,11 @@ def check_battle(package: dict, journey: dict, trial: dict, actors, ranged: set[
     for encounter in trial.get("encounters", []):
         reward_policy = encounter.get("reward_policy", "standard")
         schema = trial.get("schema")
-        if reward_policy not in ("standard", "none") or reward_policy == "none" and schema not in ("suikoden-battle-trial/45", "suikoden-battle-trial/46"):
+        if reward_policy not in ("standard", "none") or reward_policy == "none" and schema not in ("suikoden-battle-trial/45", "suikoden-battle-trial/46", "suikoden-battle-trial/47"):
             errors.append(f"battle encounter {encounter.get('id')} has an invalid reward policy")
         finish = encounter.get("scripted_finish")
         if finish is not None and (
-                schema != "suikoden-battle-trial/46" or reward_policy != "none"
+                schema not in ("suikoden-battle-trial/46", "suikoden-battle-trial/47") or reward_policy != "none"
                 or not isinstance(finish, dict) or set(finish) != {"after_round", "wait_ticks"}
                 or type(finish["after_round"]) is not int or not 1 <= finish["after_round"] <= 65535
                 or type(finish["wait_ticks"]) is not int or not 1 <= finish["wait_ticks"] <= 4096):
@@ -557,13 +562,25 @@ def check_defeat_audio(root: Path, errors: list[str]) -> None:
         errors.append(f"defeat audio: {error}")
 
 
-def check_battle_sfx(root: Path, errors: list[str]) -> None:
+def check_battle_sfx(root: Path, trial: dict, errors: list[str]) -> None:
     folder = root / "audio/sfx"
+    required = trial.get("required_sound_cues", [])
+    if (not isinstance(required, list) or len(required) > 256
+            or any(type(cue) is not int or not 0 < cue <= 65535 for cue in required)
+            or sorted(set(required)) != required
+            or required and trial.get("schema") != "suikoden-battle-trial/47"):
+        errors.append("invalid battle sound requirements")
+        return
     if not folder.exists():
+        if required:
+            errors.append("missing required battle sounds")
         return
     from export_battle_sfx import validate
     try:
-        validate(folder, json.loads((folder / "battle_sfx.json").read_text()))
+        packet = json.loads((folder / "battle_sfx.json").read_text())
+        validate(folder, packet)
+        if missing := set(required) - {cue["id"] for cue in packet["cues"]}:
+            errors.append(f"missing required battle sounds {sorted(missing)}")
     except (ValueError, OSError) as error:
         errors.append(f"battle sounds: {error}")
 
@@ -794,8 +811,13 @@ def check_movies(root: Path, errors: list[str]) -> None:
 
 
 def check(root: Path, canonical: bool = False) -> list[str]:
-    missing = [name for name in REQUIRED if not (root / name).is_file()]
+    required = (*REQUIRED, "battle/spells.json", "battle/unites.json", ROOM_BATTLE_PATH) if canonical else REQUIRED
+    missing = [name for name in required if not (root / name).is_file()]
     errors = [f"missing {name}" for name in missing]
+    if canonical:
+        for name in ("dice/presentation.json", "dice/faces.png", "dice/portraits.png", "audio/dice.json"):
+            if not (root / name).is_file():
+                errors.append(f"missing {name}")
     if 'battle/trial.json' in missing:
         return errors
     trial = json.loads((root / "battle/trial.json").read_text())
@@ -829,7 +851,7 @@ def check(root: Path, canonical: bool = False) -> list[str]:
         partial(check_party, root),
         partial(check_battle_audio, root),
         partial(check_defeat_audio, root),
-        partial(check_battle_sfx, root),
+        partial(check_battle_sfx, root, trial),
         partial(check_region_bgm, root, package),
         partial(check_duel_presentation, root),
         partial(check_actor_impacts, root, actor_library),
@@ -844,7 +866,7 @@ def check(root: Path, canonical: bool = False) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path, nargs="?")
-    parser.add_argument("--canonical", action="store_true", help="require the canonical world segment")
+    parser.add_argument("--canonical", action="store_true", help="require the current canonical world segment and dice resources")
     parser.add_argument("--list-required", action="store_true", help="print the required runtime files")
     args = parser.parse_args()
     if args.list_required:

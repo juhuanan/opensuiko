@@ -19,9 +19,9 @@ import maindec
 import preparation
 
 
-def ordinary_selector_proof(raw, origin, callback):
+def ordinary_selector_proof(raw, origin, callback, base=area_encounter_tables.BASE):
     """Normalize relocated jumps and pin the complete shared front selector."""
-    start=callback-area_encounter_tables.BASE
+    start=callback-base
     if not 0<=start<=len(raw)-0x174:raise ValueError('ordinary selector outside source')
     body=bytearray(raw[start:start+0x174])
     for offset in range(0,len(body),4):

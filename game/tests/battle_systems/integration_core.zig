@@ -37,11 +37,11 @@ fn sourceDoubleBeat(combat: *battle.State, data: world_battle.Data, art: battle.
     combat.acted[actor] = false;
     combat.actions = @splat(.defend);
     combat.actions[actor] = .{ .attack = target };
-    for (combat.progress.party.items()) |member| member.rune = null;
-    combat.progress.party.at(actor).rune = combat.content.systems.?.runeIndex("double-beat").?;
-    combat.progress.party.at(actor).base_stats.attack = 100;
-    combat.progress.party.at(actor).base_stats.skill = 9999;
-    combat.progress.party.at(actor).base_stats.luck = 0;
+    for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
+    combat.characterMut(actor).rune = combat.content.systems.?.runeIndex("double-beat").?;
+    combat.characterMut(actor).stats.attack = 100;
+    combat.characterMut(actor).stats.skill = 9999;
+    combat.characterMut(actor).stats.luck = 0;
     for (0..combat.enemyCount()) |enemy| combat.enemy_hp[enemy] = 20000;
 }
 
@@ -154,7 +154,7 @@ test "Double-Beat source coordinator keeps a lethal first target's KO while stri
         const replacement = combat.partyCount() + 1;
         for (1..timing.return_tick + timing.release_tick + 1) |tick| {
             if (case == .unbalanced and tick == timing.return_tick) combat.unbalanced[0] = 2;
-            if (case == .protected and tick == timing.return_tick + timing.impact_tick) combat.actor_conditions[replacement].protection_rounds = 2;
+            if (case == .protected and tick == timing.return_tick + timing.impact_tick) combat.protection[replacement] = 2;
             if (case == .sleeping_target and tick == timing.return_tick) try std.testing.expect(combat.inflictStatus(replacement, .sleep));
             try combat.tickReplay(.{}, &draws);
             try std.testing.expectEqual(tick >= timing.impact_tick, combat.enemy_hp[0] == 0);
@@ -165,7 +165,7 @@ test "Double-Beat source coordinator keeps a lethal first target's KO while stri
         }
         for (combat.party_strikes) |strike| try std.testing.expect(strike == null);
         try std.testing.expectEqual(@as(usize, if (case == .unbalanced) 3 else 6), draws.cursor);
-        if (case == .sleeping_target) try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[replacement].sleep_turns);
+        if (case == .sleeping_target) try std.testing.expectEqual(@as(u8, 1), combat.asleep[replacement]);
         if (case == .unbalanced) {
             try std.testing.expectEqual(.battle_menu, combat.phase);
             try std.testing.expectEqual(@as(u8, 1), combat.unbalanced[0]);
@@ -299,7 +299,7 @@ test "Dodge B C misses follow source signals and integer geometry without critic
             var members: [6]battle.Member = undefined;
             var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
             sourceDoubleBeat(&combat, pair[0], pair[1], case.actor, case.target);
-            combat.progress.party.at(case.actor).rune = null;
+            combat.characterMut(case.actor).rune = null;
             combat.roc_idle_at = 0;
             combat.roc_home_restored = case.restored;
             try combat.attachSpellScenes(&packet.value);
@@ -451,7 +451,7 @@ test "Dodge Spark latch and failed launch or follow-up restore both reaction lif
     try std.testing.expect(combat.double_beat_pending[0]);
     try std.testing.expect(combat.party_strikes[0].?.missed);
     try std.testing.expect(combat.party_strikes[6] == null);
-    combat.progress.party.at(0).rune = combat.content.systems.?.runeIndex("spark").?;
+    combat.characterMut(0).rune = combat.content.systems.?.runeIndex("spark").?;
     combat.party_strikes = @splat(null);
     combat.actions[0] = .{ .attack = 0 };
     combat.acted[0] = false;
@@ -478,7 +478,7 @@ test "Dodge complete queued party rounds return to the menu and can repeat with 
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         sourceDoubleBeat(&combat, pair[0], pair[1], 0, 0);
         combat.content.round_start = pair[0].round_start;
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.roc_idle_at = 0;
         const values: [4096]u15 = @splat(99);
         var draws = rules.Draws{ .values = &values };
@@ -574,7 +574,7 @@ test "Critical and ordinary B C hits retain source impact births damage and came
             var members: [6]battle.Member = undefined;
             var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
             sourceDoubleBeat(&combat, pair[0], pair[1], case.actor, case.target);
-            combat.progress.party.at(case.actor).rune = null;
+            combat.characterMut(case.actor).rune = null;
             combat.roc_idle_at = 0;
             combat.camera_ticks = 300;
             try combat.attachSpellScenes(&packet.value);
@@ -714,7 +714,7 @@ test "Critical Killer threshold and lethal Pahn impacts preserve KO locks and ro
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         sourceDoubleBeat(&combat, data.value, art.value, 0, 0);
-        combat.progress.party.at(0).rune = if (killer) combat.content.systems.?.runeIndex("killer").? else null;
+        combat.characterMut(0).rune = if (killer) combat.content.systems.?.runeIndex("killer").? else null;
         try combat.attachSpellScenes(&packet.value);
         const values = [_]u15{ 51, 25 };
         var draws = rules.Draws{ .values = &values };
@@ -724,7 +724,7 @@ test "Critical Killer threshold and lethal Pahn impacts preserve KO locks and ro
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
     sourceDoubleBeat(&combat, data.value, art.value, 2, 0);
-    combat.progress.party.at(2).rune = null;
+    combat.characterMut(2).rune = null;
     combat.enemy_hp[0] = 1;
     try combat.attachSpellScenes(&packet.value);
     const timing = combat.partyAttackTiming(2).?;
@@ -771,10 +771,10 @@ test "simultaneous Buddha revival consumes first slots preserves ailments and re
         member.inventory.slots[1] = .{ .id = .sacrificial_buddha, .uses = 0 };
         member.inventory.slots[2] = .{ .id = .needle, .uses = 4 };
         member.inventory.slots[3] = .{ .id = .sacrificial_buddha, .uses = 0 };
-        combat.actor_conditions[actor].sleep_turns = 2;
+        combat.asleep[actor] = 2;
         combat.unbalanced[actor] = 2;
-        combat.actor_conditions[actor].accuracy_reduced = true;
-        combat.actor_conditions[actor].rune_blocked = true;
+        combat.accuracy_reduced[actor] = true;
+        combat.rune_blocked[actor] = true;
         combat.actions[actor] = if (actor == 0) null else .defend;
         combat.markPartyKnockout(actor);
     }
@@ -782,7 +782,7 @@ test "simultaneous Buddha revival consumes first slots preserves ailments and re
     try combat.tickReplay(.{}, &draws);
     const birth = combat.camera_ticks;
     for (0..6) |actor| {
-        try std.testing.expect(combat.party_knockouts[actor].revival != null);
+        try std.testing.expect(combat.revivals[actor] != null);
         try std.testing.expectEqual(field.items.Id.needle, combat.progress.party.at(actor).inventory.slots[1].?.id);
         try std.testing.expectEqual(field.items.Id.sacrificial_buddha, combat.progress.party.at(actor).inventory.slots[2].?.id);
     }
@@ -799,11 +799,11 @@ test "simultaneous Buddha revival consumes first slots preserves ailments and re
                 try std.testing.expect(impact.revived);
                 try std.testing.expectEqual(@as(u16, 50), impact.recovered_hp);
             }
-            try std.testing.expectEqual(field.game_state.Status.poisoned, if (age < 113) combat.party_knockouts[actor].prior_status.? else combat.progress.party.at(actor).status);
+            try std.testing.expectEqual(field.game_state.Status.poisoned, if (age < 113) combat.knockout_status[actor].? else combat.progress.party.at(actor).status);
             try std.testing.expectEqual(@as(u8, 2), combat.progress.party.at(actor).balloons);
-            try std.testing.expectEqual(@as(u8, 2), combat.actor_conditions[actor].sleep_turns);
+            try std.testing.expectEqual(@as(u8, 2), combat.asleep[actor]);
             try std.testing.expectEqual(@as(u8, 2), combat.unbalanced[actor]);
-            try std.testing.expect(combat.actor_conditions[actor].accuracy_reduced and combat.actor_conditions[actor].rune_blocked);
+            try std.testing.expect(combat.accuracy_reduced[actor] and combat.rune_blocked[actor]);
             try std.testing.expectEqual(actor == 0 and age >= 113, combat.acted[actor]);
             try std.testing.expectEqual(if (actor == 0) null else @as(?battle.Action, .defend), combat.actions[actor]);
             try std.testing.expectEqual(age < 123, combat.coordinatorLocked(actor));
@@ -831,16 +831,16 @@ test "Buddha protected failure retries the next whole slot and zero half HP comm
         combat.progress.party.at(0).inventory = .{};
         combat.progress.party.at(0).inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
         combat.progress.party.at(0).inventory.slots[1] = .{ .id = .sacrificial_buddha, .uses = 0 };
-        combat.actor_conditions[0].protection_rounds = 2;
+        combat.protection[0] = 2;
         combat.advanceRevivals();
-        try std.testing.expect(combat.party_knockouts[0].revival == null);
+        try std.testing.expect(combat.revivals[0] == null);
         try std.testing.expectEqual(@as(usize, 2), combat.progress.party.at(0).inventory.count());
         combat.markPartyKnockout(0);
         var draws = rules.Draws{ .values = &.{} };
         try combat.tickReplay(.{}, &draws);
         for (1..124) |age| {
             try combat.tickReplay(.{}, &draws);
-            if (age == 112) combat.actor_conditions[0].protection_rounds = 0;
+            if (age == 112) combat.protection[0] = 0;
             try std.testing.expectEqual(@as(u16, 0), combat.hp(0));
         }
         try std.testing.expectEqual(@as(usize, 0), combat.progress.party.at(0).inventory.count());
@@ -849,8 +849,8 @@ test "Buddha protected failure retries the next whole slot and zero half HP comm
             try combat.tickReplay(.{}, &draws);
             try std.testing.expectEqual(@as(u16, if (age >= 113) maximum / 2 else 0), combat.hp(0));
         }
-        try std.testing.expect(combat.party_knockouts[0].revival == null);
-        try std.testing.expect(!combat.party_knockouts[0].pending);
+        try std.testing.expect(combat.revivals[0] == null);
+        try std.testing.expect(!combat.knockout_pending[0]);
         try std.testing.expectEqual(@as(u8, if (maximum == 1) 0 else 2), combat.progress.party.at(0).balloons);
         try std.testing.expectEqual(if (maximum == 1) field.game_state.Status.unconscious else .poisoned, combat.progress.party.at(0).status);
         try std.testing.expect(combat.acted[0]);
@@ -873,7 +873,7 @@ test "Legacy archer waits for pending front knockouts without target draws" {
             member.hp = 0;
             member.status = .unconscious;
         }
-        combat.party_knockouts[0].pending = true;
+        combat.knockout_pending[0] = true;
         if (active_effect) combat.active = .{ .actor = 0, .target = 0, .kind = .defend };
         var draws = rules.Draws{ .values = &.{} };
         combat.replay_draws = &draws;
@@ -881,7 +881,7 @@ test "Legacy archer waits for pending front knockouts without target draws" {
         try std.testing.expectEqual(if (active_effect) @as(?usize, null) else owner, combat.pending_enemy_actor);
         try std.testing.expect(!combat.acted[owner] and draws.cursor == 0);
         combat.active = null;
-        combat.party_knockouts[0].pending = false;
+        combat.knockout_pending[0] = false;
         try std.testing.expect(combat.frontProjectileDecision(owner));
         try std.testing.expect(combat.acted[owner] and combat.pending_enemy_actor == null);
         try std.testing.expectEqual(.select, combat.coordinator.?.stage);
@@ -986,7 +986,7 @@ test "Rabbit retries locked and pending-knockout fronts without target draws" {
         };
         if (case != .locked) {
             combat.progress.party.at(0).hp = 0;
-            combat.party_knockouts[0].pending = case == .pending_knockout;
+            combat.knockout_pending[0] = case == .pending_knockout;
             if (case == .inactive) combat.progress.party.at(0).status = .unconscious;
         } else {
             combat.front_projectiles[0] = .{ .actor = owner + 1, .target = 0 };
@@ -1002,7 +1002,7 @@ test "Rabbit retries locked and pending-knockout fronts without target draws" {
         }
         try std.testing.expect(!combat.acted[owner] and combat.pending_enemy_actor == owner);
         combat.front_projectiles[0] = null;
-        combat.party_knockouts[0].pending = false;
+        combat.knockout_pending[0] = false;
         combat.progress.party.at(0).hp = 1;
         combat.replay_draws = null;
         try combat.tickReplay(.{}, &draws);
@@ -1171,14 +1171,14 @@ test "Roc waits for a front knockout to settle or revive before deciding its tar
         try std.testing.expect(!combat.acted[owner] and combat.pending_enemy_actor == owner);
         try std.testing.expectEqual(@as(usize, 0), draws.cursor);
         if (revives) {
-            try std.testing.expect(combat.party_knockouts[0].revival != null);
+            try std.testing.expect(combat.revivals[0] != null);
             var waited: usize = 0;
-            while (combat.party_knockouts[0].revival != null and waited < 150) : (waited += 1) {
+            while (combat.revivals[0] != null and waited < 150) : (waited += 1) {
                 try combat.tickReplay(.{}, &draws);
                 try std.testing.expect(!combat.acted[owner] and combat.active == null);
                 try std.testing.expectEqual(@as(usize, 0), draws.cursor);
             }
-            try std.testing.expect(combat.party_knockouts[0].revival == null and combat.hp(0) > 0);
+            try std.testing.expect(combat.revivals[0] == null and combat.hp(0) > 0);
             try combat.tickReplay(.{}, &draws);
             try std.testing.expect(combat.active.?.kind == .attack and combat.active.?.target == 0);
             try std.testing.expectEqual(@as(usize, 2), draws.cursor);
@@ -1225,12 +1225,12 @@ test "Buddha waits for lethal Roc hurt and holds the ward through protector revi
     var draws = rules.Draws{ .values = &.{100} };
     try combat.tickReplay(.{}, &draws);
     try std.testing.expectEqual(@as(u16, 0), combat.hp(1));
-    try std.testing.expect(combat.party_knockouts[1].revival == null);
+    try std.testing.expect(combat.revivals[1] == null);
     while (combat.effectTicks() < release) {
         try std.testing.expectEqual(@as(usize, 1), combat.progress.party.at(1).inventory.count());
         try combat.tickReplay(.{}, &draws);
     }
-    try std.testing.expect(combat.party_knockouts[1].revival != null);
+    try std.testing.expect(combat.revivals[1] != null);
     try std.testing.expectEqual(@as(usize, 0), combat.progress.party.at(1).inventory.count());
     try std.testing.expect(!combat.active.?.protector_down);
     const ward_start = release + 123 + 1;
@@ -1265,7 +1265,7 @@ test "Buddha composes twenty-four down-pose clones on the source plane and resto
         combat.progress.party.at(actor).inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
         combat.markPartyKnockout(actor);
         try std.testing.expect(!combat.commitPartyKnockout(actor));
-        origins[actor] = combat.party_knockouts[actor].revival.?.origin;
+        origins[actor] = combat.revivals[actor].?.origin;
     }
     const spec = fixture.items.value.automatic_revival.?;
     var moved = art.value;
@@ -1387,9 +1387,9 @@ test "Buddha generic atlas clips and clones share source clocks independent of b
     var draws = rules.Draws{ .values = &.{} };
     try combat.tickReplay(.{}, &draws);
     const spec = combat.rules.automatic_revival.?;
-    const origin = combat.party_knockouts[0].revival.?.origin;
+    const origin = combat.revivals[0].?.origin;
     combat.content.formation_slots[0].x += 100;
-    combat.actor_transforms[0].scale_q12 = 8192;
+    combat.actor_sizes[0] = 8192;
     for (1..124) |age| {
         try combat.tickReplay(.{}, &draws);
         var clones: usize = 0;
@@ -1405,7 +1405,7 @@ test "Buddha generic atlas clips and clones share source clocks independent of b
             if (quads) |values| {
                 const row = spec.particles[@min(age - 18, spec.particles.len - 1)];
                 for (values, row) |quad, offset| {
-                    const captured = combat.party_knockouts[actor].revival.?.origin;
+                    const captured = combat.revivals[actor].?.origin;
                     try std.testing.expectEqualDeep(combat.partyProfile(actor).revival_art.?.down.frames[0].pose, quad.sprite);
                     try std.testing.expectApproxEqAbs(captured.x + offset[0], quad.position.x, 0.001);
                     try std.testing.expectApproxEqAbs(captured.y + offset[1], quad.position.y, 0.001);
@@ -1534,22 +1534,30 @@ test "spell impact follows the reviewed spell plan with one atomic charge spend"
     defer host.deinit();
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();
-    var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
-    combat.integration = .{ .host = host };
-    var tape = Tape{};
-    var draws = tape.init();
-    const before = combat.progress.party.at(0).rune_charges[0];
-    try std.testing.expect(before > 0);
-    try queueRound(&combat, .spell);
-    try combat.tickReplay(.{ .confirm = true }, &draws);
-    var ticks: usize = 0;
-    while (combat.enemy_hp[0] == 5000 and ticks < 500) : (ticks += 1) try combat.tickReplay(.{}, &draws);
-    try std.testing.expect(ticks < 500);
-    // Flaming Arrows: power 100 + magic/2 (hero 65 -> 32), doubled by BonBon's
-    // fire weakness.  The C bridge commits HP and the tier charge together.
-    try std.testing.expectEqual(@as(u16, 5000 - 264), combat.enemy_hp[0]);
-    try std.testing.expectEqual(before - 1, combat.progress.party.at(0).rune_charges[0]);
+    const Case = struct { hp: u16, magic: u16, damage: u16 };
+    for ([_]Case{
+        .{ .hp = 5000, .magic = 65, .damage = 264 },
+        .{ .hp = 18, .magic = 65, .damage = 264 },
+        .{ .hp = 18, .magic = 9999, .damage = 10198 },
+    }) |case| {
+        var members: [6]battle.Member = undefined;
+        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
+        combat.integration = .{ .host = host };
+        combat.characterMut(0).stats.magic = case.magic;
+        var tape = Tape{};
+        var draws = tape.init();
+        const before = combat.progress.party.at(0).rune_charges[0];
+        try std.testing.expect(before > 0);
+        try queueRound(&combat, .spell);
+        combat.enemy_hp[0] = case.hp;
+        try combat.tickReplay(.{ .confirm = true }, &draws);
+        var ticks: usize = 0;
+        while (combat.enemy_hp[0] == case.hp and ticks < 500) : (ticks += 1) try combat.tickReplay(.{}, &draws);
+        try std.testing.expect(ticks < 500);
+        try std.testing.expectEqual(case.hp -| case.damage, combat.enemy_hp[0]);
+        try std.testing.expectEqual(@as(u32, @min(case.damage, 9999)), combat.active.?.amounts[combat.partyCount()]);
+        try std.testing.expectEqual(before - 1, combat.progress.party.at(0).rune_charges[0]);
+    }
 }
 
 test "integrated Drops cures live ailments even at full HP and preserves protection" {
@@ -1568,16 +1576,16 @@ test "integrated Drops cures live ailments even at full HP and preserves protect
         combat.integration = .{ .host = host };
         var draws = rules.Draws{};
         combat.replay_draws = &draws;
-        combat.progress.party.at(0).rune = system.runeIndex("water");
+        combat.characterMut(0).rune = system.runeIndex("water");
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         const target: usize = 1;
         combat.progress.party.at(target).status = .poisoned;
         combat.progress.party.at(target).balloons = 2;
-        combat.actor_conditions[target].accuracy_reduced = true;
-        combat.actor_conditions[target].rune_blocked = true;
-        combat.actor_conditions[target].sleep_turns = 1;
+        combat.accuracy_reduced[target] = true;
+        combat.rune_blocked[target] = true;
+        combat.asleep[target] = 1;
         combat.unbalanced[target] = 1;
-        combat.actor_conditions[target].protection_rounds = if (protected) 2 else 0;
+        combat.protection[target] = if (protected) 2 else 0;
         const hp = combat.hp(target);
         var effect = battle.Effect{ .actor = 0, .target = target, .kind = .cast, .spell = spell_index };
         combat.applySpell(&effect);
@@ -1585,11 +1593,11 @@ test "integrated Drops cures live ailments even at full HP and preserves protect
         try std.testing.expectEqual(hp, combat.hp(target));
         try std.testing.expectEqual(.healthy, combat.progress.party.at(target).status);
         try std.testing.expectEqual(@as(u8, 0), combat.progress.party.at(target).balloons);
-        try std.testing.expect(!combat.actor_conditions[target].accuracy_reduced);
-        try std.testing.expect(!combat.actor_conditions[target].rune_blocked);
-        try std.testing.expectEqual(@as(u8, 0), combat.actor_conditions[target].sleep_turns);
+        try std.testing.expect(!combat.accuracy_reduced[target]);
+        try std.testing.expect(!combat.rune_blocked[target]);
+        try std.testing.expectEqual(@as(u8, 0), combat.asleep[target]);
         try std.testing.expectEqual(@as(u8, 1), combat.unbalanced[target]);
-        try std.testing.expectEqual(@as(u8, if (protected) 2 else 0), combat.actor_conditions[target].protection_rounds);
+        try std.testing.expectEqual(@as(u8, if (protected) 2 else 0), combat.protection[target]);
         try std.testing.expectEqual(@as(u16, 8), combat.progress.party.at(0).rune_charges[0]);
     }
 }
@@ -1639,7 +1647,7 @@ test "integrated spell adapter transfers resistance and immunity or refuses unkn
         combat.integration = .{ .host = host };
         var draws = rules.Draws{};
         combat.replay_draws = &draws;
-        combat.progress.party.at(0).rune = 0;
+        combat.characterMut(0).rune = 0;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         var effect = battle.Effect{ .actor = 0, .target = combat.partyCount(), .kind = .cast, .spell = spell_index };
         combat.applySpell(&effect);
@@ -1666,7 +1674,7 @@ test "physical rune techniques use the technique numerator and spend no charge" 
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
         combat.integration = .{ .host = host };
         // Pahn is the third owned member in the fixture.
-        combat.progress.party.at(2).rune = rune_index;
+        combat.characterMut(2).rune = rune_index;
         entry.charges = combat.progress.party.at(2).rune_charges;
         var tape = Tape{};
         var draws = tape.init();
@@ -1688,7 +1696,7 @@ test "physical rune techniques use the technique numerator and spend no charge" 
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
     combat.integration = .{ .host = host };
-    combat.progress.party.at(2).rune = 9; // Hate Rune catalogue index -> source byte 11
+    combat.characterMut(2).rune = 9; // Hate Rune catalogue index -> source byte 11
     try std.testing.expect(!combat.canPhysicalRune(2));
 }
 
@@ -1702,7 +1710,7 @@ test "queued physical rune retargets a defeated enemy and skips an empty formati
     combat.integration = .{ .host = host };
     combat.encounter = 1;
     combat.startEncounter();
-    combat.progress.party.at(2).rune = 7; // Shrike Rune, source byte 9.
+    combat.characterMut(2).rune = 7; // Shrike Rune, source byte 9.
     combat.enemy_hp[0] = 0;
     combat.enemy_hp[1] = 5000;
     combat.enemy_hp[2] = 5000;
@@ -1745,10 +1753,13 @@ test "queued physical rune retargets a defeated enemy and skips an empty formati
 }
 
 test "queued spells reject invalid spell indices and target slots before effects start" {
+    const host = try hostFixture();
+    defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
+    combat.integration = .{ .host = host };
     combat.phase = .resolving;
     combat.coordinator = .{ .stage = .dispatch, .current_actor = 0 };
     combat.actor_camera = try @TypeOf(combat.actor_camera.?).init(battle.layout.currentCamera(combat));
@@ -1758,7 +1769,7 @@ test "queued spells reject invalid spell indices and target slots before effects
         .{ .rune = 1, .spell = 2, .invalid_target = combat.partyCount() },
         .{ .rune = 0, .spell = std.math.maxInt(usize), .invalid_target = 0 },
     }) |case| {
-        combat.progress.party.at(0).rune = case.rune;
+        combat.characterMut(0).rune = case.rune;
         combat.progress.party.at(0).rune_charges[0] = 1;
         if (case.spell != std.math.maxInt(usize)) try std.testing.expect(combat.canCast(0, case.spell));
         const command = battle.Action{ .spell = .{ .index = case.spell, .target = case.invalid_target } };
@@ -1789,8 +1800,8 @@ test "queued offensive spells skip empty enemies without blocking ally spells" {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         combat.integration = .{ .host = host };
-        combat.progress.party.at(0).rune = case.rune;
-        combat.progress.party.at(0).base_stats.magic = 200;
+        combat.characterMut(0).rune = case.rune;
+        combat.characterMut(0).stats.magic = 200;
         combat.refillMagic(0);
         try std.testing.expect(combat.canCast(0, case.spell));
         combat.enemy_hp = @splat(0);
@@ -1930,7 +1941,7 @@ test "four-member Unite skips each remaining participant when enemies are gone" 
     defer host.deinit();
     const content = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.json"));
     defer content.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(content.value, items.value, &members, 17);
@@ -2027,7 +2038,7 @@ test "imported Unite tracks preserve member clocks for either command owner" {
         combat.integration = .{ .host = host };
         const initial_hp: u16 = if (case.lethal) 1 else 5000;
         combat.enemy_hp[0] = initial_hp;
-        combat.progress.party.at(initiator).base_stats.speed = 999;
+        combat.characterMut(initiator).stats.speed = 999;
         var tape = Tape{};
         var draws = tape.init();
         combat.enterRoundMenu();
@@ -2279,7 +2290,7 @@ test "reward money saturates at the shared cap and experience levels are bounded
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
     combat.integration = .{ .host = host };
     combat.progress.money = field.game_state.max_money - 1;
-    combat.progress.party.at(0).experience = std.math.maxInt(u32) - 5;
+    combat.characterMut(0).experience = std.math.maxInt(u32) - 5;
     var tape = Tape{};
     var draws = tape.init();
     try queueRound(&combat, .ordinary);
@@ -2287,7 +2298,7 @@ test "reward money saturates at the shared cap and experience levels are bounded
     try tickToVictory(&combat, &draws, 4000);
     try std.testing.expectEqual(field.game_state.max_money, combat.progress.money);
     try std.testing.expectEqual(@as(u32, 1), combat.reward_received);
-    try std.testing.expect(combat.progress.party.at(0).experience < 1000 or combat.progress.party.at(0).level == 99);
+    try std.testing.expect(combat.characterAt(0).experience < 1000 or combat.characterAt(0).level == 99);
 }
 
 test "the spell plan and bridge expose the same reviewed catalogue the spell path uses" {
@@ -2343,13 +2354,13 @@ test "rune source identity survives a compacted and reordered catalogue" {
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
     combat.content.systems = systems;
-    combat.progress.party.at(0).rune = 1;
+    combat.characterMut(0).rune = 1;
     try std.testing.expectEqual(@as(?u8, 2), combat.runeByteFor(0));
-    combat.progress.party.at(0).rune = 0;
+    combat.characterMut(0).rune = 0;
     try std.testing.expectEqual(@as(?u8, 9), combat.runeByteFor(0));
-    combat.progress.party.at(0).rune = 2;
+    combat.characterMut(0).rune = 2;
     try std.testing.expectEqual(@as(?u8, 32), combat.runeByteFor(0));
-    combat.progress.party.at(0).rune = 3;
+    combat.characterMut(0).rune = 3;
     try std.testing.expectEqual(@as(?u8, 1), combat.runeByteFor(0));
 }
 
@@ -2373,12 +2384,12 @@ test "all exported source-rule spells reach their reviewed effects through the n
         // Soul Eater rules are testable before its story attachment is recovered.
         var single_rune = [_]rules.Rune{.{ .id = "soul_eater", .name = "Soul Eater", .spell_names = .{ spell.name, "-", "-", "-" }, .spells = .{ spell_index, null, null, null } }};
         if (rune_index) |index| {
-            combat.progress.party.at(0).rune = index;
+            combat.characterMut(0).rune = index;
         } else {
             var rule_view = systems;
             rule_view.runes = &single_rune;
             combat.content.systems = rule_view;
-            combat.progress.party.at(0).rune = 0;
+            combat.characterMut(0).rune = 0;
         }
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).hp = 1;
@@ -2500,13 +2511,13 @@ test "Sleep source round continuation applies poison protection and balloons wit
     const departed_hp = combat.progress.party.at(1).hp;
     combat.progress.party.at(2).status = .poisoned;
     combat.progress.party.at(2).hp = 100;
-    combat.actor_conditions[2].protection_rounds = 2;
+    combat.protection[2] = 2;
     combat.unbalanced[2] = 1;
-    combat.actor_conditions[2].sleep_turns = 1;
+    combat.asleep[2] = 1;
     combat.progress.party.at(3).hp = 6;
     combat.progress.party.at(3).status = .poisoned;
-    combat.actor_conditions[3].protection_rounds = 1;
-    combat.progress.party.at(4).rune = combat.content.systems.?.runeIndex("sunbeam").?;
+    combat.protection[3] = 1;
+    combat.characterMut(4).rune = combat.content.systems.?.runeIndex("sunbeam").?;
     combat.progress.party.at(4).hp = 50;
     combat.progress.party.at(4).status = .poisoned;
     combat.progress.party.at(5).hp = 100;
@@ -2522,8 +2533,8 @@ test "Sleep source round continuation applies poison protection and balloons wit
     try std.testing.expect(combat.departed[1]);
     try std.testing.expectEqual(departed_hp, combat.progress.party.at(1).hp);
     try std.testing.expectEqual(@as(u16, 100), combat.progress.party.at(2).hp);
-    try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[2].protection_rounds);
-    try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[2].sleep_turns);
+    try std.testing.expectEqual(@as(u8, 1), combat.protection[2]);
+    try std.testing.expectEqual(@as(u8, 1), combat.asleep[2]);
     try std.testing.expectEqual(@as(usize, 1), combat.formationSlot(3));
     try std.testing.expectEqual(@as(u16, 0), combat.hp(3));
     try std.testing.expectEqual(@as(u16, 50), combat.progress.party.at(4).hp);
@@ -2549,24 +2560,27 @@ test "Sleep source wake rolls belong only to living enemies and preserve percent
         try std.testing.expect(combat.acted[actor]);
         try std.testing.expect(!combat.inflictStatus(actor, .sleep));
         for (0..4) |_| combat.recoverSleep(actor);
-        try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[actor].sleep_turns);
+        try std.testing.expectEqual(@as(u8, 1), combat.asleep[actor]);
     }
     try std.testing.expectEqual(@as(usize, 0), empty.cursor);
     try std.testing.expect(!combat.replay_exhausted);
     const enemy = combat.partyCount();
-    for ([_]u15{ 0, 16383, 16384, 32767 }) |roll| {
-        combat.actor_conditions[enemy].sleep_turns = 1;
-        var draws = rules.Draws{ .values = &.{roll} };
-        combat.replay_draws = &draws;
-        combat.recoverSleep(enemy);
-        try std.testing.expectEqual(@as(u8, if (roll < 16384) 0 else 1), combat.actor_conditions[enemy].sleep_turns);
-        try std.testing.expectEqual(@as(usize, 1), draws.cursor);
+    for ([_]?u8{ 50, null }) |recovery_percent| {
+        combat.content.systems.?.sleep_recovery_percent = recovery_percent;
+        for ([_]u15{ 0, 16383, 16384, 32767 }) |roll| {
+            combat.asleep[enemy] = 1;
+            var draws = rules.Draws{ .values = &.{roll} };
+            combat.replay_draws = &draws;
+            combat.recoverSleep(enemy);
+            try std.testing.expectEqual(@as(u8, if (roll < 16384) 0 else 1), combat.asleep[enemy]);
+            try std.testing.expectEqual(@as(usize, 1), draws.cursor);
+        }
     }
     combat.enemy_hp[0] = 0;
-    combat.actor_conditions[enemy].sleep_turns = 1;
+    combat.asleep[enemy] = 1;
     combat.replay_draws = &empty;
     combat.recoverSleep(enemy);
-    try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[enemy].sleep_turns);
+    try std.testing.expectEqual(@as(u8, 1), combat.asleep[enemy]);
     try std.testing.expectEqual(@as(usize, 0), empty.cursor);
     try std.testing.expect(!combat.replay_exhausted);
     combat.replay_draws = null;
@@ -2621,7 +2635,7 @@ test "Queued rune actions wait for target release and retire on rune block or re
         combat.integration = .{ .host = host };
         combat.encounter = 1;
         combat.startEncounter();
-        combat.progress.party.at(case.actor).rune = case.rune;
+        combat.characterMut(case.actor).rune = case.rune;
         combat.progress.party.at(case.actor).rune_charges[0] = 1;
         switch (case.command) {
             .spell => |cast| try std.testing.expect(combat.canCast(case.actor, cast.index)),
@@ -2668,7 +2682,7 @@ test "Queued rune actions wait for target release and retire on rune block or re
         }
         try std.testing.expectEqual(@as(usize, 1), acquisition.cursor);
         combat.replay_draws = null;
-        try std.testing.expect(if (recovering) combat.unbalanced[case.actor] == 2 else combat.actor_conditions[case.actor].rune_blocked);
+        try std.testing.expect(if (recovering) combat.unbalanced[case.actor] == 2 else combat.rune_blocked[case.actor]);
         try std.testing.expect(!combat.acted[case.actor]);
 
         const before = members;
@@ -2759,7 +2773,7 @@ test "queued item keeps its selected stack when automatic revival compacts inven
     try std.testing.expectEqual(@as(usize, 1), combat.actions[owner].?.item.slot);
 
     var draws = rules.Draws{ .values = &.{} };
-    while (combat.party_knockouts[owner].revival != null) {
+    while (combat.revivals[owner] != null) {
         try combat.tickReplay(.{}, &draws);
         try std.testing.expect(combat.medicine_action == null);
         if (combat.camera_ticks > combat.rules.automatic_revival.?.release_delay + 1) return error.RevivalDidNotRelease;
@@ -2786,7 +2800,7 @@ test "Sleep source rounds skip sleeping actors before priority and roll back a l
     combat.integration = .{ .host = host };
     try sourceRoundBoundary(&combat, source.value);
     const count = combat.partyCount() + combat.enemyCount();
-    for (0..count) |actor| combat.actor_conditions[actor].sleep_turns = 1;
+    for (0..count) |actor| combat.asleep[actor] = 1;
     combat.progress.party.at(0).status = .poisoned;
     const hp = combat.hp(0);
     const poison = rules.battlePoison(combat.progress.party.at(0).max_hp);
@@ -2824,7 +2838,7 @@ test "Sleep source rounds skip sleeping actors before priority and roll back a l
         try combat.tickReplay(.{}, &draws);
     }
     try std.testing.expect(combat.phase == .battle_menu and combat.round == 3);
-    for (0..count) |actor| try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[actor].sleep_turns);
+    for (0..count) |actor| try std.testing.expectEqual(@as(u8, 1), combat.asleep[actor]);
     try std.testing.expectEqual(hp - poison * 2, combat.hp(0));
     try std.testing.expectEqual(combat.enemyCount() * 2 + 1, draws.cursor);
     try std.testing.expectEqualDeep(charges, combat.progress.party.at(0).rune_charges);
@@ -3005,8 +3019,8 @@ test "late coordinator spells keep their action clock and serialize a faster ass
     combat.queue(.{ .spell = .{ .index = 0, .target = 0 } });
     combat.queue(.{ .unite = 0 });
     while (combat.phase == .command) combat.queue(.defend);
-    combat.progress.party.at(1).base_stats.speed = 1;
-    combat.progress.party.at(2).base_stats.speed = 9999;
+    combat.characterMut(1).stats.speed = 1;
+    combat.characterMut(2).stats.speed = 9999;
     combat.acted = @splat(true);
     for (0..3) |i| combat.acted[i] = false;
     combat.phase = .resolving;
@@ -3047,7 +3061,7 @@ test "Turtle skips only its own Unite recovery and its status RNG draw" {
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
     combat.integration = .{ .host = host };
     combat.unbalanced[1] = 1;
-    combat.progress.party.at(4).rune = combat.content.systems.?.runeIndex("turtle").?;
+    combat.characterMut(4).rune = combat.content.systems.?.runeIndex("turtle").?;
     try queueRound(&combat, .unite);
     combat.active = .{ .actor = 4, .target = combat.partyCount(), .kind = .unite, .unite_boundary = true };
     const values = [_]u15{100};
@@ -3070,7 +3084,7 @@ test "integrated Phero uses source character types and agrees with all retained 
     defer content.deinit();
     const world_data = try world_battle.load(allocator, world_battle.json);
     defer world_data.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const Case = struct { target: usize, hp: u16, dead_mask: u8, phero: bool, ids: [6][]const u8, protector: ?usize };
     const cases = try std.json.parseFromSlice([]const Case, allocator, @embedFile("../fixtures/world_protection.json"), .{});
@@ -3086,10 +3100,10 @@ test "integrated Phero uses source character types and agrees with all retained 
             combat.progress.party.at(index).max_hp = 100;
             combat.progress.party.at(index).hp = if (index == row.target) row.hp else if (row.dead_mask & (@as(u8, 1) << @intCast(index)) != 0) 0 else 100;
             combat.departed[index] = row.dead_mask & (@as(u8, 1) << @intCast(index)) != 0;
-            combat.progress.party.at(index).rune = null;
+            combat.characterMut(index).rune = null;
         }
         if (row.phero) for (view.systems.?.runes, 0..) |rune, index| if (std.mem.eql(u8, rune.id, "phero")) {
-            combat.progress.party.at(row.target).rune = index;
+            combat.characterMut(row.target).rune = index;
             break;
         };
         if (row.phero) try std.testing.expect(std.mem.indexOf(u8, combat.runeHint(row.target), "protect") != null);
@@ -3285,8 +3299,8 @@ test "Incense normal owners heal the active party once with protection and reusa
             combat.progress.party.at(index).status = if (index == ko) .unconscious else .healthy;
         }
         combat.departed[departed] = true;
-        combat.actor_conditions[protected].protection_rounds = 2;
-        combat.actor_conditions[sleeping].sleep_turns = 2;
+        combat.protection[protected] = 2;
+        combat.asleep[sleeping] = 2;
         combat.unbalanced[owner] = 1;
         combat.progress.party.at(owner).inventory.slots[0] = .{ .id = .dragon_seal_incense, .uses = 0 };
         combat.progress.party.at(owner).inventory.slots[1] = .{ .id = .medicine, .uses = 6 };
@@ -3356,7 +3370,7 @@ test "Incense feedback reports actual recovery when recipients change before imp
         member.hp = 1;
     }
     members[0].inventory.slots[0] = .{ .id = .dragon_seal_incense, .uses = 0 };
-    combat.actor_conditions[4].protection_rounds = 2;
+    combat.protection[4] = 2;
     combat.actions[0] = .{ .item = .{ .id = .dragon_seal_incense, .slot = 0, .target = 0 } };
     combat.phase = .resolving;
     combat.acted = @splat(true);
@@ -3477,7 +3491,7 @@ test "Roc source contact accepts sleep and protection without curing a surviving
         const owner = combat.partyCount();
         combat.acted[owner] = false;
         combat.coordinator = .{ .stage = .dispatch, .current_actor = owner };
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.actions = @splat(null);
         for (1..combat.partyCount()) |member| {
             combat.progress.party.at(member).hp = 0;
@@ -3486,8 +3500,8 @@ test "Roc source contact accepts sleep and protection without curing a surviving
         combat.progress.party.at(0).max_hp = 1000;
         combat.progress.party.at(0).hp = if (mode == 3) 1 else 1000;
         combat.progress.party.at(0).status = if (mode == 2) .poisoned else .healthy;
-        combat.actor_conditions[0].sleep_turns = @intFromBool(sleeping);
-        combat.actor_conditions[0].protection_rounds = if (protected) 2 else 0;
+        combat.asleep[0] = @intFromBool(sleeping);
+        combat.protection[0] = if (protected) 2 else 0;
         const hp = combat.hp(0);
         var draws = rules.Draws{ .values = &.{ 51, 0, 51 } };
         var contact = false;
@@ -3502,7 +3516,8 @@ test "Roc source contact accepts sleep and protection without curing a surviving
                 try std.testing.expectError(error.RandomInputExhausted, refused.tickReplay(.{}, &short));
                 try std.testing.expectEqual(before_hp, refused.hp(0));
                 try std.testing.expectEqual(before_status, refused.progress.party.at(0).status);
-                try std.testing.expectEqualDeep(combat.actor_conditions, refused.actor_conditions);
+                try std.testing.expectEqualDeep(combat.asleep, refused.asleep);
+                try std.testing.expectEqualDeep(combat.protection, refused.protection);
                 try std.testing.expectEqualDeep(combat.active, refused.active);
                 try std.testing.expectEqual(@as(usize, 0), short.cursor);
                 rollback = true;
@@ -3512,10 +3527,10 @@ test "Roc source contact accepts sleep and protection without curing a surviving
                 contact = true;
                 try std.testing.expectEqual(combat.enemy(0).ordinary_timing.?.impact_tick, combat.effectTicks());
                 if (protected) try std.testing.expectEqual(hp, combat.hp(0)) else try std.testing.expect(combat.hp(0) < hp);
-                try std.testing.expectEqual(@as(u8, @intFromBool(sleeping)), combat.actor_conditions[0].sleep_turns);
+                try std.testing.expectEqual(@as(u8, @intFromBool(sleeping)), combat.asleep[0]);
             }
             if (contact and mode != 3) {
-                try std.testing.expectEqual(@as(u8, @intFromBool(sleeping)), combat.actor_conditions[0].sleep_turns);
+                try std.testing.expectEqual(@as(u8, @intFromBool(sleeping)), combat.asleep[0]);
                 if (mode == 2) try std.testing.expectEqual(field.game_state.Status.poisoned, combat.progress.party.at(0).status);
             }
             if (contact and combat.active == null) {
@@ -3527,7 +3542,7 @@ test "Roc source contact accepts sleep and protection without curing a surviving
         try std.testing.expectEqual(@as(usize, 3), draws.cursor);
         if (mode == 3) {
             try std.testing.expectEqual(@as(u16, 0), combat.hp(0));
-            try std.testing.expectEqual(@as(u8, 0), combat.actor_conditions[0].sleep_turns);
+            try std.testing.expectEqual(@as(u8, 0), combat.asleep[0]);
             try std.testing.expectEqual(field.game_state.Status.unconscious, combat.progress.party.at(0).status);
         }
     }

@@ -116,7 +116,7 @@ class OpeningFieldPackageTests(unittest.TestCase):
 
     def test_scenery_draw_bindings_require_the_model_and_version(self) -> None:
         links = [(room, draw) for room in self.room_pkg['rooms'] for draw in room['draws'] if draw.get('scenery_object') is not None]
-        self.assertEqual(sum(draw['scenery_object'] < room['scenery_model']['initial_count'] for room, draw in links), 22734)
+        self.assertEqual(sum(draw['scenery_object'] < room['scenery_model']['initial_count'] for room, draw in links), 22764)
         for room, draw in links:
             self.assertLess(draw['scenery_object'], len(room['scenery_model']['objects']))
             self.assertIsNone(draw.get('prop'))
@@ -534,6 +534,22 @@ class OpeningFieldPackageTests(unittest.TestCase):
                                  (8, 'place_hero', (40, 88))):
             moves = [c for c in programs[entity]['commands'] if c['kind'] in ('align_hero', 'place_hero')]
             self.assertEqual((moves[-1]['kind'], moves[-1]['x'], moves[-1]['y']), (kind, *xy))
+
+    def test_qlon_returns_to_the_current_castle_tier(self) -> None:
+        from event_script_reachability import callback_cursor
+        data, _ = exporter.source('/VD6.BIN')
+        package = exporter.build_package(ROOT / 'kit/work/build/opening/canonical_field_art.json')
+        room = next(r for r in package['rooms'] if r['room'] == 'vd6_room_0')
+        programs = {p['entity']: p for p in room['content']['programs']}
+        for entity, site in ((0, 0x47BDB), (1, 0x47F66)):
+            self.assertEqual(callback_cursor(data, site), {'target': 0x800120C0, 'operands': 0, 'retry': False})
+            commands = programs[entity]['commands']
+            branch = next(c for c in commands if c['kind'] == 'branch_castle_tier')
+            for target, dock, point in zip(branch['targets'],
+                    ('vb5bg_room_0', 'vb5cg_room_0', 'vb5cg_room_0'), (24, 16, 16), strict=True):
+                arrival = next(c for c in commands[target:] if c['kind'] == 'room_transition')
+                self.assertEqual((arrival['destination'], arrival['world_entry'], arrival['x'], arrival['y']),
+                                 (dock, f'world_b_point_{point}', 128, 344))
 
     def test_upgraded_dock_hands_off_to_the_shared_cinematic(self) -> None:
         dock = self.rooms_by_id['vb5cg_room_3']
@@ -1427,6 +1443,37 @@ class OpeningFieldPackageTests(unittest.TestCase):
                                  {'kind': 'world_transition', 'destination': 'world_j', 'x': 100, 'y': 75})
                 self.assertEqual(commands[commands[branch]['target'] + 2]['kind'], 'end_stream')
 
+    def test_pirate_and_shasarazade_docks_board_at_the_boat_camera_anchors(self) -> None:
+        for name, entity, offset, x, y in (
+            ('/VB8.BIN', 0, 0x10EDE, 36, 59),
+            ('/VS2.BIN', 17, 0x47F72, 108, 20),
+        ):
+            with self.subTest(dock=name):
+                data, _ = exporter.source(name)
+                self.assertEqual(data[offset:offset + 7], b'\x42\x0c\x03\xfb\x09' + bytes((x, y)))
+                room = self.rooms_by_id[f'{name[1:-4].lower()}_room_0']
+                program = next(p for p in room['content']['programs'] if p['entity'] == entity)
+                self.assertEqual([c for c in program['commands'] if c['kind'] in ('world_mode', 'world_transition')], [
+                    {'kind': 'world_mode', 'code': 12},
+                    {'kind': 'world_transition', 'destination': 'world_j', 'x': x, 'y': y},
+                ])
+
+    def test_seek_valley_return_flight_checks_round_trip_at_boarding(self) -> None:
+        data, _ = exporter.source('/VF3.BIN')
+        self.assertEqual(data[0x47D3C:0x47D42], bytes.fromhex('07 d1 04 08 dc 02'))
+        self.assertEqual(data[0x47D4C:0x47D59], bytes.fromhex('07 dc 02 08 dc 01 0b 14 1e 0c 2c 33 06'))
+        room = self.rooms_by_id['vf3_room_0']
+        program = next(p for p in room['content']['programs'] if p['entity'] == 1)
+        self.assertEqual(program['conditions'], [
+            {'kind': 'story_mask_set', 'flag': {'id': 'scenario_0209', 'mask': 4}},
+            {'kind': 'story_mask_clear', 'flag': {'id': 'scenario_0220', 'mask': 1}},
+        ])
+        self.assertEqual(program['selection'], [
+            {'kind': 'hero_x_inclusive', 'min': 20, 'max': 30},
+            {'kind': 'hero_y_inclusive', 'min': 44, 'max': 51},
+        ])
+        self.assertIn({'kind': 'world_mode', 'code': 13}, program['commands'])
+
     def test_milich_both_approaches_preserve_party_and_release_required_members(self) -> None:
         data, _ = exporter.source('/VD6.BIN')
         room = self.rooms_by_id['vd6_room_0']
@@ -1440,6 +1487,27 @@ class OpeningFieldPackageTests(unittest.TestCase):
                 {'kind': 'area_action', 'area': {'kind': 'auxiliary_party_remove', 'character': 35}},
                 {'kind': 'area_action', 'area': {'kind': 'auxiliary_party_remove', 'character': 17}},
             ])
+
+    def test_toran_cast_export_reaches_dialogue_and_preserves_viktor_branch(self) -> None:
+        package = exporter.build_package(ROOT / 'kit/work/build/opening/canonical_field_art.json')
+        rooms = {r['room']: r for r in package['rooms']}
+        for room, entity in (('vb5b3_room_0', 18), ('vb5c4_room_0', 23)):
+            with self.subTest(room=room):
+                program = next(p for p in rooms[room]['content']['programs'] if p['entity'] == entity)
+                commands = program['commands']
+                branch_index, branch = next((i, c) for i, c in enumerate(commands) if c['kind'] == 'branch_party')
+                self.assertEqual(branch['index'], 35)
+                self.assertEqual(sum(c['kind'] == 'text' for c in commands[:branch_index]), 28)
+                self.assertEqual(sum(c['kind'] == 'branch_choice' for c in commands), 1)
+                absent, present = branch['targets']
+                self.assertEqual([c['kind'] for c in commands[absent:absent + 3]],
+                                 ['label', 'align_hero', 'end_stream'])
+                self.assertEqual(commands[present]['kind'], 'label')
+                self.assertEqual(commands[present + 1]['kind'], 'jump')
+                join = commands[present + 1]['target']
+                self.assertGreater(join, absent + 2)
+                self.assertIn('text', [c['kind'] for c in commands[join:]])
+                self.assertEqual(commands[-1]['kind'], 'end_stream')
 
     def test_expanded_councils_offer_prison_preparation_from_the_same_advisor(self) -> None:
         for room_id in ('vb5b3_room_0', 'vb5c4_room_0'):

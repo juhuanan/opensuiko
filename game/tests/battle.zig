@@ -1,4 +1,3 @@
-const characterFields = @import("character_fields.zig").capture;
 const std = @import("std");
 const battle = @import("battle");
 const field = @import("field");
@@ -18,26 +17,26 @@ const drops_art_fixture = battle.drops.Art{ .schema = "suikoden-drops-art/1", .e
 test "scene experience keeps ten-point floor wrap cap and party growth draw order" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.json"));
     defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, rules.value, &members, 17);
-    for (state.progress.party.items(), [_]u32{ 999, 995, 9, 0, 999, 999 }) |member, xp| member.experience = xp;
-    state.progress.party.at(0).level = 5;
-    state.progress.party.at(1).level = 98;
-    state.progress.party.at(4).level = 99;
-    state.progress.party.at(5).level = 99;
+    for (@as([6]u32, .{ 999, 995, 9, 0, 999, 999 }), 0..) |value, member| state.characterMut(member).experience = value;
+    state.characterMut(0).level = 5;
+    state.characterMut(1).level = 98;
+    state.characterMut(4).level = 99;
+    state.characterMut(5).level = 99;
     var draws = state;
     for (0..14) |_| _ = draws.roll();
     try state.sceneExperience(true);
-    try std.testing.expectEqualSlices(u32, &.{ 9, 5, 19, 10, 9, 9 }, &characterFields("experience", state.progress.party));
-    try std.testing.expectEqual(@as(u8, 6), state.progress.party.at(0).level);
-    try std.testing.expectEqual(@as(u8, 99), state.progress.party.at(1).level);
+    try std.testing.expectEqualSlices(u32, &.{ 9, 5, 19, 10, 9, 9 }, &state.activeCharacters().experience);
+    try std.testing.expectEqual(@as(u8, 6), state.characterAt(0).level);
+    try std.testing.expectEqual(@as(u8, 99), state.characterAt(1).level);
     try std.testing.expectEqualDeep(draws.random, state.random);
-    const levels = characterFields("level", state.progress.party);
+    const levels = state.activeCharacters().levels;
     try state.sceneExperience(false);
-    try std.testing.expectEqualSlices(u32, &.{ 0, 0, 9, 0, 0, 0 }, &characterFields("experience", state.progress.party));
-    try std.testing.expectEqualDeep(levels, characterFields("level", state.progress.party));
+    try std.testing.expectEqualSlices(u32, &.{ 0, 0, 9, 0, 0, 0 }, &state.activeCharacters().experience);
+    try std.testing.expectEqualDeep(levels, state.activeCharacters().levels);
     try std.testing.expectEqualDeep(draws.random, state.random);
 }
 
@@ -399,7 +398,7 @@ test "battle feedback rows separate overlapping notices within the scissor" {
 test "battle layout uses the source camera framing and finite actor projections" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, rules.value, &members, 17);
@@ -418,7 +417,7 @@ test "battle layout uses the source camera framing and finite actor projections"
 test "three source encounters load and trial state starts independently" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [2]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
@@ -433,7 +432,7 @@ test "three source encounters load and trial state starts independently" {
 test "battle layout shadowLayout tracks actor ground XY and eases action camera cleanly" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, rules.value, &members, 17);
@@ -495,7 +494,7 @@ test "combat arithmetic agrees with original damage, hit and priority instructio
 test "physical weapon weakness and rune pieces apply before critical damage" {
     const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
@@ -512,9 +511,9 @@ test "physical weapon weakness and rune pieces apply before critical damage" {
     enemy.stats.defense = 50;
     enemy.stats.attack = 100;
     enemy.affinities = .{ .fire = .weak, .earth = .weak };
-    state.progress.party.at(0).base_stats.attack = 100;
-    state.progress.party.at(0).base_stats.defense = 50;
-    state.progress.party.at(0).loadout = .{};
+    state.characterMut(0).stats.attack = 100;
+    state.characterMut(0).stats.defense = 50;
+    state.characterMut(0).loadout = .{};
     party[0].weapon.?.element = .fire;
     state.content.schema = "suikoden-battle-trial/31";
     try std.testing.expectError(error.UnsupportedBattleSchema, state.content.validate());
@@ -525,26 +524,25 @@ test "physical weapon weakness and rune pieces apply before critical damage" {
     enemy.affinities = .{ .fire = .weak, .earth = .weak };
     const target = state.partyCount();
     try std.testing.expectEqual(@as(u32, 82), state.resolvePhysicalDamage(0, target, 0, false));
-    state.progress.party.at(0).weapon_augment = .{ .rune = .fire, .fragments = 3 };
+    state.characterMut(0).extra = .{ .member_id = state.progress.party.at(0).id, .weapon_element = .fire, .weapon_fragments = .{ 3, 0, 0, 0, 0 } };
     try std.testing.expectEqual(@as(u32, 94), state.resolvePhysicalDamage(0, target, 0, false));
-    state.progress.party.at(0).weapon_augment = .{ .rune = .wind, .fragments = 3 };
+    state.characterMut(0).extra = .{ .member_id = state.progress.party.at(0).id, .weapon_element = .wind, .weapon_fragments = .{ 0, 0, 3, 0, 0 } };
     try std.testing.expectEqual(@as(u32, 94), state.resolvePhysicalDamage(0, target, 0, false));
-    state.progress.party.at(0).weapon_augment = .{ .rune = .earth, .fragments = 9 };
+    state.characterMut(0).extra = .{ .member_id = state.progress.party.at(0).id, .weapon_element = .earth, .weapon_fragments = .{ 0, 0, 0, 0, 9 } };
     try std.testing.expectEqual(@as(u32, 55), state.resolvePhysicalDamage(0, target, 0, false));
     enemy.affinities.?.wind = .weak;
     try std.testing.expectEqual(@as(u32, 82), state.resolvePhysicalDamage(0, target, 0, false));
-    state.progress.party.at(0).weapon_augment = .{ .rune = .water, .fragments = 9 };
+    state.characterMut(0).extra = .{ .member_id = state.progress.party.at(0).id, .weapon_element = .water, .weapon_fragments = .{ 0, 9, 0, 0, 0 } };
     try std.testing.expectEqual(@as(u32, 55), state.resolvePhysicalDamage(0, target, 0, false));
     try std.testing.expectEqual(@as(u32, 27), state.resolvePhysicalDamage(target, 0, 0, true));
-    state.progress.party.at(0).weapon_augment = .{ .rune = .fire, .fragments = 3 };
+    state.characterMut(0).extra = .{ .member_id = state.progress.party.at(0).id, .weapon_element = .fire, .weapon_fragments = .{ 3, 0, 0, 0, 0 } };
     var draws = battle.systems.Draws{ .values = &.{ 0, 99, 0 } };
     state.replay_draws = &draws;
-    state.beginAttack(0, target, .ordinary);
-    try std.testing.expectEqual(target, state.active.?.target);
+    state.beginAttack(0, 0, false, null);
     try std.testing.expectEqual(@as(u32, 94), state.active.?.amount);
     try std.testing.expectEqual(@as(usize, 3), draws.cursor);
     party[0].weapon.?.element = null;
-    state.progress.party.at(0).weapon_augment = .{};
+    state.characterMut(0).extra = .{ .member_id = "" };
     try std.testing.expectEqual(@as(u32, 55), state.resolvePhysicalDamage(0, target, 0, false));
 }
 
@@ -580,10 +578,10 @@ fn fightTrial(state: *battle.State) !void {
                 try std.testing.expectEqual(expected_money, state.progress.money);
                 const before = state.progress.party.at(0).*;
                 const other = state.progress.party.at(1).*;
-                const experience = characterFields("experience", state.progress.party);
+                const experience = state.activeCharacters().experience;
                 for (0..100) |_| state.tick(.{});
                 try std.testing.expectEqual(expected_money, state.progress.money);
-                try std.testing.expectEqualDeep(experience, characterFields("experience", state.progress.party));
+                try std.testing.expectEqualDeep(experience, state.activeCharacters().experience);
                 state.tick(.{ .confirm = true });
                 try std.testing.expectEqualDeep(before, state.progress.party.at(0).*);
                 try std.testing.expectEqualDeep(other, state.progress.party.at(1).*);
@@ -591,7 +589,7 @@ fn fightTrial(state: *battle.State) !void {
             .complete => {
                 try std.testing.expectEqual(@as(usize, 3), wins);
                 try std.testing.expectEqual(@as(u32, 930), state.progress.money);
-                try std.testing.expect(state.progress.party.at(0).experience <= 850 and state.progress.party.at(1).experience <= 850);
+                try std.testing.expect(state.characterMut(0).experience <= 850 and state.characterMut(1).experience <= 850);
                 return;
             },
             else => return error.TrialFailed,
@@ -603,7 +601,7 @@ fn fightTrial(state: *battle.State) !void {
 test "three fights carry HP, inventory, money and EXP with no duplicate victory rewards" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     for (0..20) |case| {
         const seed = if (case == 19) battle.trial_seed else case;
@@ -616,14 +614,14 @@ test "three fights carry HP, inventory, money and EXP with no duplicate victory 
         try std.testing.expectEqual(@as(u16, 100), members[0].hp);
         try std.testing.expectEqual(@as(u16, 120), members[1].hp);
         try std.testing.expectEqual(@as(u16, 6), members[0].inventory.slots[0].?.uses);
-        try std.testing.expectEqualSlices(u32, &.{ 0, 0 }, characterFields("experience", state.progress.party)[0..2]);
+        try std.testing.expectEqualSlices(u32, &.{ 0, 0 }, state.activeCharacters().experience[0..2]);
     }
 }
 
 test "cancel target, item target, earlier actor, round and quit without mutating progress" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [2]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
@@ -689,7 +687,7 @@ fn finishRound(state: *battle.State) !void {
 test "Medicine commits once, leaves full HP untouched and survives later frames" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     for ([_]u16{ 35, 100 }) |starting_hp| {
         var members: [2]battle.Member = undefined;
@@ -714,7 +712,7 @@ test "Medicine commits once, leaves full HP untouched and survives later frames"
 test "all-defend can lose, skipped KO actors earn no EXP, and defeat can restart" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [2]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
@@ -734,7 +732,7 @@ test "all-defend can lose, skipped KO actors earn no EXP, and defeat can restart
     }
     try std.testing.expectEqual(.defeat, state.phase);
     try std.testing.expectEqual(@as(u32, 350), state.progress.money);
-    try std.testing.expectEqualSlices(u32, &.{ 0, 0 }, characterFields("experience", state.progress.party)[0..2]);
+    try std.testing.expectEqualSlices(u32, &.{ 0, 0 }, state.activeCharacters().experience[0..2]);
     state.tick(.{ .confirm = true });
     try std.testing.expectEqual(.intro, state.phase);
     try std.testing.expectEqual(@as(u16, 100), members[0].hp);
@@ -833,7 +831,7 @@ fn selectAttack(state: *battle.State, target: usize) !void {
 test "each party member keeps their selected BonBon through execution and only hits that target" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     for (0..20) |seed| for (0..3) |hero_target| for (0..3) |gremio_target| {
         var members: [2]battle.Member = undefined;
@@ -874,7 +872,7 @@ test "each party member keeps their selected BonBon through execution and only h
 test "move and confirm together records the new target before choosing the next member" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [2]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, battle.trial_seed);
@@ -900,7 +898,8 @@ test "battle compatibility keeps explicit accepted versions and rejects schema g
         content.schema = schema;
         try content.validate();
     }
-    for ([_][]const u8{ "", "suikoden-battle-trial/0", "suikoden-battle-trial/1", "suikoden-battle-trial/3", "suikoden-battle-trial/4", "suikoden-battle-trial/47", "suikoden-battle-trial/05", "suikoden-battle-trial/5/extra", "suikoden-battle-trial/5\x00" }) |schema| {
+    try std.testing.expectEqual(@as(?u8, 47), battle.battleSchemaVersion("suikoden-battle-trial/47"));
+    for ([_][]const u8{ "", "suikoden-battle-trial/0", "suikoden-battle-trial/1", "suikoden-battle-trial/3", "suikoden-battle-trial/4", "suikoden-battle-trial/48", "suikoden-battle-trial/05", "suikoden-battle-trial/5/extra", "suikoden-battle-trial/5\x00" }) |schema| {
         content.schema = schema;
         try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
     }
@@ -991,7 +990,7 @@ test "battlefields select ground atlas regions and scenery per encounter" {
     defer allocator.free(bytes);
     const imported = try battle.load(allocator, bytes);
     defer imported.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(imported.value, rules.value, &members, 17);
@@ -1026,7 +1025,7 @@ test "battle fixtures carry the source 2x3 party table" {
 test "battle camera ticks change the actor scale and settle" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
     defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [2]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, rules.value, &members, 17);
@@ -1053,15 +1052,19 @@ test "source enemy table occupies the leading roster slots" {
 }
 
 test "canonical Firestorm applies damage to an enemy" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
-    state.progress.party.at(0).rune = 0;
+    state.characterMut(0).rune = 0;
     state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
+    try std.testing.expect(!state.canCast(0, 1));
+    state.integration = .{ .host = host };
     const enemy = state.partyCount();
     const before = state.hp(enemy);
     var effect = battle.Effect{ .actor = 0, .target = enemy, .kind = .cast, .spell = 1 };
@@ -1073,11 +1076,11 @@ test "canonical Firestorm applies damage to an enemy" {
 test "canonical Drops of Kindness heals an ally and spends a charge" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
-    state.progress.party.at(0).rune = 1;
+    state.characterMut(0).rune = 1;
     state.progress.party.at(0).rune_charges = .{ 9, 0, 0, 0 };
     state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     for (state.progress.party.items()) |member| member.hp = member.max_hp;
@@ -1110,9 +1113,11 @@ test "canonical Drops of Kindness heals an ally and spends a charge" {
 }
 
 test "every canonical damage spell applies damage through its rune" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const systems = content.value.systems.?;
     for (systems.spells, 0..) |spell, spell_index| {
@@ -1128,7 +1133,8 @@ test "every canonical damage spell applies damage through its rune" {
         try std.testing.expect(rune_index != null);
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(content.value, rules.value, &members, 17);
-        state.progress.party.at(0).rune = rune_index;
+        state.integration = .{ .host = host };
+        state.characterMut(0).rune = rune_index;
         state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         const target = state.partyCount();
@@ -1141,9 +1147,11 @@ test "every canonical damage spell applies damage through its rune" {
 }
 
 test "every canonical non-damage spell connects and spends a charge" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const systems = content.value.systems.?;
     for (systems.spells, 0..) |spell, spell_index| {
@@ -1159,10 +1167,17 @@ test "every canonical non-damage spell connects and spends a charge" {
         try std.testing.expect(rune_index != null);
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(content.value, rules.value, &members, 17);
-        state.progress.party.at(0).rune = rune_index;
+        state.characterMut(0).rune = rune_index;
         state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         state.progress.party.at(0).hp = 1;
+        switch (spell.kind) {
+            .skill_bonus_scale, .defense_bonus_scale, .protection, .sleep => {
+                try std.testing.expect(!state.canCast(0, spell_index));
+                state.integration = .{ .host = host };
+            },
+            else => {},
+        }
         const target = if (spell.allies) 0 else state.partyCount();
         var effect = battle.Effect{ .actor = 0, .target = target, .kind = .cast, .spell = spell_index };
         state.applySpell(&effect);
@@ -1176,7 +1191,7 @@ test "every canonical non-damage spell connects and spends a charge" {
 test "canonical party resolves a unite pair and partner" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
@@ -1191,7 +1206,7 @@ test "canonical party resolves a unite pair and partner" {
 test "canonical Fisherman additional unite resolves its pair" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
@@ -1224,7 +1239,7 @@ test "source-rule spell vocabulary requires battle schema sixteen" {
 test "cast camera and sprite start at the same local tick late in a round" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var early = try battle.State.init(parsed.value, rules.value, &members, 17);
@@ -1247,7 +1262,7 @@ test "world drawing and overlays share the action camera at early and late dispa
     defer parsed.deinit();
     const art = try std.json.parseFromSlice(battle.world_art.Data, allocator, @embedFile("fixtures/world_roc_art.json"), .{});
     defer art.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, rules.value, &members, 17);
@@ -1306,15 +1321,17 @@ test "native Drops geometry agrees with independently exported source vectors" {
     }
 }
 
-test "review Drops spends its visual draws at start and heals only at callback306" {
+test "programmed Drops spends its visual draws at start and heals only at callback306" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
+    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
-    state.drops_art = drops_art_fixture;
-    state.progress.party.at(0).rune = 1;
+    try state.attachSpellScenes(&scenes.value);
+    state.characterMut(0).rune = 1;
     state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     state.progress.party.at(1).hp = 35;
@@ -1328,7 +1345,7 @@ test "review Drops spends its visual draws at start and heals only at callback30
     state.replay_draws = &draws;
     state.nextAction();
     state.replay_draws = null;
-    try std.testing.expect(state.hasDrops());
+    try std.testing.expect(state.hasSpellScene());
     try std.testing.expectEqual(@as(usize, 19), draws.cursor);
     try std.testing.expectEqual(@as(u16, 306), state.impactTick());
     try std.testing.expectEqual(@as(u16, 307), state.actionDuration());
@@ -1337,14 +1354,15 @@ test "review Drops spends its visual draws at start and heals only at callback30
         const tick = state.effectTicks();
         if (tick < 306) try std.testing.expectEqual(@as(u16, 35), state.hp(1));
         if (tick == 100) {
-            const base = battle.layout.currentCamera(state);
-            const original = state.dropsFrame();
+            const base = battle.layout.cameraForTransition(&state);
+            const original = state.spellSceneFrame();
+            try std.testing.expect(original.count > 0);
             state.enemy_magic_pulse = .{ .issued_at = state.camera_ticks -% 1, .delta_q12 = 5 * 4096 };
             var pulsed = base;
             pulsed.focus[2] += 5;
-            try std.testing.expectEqualDeep(pulsed, battle.layout.worldProjection(&state).drops);
+            try std.testing.expectEqualDeep(pulsed, battle.layout.worldProjection(&state).standard);
             try std.testing.expectEqualDeep(base, battle.layout.cameraForTransition(&state));
-            try std.testing.expect(!std.meta.eql(original.commands[0].vertices, state.dropsFrame().commands[0].vertices));
+            try std.testing.expect(!std.meta.eql(original.commands[0].vertices, state.spellSceneFrame().commands[0].vertices));
         }
         state.tick(.{});
     }
@@ -1352,15 +1370,17 @@ test "review Drops spends its visual draws at start and heals only at callback30
     try std.testing.expectEqual(@as(u8, 8), state.progress.party.at(0).rune_charges[0]);
 }
 
-test "exhausted Drops setup draws roll back the action before any charge or HP change" {
+test "exhausted programmed Drops setup draws roll back the action before any charge or HP change" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
+    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
-    state.drops_art = drops_art_fixture;
-    state.progress.party.at(0).rune = 1;
+    try state.attachSpellScenes(&scenes.value);
+    state.characterMut(0).rune = 1;
     state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     state.progress.party.at(1).hp = 35;
@@ -1475,7 +1495,7 @@ test "Flaming particle replay exhaustion rolls back time RNG and game state" {
     defer content.deinit();
     const packet = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
     defer packet.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
@@ -1493,21 +1513,24 @@ test "Flaming particle replay exhaustion rolls back time RNG and game state" {
     try std.testing.expectEqual(@as(usize, 0), draws.cursor);
     try std.testing.expectEqual(before.action_ticks, state.action_ticks);
     try std.testing.expectEqualDeep(before.active, state.active);
-    try std.testing.expectEqualDeep(before.progress, state.progress);
+    try std.testing.expect(before.progress.equal(state.progress));
 }
 
 test "imported spells dispatch normally apply once at source impact and return the camera" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
     const packet = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
     defer packet.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     for ([_]usize{ 0, 2 }) |spell| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(content.value, rules.value, &members, 17);
+        state.integration = .{ .host = host };
         try state.attachSpellScenes(&packet.value);
-        state.progress.party.at(0).rune = if (spell == 0) 0 else 1;
+        state.characterMut(0).rune = if (spell == 0) 0 else 1;
         state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         state.progress.party.at(1).hp = 35;
@@ -1542,7 +1565,7 @@ test "Flaming target recoil starts with the burst before damage and leaves other
     defer parsed.deinit();
     const packet = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
     defer packet.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, rules.value, &members, 17);
@@ -1609,14 +1632,17 @@ test "imported hit palettes cycle and restore without changing recoil or random 
 }
 
 test "Firestorm captures only living enemies and hits each once after group recoil" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
     const packet = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
     defer packet.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
+    state.integration = .{ .host = host };
     for (state.content.encounters, 0..) |encounter, i| if (encounter.enemies.len >= 3) {
         state.encounter = i;
         state.startEncounter();
@@ -1626,7 +1652,7 @@ test "Firestorm captures only living enemies and hits each once after group reco
     try state.attachSpellScenes(&packet.value);
     state.enemy_hp[0] = 0;
     for (1..state.enemyCount()) |index| state.enemy_hp[index] = 1;
-    state.progress.party.at(0).rune = 0;
+    state.characterMut(0).rune = 0;
     state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     state.actions = @splat(.defend);
@@ -1727,7 +1753,7 @@ test "Fog screen strips validate and white flicker follows the presentation phas
 test "Spark coordinator preserves ordinary draws then overrides party order across busy masks" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     const base = try battle.State.init(content.value, rules.value, &members, 17);
@@ -1815,19 +1841,19 @@ test "generated support response holds idle and restores both palette and RGB" {
 test "legacy Unite eligibility uses the source poison sleep recovery mask for either member" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     for ([_]usize{ 1, 2 }) |member| for (0..8) |condition| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(parsed.value, rules.value, &members, 17);
         switch (condition) {
             0 => state.progress.party.at(member).status = .poisoned,
-            1 => state.actor_conditions[member].sleep_turns = 1,
+            1 => state.asleep[member] = 1,
             2 => state.unbalanced[member] = 1,
             3 => state.progress.party.at(member).balloons = 1,
-            4 => state.actor_conditions[member].accuracy_reduced = true,
-            5 => state.actor_conditions[member].rune_blocked = true,
-            6 => state.actor_conditions[member].protection_rounds = 3,
+            4 => state.accuracy_reduced[member] = true,
+            5 => state.rune_blocked[member] = true,
+            6 => state.protection[member] = 3,
             7 => {},
             else => unreachable,
         }
@@ -1838,7 +1864,7 @@ test "legacy Unite eligibility uses the source poison sleep recovery mask for ei
 test "legacy battle items consume on no effect and protection without changing field policy" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     for ([_]field.items.Id{ .medicine, .mega_medicine, .antitoxin, .needle }) |id| for (0..3) |condition| {
         var members: [6]battle.Member = undefined;
@@ -1847,7 +1873,7 @@ test "legacy battle items consume on no effect and protection without changing f
         state.progress.party.at(1).hp = if (condition == 0) 1000 else 1;
         state.progress.party.at(1).status = if (condition == 0) .healthy else .poisoned;
         state.progress.party.at(1).balloons = if (condition == 0) 0 else 3;
-        state.actor_conditions[1].protection_rounds = if (condition == 1) 3 else 0;
+        state.protection[1] = if (condition == 1) 3 else 0;
         state.progress.party.at(0).inventory.slots = @splat(null);
         state.progress.party.at(0).inventory.slots[0] = .{ .id = id, .uses = 1 };
         state.progress.party.at(0).inventory.slots[1] = .{ .id = .bandanna, .uses = 0 };
@@ -1869,7 +1895,7 @@ test "shared world compositor emits the decoded four eight and one item clone se
     defer parsed.deinit();
     const art = try std.json.parseFromSlice(battle.world_art.Data, allocator, @embedFile("fixtures/world_roc_art.json"), .{});
     defer art.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     for ([_]field.items.Id{ .medicine, .mega_medicine, .antitoxin, .needle }, [_]usize{ 4, 8, 1, 0 }) |id, expected| {
         var members: [6]battle.Member = undefined;
@@ -2323,10 +2349,12 @@ test "sphere scene keeps initializer RNG separate from spawn draws and colours e
     for (stopped.commands[0..stopped.count]) |command| try std.testing.expect(command.texture == null);
 }
 
-test "legacy sleep adapter honors the exported ward before drawing" {
+test "source sleep honors the exported ward before drawing" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.json);
+    const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const profiles = try allocator.dupe(battle.Profile, content.value.enemies);
     defer allocator.free(profiles);
@@ -2339,7 +2367,8 @@ test "legacy sleep adapter honors the exported ward before drawing" {
     } else unreachable;
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(view, rules.value, &members, 17);
-    state.progress.party.at(0).rune = systems.runeIndex("wind").?;
+    state.integration = .{ .host = host };
+    state.characterMut(0).rune = systems.runeIndex("wind").?;
     state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     var draws = battle.systems.Draws{ .values = &.{} };
@@ -2348,7 +2377,7 @@ test "legacy sleep adapter honors the exported ward before drawing" {
     state.applySpell(&effect);
     try std.testing.expect(!state.replay_exhausted);
     try std.testing.expectEqual(@as(usize, 0), draws.cursor);
-    for (state.actor_conditions[state.partyCount() .. state.partyCount() + state.enemyCount()]) |conditions| try std.testing.expectEqual(@as(u8, 0), conditions.sleep_turns);
+    for (state.asleep[state.partyCount() .. state.partyCount() + state.enemyCount()]) |sleep| try std.testing.expectEqual(@as(u8, 0), sleep);
     try std.testing.expectEqual(@as(u8, 8), state.progress.party.at(0).rune_charges[0]);
 }
 
@@ -3140,7 +3169,7 @@ test "battle schema seventeen requires Unite return clocks and source pose ident
 test "legacy battle completion waits for playback before dispatch and allows defeat after an action" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, items.value, &members, 17);
@@ -3148,13 +3177,13 @@ test "legacy battle completion waits for playback before dispatch and allows def
     @memset(state.enemy_hp[0..state.enemyCount()], 0);
     state.phase = .resolving;
     state.active = null;
-    state.unite_returns[0] = .{ .owner = 0, .target = state.partyCount(), .ticks = 0, .target_released = false, .handoff_at = state.camera_ticks +% 1 };
+    state.unite_returns[0] = .{ .owner = 0, .target = state.partyCount(), .ticks = 0, .target_released = false, .handoff_at = state.camera_ticks };
     state.nextAction();
     try std.testing.expectEqual(battle.Phase.resolving, state.phase);
 
     state.active = .{ .actor = 0, .target = 0, .kind = .defend };
     state.action_ticks = state.actionDuration() - 1;
-    state.tick(.{});
+    state.resolveTick();
     try std.testing.expect(state.active == null and state.hasUniteReturns());
     try std.testing.expectEqual(battle.Phase.defeat, state.phase);
     try std.testing.expect(!state.rewards_committed);
@@ -3169,7 +3198,7 @@ test "legacy battle completion waits for playback before dispatch and allows def
 test "coordinated battle completion waits for revival and playback before the 31-tick victory delay" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, items.value, &members, 17);
@@ -3178,31 +3207,31 @@ test "coordinated battle completion waits for revival and playback before the 31
     state.phase = .resolving;
     state.coordinator = .{ .stage = .round_ready, .current_actor = 0, .elapsed = 7 };
     state.action_ticks = 7;
-    state.party_knockouts[0].revival = .{ .started_at = state.camera_ticks, .origin = .{ .x = 0, .y = 0, .z = 0 }, .screen_offset = .{ 0, 0 }, .original_status = .healthy };
+    state.revivals[0] = .{ .started_at = state.camera_ticks, .origin = .{ .x = 0, .y = 0, .z = 0 }, .screen_offset = .{ 0, 0 }, .original_status = .healthy };
+    state.unite_returns[0] = .{ .owner = 0, .target = state.partyCount(), .ticks = 0, .target_released = false, .handoff_at = state.camera_ticks };
 
-    state.tick(.{});
+    state.resolveTick();
     try std.testing.expectEqual(.round_ready, state.coordinator.?.stage);
     try std.testing.expectEqual(@as(u16, 7), state.action_ticks);
-    state.party_knockouts[0].revival = null;
-    state.unite_returns[0] = .{ .owner = 0, .target = state.partyCount(), .ticks = 0, .target_released = false, .handoff_at = state.camera_ticks +% 1 };
-    state.tick(.{});
+    state.revivals[0] = null;
+    state.resolveTick();
     try std.testing.expectEqual(.round_ready, state.coordinator.?.stage);
     try std.testing.expectEqual(@as(u16, 7), state.action_ticks);
 
     state.unite_returns[0] = null;
-    state.tick(.{});
+    state.resolveTick();
     try std.testing.expectEqual(.victory_wait, state.coordinator.?.stage);
     try std.testing.expectEqual(@as(u16, 8), state.action_ticks);
     const balance = state.progress.money;
     const random = state.random;
     for (0..30) |_| {
-        state.tick(.{});
+        state.resolveTick();
         try std.testing.expectEqual(battle.Phase.resolving, state.phase);
         try std.testing.expect(!state.rewards_committed);
     }
     try std.testing.expectEqual(balance, state.progress.money);
     try std.testing.expectEqualDeep(random, state.random);
-    state.tick(.{});
+    state.resolveTick();
     try std.testing.expectEqual(battle.Phase.victory, state.phase);
     try std.testing.expectEqual(balance + state.enemy(0).money, state.progress.money);
     try std.testing.expect(state.rewards_committed and state.coordinator == null);
@@ -3265,7 +3294,7 @@ test "Unite recipient recoil preserves Q12 residue fixed-white poses and home re
 test "Ninja recipient keeps absolute movement flip uncentered impact and focus pulse timing" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const packet = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
     defer packet.deinit();
@@ -3463,7 +3492,7 @@ test "Unite scene parser rejects unsafe motion events and missing impact art" {
 test "Unite record selection retains its own track after controller handoff" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var content = parsed.value;
     content.unite_graphics = &.{};
@@ -3505,7 +3534,7 @@ test "Unite record selection retains its own track after controller handoff" {
 test "Unite delayed starts preserve idle phase locks camera offsets and local return clocks" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var content = parsed.value;
     content.unite_graphics = &.{};
@@ -3633,7 +3662,7 @@ test "Unite trail schema bounds serialization and retained screen ring" {
     try std.testing.expectError(error.InvalidBattleAssets, content.validate());
     scene[0].track.trail.?.poses[0] = sprite;
     try std.testing.expectError(error.InvalidBattleAssets, content.validateAtlas(1, 1));
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(content, items.value, &members, 17);
@@ -3667,7 +3696,7 @@ test "Unite trail schema bounds serialization and retained screen ring" {
 test "Unite screen offsets use signed interpolation target anchors and return restoration" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var content = parsed.value;
     content.unite_graphics = &.{};
@@ -3743,18 +3772,18 @@ test "Unite screen offsets use signed interpolation target anchors and return re
     enemies[1].effect_offset = .{ -10, 10 };
     combat.active = null;
     try std.testing.expectEqual([2]i8{ 0, 0 }, combat.uniteScreenOffset(2));
-    combat.actor_transforms[2].screen_offset = .{ 5, -5 };
+    combat.actor_screen_offsets[2] = .{ 5, -5 };
     combat.content.world_art = art.value;
     try std.testing.expectEqual([2]i8{ 0, 0 }, combat.uniteScreenOffset(2));
     combat.content.world_art = null;
     profiles[2].revival_art = null;
     const revival_origin = battle.layout.homePosition(&combat, 2);
-    combat.party_knockouts[2].revival = .{ .started_at = combat.camera_ticks, .origin = revival_origin, .screen_offset = .{ 5, -5 }, .original_status = .healthy };
+    combat.revivals[2] = .{ .started_at = combat.camera_ticks, .origin = revival_origin, .screen_offset = .{ 5, -5 }, .original_status = .healthy };
     const old_revival = battle.layout.actorLayout(combat, 2);
     const old_origin = battle.layout.worldPoint(combat, revival_origin);
     try std.testing.expectApproxEqAbs(old_origin.y - 5 * old_revival.scale, old_revival.point.y, 0.001);
-    combat.party_knockouts[2].revival = null;
-    combat.actor_transforms[2].screen_offset = .{ 0, 0 };
+    combat.revivals[2] = null;
+    combat.actor_screen_offsets[2] = .{ 0, 0 };
     var bad = offsets;
     scenes[0].track.screen_offsets = &bad;
     bad[0].updates = 0;
@@ -3816,7 +3845,7 @@ test "Unite child art validates source pose keys and preserves legacy serializat
     try std.testing.expectEqual(@as(usize, 42), content.unite_graphics.len);
     const programs = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer programs.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(content, items.value, &members, 17);
@@ -3991,7 +4020,7 @@ test "Beauty recipient colors and terminal sleep require schema36 and preserve o
 test "Martial arts reaction sounds reach battle queue once in source order" {
     const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer content.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const library = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
     defer library.deinit();

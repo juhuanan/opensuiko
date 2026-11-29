@@ -1,6 +1,6 @@
 //! Source-qualified NewGame templates and existing-record 0x3C party additions.
 const std = @import("std");
-const game_state = @import("field").game_state;
+const character_rules = @import("character");
 const party = @import("party_session");
 
 const entry = @import("opening_records").entry;
@@ -27,7 +27,7 @@ pub const LoadedBinding = struct {
 /// Materialize the source's persistent NewGame template. This creates no roster,
 /// eligibility, formation, or recruitment mutation.
 pub fn initialTemplate(
-    rules: game_state.CharacterRules,
+    rules: character_rules.Rules,
     catalogue: party.catalogue.Catalogue,
     source_character_id: u8,
 ) !InitialTemplate {
@@ -52,7 +52,7 @@ pub const InitialParty = struct {
 /// This is the template caller; it does not claim the 0x3C event join, which
 /// needs its own source-qualified event contract.
 pub fn beginInitialParty(
-    rules: game_state.CharacterRules,
+    rules: character_rules.Rules,
     content_id: []const u8,
     catalogue: party.catalogue.Catalogue,
     sources_for_session: party.Sources,
@@ -70,10 +70,9 @@ pub fn beginInitialParty(
             try party.catalogue.materialize(rules, catalogue, id)
         else
             (try initialTemplate(rules, catalogue, operand)).materialized;
-        roster.members[index] = materialized.owned;
-        roster.extras[index] = materialized.extra;
+        roster.members[index] = materialized;
         roster.eligible[index] = true;
-        roster.active[index] = materialized.owned.id;
+        roster.active[index] = materialized.owned.member.id;
     }
     _ = try party.Session.init(rules, roster, sources_for_session);
     return .{ .roster = roster, .members = ids };
@@ -82,7 +81,7 @@ pub fn beginInitialParty(
 /// Prepare the active-roster part of 0x3C only when the loader proves that the
 /// operand resolved to an existing persistent member. No member record is created.
 pub fn addLoaded(
-    rules: game_state.CharacterRules,
+    rules: character_rules.Rules,
     expected_before: party.Snapshot,
     current: party.Snapshot,
     operand: u8,
@@ -101,7 +100,7 @@ pub fn addLoaded(
 
     var next = current;
     const member_index = for (next.members, 0..) |member, i| {
-        if (member) |owned| if (std.mem.eql(u8, owned.id, source.character_id)) break i;
+        if (member) |owned| if (std.mem.eql(u8, owned.owned.member.id, source.character_id)) break i;
     } else return error.PersistentRecordUnavailable;
     var active_slot: ?usize = null;
     for (next.active, 0..) |member, i| if (member == null) {
@@ -111,7 +110,7 @@ pub fn addLoaded(
     const active_index = active_slot orelse return error.PartyFull;
 
     next.eligible[member_index] = true;
-    next.active[active_index] = current.members[member_index].?.id;
+    next.active[active_index] = current.members[member_index].?.owned.member.id;
     _ = try party.Session.init(rules, next, sources_for_session);
     return .{ .source = source, .before = current, .after = next };
 }
@@ -141,7 +140,7 @@ pub const Operation = union(enum) {
 };
 pub const Proposal = struct { operation: Operation, before: OwnerState, after: OwnerState };
 pub const Context = struct {
-    rules: game_state.CharacterRules,
+    rules: character_rules.Rules,
     catalogue: party.catalogue.Catalogue,
     sources: party.Sources,
     template: local.Asset,
@@ -156,7 +155,7 @@ pub const OpenedEntryResources = entry.OpenedEntryResources;
 pub const StandaloneEntryRequest = entry.StandaloneEntryRequest;
 pub const Entry = entry.Entry;
 pub const openEntryResources = entry.openEntryResources;
-pub const entry_resource_json = entry.entry_resource_json;
+pub const entry_resource_json = @import("opening_records").entry_resource_json;
 
 fn sourceCharacter(catalogue: party.catalogue.Catalogue, id: []const u8) !party.catalogue.Character {
     const character = for (catalogue.characters) |candidate| {
@@ -180,7 +179,7 @@ fn sourceCharacter(catalogue: party.catalogue.Catalogue, id: []const u8) !party.
 pub const Owner = struct {
     state: OwnerState,
 
-    pub fn init(rules: game_state.CharacterRules, roster: party.Snapshot, sources_for_session: party.Sources) !Owner {
+    pub fn init(rules: character_rules.Rules, roster: party.Snapshot, sources_for_session: party.Sources) !Owner {
         _ = try party.Session.init(rules, roster, sources_for_session);
         if (roster.active[0] == null or !std.mem.eql(u8, roster.active[0].?, "hero")) return error.InvalidBootParty;
         for (roster.active[1..]) |id| if (id != null) return error.InvalidBootParty;
@@ -233,15 +232,12 @@ pub const Owner = struct {
         var state = saved;
         var present: [110]bool = @splat(false);
         for (&state.roster.members, 0..) |*maybe_member, index| if (maybe_member.*) |*member| {
-            const character = try sourceCharacter(context.catalogue, member.id);
+            const character = try sourceCharacter(context.catalogue, member.owned.member.id);
             const id: usize = @intCast(character.source_character_id);
-            if (present[id] or !state.initialized[id] or !std.mem.eql(u8, member.name, character.name)) return error.InvalidOwnerState;
+            if (present[id] or !state.initialized[id] or !std.mem.eql(u8, member.owned.member.name, character.name)) return error.InvalidOwnerState;
             present[id] = true;
-            member.id = character.id;
-            member.name = character.name;
-            const extra = state.roster.extras[index] orelse return error.InvalidOwnerState;
-            if (!std.mem.eql(u8, extra.member_id, character.id)) return error.InvalidOwnerState;
-            state.roster.extras[index].?.member_id = character.id;
+            member.owned.member.id = character.id;
+            member.owned.member.name = character.name;
         } else if (state.roster.eligible[index]) return error.InvalidOwnerState;
         for (0..110) |id| {
             if (state.initialized[id] != present[id]) return error.InvalidOwnerState;
@@ -306,10 +302,9 @@ pub const Owner = struct {
                     (try initialTemplate(context.rules, context.catalogue, operand)).materialized;
                 const index = for (next.roster.members, 0..) |member, i| {
                     if (member == null) break i;
-                    if (std.mem.eql(u8, member.?.id, character.id)) return error.PersistentRecordMismatch;
+                    if (std.mem.eql(u8, member.?.owned.member.id, character.id)) return error.PersistentRecordMismatch;
                 } else return error.RosterFull;
-                next.roster.members[index] = materialized.owned;
-                next.roster.extras[index] = materialized.extra;
+                next.roster.members[index] = materialized;
                 next.initialized[operand] = true;
             },
             .event_add => |operand| {
@@ -346,11 +341,11 @@ pub const Owner = struct {
                 if (!next.initialized[35]) return error.PersistentRecordUnavailable;
                 const character = try sourceCharacter(context.catalogue, "viktor");
                 const index = for (next.roster.members, 0..) |member, i| {
-                    if (member != null and std.mem.eql(u8, member.?.id, character.id)) break i;
+                    if (member != null and std.mem.eql(u8, member.?.owned.member.id, character.id)) break i;
                 } else return error.PersistentRecordUnavailable;
                 if (resolved.slot) |slot| {
                     next.roster.eligible[index] = true;
-                    next.roster.active[next.count] = next.roster.members[index].?.id;
+                    next.roster.active[next.count] = next.roster.members[index].?.owned.member.id;
                     next.slots[slot] = 35;
                     next.order[next.count] = slot;
                     next.count += 1;

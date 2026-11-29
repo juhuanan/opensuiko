@@ -12,10 +12,11 @@
 //! `Opened` borrows the caller's `Loaded` rows for its lifetime.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
 const field_actors = @import("field_actors");
 const event_runtime = @import("event_runtime");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 
 pub const schema = "suikoden-populations/1";
 pub const story_schema = "suikoden-event-story/1";
@@ -148,7 +149,7 @@ pub const Retention = struct {
 };
 
 pub const Opened = struct {
-    parsed: std.json.Parsed(Asset),
+    parsed: zon_load.Parsed(Asset),
     scene_index: usize,
     loaded: Loaded,
     state: field_actors.State,
@@ -450,8 +451,8 @@ pub fn validateAsset(asset: *const Asset) !void {
     }
 }
 
-pub fn parseAsset(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Asset) {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{ .allocate = .alloc_always });
+pub fn parseAsset(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Asset) {
+    const parsed = try zon_load.parseWire(Asset, allocator, bytes, .{});
     errdefer parsed.deinit();
     try validateAsset(&parsed.value);
     return parsed;

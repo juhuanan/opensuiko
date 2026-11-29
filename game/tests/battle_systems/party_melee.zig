@@ -14,7 +14,7 @@ test "first round camera launches from Fight Free Will and a refused Bribe" {
     defer content.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
     defer actors.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
 
     for ([_]usize{ 0, 2, 3 }) |selection| {
@@ -63,6 +63,65 @@ test "first round camera launches from Fight Free Will and a refused Bribe" {
     }
 }
 
+test "actor-program strike keeps another actor's spell through impact and release" {
+    const host = try h.hostFixture();
+    defer host.deinit();
+    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    defer content.deinit();
+    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    defer actors.deinit();
+    const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    defer effects.deinit();
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const packet = try h.journeyScenes(arena.allocator(), effects.value);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
+    defer items.deinit();
+    var view = content.value;
+    const enemies = try arena.allocator().dupe(@TypeOf(view.enemies[0]), view.enemies);
+    enemies[view.enemyIndex("kobold_type_1").?].max_hp = 5000;
+    view.enemies = enemies;
+    var members: [6]battle.Member = undefined;
+    var combat = try battle.State.init(view, items.value, &members, 17);
+    combat.integration = .{ .host = host };
+    combat.encounter = try encounter(content.value, "world_c_encounter_2");
+    combat.startEncounter();
+    try combat.attachUniteActors(&actors.value);
+    try combat.attachSpellScenes(&packet);
+    combat.phase = .resolving;
+    combat.round_start_pending = false;
+    combat.actions[0] = .{ .spell = .{ .index = 0, .target = 0 } };
+    combat.actions[1] = .{ .attack = 1 };
+    combat.acted = @splat(true);
+    combat.acted[0] = false;
+    combat.acted[1] = false;
+    combat.coordinator = .{ .stage = .dispatch, .current_actor = 0 };
+    const values: [4096]u15 = @splat(51);
+    var draws = h.rules.Draws{ .values = &values };
+    const charge_before = members[0].rune_charges[0];
+
+    try combat.tickReplay(.{}, &draws);
+    try std.testing.expectEqual(.cast, combat.active.?.kind);
+    try std.testing.expect(combat.hasSpellScene());
+    const release = combat.actionDuration();
+    const start = combat.active.?.started_at;
+    combat.coordinator.?.current_actor = 1;
+    combat.coordinator.?.stage = .dispatch;
+    try combat.tickReplay(.{}, &draws);
+    try std.testing.expect(combat.unite_vm.counter_actions[1] != null);
+    while (combat.effectTicks() < release - 1) {
+        try std.testing.expectEqual(.cast, combat.active.?.kind);
+        try std.testing.expectEqual(@as(usize, 0), combat.active.?.actor);
+        try std.testing.expectEqual(start, combat.active.?.started_at);
+        try combat.tickReplay(.{}, &draws);
+    }
+    try std.testing.expectEqual(charge_before - 1, members[0].rune_charges[0]);
+    try std.testing.expect(combat.enemy_hp[0] < 5000);
+    try std.testing.expect(combat.enemy_hp[1] < 5000);
+    try combat.tickReplay(.{}, &draws);
+    try std.testing.expect(combat.active == null);
+}
+
 test "shared party melee and ranged normal critical protection knockout and dodge cover every current owner" {
     const parsed = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
     defer parsed.deinit();
@@ -73,7 +132,7 @@ test "shared party melee and ranged normal critical protection knockout and dodg
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
@@ -111,11 +170,11 @@ test "shared party melee and ranged normal critical protection knockout and dodg
             combat.round_start_pending = false;
             combat.acted = @splat(true);
             combat.actions[0] = .{ .attack = target };
-            for (combat.progress.party.items()) |member| member.rune = null;
-            combat.progress.party.at(0).base_stats.attack = 300;
+            for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
+            combat.characterMut(0).stats.attack = 300;
             combat.coordinator = .{ .stage = .dispatch, .current_actor = 0 };
             const actor = combat.partyCount() + target;
-            if (variant == 2) combat.actor_conditions[actor].protection_rounds = 1;
+            if (variant == 2) combat.protection[actor] = 1;
             if (variant == 4) combat.enemy_hp[target] = 1;
             const before = combat.enemy_hp[target];
             var values: [4096]u15 = @splat(51);
@@ -173,7 +232,7 @@ test "shared party melee C formations finish source rounds with magic and cooper
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
@@ -225,7 +284,7 @@ test "shared party melee catalogue completes full Free Will encounters" {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
@@ -246,9 +305,9 @@ test "shared party melee catalogue completes full Free Will encounters" {
         for (combat.progress.party.items(), 0..) |member, owner| {
             member.max_hp = 5000;
             member.hp = 5000;
-            combat.progress.party.at(owner).base_stats.attack = 300;
+            combat.characterMut(owner).stats.attack = 300;
         }
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         var tape: h.Tape = .{};
         var draws = tape.init();
         var rounds: usize = 0;
@@ -307,7 +366,7 @@ test "shared party melee catalogue completes defended defeats and rear promotion
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
@@ -347,7 +406,7 @@ test "shared party melee catalogue completes defended defeats and rear promotion
             member.hp = 1;
             member.inventory = .{};
         }
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         const money = combat.progress.money;
         const formation = combat.formationOrder();
         var tape: h.Tape = .{};
@@ -397,7 +456,7 @@ test "shared party melee catalogue completes defended defeats and rear promotion
         for (members, 0..) |member, owner| {
             try std.testing.expectEqual(@as(u16, 0), member.hp);
             try std.testing.expectEqual(h.field.game_state.Status.unconscious, member.status);
-            try std.testing.expect(!combat.party_knockouts[owner].pending);
+            try std.testing.expect(!combat.knockout_pending[owner]);
         }
         const settled = members;
         const cursor = draws.cursor;
@@ -432,7 +491,7 @@ test "shared party melee simultaneous Double Beat owners retain independent foll
     for (enemies) |*enemy| enemy.max_hp = 5000;
     var content = parsed.value;
     content.enemies = enemies;
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
@@ -454,8 +513,8 @@ test "shared party melee simultaneous Double Beat owners retain independent foll
     combat.actions = @splat(.defend);
     combat.actions[0] = .{ .attack = 0 };
     combat.actions[2] = .{ .attack = 1 };
-    for (combat.progress.party.items()) |member| member.rune = null;
-    for ([_]usize{ 0, 2 }) |owner| combat.progress.party.at(owner).rune = combat.content.systems.?.runeIndex("double-beat").?;
+    for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
+    for ([_]usize{ 0, 2 }) |owner| combat.characterMut(owner).rune = combat.content.systems.?.runeIndex("double-beat").?;
     combat.coordinator = .{ .stage = .select, .current_actor = 2, .completed = false, .remaining = 0 };
     var values: [4096]u15 = @splat(51);
     values[0..4].* = .{ 0, 99, 0, 99 };
@@ -527,7 +586,7 @@ test "shared party melee schema and critical art refuse malformed inputs before 
     };
     try std.testing.expectEqual(clips.len, n);
     trimmed.unite_impacts = clips;
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     var content = parsed.value;
     content.initial_party = &.{ "maas", "hero", "gremio", "pahn", "viktor", "tai_ho" };
@@ -547,7 +606,7 @@ test "shared party melee round boundary owns native statuses without an optional
     defer content.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
     defer actors.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(content.value, items.value, &members, 17);
@@ -560,15 +619,15 @@ test "shared party melee round boundary owns native statuses without an optional
     }
     members[0].status = .poisoned;
     members[1].status = .poisoned;
-    combat.actor_conditions[0].protection_rounds = 2;
-    combat.actor_conditions[2].sleep_turns = 1;
-    combat.actor_conditions[combat.partyCount()].sleep_turns = 1;
+    combat.protection[0] = 2;
+    combat.asleep[2] = 1;
+    combat.asleep[combat.partyCount()] = 1;
     combat.unbalanced[3] = 2;
     combat.unbalanced[4] = 1;
     combat.phase = .resolving;
     combat.round_start_pending = false;
     combat.acted = @splat(true);
-    for (combat.progress.party.items()) |member| member.rune = null;
+    for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
     combat.coordinator = .{ .stage = .round_ready, .current_actor = 0, .completed = true, .remaining = 0 };
     var values: [8]u15 = @splat(0);
     var draws = h.rules.Draws{ .values = &values };
@@ -577,9 +636,9 @@ test "shared party melee round boundary owns native statuses without an optional
     try std.testing.expect(combat.phase == .battle_menu and combat.round == 2);
     try std.testing.expectEqual(@as(u16, 100), members[0].hp);
     try std.testing.expectEqual(@as(u16, 90), members[1].hp);
-    try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[0].protection_rounds);
-    try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[2].sleep_turns);
-    try std.testing.expectEqual(@as(u8, 0), combat.actor_conditions[combat.partyCount()].sleep_turns);
+    try std.testing.expectEqual(@as(u8, 1), combat.protection[0]);
+    try std.testing.expectEqual(@as(u8, 1), combat.asleep[2]);
+    try std.testing.expectEqual(@as(u8, 0), combat.asleep[combat.partyCount()]);
     try std.testing.expectEqual(@as(u8, 1), combat.unbalanced[3]);
     try std.testing.expectEqual(@as(u8, 0), combat.unbalanced[4]);
     try std.testing.expectEqual(@as(usize, 1), draws.cursor);

@@ -144,12 +144,12 @@ pub const Snapshot = struct {
 
 pub const Host = struct {
     allocator: std.mem.Allocator,
-    /// Field state borrows the session's money, party, storage and story.
+    /// Canonical field owner (money, bags, storage, story scenario, party).
     field_state: *field.State,
-    scenes: std.json.Parsed(scene_mod.Catalogue),
+    scenes: scene_mod.ParsedCatalogue,
     windows: windows_mod.Loaded,
-    roster_packet: std.json.Parsed(roster_mod.source.Packet),
-    services: std.json.Parsed(services_mod.Packet),
+    roster_packet: roster_mod.source.ParsedPacket,
+    services: services_mod.ParsedPacket,
     roster: roster_mod.roster.Roster,
     result_host: results.Host,
     recruit: [flag_slots]u8,
@@ -326,8 +326,8 @@ pub const Host = struct {
     pub fn levels(self: *Host) [256]u8 {
         var out: [256]u8 = @splat(0);
         for (self.roster.snapshot.members) |maybe| if (maybe) |member| {
-            const record = self.recordIdOf(member.id) orelse continue;
-            if (record < out.len) out[record] = member.level;
+            const record = self.recordIdOf(member.owned.member.id) orelse continue;
+            if (record < out.len) out[record] = member.owned.level;
         };
         return out;
     }

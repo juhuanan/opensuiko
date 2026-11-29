@@ -21,7 +21,7 @@ test "Battle sound events drain once in source order" {
 test "Physical rune ordinary auxiliary sprites impacts and frozen trails share native geometry" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
@@ -139,7 +139,7 @@ test "Physical rune combined actor bundle preserves legacy hashes and hashes phy
 test "Physical rune missing presentation art refuses before actor or camera ownership changes" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
@@ -147,7 +147,7 @@ test "Physical rune missing presentation art refuses before actor or camera owne
     var combat = try battle.State.init(parsed.value, items.value, &members, 17);
     try combat.attachUniteActors(&actors.value);
     combat.content.unite_graphics = &.{};
-    combat.progress.party.at(2).rune = for (combat.content.systems.?.runes, 0..) |rune, index| {
+    combat.characterMut(2).rune = for (combat.content.systems.?.runes, 0..) |rune, index| {
         if (std.mem.eql(u8, rune.id, "boar")) break index;
     } else return error.MissingRune;
     const hp = combat.enemy_hp;
@@ -161,7 +161,7 @@ test "Physical rune missing presentation art refuses before actor or camera owne
 test "Physical rune source controller retargets and does not start without enemies" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
@@ -173,7 +173,7 @@ test "Physical rune source controller retargets and does not start without enemi
     combat.startEncounter();
     try combat.attachUniteActors(&actors.value);
     try combat.attachSpellScenes(&scenes.value);
-    combat.progress.party.at(2).rune = combat.content.systems.?.runeIndex("boar").?;
+    combat.characterMut(2).rune = combat.content.systems.?.runeIndex("boar").?;
     combat.enemy_hp[0] = 0;
     combat.enemy_hp[1] = 5000;
     try std.testing.expect(combat.beginRuneAttack(2, 0));
@@ -199,7 +199,7 @@ test "Physical rune source controller retargets and does not start without enemi
 test "Physical rune camera handoff keeps a one-frame focus pulse out of its transition" {
     const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer content.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
@@ -209,7 +209,7 @@ test "Physical rune camera handoff keeps a one-frame focus pulse out of its tran
     var combat = try battle.State.init(content.value, items.value, &members, 17);
     try combat.attachUniteActors(&actors.value);
     try combat.attachSpellScenes(&scenes.value);
-    combat.progress.party.at(2).rune = combat.content.systems.?.runeIndex("boar").?;
+    combat.characterMut(2).rune = combat.content.systems.?.runeIndex("boar").?;
     combat.phase = .resolving;
     combat.coordinator = .{ .stage = .await_order, .current_actor = 2 };
     try std.testing.expect(combat.beginRuneAttack(2, 0));
@@ -235,7 +235,7 @@ test "Physical rune camera handoff keeps a one-frame focus pulse out of its tran
 test "Physical rune overlapping source controllers share the current damage numerator" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
@@ -266,7 +266,7 @@ test "Physical rune overlapping source controllers share the current damage nume
     try combat.attachUniteActors(&actors.value);
     try combat.attachSpellScenes(&scenes.value);
     for ([_]struct { member: usize, rune: []const u8 }{ .{ .member = 2, .rune = "boar" }, .{ .member = 0, .rune = "falcon" } }) |binding| {
-        combat.progress.party.at(binding.member).rune = for (content.systems.?.runes, 0..) |rune, index| {
+        combat.characterMut(binding.member).rune = for (content.systems.?.runes, 0..) |rune, index| {
             if (std.mem.eql(u8, rune.id, binding.rune)) break index;
         } else return error.MissingRune;
     }
@@ -295,7 +295,7 @@ test "Physical rune overlapping source controllers share the current damage nume
 test "Physical rune live contact exhaustion restores the complete pending hit for retry" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
@@ -307,7 +307,7 @@ test "Physical rune live contact exhaustion restores the complete pending hit fo
     var combat = try battle.State.init(content, items.value, &members, 17);
     try combat.attachUniteActors(&actors.value);
     try combat.attachSpellScenes(&scenes.value);
-    combat.progress.party.at(0).rune = for (content.systems.?.runes, 0..) |rune, index| {
+    combat.characterMut(0).rune = for (content.systems.?.runes, 0..) |rune, index| {
         if (std.mem.eql(u8, rune.id, "clone")) break index;
     } else return error.MissingRune;
     combat.phase = .resolving;
@@ -339,7 +339,7 @@ test "Physical rune live contact exhaustion restores the complete pending hit fo
 test "Physical rune source coordinator dispatches and closes a complete queued round" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
@@ -351,7 +351,7 @@ test "Physical rune source coordinator dispatches and closes a complete queued r
     var combat = try battle.State.init(content, items.value, &members, 17);
     try combat.attachUniteActors(&actors.value);
     try combat.attachSpellScenes(&scenes.value);
-    combat.progress.party.at(2).rune = for (content.systems.?.runes, 0..) |rune, index| {
+    combat.characterMut(2).rune = for (content.systems.?.runes, 0..) |rune, index| {
         if (std.mem.eql(u8, rune.id, "boar")) break index;
     } else return error.MissingRune;
     combat.phase = .resolving;
@@ -400,7 +400,7 @@ test "Physical rune source coordinator dispatches and closes a complete queued r
 test "Queued Unite waits for physical rune locks before source dispatch and both actions finish" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
@@ -422,7 +422,7 @@ test "Queued Unite waits for physical rune locks before source dispatch and both
     combat.integration = .{ .host = integration };
     try combat.attachUniteActors(&actors.value);
     try combat.attachSpellScenes(&scenes.value);
-    combat.progress.party.at(2).rune = for (content.systems.?.runes, 0..) |rune, index| {
+    combat.characterMut(2).rune = for (content.systems.?.runes, 0..) |rune, index| {
         if (std.mem.eql(u8, rune.id, "boar")) break index;
     } else return error.MissingRune;
     combat.choose(2);
@@ -513,7 +513,7 @@ test "Queued Unite waits for physical rune locks before source dispatch and both
 test "Physical rune live battle uses source owner and recipient clocks without ordinary attack damage" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
@@ -561,11 +561,11 @@ test "Physical rune live battle uses source owner and recipient clocks without o
             var combat = try battle.State.init(content, items.value, &members, 17);
             try combat.attachUniteActors(&actors.value);
             try combat.attachSpellScenes(&scenes.value);
-            if (mode == 0) combat.progress.party.at(case.member).weapon_augment = .{ .rune = .fire, .fragments = 3 };
-            if (mode == 1) combat.actor_conditions[combat.partyCount()].protection_rounds = 3;
+            if (mode == 0) combat.characterMut(case.member).extra = .{ .member_id = combat.progress.party.at(case.member).id, .weapon_element = .fire, .weapon_fragments = .{ 3, 0, 0, 0, 0 } };
+            if (mode == 1) combat.protection[combat.partyCount()] = 3;
             if (mode == 2) combat.enemy_hp[0] = 1;
-            combat.actor_conditions[combat.partyCount()].sleep_turns = 1;
-            combat.progress.party.at(case.member).rune = for (content.systems.?.runes, 0..) |rune, index| {
+            combat.asleep[combat.partyCount()] = 1;
+            combat.characterMut(case.member).rune = for (content.systems.?.runes, 0..) |rune, index| {
                 if (std.mem.eql(u8, rune.id, case.technique)) break index;
             } else return error.MissingRune;
             combat.phase = .resolving;
@@ -593,7 +593,7 @@ test "Physical rune live battle uses source owner and recipient clocks without o
                 if (tick < finish) try std.testing.expect(combat.unite_vm.hasPhysical());
                 const consumed: usize = @intFromBool(tick >= case.impact) + @as(usize, if (case.decoy_at) |at| @intFromBool(tick >= at) else 0) + @as(usize, @intFromBool(case.recovery != 0 and tick >= case.release));
                 try std.testing.expectEqual(consumed, draws.cursor);
-                if (mode != 2) try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[target].sleep_turns);
+                if (mode != 2) try std.testing.expectEqual(@as(u8, 1), combat.asleep[target]);
                 if (mode == 2 and tick >= case.recipient_release and tick < case.recipient_release + ko_duration) {
                     try std.testing.expect(combat.coordinatorLocked(target));
                     try std.testing.expect(combat.physicalRuneReaction(target) != null);

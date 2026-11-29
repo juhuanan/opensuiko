@@ -2,7 +2,7 @@
 //! Loaded-character fallback is unconsulted: the pinned custom record wins.
 const std = @import("std");
 const slots = @import("native_slots.zig");
-const motion = @import("opening_audience");
+const dialogue = @import("field_dialogue");
 const room = @import("room2_text.zig");
 const destination_data = @import("opening_assets").destination;
 
@@ -11,7 +11,7 @@ const Packet = struct {
     constructor: struct {
         va1_room2: struct {
             section: u32,
-            dialogue: struct { texts: []const motion.Text },
+            dialogue: struct { texts: []const dialogue.Text },
         },
     },
 };
@@ -33,7 +33,7 @@ fn matches(hash: *Hash, expected: []const u8) bool {
     hash.final(&digest);
     return std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), expected);
 }
-fn checkText(text: motion.Text, expected: []const u8) !void {
+fn checkText(text: dialogue.Text, expected: []const u8) !void {
     var hash = Hash.init(.{});
     hash.update("R2TEXT\x01");
     try putCount(&hash, text.tokens.len);

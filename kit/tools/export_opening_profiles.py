@@ -82,7 +82,7 @@ def write_trial(trial_path: Path, trial: dict) -> None:
     proof_path.write_text(json.dumps(provenance, indent=2) + "\n")
 
 
-def export(canonical: Path, work: Path) -> int:
+def export(canonical: Path, work: Path, *, room_package: Path | None = None) -> int:
     canonical = Path(canonical).resolve()
     work = Path(work).resolve()
     accepted = (ROOT / "kit/work/accepted").resolve()
@@ -103,7 +103,8 @@ def export(canonical: Path, work: Path) -> int:
         write_trial(trial_path, trial)
         export_va2_battle.append_va2_battle(canonical / "battle")
         export_route_battles.append_route_battles(canonical / "battle")
-        export_route_battles.append_field_encounters(canonical)
+        export_route_battles.bind_area_c_actors(canonical)
+        export_route_battles.append_field_encounters(canonical, room_package=room_package)
         print("Opening party profiles are already present; atlas unchanged")
         return 0
     binding_path = canonical / 'battle/unites.json'
@@ -262,7 +263,8 @@ def export(canonical: Path, work: Path) -> int:
     write_trial(trial_path, trial)
     export_va2_battle.append_va2_battle(canonical / "battle")
     export_route_battles.append_route_battles(canonical / "battle")
-    export_route_battles.append_field_encounters(canonical)
+    export_route_battles.bind_area_c_actors(canonical)
+    export_route_battles.append_field_encounters(canonical, room_package=room_package)
     print(f"added {sorted(added_ids)} profiles at atlas y={offset}")
     return 0
 
@@ -271,8 +273,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=CANONICAL)
     parser.add_argument("--work", type=Path, default=ROOT / "kit/work/build/profile_export")
+    parser.add_argument("--room-package", type=Path, help="override the candidate's reference JSON room metadata")
     args = parser.parse_args()
-    return export(args.out, args.work)
+    return export(args.out, args.work, room_package=args.room_package)
 
 
 if __name__ == "__main__":

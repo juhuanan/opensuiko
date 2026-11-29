@@ -6,6 +6,7 @@
 //! runtime state.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-combat-camera-model/1";
 
@@ -203,6 +204,6 @@ pub const Packet = struct {
     consumer_contract: []const []const u8,
 };
 
-pub fn load(allocator: std.mem.Allocator, json_text: []const u8) !std.json.Parsed(Packet) {
-    return std.json.parseFromSlice(Packet, allocator, json_text, .{ .ignore_unknown_fields = true });
+pub fn load(allocator: std.mem.Allocator, text: []const u8) !zon_load.Parsed(Packet) {
+    return zon_load.parseWire(Packet, allocator, text, .{ .ignore_unknown_fields = true });
 }

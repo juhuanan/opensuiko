@@ -36,8 +36,8 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         const art = @import("battle_physical_host.zig");
         const resource = bundle.animations.find(enemy.id) orelse return error.MissingActorResource;
         if (self.content.presentation_ready) {
-            try art.checkProgramArt(self.*, bundle.library(), resource, binding.order_program, 0, 0, false);
-            try art.checkProgramArt(self.*, bundle.library(), resource, binding.solo_program.?, 0, 0, false);
+            try art.checkProgramArt(self.*, bundle, resource, binding.order_program, 0, 0, false);
+            try art.checkProgramArt(self.*, bundle, resource, binding.solo_program.?, 0, 0, false);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_rabbit) {
@@ -47,8 +47,8 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         const resource = packet.animations.find(enemy.id) orelse return error.MissingActorResource;
         if (self.content.presentation_ready) {
             const art = @import("battle_physical_host.zig");
-            try art.checkProgramArt(self.*, packet.library(), resource, projectile.owner_program, 0, 0, false);
-            try art.checkProgramArt(self.*, packet.library(), resource, projectile.child_program, projectile.animation, 0, true);
+            try art.checkProgramArt(self.*, packet, resource, projectile.owner_program, 0, 0, false);
+            try art.checkProgramArt(self.*, packet, resource, projectile.child_program, projectile.animation, 0, true);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_ninja) {
@@ -62,7 +62,7 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         const resource = packet.animations.find(enemy.id) orelse return error.MissingActorResource;
         if (self.content.presentation_ready) {
             const art = @import("battle_physical_host.zig");
-            for ([_][]const u8{ melee.attack_program, melee.return_program, special.attack_program, special.return_program.?, defender.response_program, defender.strike_program }) |program| try art.checkProgramArt(self.*, packet.library(), resource, program, 0, 0, false);
+            for ([_][]const u8{ melee.attack_program, melee.return_program, special.attack_program, special.return_program.?, defender.response_program, defender.strike_program }) |program| try art.checkProgramArt(self.*, packet, resource, program, 0, 0, false);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_dagon) {
@@ -75,7 +75,7 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         if (self.content.presentation_ready) {
             const art = @import("battle_physical_host.zig");
             const resource = packet.animations.find(enemy.id) orelse return error.MissingActorResource;
-            for ([_][]const u8{ melee.attack_program, melee.return_program, special.attack_program }) |program| try art.checkProgramArt(self.*, packet.library(), resource, program, 0, 0, false);
+            for ([_][]const u8{ melee.attack_program, melee.return_program, special.attack_program }) |program| try art.checkProgramArt(self.*, packet, resource, program, 0, 0, false);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_whip_wolf) {
@@ -86,7 +86,7 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         if (self.content.presentation_ready) {
             const art = @import("battle_physical_host.zig");
             const resource = bundle.animations.find(enemy.id) orelse return error.MissingActorResource;
-            for ([_][]const u8{ binding.order_program, melee.attack_program, melee.return_program }) |program| try art.checkProgramArt(self.*, bundle.library(), resource, program, 0, 0, false);
+            for ([_][]const u8{ binding.order_program, melee.attack_program, melee.return_program }) |program| try art.checkProgramArt(self.*, bundle, resource, program, 0, 0, false);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_holly_fairy) {
@@ -102,7 +102,7 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         try packet.validateProgram(idle, resource);
         if (self.content.presentation_ready) {
             const art = @import("battle_physical_host.zig");
-            for ([_][]const u8{ idle, binding.owner_program, melee.attack_program, melee.return_program, parry.response_program, parry.strike_program }) |program| try art.checkProgramArt(self.*, bundle.library(), resource, program, 0, 0, false);
+            for ([_][]const u8{ idle, binding.owner_program, melee.attack_program, melee.return_program, parry.response_program, parry.strike_program }) |program| try art.checkProgramArt(self.*, bundle, resource, program, 0, 0, false);
         }
     };
     for (self.content.enemies) |enemy| if (enemy.action_policy == .source_sorcerer or enemy.action_policy == .source_siren or enemy.action_policy == .source_earth_golem) {
@@ -115,8 +115,8 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         if (self.content.presentation_ready) {
             const art = @import("battle_physical_host.zig");
             const resource = bundle.animations.find(enemy.id) orelse return error.MissingActorResource;
-            for ([_][]const u8{ melee.attack_program, melee.return_program, binding.owner_program }) |program| try art.checkProgramArt(self.*, bundle.library(), resource, program, 0, 0, false);
-            if (self.spell_scenes != null) try art.checkProgramArt(self.*, bundle.library(), resource, dodge.response_program, 0, 0, false);
+            for ([_][]const u8{ melee.attack_program, melee.return_program, binding.owner_program }) |program| try art.checkProgramArt(self.*, bundle, resource, program, 0, 0, false);
+            if (self.spell_scenes != null) try art.checkProgramArt(self.*, bundle, resource, dodge.response_program, 0, 0, false);
             if (binding.worker.waves) |waves| for (waves.note_poses) |pose| {
                 if (self.content.uniteGraphicPose(enemy.id, pose, null) == null) return error.InvalidUniteGraphics;
             };
@@ -140,21 +140,21 @@ pub fn attachUniteActors(self: *State, bundle: *const actor_host.Bundle) !void {
         if (self.content.presentation_ready) {
             const art = @import("battle_physical_host.zig");
             const resource = bundle.animations.find(enemy.id) orelse return error.MissingActorResource;
-            try art.checkProgramArt(self.*, bundle.library(), resource, melee.attack_program, 0, 0, false);
-            if (!regional.direct_attack) try art.checkProgramArt(self.*, bundle.library(), resource, melee.return_program, 0, 0, false);
-            if (melee.special) |special| try art.checkProgramArt(self.*, bundle.library(), resource, special.attack_program, 0, 0, false);
-            if (self.spell_scenes != null) try art.checkProgramArt(self.*, bundle.library(), resource, dodge.response_program, 0, 0, false);
+            try art.checkProgramArt(self.*, bundle, resource, melee.attack_program, 0, 0, false);
+            if (!regional.direct_attack) try art.checkProgramArt(self.*, bundle, resource, melee.return_program, 0, 0, false);
+            if (melee.special) |special| try art.checkProgramArt(self.*, bundle, resource, special.attack_program, 0, 0, false);
+            if (self.spell_scenes != null) try art.checkProgramArt(self.*, bundle, resource, dodge.response_program, 0, 0, false);
             for (0..self.partyCount()) |slot| {
                 const party_id = self.progress.party.at(slot).id;
                 const party_res = bundle.animations.find(party_id) orelse return error.MissingActorResource;
                 if (regional.direct_attack) {
                     const reaction = packet.partyReaction(party_id) orelse return error.MissingCounterProgram;
                     const ret_prog = reaction.return_program orelse return error.MissingCounterProgram;
-                    if (self.spell_scenes != null) try art.checkProgramArt(self.*, bundle.library(), party_res, melee.hurt_program, 0, 0, false);
-                    try art.checkProgramArt(self.*, bundle.library(), party_res, ret_prog, 0, 0, false);
+                    if (self.spell_scenes != null) try art.checkProgramArt(self.*, bundle, party_res, melee.hurt_program, 0, 0, false);
+                    try art.checkProgramArt(self.*, bundle, party_res, ret_prog, 0, 0, false);
                 }
                 if (self.spell_scenes != null) {
-                    if (regional.special_recipient_return) |ret| try art.checkProgramArt(self.*, bundle.library(), party_res, ret, 0, 0, false);
+                    if (regional.special_recipient_return) |ret| try art.checkProgramArt(self.*, bundle, party_res, ret, 0, 0, false);
                 }
             }
         }
@@ -190,7 +190,7 @@ pub fn hasSourceEffect(self: State) bool {
     if (self.unite_vm.hasPhysical()) return true;
     if (self.unite_vm.hasCounter()) return true;
     if (self.active) |effect| if (effect.unite_impact_effect) |visual| if (visual.started_at != null) return true;
-    return self.unite_scene != null or self.hasSpellScene() or self.hasDrops() or self.hasUniteScene() or self.hasUniteReactionEffects() or hasPhysicalImpacts(&self);
+    return self.unite_scene != null or self.hasSpellScene() or self.hasUniteScene() or self.hasUniteReactionEffects() or hasPhysicalImpacts(&self);
 }
 pub fn hasStatusIcons(self: State) bool {
     for (0..self.partyCount()) |actor| if (self.hasStatusIconsFor(actor)) return true;
@@ -198,7 +198,7 @@ pub fn hasStatusIcons(self: State) bool {
 }
 pub fn hasStatusIconsFor(self: State, actor: usize) bool {
     const packet = self.spell_scenes orelse return false;
-    if (actor >= self.partyCount() or packet.status_icons.len == 0 or self.hasDrops() or (self.departed[actor] and self.departures[actor] == null) or self.status_icons[actor].active == 0) return false;
+    if (actor >= self.partyCount() or packet.status_icons.len == 0 or (self.departed[actor] and self.departures[actor] == null) or self.status_icons[actor].active == 0) return false;
     const anchors = packet.statusAnchors(self.progress.party.at(actor).id) orelse return false;
     const pose = layout.actorLayout(self, actor).source_pose orelse return false;
     return pose < anchors.offsets.len;
@@ -387,7 +387,7 @@ fn baseSpellReaction(self: State, index: usize) ?spell_scene.ReactionSample {
     return spell_scene.reactionAt(self.spell_scenes.?, instance, self.effectTicks(), id);
 }
 pub fn effectEntry(self: State, index: u16) drops.Entry {
-    return if (self.hasSpellScene() or !self.hasDrops()) self.spell_scenes.?.entries[index] else self.drops_art.?.entries[index];
+    return self.spell_scenes.?.entries[index];
 }
 pub fn spellActorPosition(self: *const State, index: usize) ?Position {
     if (!self.hasSpellScene()) return null;
@@ -403,7 +403,7 @@ pub fn spellActorPosition(self: *const State, index: usize) ?Position {
     return null;
 }
 pub fn actorSize(self: State, index: usize) f32 {
-    return @as(f32, @floatFromInt(self.actor_transforms[index].scale_q12)) / 4096;
+    return @as(f32, @floatFromInt(self.actor_sizes[index])) / 4096;
 }
 pub fn hasBackgroundWarp(self: State) bool {
     return self.backgroundCaptureMinimum() != null;
@@ -421,12 +421,6 @@ pub fn spellSceneFrame(self: State) spell_scene.Frame {
     if (self.unite_scene != null) if (self.active) |*effect| if (effect.kind == .unite and effect.scene != null) {
         result = spell_scene.frameWithCamera(self.spell_scenes.?, &effect.scene.?, effect.scene.?.elapsed, layout.currentCamera(self));
     };
-    if (self.hasDrops()) {
-        const old = self.dropsFrame();
-        result.wash = old.wash;
-        for (old.commands[0..old.count], 0..) |command, i| result.commands[i] = .{ .vertices = command.vertices, .count = command.count, .colors = command.colors, .texture = if (command.texture) |texture| @as(u16, texture) else null, .tint = @splat(command.intensity), .depth = command.depth };
-        result.count = old.count;
-    }
     self.appendUniteImpacts(&result);
     appendPhysicalImpacts(&self, &result);
     appendEnemyMagic(&self, &result);
@@ -604,8 +598,6 @@ fn appendStatusIcons(self: *const State, result: *spell_scene.Frame) void {
 }
 pub fn appendUniteImpacts(self: State, result: *spell_scene.Frame) void {
     const packet = self.spell_scenes orelse return;
-    // shortcut: legacy Drops uses a separate atlas; bind mixed-atlas tails before enabling that overlap.
-    if (self.hasDrops()) return;
     if (self.active) |effect| if (effect.unite_impact_effect) |visual| if (visual.started_at) |started| {
         if (impactEntry(packet, visual.clip, self.camera_ticks -% started + 1)) |entry| appendImpact(&self, result, entry, visual.origin_q12, .{ 0, 0 });
     };
@@ -669,7 +661,6 @@ fn appendImpact(self: *const State, result: *spell_scene.Frame, id: u16, positio
 }
 fn hasPhysicalImpacts(self: *const State) bool {
     const packet = self.spell_scenes orelse return false;
-    if (self.hasDrops()) return false;
     for (self.party_strikes) |maybe| if (maybe) |strike| {
         const timing = self.partyAttackTiming(strike.actor).?;
         const impacts = timing.impacts orelse continue;
@@ -683,7 +674,6 @@ fn hasPhysicalImpacts(self: *const State) bool {
 }
 fn appendPhysicalImpacts(self: *const State, result: *spell_scene.Frame) void {
     const packet = self.spell_scenes orelse return;
-    if (self.hasDrops()) return;
     for (self.party_strikes) |maybe| if (maybe) |strike| {
         const timing = self.partyAttackTiming(strike.actor).?;
         const impacts = timing.impacts orelse continue;
@@ -739,10 +729,10 @@ pub fn advanceSpellScene(self: *State, action_update: u16) void {
             return;
         };
         if (transformed) |sample| {
-            self.actor_transforms[index].scale_q12 = sample.size;
+            self.actor_sizes[index] = sample.size;
             const home = target.home orelse target.position;
-            if (update >= motion.start + motion.updates - 1 and update < motion.returning) self.actor_transforms[index].world_offset = .{ .x = @floatFromInt(motion.destination[0] - home[0]), .y = @floatFromInt(motion.destination[1] - home[1]), .z = @floatFromInt(motion.destination[2] - home[2]) };
-            if (update >= motion.returning + motion.updates - 1) self.actor_transforms[index].world_offset = .{ .x = 0, .y = 0, .z = 0 };
+            if (update >= motion.start + motion.updates - 1 and update < motion.returning) self.actor_world_offsets[index] = .{ .x = @floatFromInt(motion.destination[0] - home[0]), .y = @floatFromInt(motion.destination[1] - home[1]), .z = @floatFromInt(motion.destination[2] - home[2]) };
+            if (update >= motion.returning + motion.updates - 1) self.actor_world_offsets[index] = .{ .x = 0, .y = 0, .z = 0 };
         }
     };
     if (self.replay_draws == null) self.random = local.prng.?;

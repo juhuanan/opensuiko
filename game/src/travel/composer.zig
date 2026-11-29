@@ -31,6 +31,7 @@
 //! No original instruction is executed and no allocation happens after `open`.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
 
 pub const schema = "suikoden-field-layers/1";
@@ -287,7 +288,7 @@ pub const Sink = struct {
 };
 
 pub const Opened = struct {
-    parsed: std.json.Parsed(Asset),
+    parsed: zon_load.Parsed(Asset),
 
     pub fn deinit(self: *Opened) void {
         self.parsed.deinit();
@@ -593,7 +594,7 @@ pub fn validate(asset: *const Asset) !void {
 }
 
 pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !Opened {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Asset, allocator, bytes, .{});
     errdefer parsed.deinit();
     try validate(&parsed.value);
     return .{ .parsed = parsed };

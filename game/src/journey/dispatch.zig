@@ -44,22 +44,21 @@ pub fn modalOwner(state: *const journey.State, input: pause.Input) ModalOwner {
 
 pub const SimulationInput = struct {
     menu: pause.Input = .{},
-    battle: battle.Input = .{},
+    combat: battle.Input = .{},
     dice: journey.dice.Entry.Controls = .{},
     dice_music_ready: ?journey.dice.MusicRequest = null,
     party: ?journey.party_selection.selector.Sampler.Sample = null,
-    room_events: journey.RoomEventMode = .enabled,
 };
 
 pub const SimulationStep = struct {
     crossing: exploration.CrossingUpdate = .none,
-    effect: pause.Effect = .none,
-    field_music: ?field.game_state.event_runtime.FieldMusic = null,
+    menu_effect: pause.Effect = .none,
     dice_audio: journey.dice.AudioEvents = .{},
+    field_music: ?field.game_state.event_runtime.FieldMusic = null,
     sounds: journey.TickSounds = .{},
 };
 
-/// Dice consumes a matching load acknowledgment on the owning tick.
+/// Dice advances on the tick that acknowledges its requested load.
 pub fn preTickDiceMusic(state: *const journey.State, input: pause.Input) ?journey.dice.MusicRequest {
     if (state.dice_game == null or modalOwner(state, input) != .dice) return null;
     return journey.dice.pendingMusic(state);
@@ -67,17 +66,17 @@ pub fn preTickDiceMusic(state: *const journey.State, input: pause.Input) ?journe
 
 pub noinline fn advanceSimulation(state: *journey.State, frame: SimulationInput) !SimulationStep {
     var step = try advanceMode(state, frame);
+    // Field music can be acknowledged after the tick that issues the request.
+    step.field_music = state.pendingFieldMusic();
     if (state.mode != .game_over) step.sounds = state.takeTickSounds();
     return step;
 }
 
 pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationStep {
     const input = frame.menu;
-    const combat_input = frame.battle;
+    const combat_input = frame.combat;
     const owner = modalOwner(state, input);
     if (owner != .dice and frame.dice_music_ready != null) return error.UnexpectedDiceMusicAcknowledgment;
-    if (frame.room_events == .disabled and (owner == .world_or_event or owner == .boat_travel) and
-        exploration.handleReadyFieldEncounter(state)) return .{};
     switch (owner) {
         .teleport => {
             try exploration.tickTeleport(state, input);
@@ -93,7 +92,7 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
             state.elapsed_ticks +|= 1;
             return .{};
         },
-        .pending_field_music => return .{ .field_music = state.pendingFieldMusic() },
+        .pending_field_music => return .{},
         .auto_travel => return .{ .crossing = try exploration.tickAutomaticTravel(state) },
         .boat_travel => return .{ .crossing = try exploration.tickBoat(state, input.field.direction) },
         .dice => return .{ .dice_audio = try journey.dice.advanceFrame(state, input, frame.dice, frame.dice_music_ready) },
@@ -101,11 +100,8 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
             try journey.party_selection.advanceFrame(state, frame.party);
             return .{};
         },
-        .field_menu => return .{ .effect = try tickCore(state, input, combat_input, .disabled) },
-        .world_or_event => return .{ .effect = if (frame.room_events == .enabled)
-            try tickWorldOrEvent(state, input, combat_input)
-        else
-            try tickCore(state, input, combat_input, .disabled) },
+        .field_menu => return .{ .menu_effect = try tickCore(state, input, combat_input) },
+        .world_or_event => return .{ .menu_effect = try tickWorldOrEvent(state, input, combat_input) },
     }
 }
 
@@ -114,12 +110,12 @@ fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: bat
     const consumed_action = try events_host.admitRoomEvent(state, input.field, .all);
     const owner = state.field_event orelse {
         if (exploration.handleReadyFieldEncounter(state)) return .none;
-        const effect = try tickCore(state, input, combat_input, .enabled);
+        const effect = try tickCore(state, input, combat_input);
         if (state.mode == .field and state.menu.phase == .closed) if (state.field_state.wheel_state) |*wheel| wheel.advance();
         return effect;
     };
     if (state.mode != .field) {
-        const effect = try tickCore(state, input, combat_input, .enabled);
+        const effect = try tickCore(state, input, combat_input);
         if (state.scripted_battle) |active| if (active.confirmed != null) {
             try events_host.resumeScriptedBattle(state, owner.session, owner.binding.*);
         };
@@ -128,7 +124,7 @@ fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: bat
     return events_host.tickActiveFieldEvent(state, owner, input, consumed_action);
 }
 
-fn tickCore(state: *journey.State, input: pause.Input, combat_input: battle.Input, room_events: journey.RoomEventMode) !pause.Effect {
+fn tickCore(state: *journey.State, input: pause.Input, combat_input: battle.Input) !pause.Effect {
     if (state.mode == .game_over) return .none;
     if (state.mode != .field or state.menu.phase == .closed) state.elapsed_ticks +|= 1;
     state.bind();
@@ -162,6 +158,6 @@ fn tickCore(state: *journey.State, input: pause.Input, combat_input: battle.Inpu
             modes.tickBattle(state, combat_input);
             break :blk .none;
         },
-        .field => exploration.tickFieldExploration(state, input, room_events),
+        .field => exploration.tickFieldExploration(state, input),
     };
 }

@@ -1,4 +1,4 @@
-//! Drops of Kindness callback choreography. Art is attached only by a review package.
+//! Source geometry and retained reference choreography for Drops of Kindness.
 const std = @import("std");
 const camera = @import("battle_camera");
 pub const Point = struct { x: f32, y: f32 };
@@ -105,5 +105,3 @@ pub fn frameWithCamera(art: Art, update: u16, draws: [18]u15, caster: [3]i32, ta
     }
     return frame;
 }
-
-pub const Instance = struct { draws: [18]u15, caster: [3]i32, target: [3]i32 };

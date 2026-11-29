@@ -292,19 +292,23 @@ def _resolve_script_animations(data: bytes, table_offset: int, character: str | 
     """Read the action-script table only to know which animations are used.
 
     The table at character +0x20 is an array of eight or more script pointers.
-    We walk a bounded number of entries until a pointer leaves the source; the
-    decoder itself never assumes an animation number implies a script.
+    We walk a bounded number of entries until a pointer leaves the source.
+    Opcode 36 tail-dispatches through this same table (MAIN.EXE 0x800E5644);
+    only slots in the inspected prefix are eligible targets.
     """
     if not 0 <= table_offset + 4 <= len(data):
         raise SectionError("script_table_outside_source", "", address=table_offset,
                            character=character)
-    scripts: dict[int, tuple[int, ...]] = {}
+    pointers: list[int] = []
     for index in range(16):
         if table_offset + 4 * index + 4 > len(data):
             break
-        cursor = _u32(data, table_offset + 4 * index, f"script[{index}]", character)
-        if not 0 < cursor < len(data):
+        target = _u32(data, table_offset + 4 * index, f"script[{index}]", character)
+        if not 0 < target < len(data):
             break
+        pointers.append(target)
+    scripts: dict[int, tuple[int, ...]] = {}
+    for index, cursor in enumerate(pointers):
         used: list[int] = []
         seen: set[int] = set()
         for _ in range(512):
@@ -318,6 +322,16 @@ def _resolve_script_animations(data: bytes, table_offset: int, character: str | 
             op = struct.unpack_from("<h", data, cursor)[0]
             if op in (0, 1):
                 break
+            if op == 36:
+                if cursor + 4 > len(data):
+                    raise SectionError("truncated_script", f"script[{index}] op=36",
+                                       address=cursor, character=character)
+                slot = struct.unpack_from("<h", data, cursor + 2)[0]
+                if not 0 <= slot < len(pointers) or pointers[slot] + 2 > len(data):
+                    raise SectionError("invalid_script_tail_target", f"script[{index}] slot={slot}",
+                                       address=cursor, character=character)
+                cursor = pointers[slot]
+                continue
             if op == 42:
                 if cursor + 4 > len(data):
                     raise SectionError("truncated_script", f"script[{index}] op={op}",
@@ -796,7 +810,7 @@ def export(characters: str | None = None, *, catalogue_path: Path = DEFAULT_CATA
     manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
     proof = {
         "schema": PROOF_SCHEMA,
-        "exporter": {"path": "kit/tools/export_battle_sprite_sections.py", "version": "1.0.0",
+        "exporter": {"path": "kit/tools/export_battle_sprite_sections.py", "version": "1.1.0",
                       "schema": SCHEMA},
         "input": {
             "catalogue_path": str(catalogue_path.relative_to(ROOT)) if catalogue_path.is_relative_to(ROOT) else catalogue_path.name,

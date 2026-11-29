@@ -1,4 +1,6 @@
+const character = @import("character");
 const std = @import("std");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
 const field = @import("field");
 const presentation = @import("battle_presentation.zig");
@@ -45,12 +47,13 @@ pub const Content = struct {
     scenery: []const Scenery,
     ground: ?Ground = null,
     battlefields: []const Battlefield = &.{},
+    required_sound_cues: []const u16 = &.{},
     systems: ?systems.Systems = null,
 
     pub fn jsonStringify(self: Content, writer: anytype) !void {
         try writer.beginObject();
         inline for (@typeInfo(Content).@"struct".field_names) |name| {
-            if (comptime std.mem.eql(u8, name, "unite_graphics") or std.mem.eql(u8, name, "battlefields")) {
+            if (comptime std.mem.eql(u8, name, "unite_graphics") or std.mem.eql(u8, name, "battlefields") or std.mem.eql(u8, name, "required_sound_cues")) {
                 if (@field(self, name).len != 0) {
                     try writer.objectField(name);
                     try writer.write(@field(self, name));
@@ -88,22 +91,27 @@ pub const Content = struct {
         return (self.uniteGraphicPose(id, pose, null) orelse return null).ordinary;
     }
     pub fn partyProfile(self: Content, id: []const u8) ?Profile {
-        for (self.party) |profile| if (std.mem.eql(u8, profile.id, id)) return profile;
+        return findProfile(self.party, id);
+    }
+
+    fn findProfile(profiles: []const Profile, id: []const u8) ?Profile {
+        for (profiles) |profile| if (std.mem.eql(u8, profile.id, id)) return profile;
         return null;
     }
 
-    pub fn characterRules(self: Content) field.game_state.CharacterRules {
+    pub fn characterRules(self: Content) character.Rules {
         return .{
             .tables = self.systems,
-            .profiles = if (self.party.len == 0) null else self.party.ptr,
+            .profiles = if (self.party.len == 0) null else &self.party[0],
             .profile_count = self.party.len,
             .lookup = characterProfile,
         };
     }
 
-    fn characterProfile(context: *const anyopaque, count: usize, id: []const u8) ?field.game_state.CharacterProfile {
+    fn characterProfile(context: *const anyopaque, count: usize, id: []const u8) ?character.Profile {
         const profiles: [*]const Profile = @ptrCast(@alignCast(context));
-        for (profiles[0..count]) |profile| if (std.mem.eql(u8, profile.id, id)) return .{
+        const profile = findProfile(profiles[0..count], id) orelse return null;
+        return .{
             .id = profile.id,
             .name = profile.name,
             .growth = profile.growth,
@@ -112,7 +120,6 @@ pub const Content = struct {
             .rune = profile.rune,
             .rune_locked = profile.rune_locked,
         };
-        return null;
     }
 
     pub fn initialPartyCount(self: Content) usize {
@@ -143,6 +150,10 @@ pub const Content = struct {
 
     pub fn validate(self: Content) !void {
         const parsed_version = battleSchemaVersion(self.schema) orelse return error.UnsupportedBattleSchema;
+        if (self.required_sound_cues.len > 256 or (parsed_version < 47 and self.required_sound_cues.len != 0)) return error.InvalidBattleSoundRequirements;
+        for (self.required_sound_cues, 0..) |id, index| {
+            if (id == 0 or (index > 0 and self.required_sound_cues[index - 1] >= id)) return error.InvalidBattleSoundRequirements;
+        }
         // Scoped art covers 78 party/32 enemy defaults and up to six members per Unite record.
         const graphic_limit: usize = if (parsed_version >= 35) 78 + 32 + 32 * 6 else 64;
         if (self.unite_graphics.len > graphic_limit or (self.unite_graphics.len != 0 and parsed_version < 24)) return error.InvalidUniteGraphics;
@@ -529,9 +540,11 @@ fn validPose(pose: Pose, width: i32, height: i32) !void {
 fn validRect(rect: Rect, width: i32, height: i32) !void {
     if (rect.x < 0 or rect.y < 0 or rect.w <= 0 or rect.h <= 0 or rect.w > width or rect.h > height or rect.x > width - rect.w or rect.y > height - rect.h) return error.InvalidBattleAssets;
 }
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Content) {
+pub const ParsedContent = zon_load.Parsed(Content);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedContent {
     if (bytes.len > Content.max_file_size) return error.BattleContentTooLarge;
-    const parsed = try std.json.parseFromSlice(Content, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Content, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

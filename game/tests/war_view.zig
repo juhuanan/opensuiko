@@ -4,7 +4,7 @@ const content = @import("war_content");
 const view = @import("war_view");
 
 test "all nine validate resources and render" {
-    const manifest_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/content_manifest.json", std.testing.allocator, .limited(content.max_json_bytes));
+    const manifest_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/content_manifest.zon", std.testing.allocator, .limited(content.max_json_bytes));
     defer std.testing.allocator.free(manifest_bytes);
     const manifest = try content.load(std.testing.allocator, manifest_bytes);
     defer manifest.deinit();
@@ -25,7 +25,7 @@ test "all nine validate resources and render" {
 }
 
 test "cell composition uses source page and tile coordinates" {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/content_manifest.json", std.testing.allocator, .limited(content.max_json_bytes));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/content_manifest.zon", std.testing.allocator, .limited(content.max_json_bytes));
     defer std.testing.allocator.free(bytes);
     const manifest = try content.load(std.testing.allocator, bytes);
     defer manifest.deinit();
@@ -48,7 +48,7 @@ test "cell composition uses source page and tile coordinates" {
 }
 
 test "unit poses use exported script dimensions and source pixels" {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/content_manifest.json", std.testing.allocator, .limited(content.max_json_bytes));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/content_manifest.zon", std.testing.allocator, .limited(content.max_json_bytes));
     defer std.testing.allocator.free(bytes);
     const manifest = try content.load(std.testing.allocator, bytes);
     defer manifest.deinit();

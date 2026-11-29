@@ -48,7 +48,7 @@ test "Holly Fairy actor source admission completes healthy protected and Turtle 
     const actors = try library(alloc);
     const base = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
     const effects = try scenes(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var cases: usize = 0;
     for (base.encounters, 0..) |entry, index| {
         if (!std.mem.startsWith(u8, entry.id, "area_d_")) continue;
@@ -63,10 +63,10 @@ test "Holly Fairy actor source admission completes healthy protected and Turtle 
             for (state.partyCount()..state.partyCount() + state.enemyCount()) |actor| state.acted[actor] = false;
             state.coordinator.?.current_actor = state.partyCount();
             if (mode == 1) for (0..state.partyCount()) |actor| {
-                state.actor_conditions[actor].protection_rounds = 2;
+                state.protection[actor] = 2;
             };
             if (mode == 2) for (0..state.partyCount()) |actor| {
-                state.progress.party.at(actor).rune = data.systems.?.runeIndex("turtle").?;
+                state.characterMut(actor).rune = data.systems.?.runeIndex("turtle").?;
             };
             const values: [2048]u15 = @splat(51);
             var draws = battle.systems.Draws{ .values = &values };
@@ -107,7 +107,7 @@ test "Holly Fairy actor source body receives ordinary critical parry lethal and 
     } else return error.MissingHollyFormation;
     data.encounters = data.encounters[index..][0..1];
     const effects = try scenes(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for (0..5) |mode| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -152,7 +152,7 @@ test "Holly Fairy actor source admission refuses missing body art before custody
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     const graphics = try alloc.dupe(battle.UniteGraphic, data.unite_graphics);
@@ -173,7 +173,7 @@ test "Holly Fairy actor source rewards collect and serialize its named unapprais
         if (std.mem.eql(u8, entry.id, "area_d_1")) break i;
     } else return error.MissingHollyFormation;
     data.encounters = data.encounters[index..][0..1];
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     const values: [4096]u15 = @splat(0);
@@ -209,7 +209,7 @@ test "Holly Fairy actor source wave delegates front Holly allies with their own 
     entries[0].enemy_rows = &.{ .front, .front, .back };
     data.encounters = entries;
     const effects = try scenes(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);
@@ -249,7 +249,7 @@ test "Holly Fairy live actor front scan consumes rejected and empty scans" {
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, false);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for ([_]bool{ false, true }) |empty| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -278,7 +278,7 @@ test "Holly Fairy live actor rear wave delegates ordinary AI and completes a sou
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);
@@ -328,7 +328,7 @@ test "Holly Fairy live actor source versions refuse before actor-library custody
     data.schema = "suikoden-battle-trial/40";
     try std.testing.expectError(error.UnsupportedEnemyPresentation, data.validate());
     data.schema = "suikoden-battle-trial/41";
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     var missing = actors;
@@ -360,7 +360,7 @@ test "Holly Fairy live actor front attack runs its source balloon recipient thro
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, false);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);
@@ -386,7 +386,7 @@ test "Holly Fairy live actor delegation rolls back complete ticks on exhausted t
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);
@@ -424,7 +424,7 @@ test "Holly Fairy live actor wave checkpoints rebind independently owned librari
     const actors = try library(alloc);
     const other = try library(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for ([_]usize{ 0, 30, 31, 152 }) |at| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -460,7 +460,7 @@ test "Holly Fairy live actor refuses unqualified delegated decisions transaction
     const enemies = try alloc.dupe(battle.Profile, data.enemies);
     enemies[0].action_policy = .unsupported;
     data.enemies = enemies;
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);
@@ -484,7 +484,7 @@ test "Holly Fairy live idle keeps source Q12 bob and renderer clocks without own
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);
@@ -515,7 +515,7 @@ test "Holly Fairy live idle hands pending bob to wave and returns without a roun
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for ([_]usize{ 2, 15, 31, 45, 61 }) |phase| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -554,7 +554,7 @@ test "Holly Fairy live idle checkpoints resume through signed residue and restar
     const actors = try library(alloc);
     const replacement = try library(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for ([_]usize{ 2, 15, 30, 31, 60, 61, 62 }) |at| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -590,7 +590,7 @@ test "Holly Fairy live idle preserves incoming raw motion through hurt counter p
         if (std.mem.eql(u8, entry.id, "area_d_2")) break i;
     } else return error.MissingHollyFormation;
     data.encounters = data.encounters[index..][0..1];
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for (0..5) |mode| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -638,7 +638,7 @@ test "Holly Fairy live idle checkpoint refuses changed program resource pose and
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);
@@ -671,7 +671,7 @@ test "Holly Fairy live idle renderer yields to explicit spell and Unite motion t
     const actors = try library(alloc);
     const effects = try scenes(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);

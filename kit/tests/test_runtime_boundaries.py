@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the runtime, platform, and build-tool import boundaries."""
+"""Check the runtime, platform, and content compiler import boundaries."""
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -21,7 +21,7 @@ RAYLIB_FILES = frozenset("""
     war_mode.zig war_view_platform.zig
 """.split())
 OPENING_ASSEMBLY = frozenset({
-    'campaign/opening_export.zig', 'campaign/opening_package.zig', 'campaign/opening_launch.zig',
+    'package_assembler.zig', 'campaign/opening_package.zig', 'campaign/opening_launch.zig',
 })
 
 # Skip comments and quoted literals so source examples cannot introduce a dependency.
@@ -40,10 +40,15 @@ def imports(source: Path) -> Iterator[str]:
 def registered_modules() -> dict[str, Path]:
     registry = (GAME / 'build.zig').read_text()
     entries = re.findall(r'^\s*\.\{\s*"([^"]+)",\s*"((?:src|assets)/[^"]+\.zig)"', registry, re.MULTILINE)
-    entries += re.findall(r'\br\.addData\("([^"]+)",\s*"([^"]+\.zig)"\)', registry)
     modules = {name: GAME / path for name, path in entries}
     for alias, module in re.findall(r'\br\.bind\("([^"]+)",\s*"([^"]+)"\)', registry):
         modules[alias] = modules[module]
+    # `addData` modules are generated asset wrappers, not source modules.
+    for name, path in re.findall(r'\.\{\s*"([^"]+)",\s*"(assets/[^"]+\.zig)"\s*\}', registry):
+        modules.setdefault(name, GAME / path)
+    modules.setdefault('war_data', GAME / 'assets/war/resources.zig')
+    modules.setdefault('war_scenarios_data', GAME / 'assets/war/scenarios.zig')
+    modules.setdefault('war_manifest_data', GAME / 'assets/war/content_manifest.zig')
     return modules
 
 
@@ -93,14 +98,43 @@ def test_headless_runtime_cannot_reach_the_platform() -> None:
 def test_runtime_cannot_reach_build_tools() -> None:
     modules = registered_modules()
     assembly = {RUNTIME / name for name in OPENING_ASSEMBLY}
-    for name in ('journey_boot', 'journey_frame', 'journey_persistence', 'war_mode'):
-        for chain in dependency_paths(modules[name], modules):
+    entries = [RUNTIME / 'journey_main.zig', *(modules[name] for name in ('journey_boot', 'journey_frame', 'journey_persistence', 'war_mode'))]
+    for entry in entries:
+        for chain in dependency_paths(entry, modules):
             target = chain[-1]
             assert target not in assembly and not target.is_relative_to(RUNTIME / 'compiler'), show_chain(chain)
-    # The launcher also dispatches export mode. That path may reach the opening
-    # assembler, while the disc compiler remains its own executable.
+
+
+def test_native_compiler_uses_only_compiler_and_content_schema_code() -> None:
+    modules = registered_modules()
+    for chain in dependency_paths(RUNTIME / 'compiler/main.zig', modules):
+        allowed = {RUNTIME / name for name in ('field_events.zig', 'field.zig', 'zon_load.zig', 'dice_presentation.zig', 'audio_route.zig')}
+        assert any(chain[-1].is_relative_to(RUNTIME / folder) for folder in ('compiler', 'content')) or any(path in allowed for path in chain), show_chain(chain)
+
+
+def test_launcher_cannot_reach_chapter_evidence() -> None:
+    modules = registered_modules()
+    evidence = {modules[name] for name in ('middle_assets', 'final_assets')}
     for chain in dependency_paths(RUNTIME / 'journey_main.zig', modules):
-        assert not chain[-1].is_relative_to(RUNTIME / 'compiler'), show_chain(chain)
+        target = chain[-1]
+        assert target not in evidence and not target.is_relative_to(RUNTIME / 'chapters'), show_chain(chain)
+
+
+def test_shared_dialogue_and_dice_do_not_depend_on_audience_scene() -> None:
+    modules = registered_modules()
+    forbidden = {modules[name] for name in ('opening', 'opening_audience', 'audience_data')}
+    entries = (modules['field_dialogue'], modules['dice_presentation'], RUNTIME / 'dice_entry.zig', RUNTIME / 'dice_result.zig', modules['room2_text'])
+    for entry in entries:
+        for chain in dependency_paths(entry, modules):
+            assert chain[-1] not in forbidden, show_chain(chain)
+
+
+def test_field_code_does_not_import_audience_scene_or_opening_records() -> None:
+    modules = registered_modules()
+    forbidden = {modules[name] for name in ('opening', 'opening_audience', 'opening_records')}
+    for name in ('field_motion', 'field_actors', 'field_events', 'field_party', 'travel'):
+        for chain in dependency_paths(modules[name], modules):
+            assert chain[-1] not in forbidden, show_chain(chain)
 
 
 def test_launcher_has_no_runtime_merge_fallback() -> None:
@@ -109,10 +143,11 @@ def test_launcher_has_no_runtime_merge_fallback() -> None:
     assert "opening/scene.json" not in text
 
 
-def test_launcher_uses_export_mode_only_for_export() -> None:
-    text = (RUNTIME / "journey_main.zig").read_text()
-    assert text.count("opening_export") == 3  # import + export mode call
-    assert "--export-opening" in text
+def test_package_assembler_does_not_reach_the_platform() -> None:
+    modules = registered_modules()
+    platform = {RUNTIME / name for name in RAYLIB_FILES} | {GAME / 'raylib'}
+    for chain in dependency_paths(RUNTIME / 'package_assembler.zig', modules):
+        assert chain[-1] not in platform, show_chain(chain)
 
 
 def test_menus_use_the_source_window_not_the_prototype_panel() -> None:
@@ -131,16 +166,20 @@ def test_party_catalogue_is_separate_from_roster() -> None:
     assert '@import("catalogue.zig")' in session
 
 
-def test_party_rules_do_not_depend_on_battle_state() -> None:
+def test_character_preparation_does_not_reach_battle_state_or_persistence() -> None:
     modules = registered_modules()
-    for name in ('party_session', 'recruitment', 'opening_party', 'item_ledger'):
+    forbidden = {modules[name] for name in ('battle', 'journey', 'journey_save', 'save_file')}
+    for name in ('character', 'party_session', 'party_host', 'opening_party', 'recruitment', 'item_ledger'):
         for chain in dependency_paths(modules[name], modules):
-            assert chain[-1] != modules['battle'], show_chain(chain)
+            assert chain[-1] not in forbidden, show_chain(chain)
 
 
-def test_roster_changes_and_battle_retry_do_not_import_save_code() -> None:
-    for name in ('journey_roster.zig', 'journey_battle.zig'):
-        assert 'journey_save.zig' not in imports(RUNTIME / name)
+def test_roster_changes_and_battle_retry_do_not_reach_save_code() -> None:
+    modules = registered_modules()
+    forbidden = {modules[name] for name in ('journey_save', 'save_file')}
+    for name in ('journey_roster', 'journey_battle'):
+        for chain in dependency_paths(modules[name], modules):
+            assert chain[-1] not in forbidden, show_chain(chain)
 
 
 if __name__ == "__main__":

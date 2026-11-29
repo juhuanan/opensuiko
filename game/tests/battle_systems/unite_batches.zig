@@ -17,7 +17,7 @@ test "Fisherman action camera inherits the selected round block for either owner
     defer actors.deinit();
     const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
@@ -129,7 +129,7 @@ test "Warriors owners play the orbit reaction and source damage clock" {
     const SceneFixture = struct { scene: battle.spell_scene.Spell, reaction: battle.spell_scene.UniteReaction };
     const fixture = try std.json.parseFromSlice(SceneFixture, allocator, @embedFile("../fixtures/unite_warriors_scene.json"), .{});
     defer fixture.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var packet = effects.value;
     const scenes = try allocator.alloc(battle.spell_scene.Spell, packet.unite_scenes.len + 1);
@@ -181,7 +181,7 @@ test "Warriors owners play the orbit reaction and source damage clock" {
         combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
         combat.action_ticks = 100;
         const target = combat.partyCount();
-        if (protected) combat.actor_conditions[target].protection_rounds = 1;
+        if (protected) combat.protection[target] = 1;
         const hp = combat.enemy_hp[0];
         var tape = Tape{};
         var draws = tape.init();
@@ -279,7 +279,7 @@ test "Couple owners play the source handoff palette cycle and target impact" {
     defer library.deinit();
     const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var packet = effects.value;
     const clips = try allocator.alloc(battle.spell_scene.UniteImpact, packet.unite_impacts.len + 1);
@@ -382,7 +382,7 @@ test "ordinary journey export runs Flash Master pupil and Couple with its own ac
     defer effects.deinit();
     const flash = try std.json.parseFromSlice(battle.spell_scene.Program, allocator, @embedFile("../fixtures/flash_scene_program.json"), .{});
     defer flash.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var packet = effects.value;
     const scenes = try allocator.alloc(battle.spell_scene.Spell, packet.unite_scenes.len + 1);
@@ -441,7 +441,7 @@ test "journey Eileen uses source ranged art and projectile on an ordinary attack
     defer library.deinit();
     const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var view = content.value;
     view.initial_party = &.{ "eileen", "lepant", "hero", "gremio", "pahn", "viktor" };
@@ -498,7 +498,7 @@ test "journey Trick members use source ranged art and projectiles on ordinary at
     defer library.deinit();
     const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const Impact = struct { clip: battle.spell_scene.UniteImpact, entries: []const battle.spell_scene.Entry };
     const impact = try std.json.parseFromSlice(Impact, allocator, @embedFile("../fixtures/trick_ranged_impact.json"), .{});
@@ -579,7 +579,7 @@ test "Master pupil source programs claim targets and repeat independently" {
     defer library.deinit();
     const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     try library.value.validate();
     const bindings = try allocator.dupe(battle.actor_host.UniteBinding, library.value.unites);
@@ -625,7 +625,7 @@ test "Master pupil source programs claim targets and repeat independently" {
             var rotated_members: [6]battle.Member = undefined;
             combat.progress.party.copyTo(&rotated_members);
             rotated.progress.party = .init(&rotated_members);
-            rotated.actor_transforms[0].node_angles[2] = 1;
+            rotated.actor_node_angles[0][2] = 1;
             var rotated_draws = draws;
             try std.testing.expectError(error.UnsupportedCoordinatorAction, rotated.tickReplay(.{}, &rotated_draws));
             try std.testing.expectEqualDeep(combat.unite_vm, rotated.unite_vm);
@@ -639,7 +639,7 @@ test "Master pupil source programs claim targets and repeat independently" {
             var rotated_members: [6]battle.Member = undefined;
             combat.progress.party.copyTo(&rotated_members);
             rotated.progress.party = .init(&rotated_members);
-            rotated.actor_transforms[1].node_angles[0] = 1;
+            rotated.actor_node_angles[1][0] = 1;
             var rotated_draws = draws;
             try std.testing.expectError(error.UnsupportedCoordinatorAction, rotated.tickReplay(.{}, &rotated_draws));
             try std.testing.expectEqualDeep(combat.unite_vm, rotated.unite_vm);
@@ -674,7 +674,7 @@ test "Master pupil source programs claim targets and repeat independently" {
             try std.testing.expect(queue.targets[0] != null and queue.targets[1] != null);
             if (scenario == 1) {
                 simultaneous.enemy_hp[1] = 0;
-                simultaneous.actor_conditions[simultaneous.partyCount()].protection_rounds = 1;
+                simultaneous.protection[simultaneous.partyCount()] = 1;
             }
             for (0..2) |member| {
                 simultaneous.unite_flags[member] |= 2;
@@ -754,7 +754,7 @@ test "Flash normal owners run single-target damage and delayed source returns" {
     defer effects.deinit();
     const flash = try std.json.parseFromSlice(battle.spell_scene.Program, allocator, @embedFile("../fixtures/flash_scene_program.json"), .{});
     defer flash.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var packet = effects.value;
     const scenes = try allocator.alloc(battle.spell_scene.Spell, packet.unite_scenes.len + 1);
@@ -802,7 +802,7 @@ test "Flash normal owners run single-target damage and delayed source returns" {
         combat.action_ticks = 100;
         combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
         const target = combat.partyCount() + target_index;
-        if (protected) combat.actor_conditions[target].protection_rounds = 1;
+        if (protected) combat.protection[target] = 1;
         var tape = Tape{};
         var draws = tape.init();
         if (case == 0) {
@@ -810,7 +810,7 @@ test "Flash normal owners run single-target damage and delayed source returns" {
             var rotated_members: [6]battle.Member = undefined;
             combat.progress.party.copyTo(&rotated_members);
             rotated.progress.party = .init(&rotated_members);
-            rotated.actor_transforms[2].node_angles[2] = 1;
+            rotated.actor_node_angles[2][2] = 1;
             var rotated_draws = draws;
             try std.testing.expectError(error.UnsupportedCoordinatorAction, rotated.tickReplay(.{}, &rotated_draws));
             try std.testing.expectEqualDeep(combat.unite_vm, rotated.unite_vm);
@@ -842,7 +842,7 @@ test "Flash normal owners run single-target damage and delayed source returns" {
             var rotated_members: [6]battle.Member = undefined;
             combat.progress.party.copyTo(&rotated_members);
             rotated.progress.party = .init(&rotated_members);
-            rotated.actor_transforms[2].node_angles[0] = 1;
+            rotated.actor_node_angles[2][0] = 1;
             var rotated_draws = draws;
             try std.testing.expectError(error.UnsupportedCoordinatorAction, rotated.tickReplay(.{}, &rotated_draws));
             try std.testing.expectEqualDeep(combat.unite_vm, rotated.unite_vm);
@@ -930,7 +930,7 @@ test "Flash normal owners run single-target damage and delayed source returns" {
 test "Couple recipient palette refuses an enemy without the source palette images" {
     const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
     defer world.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer effects.deinit();
@@ -963,7 +963,7 @@ test "Couple recipient palette refuses an enemy without the source palette image
 test "Beat recipient uses the source idle colors and refuses missing idle art" {
     const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
     defer world.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer effects.deinit();
@@ -1007,7 +1007,7 @@ test "Lepant Family normal owners run three recipient reactions before signalled
     defer library.deinit();
     const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     for (0..6) |case| {
         const owner = case % 3;
@@ -1015,7 +1015,7 @@ test "Lepant Family normal owners run three recipient reactions before signalled
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(content.value, items.value, &members, 17);
         combat.integration = .{ .host = host };
-        if (protected) combat.actor_conditions[6].protection_rounds = 3;
+        if (protected) combat.protection[6] = 3;
         try combat.attachUniteActors(&library.value);
         try combat.attachSpellScenes(&effects.value);
         combat.selected_unites[owner] = 30;
@@ -1087,7 +1087,7 @@ test "Bandit normal owners retain the first recipient lock through Sydonia and c
     defer allocator.free(effect_bytes);
     const effects = try battle.spell_scene.load(allocator, effect_bytes);
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     for (0..4) |case| {
         const owner = case % 2;
@@ -1100,9 +1100,9 @@ test "Bandit normal owners retain the first recipient lock through Sydonia and c
         view.initial_party = &.{ "varkas", "sydonia", "hero", "pahn", "gremio", "camille" };
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(view, items.value, &members, 17);
-        combat.progress.party.at(0).weapon_augment = .{ .rune = .fire, .fragments = 3 };
+        combat.characterMut(0).extra = .{ .member_id = combat.progress.party.at(0).id, .weapon_element = .fire, .weapon_fragments = .{ 3, 0, 0, 0, 0 } };
         combat.integration = .{ .host = host };
-        if (protected) combat.actor_conditions[6].protection_rounds = 3;
+        if (protected) combat.protection[6] = 3;
         try combat.attachUniteActors(&library.value);
         try combat.attachSpellScenes(&effects.value);
         combat.selected_unites[owner] = 17;
@@ -1335,7 +1335,7 @@ test "Elf Unite runs member and arrow programs without flattened tracks for ever
     defer allocator.free(effects_bytes);
     const effects = try battle.spell_scene.load(allocator, effects_bytes);
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var content = parsed.value;
     content.initial_party = &.{ "kirkis", "stallion", "sylvina", "hero", "gremio", "pahn" };
@@ -1454,7 +1454,7 @@ test "Wild Arrow scenes bind source profiles group damage fans and returns for e
     defer allocator.free(effect_bytes);
     const effects = try battle.spell_scene.load(allocator, effect_bytes);
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = library.value;
     for ([_]u8{ 2, 19, 20 }) |record| for (0..2) |owner| {
@@ -1620,7 +1620,7 @@ test "Ninja full scene binds recipient assist member phases and independent targ
     defer allocator.free(effects_bytes);
     const effects = try battle.spell_scene.load(allocator, effects_bytes);
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = library.value;
     var view = content.value;
@@ -1894,7 +1894,7 @@ test "Bumpy normal owners bind packet body footprint white palette phases and da
     defer allocator.free(effect_bytes);
     const effects = try battle.spell_scene.load(allocator, effect_bytes);
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var view = content.value;
     view.initial_party = &.{ "krin", "humphrey", "hero", "pahn", "gremio", "rubi" };
@@ -1986,7 +1986,7 @@ test "Fatal normal owners retain deferred Gen entry separate reactions damage an
     defer allocator.free(effect_bytes);
     const effects = try battle.spell_scene.load(allocator, effect_bytes);
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var view = content.value;
     view.initial_party = &.{ "gen", "kamandol", "hero", "pahn", "gremio", "rubi" };
@@ -2108,19 +2108,19 @@ test "Beauty recipient sleep commits once after tint restoration and rolls back 
             try std.testing.expectEqual(@as(usize, 0), draws.cursor);
             const sample = combat.spellReaction(first).?;
             try std.testing.expectEqualDeep(@as([3]u8, if (age >= 2 and age < 130) .{ 192, 64, 64 } else .{ 128, 128, 128 }), sample.color);
-            try std.testing.expectEqual(@as(u8, 0), combat.actor_conditions[first].sleep_turns);
+            try std.testing.expectEqual(@as(u8, 0), combat.asleep[first]);
         }
         var failed = combat;
         var short = rules.Draws{ .values = &.{9831} };
         try std.testing.expectError(error.RandomInputExhausted, failed.tickReplay(.{}, &short));
-        try std.testing.expectEqualDeep(combat.actor_conditions, failed.actor_conditions);
+        try std.testing.expectEqualDeep(combat.asleep, failed.asleep);
         try std.testing.expectEqualDeep(combat.unite_reactions, failed.unite_reactions);
         try std.testing.expectEqual(combat.camera_ticks, failed.camera_ticks);
         try std.testing.expectEqual(@as(usize, 0), short.cursor);
         try combat.tickReplay(.{}, &draws);
         try std.testing.expectEqual(@as(usize, 2), draws.cursor);
-        try std.testing.expectEqual(@as(u8, 0), combat.actor_conditions[first].sleep_turns);
-        try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[second].sleep_turns);
+        try std.testing.expectEqual(@as(u8, 0), combat.asleep[first]);
+        try std.testing.expectEqual(@as(u8, 1), combat.asleep[second]);
         for ([_]usize{ first, second }) |target| try std.testing.expectEqual(@as(u8, 1), combat.unite_reactions[target].?.status_applied);
         // A repeated actor pass or checkpoint copy cannot repeat a terminal attempt.
         combat.replay_draws = &draws;
@@ -2129,7 +2129,7 @@ test "Beauty recipient sleep commits once after tint restoration and rolls back 
         try std.testing.expectEqual(@as(usize, 2), draws.cursor);
         try combat.tickReplay(.{}, &draws);
         try std.testing.expectEqual(@as(usize, 2), draws.cursor);
-        try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[second].sleep_turns);
+        try std.testing.expectEqual(@as(u8, 1), combat.asleep[second]);
         var duplicate = combat;
         duplicate.unite_reactions[first] = null;
         duplicate.unite_reactions[second].?.started_at = duplicate.camera_ticks - 132;
@@ -2139,7 +2139,7 @@ test "Beauty recipient sleep commits once after tint restoration and rolls back 
         duplicate.advanceUniteActors();
         duplicate.replay_draws = null;
         try std.testing.expectEqual(@as(usize, 1), duplicate_draws.cursor);
-        try std.testing.expectEqual(@as(u8, 1), duplicate.actor_conditions[second].sleep_turns);
+        try std.testing.expectEqual(@as(u8, 1), duplicate.asleep[second]);
         duplicate.replay_draws = &duplicate_draws;
         duplicate.advanceUniteActors();
         duplicate.replay_draws = null;
@@ -2172,7 +2172,7 @@ test "Beauty normal owners run shared controller particles group sleep damage an
     defer allocator.free(effect_bytes);
     const effects = try battle.spell_scene.load(allocator, effect_bytes);
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     for ([_]u8{ 9, 25 }) |record| for (0..3) |owner| {
         var view = content.value;
@@ -2207,7 +2207,7 @@ test "Beauty normal owners run shared controller particles group sleep damage an
             try std.testing.expectEqualDeep(combat.unite_vm, refused.unite_vm);
             try std.testing.expectEqual(draws.cursor, refused_draws.cursor);
         }
-        combat.actor_transforms[6].node_angles[1] = 23;
+        combat.actor_node_angles[6][1] = 23;
         try combat.tickReplay(.{}, &draws);
         const selected_at = combat.camera_ticks;
         const hp = combat.enemy_hp;
@@ -2228,10 +2228,10 @@ test "Beauty normal owners run shared controller particles group sleep damage an
                 try std.testing.expectEqualDeep(combat.active, failed.active);
                 try std.testing.expectEqualDeep(combat.unite_vm, failed.unite_vm);
                 try std.testing.expectEqualDeep(combat.unite_reactions, failed.unite_reactions);
-                try std.testing.expectEqualDeep(combat.actor_transforms, failed.actor_transforms);
+                try std.testing.expectEqualDeep(combat.actor_node_angles, failed.actor_node_angles);
                 try std.testing.expectEqualDeep(combat.actor_camera, failed.actor_camera);
                 try std.testing.expectEqualDeep(combat.enemy_hp, failed.enemy_hp);
-                try std.testing.expectEqualDeep(combat.actor_conditions, failed.actor_conditions);
+                try std.testing.expectEqualDeep(combat.asleep, failed.asleep);
                 try std.testing.expectEqual(combat.camera_ticks, failed.camera_ticks);
                 try std.testing.expectEqual(draws.cursor, short.cursor);
                 if (respawn) respawn_failure_checked = true;
@@ -2255,9 +2255,9 @@ test "Beauty normal owners run shared controller particles group sleep damage an
                 try std.testing.expectEqual(combat.camera_ticks, combat.unite_reactions[target].?.started_at);
                 try std.testing.expectEqual(@as(u8, 1), combat.unite_reactions[target].?.variant);
             };
-            if (age >= 160 and age < 287) for (6..9) |target| try std.testing.expectEqual(@as(i16, 1), combat.actor_transforms[target].node_angles[0]);
-            if (age >= 287) for (6..9) |target| try std.testing.expectEqualDeep([3]i16{ 0, if (target == 6) 23 else 0, 0 }, combat.actor_transforms[target].node_angles);
-            try std.testing.expectEqual(@as(i16, 23), combat.actor_transforms[6].node_angles[1]);
+            if (age >= 160 and age < 287) for (6..9) |target| try std.testing.expectEqual(@as(i16, 1), combat.actor_node_angles[target][0]);
+            if (age >= 287) for (6..9) |target| try std.testing.expectEqualDeep([3]i16{ 0, if (target == 6) 23 else 0, 0 }, combat.actor_node_angles[target]);
+            try std.testing.expectEqual(@as(i16, 23), combat.actor_node_angles[6][1]);
             if (age == 176) {
                 const visual = battle.layout.actorLayout(combat, 6);
                 const quad = battle.layout.rotatedActorQuad(combat, 6, visual.sprite, visual.point).?;
@@ -2293,7 +2293,7 @@ test "Pretty Girl normal owners retain Tengaar redispatch airborne recipient and
     defer allocator.free(effect_bytes);
     const effects = try battle.spell_scene.load(allocator, effect_bytes);
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var view = content.value;
     view.initial_party = &.{ "camille", "tengaar", "kasumi", "hero", "pahn", "gremio" };
@@ -2435,7 +2435,7 @@ test "Martial arts battle host retains returned members until delayed group dama
     defer host.deinit();
     const parsed = try battle.load(allocator, @embedFile("../fixtures/journey_battle.json"));
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const timing = try std.json.parseFromSlice(battle.unite_queue.Timing, allocator, @embedFile("../fixtures/martial_queue_timing.json"), .{});
     defer timing.deinit();
@@ -2488,7 +2488,7 @@ test "Martial arts battle host retains returned members until delayed group dama
         combat.martial_queue.?.queue.pending = @splat(false);
         combat.unite_flags = @splat(0);
         combat.enemy_hp = .{ 9999, 9999, 9999, 0, 0, 0 };
-        combat.actor_conditions[4].protection_rounds = 1;
+        combat.protection[4] = 1;
         for (0..3) |member| combat.finishUniteMember(owner, member);
         try std.testing.expectEqual(@as(u8, 0), combat.uniteBoundaryFor(owner).?.finished_members);
         try std.testing.expect(combat.uniteHandoffTick() == null);
@@ -2556,7 +2556,7 @@ test "Martial arts source actors recipient handoff and delayed HP run as one bat
     @memcpy(reactions[0..packet.unite_reactions.len], packet.unite_reactions);
     @memcpy(reactions[packet.unite_reactions.len..], recipients.value.programs);
     packet.unite_reactions = reactions;
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var encounters = [_]battle.Encounter{content.value.encounters[0]};
     const enemy_ids = [_][]const u8{ "bonbon", "bonbon", "bonbon", "bonbon", "bonbon", "bonbon" };
@@ -2588,7 +2588,7 @@ test "Martial arts source actors recipient handoff and delayed HP run as one bat
         combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
         combat.action_ticks = 100;
         const target = combat.partyCount();
-        if (protected) combat.actor_conditions[target].protection_rounds = 1;
+        if (protected) combat.protection[target] = 1;
         const hp = combat.enemy_hp[0];
         var tape = Tape{};
         var draws = tape.init();
@@ -2678,7 +2678,7 @@ test "Added Unite journey members keep ordinary hurt and Clone action graphics" 
     defer actors.deinit();
     const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer scenes.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var view = content.value;
     view.initial_party = &.{ "eikei", "pahn", "morgan", "ronnie", "gremio", "viktor" };
@@ -2696,7 +2696,7 @@ test "Added Unite journey members keep ordinary hurt and Clone action graphics" 
         if (kind == 0) {
             try combat.beginMelee(target, member, true);
         } else {
-            combat.progress.party.at(member).rune = for (view.systems.?.runes, 0..) |rune, index| {
+            combat.characterMut(member).rune = for (view.systems.?.runes, 0..) |rune, index| {
                 if (std.mem.eql(u8, rune.id, "clone")) break index;
             } else return error.MissingCloneRune;
             try combat.beginSourcePhysicalRune(member, target);
@@ -2760,7 +2760,7 @@ test "Beat battle host runs both recipient stages child and source damage throug
     @memcpy(reactions[count..], recipients.value.programs);
     packet.unite_reactions = reactions;
     try packet.validate(4096, 4096);
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     for (0..12) |case| {
         const scenario = case % 6;
@@ -2784,7 +2784,7 @@ test "Beat battle host runs both recipient stages child and source damage throug
         combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
         combat.action_ticks = 100;
         const target = combat.partyCount();
-        if (protected) combat.actor_conditions[target].protection_rounds = 1;
+        if (protected) combat.protection[target] = 1;
         combat.enemy_hp[0] = if (scenario >= 4) 1 else 5000;
         const hp = combat.enemy_hp[0];
         var tape = Tape{};
@@ -2870,7 +2870,7 @@ test "Trick battle host crosses each target once then returns both source actors
     defer journey_library.deinit();
     const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer scenes.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var encounters = [_]battle.Encounter{content.value.encounters[0]};
     encounters[0].enemies = &.{ "bonbon", "bonbon", "bonbon" };
@@ -2917,7 +2917,7 @@ test "Trick battle host crosses each target once then returns both source actors
         combat.action_ticks = 100;
         combat.enemy_hp = @splat(if (case >= 4 and case < 6) @as(u16, 1) else 5000);
         if (protected) for (0..3) |enemy| {
-            combat.actor_conditions[combat.partyCount() + enemy].protection_rounds = 1;
+            combat.protection[combat.partyCount() + enemy] = 1;
         };
         var tape = Tape{};
         var draws = tape.init();
@@ -3007,7 +3007,7 @@ test "all normal journey Unite rosters finish every owner mixed rounds and rejec
     defer actors.deinit();
     const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const host = try hostFixture();
     defer host.deinit();
@@ -3104,11 +3104,11 @@ test "all normal journey Unite rosters finish every owner mixed rounds and rejec
             combat.progress.party.at(item_owner).hp = 4000;
             combat.actions[item_owner] = .{ .item = .{ .slot = 0, .target = item_owner } };
             combat.acted[item_owner] = false;
-            combat.progress.party.at(if (mode == 4) item_owner else owner).base_stats.speed = 999;
+            combat.characterMut(if (mode == 4) item_owner else owner).stats.speed = 999;
             for (combat.partyCount()..combat.partyCount() + combat.enemyCount()) |enemy| combat.acted[enemy] = false;
         }
         if (protected) for (combat.partyCount()..combat.partyCount() + combat.enemyCount()) |enemy| {
-            combat.actor_conditions[enemy].protection_rounds = 2;
+            combat.protection[enemy] = 2;
         };
         const charges = members;
         var item_completed = false;
@@ -3221,7 +3221,7 @@ test "current Region C catalogue binds all formations and batch Unite rosters" {
     defer actors.deinit();
     const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const host = try hostFixture();
     defer host.deinit();
@@ -3254,7 +3254,7 @@ test "current Region C catalogue binds all formations and batch Unite rosters" {
         var members: [6]battle.Member = undefined;
         const seed = try battle.State.init(base, items.value, &members, 17);
         try std.testing.expect(region.value.supports(encounter));
-        const bound = try region.value.bindPresentation(allocator, base, encounter_index, seed.progress.party.values()[0..seed.partyCount()], seed.formationOrder());
+        const bound = try region.value.bindPresentation(allocator, base, encounter_index, seed.progress.party, seed.formationOrder());
         var view = bound.content;
         try view.validateAtlas(region.value.presentation.?.atlas_width, region.value.presentation.?.atlas_height);
         const enemies = try arena.allocator().dupe(battle.Profile, view.enemies);

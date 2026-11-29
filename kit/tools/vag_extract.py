@@ -19,7 +19,7 @@ def decode_vag(blocks):
     return decode_adpcm(b''.join(blocks))[0]
 
 
-def split_vb(va_data, vb_data):
+def split_vb(va_data, vb_data, *, allow_empty=False):
     """Split from the version-6 VAB size table, never from ADPCM loop flags."""
     if va_data[:4] != b'pBAV' or struct.unpack_from('<I', va_data, 4)[0] != 6:
         raise ValueError('expected version-6 pBAV header')
@@ -32,7 +32,7 @@ def split_vb(va_data, vb_data):
     parts, cursor = [], 0
     for size in units[1:]:
         size *= 8
-        if not size or size % 16:
+        if (not size and not allow_empty) or size % 16:
             raise ValueError('VAG extent is empty or not ADPCM-block aligned')
         parts.append([vb_data[k:k + 16] for k in range(cursor, cursor + size, 16)])
         cursor += size

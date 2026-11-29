@@ -18,10 +18,9 @@ pub const Boot = struct {
     save_path: ?[]u8,
     bundle: journey_content.Bundle,
     party: ?party_content.Content,
-    opening_seed: ?std.json.Parsed(opening.Content) = null,
+    opening_seed: ?opening.ParsedContent = null,
     hero_name_override: ?[]u8 = null,
     members: []battle.Member,
-    combat: *battle.State,
     state: engine.State,
 
     pub fn newState(self: *Boot) !engine.State {
@@ -29,21 +28,19 @@ pub const Boot = struct {
     }
 
     pub fn newStateNamed(self: *Boot, hero_name: ?[]const u8) !engine.State {
-        const package = self.bundle.package;
-        var members: [battle.Party.roster_capacity]battle.Member = undefined;
-        var combat: battle.State = undefined;
-        var name_override: ?[]u8 = null;
-        errdefer if (name_override) |name| self.allocator.free(name);
-        var state = if (self.opening_seed) |seed| blk: {
+        const start: engine.State.Start = if (self.opening_seed) |seed| blk: {
             var hero = seed.value.hero;
             if (hero_name) |custom| {
                 if (custom.len != 0) {
-                    name_override = try self.allocator.dupe(u8, custom);
-                    hero.member.name = name_override.?;
+                    const duped = try self.allocator.dupe(u8, custom);
+                    if (self.hero_name_override) |old| self.allocator.free(old);
+                    self.hero_name_override = duped;
+                    hero.member.name = duped;
                 }
             }
-            break :blk try engine.State.initOpening(package, self.bundle.data, self.bundle.combat, self.bundle.items, self.bundle.inn, &members, &combat, hero, seed.value.money);
-        } else try engine.State.initEpisode(package, self.bundle.data, self.bundle.combat, self.bundle.items, self.bundle.inn, &members, &combat);
+            break :blk .{ .opening = .{ .hero = hero, .money = seed.value.money } };
+        } else .episode;
+        var state = try engine.State.init(self.bundle.package, self.bundle.data, self.bundle.combat, self.bundle.items, self.bundle.inn, self.members, start);
         if (self.bundle.battle_host) |host| state.combat.integration = .{ .host = host };
         if (self.bundle.spell_scenes) |packet| try state.combat.attachSpellScenes(packet);
         if (self.bundle.unite_actors) |packet| try state.combat.attachUniteActors(packet);
@@ -70,11 +67,6 @@ pub const Boot = struct {
         }
         try state.validateScenePartyChanges();
         try state.initializeRoomVisit();
-        state.bindValidatedStorage(self.combat, self.members);
-        if (name_override) |name| {
-            if (self.hero_name_override) |old| self.allocator.free(old);
-            self.hero_name_override = name;
-        }
         return state;
     }
 
@@ -83,7 +75,6 @@ pub const Boot = struct {
         if (self.party) |*value| value.deinit();
         if (self.opening_seed) |seed| seed.deinit();
         self.bundle.deinit();
-        self.allocator.destroy(self.combat);
         self.allocator.free(self.members);
         self.allocator.free(self.path);
         if (self.save_path) |save| self.allocator.free(save);
@@ -125,10 +116,8 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
     const canonical = journey.usesOpeningSeed(bundle.package.start_room);
     const opening_seed = if (canonical or packaged_opening) try opening.load(allocator, opening_data.json) else null;
     errdefer if (opening_seed) |seed| seed.deinit();
-    const members = try allocator.alloc(battle.Member, battle.Party.roster_capacity);
+    const members = try allocator.alloc(battle.Member, journey.roster_capacity);
     errdefer allocator.free(members);
-    const combat = try allocator.create(battle.State);
-    errdefer allocator.destroy(combat);
     var party_diagnostic: party_content.Diagnostic = .{};
     var party = party_content.load(allocator, init.io, directory, canonical, &party_diagnostic) catch |err| {
         if (party_diagnostic.path.len != 0) diagnostic.* = .{ .path = party_diagnostic.path, .cause = err };
@@ -146,7 +135,7 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
     };
     errdefer if (save_path) |save| allocator.free(save);
     if (save_path == null) save_path = saves.defaultDirectory(allocator, init.environ_map) catch null;
-    var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .opening_seed = opening_seed, .members = members, .combat = combat, .state = undefined };
+    var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .opening_seed = opening_seed, .members = members, .state = undefined };
     result.state = try result.newState();
     return result;
 }

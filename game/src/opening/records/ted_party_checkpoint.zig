@@ -5,9 +5,10 @@
 //! `ted_add` is present, authenticated_request must be reconstructed from that
 //! history and authenticated pinned content, not from the stored ledger.
 const field = @import("field");
-const entry = @import("entry.zig");
-const records = @import("field_records.zig");
-const ted = @import("ted_party_add.zig");
+const field_party = @import("field_party");
+const entry = field_party.entry;
+const records = field_party.records;
+const ted = field_party.ted_party_add;
 
 pub const Ledger = union(enum) { initial, ted_add: ted.Request };
 

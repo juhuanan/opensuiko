@@ -2,7 +2,7 @@
 const std = @import("std");
 const slots = @import("native_slots.zig");
 const glyph = @import("native_glyph_adapter.zig");
-const motion = @import("opening_audience");
+const dialogue = @import("field_dialogue");
 
 pub const Phase = enum { absent, opening, open, closing, release_pending };
 pub const Geometry = enum { layout_zero, fixed_10_10_12_2 };
@@ -27,8 +27,8 @@ pub const Binding = struct {
     context: slots.Context,
     /// SHA-256 of the verified packet supplying the two body entries.
     body_identity: [32]u8,
-    body5: motion.Text,
-    body47: motion.Text,
+    body5: dialogue.Text,
+    body47: dialogue.Text,
     /// Actual source game-state text speed index, 0..2.
     text_speed: u8,
     player_name: []const u8,
@@ -40,7 +40,7 @@ pub const State = struct {
     geometry: ?Geometry = null,
     transition: u8 = 0,
     job: Job = .none,
-    text: motion.TextState = .{ .pace = 0 },
+    text: dialogue.TextState = .{ .pace = 0 },
     adapter: ?glyph.Adapter = null,
     prefix_offset: u16 = 0,
     current_pace: u8 = 0,
@@ -67,14 +67,14 @@ pub const State = struct {
         for (binding.context.names) |item| if (item.code == code) return item;
         return error.NativeNameRequired;
     }
-    fn sourceText(binding: Binding, job: Job) !motion.Text {
+    fn sourceText(binding: Binding, job: Job) !dialogue.Text {
         return switch (job) {
             .body5 => binding.body5,
             .body47 => binding.body47,
             else => error.InvalidRoom2TextState,
         };
     }
-    fn prefixText(n: slots.Name, buffer: *[33]motion.Token) motion.Text {
+    fn prefixText(n: slots.Name, buffer: *[33]dialogue.Token) dialogue.Text {
         var start: usize = 0;
         for (n.glyph_ends, 0..) |end, i| {
             buffer[i] = .{ .kind = .glyph, .text = n.text[start..end] };
@@ -101,7 +101,7 @@ pub const State = struct {
         length.* += value.len;
     }
     /// Reconstruct the visible text from source tokens, not from saved buffer.
-    fn validateBody(self: State, binding: Binding, body: motion.Text) !void {
+    fn validateBody(self: State, binding: Binding, body: dialogue.Text) !void {
         if (self.text.cursor > body.tokens.len or self.text.length > self.text.buffer.len or
             self.text.done != (self.text.cursor == body.tokens.len and !self.text.page_wait)) return error.InvalidRoom2TextState;
         const ted = try name(binding, 108);
@@ -204,7 +204,7 @@ pub const State = struct {
                     if (next.job != .none and !next.text.done) return error.Room2TextBusy;
                     try next.owner.acknowledge(proposal, binding.context);
                     if (proposal.prefix) |n| {
-                        var tokens: [33]motion.Token = undefined;
+                        var tokens: [33]dialogue.Token = undefined;
                         const prefix = prefixText(n, &tokens);
                         const countdown = next.text.countdown;
                         next.prefix_offset = next.text.length;
@@ -278,7 +278,7 @@ pub const State = struct {
             if (next.job == .prefix) {
                 const adapter = &next.adapter.?;
                 const n = try name(binding, adapter.request.code);
-                var tokens: [33]motion.Token = undefined;
+                var tokens: [33]dialogue.Token = undefined;
                 const prefix = prefixText(n, &tokens);
                 try next.text.tick(prefix, binding.player_name);
                 try adapter.observe(&next.owner, n, .{ .generation = adapter.generation, .cursor = @intCast(next.text.cursor), .countdown = next.text.countdown, .done = next.text.done, .visible = next.text.buffer[next.prefix_offset..next.text.length] });

@@ -1,5 +1,6 @@
 //! Pure room/battle routing and the optional source stream manifest.
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const Track = enum { none, palace, audience, battle, boss, victory, defeat, area_b, dice, ruins, lakeshore, headquarters, founding, infiltration, mansion, wheel };
 
@@ -79,9 +80,9 @@ pub const BattleContent = struct {
         }
     }
 };
-pub fn loadBattle(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(BattleContent) {
+pub fn loadBattle(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(BattleContent) {
     if (bytes.len > 4096) return error.InvalidBattleAudio;
-    const parsed = try std.json.parseFromSlice(BattleContent, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(BattleContent, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;
@@ -101,9 +102,9 @@ pub const DiceContent = struct {
         for (self.tracks) |track| track.validate() catch return error.InvalidDiceAudio;
     }
 };
-pub fn loadDice(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(DiceContent) {
+pub fn loadDice(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(DiceContent) {
     if (bytes.len > 4096) return error.InvalidDiceAudio;
-    const parsed = try std.json.parseFromSlice(DiceContent, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(DiceContent, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;
@@ -134,9 +135,9 @@ pub const FieldContent = struct {
     }
 };
 
-pub fn loadField(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(FieldContent) {
+pub fn loadField(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(FieldContent) {
     if (bytes.len > 4096) return error.InvalidFieldAudio;
-    const parsed = try std.json.parseFromSlice(FieldContent, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(FieldContent, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;
@@ -160,9 +161,9 @@ pub const DefeatContent = struct {
         try self.track().validate();
     }
 };
-pub fn loadDefeat(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(DefeatContent) {
+pub fn loadDefeat(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(DefeatContent) {
     if (bytes.len > 4096) return error.InvalidBattleAudio;
-    const parsed = try std.json.parseFromSlice(DefeatContent, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(DefeatContent, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;
@@ -236,6 +237,8 @@ pub const SoundContent = struct {
     pub const manifest_path = "audio/sfx/battle_sfx.json";
     pub const max_bytes = 256 * 1024;
     pub const dice_landing: u16 = 0x5a1;
+    pub const dwarf_trail_wings: u16 = 0x572;
+    pub const vault_boar_attack: u16 = 0x1000;
     pub const window_open: u16 = 0x501;
     pub const stream_restore_cue: u16 = 0x52a;
     pub const dice_box_open = window_open;
@@ -251,7 +254,8 @@ pub const SoundContent = struct {
     }
 
     pub fn validate(self: SoundContent) !void {
-        const founding = std.mem.eql(u8, self.schema, "suikoden-battle-sfx/5");
+        const vault = std.mem.eql(u8, self.schema, "suikoden-battle-sfx/6");
+        const founding = vault or std.mem.eql(u8, self.schema, "suikoden-battle-sfx/5");
         const restoration = founding or std.mem.eql(u8, self.schema, "suikoden-battle-sfx/4");
         const mode_banks = restoration or std.mem.eql(u8, self.schema, "suikoden-battle-sfx/3");
         if ((!std.mem.eql(u8, self.schema, "suikoden-battle-sfx/1") and !std.mem.eql(u8, self.schema, "suikoden-battle-sfx/2") and !mode_banks) or self.sample_rate != 44100 or self.cues.len > 256) return error.InvalidBattleSounds;
@@ -267,9 +271,15 @@ pub const SoundContent = struct {
             if (timed) {
                 if (cue.tone_index == null or cue.tone_index.? >= 16 or cue.occupied_updates == null or cue.occupied_updates.? == 0 or cue.occupied_updates.? > 600 or cue.frames != @as(u32, cue.occupied_updates.?) * 735 or cue.retrigger) return error.InvalidBattleSounds;
             } else if (cue.tone_index != null or cue.occupied_updates != null) return error.InvalidBattleSounds;
-            const mode_bank = mode_banks and cue.id == dice_landing and cue.bank == 2;
+            const dwarf_trail = cue.id >= 0x570 and cue.id <= dwarf_trail_wings;
+            const vault_boar = vault and cue.id == vault_boar_attack;
+            const mode_bank = mode_banks and (cue.id == dice_landing or dwarf_trail or vault_boar) and cue.bank == 2;
             if ((cue.restore_stream and (!restoration or cue.id != dice_win)) or (cue.id == dice_win and !cue.restore_stream)) return error.InvalidBattleSounds;
-            if ((!timed and (cue.id < 0x500 or cue.id > 0x5ff)) or (cue.bank != 0 and !mode_bank) or cue.program >= 128 or cue.note >= 128 or cue.frames == 0 or cue.frames > 441000 or !std.mem.eql(u8, cue.path, expected) or cue.sha256.len != 64) return error.InvalidBattleSounds;
+            if ((!timed and !vault_boar and (cue.id < 0x500 or cue.id > 0x5ff)) or
+                ((cue.bank != 0 or dwarf_trail or vault_boar) and !mode_bank) or
+                (vault_boar and (cue.program != 0 or cue.note != 24)) or
+                cue.program >= 128 or cue.note >= 128 or cue.frames == 0 or cue.frames > 441000 or
+                !std.mem.eql(u8, cue.path, expected) or cue.sha256.len != 64) return error.InvalidBattleSounds;
             for (cue.sha256) |char| if (!(char >= '0' and char <= '9') and !(char >= 'a' and char <= 'f')) return error.InvalidBattleSounds;
             for (self.cues[0..index]) |previous| if (previous.id == cue.id) return error.InvalidBattleSounds;
         }
@@ -306,9 +316,9 @@ pub const TimedVoices = struct {
     }
 };
 
-pub fn loadSounds(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(SoundContent) {
+pub fn loadSounds(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(SoundContent) {
     if (bytes.len > SoundContent.max_bytes) return error.InvalidBattleSounds;
-    const parsed = try std.json.parseFromSlice(SoundContent, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const parsed = try zon_load.parseWire(SoundContent, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;
@@ -433,9 +443,9 @@ pub const RegionBgmContent = struct {
     }
 };
 
-pub fn loadRegionBgm(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(RegionBgmContent) {
+pub fn loadRegionBgm(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(RegionBgmContent) {
     if (bytes.len > RegionBgmContent.max_bytes) return error.InvalidRegionBgm;
-    const parsed = try std.json.parseFromSlice(RegionBgmContent, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const parsed = try zon_load.parseWire(RegionBgmContent, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

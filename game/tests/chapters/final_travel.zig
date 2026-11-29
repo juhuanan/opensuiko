@@ -1,3 +1,4 @@
+const zon_load = @import("zon_load");
 const std = @import("std");
 const ch = @import("chapters");
 const travel = ch.middle_travel;
@@ -8,8 +9,8 @@ const data = @import("final_assets").final_travel;
 const allocator = std.testing.allocator;
 
 const Loaded = struct {
-    parent: std.json.Parsed(travel.Asset),
-    asset: std.json.Parsed(final.Asset),
+    parent: zon_load.Parsed(travel.Asset),
+    asset: zon_load.Parsed(final.Asset),
 
     fn deinit(self: *Loaded) void {
         self.asset.deinit();

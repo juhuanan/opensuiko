@@ -31,7 +31,7 @@ test "later enemy source formations finish defended rounds including self sleep"
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
@@ -51,7 +51,7 @@ test "later enemy source formations finish defended rounds including self sleep"
             for (combat.progress.party.items(), 0..) |member, slot| {
                 member.max_hp = 5000;
                 member.hp = 5000;
-                combat.progress.party.at(slot).rune = if (variant == 2) combat.content.systems.?.runeIndex("turtle").? else null;
+                combat.characterMut(slot).rune = if (variant == 2) combat.content.systems.?.runeIndex("turtle").? else null;
                 combat.actions[slot] = .defend;
             }
             combat.phase = .resolving;
@@ -80,8 +80,8 @@ test "later enemy source formations finish defended rounds including self sleep"
                 for (combat.unite_vm.commander_actions) |maybe| if (maybe) |action| {
                     if (action.action != null and action.action.?.launched) attempted |= @as(u8, 1) << @as(u3, @intCast(action.owner - combat.partyCount()));
                 };
-                for (combat.actor_conditions[0..combat.partyCount()]) |conditions| reduced = reduced or conditions.accuracy_reduced;
-                for (combat.partyCount()..combat.partyCount() + combat.enemyCount()) |actor| slept = slept or combat.actor_conditions[actor].sleep_turns != 0;
+                for (combat.accuracy_reduced[0..combat.partyCount()]) |value| reduced = reduced or value;
+                for (combat.partyCount()..combat.partyCount() + combat.enemyCount()) |actor| slept = slept or combat.asleep[actor] != 0;
                 if (ivy) for (combat.partyCount()..combat.partyCount() + combat.enemyCount()) |actor| {
                     const bit = @as(u8, 1) << @as(u3, @intCast(actor - combat.partyCount()));
                     if (rendered & bit != 0 or actor >= combat.unite_vm.actors.len) continue;
@@ -143,7 +143,7 @@ test "later enemy source hurt ward knockout and miss routes finish queued party 
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
@@ -168,7 +168,7 @@ test "later enemy source hurt ward knockout and miss routes finish queued party 
         combat.acted = @splat(true);
         combat.actions[0] = .{ .attack = 0 };
         combat.coordinator = .{ .stage = .dispatch, .current_actor = 0 };
-        if (variant == 1) combat.actor_conditions[combat.partyCount()].protection_rounds = 1;
+        if (variant == 1) combat.protection[combat.partyCount()] = 1;
         if (variant == 2) combat.enemy_hp[0] = 1;
         const initial_hp = combat.enemy_hp[0];
         var values: [4096]u15 = @splat(51);
@@ -216,7 +216,7 @@ test "later enemy counterable species retain first slot refusal and live second 
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
@@ -276,7 +276,7 @@ test "later enemy spell recipients bind their source hurt art and spend one char
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
@@ -315,15 +315,15 @@ test "later enemy spell recipients bind their source hurt art and spend one char
 test "Orc source painting rewards enter inventory without dropping their identity" {
     const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
     defer content.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     for ([_]h.field.items.Id{ .graffiti, .lover_s_garden, .beauties_of_nature }, 0..) |id, slot| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(content.value, items.value, &members, 17);
         combat.encounter = try single(content.value, "orc");
         combat.startEncounter();
-        for (combat.progress.party.items()) |member| member.level = 99;
-        for (combat.progress.party.items()) |member| member.experience = 0;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).level = 99;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).experience = 0;
         var values: [256]u15 = @splat(0);
         values[0] = @intCast(slot);
         var draws = h.rules.Draws{ .values = &values };
@@ -345,15 +345,15 @@ test "Orc source painting rewards enter inventory without dropping their identit
 test "region B source crystal and equipment rewards preserve inventory identity" {
     const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
     defer content.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     for ([_][]const u8{ "flying_squirrel", "roc" }, [_]h.field.items.Id{ .holy_crystal, .feather }) |name, id| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(content.value, items.value, &members, 17);
         combat.encounter = try single(content.value, name);
         combat.startEncounter();
-        for (combat.progress.party.items()) |member| member.level = 99;
-        for (combat.progress.party.items()) |member| member.experience = 0;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).level = 99;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).experience = 0;
         var values: [256]u15 = @splat(0);
         var draws = h.rules.Draws{ .values = &values };
         combat.replay_draws = &draws;
@@ -370,15 +370,15 @@ test "region B source crystal and equipment rewards preserve inventory identity"
 test "Ivy source ornament rewards retain unidentified appraisal and sale state" {
     const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
     defer content.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     for ([_]h.field.items.Id{ .hex_doll, .peeing_boy, .knight_statue }, [_]u32{ 120, 32000, 60000 }, 0..) |id, price, slot| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(content.value, items.value, &members, 17);
         combat.encounter = try single(content.value, "ivy");
         combat.startEncounter();
-        for (combat.progress.party.items()) |member| member.level = 99;
-        for (combat.progress.party.items()) |member| member.experience = 0;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).level = 99;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).experience = 0;
         var values: [256]u15 = @splat(0);
         values[0] = @intCast(slot);
         var draws = h.rules.Draws{ .values = &values };
@@ -435,7 +435,7 @@ test "Ivy art roles and scene textures refuse invalid bindings before attachment
     }
     const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
     defer content.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     for (0..2) |variant| {
         const graphics = try allocator.dupe(battle.UniteGraphic, content.value.unite_graphics);

@@ -88,7 +88,7 @@ def compile_operations(operations, member=None, local_effects=None, member_resou
             command = dict(motion=dict(anchor=anchors[args[0]], updates=max(1,args[1]), offset=args[2:5], velocity_q12=[0,0,0], kind='snap' if args[1] <= 0 else 'linear'))
         elif op == 22 and 1 <= args[0] <= 1000:
             command = dict(motion=dict(anchor='home', updates=args[0], offset=[0,0,0], velocity_q12=[0,0,0], kind='linear'))
-        elif op == 37 and member == 'melee/wild_boar' and args == [10]:
+        elif op == 37 and member in ('melee/wild_boar', 'melee/vc1_death_boar_2987c', 'melee/vc3_death_boar_366fc') and args == [10]:
             command = dict(resume_motion=args[0])
         elif op == 24 and member is not None and not args[0] & ~15 and args[1] >= 0 and args[2] >= 0:
             flags, animation, script, *offset = args

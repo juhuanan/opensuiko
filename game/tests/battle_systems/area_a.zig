@@ -14,7 +14,7 @@ test "all nine Area A formations complete source enemy rounds with poison and Tu
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
@@ -34,7 +34,7 @@ test "all nine Area A formations complete source enemy rounds with poison and Tu
             for (combat.progress.party.items(), 0..) |member, index| {
                 member.max_hp = 5000;
                 member.hp = 5000;
-                combat.progress.party.at(index).rune = if (variant == 2) combat.content.systems.?.runeIndex("turtle").? else null;
+                combat.characterMut(index).rune = if (variant == 2) combat.content.systems.?.runeIndex("turtle").? else null;
                 combat.actions[index] = .defend;
             }
             combat.phase = .resolving;

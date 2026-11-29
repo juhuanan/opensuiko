@@ -40,6 +40,7 @@
 //! integer rule; no floating point is involved.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
 
 pub const schema = "suikoden-combat-streams/1";
@@ -190,7 +191,7 @@ pub const Asset = struct {
 };
 
 pub const Opened = struct {
-    parsed: std.json.Parsed(Asset),
+    parsed: zon_load.Parsed(Asset),
 
     pub fn deinit(self: *Opened) void {
         self.parsed.deinit();
@@ -205,9 +206,7 @@ pub const Opened = struct {
 /// its disclosures, a stream array or the skip/cancel contract is refused
 /// rather than trusted.
 pub fn open(allocator: std.mem.Allocator, json: []const u8) !Opened {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, json, .{
-        .ignore_unknown_fields = true,
-    });
+    const parsed = try zon_load.parseWire(Asset, allocator, json, .{ .ignore_unknown_fields = true });
     var opened = Opened{ .parsed = parsed };
     errdefer opened.deinit();
     try validate(opened.asset());

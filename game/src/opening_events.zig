@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 pub const json = @import("opening_event_data").json;
 pub const ActorId = enum { descriptor_0, descriptor_1, descriptor_2, descriptor_3, descriptor_7, descriptor_8, descriptor_9 };
 pub const Flags = struct { story_0006: bool = false };
@@ -46,9 +47,11 @@ pub const Content = struct {
         }
     }
 };
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Content) {
+pub const ParsedContent = zon_load.Parsed(Content);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedContent {
     if (bytes.len > 16 * 1024) return error.EventContentTooLarge;
-    const parsed = try std.json.parseFromSlice(Content, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Content, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

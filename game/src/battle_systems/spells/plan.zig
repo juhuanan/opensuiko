@@ -60,7 +60,12 @@ pub const Continuation = struct {
     stage: Stage = .selected,
 };
 
-pub const Change = struct { before: Target, after: Target };
+pub const Change = struct {
+    before: Target,
+    after: Target,
+    // The source queues this damage before clamping the target's HP.
+    damage: u32 = 0,
+};
 
 pub const EffectPlan = struct {
     version: u8 = version,
@@ -120,15 +125,9 @@ fn eligible(op: rules.Op, current: Target) bool {
 /// affinity coefficient for the spell's channel. Channel 7 returns the base
 /// before the coefficient read. Channels 0..5 index the six columns.
 pub fn damageAmount(step: rules.Step, caster_magic: u16, target: Target) u32 {
-    const base = @as(u32, step.power) + caster_magic / 2;
-    const channel = step.channel orelse return base;
-    if (!step.resisted or channel >= target.affinity.len) return base;
-    return switch (target.affinity[channel]) {
-        .neutral => base,
-        .weak => base * 2,
-        .resistant => base / 2,
-        .immune => 0,
-    };
+    const channel = step.channel orelse target.affinity.len;
+    const affinity = if (step.resisted and channel < target.affinity.len) target.affinity[channel] else .neutral;
+    return br.elementalDamage(step.power, caster_magic, affinity);
 }
 
 fn healAmount(amount: rules.Amount, kind: rules.AmountKind, target: Target) !u32 {
@@ -142,13 +141,15 @@ fn healAmount(amount: rules.Amount, kind: rules.AmountKind, target: Target) !u32
 
 /// One step on one target, in place. Returns error before any value is published
 /// by the caller; `resolve` only keeps the result once every step succeeded.
-fn applyStep(step: rules.Step, op: rules.Op, actor: Actor, current: Target, draws: *br.Draws) !Target {
+fn applyStep(step: rules.Step, op: rules.Op, actor: Actor, change: *Change, draws: *br.Draws) !void {
+    const current = change.after;
     var after = current;
     switch (op) {
         .damage => {
-            if (step.airborne_immune and current.airborne) return after;
+            if (step.airborne_immune and current.airborne) return;
             if (after.protection == 0) {
                 const amount = damageAmount(step, actor.magic, current);
+                change.damage +|= amount;
                 after.hp = @intCast(@as(u32, after.hp) -| amount);
             }
             // The reviewed D contract wakes a damaged target.
@@ -167,7 +168,7 @@ fn applyStep(step: rules.Step, op: rules.Op, actor: Actor, current: Target, draw
         },
         .sleep => {
             // The source record ward0x4000 gates both death and the sleep script.
-            if (current.death_immune) return after;
+            if (current.death_immune) return;
             if (step.failure_percent) |failure| {
                 if (br.statusPercent(try draws.next()) >= failure) after.sleep = 1;
             } else {
@@ -187,7 +188,7 @@ fn applyStep(step: rules.Step, op: rules.Op, actor: Actor, current: Target, draw
             if (!current.death_immune) after.ko = true;
         },
     }
-    return after;
+    change.after = after;
 }
 
 /// Admission only: no RNG, no host state.
@@ -253,19 +254,19 @@ pub fn resolve(ruleset: *const rules.Rules, continuation: Continuation, content_
     plan.after.stage = .impacted;
 
     for (targets) |before| {
-        var current = before;
+        var change = Change{ .before = before, .after = before };
         var touched = false;
         for (spell.steps) |step| {
             const set = try step.targetOf();
             if (!stepMatches(before, mapSide(try spell.side()), continuation.request.target_id, set)) continue;
             const op = try step.opOf();
-            if (!eligible(op, current)) continue;
-            current = try applyStep(step, op, actor, current, &plan.draws_after);
+            if (!eligible(op, change.after)) continue;
+            try applyStep(step, op, actor, &change, &plan.draws_after);
             touched = true;
         }
         if (!touched) continue;
         if (plan.count == max_targets) return error.TooManyTargets;
-        plan.changes[plan.count] = .{ .before = before, .after = current };
+        plan.changes[plan.count] = change;
         plan.count += 1;
     }
     if (plan.count == 0) return error.NoEffect;

@@ -13,7 +13,7 @@ test "source archer shots overlap without losing target locks or damage" {
     const source_spacing = second_contact - source.value.impact_tick;
     const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
     defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
@@ -105,7 +105,7 @@ test "source archer shots overlap without losing target locks or damage" {
 test "mixed C formations complete queued archer melee and magic rounds" {
     const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
     defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
@@ -169,7 +169,7 @@ test "source archer knockout and Buddha retain reaction ownership through the ne
     defer source.deinit();
     const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
     defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
@@ -187,14 +187,14 @@ test "source archer knockout and Buddha retain reaction ownership through the ne
         combat.integration = .{ .host = rules_host };
         try combat.attachUniteActors(&actors.value);
         try combat.attachSpellScenes(&spells.value);
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         for (combat.progress.party.items(), 0..) |member, index| {
             member.max_hp = 100;
             member.hp = if (index == 1) 50 else 100;
             member.inventory.slots = @splat(null);
-            combat.progress.party.at(index).base_stats.defense = 40;
-            combat.progress.party.at(index).base_stats.skill = 0;
-            combat.progress.party.at(index).loadout = .{};
+            combat.characterMut(index).stats.defense = 40;
+            combat.characterMut(index).stats.skill = 0;
+            combat.characterMut(index).loadout = .{};
         }
         if (buddha) members[1].inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
         combat.phase = .resolving;
@@ -211,12 +211,12 @@ test "source archer knockout and Buddha retain reaction ownership through the ne
         var revival_offset: ?[2]i16 = null;
         for (0..1000) |_| {
             combat.tickReplay(.{}, &draws) catch |err| {
-                std.debug.print("archer KO buddha={} time={d} hp={d} pending={} clock={any} draws={d} error={s}\n", .{ buddha, combat.camera_ticks, combat.hp(1), combat.party_knockouts[1].pending, combat.coordinator, draws.cursor, @errorName(err) });
+                std.debug.print("archer KO buddha={} time={d} hp={d} pending={} clock={any} draws={d} error={s}\n", .{ buddha, combat.camera_ticks, combat.hp(1), combat.knockout_pending[1], combat.coordinator, draws.cursor, @errorName(err) });
                 return err;
             };
-            pending = pending or combat.party_knockouts[1].pending;
+            pending = pending or combat.knockout_pending[1];
             revived = revived or combat.revivalAge(1) != null;
-            if (combat.party_knockouts[1].revival) |revival| {
+            if (combat.revivals[1]) |revival| {
                 revival_offset = revival.screen_offset;
                 const actor = battle.layout.actorLayout(combat, 1);
                 const projected = battle.layout.worldPoint(combat, revival.origin);
@@ -305,7 +305,7 @@ test "source and legacy archer rounds retain sleep and suppress protected HP los
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         const owner = combat.partyCount();
         combat.acted[owner] = false;
         combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .cached = .{ .actor = owner } };
@@ -317,8 +317,8 @@ test "source and legacy archer rounds retain sleep and suppress protected HP los
         }
         if (modern) combat.promoteRearMembers();
         try std.testing.expectEqual(battle.Row.front, combat.partyRow(target));
-        combat.actor_conditions[target].sleep_turns = @intFromBool(sleeping);
-        combat.actor_conditions[target].protection_rounds = if (protected) 2 else 0;
+        combat.asleep[target] = @intFromBool(sleeping);
+        combat.protection[target] = if (protected) 2 else 0;
         var draws = h.rules.Draws{ .values = &.{ 51, 0, 51 } };
         var contact = false;
         var returned = false;
@@ -338,7 +338,8 @@ test "source and legacy archer rounds retain sleep and suppress protected HP los
                     try std.testing.expectEqualDeep(combat.front_projectiles, refused.front_projectiles);
                     try std.testing.expectEqualDeep(combat.front_hurt_at, refused.front_hurt_at);
                     try std.testing.expectEqual(combat.camera_ticks, refused.camera_ticks);
-                    try std.testing.expectEqualDeep(combat.actor_conditions, refused.actor_conditions);
+                    try std.testing.expectEqualDeep(combat.asleep, refused.asleep);
+                    try std.testing.expectEqualDeep(combat.protection, refused.protection);
                     try std.testing.expectEqual(draws.cursor, short.cursor);
                     rollback = true;
                 }
@@ -348,7 +349,7 @@ test "source and legacy archer rounds retain sleep and suppress protected HP los
                 contact = true;
                 if (protected) try std.testing.expectEqual(@as(u16, 1000), combat.hp(target)) else try std.testing.expect(combat.hp(target) < 1000);
             }
-            if (contact) try std.testing.expectEqual(@as(u8, @intFromBool(sleeping)), combat.actor_conditions[target].sleep_turns);
+            if (contact) try std.testing.expectEqual(@as(u8, @intFromBool(sleeping)), combat.asleep[target]);
             if (combat.phase == .battle_menu) {
                 returned = true;
                 break;
@@ -357,7 +358,7 @@ test "source and legacy archer rounds retain sleep and suppress protected HP los
         if (!(contact and returned and rollback)) std.debug.print("archer status scenario={d} contact={} return={} rollback={} time={d} phase={s} draws={d} clock={any}\n", .{ scenario, contact, returned, rollback, combat.camera_ticks, @tagName(combat.phase), draws.cursor, combat.coordinator });
         try std.testing.expect(contact and returned and rollback);
         try std.testing.expectEqual(@as(usize, 3), draws.cursor);
-        try std.testing.expectEqual(@as(u8, if (protected) 1 else 0), combat.actor_conditions[target].protection_rounds);
+        try std.testing.expectEqual(@as(u8, if (protected) 1 else 0), combat.protection[target]);
         if (mode == 2) {
             try std.testing.expectEqual(h.field.game_state.Status.poisoned, members[target].status);
             try std.testing.expectEqual(@as(u16, 1000), members[target].hp);

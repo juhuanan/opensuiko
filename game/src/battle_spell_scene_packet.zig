@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const types = @import("battle_spell_scene_types.zig");
 const Entry = types.Entry;
 const Variation = types.Variation;
@@ -580,8 +581,10 @@ pub const Packet = struct {
     }
 };
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
-    const result = try std.json.parseFromSlice(Packet, allocator, bytes, .{});
+pub const ParsedPacket = zon_load.Parsed(Packet);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPacket {
+    const result = try zon_load.parseWire(Packet, allocator, bytes, .{});
     errdefer result.deinit();
     try result.value.validate(4096, 4096);
     return result;

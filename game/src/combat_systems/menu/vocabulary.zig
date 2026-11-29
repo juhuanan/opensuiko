@@ -7,6 +7,7 @@
 //! validated runtime state admits.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-menu-lists/1";
 pub const base_snapshot = "6777466c31bce45577c18a3e4e960926875ed4a3";
@@ -167,7 +168,7 @@ pub const Packet = struct {
 };
 
 pub const Opened = struct {
-    parsed: std.json.Parsed(Packet),
+    parsed: zon_load.Parsed(Packet),
 
     pub fn deinit(self: *Opened) void {
         self.parsed.deinit();
@@ -262,10 +263,7 @@ fn checkWindow(window: Window) Error!void {
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !Opened {
     if (bytes.len > 4 * 1024 * 1024) return error.InvalidPacket;
-    var parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{
-        .allocate = .alloc_always,
-        .ignore_unknown_fields = false,
-    });
+    var parsed = try zon_load.parseWire(Packet, allocator, bytes, .{});
     errdefer parsed.deinit();
     const value = &parsed.value;
     if (!std.mem.eql(u8, value.schema, schema)) return error.InvalidSchema;

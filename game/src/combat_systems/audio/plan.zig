@@ -5,6 +5,7 @@
 //! so a drifted asset is refused before a host exists.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-combat-audio-integration/1";
 pub const base_snapshot = "6777466c31bce45577c18a3e4e960926875ed4a3";
@@ -208,7 +209,7 @@ pub const Content = struct {
 };
 
 pub const Asset = struct {
-    parsed: std.json.Parsed(Content),
+    parsed: zon_load.Parsed(Content),
 
     pub fn content(self: *const Asset) *const Content {
         return &self.parsed.value;
@@ -221,9 +222,7 @@ pub const Asset = struct {
 
 pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !Asset {
     if (bytes.len > 512 * 1024) return error.InvalidIntegrationAsset;
-    const parsed = try std.json.parseFromSlice(Content, allocator, bytes, .{
-        .ignore_unknown_fields = true,
-    });
+    const parsed = try zon_load.parseWire(Content, allocator, bytes, .{ .ignore_unknown_fields = true });
     var asset = Asset{ .parsed = parsed };
     errdefer asset.deinit();
     try validate(asset.content());

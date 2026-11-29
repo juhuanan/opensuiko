@@ -2,7 +2,7 @@
 const contracts = @import("hq").optional_games.contracts;
 const Entry = @import("dice_entry.zig");
 const visual = @import("dice_presentation");
-const audience = @import("opening").audience;
+const dialogue = @import("field_dialogue");
 
 pub const Message = union(enum) {
     player_hand: u3,
@@ -113,7 +113,7 @@ pub fn update(self: *@This(), input: Entry.Input) !void {
     }
 }
 
-pub fn textFor(self: @This(), packet: visual.Packet) !audience.Text {
+pub fn textFor(self: @This(), packet: visual.Packet) !dialogue.Text {
     if (self.finished()) return error.DiceResultComplete;
     return switch (self.messages[self.cursor]) {
         .player_hand => |pip| packet.result_messages.player_hands[pip],

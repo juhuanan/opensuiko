@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const events = @import("event_runtime");
 
 pub const schema = "suikoden-middle-story/1";
@@ -45,11 +46,8 @@ pub const Manifest = struct {
     coverage: Coverage,
 };
 
-pub fn loadManifest(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Manifest) {
-    const parsed = try std.json.parseFromSlice(Manifest, allocator, bytes, .{
-        .allocate = .alloc_always,
-        .ignore_unknown_fields = true,
-    });
+pub fn loadManifest(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Manifest) {
+    const parsed = try zon_load.parseWire(Manifest, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validateManifest(parsed.value);
     return parsed;

@@ -6,6 +6,11 @@ const std = @import("std");
 
 pub const Mode = enum { none, boat, teleport };
 
+pub const OptionalGames = struct {
+    cup_profit: i32 = 0,
+    card_records: [4]u32 = @splat(0),
+};
+
 pub const Snapshot = struct {
     mode: Mode = .none,
     boat_ledger_json: ?[]const u8 = null,

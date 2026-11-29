@@ -14,8 +14,8 @@ fn read(path: []const u8) ![]u8 {
     return std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, .limited(data.max_json_bytes));
 }
 
-fn loadCatalogue() !std.json.Parsed(data.Packet) {
-    const bytes = try read("game/assets/travel/water.json");
+fn loadCatalogue() !data.ParsedPacket {
+    const bytes = try read("game/assets/travel/water.zon");
     defer allocator.free(bytes);
     return data.load(allocator, bytes);
 }
@@ -86,7 +86,7 @@ fn expectedFor(store: mode_result_mod.Store) !mode_result_mod.Expected {
     };
 }
 
-fn sessionAt(entry_id: []const u8, camera: world.Point, heading: world.Direction, upgraded: bool) !boat_mod.Session {
+fn sessionAt(entry_id: []const u8, camera: world.Cell, heading: world.Direction, upgraded: bool) !boat_mod.Session {
     const vessel = boat_mod.Vessel{
         .entry_id = try mode_result_mod.Id.init(entry_id),
         .camera = camera,
@@ -96,7 +96,7 @@ fn sessionAt(entry_id: []const u8, camera: world.Point, heading: world.Direction
     return boat_mod.Session.begin(vessel, 1, .boat);
 }
 
-fn dispatchPoint(session: *boat_mod.Session, packet: data.Packet, camera: world.Point, facts: boat_mod.Facts) !data.Point {
+fn dispatchPoint(session: *boat_mod.Session, packet: data.Packet, camera: world.Cell, facts: boat_mod.Facts) !data.Point {
     session.vessel.?.camera = camera;
     const step = try session.steer(packet, null, facts);
     return switch (step) {
@@ -324,7 +324,7 @@ test "point dispatch selects source rows in order and refuses a missing destinat
     const facts: boat_mod.Facts = .{ .story = .{}, .recruitment_tier = 0, .hero_x = 0, .hero_y = 0, .pressed = 0, .upgrade_flag = false };
 
     // Kind 0 is unconditional: all five reviewed disembark anchors dispatch.
-    const anchors = [_]struct { camera: world.Point, id: []const u8 }{
+    const anchors = [_]struct { camera: world.Cell, id: []const u8 }{
         .{ .camera = .{ .x = 44, .y = 95 }, .id = "region_j_point_05" },
         .{ .camera = .{ .x = 35, .y = 57 }, .id = "region_j_point_03" },
         .{ .camera = .{ .x = 118, .y = 73 }, .id = "region_j_point_01" },
@@ -374,7 +374,7 @@ test "point dispatch selects source rows in order and refuses a missing destinat
     try std.testing.expect(packet.pointKindMatches(0, 0, &reject_facts.story.scenario));
 
     // A synthetic row with no destination refuses instead of teleporting.
-    const broken_bytes = try read("game/assets/travel/water.json");
+    const broken_bytes = try read("game/assets/travel/water.zon");
     defer allocator.free(broken_bytes);
     var broken = try data.load(allocator, broken_bytes);
     defer broken.deinit();

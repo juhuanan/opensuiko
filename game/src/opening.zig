@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const field = @import("field");
 const events = @import("opening_events");
 pub const audience = @import("opening_audience");
@@ -9,7 +10,7 @@ pub const json = @import("opening_data").json;
 pub const BaseStats = struct { power: u8, skill: u8, defense: u8, speed: u8, magic: u8, luck: u8 };
 pub const Equipment = struct { head: ?field.items.Id = null, body: ?field.items.Id = null, shield: ?field.items.Id = null, accessory_one: ?field.items.Id = null, accessory_two: ?field.items.Id = null };
 pub const Hero = struct {
-    member: field.game_state.CharacterRecord,
+    member: field.game_state.Member,
     level: u8,
     experience: u16,
     base_stats: BaseStats,
@@ -18,7 +19,7 @@ pub const Hero = struct {
     equipped: Equipment,
 
     fn validate(self: Hero) !void {
-        var members = [_]field.game_state.Member{self.member.character()};
+        var members = [_]field.game_state.Member{self.member};
         try (field.game_state.Progress{ .party = .init(&members), .money = 0 }).validate();
         if (!std.mem.eql(u8, self.member.id, "hero") or self.level == 0 or self.level > 99 or self.weapon_level == 0 or self.weapon_level > 16) return error.InvalidOpeningHero;
         // Only the rune-free opening seed is integrated; later attachment needs shared rune rules.
@@ -79,9 +80,11 @@ pub const Content = struct {
         if (!std.meta.eql(self.cameraFor(room, self.position), self.camera)) return error.InvalidOpeningCamera;
     }
 };
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Content) {
+pub const ParsedContent = zon_load.Parsed(Content);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedContent {
     if (bytes.len > 128 * 1024) return error.OpeningContentTooLarge;
-    const parsed = try std.json.parseFromSlice(Content, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Content, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

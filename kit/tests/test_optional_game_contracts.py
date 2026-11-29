@@ -140,6 +140,8 @@ def check_source_tables(runtime, report):
         fail('COIN shuffle step count mismatch')
     if families['coin']['profit'] != {'threshold': 5000, 'flag_mask': 0x00A00000, 'flag_value': 0x00200000, 'result_bit': 0x40}:
         fail('COIN profit gate mismatch')
+    if families['karuta']['settlement']['flag_mask'] != 0xA0000000 or families['karuta']['settlement']['flag_value'] != 0x20000000:
+        fail('KARUTA flag gate mismatch')
     specials = [(row['score'], row['roller_wins'], row['multiplier']) for row in families['dice']['specials']]
     if specials != [(8, True, 3), (16, False, 3), (32, True, 2), (64, False, 2), (128, False, 1)]:
         fail('dice special table mismatch')

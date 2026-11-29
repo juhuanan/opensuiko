@@ -1,10 +1,11 @@
+const zon_load = @import("zon_load");
 const std = @import("std");
 const travel = @import("chapters").middle_travel;
 const data = @import("middle_assets").travel;
 
 const allocator = std.testing.allocator;
 
-fn load() !std.json.Parsed(travel.Asset) {
+fn load() !zon_load.Parsed(travel.Asset) {
     return travel.open(allocator, data.json);
 }
 

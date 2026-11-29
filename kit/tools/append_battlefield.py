@@ -33,8 +33,8 @@ def append(candidate: Path, source: Path) -> None:
 
     battle = candidate / 'battle'
     trial = json.loads((battle / 'trial.json').read_text())
-    if trial['schema'] not in ('suikoden-battle-trial/43', 'suikoden-battle-trial/44', 'suikoden-battle-trial/45', 'suikoden-battle-trial/46'):
-        raise ValueError('battlefield import requires battle trial schema 43 through 46')
+    if trial['schema'] not in ('suikoden-battle-trial/43', 'suikoden-battle-trial/44', 'suikoden-battle-trial/45', 'suikoden-battle-trial/46', 'suikoden-battle-trial/47'):
+        raise ValueError('battlefield import requires battle trial schema 43 through 47')
     fields = trial.setdefault('battlefields', [])
     if any(entry['id'] == field_id for entry in fields):
         raise ValueError(f'duplicate battlefield {field_id}')

@@ -6,7 +6,7 @@ const allocator = h.allocator;
 test "Strong Arm live branches preserve ally selection protector HP KO Buddha and contact rollback" {
     const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
     defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const bundle = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer bundle.deinit();
@@ -31,7 +31,7 @@ test "Strong Arm live branches preserve ally selection protector HP KO Buddha an
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
-        for (combat.progress.party.items()) |member| member.rune = null;
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         const owner = combat.partyCount() + 1;
         const covered = scenario >= 3 and scenario <= 6;
         const victim: usize = if (covered) 1 else 0;
@@ -41,7 +41,7 @@ test "Strong Arm live branches preserve ally selection protector HP KO Buddha an
             if (index != 1) combat.enemy_hp[index] = 0;
         };
         if (covered) combat.progress.party.at(0).hp = 1;
-        if (scenario == 4) combat.actor_conditions[victim].protection_rounds = 2;
+        if (scenario == 4) combat.protection[victim] = 2;
         if (scenario == 5 or scenario == 6) combat.progress.party.at(victim).hp = 1;
         if (scenario == 6) combat.progress.party.at(victim).inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
         if (scenario == 7) try combat.beginMelee(combat.partyCount(), 1, true);
@@ -101,7 +101,7 @@ test "Strong Arm live branches preserve ally selection protector HP KO Buddha an
 test "Strong Arm source formation8 completes two queued rounds without spending the borrowed ally turn" {
     const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
     defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.json);
+    const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
     const bundle = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer bundle.deinit();

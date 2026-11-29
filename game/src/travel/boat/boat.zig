@@ -51,7 +51,7 @@ pub const Facts = struct {
 
 pub const Vessel = struct {
     entry_id: mode_result.Id,
-    camera: world.Point,
+    camera: world.Cell,
     heading: world.Direction,
     remaining: u8 = 0,
     upgraded: bool,
@@ -64,7 +64,7 @@ pub const Vessel = struct {
 
 pub const Pending = struct {
     point_index: u16,
-    camera: world.Point,
+    camera: world.Cell,
     story: [240]u8,
     recruitment_tier: u8,
     hero_x: i32,
@@ -166,10 +166,10 @@ pub const Session = struct {
             vessel.heading = decision.heading;
             if (decision.accepted) {
                 const delta = switch (decision.heading) {
-                    .north => world.Point{ .x = 0, .y = -1 },
-                    .east => world.Point{ .x = 1, .y = 0 },
-                    .south => world.Point{ .x = 0, .y = 1 },
-                    .west => world.Point{ .x = -1, .y = 0 },
+                    .north => world.Cell{ .x = 0, .y = -1 },
+                    .east => world.Cell{ .x = 1, .y = 0 },
+                    .south => world.Cell{ .x = 0, .y = 1 },
+                    .west => world.Cell{ .x = -1, .y = 0 },
                 };
                 vessel.camera.x += delta.x;
                 vessel.camera.y += delta.y;
@@ -306,7 +306,7 @@ pub const PointProposal = struct {
     point_index: u16,
     point: data.Point,
     vessel: Vessel,
-    camera: world.Point,
+    camera: world.Cell,
     receipt: u64,
 };
 
@@ -531,12 +531,12 @@ pub fn board(
     };
 }
 
-pub fn probeWater(packet: data.Packet, camera: world.Point, direction: world.Direction, upgraded: bool) Probe {
+pub fn probeWater(packet: data.Packet, camera: world.Cell, direction: world.Direction, upgraded: bool) Probe {
     const delta = switch (direction) {
-        .north => world.Point{ .x = 0, .y = -1 },
-        .east => world.Point{ .x = 1, .y = 0 },
-        .south => world.Point{ .x = 0, .y = 1 },
-        .west => world.Point{ .x = -1, .y = 0 },
+        .north => world.Cell{ .x = 0, .y = -1 },
+        .east => world.Cell{ .x = 1, .y = 0 },
+        .south => world.Cell{ .x = 0, .y = 1 },
+        .west => world.Cell{ .x = -1, .y = 0 },
     };
     const x = camera.x + 10 + delta.x;
     const y = camera.y + 8 + delta.y;

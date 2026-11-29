@@ -12,11 +12,12 @@
 //!
 //! `save_file.zig` and the global game state are deliberately not imported.
 const std = @import("std");
+const character = @import("character");
 const field = @import("field");
 const party = @import("party_session");
 const packet = @import("catalogue.zig");
 
-pub const systems = @import("battle_rules");
+pub const systems = character.systems;
 pub const items = field.items;
 pub const Storage = field.game_state.storage.Storage;
 pub const max_members = party.max_owned;
@@ -79,23 +80,20 @@ pub fn validateSnapshot(p: packet.Packet, snapshot: party.Snapshot, catalogue: C
     for (snapshot.members, 0..) |maybe, index| {
         if (maybe) |member| {
             if (ended) return error.InvalidRoster;
-            if (member.id.len == 0) return error.InvalidRoster;
+            if (member.owned.member.id.len == 0) return error.InvalidRoster;
             for (snapshot.members[0..index]) |prior| {
-                if (prior != null and std.mem.eql(u8, prior.?.id, member.id))
+                if (prior != null and std.mem.eql(u8, prior.?.owned.member.id, member.owned.member.id))
                     return error.DuplicateMember;
             }
-            try member.inventory.validate();
-            const extra = snapshot.extras[index] orelse return error.MissingCharacterExtra;
-            if (!std.mem.eql(u8, extra.member_id, member.id)) return error.InvalidCharacterExtra;
+            try member.owned.member.inventory.validate();
             const slots = [_]systems.EquipmentSlot{ .head, .body, .shield, .accessory_one, .accessory_two };
             for (slots, 0..) |slot, slot_index| {
-                if (member.loadout.get(slot)) |equipment| {
+                if (member.owned.loadout.get(slot)) |equipment| {
                     if (equipment >= catalogue.len) return error.InvalidEquipmentIndex;
-                } else if (extra.locked_equipment[slot_index]) return error.InvalidCharacterExtra;
+                } else if (member.extra.locked_equipment[slot_index]) return error.InvalidCharacterExtra;
             }
         } else {
             ended = true;
-            if (snapshot.extras[index] != null) return error.InvalidCharacterExtra;
         }
     }
 
@@ -128,7 +126,7 @@ pub fn memberIndex(snapshot: party.Snapshot, id: []const u8) !usize {
     if (id.len == 0) return error.UnknownMember;
     for (snapshot.members, 0..) |maybe, index| {
         if (maybe) |member| {
-            if (std.mem.eql(u8, member.id, id)) return index;
+            if (std.mem.eql(u8, member.owned.member.id, id)) return index;
         }
     }
     return error.UnknownMember;
@@ -145,7 +143,7 @@ pub fn activeIndex(snapshot: party.Snapshot, id: []const u8) !usize {
     return error.MemberNotActive;
 }
 
-pub const wearsItem = field.game_state.wearsItem;
+pub const wearsItem = character.wearsItem;
 
 /// The runtime controller identity of a reviewed packet identity, if the
 /// runtime can represent it at all.
@@ -172,7 +170,7 @@ pub fn stateDigest(snapshot: party.Snapshot) u64 {
     for (snapshot.members) |maybe| {
         if (maybe) |member| {
             hasher.update(&.{1});
-            for (member.inventory.slots) |stack| {
+            for (member.owned.member.inventory.slots) |stack| {
                 if (stack) |value| {
                     hasher.update(&.{1});
                     const tag = @tagName(value.id);
@@ -185,7 +183,7 @@ pub fn stateDigest(snapshot: party.Snapshot) u64 {
                 } else hasher.update(&.{0});
             }
             for (std.enums.values(systems.EquipmentSlot)) |slot| {
-                if (member.loadout.get(slot)) |index| {
+                if (member.owned.loadout.get(slot)) |index| {
                     hasher.update(&.{1});
                     var buffer: [4]u8 = undefined;
                     std.mem.writeInt(u32, &buffer, @intCast(index), .little);
@@ -194,12 +192,12 @@ pub fn stateDigest(snapshot: party.Snapshot) u64 {
             }
         } else hasher.update(&.{0});
     }
-    for (snapshot.extras) |maybe| {
-        if (maybe) |extra| {
+    for (snapshot.members) |maybe| {
+        if (maybe) |member| {
             hasher.update(&.{1});
-            hasher.update(&.{@backingInt(extra.weapon_element)});
-            hasher.update(&extra.weapon_fragments);
-            for (extra.locked_equipment) |locked| hasher.update(&.{@intFromBool(locked)});
+            hasher.update(&.{@backingInt(member.extra.weapon_element)});
+            hasher.update(&member.extra.weapon_fragments);
+            for (member.extra.locked_equipment) |locked| hasher.update(&.{@intFromBool(locked)});
         } else hasher.update(&.{0});
     }
     for (std.enums.values(items.Id)) |id| {

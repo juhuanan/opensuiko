@@ -2,7 +2,6 @@ const std = @import("std");
 const rl = @import("raylib");
 const boot = @import("journey_boot");
 const frame = @import("journey_frame");
-const opening_export = @import("opening_export");
 const journey_content = @import("journey_content");
 const persistence = @import("journey_persistence");
 const war_mode = @import("war_mode");
@@ -15,13 +14,6 @@ pub fn main(init: std.process.Init) !void {
     }
     if ((args.len == 2 or args.len == 3) and std.mem.eql(u8, args[1], "--war")) {
         try war_mode.run(init, if (args.len == 3) args[2] else null);
-        return;
-    }
-    if (args.len == 4 and std.mem.eql(u8, args[1], "--export-opening")) {
-        opening_export.run(init, args[2], args[3]) catch |err| {
-            std.log.err("Opening export: {s}", .{@errorName(err)});
-            return err;
-        };
         return;
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "--check-content")) {

@@ -46,7 +46,7 @@ test "Whip Wolf actor admission refuses missing body art before library custody"
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     const graphics = try alloc.dupe(battle.UniteGraphic, data.unite_graphics);
@@ -65,7 +65,7 @@ test "Whip Wolf actor admission queues E1 orders through normal enemy priority a
     const actors = try library(alloc);
     const data = try content(alloc, true);
     const effects = try scenes(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);
@@ -103,7 +103,7 @@ test "Whip Wolf actor admission receives ranged hits criticals dodges and KO in 
     party[0] = "cleo";
     data.initial_party = party;
     const effects = try scenes(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for (0..4) |mode| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -141,7 +141,7 @@ test "Whip Wolf actor front scan uses scaled draws across both rows and keeps an
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, false);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const effects = try scenes(alloc);
     for ([_]u15{ 51, 16711, 16712, 32767 }) |draw| {
         var members: [6]battle.Member = undefined;
@@ -190,7 +190,7 @@ test "Whip Wolf actor group orders preserve launch delay eligibility mapping pro
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const effects = try scenes(alloc);
     for (0..8) |mode| {
         var members: [6]battle.Member = undefined;
@@ -198,7 +198,7 @@ test "Whip Wolf actor group orders preserve launch delay eligibility mapping pro
         try state.attachUniteActors(&actors);
         try state.attachSpellScenes(&effects);
         prepare(&state, &members);
-        if (mode == 1) state.actor_conditions[0].protection_rounds = 2;
+        if (mode == 1) state.protection[0] = 2;
         for (state.partyCount()..state.partyCount() + 3) |ally| state.acted[ally] = mode == 5;
         if (mode == 2) state.acted[state.partyCount()] = true;
         if (mode == 3) state.enemy_hp[0] = 0;
@@ -217,7 +217,7 @@ test "Whip Wolf actor group orders preserve launch delay eligibility mapping pro
         if (mode == 4) expected[0] = 0;
         var contacts: usize = 0;
         for (0..3) |ally| {
-            const target = state.formationMember(ally);
+            const target = state.formationOrder()[ally];
             if (mode == 5 or (ally == 0 and (mode == 2 or mode == 3 or mode == 4))) continue;
             const amount = if (mode == 1 and target == 0) 0 else state.resolvePhysicalDamage(state.partyCount() + ally, target, 0, mode != 7);
             expected[target] -|= @intCast(amount);
@@ -259,7 +259,7 @@ test "Whip Wolf actor front ordinary attacks complete defended and protected rou
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, false);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const effects = try scenes(alloc);
     for (0..6) |target| for ([_]bool{ false, true }) |protected| {
         var members: [6]battle.Member = undefined;
@@ -267,7 +267,7 @@ test "Whip Wolf actor front ordinary attacks complete defended and protected rou
         try state.attachUniteActors(&actors);
         try state.attachSpellScenes(&effects);
         prepare(&state, &members);
-        if (protected) state.actor_conditions[target].protection_rounds = 2;
+        if (protected) state.protection[target] = 2;
         const owner = state.partyCount() + 3;
         const amount = if (protected) 0 else state.resolvePhysicalDamage(owner, target, 0, true);
         state.phase = .resolving;
@@ -293,7 +293,7 @@ test "Whip Wolf actor ordered contacts roll back all simultaneous damage when dr
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const effects = try scenes(alloc);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
@@ -335,7 +335,7 @@ test "Whip Wolf actor binding versions and independent-library checkpoint retain
     const actors = try library(alloc);
     const other = try library(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const effects = try scenes(alloc);
     var older = actors;
     older.schema = "suikoden-unite-actors/36";

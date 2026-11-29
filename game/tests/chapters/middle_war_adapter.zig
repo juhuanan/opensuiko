@@ -7,7 +7,7 @@ const data = @import("middle_assets").war_entries;
 const allocator = std.testing.allocator;
 const facts = campaign.Facts{ .story_revision = 11, .roster_digest = @splat(0x33) };
 
-fn load() !std.json.Parsed(war.Packet) {
+fn load() !war.ParsedPacket {
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/scenarios.json", allocator, .limited(war.max_json_bytes));
     defer allocator.free(bytes);
     return war.load(allocator, bytes);

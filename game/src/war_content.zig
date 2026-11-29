@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const data = @import("war_data");
 
 pub const schema = "suikoden-war-content/2";
@@ -65,24 +66,54 @@ pub const Scenario = struct {
 };
 pub const XaChannel = struct { index: u8, path: []const u8 };
 pub const Xa2 = struct { file: []const u8, format: []const u8, channels: []const XaChannel };
+pub const Tone = struct {
+    prior: u8,
+    mode: u8,
+    vol: u8,
+    pan: u8,
+    center: u8,
+    shift: u8,
+    min: u8,
+    max: u8,
+    vibW: u8,
+    vibT: u8,
+    porW: u8,
+    porT: u8,
+    pbmin: u8,
+    pbmax: u8,
+    adsr1: u16,
+    adsr2: u16,
+    prog: i16,
+    vag: usize,
+};
+pub const ToneProgram = struct { program: usize, tones: []const Tone };
+pub const ToneTable = struct { offset: usize, stride: usize, programs: []const ToneProgram };
+
 pub const Audio = struct {
     header: []const u8,
     body: []const u8,
     program_count: u16,
     tone_count: u16,
     sample_count: u16,
-    tone_table: std.json.Value,
+    tone_table: ToneTable,
     samples: []const Sample,
     xa2: Xa2,
 };
 pub const Sample = struct { index: u16, blocks: u32, bytes: u32, sha256: []const u8 };
 pub const Resource = struct {
     id: []const u8,
-    kind: []const u8,
+    kind: Kind,
     data_sha256: []const u8,
     palette_sha256: ?[]const u8,
-    provenance: std.json.Value,
+    provenance: Provenance,
 };
+pub const Kind = enum { map_page, sprite_atlas, portrait, vab_header, adpcm_bank };
+pub const Provenance = union(enum) {
+    page: struct { file: []const u8, descriptor_offset: usize, block_offset: usize, clut_offset: usize },
+    portrait: struct { file: []const u8, block_offset: usize, palette_offset: usize, portrait_index: usize },
+    bank: struct { file: []const u8, lba: u32, size: u32, sha256: []const u8 },
+};
+
 pub const Manifest = struct {
     schema: []const u8,
     id: []const u8,
@@ -94,9 +125,11 @@ pub const Manifest = struct {
 
 pub const MapRole = enum { battlefield, sky };
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Manifest) {
+pub const ParsedManifest = zon_load.Parsed(Manifest);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedManifest {
     if (bytes.len > max_json_bytes) return error.WarManifestTooLarge;
-    const parsed = try std.json.parseFromSlice(Manifest, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Manifest, allocator, bytes, .{});
     errdefer parsed.deinit();
     try validate(parsed.value);
     return parsed;
@@ -120,13 +153,13 @@ fn validate(manifest: Manifest) !void {
     if (!std.mem.eql(u8, manifest.schema, schema) or manifest.scenarios.len != 9) return error.InvalidWarManifest;
     if (manifest.resources.len != data.entries.len) return error.InvalidWarResourceInventory;
     for (manifest.resources, data.entries) |expected, actual| {
-        if (!std.mem.eql(u8, expected.id, actual.id) or !std.mem.eql(u8, expected.kind, actual.kind)) return error.InvalidWarResourceInventory;
+        if (!std.mem.eql(u8, expected.id, actual.id) or !std.mem.eql(u8, @tagName(expected.kind), actual.kind)) return error.InvalidWarResourceInventory;
         if ((expected.palette_sha256 == null) != (actual.palette == null)) return error.InvalidWarResourceInventory;
         try validateHash(actual.data, expected.data_sha256);
         if (expected.palette_sha256) |palette_sha256| try validateHash(actual.palette.?, palette_sha256);
-        if (std.mem.eql(u8, actual.kind, "map_page") or std.mem.eql(u8, actual.kind, "sprite_atlas")) {
+        if (expected.kind == .map_page or expected.kind == .sprite_atlas) {
             if (actual.data.len != 128 * 128 or actual.palette == null or actual.palette.?.len != 512) return error.InvalidWarResourceData;
-        } else if (std.mem.eql(u8, actual.kind, "portrait")) {
+        } else if (expected.kind == .portrait) {
             if (actual.data.len != 64 * 64 or actual.palette == null or actual.palette.?.len != 512) return error.InvalidWarResourceData;
         } else if (actual.data.len == 0) return error.InvalidWarResourceData;
     }

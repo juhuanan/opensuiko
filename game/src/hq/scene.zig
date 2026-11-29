@@ -31,6 +31,7 @@
 //! second VM.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
 const event_runtime = @import("event_runtime");
 const stage_mod = @import("stage.zig");
@@ -197,12 +198,11 @@ pub const Catalogue = struct {
 pub const max_json_bytes = 8 * 1024 * 1024;
 pub const max_room_index = 255;
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Catalogue) {
+pub const ParsedCatalogue = zon_load.Parsed(Catalogue);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedCatalogue {
     if (bytes.len > max_json_bytes) return error.CatalogueTooLarge;
-    const parsed = try std.json.parseFromSlice(Catalogue, allocator, bytes, .{
-        .ignore_unknown_fields = true,
-        .allocate = .alloc_always,
-    });
+    const parsed = try zon_load.parseWire(Catalogue, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validate(parsed.value);
     return parsed;

@@ -13,7 +13,7 @@ const allocator = std.testing.allocator;
 const content_sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 fn load() !teleport_mod.catalogue.Loaded {
-    return teleport_mod.catalogue.load(allocator, data.viki_json, data.mirror_json);
+    return teleport_mod.catalogue.load(allocator, data.viki_zon, data.mirror_zon);
 }
 
 fn allUnlocked() event.StoryState {

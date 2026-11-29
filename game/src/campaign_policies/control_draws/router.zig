@@ -1,9 +1,8 @@
 //! Ordinary-control router.
 //!
-//! The router does not generate button edges: `game/src/controller.zig` remains
-//! the single edge/repeat source, and `game/src/world_travel.zig::Controls`
-//! remains the single control owner.  What the router adds is the ownership
-//! boundary between them:
+//! `game/src/controller.zig` supplies button edges and repeats. This router
+//! records the ownership boundary used by the retired
+//! `game/src/world_travel.zig::Controls` at snapshot 1dba051b:
 //!
 //!   * a frame belongs to exactly one owner (`owners.classify`), and only that
 //!     owner's channels are populated, so a mode change inside one `advance`

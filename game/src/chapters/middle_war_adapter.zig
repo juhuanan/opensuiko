@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const war = @import("war");
 const session = @import("war_session");
 
@@ -28,11 +29,8 @@ pub const Asset = struct {
     coverage: Coverage,
 };
 
-pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Asset) {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{
-        .allocate = .alloc_always,
-        .ignore_unknown_fields = true,
-    });
+pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Asset) {
+    const parsed = try zon_load.parseWire(Asset, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validate(parsed.value);
     return parsed;

@@ -9,6 +9,7 @@
 //! This package does not plan service rules; the caller owns rule selection and
 //! `host` refuses a service when the caller, area, NPC or stage gate is missing.
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const contract = @import("contract.zig");
 pub const host = @import("host.zig");
@@ -33,7 +34,9 @@ pub const Engine = host.Engine;
 pub const Host = host.Host;
 pub const OpenResult = host.OpenResult;
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub const ParsedPacket = zon_load.Parsed(Packet);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPacket {
     return contract.load(allocator, bytes);
 }
 

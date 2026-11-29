@@ -209,7 +209,7 @@ pub fn drawActorFeedback(context: *const ui.Context, state: battle.State, index:
         const spell = state.content.systems.?.spells[effect.spell];
         const damage = spell.kind == .damage or effect.spell_hp_loss & (@as(u16, 1) << @intCast(index)) != 0;
         const color: rl.Color = if (damage) .orange else if (spell.kind == .sleep) .violet else .green;
-        if (effect.amounts[index] > 0) feedback.drawNumber("{s}{d}", .{ if (damage) "-" else "+", effect.amounts[index] }, x - 20, baseline_y - 85, 20, color) else if (spell.kind == .damage or (spell.kind == .sleep and state.actor_conditions[index].sleep_turns == 0)) feedback.drawText("RESIST", x - 24, baseline_y - 85, 15, .light_gray);
+        if (effect.amounts[index] > 0) feedback.drawNumber("{s}{d}", .{ if (damage) "-" else "+", effect.amounts[index] }, x - 20, baseline_y - 85, 20, color) else if (spell.kind == .damage or (spell.kind == .sleep and state.asleep[index] == 0)) feedback.drawText("RESIST", x - 24, baseline_y - 85, 15, .light_gray);
     };
 }
 
@@ -270,12 +270,12 @@ fn actor(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, e
     }
     const source_status = state.hasStatusIconsFor(index);
     if (!source_status and index < state.partyCount() and state.unbalanced[index] > 0 and state.hp(index) > 0) context.text("RECOVERING", @intFromFloat(point.x - 26), @intFromFloat(point.y - 65), 12, .gold);
-    if (!source_status and state.actor_conditions[index].sleep_turns > 0 and state.hp(index) > 0) context.text("Zzz", @intFromFloat(point.x), @intFromFloat(point.y - 65), 16, .sky_blue);
+    if (!source_status and state.asleep[index] > 0 and state.hp(index) > 0) context.text("Zzz", @intFromFloat(point.x), @intFromFloat(point.y - 65), 16, .sky_blue);
     if (!source_status and index < state.partyCount() and state.progress.party.at(index).balloons > 0) context.numberText("BALLOON {d}", .{state.progress.party.at(index).balloons}, @intFromFloat(point.x - 30), @intFromFloat(point.y - 80), 12, .gold);
     if (!source_status and index < state.partyCount() and state.progress.party.at(index).status == .poisoned) context.text("POISON", @intFromFloat(point.x - 20), @intFromFloat(point.y - 65), 12, .violet);
-    if (state.actor_conditions[index].protection_rounds > 0) context.text("PROTECT", @intFromFloat(point.x - 24), @intFromFloat(point.y - 104), 12, .sky_blue);
-    if (!source_status and state.actor_conditions[index].accuracy_reduced) context.text("ACCURACY DOWN", @intFromFloat(point.x - 38), @intFromFloat(point.y - 92), 10, .gold);
-    if (!source_status and state.actor_conditions[index].rune_blocked) context.text("RUNE BLOCKED", @intFromFloat(point.x - 36), @intFromFloat(point.y - 80), 10, .violet);
+    if (state.protection[index] > 0) context.text("PROTECT", @intFromFloat(point.x - 24), @intFromFloat(point.y - 104), 12, .sky_blue);
+    if (!source_status and state.accuracy_reduced[index]) context.text("ACCURACY DOWN", @intFromFloat(point.x - 38), @intFromFloat(point.y - 92), 10, .gold);
+    if (!source_status and state.rune_blocked[index]) context.text("RUNE BLOCKED", @intFromFloat(point.x - 36), @intFromFloat(point.y - 80), 10, .violet);
     if (index < state.partyCount() and state.hp(index) == 0) context.text("KO", @intFromFloat(point.x - 10), @intFromFloat(point.y - 55), 20, .gold);
     if (state.phase == .resolving and index < state.partyCount() and state.actions[index] != null and state.actions[index].? == .defend and state.hp(index) > 0) {
         rl.drawCircleLines(@intFromFloat(point.x), @intFromFloat(point.y - 40), 33, .sky_blue);
@@ -730,9 +730,9 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
                 for (0..state.partyCount()) |i| {
                     const y = 157 + @as(i32, @intCast(i)) * 20;
                     context.text(state.name(i), 94, y, 16, if (!state.participates(i)) .gray else .ray_white);
-                    if (state.reward_levels[i] != state.progress.party.at(i).level) context.numberText("{d} -> {d}", .{ state.reward_levels[i], state.progress.party.at(i).level }, 215, y, 16, .gold) else context.numberText("{d}", .{state.progress.party.at(i).level}, 215, y, 16, .ray_white);
+                    if (state.reward_levels[i] != state.characterAt(i).level) context.numberText("{d} -> {d}", .{ state.reward_levels[i], state.characterAt(i).level }, 215, y, 16, .gold) else context.numberText("{d}", .{state.characterAt(i).level}, 215, y, 16, .ray_white);
                     context.numberText("+{d}{s}", .{ state.award_exp[i], if (state.departed[i]) " (departed)" else if (state.hp(i) == 0) " (KO)" else "" }, 331, y, 16, if (!state.participates(i)) .gray else .green);
-                    if (state.progress.party.at(i).level == 99) context.text("MAX", 447, y, 16, .gold) else context.numberText("{d}/1000", .{state.progress.party.at(i).experience}, 447, y, 16, .ray_white);
+                    if (state.characterAt(i).level == 99) context.text("MAX", 447, y, 16, .gold) else context.numberText("{d}/1000", .{state.characterAt(i).experience}, 447, y, 16, .ray_white);
                 }
                 if (state.dropped_item) |item| context.numberText("{s}: {s}", .{ item.name(), if (state.drop_received) (if (state.loot_recipient) |member| state.name(member) else "added to inventory") else if (state.loot_declined) "left behind" else "choose recipient on Continue" }, 94, 282, 16, if (state.drop_received) .green else .gold);
                 context.text("Z/Enter: continue", 94, 308, 18, .gold);
@@ -740,8 +740,7 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
                 context.text("No rewards. Close the window to leave.", 94, 145, 18, .ray_white);
             } else {
                 context.numberText("Balance: {d} bits", .{state.progress.money}, 118, 145, 20, .ray_white);
-                const companion_exp = if (state.partyCount() > 1) state.progress.party.at(1).experience else 0;
-                context.numberText("Earned EXP: Hero {d} / Gremio {d}", .{ state.progress.party.at(0).experience, companion_exp }, 118, 185, 17, .ray_white);
+                context.numberText("Earned EXP: Hero {d} / Gremio {d}", .{ state.characterAt(0).experience, state.characterAt(1).experience }, 118, 185, 17, .ray_white);
                 context.text("Z/Enter/R: restart    X/Esc: leave", 118, 264, 18, .gold);
             }
         },

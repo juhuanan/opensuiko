@@ -140,7 +140,7 @@ const area_suite = struct {
                 .content = try loadContent(alloc),
                 .actors = try loadActors(alloc),
                 .scenes = try loadScenes(alloc),
-                .items = (try field.items.load(alloc, field.items.json)).value,
+                .items = (try field.items.load(alloc, field.items.zon)).value,
             };
         }
     };
@@ -435,7 +435,7 @@ test "area magic AI uses front scan secondary special thresholds pending wait em
         area_suite.prepareDefendingParty(&wait_s, 9999);
         const owner = wait_s.state.partyCount();
         // Mark another living party member pending KO so branch waits before starting enemy magic
-        wait_s.state.party_knockouts[1].pending = true;
+        wait_s.state.knockout_pending[1] = true;
         var wait_draws = battle.systems.Draws{ .values = &.{ 51, 16712 } };
         wait_s.state.replay_draws = &wait_draws;
         wait_s.state.sourceEnemyDecision(owner);
@@ -443,7 +443,7 @@ test "area magic AI uses front scan secondary special thresholds pending wait em
         try std.testing.expect(wait_s.state.enemy_branch_selection != null);
         try std.testing.expect(wait_s.state.active == null);
         // Empty living party leaves enemy turn cleanly consumed
-        for (&wait_s.state.party_knockouts) |*knockout| knockout.pending = false;
+        wait_s.state.knockout_pending = @splat(false);
         for (wait_s.members) |*m| {
             m.hp = 0;
             m.status = .unconscious;
@@ -561,8 +561,8 @@ test "area magic AI uses front scan secondary special thresholds pending wait em
         try std.testing.expect(!miss_s.state.unite_vm.hasActors() and miss_s.state.active == null);
         // Protect partner via state.protector
         cov_s.members[0].hp = 10;
-        cov_s.state.progress.party.at(0).base_stats.luck = 0;
-        cov_s.state.progress.party.at(1).base_stats.luck = 999;
+        cov_s.state.characterMut(0).stats.luck = 0;
+        cov_s.state.characterMut(1).stats.luck = 999;
         var p_values: [512]u15 = @splat(51);
         var p_draws = battle.systems.Draws{ .values = &p_values };
         _ = try cov_s.state.protector(0);
@@ -587,11 +587,11 @@ test "Sorcerer special drives 20 psxSqrt lines 32 beam sprites centered impact s
         try area_suite.attachAll(&s);
         const soul_eater_idx = try area_suite.enableSoulEaterRune(alloc, &s);
         area_suite.prepareDefendingParty(&s, 9999);
-        for (s.state.progress.party.items()) |member| member.rune = null;
-        if (slot == 1) s.state.progress.party.at(slot).rune = soul_eater_idx;
-        if (slot == 2) s.state.progress.party.at(slot).rune = s.content.systems.?.runeIndex("resurrection");
-        if (slot == 3) s.state.progress.party.at(slot).rune = s.content.systems.?.runeIndex("water");
-        for (0..s.state.partyCount()) |i| s.state.progress.party.at(i).base_stats.magic = 40;
+        for (0..s.state.partyCount()) |member| s.state.characterMut(member).rune = null;
+        if (slot == 1) s.state.characterMut(slot).rune = soul_eater_idx;
+        if (slot == 2) s.state.characterMut(slot).rune = s.content.systems.?.runeIndex("resurrection");
+        if (slot == 3) s.state.characterMut(slot).rune = s.content.systems.?.runeIndex("water");
+        for (0..s.state.partyCount()) |i| s.state.characterMut(i).stats.magic = 40;
         const owner = s.state.partyCount();
         try s.state.beginEnemyMagic(owner, slot);
 
@@ -677,10 +677,10 @@ test "Siren special runs 20-tick warmup camera 4 columns 16 sirenNote quads 8 wa
     const soul_eater_idx = try area_suite.enableSoulEaterRune(alloc, &s);
     area_suite.prepareDefendingParty(&s, 9999);
     s.state.actor_camera = try @TypeOf(s.state.actor_camera.?).init(battle.layout.currentCamera(s.state.*));
-    for (s.state.progress.party.items()) |member| member.rune = null;
-    s.state.progress.party.at(1).rune = s.content.systems.?.runeIndex("turtle");
-    s.state.progress.party.at(2).rune = soul_eater_idx;
-    for (0..s.state.partyCount()) |i| s.state.progress.party.at(i).base_stats.magic = 40;
+    for (0..s.state.partyCount()) |member| s.state.characterMut(member).rune = null;
+    s.state.characterMut(1).rune = s.content.systems.?.runeIndex("turtle");
+    s.state.characterMut(2).rune = soul_eater_idx;
+    for (0..s.state.partyCount()) |i| s.state.characterMut(i).stats.magic = 40;
     const owner = s.state.partyCount();
     try s.state.beginEnemyMagic(owner, 0);
 
@@ -739,8 +739,8 @@ test "Siren special runs 20-tick warmup camera 4 columns 16 sirenNote quads 8 wa
     try std.testing.expectEqual(@as(usize, 8), wave_dispatches);
     try std.testing.expect(saw_delay_30);
     // Slot 0 blocked by .rune_blocked, slot 1 immune via Turtle rune!
-    try std.testing.expect(s.state.actor_conditions[0].rune_blocked);
-    try std.testing.expect(!s.state.actor_conditions[1].rune_blocked);
+    try std.testing.expect(s.state.rune_blocked[0]);
+    try std.testing.expect(!s.state.rune_blocked[1]);
     // Fire rune slot 2 took half damage vs unequipped slot 0
     const d0 = 9999 - s.members[0].hp;
     const d2 = 9999 - s.members[2].hp;
@@ -756,12 +756,12 @@ test "Earth Golem special runs 6 rock arcs camera z pulses centered golem_impact
     var s = try area_suite.setup(alloc, &f, "area_h_7");
     try area_suite.attachAll(&s);
     area_suite.prepareDefendingParty(&s, 9999);
-    for (s.state.progress.party.items()) |member| member.rune = null;
-    s.state.progress.party.at(1).rune = s.content.systems.?.runeIndex("earth"); // rune=6 -> target_rune_elements[5]=3 == element
-    s.state.progress.party.at(2).rune = null; // fallback_by_slot -> slot 2 + 1 = 3 == element
-    s.state.progress.party.at(3).rune = s.content.systems.?.runeIndex("water"); // rune=3 -> raw=2 != 3
-    s.state.progress.party.at(4).rune = s.content.systems.?.runeIndex("shrike"); // rune=9 -> raw=0 -> fallback=5 != 3
-    for (0..s.state.partyCount()) |i| s.state.progress.party.at(i).base_stats.magic = 40;
+    for (0..s.state.partyCount()) |member| s.state.characterMut(member).rune = null;
+    s.state.characterMut(1).rune = s.content.systems.?.runeIndex("earth"); // rune=6 -> target_rune_elements[5]=3 == element
+    s.state.characterMut(2).rune = null; // fallback_by_slot -> slot 2 + 1 = 3 == element
+    s.state.characterMut(3).rune = s.content.systems.?.runeIndex("water"); // rune=3 -> raw=2 != 3
+    s.state.characterMut(4).rune = s.content.systems.?.runeIndex("shrike"); // rune=9 -> raw=0 -> fallback=5 != 3
+    for (0..s.state.partyCount()) |i| s.state.characterMut(i).stats.magic = 40;
     const owner = s.state.partyCount();
     try s.state.beginEnemyMagic(owner, 0);
 
@@ -826,9 +826,9 @@ test "Earth Golem special runs 6 rock arcs camera z pulses centered golem_impact
     var s2 = try area_suite.setup(alloc, &f, "area_h_7");
     try area_suite.attachAll(&s2);
     area_suite.prepareDefendingParty(&s2, 9999);
-    for (s2.state.progress.party.items()) |member| member.rune = null;
-    s2.state.progress.party.at(2).rune = s2.content.systems.?.runeIndex("water");
-    for (0..s2.state.partyCount()) |i| s2.state.progress.party.at(i).base_stats.magic = 40;
+    for (0..s2.state.partyCount()) |member| s2.state.characterMut(member).rune = null;
+    s2.state.characterMut(2).rune = s2.content.systems.?.runeIndex("water");
+    for (0..s2.state.partyCount()) |i| s2.state.characterMut(i).stats.magic = 40;
     try s2.state.beginEnemyMagic(s2.state.partyCount(), 0);
     var draws2 = battle.systems.Draws{ .values = &values };
     for (0..350) |_| {
@@ -852,10 +852,10 @@ test "area magic covers group protection Sleep Sacrificial Buddha revival RNG ro
         area_suite.prepareDefendingParty(&s, 9999);
         s.members[0].hp = 1; // Sacrificial Buddha target
         s.members[0].inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
-        for (&s.state.actor_conditions) |*conditions| conditions.protection_rounds = 0;
-        s.state.actor_conditions[1].protection_rounds = 2;
-        s.state.clearSleep();
-        s.state.actor_conditions[2].sleep_turns = 2;
+        s.state.protection = @splat(0);
+        s.state.protection[1] = 2;
+        s.state.asleep = @splat(0);
+        s.state.asleep[2] = 2;
         const owner = s.state.partyCount();
         try s.state.beginEnemyMagic(owner, 0);
         var values: [512]u15 = @splat(100);
@@ -864,8 +864,8 @@ test "area magic covers group protection Sleep Sacrificial Buddha revival RNG ro
         for (0..450) |_| {
             try s.state.tickReplay(.{}, &draws);
             if (s.members[0].hp == 0 and s.state.unite_vm.ownsActor(0)) {
-                try std.testing.expect(s.state.party_knockouts[0].pending);
-                try std.testing.expect(s.state.party_knockouts[0].revival == null);
+                try std.testing.expect(s.state.knockout_pending[0]);
+                try std.testing.expect(s.state.revivals[0] == null);
                 checked_locked_pending = true;
             }
             if (s.state.round >= 2 and s.state.phase == .battle_menu and !s.state.unite_vm.hasActors() and !s.state.hasPendingRevival()) break;

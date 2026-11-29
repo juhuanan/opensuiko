@@ -33,7 +33,7 @@ test "Rabbit source admission composes both branches in all three normal B forma
     const base = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
     const library = try rabbitActors(alloc);
     const scenes = try normalScenes(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for ([_][]const u8{ "area_b_5", "area_b_7", "area_b_8" }) |id| for ([_]bool{ false, true }) |projectile| {
         var content = base.value;
         const index = for (content.encounters, 0..) |encounter, ordinal| {
@@ -87,7 +87,7 @@ test "Rabbit source admission refuses older missing bindings and missing rotated
     const alloc = arena.allocator();
     const base = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
     const library = try rabbitActors(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var older = base.value;
     older.schema = "suikoden-battle-trial/36";
     try std.testing.expectError(error.UnsupportedEnemyPresentation, older.validate());
@@ -128,7 +128,7 @@ test "Rabbit source admission completes the three original formations through ro
     const base = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
     const library = try rabbitActors(alloc);
     const scenes = try normalScenes(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for ([_][]const u8{ "area_b_5", "area_b_7", "area_b_8" }) |id| for ([_]bool{ false, true }) |mixed| {
         var content = base.value;
         const index = for (content.encounters, 0..) |encounter, ordinal| {
@@ -173,7 +173,7 @@ test "Rabbit source admission receives ordinary critical missed and lethal party
     const base = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
     const library = try rabbitActors(alloc);
     const scenes = try normalScenes(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var content = base.value;
     const index = for (content.encounters, 0..) |encounter, ordinal| {
         if (std.mem.eql(u8, encounter.id, "area_b_5")) break ordinal;
@@ -208,7 +208,7 @@ test "Rabbit live projectile owns damage protection reaction and source release 
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
     const library = try rabbitActors(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for (0..5) |scenario| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(content, items.value, &members, 1234);
@@ -220,7 +220,7 @@ test "Rabbit live projectile owns damage protection reaction and source release 
             member.max_hp = 9999;
         }
         if (scenario == 1) state.actions[0] = .defend;
-        if (scenario == 2) state.actor_conditions[0].protection_rounds = 2;
+        if (scenario == 2) state.protection[0] = 2;
         if (scenario >= 3) members[0].hp = 1;
         if (scenario == 4) {
             state.phase = .resolving;
@@ -253,9 +253,9 @@ test "Rabbit live projectile owns damage protection reaction and source release 
         try std.testing.expectEqual(@as(?u32, 117), released);
         try std.testing.expectEqual(@as(usize, 1), draws.cursor);
         try std.testing.expect(!state.unite_vm.hasActors() and state.active == null);
-        if (scenario == 3) try std.testing.expect(members[0].status == .unconscious and !state.party_knockouts[0].pending);
+        if (scenario == 3) try std.testing.expect(members[0].status == .unconscious and !state.knockout_pending[0]);
         if (scenario == 4) {
-            try std.testing.expect(revived and members[0].status == .healthy and !state.party_knockouts[0].pending);
+            try std.testing.expect(revived and members[0].status == .healthy and !state.knockout_pending[0]);
             try std.testing.expectEqual(@as(u16, 50), members[0].hp);
             try std.testing.expectEqual(@as(usize, 0), members[0].inventory.count());
         }
@@ -299,7 +299,7 @@ test "Rabbit live source packet versions and full auxiliary pool refuse without 
     legacy.counter.?.melee.?.enemies = bindings;
     try legacy.validate();
     try std.testing.expectEqualStrings("suikoden-counter-actors/10", legacy.counterPacket().?.schema);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content, items.value, &members, 1234);
     try state.attachUniteActors(&library);
@@ -316,7 +316,7 @@ test "Rabbit live launch camera replaces moving channels before the same frame i
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
     const library = try rabbitActors(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const request = library.counterPacket().?.meleeEnemy("killer_rabbit").?.projectile.?.camera.?;
     for ([_]bool{ false, true }) |moving| for ([_]bool{ false, true }) |scheduled| {
         var members: [6]battle.Member = undefined;
@@ -353,7 +353,7 @@ test "Rabbit live AI selects all six projectile targets and its ordinary fallbac
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
     const library = try rabbitActors(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     for (0..7) |scenario| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(content, items.value, &members, 1234);
@@ -398,7 +398,7 @@ test "Rabbit live contact rolls back and checkpoints restore projectile and hurt
     const content = try rabbitContent(alloc);
     const library = try rabbitActors(alloc);
     const other_library = try rabbitActors(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const session = @import("combat_session");
     for ([_]u32{ 20, 50, 63, 64, 94, 110 }) |at| {
         var members: [6]battle.Member = undefined;
@@ -438,7 +438,7 @@ test "Rabbit live contact rolls back and checkpoints restore projectile and hurt
             try resumed.tick(.{}, &other_draws);
             try std.testing.expectEqual(draws.cursor, other_draws.cursor);
             try std.testing.expectEqualDeep(original.state.unite_vm, resumed.state.unite_vm);
-            try std.testing.expectEqualDeep(original.state.progress.party, resumed.state.progress.party);
+            try std.testing.expectEqualDeep(original.state.progress.party.values(), resumed.state.progress.party.values());
         }
         try std.testing.expect(!resumed.state.unite_vm.hasActors());
     }

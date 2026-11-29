@@ -19,6 +19,7 @@ import check_journey_package
 import maindec
 from disc import extract
 import render_seq
+import vag_extract
 
 
 class BattleSfx(unittest.TestCase):
@@ -41,6 +42,23 @@ class BattleSfx(unittest.TestCase):
         with self.assertRaises(ValueError):
             sfx.cues(actors)
 
+    def test_dwarves_trail_actor_cues_use_the_field_entry_bank(self):
+        actors = dict(programs=dict(programs=[dict(instructions=[
+            dict(command=dict(sound=cue)) for cue in (0x570, 0x571, 0x572)])]))
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            packet = sfx.export(actors, output)
+            sfx.validate(output, packet)
+            self.assertEqual(packet['unsupported'], [])
+            self.assertEqual([(cue['id'], cue['bank'], cue['program'], cue['note'], cue['sample'])
+                              for cue in packet['cues']],
+                             [(0x570, 2, 0, 24, 0), (0x571, 2, 0, 25, 1), (0x572, 2, 0, 26, 2)])
+            self.assertEqual((packet['sources'][-1]['va_lba'], packet['sources'][-1]['vb_lba']),
+                             (96272, 96274))
+            packet['cues'][0]['bank'] = 0
+            with self.assertRaises(ValueError):
+                sfx.validate(output, packet)
+
     def test_source_requests_and_sound_files(self):
         actors = json.loads((ROOT / 'game/tests/fixtures/battle_actor_library.json').read_text())
         plan, _, _ = export_enemy_magic.build()
@@ -50,7 +68,7 @@ class BattleSfx(unittest.TestCase):
             packet = sfx.export(actors, folder)
             sfx.validate(folder, packet)
             errors = []
-            check_journey_package.check_battle_sfx(Path(tmp), errors)
+            check_journey_package.check_battle_sfx(Path(tmp), {}, errors)
             self.assertEqual(errors, [])
             self.assertEqual(len(packet['cues']), 19)
             self.assertEqual(packet['unsupported'], [])
@@ -83,7 +101,7 @@ class BattleSfx(unittest.TestCase):
             path.write_bytes(path.read_bytes()[:-1])
             with self.assertRaises(ValueError):
                 sfx.validate(folder, packet)
-            check_journey_package.check_battle_sfx(Path(tmp), errors)
+            check_journey_package.check_battle_sfx(Path(tmp), {}, errors)
             self.assertEqual(len(errors), 1)
 
     def test_new_body_attack_cue_51e_has_an_independently_decoded_common_sample(self):
@@ -209,6 +227,63 @@ class BattleSfx(unittest.TestCase):
         self.assertEqual([len(row) for row in selections[0]], [1, 1])
         self.assertEqual([len(row) for row in selections[1]], [1, 0])
         self.assertNotEqual(selections[0][0], selections[1][0])
+
+    def test_vault_bank_resolves_death_boar_attack_and_has_no_return_tone(self):
+        from battle_sound_context import build
+        from export_first_room import source
+        from test_spu_adpcm import reference_decode
+
+        _, overlay = source('/VC3.BIN')
+        files = maindec.mword(0x8016f67c + 2 * 4)
+        entrances = []
+        for point in build()['regions'][2]['points']:
+            record = maindec.mword(files + point['point'] * 4)
+            if (maindec.mword(record), maindec.mword(record + 4)) == (overlay['size'], overlay['lba']):
+                entrances.append((point['point'], point['command']))
+        self.assertEqual(entrances, [(2, 0x38)])
+
+        va, header = source('/C02.VA')
+        vb, body = source('/C02.VB')
+        offset = 0x80164834 - maindec.MBASE + 32 * (0x38 - 0x21)
+        va_slot, _, va_size, va_lba, vb_slot, _, read_size, vb_lba = struct.unpack_from(
+            '<8I', maindec.body(), offset)
+        self.assertEqual((va_slot >> 8, va_size, va_lba), (2, header['size'], header['lba']))
+        self.assertEqual((vb_slot >> 8, read_size, vb_lba), (2, 30496, body['lba']))
+        self.assertEqual(len(vb), 26720)
+        overread = extract(vb_lba, read_size)
+        self.assertEqual(overread[:len(vb)], vb)
+        following, next_header = source('/C03.VA')
+        next_header_offset = (next_header['lba'] - body['lba']) * 2048
+        self.assertEqual(overread[len(vb):next_header_offset], bytes(1952))
+        self.assertEqual(overread[next_header_offset:], following[:1824])
+        self.assertEqual(maindec.mword(0x80154bf8), 0x0070102b)  # SDK clamps to the header total.
+        self.assertEqual(maindec.mword(0x80154c04), 0x00608021)
+
+        samples, programs, _ = render_seq.parse_vab_bytes(va, vb)
+        requests = [struct.unpack_from('<HBB', maindec.body(),
+                    sfx.SOUND_TABLE - maindec.MBASE + (cue - 0x500) * 4) for cue in (0x570, 0x571)]
+        self.assertEqual(requests, [(0x200, 24, 20), (0x200, 25, 20)])
+        self.assertEqual(va[0x20], 1)
+        self.assertEqual(struct.unpack_from('<BB12xHH', va, 0x820 + 6), (24, 24, 0, 1))
+        self.assertEqual([(tone['min'], tone['max'], tone['vag']) for tone in programs[0]], [(24, 24, 0)])
+        self.assertEqual(maindec.mword(0x801578f8), 0x104000ab)  # No matching tones skips voice creation.
+        sample = b''.join(vag_extract.split_vb(va, vb)[0])
+        self.assertEqual(hashlib.sha256(sample).hexdigest(),
+                         '5927c9f35a60fa309db5a440cef9a58a0c3f057aff91112f90a9825061e49cb2')
+        end = next(i + 16 for i in range(0, len(sample), 16) if sample[i + 1] & 1)
+        self.assertEqual(samples[0], reference_decode(sample[:end]))
+
+        actors = dict(programs=dict(programs=[dict(instructions=[
+            dict(command=dict(sound=cue)) for cue in (0x570, 0x571, sfx.VAULT_BOAR_ATTACK)])]))
+        with tempfile.TemporaryDirectory() as directory:
+            packet = sfx.export(actors, directory)
+            sfx.validate(directory, packet)
+            self.assertEqual(packet['schema'], 'suikoden-battle-sfx/6')
+            self.assertEqual([cue['id'] for cue in packet['cues']], [0x570, 0x571, sfx.VAULT_BOAR_ATTACK])
+            self.assertEqual(packet['unsupported'], [])
+            attack = packet['cues'][-1]
+            self.assertEqual((attack['path'], attack['sample_sha256']), ('1000.wav', hashlib.sha256(sample).hexdigest()))
+            self.assertNotEqual(attack['sha256'], packet['cues'][0]['sha256'])
 
 
 if __name__ == '__main__':

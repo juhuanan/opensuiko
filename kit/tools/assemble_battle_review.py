@@ -1029,8 +1029,7 @@ def build_sound_library(base, candidate, actors, reactions):
         elif any(replacement.get(key) != cue.get(key) for key in playback_fields) or replacement.get('restore_stream', False) != cue.get('restore_stream', False):
             raise ValueError(f'conflicting base and battle sound {identifier:#06x}')
 
-    if sounds['schema'] != 'suikoden-battle-sfx/5' and previous['schema'] in ('suikoden-battle-sfx/2', 'suikoden-battle-sfx/3', 'suikoden-battle-sfx/4', 'suikoden-battle-sfx/5'):
-        sounds['schema'] = previous['schema']
+    sounds['schema'] = max(sounds['schema'], previous['schema'])
     sounds['cues'] = [cues[identifier] for identifier in sorted(cues)]
     sounds['unsupported'] = [entry for entry in sounds['unsupported'] if entry['id'] not in cues]
     sounds['base_manifest_sha256'] = hashlib.sha256(raw).hexdigest()

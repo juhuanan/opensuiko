@@ -15,7 +15,7 @@ test "Commander source admission validates art and plays normal solo and formati
     const alloc = arena.allocator();
     const parsed = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
     const library = try commanderActors(alloc);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var scenes = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/spell_scene_library.json"), .{});
     const patch = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/journey_unite_scenes_patch.json"), .{});
     var fields = patch.value.object.iterator();
@@ -53,7 +53,7 @@ test "Commander source admission validates art and plays normal solo and formati
         if (group) {
             for (members[0..3]) |member| try std.testing.expect(member.hp < 9999);
         } else {
-            try std.testing.expect(state.actor_conditions[0].sleep_turns > 0);
+            try std.testing.expect(state.asleep[0] > 0);
             try std.testing.expectEqual(@as(u16, 9999), members[0].hp);
         }
     }
@@ -100,7 +100,7 @@ test "Commander live bridge completes its original three Squirrel formation thro
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
     const map = try world.load(alloc, world.json);
     const data = try overlay.load(alloc, overlay.json);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     var content = try data.value.view(map.value, base.value);
     const enemies = try alloc.dupe(battle.Profile, content.enemies);
     content.enemies = enemies;
@@ -116,7 +116,7 @@ test "Commander live bridge completes its original three Squirrel formation thro
     for (&members, 0..) |*member, index| {
         member.hp = 9999;
         member.max_hp = 9999;
-        state.progress.party.at(index).base_stats.speed = 1;
+        state.characterMut(index).stats.speed = 1;
         state.actions[index] = .defend;
     }
     state.phase = .resolving;
@@ -138,7 +138,7 @@ test "Commander live bridge completes its original three Squirrel formation thro
     try std.testing.expect(!state.unite_vm.hasActors() and state.active == null);
     for (0..3) |index| {
         try std.testing.expect(members[index].hp > 0 and members[index].hp < 9999);
-        try std.testing.expect(state.actor_conditions[index].accuracy_reduced);
+        try std.testing.expect(state.accuracy_reduced[index]);
     }
     for (3..6) |index| try std.testing.expectEqual(@as(u16, 9999), members[index].hp);
     try std.testing.expectEqual(@as(u32, 350), state.progress.money);
@@ -151,7 +151,7 @@ test "Commander live bridge retains protected defended Turtle and lethal recipie
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
     const map = try world.load(alloc, world.json);
     const data = try overlay.load(alloc, overlay.json);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
     const library = try commanderActors(alloc);
     for ([_]bool{ false, true }) |lethal| {
@@ -165,9 +165,9 @@ test "Commander live bridge retains protected defended Turtle and lethal recipie
             member.hp = if (lethal) 1 else 9999;
             member.max_hp = 9999;
         }
-        state.actor_conditions[0].protection_rounds = 2;
+        state.protection[0] = 2;
         state.actions[1] = .defend;
-        state.progress.party.at(2).rune = state.content.systems.?.runeIndex("turtle").?;
+        state.characterMut(2).rune = state.content.systems.?.runeIndex("turtle").?;
         const damage = state.resolvePhysicalDamage(state.partyCount() + 1, 1, 0, true);
         try state.beginSourceCommander(state.partyCount() + 3, null);
         const values: [8]u15 = @splat(0);
@@ -175,8 +175,8 @@ test "Commander live bridge retains protected defended Turtle and lethal recipie
         for (1..211) |update| {
             try state.tickReplay(.{}, &draws);
             if (update == 119) {
-                try std.testing.expect(state.actor_conditions[0].accuracy_reduced and state.actor_conditions[1].accuracy_reduced);
-                try std.testing.expect(!state.actor_conditions[2].accuracy_reduced);
+                try std.testing.expect(state.accuracy_reduced[0] and state.accuracy_reduced[1]);
+                try std.testing.expect(!state.accuracy_reduced[2]);
             }
         }
         try std.testing.expectEqual(@as(u16, if (lethal) 1 else 9999), members[0].hp);
@@ -186,7 +186,7 @@ test "Commander live bridge retains protected defended Turtle and lethal recipie
             for (1..3) |target| {
                 try std.testing.expectEqual(@as(u16, 0), members[target].hp);
                 try std.testing.expectEqual(.unconscious, members[target].status);
-                try std.testing.expect(!state.actor_conditions[target].accuracy_reduced and !state.party_knockouts[target].pending);
+                try std.testing.expect(!state.accuracy_reduced[target] and !state.knockout_pending[target]);
             }
         }
         try std.testing.expect(!state.unite_vm.hasActors());
@@ -200,7 +200,7 @@ test "Commander live bridge rolls back all group contacts and status children on
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
     const map = try world.load(alloc, world.json);
     const data = try overlay.load(alloc, overlay.json);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
     const library = try commanderActors(alloc);
     var members: [6]battle.Member = undefined;
@@ -228,7 +228,7 @@ test "Commander live bridge rolls back all group contacts and status children on
         try std.testing.expectEqual(before.camera_ticks, state.camera_ticks);
         try std.testing.expectEqualDeep(before.unite_vm, state.unite_vm);
         try std.testing.expectEqualDeep(before.active, state.active);
-        try std.testing.expectEqualDeep(before.actor_conditions, state.actor_conditions);
+        try std.testing.expectEqualDeep(before.accuracy_reduced, state.accuracy_reduced);
         try std.testing.expectEqualDeep(before_members, members);
         try state.tickReplay(.{}, &draws);
     }
@@ -266,7 +266,7 @@ test "Commander live bridge checkpoints rebind active child and ordered return a
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
     const map = try world.load(alloc, world.json);
     const data = try overlay.load(alloc, overlay.json);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
     const first_library = try commanderActors(alloc);
     const other_library = try commanderActors(alloc);
@@ -308,11 +308,9 @@ test "Commander live bridge checkpoints rebind active child and ordered return a
             try resumed.tick(.{}, &other_draws);
             try std.testing.expectEqual(draws.cursor, other_draws.cursor);
             try std.testing.expectEqualDeep(original.state.unite_vm, resumed.state.unite_vm);
-            for (original.state.actor_conditions, resumed.state.actor_conditions) |before, after| {
-                try std.testing.expectEqual(before.sleep_turns, after.sleep_turns);
-                try std.testing.expectEqual(before.accuracy_reduced, after.accuracy_reduced);
-            }
-            try std.testing.expectEqualDeep(original.state.progress.party, resumed.state.progress.party);
+            try std.testing.expectEqualDeep(original.state.asleep, resumed.state.asleep);
+            try std.testing.expectEqualDeep(original.state.accuracy_reduced, resumed.state.accuracy_reduced);
+            try std.testing.expectEqualDeep(original.state.progress.party.values(), resumed.state.progress.party.values());
         }
         try std.testing.expect(!resumed.state.unite_vm.hasActors());
     };
@@ -325,7 +323,7 @@ test "Commander live bridge completes solo status and releases owner before reci
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
     const map = try world.load(alloc, world.json);
     const data = try overlay.load(alloc, overlay.json);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
     const library = try commanderActors(alloc);
     var members: [6]battle.Member = undefined;
@@ -345,7 +343,7 @@ test "Commander live bridge completes solo status and releases owner before reci
         try state.tickReplay(.{}, &draws);
         if (owner_release == null and !state.unite_vm.ownsActor(owner)) owner_release = state.camera_ticks;
         if (update > 1 and recipient_release == null and !state.unite_vm.ownsActor(0)) recipient_release = state.camera_ticks;
-        if (status == null and state.actor_conditions[0].sleep_turns != 0) status = state.camera_ticks;
+        if (status == null and state.asleep[0] != 0) status = state.camera_ticks;
         if (update < 120) try std.testing.expectEqual(@as(usize, 0), draws.cursor);
         try std.testing.expectEqual(hp, members[0].hp);
     }
@@ -363,7 +361,7 @@ test "Commander live bridge dispatches zero through three allies with independen
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
     const map = try world.load(alloc, world.json);
     const data = try overlay.load(alloc, overlay.json);
-    const items = try field.items.load(alloc, field.items.json);
+    const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
     const library = try commanderActors(alloc);
     for (0..4) |count| {
@@ -399,7 +397,7 @@ test "Commander live bridge dispatches zero through three allies with independen
             }
             for (0..count) |target| {
                 if (hits[target] == null and members[target].hp < 9999) hits[target] = state.camera_ticks;
-                if (statuses[target] == null and state.actor_conditions[target].accuracy_reduced) statuses[target] = state.camera_ticks;
+                if (statuses[target] == null and state.accuracy_reduced[target]) statuses[target] = state.camera_ticks;
                 if (update > 12 and released[target] == null and !state.unite_vm.ownsActor(state.partyCount() + target)) released[target] = state.camera_ticks;
             }
             if (owner_release == null and !state.unite_vm.ownsActor(owner)) owner_release = state.camera_ticks;
@@ -423,7 +421,7 @@ test "Commander decisions skip locked allies and party targets without spending 
     defer map.deinit();
     const data = try overlay.load(allocator, overlay.json);
     defer data.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     var content = try data.value.view(map.value, base.value);
     var rows = [_]battle.Row{ .front, .front, .front, .back };

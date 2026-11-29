@@ -1,38 +1,35 @@
 //! Field callback ownership for headquarters party selection.
-const State = @import("journey.zig").State;
-const field = @import("field");
 const std = @import("std");
-const battle = @import("battle");
+const character_domain = @import("character");
 const events = @import("field_events");
 const party = @import("party_session");
-const roster = @import("journey_roster.zig");
+const roster = @import("journey_roster");
 pub const selector = party.selector;
 pub const Active = struct { receipt: events.Receipt, menu: selector.Selector = .{}, windows: selector.Windows = .{} };
 
-pub fn advanceFrame(state: *State, input: ?selector.Sampler.Sample) !void {
+pub fn advanceFrame(state: anytype, input: ?selector.Sampler.Sample) !void {
     if (input) |sample| try tick(state, sample.forPhase(state.party_selection.?.menu.phase));
     state.elapsed_ticks +|= 1;
 }
 
-pub fn takeWindowOpenCues(state: *State) u8 {
+pub fn takeWindowOpenCues(state: anytype) u8 {
     const active = if (state.party_selection) |*value| value else return 0;
     var count: u8 = 0;
     while (active.windows.takeOpenCue()) count += 1;
     return count;
 }
 
-pub fn inspect(state: *const State, id: []const u8) !selector.Details {
+pub fn inspect(state: anytype, id: []const u8) !selector.Details {
     for (state.combat.progress.party.items(), 0..) |member, index| if (std.mem.eql(u8, member.id, id)) {
-        return selector.Details.derive(state.combat.content.characterRules(), state.combat.ownedMember(index), state.activeExtra(index));
+        return selector.Details.derive(state.combat.content.characterRules(), character_domain.OwnedCharacter.fromOwnedAndExtra(state.combat.ownedMember(index), state.combat.characterAt(index).extra));
     };
-    for (state.reserve_slots[0..state.reserveCount()]) |slot| {
-        const owned = state.combat.progress.party.backing()[slot.?];
-        const extra = state.roster_extras[slot.?];
-        if (std.mem.eql(u8, owned.id, id)) return selector.Details.derive(state.combat.content.characterRules(), owned, extra);
-    }
+    for (state.roster.reserves) |maybe| if (maybe) |slot| {
+        const record = state.combat.reserveMember(slot);
+        if (std.mem.eql(u8, record.owned.member.id, id)) return selector.Details.derive(state.combat.content.characterRules(), record);
+    };
     const catalogue = state.party_catalog orelse return error.MissingPartyCatalogue;
     const seed = try party.catalogue.materializeBound(state.combat.content.characterRules(), catalogue, id, state.party_bindings);
-    return selector.Details.derive(state.combat.content.characterRules(), seed.owned, seed.extra);
+    return selector.Details.derive(state.combat.content.characterRules(), seed);
 }
 
 pub const View = struct {
@@ -42,7 +39,7 @@ pub const View = struct {
     active_count: usize = 0,
     forced_count: usize = 0,
 
-    pub fn read(self: *View, state: *const State) !selector.Roster {
+    pub fn read(self: *View, state: anytype) !selector.Roster {
         const catalog = state.party_catalog orelse return error.MissingPartyCatalogue;
         const story = state.combat.progress.story.scenario orelse return error.MissingSourceStoryState;
         const owner = state.field_event orelse return error.MissingFieldPartySelectRequest;
@@ -58,7 +55,7 @@ pub const View = struct {
         self.forced_count = 0;
         const host = (state.combat.integration orelse return error.MissingBattleIntegration).host;
         const auxiliary = state.field_state.auxiliary_party orelse return error.MissingAuxiliaryPartyState;
-        const required = if (owner.session.pendingPartySelectCommand()) |command| command.required_party orelse &.{} else &.{};
+        const required = if (owner.session.pendingPartySelection(owner.binding.*)) |command| command.required_party orelse &.{} else &.{};
         for (state.combat.progress.party.items(), 0..) |member, index| {
             self.active[index] = member.id;
             const source_id = host.characterId(member.id) orelse return error.UnknownFieldEventPartyMember;
@@ -72,20 +69,20 @@ pub const View = struct {
             .characters = &self.characters,
             .active = self.active[0..self.active_count],
             .forced = self.forced[0..self.forced_count],
-            .reserve_slot = owner.session.partySelectReservesSlot(),
+            .reserve_slot = owner.session.partySelectReservesSlot(owner.binding.*),
         };
         try result.validate();
         return result;
     }
 };
 
-fn validateOwner(state: *const State) !Active {
+fn validateOwner(state: anytype) !Active {
     const active = state.party_selection orelse return error.MissingFieldPartySelectRequest;
     const owner = state.field_event orelse return error.MissingFieldPartySelectRequest;
     if (state.mode != .field or state.menu.phase != .closed or state.dice_game != null or state.auto_travel != null or
         !std.mem.eql(u8, owner.binding.room, state.package.rooms[state.field_state.room].id) or
         owner.session.hero.x != state.field_state.x or owner.session.hero.y != state.field_state.y) return error.InvalidFieldPartySelectOwner;
-    const pending = owner.session.queuedPartySelect() orelse return error.InvalidFieldPartySelectReceipt;
+    const pending = owner.session.queuedPartySelect(owner.binding.*) orelse return error.InvalidFieldPartySelectReceipt;
     if (!events.semanticEqual(pending, active.receipt)) return error.InvalidFieldPartySelectReceipt;
     try owner.session.validate(owner.binding.*);
     var view: View = .{};
@@ -93,13 +90,13 @@ fn validateOwner(state: *const State) !Active {
     return active;
 }
 
-pub fn begin(state: *State) !void {
+pub fn begin(state: anytype) !void {
     if (state.mode != .field or state.menu.phase != .closed or state.party_selection != null or
         state.dice_game != null or state.auto_travel != null) return error.GameBusy;
     const owner = state.field_event orelse return error.MissingFieldPartySelectRequest;
-    const receipt = owner.session.queuedPartySelect() orelse return error.MissingFieldPartySelectRequest;
-    const request = owner.session.pendingPartySelectCommand().?;
-    if (request.index != null and (owner.binding.party.len < 6 or !owner.session.partySelectReservesSlot())) {
+    const receipt = owner.session.queuedPartySelect(owner.binding.*) orelse return error.MissingFieldPartySelectRequest;
+    const request = owner.session.pendingPartySelection(owner.binding.*).?;
+    if (request.required_member != null and (owner.binding.party.len < 6 or !owner.session.partySelectReservesSlot(owner.binding.*))) {
         return resumeSelection(state, receipt);
     }
     var view: View = .{};
@@ -113,17 +110,15 @@ pub fn begin(state: *State) !void {
     _ = try validateOwner(state);
 }
 
-fn resumeSelection(state: *State, receipt: events.Receipt) !void {
+fn resumeSelection(state: anytype, receipt: events.Receipt) !void {
     const owner = state.field_event.?;
-    var members: [6]battle.Member = undefined;
-    var draft: field.game_state.Progress = undefined;
-    var next_field = state.stageField(&draft, &members);
+    var next_field = state.stageField();
     try owner.session.resumePartySelect(owner.binding.*, &next_field, receipt);
     state.commitFieldTransaction(next_field);
     state.party_selection = null;
 }
 
-fn commit(state: *State, active: *Active) !void {
+fn commit(state: anytype, active: *Active) !void {
     const request = active.menu.pending orelse return error.MissingSelectorRequest;
     const owner = state.field_event.?;
     const rooms = state.room_battles orelse return error.MissingFieldPartySelectOwner;
@@ -143,11 +138,10 @@ fn commit(state: *State, active: *Active) !void {
     if (request.action == .eject) for (facts.forced) |id| {
         if (std.mem.eql(u8, id, request.character)) return error.ForcedMember;
     };
-    const backing = state.party_backing orelse return error.MissingPartyBacking;
     const catalog = state.party_catalog orelse return error.MissingPartyCatalogue;
     const Plan = union(enum) { admit: roster.PartyJoin, eject: roster.PartyLeave };
     const plan: Plan = switch (request.action) {
-        .admit => .{ .admit = try roster.preparePartyJoin(state, backing, catalog, state.party_bindings, request.character) },
+        .admit => .{ .admit = try roster.preparePartyJoin(state, catalog, state.party_bindings, request.character) },
         .eject => .{ .eject = try roster.preparePartyLeave(state, request.character) },
         .no_change => return error.InvalidSelectorRequest,
     };
@@ -174,7 +168,7 @@ fn commit(state: *State, active: *Active) !void {
     try owner.session.updateSelectorParty(owner.binding.*, active.receipt, source_ids[0..count], state.field_state.auxiliary_party.?);
     // Every fallible preparation precedes changes to the live owned records.
     switch (plan) {
-        .admit => |join| roster.commitPartyJoin(state, backing, join),
+        .admit => |join| roster.commitPartyJoin(state, join),
         .eject => |leave| roster.commitPartyLeave(state, leave),
     }
     rooms.party = source_ids;
@@ -182,10 +176,11 @@ fn commit(state: *State, active: *Active) !void {
     if (story.castle_tier != state.combat.progress.story.scenario.?.castle_tier)
         state.combat.progress.story.recruitment_tier = story.castle_tier;
     state.setScenarioStory(story);
+    state.syncProgressToField();
     active.menu = next_menu;
 }
 
-pub fn tick(state: *State, controls: selector.Controls) !void {
+pub fn tick(state: anytype, controls: selector.Controls) !void {
     var active = try validateOwner(state);
     var view: View = .{};
     const facts = try view.read(state);

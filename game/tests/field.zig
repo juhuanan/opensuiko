@@ -161,7 +161,7 @@ test "item receive appends source use counts and preserves a full or invalid bag
     try std.testing.expectEqualDeep(invalid, bag);
 }
 
-fn package() !std.json.Parsed(field.Package) {
+fn package() !field.ParsedPackage {
     return field.load(std.testing.allocator, @embedFile("fixtures/room.json"));
 }
 
@@ -228,8 +228,7 @@ test "content validates IDs, occupancy, spawns, clips and atlas references" {
     try std.testing.expectError(error.InvalidSceneryProp, bad.validate());
     bad.schema = field.Package.prop_schema;
     try bad.validate();
-    var state_progress: field.game_state.Progress = .{ .money = 0, .party = .{} };
-    var state = field.State.init(bad, &state_progress);
+    var state = field.State.init(bad, .{ .money = 0, .party = .init(&.{}) });
     try std.testing.expect(rooms[0].draws[0].sampleVisible(&state) == null);
     state.shown_props = @as(u64, 1) << 63;
     try std.testing.expect(rooms[0].draws[0].sampleVisible(&state) != null);
@@ -241,19 +240,22 @@ test "blocked movement changes facing; a walk step takes six fixed ticks" {
     const parsed = try package();
     defer parsed.deinit();
     const content = parsed.value;
-    var state_progress: field.game_state.Progress = .{ .money = 0, .party = .{} };
-    var state = field.State.init(content, &state_progress);
-    step(&state, content, .right);
+    var state = field.State.init(content, .{ .money = 0, .party = .init(&.{}) });
+    const blocked = state.tickWithArrival(content, .{ .direction = .right }, null, .immediate);
+    try std.testing.expectEqualDeep(field.Update{ .movement_attempted = true }, blocked);
     try std.testing.expectEqual(@as(i32, 8), state.x);
     try std.testing.expectEqual(field.Direction.right, state.facing);
     const start = state.tickWithArrival(content, .{ .direction = .up }, null, .immediate);
-    try std.testing.expectEqualDeep(field.Update{ .movement_advanced = true }, start);
+    try std.testing.expectEqualDeep(field.Update{ .movement_attempted = true, .movement_advanced = true }, start);
     try std.testing.expectEqual(@as(u16, 5), state.remaining);
     try std.testing.expectApproxEqAbs(@as(f32, 16.0 - 8.0 / 6.0), state.position(content).y, 0.001);
     for (0..4) |_| state.tick(content, .{});
     const finish = state.tickWithArrival(content, .{}, null, .deferred);
-    try std.testing.expectEqualDeep(field.Update{ .movement_advanced = true, .step_completed = true }, finish);
-    try std.testing.expect(!state.finishStepArrival(content));
+    try std.testing.expectEqualDeep(field.Update{
+        .movement_advanced = true,
+        .step_completed = .{ .room = 0, .from = .{ .x = 8, .y = 16 } },
+    }, finish);
+    try std.testing.expectEqual(null, state.finishStepArrival(content));
     try std.testing.expectEqual(@as(i32, 8), state.y);
     try std.testing.expectEqual(@as(u16, 0), state.remaining);
     step(&state, content, .up);
@@ -267,8 +269,7 @@ test "facing and range gate dialogue, which freezes walking until closed" {
     const parsed = try package();
     defer parsed.deinit();
     const content = parsed.value;
-    var state_progress: field.game_state.Progress = .{ .money = 0, .party = .{} };
-    var state = field.State.init(content, &state_progress);
+    var state = field.State.init(content, .{ .money = 0, .party = .init(&.{}) });
     state.x = 24;
     state.y = 48;
     state.destination = .{ .x = 24, .y = 48 };
@@ -283,12 +284,19 @@ test "facing and range gate dialogue, which freezes walking until closed" {
     state.tick(content, .{ .action = true });
     try std.testing.expectEqual(@as(usize, 1), state.dialogue.?.page);
     if (state.dialogue) |*dialogue| dialogue.reveal_complete = true;
-    state.tick(content, .{ .action = true });
+    const complete = state.tickWithArrival(content, .{ .action = true }, null, .immediate);
+    try std.testing.expectEqualDeep(field.DialogueClose{
+        .room = 0,
+        .source = .{ .npc = 0 },
+        .phase = .pages,
+        .reason = .confirmed,
+    }, complete.dialogue_closed.?);
     try std.testing.expectEqual(null, state.dialogue);
     state.tick(content, .{});
     try std.testing.expectEqual(null, state.dialogue);
     state.tick(content, .{ .action = true });
-    state.tick(content, .{ .cancel = true });
+    const cancel = state.tickWithArrival(content, .{ .action = true, .cancel = true }, null, .immediate);
+    try std.testing.expectEqual(.cancelled, cancel.dialogue_closed.?.reason);
     try std.testing.expectEqual(null, state.dialogue);
     state.x = 8;
     state.tick(content, .{ .action = true });
@@ -324,8 +332,7 @@ test "doorway changes scene and spawn once, then supports the return route" {
     const loaded = try field.load(std.testing.allocator, encoded);
     defer loaded.deinit();
     content = loaded.value;
-    var state_progress: field.game_state.Progress = .{ .money = 0, .party = .{} };
-    var state = field.State.init(content, &state_progress);
+    var state = field.State.init(content, .{ .money = 0, .party = .init(&.{}) });
     state.x = 48;
     state.y = 40;
     state.destination = .{ .x = 48, .y = 40 };
@@ -342,7 +349,12 @@ test "doorway changes scene and spawn once, then supports the return route" {
     try locked.local_flags.orByte(0, 4);
     step(&locked, content, .down);
     try std.testing.expectEqual(@as(usize, 0), locked.room);
-    step(&state, content, .down);
+    state.tick(content, .{ .direction = .down });
+    for (0..content.step_ticks - 2) |_| state.tick(content, .{});
+    const arrival = state.tickWithArrival(content, .{}, null, .deferred);
+    try std.testing.expect(arrival.step_completed != null and arrival.room_entered == null);
+    try std.testing.expectEqual(@as(usize, 0), state.room);
+    try std.testing.expectEqual(@as(?usize, destination), state.finishStepArrival(content));
     try std.testing.expectEqual(destination, state.room);
     try std.testing.expectEqual(@as(u8, 0), state.local_flags.values[0]);
     try std.testing.expectEqual(@as(i32, 8), state.x);
@@ -354,12 +366,37 @@ test "doorway changes scene and spawn once, then supports the return route" {
     try std.testing.expectEqual(@as(i32, 8), state.y);
 }
 
+test "a same-room exit reports reentry even when its spawn is the departure tile" {
+    const parsed = try package();
+    defer parsed.deinit();
+    var content = parsed.value;
+    var rooms = content.rooms[0..2].*;
+    var exit = rooms[0].exits[0];
+    exit.room = rooms[0].id;
+    exit.spawn_x = 48;
+    exit.spawn_y = 40;
+    rooms[0].exits = &.{exit};
+    content.rooms = &rooms;
+    try content.validate();
+
+    var state = field.State.init(content, .{ .money = 0, .party = .init(&.{}) });
+    state.x = exit.spawn_x;
+    state.y = exit.spawn_y;
+    state.destination = .{ .x = state.x, .y = state.y };
+    state.room_entries = std.math.maxInt(u32);
+    state.tick(content, .{ .direction = .down });
+    for (0..content.step_ticks - 2) |_| state.tick(content, .{});
+    const update = state.tickWithArrival(content, .{}, null, .immediate);
+    try std.testing.expectEqual(@as(?usize, 0), update.room_entered);
+    try std.testing.expect(!update.step_completed.?.changedLocation(&state));
+    try std.testing.expectEqual(@as(u32, 0), state.room_entries);
+}
+
 test "walking cycles exported timed poses and stops on the neutral pose" {
     const parsed = try package();
     defer parsed.deinit();
     const content = parsed.value;
-    var state_progress: field.game_state.Progress = .{ .money = 0, .party = .{} };
-    var state = field.State.init(content, &state_progress);
+    var state = field.State.init(content, .{ .money = 0, .party = .init(&.{}) });
     state.tick(content, .{ .direction = .down });
     try std.testing.expectEqual(@as(i32, 0), state.frame(content).rect.x);
     state.tick(content, .{});
@@ -379,8 +416,7 @@ test "holding a direction never flashes the idle pose at a grid-step boundary" {
     clips[0].frames = &frames;
     var modified = content;
     modified.player_clips = &clips;
-    var state_progress: field.game_state.Progress = .{ .money = 0, .party = .{} };
-    var state = field.State.init(modified, &state_progress);
+    var state = field.State.init(modified, .{ .money = 0, .party = .init(&.{}) });
     for (1..19) |tick| {
         state.tick(modified, .{ .direction = .down });
         try std.testing.expect(state.walking);
@@ -395,8 +431,7 @@ test "an interaction pressed during a step is retained until arrival" {
     const parsed = try package();
     defer parsed.deinit();
     const content = parsed.value;
-    var state_progress: field.game_state.Progress = .{ .money = 0, .party = .{} };
-    var state = field.State.init(content, &state_progress);
+    var state = field.State.init(content, .{ .money = 0, .party = .init(&.{}) });
     state.x = 24;
     state.y = 48;
     state.destination = .{ .x = 24, .y = 48 };
@@ -433,8 +468,7 @@ test "dialogue speed selects source fast/normal/slow pacing" {
 test "wheel ownership resets on room entry instead of event completion" {
     const parsed = try package();
     defer parsed.deinit();
-    var state_progress: field.game_state.Progress = .{ .money = 0, .party = .{} };
-    var state = field.State.init(parsed.value, &state_progress);
+    var state = field.State.init(parsed.value, .{ .money = 0, .party = .init(&.{}) });
     state.wheel_state = .{};
     state.wheel_state.?.start(12960);
     state.wheel_state.?.advance();

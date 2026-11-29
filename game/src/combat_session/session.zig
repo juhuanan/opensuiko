@@ -76,8 +76,9 @@ pub const Session = struct {
         if (source.content.systems == null) return error.MissingBattleSystems;
         const src_start = @intFromPtr(source.progress.party.backing().ptr);
         const dst_start = @intFromPtr(scratch.ptr);
-        const bytes = scratch.len * @sizeOf(battle.Member);
-        if (src_start < dst_start + bytes and dst_start < src_start + bytes) return error.AliasedCombatParty;
+        const src_bytes = source.progress.party.backing().len * @sizeOf(battle.Member);
+        const dst_bytes = scratch.len * @sizeOf(battle.Member);
+        if (src_start < dst_start + dst_bytes and dst_start < src_start + src_bytes) return error.AliasedCombatParty;
         const index = for (source.content.encounters, 0..) |encounter, i| {
             if (std.mem.eql(u8, entry.encounter_id, encounter.id)) break i;
         } else return error.UnknownEncounter;
@@ -85,6 +86,7 @@ pub const Session = struct {
         source.progress.party.copyTo(scratch);
         var state = source;
         state.progress.party = .init(scratch);
+        for (0..state.partyCount()) |i| state.characterMut(i).* = source.characterAt(i).*;
         state.setFormation(source.formationOrder());
         state.encounter = index;
         state.escape_allowed = state.content.encounters[index].escape_allowed;
@@ -158,7 +160,8 @@ pub const Session = struct {
         if (checkpoint.state.encounter >= self.state.content.encounters.len or !std.mem.eql(u8, self.state.content.encounters[checkpoint.state.encounter].id, self.entry.encounter_id)) return error.CombatIdentityMismatch;
         // Validate all members before mutating the live session.
         for (0..checkpoint.member_count) |i| {
-            try self.state.validateOwnedMember(checkpoint.members[i]);
+            const owned: battle.OwnedMember = .{ .member = checkpoint.members[i], .level = checkpoint.state.characterAt(i).level, .experience = checkpoint.state.characterAt(i).experience, .stats = checkpoint.state.characterAt(i).stats, .weapon_level = checkpoint.state.characterAt(i).weapon_level, .loadout = checkpoint.state.characterAt(i).loadout, .rune = checkpoint.state.characterAt(i).rune };
+            try self.state.validateOwnedMember(owned);
         }
         var playback = checkpoint.state.unite_vm;
         if (self.state.unite_actors) |bundle| try playback.rebind(bundle);

@@ -9,6 +9,7 @@ from functools import cache
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -104,7 +105,7 @@ AREA_DESCRIPTORS = (
     ("DATA/09_AREA.F/VF1.BIN", "/VF1.BIN", "Seek Valley", (0,), {}),
     ("DATA/09_AREA.F/VF2.BIN", "/VF2.BIN", "Dragon's Den", (0,), {}),
     ("DATA/09_AREA.F/VF3.BIN", "/VF3.BIN", "Dragon Knights' Fortress", (0,), {}),
-    ("DATA/09_AREA.F/VF4.BIN", "/VF4.BIN", "Dragon Knights' Fortress", (0,), {}),
+    ("DATA/09_AREA.F/VF4.BIN", "/VF4.BIN", "Dragon Knights' Fortress", (0, 1), {}),
     ("DATA/10_AREA.G/VG1.BIN", "/VG1.BIN", "Northern Swallow Pass", (0,), {}),
     ("DATA/10_AREA.G/VG2.BIN", "/VG2.BIN", "Moravia Castle", (0, 1, 2, 3, 4, 5, 6), {}),
     ("DATA/10_AREA.G/VG3.BIN", "/VG3.BIN", "Moravia", (0,), {}),
@@ -211,6 +212,14 @@ _MENU_ROSTER = json.loads((ROOT / "game/assets/combat_systems/menu_lists.json").
 _PARTY_CATALOGUE = json.loads((ROOT / "game/assets/party_session/catalogue.json").read_text(encoding="utf-8"))["characters"]
 
 
+def _load_sound_manifest(path):
+    raw = path.read_bytes()
+    if raw.lstrip().startswith(b"."):
+        import re
+        return {"cues": [{"id": int(m.group(1), 0)} for m in re.finditer(rb"\.id = (0x[0-9a-fA-F]+|\d+)", raw)]}
+    return json.loads(raw)
+
+
 def materializable_party_ids(battle_data) -> frozenset[str]:
     """Return playable character IDs valid under both party catalogue and battle profile rules."""
     if battle_data is None:
@@ -299,6 +308,43 @@ def retained_world_return(operands, world_regions, grids, filename, file_slots):
     if not worlds or any(not (x < grids[(world, 0)][0] and y < grids[(world, 0)][1]) for world in worlds):
         return None
     return dict(kind='world_transition', retain_world_region=True, x=x, y=y)
+
+
+COUNT_JOIN_REQUIRED_PARTY = (2, 17, 20, 35, 67)
+
+
+def count_join_sites(data, instructions, member):
+    """Recognize the source handoff; the required roster is packet policy."""
+    if member not in COUNT_JOIN_REQUIRED_PARTY:
+        return set()
+    from event_script_reachability import callback_cursor
+
+    handoff = re.compile(
+        rb"\x0b\x80\x1c\x00\x00.\x02\x0c\x46\x42\x05\x42\x06"
+        rb"(?:\x1f\x00\x46|\x46\x1f\x00)(\x2e\xf9)(\xfa)\x1f\x00\xf9"
+        rb"(\x4a\x00" + bytes((member,)) + rb")(\x4b\x00" + bytes((member,)) + rb"[\x01-\xff])",
+        re.DOTALL,
+    )
+    joins = set()
+    for pc, (op, operands, _, switch) in instructions.items():
+        if op != 0x3d or len(operands) != 2 or operands[1] != 5:
+            continue
+        callback = callback_cursor(data, pc)
+        if not callback or callback["target"] != 0x80010270 or callback["operands"] != 1 or callback.get("retry", True):
+            continue
+        if instructions.get(switch, ())[:2] != (0x2f, b"\x02\xfa"):
+            continue
+        arms = switch_2f_targets(data, switch)
+        prompt = arms[1]
+        match = handoff.match(data, prompt)
+        if not match or match.start(2) != arms[2]:
+            continue
+        jump, aux, join = (match.start(i) for i in (1, 3, 4))
+        if (instructions.get(jump, ())[:2] == (0x2e, b"\xf9")
+                and data.index(b"\xf9", jump + 2) + 1 == aux
+                and instructions.get(join, ())[:2] == (0x4b, match[4][1:])):
+            joins.add(join)
+    return joins
 
 
 SPEAKER_NAMES = {
@@ -727,6 +773,8 @@ def event_selection_term(term):
         return {'kind': kind, 'index': term['character_id'], 'min': term['level']}
     if kind == 'stage_at_least':
         return {'kind': kind, 'min': term['stage']}
+    if kind == 'random_chance':
+        return dict(term)
     return None
 
 
@@ -754,7 +802,8 @@ def resolve_selection_and_conditions(fname: str, rn: int, ent_idx: int, e: dict,
         elif k == "party_absent":
             party_absent_terms.append(t["index"])
         elif k in ('pressed_mask', 'room_mask_set', 'room_mask_clear', 'money_at_least', 'party_contains', 'party_count_equals',
-                   'recruit_present', 'recruit_absent', 'recruit_ever', 'recruit_count_at_least', 'stage_at_least', 'level_at_least'):
+                   'recruit_present', 'recruit_absent', 'recruit_ever', 'recruit_count_at_least', 'stage_at_least', 'level_at_least',
+                   'random_chance'):
             other_selection_terms.append(event_selection_term(t))
         elif k == 'has_item':
             other_selection_terms.append(event_selection_term(t))
@@ -1656,6 +1705,8 @@ def compile_actor_initializer(data, entities, entity, conditions, scenery_templa
     from maindec import mword
     order = actor_allocation_order(entities)
     commands = []
+    needs_staged_actor = False
+    places_actor = False
     pc = entity['stream_offsets'][2]
     if pc is None:
         return None
@@ -1669,6 +1720,12 @@ def compile_actor_initializer(data, entities, entity, conditions, scenery_templa
             return None
         if opcode == 0x30 and not commands:
             command = {'kind': 'continue_tick'}
+        elif (opcode == 0x42 and args == b'\x11' and len(commands) == 1
+              and data[next_pc:next_pc + 2] == b'\x31\xfd'):
+            # MAIN's selector 17 ORs bit 1 into scenario byte 38.
+            if mword(0x800C1B04) != 0x80141AF8 or mword(0x80141B0C) != 0x34420002 or mword(0x80141B14) != 0xA06201B6:
+                raise ValueError('initializer story selector changed')
+            command = {'kind': 'story_or', 'flag': {'id': story_id(38), 'mask': 2}}
         elif opcode in (0x07, 0x11, 0x3A):
             if not commands or commands[0]['kind'] != 'continue_tick':
                 return None
@@ -1698,11 +1755,24 @@ def compile_actor_initializer(data, entities, entity, conditions, scenery_templa
             except ReservedActorPredicate:
                 return None
             conditional = any(term not in conditions for term in predicate['terms'])
+            parked = (
+                opcode == 0x07 and len(args) == 3 and (
+                    (args[1:] == b'\x01\xfe' and data.startswith(bytes((7, selector, 2, 254)), next_pc))
+                    or (args[1:] == b'\x02\xfe' and pc >= 4 and data[pc - 4:pc] == bytes((7, selector, 1, 254)))
+                )
+            )
             if conditional and not (conditional_staging and (
                 (opcode == 0x07 and args[1:] in (b'\x01\xfe', b'\x02\xfe'))
                 or (entity['stream_offsets'][2] == 0x39ACC and opcode in (0x07, 0x11))
             )):
-                return None
+                if not parked:
+                    return None
+                needs_staged_actor = True
+            if opcode == 0x07 and len(args) == 3 and args[1] == 1 and args[2] < 254 and not conditional:
+                following = decode_stream(data, start=next_pc, max_insns=1)
+                if following and following[0][1] == 7:
+                    y = following[0][2]
+                    places_actor |= len(y) == 3 and y[:2] == bytes((selector, 2)) and y[2] < 254
             if opcode == 0x3A:
                 # The source stages a live descriptor; it does not release its graphics.
                 if len(args) != 1 or (constructor['flags'] >> 2) & 1:
@@ -1747,7 +1817,7 @@ def compile_actor_initializer(data, entities, entity, conditions, scenery_templa
             if not commands or commands[0]['kind'] != 'continue_tick':
                 return None
             # One continue command plus at most64 effects fit the native pump.
-            if not 2 <= len(commands) <= 65:
+            if not 2 <= len(commands) <= 65 or (needs_staged_actor and not places_actor):
                 return None
             return commands + [{'kind': 'yield_tick'}, {'kind': 'end_stream'}]
         else:
@@ -1931,10 +2001,11 @@ def compile_program(
         ('/VB5C4.BIN', 0, 20): (0x3C269, 0x2F94),
     }.get(key)
     boarding_mode_site = {('/VB5AG.BIN', 0, 1): 0x46291, ('/VB2.BIN', 0, 8): 0x2C1D9,
+                          ('/VB8.BIN', 0, 0): 0x10EDE,
                           ('/VB5BG.BIN', 0, 10): 0x48F59, ('/VB5BG.BIN', 0, 11): 0x48F59,
                           ('/VB5CG.BIN', 0, 19): 0x49809, ('/VB5CG.BIN', 0, 20): 0x49809,
                           ('/VD3.BIN', 0, 0): 0x44691, ('/VD3.BIN', 0, 7): 0x44931,
-                          ('/VD4.BIN', 0, 6): 0x413FD}.get(key)
+                          ('/VD4.BIN', 0, 6): 0x413FD, ('/VS2.BIN', 0, 17): 0x47F72}.get(key)
     flight = {
         ('/VF3.BIN', 0, 1): (0x47EB5, bytes.fromhex('42 0d 4e 00 03 fe 43 2b')),
         ('/VF3.BIN', 0, 3): (0x47F5D, bytes.fromhex('42 0d 4e 00 03 fe 43 2b')),
@@ -2247,21 +2318,44 @@ def compile_program(
         ])
         return ({'id': prog_id, 'entry': 'ordinary', 'entity': ent_idx, 'trigger': 'interaction',
                  'conditions': prog_conditions, 'selection': selection_terms, 'commands': commands}, anchors, [])
+    if key == ("/VE1.BIN", 0, 42) and trigger == "interaction" and start_pc is not None:
+        # The inherited cup-game caller writes the play flag before requesting the service.
+        request = bytes.fromhex("0b 27 12 00 67 1c 00 03 0b 02 0c 09 a2 20 41 06 24 47 ff 0b fd")
+        if not data.startswith(request, start_pc):
+            raise ValueError("Kirov cup-game caller changed")
+        return ({"id": prog_id, "entry": "ordinary", "entity": ent_idx, "trigger": "interaction",
+                 "conditions": prog_conditions, "selection": selection_terms, "commands": [
+                     {"kind": "story_or", "flag": {"id": story_id(162), "mask": 0x20}},
+                     {"kind": "service", "facility": "cup_game"}, {"kind": "end_stream"},
+                 ]}, [], [])
     is_elevator = (trigger == "ordinary" and fname.startswith("/VB5") and start_pc is not None
                    and data.startswith(b"\x42\x1b\x11\x80\x02", start_pc))
     if trigger == "interaction" and start_pc is not None:
         game = {
-            ("/VA2.BIN", 0, 42): (16, b"\x47\xff\x0b", "cup_game"),
-            ("/VB5C3.BIN", 0, 11): (13, b"\x47\xff\x0f\xfd", "card_game"),
-            ("/VB5C3.BIN", 0, 12): (13, b"\x47\xff\x0b\xfd", "cup_game"),
+            ("/VA2.BIN", 0, 42): (16, b"\x47\xff\x0b", "cup_game", None),
+            ("/VB5C3.BIN", 0, 11): (13, b"\x47\xff\x0f\xfd", "card_game", None),
+            ("/VB5C3.BIN", 0, 12): (13, b"\x47\xff\x0b\xfd", "cup_game", None),
+            ("/VG1.BIN", 5, 9): (
+                17,
+                b"\x47\xff\x0f\xfd",
+                "card_game",
+                (11, b"\x09\xa3\x20", {"kind": "story_or", "flag": {"id": story_id(163), "mask": 0x20}}),
+            ),
         }.get(key)
         if game is not None:
-            offset, request, facility = game
+            offset, request, facility, pre_flag = game
             if not data.startswith(request, start_pc + offset):
                 raise ValueError(f"stale optional-game caller: {key}")
+            commands = []
+            if pre_flag is not None:
+                flag_offset, flag_bytes, flag_command = pre_flag
+                if not data.startswith(flag_bytes, start_pc + flag_offset):
+                    raise ValueError(f"stale optional-game flag caller: {key}")
+                commands.append(flag_command)
+            commands.extend([{"kind": "service", "facility": facility}, {"kind": "end_stream"}])
             return ({"id": prog_id, "entry": "ordinary", "entity": ent_idx, "trigger": "interaction",
                      "conditions": prog_conditions, "selection": selection_terms,
-                     "commands": [{"kind": "service", "facility": facility}, {"kind": "end_stream"}]}, [], [])
+                     "commands": commands}, [], [])
     # Standalone save requests can use Journey's existing save flow. Dialogue and inn callers keep their own flow.
     if (trigger == "interaction" and e["flags"] == 2 and e["id"] == 0 and key not in FORCE_SOURCE_ONLY
             and 0 < e["x_half"] < hw and 0 < e["y_half"] < hh and start_pc is not None
@@ -2396,6 +2490,17 @@ def compile_program(
     fixed_dice = (fname, rn) == ("/VB2.BIN", 8) and ent_idx in (0, 1)
     from event_script_reachability import callback_cursor
 
+    toran_cast = {
+        ('/VB5B3.BIN', 0, 18): {
+            0x2E836: (0x80014D6C, b'\x05\x28\x1a\x01\x0b\x01\x00'),
+            0x2E91B: (0x80014BE0, b'\x03\x23'), 0x2E924: (0x80014ABC, b'\x01\x05'),
+        },
+        ('/VB5C4.BIN', 0, 23): {
+            0x3C3B5: (0x800105B8, b'\x05\x28\x1a\x01\x0a\x01\x00'),
+            0x3C496: (0x8001042C, b'\x03\x23'), 0x3C49F: (0x80010308, b'\x01\x05'),
+        },
+    }.get(key, {})
+    toran_count_boundary = None
     if fixed_dice:
         if not data.startswith(bytes((0x3D, 0x12, 0x03, 0x02, ent_idx + 1, 0x04, 0x3D, 0x14)), start_pc):
             return None
@@ -2416,13 +2521,28 @@ def compile_program(
             cursor = callback_cursor(data, pc)
             if cursor is not None:
                 opnd = data[pc + 1:pc + 2 + cursor['operands']]
+                if pc in toran_cast and (cursor['target'], opnd) != toran_cast[pc]:
+                    raise ValueError(f'Toran council callback contract changed: {key} at {pc:#x}')
                 if cursor['target'] == 0x80010394 and len(opnd) == 2:
                     party_checks[pc + 1 + len(opnd)] = opnd[1]
+                if pc in toran_cast and opnd == b'\x03\x23':
+                    # The callback checks the six active slots, returning
+                    # switch mode 1 on a match and 2 otherwise.
+                    party_checks[pc + 3] = opnd[1]
+                if pc in toran_cast and opnd == b'\x01\x05':
+                    if not data.startswith(b'\x2f\x02\xfa', pc + 3):
+                        raise ValueError('Toran council party-count switch changed')
+                    toran_count_boundary = pc
+            elif pc in toran_cast:
+                raise ValueError(f'Toran council callback unresolved: {key} at {pc:#x}')
             elif fixed_dice:
                 return None
         end = pc + 1 + len(opnd)
         insns[pc] = (op, opnd, note, end)
-        if op == 0xFD or "UNKNOWN" in note or "NULL" in note:
+        # This count callback produces a different branch result from the
+        # preceding membership test. Keep its two paths source-only until
+        # the count-dependent party selection/rejoin is representable.
+        if pc == toran_count_boundary or op == 0xFD or "UNKNOWN" in note or "NULL" in note:
             continue
         if op == 0x03:
             if key == ("/VA8.BIN", 10, 3) and opnd == bytes((10, 255, 28)):
@@ -2455,6 +2575,8 @@ def compile_program(
         else:
             q.append(end)
 
+    if toran_cast and any(insns.get(site, (None,))[0] != 0x3D for site in toran_cast):
+        raise ValueError(f'Toran council callback path changed: {key}')
     if not insns:
         return None
     if len(insns) == 1 and next(iter(insns.values()))[0] == 0xFD:
@@ -2800,6 +2922,7 @@ def compile_program(
         return ({"id": prog_id, "entry": "ordinary", "entity": ent_idx, "trigger": "none",
                  "conditions": prog_conditions, "selection": selection_terms, "commands": cmds}, anchors, prefixes)
 
+    count_joins = count_join_sites(data, insns, e["id"]) if trigger == "interaction" and e["flags"] & 1 else set()
     idx_in_order = 0
     while idx_in_order < len(ordered_pcs):
         pc = ordered_pcs[idx_in_order]
@@ -2950,10 +3073,11 @@ def compile_program(
                 break
             targets = switch_2f_targets(data, pc)
             ordered_modes = sorted(targets)
-            if dragon_return and pc == 0x47EF1:
+            if (dragon_return and pc == 0x47EF1) or (milich_release is not None and pc == milich_release + 10):
                 cursor = callback_cursor(data, pc - 2)
-                if cursor is None or cursor['target'] != 0x80012008 or ordered_modes != [1, 2, 3, 4]:
-                    raise ValueError('Dragon return castle-tier check changed')
+                expected = 0x80012008 if dragon_return else 0x800120C0
+                if cursor is None or cursor['target'] != expected or cursor['operands'] != 0 or ordered_modes != [1, 2, 3, 4]:
+                    raise ValueError('Castle-tier check changed')
                 branch = len(cmds)
                 cmds.append({'kind': 'branch_castle_tier', 'targets': [0, 0, 0]})
                 pending_jumps.extend((branch, targets[mode], f'targets:{slot}')
@@ -3107,23 +3231,16 @@ def compile_program(
                     ('/VE6.BIN', 0, 0, 0x429D9): b'\x00\x3f\x25',
                     ('/VE6.BIN', 0, 22, 0x42D01): b'\x00\x21\x29',
                     ('/VF3.BIN', 2, 13, 0x488CA): b'\x00\x13\x12',
+                    ('/VF4.BIN', 1, 0, 0x389E0): b'\x00\x47\x2c',
                     ('/VH1.BIN', 5, 2, 0x499B8): b'\x00\x10\x2c',
                     ('/VH1.BIN', 5, 2, 0x499BE): b'\x00\x2a\x1b',
                     ('/VH1.BIN', 5, 3, 0x49A0D): b'\x00\x10\x2c',
                     ('/VH1.BIN', 5, 3, 0x49A13): b'\x00\x2a\x1b',
                     ('/VH1.BIN', 13, 2, 0x49CEA): b'\x00\x25\x27',
                 }.get((*key, pc))
-                river_join = {
-                    ('/VD2.BIN', 1, 2, 0x45E4B): (20, 0x45E2C),
-                    ('/VD2.BIN', 1, 3, 0x45F34): (20, 0x45F15),
-                    ('/VD2.BIN', 2, 0, 0x4607D): (67, 0x4605E),
-                }.get((*key, pc))
-                if river_join is not None:
-                    requested, check = river_join
-                    if opnd[1] != requested or not data.startswith(b'\x3d\x01\x05', check):
-                        raise ValueError('Teien full-party handoff changed')
-                    cmds.append({'kind': 'party_select', 'parameter': 5, 'index': requested,
-                                 'required_party': [2, 17, 20, 35, 67]})
+                if pc in count_joins:
+                    cmds.append({'kind': 'party_select', 'parameter': 5, 'index': opnd[1],
+                                 'required_party': list(COUNT_JOIN_REQUIRED_PARTY)})
                 if opnd == reserve_growth:
                     # A mandatory recruit goes to the reserves if all six field slots are occupied.
                     cmds.append({'kind': 'party_load', 'character': member})
@@ -3181,6 +3298,13 @@ def compile_program(
         elif op == 0x4A and milich_release is not None and pc - milich_release in (0, 3):
             flush_pending_choices(None)
             cmds.append({"kind": "area_action", "area": {"kind": "auxiliary_party_remove", "character": opnd[1]}})
+        elif op == 0x3D and pc == toran_count_boundary:
+            flush_pending_choices(None)
+            # Only the absent-party arm reaches this boundary. End it
+            # here; falling through in IR would play the present arm.
+            if safe_escape_xy is not None:
+                cmds.append(align_hero_cmd(safe_escape_xy))
+            cmds.append({"kind": "end_stream"})
         elif op == 0x3D and fixed_dice:
             if pc == start_pc:
                 cmds.append({"kind": "fixed_dice"})
@@ -3418,9 +3542,9 @@ def compile_program(
                 targets.append(targets[-1])
                 idx_in_order += 1
                 continue
-            if dragon_return:
+            if dragon_return or milich_release is not None:
                 if opnd not in (b'\xfa\x01\x18\x00\x10\x2b', b'\xfa\x01\x10\x00\x10\x2b'):
-                    raise ValueError('Dragon return destination changed')
+                    raise ValueError('Castle-tier return destination changed')
                 region, point, room, rx, ry = opnd[1:]
                 file, = (slot['file'] for slot in file_slots if slot['region'] == region and slot['index'] == point)
                 destination = f'{Path(file).stem.lower()}_room_{room}'
@@ -3516,11 +3640,37 @@ def compile_program(
                 dest_room = fa_single_dest
                 dest_xy = clamped_spawn_xy(dest_room, opnd[4], opnd[5])
 
-            # These scenes reload the room so its actors are initialized under the new story flags.
+            # A story write can retire the constructor that launched this
+            # stream. A position-only projection would keep that actor alive.
             reload_room = (key, pc, opnd) in (
-                (("/VE1.BIN", 1, 0), 0x38FC7, bytes((1, 20, 24))),
                 (("/VI1.BIN", 0, 5), 0x3982A, bytes((0, 22, 55))),
             )
+            classifier = e['stream_offsets'][0]
+            if (dest_room == room_id and len(opnd) == 3 and opnd[0] < 128 and max(opnd[1:]) < 254
+                    and data[end:end + 1] == b'\xfd' and classifier is not None):
+                from event_script_reachability import successors
+                upstream = {pc}
+                edges = {
+                    site: successors(data, site, op, args)
+                    for site, (op, args, note, _) in insns.items()
+                    if op != 0xFD and (op != 3 or args[:1] == b'\xfc')
+                    and "UNKNOWN" not in note and "NULL" not in note
+                }
+                while added := {site for site, targets in edges.items()
+                                if site not in upstream and upstream.intersection(targets)}:
+                    upstream.update(added)
+                guard = classifier
+                while guard + 3 <= len(data) and guard < classifier + 24 and data[guard] in (7, 8):
+                    test, index, mask = data[guard:guard + 3]
+                    if mask == 0:
+                        break
+                    reload_room |= any(
+                        site in upstream and len(args) == 2 and args[0] == index
+                        and ((test == 8 and op == 9 and args[1] & mask == mask)
+                             or (test == 7 and op == 0x29 and args[1] & mask != 0))
+                        for site, (op, args, _, _) in insns.items()
+                    )
+                    guard += 3
             if (dest_room == room_id and dest_xy is not None and opnd[0] not in (252, 0xFA)
                     and key != ("/VA1.BIN", 2, 14) and not reload_room):
                 cmds.append(align_hero_cmd(dest_xy))
@@ -3779,7 +3929,10 @@ def toran_prison_briefing(room_id, entity, actor, pool, step):
     return event, program, anchors
 
 
-def build_package(art_path: Path, rooms=OPENING_ROOMS, *, with_crossing=False) -> dict:
+def build_package(art_path: Path, rooms=OPENING_ROOMS, *, with_crossing=False, grid_only_rooms=(),
+                  package_root: Path = ROOT / "kit/work/build/canonical",
+                  room_package: Path | None = None) -> dict:
+    """Compile room bindings; grid-only inputs resolve warps without emitting bindings."""
     if with_crossing:
         from export_scripted_travel import RUINS_ROOMS, HQ_ROOMS, FOUNDED_ROOMS, KOUAN_ROOMS
         rooms = tuple(dict.fromkeys((*rooms, ("/VB5I0.BIN", 0, "vb5i0_room_0"),
@@ -3794,7 +3947,7 @@ def build_package(art_path: Path, rooms=OPENING_ROOMS, *, with_crossing=False) -
                      for row in area_table() if row['path'] is not None}
     art = json.loads(art_path.read_text(encoding="utf-8"))
     battle_data = None
-    for candidate in (ROOT / "kit/work/build/canonical/battle", ROOT / "kit/work/build/journey/battle"):
+    for candidate in (package_root / "battle", ROOT / "kit/work/build/journey/battle"):
         if all((candidate / name).is_file() for name in ('trial.json', 'spells.json', 'actors.png', 'ground.png', 'spell_effects.png')):
             battle_data = (json.loads((candidate / 'trial.json').read_text()),
                            json.loads((candidate / 'spells.json').read_text()))
@@ -3804,22 +3957,25 @@ def build_package(art_path: Path, rooms=OPENING_ROOMS, *, with_crossing=False) -
     # Resolve destination grids before compiling room transitions.
     file_cache: dict[str, tuple[bytes, dict]] = {}
     grids: dict[tuple[str, int], tuple[int, int, str]] = {}
-    for fname, rn, _ in rooms:
+    for fname, rn, _ in (*rooms, *grid_only_rooms):
+        if (fname, rn) in grids:
+            continue
         if fname not in file_cache:
             file_cache[fname] = source(fname)
         data, _ = file_cache[fname]
         sec = scene.section_off(data, scene.room_record(data, rn)["section"])
         grids[(fname, rn)] = area_room_walkable_grid(data, sec, fname, rn)
 
-    world_package = json.loads((ROOT / "kit/work/build/canonical/room.json").read_text()) if rooms == OPENING_ROOMS or with_crossing else {}
+    room_package = room_package if room_package is not None else package_root / "room.json"
+    world_package = json.loads(room_package.read_text(encoding="utf-8")) if rooms == OPENING_ROOMS or with_crossing else {}
     world_rooms = world_package.get('rooms', [])
     world_entries = world_package.get('world_entries', [])
     wheel_clips = world_package.get('player_clips') if not with_crossing and any(
         room['id'] == 'vb3_room_28' and room.get('wheel_map') is not None for room in world_rooms) else None
     wheel_sounds = None
     if wheel_clips:
-        sound_manifest = ROOT / 'kit/work/build/canonical/audio/sfx/battle_sfx.json'
-        wheel_sounds = {cue['id'] for cue in json.loads(sound_manifest.read_bytes())['cues']} if sound_manifest.is_file() else set()
+        sound_manifest = package_root / 'audio/sfx/battle_sfx.json'
+        wheel_sounds = {cue['id'] for cue in _load_sound_manifest(sound_manifest)['cues']} if sound_manifest.is_file() else set()
     world_grids = {r["id"]: (r["width"] // 8, r["height"] // 8, r["walkable"])
                    for r in world_rooms if r["id"].startswith("world_")}
 
@@ -3946,6 +4102,17 @@ def build_package(art_path: Path, rooms=OPENING_ROOMS, *, with_crossing=False) -
                 cl = next(actor for actor in hq_mathiu_briefing()['actors'] if actor['entity'] == i)['classification']
             ev_raw, ev_dbg = decode_predicate(data, e["stream_offsets"][1], "event", coordinate_ranges=True)
             ev = normalize_event_predicate(ev_raw, ev_dbg)
+            event_pc, action_pc = e["stream_offsets"][1:]
+            # Only the linear recruit-gated replies have a qualified random
+            # selection projection here. Do not change legacy counter scenes.
+            if (e['flags'] in (1, 7) and 0 < e['id'] < 256 and event_pc is not None and action_pc is not None
+                    and event_pc + 6 <= len(data) and action_pc + 12 <= len(data)
+                    and data[event_pc] == 0x10 and data[event_pc + 1] < 108
+                    and data.startswith(b'\x15\x02\x05\x06', event_pc + 2)
+                    and data[action_pc] == 0x0b
+                    and data.startswith(bytes((0x12, 0, e['id'], 0x1c, 0)), action_pc + 2)
+                    and data.startswith(b'\x02\x0c\xfd', action_pc + 9)):
+                ev = decode_predicate(data, event_pc, 'event', coordinate_ranges=True, full=True)[0]
             if key == ("/VB5A2.BIN", 0, 19):
                 full, _ = decode_predicate(data, e["stream_offsets"][1], "event", coordinate_ranges=True, full=True)
                 if {"kind": "party_count_equals", "count": 6} not in full["terms"]:
@@ -3955,6 +4122,13 @@ def build_package(art_path: Path, rooms=OPENING_ROOMS, *, with_crossing=False) -
                 # The incomplete briefing could set this bit in an older save.
                 started = {'kind': 'story_mask_clear', 'flag': {'id': story_id(198), 'mask': 8}}
                 ev['terms'].remove(started)
+            if key == ('/VF3.BIN', 0, 1):
+                # The fortress doorway cuts off the approach that arms the return flight.
+                # Check the original round-trip prerequisite at the reachable boarding area.
+                armed = {'kind': 'story_mask_set', 'flag': {'id': story_id(220), 'mask': 2}}
+                ev['terms'][ev['terms'].index(armed)] = {
+                    'kind': 'story_mask_set', 'flag': {'id': story_id(209), 'mask': 4},
+                }
             if key in (('/VB5B3.BIN', 0, 84), ('/VB5C4.BIN', 0, 95)):
                 # Approach the council to meet Kasumi while her interaction actor is off map.
                 ev['terms'].remove({'kind': 'story_mask_set', 'flag': {'id': story_id(233), 'mask': 64}})
@@ -4673,13 +4847,17 @@ def build_package(art_path: Path, rooms=OPENING_ROOMS, *, with_crossing=False) -
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--art", type=Path, default=ROOT / "kit/work/build/opening/canonical_field_art.json")
+    parser.add_argument("--package-root", type=Path, default=ROOT / "kit/work/build/canonical",
+                        help="candidate package containing battle and audio inputs")
+    parser.add_argument("--room-package", type=Path, help="override the candidate's reference JSON room metadata")
     parser.add_argument("--out", type=Path, default=ROOT / "game/assets/campaign/opening/field_events.json")
     parser.add_argument("--include-crossing", action="store_true", help="include the boat departure and initial island in a separate candidate export")
     args = parser.parse_args()
 
     if args.include_crossing and args.out.resolve() == (ROOT / "game/assets/campaign/opening/field_events.json").resolve():
         parser.error("--include-crossing requires a separate candidate --out")
-    packet = build_package(args.art, with_crossing=args.include_crossing)
+    packet = build_package(args.art, with_crossing=args.include_crossing, package_root=args.package_root,
+                           room_package=args.room_package)
     payload = (json.dumps(packet, separators=(",", ":")) + "\n").encode("utf-8")
     assert len(payload) <= 64 * 1024 * 1024, f"Packet exceeds 64 MiB: {len(payload)}"
     args.out.parent.mkdir(parents=True, exist_ok=True)

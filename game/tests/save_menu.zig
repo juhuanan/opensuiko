@@ -9,7 +9,7 @@ fn hero() field.game_state.Member {
     return .{ .id = "hero", .name = "Hero", .hp = 35, .max_hp = 100, .status = .poisoned, .rune_charges = .{ 1, 0, 0, 0 }, .max_rune_charges = .{ 3, 2, 1, 0 } };
 }
 
-fn content() !std.json.Parsed(field.Package) {
+fn content() !field.ParsedPackage {
     return field.load(allocator, @embedFile("fixtures/room.json"));
 }
 
@@ -17,8 +17,7 @@ test "save and restart restore semantic party state, scene, facing and usable ex
     const package = try content();
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&members) };
-    var game = field.State.init(package.value, &game_progress);
+    var game = field.State.init(package.value, .{ .money = 350, .party = .init(&members) });
     try game.progress.stay(100);
     game.x = 48;
     game.y = 40;
@@ -32,8 +31,7 @@ test "save and restart restore semantic party state, scene, facing and usable ex
     defer allocator.free(bytes);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "\"rune_charges\": [") != null);
     var fresh_members = [_]field.game_state.Member{hero()};
-    var restarted_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&fresh_members) };
-    var restarted = field.State.init(package.value, &restarted_progress);
+    var restarted = field.State.init(package.value, .{ .money = 350, .party = .init(&fresh_members) });
     const loaded = try saves.restore(allocator, io, directory.dir, package.value, &restarted);
     defer loaded.deinit();
     try std.testing.expectEqualStrings("village", package.value.rooms[restarted.room].id);
@@ -56,8 +54,7 @@ test "a failed flush preserves the prior save and removes its temporary file" {
     const package = try content();
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&members) };
-    var game = field.State.init(package.value, &game_progress);
+    var game = field.State.init(package.value, .{ .money = 350, .party = .init(&members) });
     var directory = std.testing.tmpDir(.{ .iterate = true });
     defer directory.cleanup();
     try saves.write(allocator, io, directory.dir, package.value, game);
@@ -84,8 +81,7 @@ test "missing, corrupt, oversized and unsupported saves cannot mutate the game" 
     const package = try content();
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&members) };
-    var game = field.State.init(package.value, &game_progress);
+    var game = field.State.init(package.value, .{ .money = 350, .party = .init(&members) });
     var directory = std.testing.tmpDir(.{});
     defer directory.cleanup();
     try std.testing.expectError(error.FileNotFound, saves.restore(allocator, io, directory.dir, package.value, &game));
@@ -98,7 +94,8 @@ test "missing, corrupt, oversized and unsupported saves cannot mutate the game" 
     try std.testing.expectError(error.SaveTooLarge, saves.decode(allocator, large, package.value));
     try directory.dir.writeFile(io, .{ .sub_path = saves.filename, .data = large });
     try std.testing.expectError(error.StreamTooLong, saves.restore(allocator, io, directory.dir, package.value, &game));
-    var snapshot = try saves.Snapshot.capture(game, package.value);
+    var snapshot_members: [6]field.game_state.Member = undefined;
+    var snapshot = try saves.Snapshot.capture(game, package.value, &snapshot_members);
     snapshot.schema = "suikoden-save/999";
     const future = try std.json.Stringify.valueAlloc(allocator, snapshot, .{});
     defer allocator.free(future);
@@ -114,9 +111,9 @@ test "save references, member IDs and statistics validate before apply or write"
     const package = try content();
     defer package.deinit();
     var members = [_]field.game_state.Member{ hero(), hero() };
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(members[0..1]) };
-    var game = field.State.init(package.value, &game_progress);
-    const original = try saves.Snapshot.capture(game, package.value);
+    var game = field.State.init(package.value, .{ .money = 350, .party = .init(members[0..1]) });
+    var snapshot_members: [6]field.game_state.Member = undefined;
+    const original = try saves.Snapshot.capture(game, package.value, &snapshot_members);
     var bad = original;
     bad.room = "unknown";
     try std.testing.expectError(error.UnknownSaveRoom, bad.apply(package.value, &game));
@@ -124,7 +121,7 @@ test "save references, member IDs and statistics validate before apply or write"
     bad.x = 16;
     try std.testing.expectError(error.InvalidSavePosition, bad.apply(package.value, &game));
     bad = original;
-    bad.party = .init(&members);
+    bad.party = &members;
     try std.testing.expectError(error.DuplicateMember, bad.apply(package.value, &game));
     members[1].id = "other";
     members[1].hp = 101;
@@ -138,7 +135,7 @@ test "save references, member IDs and statistics validate before apply or write"
     members[1].rune_charges[0] = 4;
     try std.testing.expectError(error.InvalidMember, bad.validate(package.value));
     game.remaining = 1;
-    try std.testing.expectError(error.GameBusy, saves.Snapshot.capture(game, package.value));
+    try std.testing.expectError(error.GameBusy, saves.Snapshot.capture(game, package.value, &snapshot_members));
     try std.testing.expectEqual(@as(u32, 350), game.progress.money);
     try std.testing.expectEqual(@as(i32, 8), game.x);
 }
@@ -147,8 +144,7 @@ test "pause waits for arrival, freezes the field and skips unfinished commands" 
     const package = try content();
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&members) };
-    var game = field.State.init(package.value, &game_progress);
+    var game = field.State.init(package.value, .{ .money = 350, .party = .init(&members) });
     var menu = pause.State{};
     _ = menu.tick(package.value, &game, .{ .field = .{ .direction = .up } });
     try std.testing.expectEqual(@as(u16, 5), game.remaining);
@@ -181,8 +177,7 @@ test "save and load require explicit confirmation and emit only once" {
     const package = try content();
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&members) };
-    var game = field.State.init(package.value, &game_progress);
+    var game = field.State.init(package.value, .{ .money = 350, .party = .init(&members) });
     for ([_]pause.Command{ .save, .load }) |command| {
         var menu = pause.State{ .phase = .root, .selected = command };
         const confirm = pause.Input{ .field = .{ .action = true } };
@@ -205,8 +200,7 @@ test "new game requires explicit confirmation and emits once" {
     const package = try content();
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&members) };
-    var game = field.State.init(package.value, &game_progress);
+    var game = field.State.init(package.value, .{ .money = 350, .party = .init(&members) });
     var menu = pause.State{ .phase = .root, .selected = .new_game };
     const confirm = pause.Input{ .field = .{ .action = true } };
     try std.testing.expectEqual(pause.Effect.none, menu.tick(package.value, &game, confirm));
@@ -225,8 +219,7 @@ test "menu input during conversation closes dialogue without opening a menu" {
     const package = try content();
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&members) };
-    var game = field.State.init(package.value, &game_progress);
+    var game = field.State.init(package.value, .{ .money = 350, .party = .init(&members) });
     game.dialogue = .{ .source = .{ .npc = 0 } };
     var menu = pause.State{};
     _ = menu.tick(package.value, &game, .{ .menu = true, .field = .{ .cancel = true } });
@@ -247,9 +240,9 @@ test "six-member saves round-trip and Strength cycles through that party" {
         member.* = hero();
         member.id = id;
     }
-    var game_progress: field.game_state.Progress = .{ .money = 12345, .party = .init(&members) };
-    var game = field.State.init(package.value, &game_progress);
-    const snapshot = try saves.Snapshot.capture(game, package.value);
+    var game = field.State.init(package.value, .{ .money = 12345, .party = .init(&members) });
+    var snapshot_members: [6]field.game_state.Member = undefined;
+    const snapshot = try saves.Snapshot.capture(game, package.value, &snapshot_members);
     const bytes = try std.json.Stringify.valueAlloc(allocator, snapshot, .{});
     defer allocator.free(bytes);
     const parsed = try saves.decode(allocator, bytes, package.value);
@@ -295,8 +288,7 @@ test "a coordinate event commits once, freezes input and survives save restart a
     const package = withEvent(parsed.value, &rooms);
     try package.validate();
     var members = [_]field.game_state.Member{hero()};
-    var game_progress: field.game_state.Progress = .{ .money = 350, .party = .init(&members) };
-    var game = field.State.init(package, &game_progress);
+    var game = field.State.init(package, .{ .money = 350, .party = .init(&members) });
     var menu = pause.State{};
     _ = menu.tick(package, &game, .{ .field = .{ .direction = .down } });
     // Requesting the menu during the final step cannot hide a triggered event.
@@ -307,7 +299,8 @@ test "a coordinate event commits once, freezes input and survives save restart a
     try std.testing.expect(game.progress.story.village_south_exit_reached);
     try std.testing.expectEqual(@as(usize, 0), game.dialogue.?.source.event);
     try std.testing.expectEqualStrings("South exit", game.dialogue.?.name(rooms[0]));
-    try std.testing.expectError(error.GameBusy, saves.Snapshot.capture(game, package));
+    var snapshot_members: [6]field.game_state.Member = undefined;
+    try std.testing.expectError(error.GameBusy, saves.Snapshot.capture(game, package, &snapshot_members));
     game.tick(package, .{ .direction = .right });
     try std.testing.expectEqual(@as(i32, 8), game.x);
     if (game.dialogue) |*dialogue| dialogue.reveal_complete = true;
@@ -320,8 +313,7 @@ test "a coordinate event commits once, freezes input and survives save restart a
     var directory = std.testing.tmpDir(.{});
     defer directory.cleanup();
     try saves.write(allocator, io, directory.dir, package, game);
-    var restarted_progress: field.game_state.Progress = .{ .money = 1, .party = .init(&members) };
-    var restarted = field.State.init(package, &restarted_progress);
+    var restarted = field.State.init(package, .{ .money = 1, .party = .init(&members) });
     const loaded = try saves.restore(allocator, io, directory.dir, package, &restarted);
     defer loaded.deinit();
     try std.testing.expect(restarted.progress.story.village_south_exit_reached);
@@ -361,9 +353,9 @@ test "existing version-one saves retain progress and acquire clear story state o
     const parsed = try content();
     defer parsed.deinit();
     var members = [_]field.game_state.Member{hero()};
-    var game_progress: field.game_state.Progress = .{ .money = 250, .party = .init(&members) };
-    var game = field.State.init(parsed.value, &game_progress);
-    var legacy = try saves.Snapshot.capture(game, parsed.value);
+    var game = field.State.init(parsed.value, .{ .money = 250, .party = .init(&members) });
+    var snapshot_members: [6]field.game_state.Member = undefined;
+    var legacy = try saves.Snapshot.capture(game, parsed.value, &snapshot_members);
     legacy.schema = "suikoden-save/1";
     legacy.story = null;
     const bytes = try std.json.Stringify.valueAlloc(allocator, legacy, .{ .emit_null_optional_fields = false });
@@ -375,7 +367,7 @@ test "existing version-one saves retain progress and acquire clear story state o
     try loaded.value.apply(parsed.value, &game);
     try std.testing.expectEqual(@as(u32, 250), game.progress.money);
     try std.testing.expect(!game.progress.story.village_south_exit_reached);
-    const upgraded = try saves.Snapshot.capture(game, parsed.value);
+    const upgraded = try saves.Snapshot.capture(game, parsed.value, &snapshot_members);
     try std.testing.expectEqualStrings("suikoden-save/3", upgraded.schema);
     try std.testing.expect(upgraded.story != null);
     legacy.schema = "suikoden-save/2";

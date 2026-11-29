@@ -11,10 +11,12 @@ from PIL import Image
 import character_table
 import exp_award
 import growth_rules
+import journey_magic
 import item_tables
 import maindec
 import q_residue
 import export_battle_trial as trial
+from export_va2_battle import AFFINITY_NAMES
 from export_first_room import ROOT, Atlas, source
 
 
@@ -96,14 +98,19 @@ def export(output, roster_override=None):
     background = Image.new('RGB', trial.visuals.SCREEN)
     background.paste(pixels, (0, 0), mask)
     background.save(output / 'floor.png')
-    for enemy in content['enemies']:
+    for enemy, proof in zip(content['enemies'], origin['enemies'], strict=True):
+        record = proof['record_offset']
+        flags = struct.unpack_from('<H', area, record + 38)[0]
+        enemy['fire_affinity'] = AFFINITY_NAMES[area[record + 32]]
+        enemy['death_immune'] = bool(flags & 0x4000)
         enemy['stats']['magic'] = 9 if enemy['id'] == 'bonbon' else 0
         enemy['stats']['luck'] = 12 if enemy['id'] == 'bonbon' else 14
     names = item_tables.spell_names()
-    specs = [(1, 'damage', False, False, 45), (2, 'damage', False, True, 30),
+    specs = [(1, 'damage', False, False, journey_magic.DAMAGE[1][1]),
+             (2, 'damage', False, True, journey_magic.DAMAGE[2][1]),
              (9, 'heal', True, False, 80), (11, 'heal', True, True, 80),
              (30, 'revive', True, False, 50), (15, 'cure', True, False, 80),
-             (13, 'sleep', False, True, 2)]
+             (13, 'sleep', False, True, 1)]
     spells = [dict(id=f'spell_{i}', name=names[i-1], kind=kind, allies=allies,
                    group=group, power=power) for i, kind, allies, group, power in specs]
     spell_indices = {spec[0]: i for i, spec in enumerate(specs)}
@@ -126,16 +133,17 @@ def export(output, roster_override=None):
     unite = q_residue.unites()[0]
     assert unite['members'] == [6, 2] and unite['flags'] == 3
     content['systems'] = dict(spells=spells, runes=runes, magic_thresholds=thresholds, equipment=gear, stat_growth=growth_rules.stat_table(),
-        hp_growth=growth_rules.hp_table(), experience=exp_award.xp_table(),
+        hp_growth=growth_rules.hp_table(), experience=exp_award.xp_table(), sleep_recovery_percent=50,
         unite=dict(name=unite['name'], members=['pahn', 'gremio'], power=2))
     origin['schema'] = 'suikoden-demo-batch-provenance/1'
-    origin['exporter'] = 'export_demo_batch.py v7 + export_battle_trial.py v5'
+    origin['exporter'] = 'export_demo_batch.py v9 + export_battle_trial.py v5'
     origin['rules'] = dict(character_templates='SLUS_002.92 template via character_table.py',
         weapon_ranges='MAIN.EXE weapon metadata +0x56, target builder 0x800EEC20; explicit short/medium/long and front/back rows',
         equipment='MAIN.EXE item records +32: eight signed equipment modifiers',
         growth='MAIN.EXE stat/HP tables via growth_rules.py; 1000 EXP per level',
         experience='MAIN.EXE level-difference table via exp_award.py',
-        spells='MAIN.EXE spell names via item_tables.py; effect definitions below are prototype policies',
+        spells='MAIN.EXE spell names via item_tables.py and Fire powers via journey_magic.py. A_DATA.BIN enemy record +32 supplies Fire affinity.',
+        sleep='A_DATA.BIN enemy record +38 bit0x4000. MAIN.EXE 0x800E6AB8 applies sleep and 0x800F6F58..0x800F6FD8 governs recovery.',
         runes='MAIN.EXE rune table: four ordered spell IDs per rune; initial character rune from SLUS template; spell menu 0x800EF67C independently checked',
         magic_capacity='MAIN.EXE 0x8016A60C: four nine-byte strict thresholds, refill 0x800CA60C',
         escape='MAIN.EXE 0x800EEF58 root labels and 0x800F8464 decision; relative average levels, encounter sign lock, rand%100 >= 51 against stronger enemies',
@@ -143,7 +151,7 @@ def export(output, roster_override=None):
         unite=unite)
     origin['port_choices'] = [
         'Six authored level-five profiles and repeatable scenario presets; source character identities and growth rates.',
-        'Rune effect powers and poison tick remain prototype balance. Rune ownership/spell tiers and MGC-based capacity follow source rules. Rune demos explicitly assign a rune and raised MGC to named casters; other members retain template rune ownership.',
+        'Fire damage and Wind of Sleep use the source rules in the walkthrough. Demo healing powers and poison ticks retain authored balance. Rune ownership, tiers and MGC-based capacity follow source data. Rune demos assign a rune and raised MGC to named casters. Other members retain template rune ownership.',
         'Talisman uses decoded Pahn/Gremio participants and individual target policy; twice-summed damage follows the source helper, while synchronized normal attack tracks remain prototype presentation.',
         'Run/Let go follows original relative-level and random decision rules; Bribe remains disabled and Free Will uses authored legal basic attacks.',
         'Two decoded headgear items are supplied by the test rack; full equipment restrictions, inventory varieties and rune attachment are deferred.',

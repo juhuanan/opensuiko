@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const hq = @import("hq");
 const hq_windows = hq.windows;
 const hq_roster = hq.roster;
@@ -52,11 +53,8 @@ pub const Asset = struct {
     coverage: Coverage,
 };
 
-pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Asset) {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{
-        .allocate = .alloc_always,
-        .ignore_unknown_fields = true,
-    });
+pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Asset) {
+    const parsed = try zon_load.parseWire(Asset, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validate(parsed.value);
     return parsed;
@@ -92,11 +90,8 @@ pub fn validate(asset: Asset) !void {
 pub const RecruitIdentity = struct { recruit_id: u8, portrait_index: u16 };
 pub const RecruitIdentityMap = struct { identities: []const RecruitIdentity };
 
-pub fn openIdentityMap(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(RecruitIdentityMap) {
-    const parsed = try std.json.parseFromSlice(RecruitIdentityMap, allocator, bytes, .{
-        .allocate = .alloc_always,
-        .ignore_unknown_fields = true,
-    });
+pub fn openIdentityMap(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(RecruitIdentityMap) {
+    const parsed = try zon_load.parseWire(RecruitIdentityMap, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     if (parsed.value.identities.len != 108) return error.InvalidRecruitmentIdentityMap;
     var seen_recruit = std.mem.zeroes([108]bool);
@@ -134,7 +129,7 @@ pub const State = struct {
         var result = std.mem.zeroes([108]u8);
         for (self.roster.snapshot.members, 0..) |maybe, index| {
             if (maybe == null or !self.roster.snapshot.eligible[index]) continue;
-            const member = maybe.?;
+            const member = maybe.?.owned.member;
             for (packet.profiles) |profile| {
                 if (std.mem.eql(u8, profile.id, member.id)) {
                     if (profile.source_character_id < result.len) result[profile.source_character_id] |= 1;

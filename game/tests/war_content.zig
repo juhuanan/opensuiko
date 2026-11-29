@@ -1,8 +1,8 @@
 const std = @import("std");
 const content = @import("war_content");
 
-fn load() !std.json.Parsed(content.Manifest) {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/content_manifest.json", std.testing.allocator, .limited(content.max_json_bytes));
+fn load() !content.ParsedManifest {
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/content_manifest.zon", std.testing.allocator, .limited(content.max_json_bytes));
     defer std.testing.allocator.free(bytes);
     return content.load(std.testing.allocator, bytes);
 }
@@ -31,9 +31,9 @@ test "map and missing-resource failures are explicit" {
 }
 
 test "embedded resource hashes are checked" {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/content_manifest.json", std.testing.allocator, .limited(content.max_json_bytes));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/content_manifest.zon", std.testing.allocator, .limited(content.max_json_bytes));
     defer std.testing.allocator.free(bytes);
-    const marker = "\"data_sha256\": \"";
+    const marker = ".data_sha256 = \"";
     const start = std.mem.indexOf(u8, bytes, marker).? + marker.len;
     bytes[start] = if (bytes[start] == '0') '1' else '0';
     try std.testing.expectError(error.InvalidWarResourceData, content.load(std.testing.allocator, bytes));

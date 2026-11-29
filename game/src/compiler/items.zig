@@ -1,0 +1,1436 @@
+//! Native shop/items compiler -- the Zig counterpart of
+//! `kit/tools/export_shop.py` (+ the `item_tables.py`, `preparation.py`,
+//! `battle_bin.py` and `journey_battle.py` slices it consumes). The Python
+//! exporter stays the reference oracle; `make test-items-compiler`
+//! regenerates both reference files from the same disc and `cmp`s them
+//! against this output byte-for-byte.
+//!
+//! Sources are pinned: VB6.BIN (shop room 9's stock table and greeting,
+//! LBA/size/sha256 in the pins below), MAIN.EXE (the item-id pointer table
+//! at 0x80167658 with 179 records, the rune mapping at 0x8016B080, the
+//! sine table at 0x801765BC, and the lifecycle word pins), and BATTLE.BIN
+//! (section 0's f-table record 5, the non-looping balloon burst).
+//!
+//! The float particle tables are exact dyadic rationals (k / 4096 and
+//! k / 8192); they are computed as exact integer numerators and printed
+//! through the JSON writer's `dyadic` formatter, which reproduces Python's
+//! float repr for these magnitudes without any float arithmetic.
+
+const std = @import("std");
+const disc = @import("disc.zig");
+const item_ids = @import("item_ids.zig");
+const text = @import("text.zig");
+const zon = @import("zon_fmt.zig");
+
+// DATA/02_AREA.B/VB6.BIN -- the shop room's overlay (same source as the
+// inn compiler's pin, recorded in game/assets/inn.provenance.json).
+const vb6_lba = 62561;
+const vb6_size = 458655;
+const vb6_sha256 = "3f67b5fe69b6fd591a1e7ebab5934cf7ceab6b7f5bdb1f090146b51ce3fc1f6a";
+
+// MAIN.EXE -- the headerless PS-X EXE image at base 0x800C0800.
+const main_lba = 17976;
+const main_size = 757760;
+const main_header = 2048;
+/// MAIN.EXE -- the headerless PS-X EXE image at base 0x800C0800 (shared
+/// by every MAIN-table compiler module).
+pub const main_base: u32 = 0x800C0800;
+const main_body_sha256 = "e123263c3046a7283d8ca26598185672ed3f8de72d97f5efb0ee8e88ccaa55fa";
+
+// DATA/00_INIT/BATTLE.BIN -- section 0's f-table record 5 holds the
+// balloon burst animation record.
+const battle_lba = 18698;
+const battle_size = 91451;
+const battle_base: u32 = 0x800AA000;
+
+// The item-id -> record pointer array and its bounded region
+// (item_tables.py: 181 words, ids 1..179).
+const item_ptr_table: u32 = 0x80167658;
+const item_region_lo: u32 = 0x801686CC;
+const item_region_hi: u32 = 0x8016A0E0;
+const item_ptr_last = 179;
+
+// Per-record field offsets (item_tables.py).
+const item_price_off = 0x18;
+const item_class_off = 0x1C;
+const item_kind_off = 0x1E;
+
+// Per-class handler table, indexed by the class byte.
+const handler_table: u32 = 0x80167928;
+
+// The rune mapping table (29 rows after the sentinel) and the rune
+// pointer table its rows index into.
+const rune_mapping_table: u32 = 0x8016B080;
+const rune_pointer_table: u32 = 0x8016A0E0;
+
+// The shared Q12 sine table effect_sine reads.
+const sine_table: u32 = 0x801765BC;
+
+// Appraiser: the fee immediate and the per-band "unidentified" labels.
+const appraisal_fee_word: u32 = 0x800DBC58;
+const appraisal_fee_immediate: u32 = 0x2442FE0C;
+const appraisal_labels = [3]struct { band: u16, label: u32 }{
+    .{ .band = 0x1000, .label = 0x8016BC68 },
+    .{ .band = 0x2000, .label = 0x8016BC70 },
+    .{ .band = 0x4000, .label = 0x8016BC7C },
+};
+
+// The shop service script in room 9's third entity stream, pinned like
+// the inn compiler pins its script.
+const shop_script_bytes = [4]u8{ 0x43, 0x02, 0x00, 0xFD };
+const shop_room = 9;
+const shop_entity = 2;
+const entity_stride = 24;
+const stock_ids = [4]u8{ 25, 72, 71, 143 };
+
+// Shared item-battle lifecycle words, validated on every battle_use call.
+const shared_lifecycle_words = [13]struct { addr: u32, word: u32 }{
+    .{ .addr = 0x800F0788, .word = 0x24C6C2F0 },
+    .{ .addr = 0x800F082C, .word = 0x24C6C314 },
+    .{ .addr = 0x800F08F4, .word = 0x24C6C390 },
+    .{ .addr = 0x800F09C4, .word = 0x24C6C3B8 },
+    .{ .addr = 0x800F247C, .word = 0x3402001E },
+    .{ .addr = 0x800F2784, .word = 0x2442FFFC },
+    .{ .addr = 0x800F278C, .word = 0x28420081 },
+    .{ .addr = 0x800F2938, .word = 0x3402001E },
+    .{ .addr = 0x800F29D0, .word = 0x2442FFFF },
+    .{ .addr = 0x800F2CD8, .word = 0x3063FFFE },
+    .{ .addr = 0x800F2F18, .word = 0x34050005 },
+    .{ .addr = 0x800F2F44, .word = 0x14400007 },
+    .{ .addr = 0x800F2F54, .word = 0x24423084 },
+};
+
+const ConsumablePin = struct {
+    item_id: u8,
+    stable_id: []const u8,
+    heal_hp: u32,
+    cure: ?[]const u8,
+    field_effect: u32,
+    battle_callback: u32,
+};
+
+const consumable_pins = [4]ConsumablePin{
+    .{ .item_id = 25, .stable_id = "medicine", .heal_hp = 100, .cure = null, .field_effect = 0x800D0B74, .battle_callback = 0x800F0708 },
+    .{ .item_id = 26, .stable_id = "antitoxin", .heal_hp = 0, .cure = "poison", .field_effect = 0x800D0C08, .battle_callback = 0x800F0850 },
+    .{ .item_id = 71, .stable_id = "needle", .heal_hp = 0, .cure = "balloon", .field_effect = 0x800D0C60, .battle_callback = 0x800F0920 },
+    .{ .item_id = 72, .stable_id = "mega_medicine", .heal_hp = 500, .cure = null, .field_effect = 0x800D0CD8, .battle_callback = 0x800F07AC },
+};
+
+// Dragon seal incense (item 80): the whole record is pinned.
+const dragon_item_id = 80;
+const dragon_name = "Dragon seal incense";
+const dragon_price: u32 = 0;
+const dragon_flags: u16 = 12;
+const dragon_uses: u8 = 0;
+const dragon_kind: u8 = 11;
+const dragon_callback: u32 = 0x800F09F0;
+const dragon_lifecycle_words = [8]struct { addr: u32, word: u32 }{
+    .{ .addr = 0x800D1268, .word = 0x2463AB28 },
+    .{ .addr = 0x800F0AD4, .word = 0x24C6C3DC },
+    .{ .addr = 0x800F0AD8, .word = 0x0C038E08 },
+    .{ .addr = 0x800F21F8, .word = 0x1062000D },
+    .{ .addr = 0x800F21FC, .word = 0x2402FFCE },
+    .{ .addr = 0x800F2230, .word = 0xAE830000 },
+    .{ .addr = 0x800F2238, .word = 0x2631C380 },
+    .{ .addr = 0x800F5270, .word = 0x18400009 },
+};
+const dragon_recipient: u32 = 0x8016C3DC;
+const dragon_help: u32 = 0x8016AB28;
+
+// Sacrificial Buddha (item 83): the record and the whole KO lifecycle are
+// pinned; the words table doubles as the provenance "words" map.
+const buddha_item_id = 83;
+const buddha_name = "Sacrificial Buddha";
+const buddha_price: u32 = 5000;
+const buddha_flags: u16 = 0;
+const buddha_uses: u8 = 1;
+const buddha_kind: u8 = 0;
+const buddha_callback: u32 = 0;
+const buddha_recipient: u32 = 0x8016C400;
+const buddha_help = "only during battles";
+
+const buddha_words = [49]struct { addr: u32, word: u32 }{
+    .{ .addr = 0x800E0A7C, .word = 0x0C038D63 },
+    .{ .addr = 0x800E0A9C, .word = 0x1C600009 },
+    .{ .addr = 0x800E0AAC, .word = 0x14400029 },
+    .{ .addr = 0x800E0AB4, .word = 0x0C038B24 },
+    .{ .addr = 0x800E2CB4, .word = 0x34020004 },
+    .{ .addr = 0x800E2CF0, .word = 0x34060053 },
+    .{ .addr = 0x800E2D08, .word = 0x0C032902 },
+    .{ .addr = 0x800E2D18, .word = 0x24C6C400 },
+    .{ .addr = 0x800E2D24, .word = 0x08038B65 },
+    .{ .addr = 0x800E2D48, .word = 0x0C0381DE },
+    .{ .addr = 0x800E2D54, .word = 0x2A020009 },
+    .{ .addr = 0x800E2D7C, .word = 0xA0430045 },
+    .{ .addr = 0x8016BB88, .word = 0x800F3170 },
+    .{ .addr = 0x8016BB8C, .word = 0x800F32D4 },
+    .{ .addr = 0x800F31FC, .word = 0x90450000 },
+    .{ .addr = 0x800F3214, .word = 0x34050080 },
+    .{ .addr = 0x800E1F50, .word = 0x0C038811 },
+    .{ .addr = 0x800E2050, .word = 0xA0850000 },
+    .{ .addr = 0x800E206C, .word = 0xA0800002 },
+    .{ .addr = 0x800F3218, .word = 0x34630004 },
+    .{ .addr = 0x800F3224, .word = 0x00003021 },
+    .{ .addr = 0x800F3228, .word = 0x00003821 },
+    .{ .addr = 0x800F3234, .word = 0x2A220004 },
+    .{ .addr = 0x800F3270, .word = 0x3C020003 },
+    .{ .addr = 0x800F3274, .word = 0x34422000 },
+    .{ .addr = 0x800F3280, .word = 0x3402003C },
+    .{ .addr = 0x800F32A0, .word = 0x24421DA4 },
+    .{ .addr = 0x800F1E18, .word = 0x2442FFFF },
+    .{ .addr = 0x800F1E1C, .word = 0x1C400011 },
+    .{ .addr = 0x800F1E24, .word = 0x340200FF },
+    .{ .addr = 0x800F1E4C, .word = 0x24421FCC },
+    .{ .addr = 0x800F19DC, .word = 0x0043001A },
+    .{ .addr = 0x800F19C8, .word = 0xAE200154 },
+    .{ .addr = 0x800F1A18, .word = 0x001310C0 },
+    .{ .addr = 0x800F1A54, .word = 0x0C05423B },
+    .{ .addr = 0x800F1A64, .word = 0x00031B03 },
+    .{ .addr = 0x800F1A98, .word = 0x0C054204 },
+    .{ .addr = 0x800F1AA8, .word = 0x00031B03 },
+    .{ .addr = 0x800F1AC0, .word = 0xAE400008 },
+    .{ .addr = 0x800F20BC, .word = 0x2442FFFC },
+    .{ .addr = 0x800F20C4, .word = 0x28420081 },
+    .{ .addr = 0x800F20E0, .word = 0x34020063 },
+    .{ .addr = 0x800F20F8, .word = 0x0C038ACF },
+    .{ .addr = 0x800F3344, .word = 0x000517C2 },
+    .{ .addr = 0x800F3348, .word = 0x00A22821 },
+    .{ .addr = 0x800F334C, .word = 0x00052843 },
+    .{ .addr = 0x800F3350, .word = 0x0C038595 },
+    .{ .addr = 0x800E16E8, .word = 0x30428000 },
+    .{ .addr = 0x800E177C, .word = 0xA462004E },
+};
+
+// Trade goods: straight item records with zero class flags and a price.
+const trade_good_ids = [6]u8{ 100, 101, 160, 161, 162, 163 };
+
+const op_len_hw = @import("actor_script.zig").op_len_hw;
+
+pub const Error = error{
+    SourceDigestMismatch,
+    SourceShort,
+    PointerOutsideSource,
+    ShopServiceChanged,
+    ShopStockChanged,
+    UnsupportedItemDescriptor,
+    ItemCallbackChanged,
+    ItemLifecycleChanged,
+    UnsupportedFieldItemEffect,
+    DragonRecordChanged,
+    DragonLifecycleChanged,
+    DragonRecipientChanged,
+    DragonHelpChanged,
+    BuddhaRecordChanged,
+    BuddhaLifecycleChanged,
+    BuddhaRecipientChanged,
+    BuddhaHelpChanged,
+    UnsupportedItemFlags,
+    UnexpectedTradeGood,
+    NameNotText,
+    ScriptOutsideSource,
+    UnsupportedScriptOp,
+    UnterminatedScript,
+    NegativeInlineOperand,
+    ScriptMismatch,
+    BalloonBurstChanged,
+    BattleSectionChanged,
+    BattlePointerOutside,
+    EmptyDescriptor,
+    DyadicOverflow,
+};
+
+fn readU16(data: []const u8, offset: usize) !u16 {
+    if (offset + 2 > data.len) return error.SourceShort;
+    return std.mem.readInt(u16, data[offset..][0..2], .little);
+}
+
+fn readU32(data: []const u8, offset: usize) !u32 {
+    if (offset + 4 > data.len) return error.SourceShort;
+    return std.mem.readInt(u32, data[offset..][0..4], .little);
+}
+
+fn toOffset(base: u32, address: u32, size: usize) !usize {
+    if (address < base) return error.PointerOutsideSource;
+    const offset: usize = @intCast(address - base);
+    if (offset >= size) return error.PointerOutsideSource;
+    return offset;
+}
+
+/// MAIN.EXE body access (maindec.mword semantics).
+fn mword(body: []const u8, va: u32) !u32 {
+    return readU32(body, try toOffset(main_base, va, body.len));
+}
+
+fn mhalf(body: []const u8, va: u32) !u16 {
+    return readU16(body, try toOffset(main_base, va, body.len));
+}
+
+/// `item_tables.name_at`: the NUL-terminated game-text name at `addr`, or
+/// null when the bytes are not a name.
+fn nameAt(allocator: std.mem.Allocator, body: []const u8, va: u32, limit: usize) !?[]const u8 {
+    const start = try toOffset(main_base, va, body.len);
+    if (!text.isTextByte(body[start])) return null;
+    var end = start;
+    while (end < start + limit and end < body.len and text.isTextByte(body[end])) end += 1;
+    if (end >= start + limit or end >= body.len or body[end] != 0 or end - start < 3) return null;
+    const decoded = try text.decodeText(allocator, body, start);
+    if (decoded.len == 0) return null;
+    const first = decoded[0];
+    const alnum = (first >= 'a' and first <= 'z') or (first >= 'A' and first <= 'Z') or (first >= '0' and first <= '9');
+    if (!alnum) return null;
+    return decoded;
+}
+
+/// `preparation.stable_id`: lowercase, non [a-z0-9] runs collapsed to '_',
+/// leading and trailing '_' stripped.
+pub fn stableId(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    // The trimmed view is duped before this defer frees the scratch buffer.
+    defer out.deinit(allocator);
+    for (name) |c| {
+        const lower = std.ascii.toLower(c);
+        const alphanumeric = (lower >= 'a' and lower <= 'z') or (lower >= '0' and lower <= '9');
+        if (alphanumeric) {
+            try out.append(allocator, lower);
+        } else if (out.items.len > 0 and out.items[out.items.len - 1] != '_') {
+            try out.append(allocator, '_');
+        }
+    }
+    var result: []const u8 = out.items;
+    while (result.len > 0 and result[result.len - 1] == '_') result = result[0 .. result.len - 1];
+    while (result.len > 0 and result[0] == '_') result = result[1..];
+    return allocator.dupe(u8, result);
+}
+
+const ItemRecord = struct {
+    id: u16,
+    addr: u32,
+    name: []const u8,
+    price: u32,
+    /// The full class word at +0x1C: equipment bits 0xE0, appraisal bands
+    /// 0x7000, and the usable/target/battle bits 2/4/8.
+    flags: u16,
+    class: u8,
+    kind: u16,
+};
+
+/// `item_tables.items()`: the 179 item records in id order.
+pub fn itemRecords(allocator: std.mem.Allocator, body: []const u8) ![]ItemRecord {
+    const records = try allocator.alloc(ItemRecord, item_ptr_last);
+    for (0..item_ptr_last) |i| {
+        const addr = try mword(body, item_ptr_table + 4 * @as(u32, @intCast(i + 1)));
+        if (addr < item_region_lo or addr >= item_region_hi) return error.PointerOutsideSource;
+        const name = (try nameAt(allocator, body, addr, 0x18)) orelse return error.NameNotText;
+        records[i] = .{
+            .id = @intCast(i + 1),
+            .addr = addr,
+            .name = name,
+            .price = try mword(body, addr + item_price_off),
+            .flags = try mhalf(body, addr + item_class_off),
+            .class = @truncate(try mhalf(body, addr + item_class_off)),
+            .kind = try mhalf(body, addr + item_kind_off),
+        };
+    }
+    return records;
+}
+
+const RuneBinding = struct {
+    rune: u16,
+    pointer: u32,
+    crystal: u16,
+    id: []const u8,
+    name: []const u8,
+    price: u32,
+    restricted: bool,
+};
+
+/// `preparation.rune_bindings()`: the 29 mapping rows after the sentinel.
+fn runeBindings(allocator: std.mem.Allocator, body: []const u8) ![]RuneBinding {
+    const bindings = try allocator.alloc(RuneBinding, 29);
+    for (1..30) |index| {
+        const row_offset = try toOffset(main_base, rune_mapping_table, body.len);
+        const rune = try readU16(body, row_offset + index * 4);
+        const crystal = try readU16(body, row_offset + index * 4 + 2);
+        const pointer = try mword(body, rune_pointer_table + 4 * @as(u32, rune));
+        const item_pointer = try mword(body, item_ptr_table + 4 * @as(u32, crystal));
+        const name = (try nameAt(allocator, body, item_pointer, 24)) orelse return error.NameNotText;
+        bindings[index - 1] = .{
+            .rune = rune,
+            .pointer = pointer,
+            .crystal = crystal,
+            .id = try stableId(allocator, name),
+            .name = name,
+            .price = try mword(body, item_pointer + item_price_off),
+            .restricted = (try mhalf(body, pointer + 22)) & 0x8000 != 0,
+        };
+    }
+    return bindings;
+}
+
+const ScriptCommand = struct { op: u16, args: []const i16 };
+
+/// `journey_battle.script_at`: the connected actor script at `offset`.
+fn scriptAt(allocator: std.mem.Allocator, body: []const u8, offset: usize) ![]ScriptCommand {
+    var commands: std.ArrayList(ScriptCommand) = .empty;
+    errdefer commands.deinit(allocator);
+    var cursor = offset;
+    for (0..512) |_| {
+        if (cursor + 2 > body.len) return error.ScriptOutsideSource;
+        const op = try readU16(body, cursor);
+        if (op <= 2) {
+            try commands.append(allocator, .{ .op = op, .args = &.{} });
+            return commands.toOwnedSlice(allocator);
+        }
+        if (op == 36) {
+            // A tail dispatch ends this contiguous stream.
+            if (cursor + 4 > body.len) return error.ScriptOutsideSource;
+            const arg = std.mem.readInt(i16, body[cursor + 2 ..][0..2], .little);
+            try commands.append(allocator, .{ .op = op, .args = try allocator.dupe(i16, &.{arg}) });
+            return commands.toOwnedSlice(allocator);
+        }
+        const length: usize = switch (op) {
+            42 => blk: {
+                if (cursor + 4 > body.len) return error.ScriptOutsideSource;
+                const count: i16 = std.mem.readInt(i16, body[cursor + 2 ..][0..2], .little);
+                if (count < 0) return error.NegativeInlineOperand;
+                break :blk @intCast(2 + count);
+            },
+            else => blk: {
+                if (op >= op_len_hw.len) return error.UnsupportedScriptOp;
+                break :blk (op_len_hw[op]) orelse return error.UnsupportedScriptOp;
+            },
+        };
+        if (cursor + 2 * length > body.len) return error.ScriptOutsideSource;
+        const args = try allocator.alloc(i16, length - 1);
+        for (args, 0..) |*arg, i| arg.* = std.mem.readInt(i16, body[cursor + 2 + 2 * i ..][0..2], .little);
+        try commands.append(allocator, .{ .op = op, .args = args });
+        if (op <= 1) return commands.toOwnedSlice(allocator);
+        cursor += 2 * length;
+    }
+    return error.UnterminatedScript;
+}
+
+fn expectScript(actual: []const ScriptCommand, expected: []const [3]i16) !void {
+    // expected rows: { op, first arg, second arg or sentinel } -- only the
+    // scripts the shop pins are compared, and they are fully specified.
+    if (actual.len != expected.len) return error.ScriptMismatch;
+    for (actual, expected) |command, want| {
+        if (command.op != want[0]) return error.ScriptMismatch;
+        if (command.op == 0) {
+            if (command.args.len != 0) return error.ScriptMismatch;
+            continue;
+        }
+        if (command.args.len < 1 or command.args[0] != want[1]) return error.ScriptMismatch;
+        if (want[2] != -1 and (command.args.len < 2 or command.args[1] != want[2])) return error.ScriptMismatch;
+    }
+}
+
+const dragon_script = [_][3]i16{
+    .{ 15, 0, 1 },   .{ 30, 2, -1 }, .{ 35, 0, 9 }, .{ 34, 1290, -1 },
+    .{ 31, 99, -1 }, .{ 3, 1, -1 },  .{ 16, 0, 1 }, .{ 0, 0, 0 },
+};
+
+const buddha_script = [_][3]i16{
+    .{ 15, 0, 1 },  .{ 4, 3, -1 },     .{ 3, 15, -1 },  .{ 30, 0, -1 },
+    .{ 35, 0, 6 },  .{ 34, 2068, -1 }, .{ 31, 99, -1 }, .{ 3, 1, -1 },
+    .{ 30, 0, -1 }, .{ 35, 0, 7 },     .{ 31, 99, -1 }, .{ 4, 2, -1 },
+    .{ 3, 10, -1 }, .{ 4, 0, -1 },     .{ 16, 0, 1 },   .{ 0, 0, 0 },
+};
+
+/// The Q12 sine lookup `export_spell_scenes.effect_sine` reads.
+fn effectSine(body: []const u8, angle_in: u32) !i32 {
+    const angle = angle_in & 4095;
+    const sign: i32 = if (angle > 2048) -1 else 1;
+    const mirrored: u32 = if (angle > 2048) angle - 2048 else angle;
+    const index: u32 = if (mirrored <= 1024) mirrored else 2048 - mirrored;
+    const offset = try toOffset(main_base, sine_table + 2 * index, body.len);
+    const value: i32 = std.mem.readInt(i16, body[offset..][0..2], .little);
+    return sign * value;
+}
+
+/// `battle_bin` section 0's f-table record 5: the balloon's non-looping
+/// burst duration in animation updates.
+fn balloonBurstDuration(battle: []const u8) !u32 {
+    const master = try readU32(battle, 0);
+    const header = try toOffset(battle_base, master, battle.len);
+    if (header + 0x18 > battle.len) return error.BattlePointerOutside;
+    // The recorded section-0 contract (test_battle_bin.py).
+    if (battle[header + 4] != 3 or battle[header + 5] != 0x83) return error.BattleSectionChanged;
+    const f_table = try toOffset(battle_base, try readU32(battle, header + 8 + 4 * 3), battle.len);
+    const frame = try toOffset(battle_base, try readU32(battle, f_table + 5 * 4), battle.len);
+    if (frame + 8 > battle.len) return error.BattlePointerOutside;
+    if (battle[frame] != 2 or battle[frame + 1] != 1 or battle[frame + 2] != 1 or battle[frame + 3] != 0) {
+        return error.BalloonBurstChanged;
+    }
+    var duration: u32 = 0;
+    for (0..battle[frame]) |i| {
+        const step = battle[frame + 5 + 2 * i];
+        duration += if (step == 0) 256 else step;
+    }
+    return duration;
+}
+
+const ItemRecordView = struct {
+    name: []const u8,
+    price: u32,
+    flags: u16,
+    uses: u8,
+    kind: u8,
+    battle: u32,
+};
+
+/// One 36-byte item record via the id pointer table.
+fn itemRecord(allocator: std.mem.Allocator, body: []const u8, item_id: u32) !ItemRecordView {
+    const pointer = try mword(body, item_ptr_table + 4 * item_id);
+    const offset = try toOffset(main_base, pointer, body.len);
+    if (offset + 36 > body.len) return error.SourceShort;
+    const record = body[offset .. offset + 36];
+    return .{
+        .name = try text.decodeText(allocator, record, 0),
+        .price = try readU32(record, item_price_off),
+        .flags = try readU16(record, item_class_off),
+        .uses = record[item_kind_off],
+        .kind = record[item_kind_off + 1],
+        .battle = try readU32(record, item_class_off + 4),
+    };
+}
+
+pub const Output = struct {
+    rules: []const u8,
+    provenance: []const u8,
+};
+
+/// Extract and validate the headerless MAIN.EXE image (shared by the item
+/// ledger compiler).
+pub fn mainBody(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![]const u8 {
+    const exe = try image.extract(io, allocator, main_lba, main_size);
+    if (exe.len <= main_header) return error.SourceShort;
+    const body = exe[main_header..];
+    if (!sha256Matches(body, main_body_sha256)) return error.SourceDigestMismatch;
+    return body;
+}
+
+/// The whole MAIN.EXE file image (header included), for file-level pins.
+pub fn mainFile(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![]const u8 {
+    return image.extract(io, allocator, main_lba, main_size);
+}
+
+/// Compile both reference files straight off the disc image.
+pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype) !Output {
+    const vb6 = try image.extract(io, allocator, vb6_lba, vb6_size);
+    if (!sha256Matches(vb6, vb6_sha256)) return error.SourceDigestMismatch;
+    const exe = try image.extract(io, allocator, main_lba, main_size);
+    if (exe.len <= main_header) return error.SourceShort;
+    const body = exe[main_header..];
+    if (!sha256Matches(body, main_body_sha256)) return error.SourceDigestMismatch;
+    const battle = try image.extract(io, allocator, battle_lba, battle_size);
+    return compileFromSources(allocator, vb6, body, battle);
+}
+
+fn sha256Matches(data: []const u8, expected: []const u8) bool {
+    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(data, &digest, .{});
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    return std.mem.eql(u8, &hex, expected);
+}
+
+pub const Shop = struct {
+    script_offset: usize,
+    context_offset: usize,
+    stock_offset: usize,
+    greeting_offset: usize,
+    greeting: []const u8,
+    medicine: ItemRecordView,
+    medicine_addr: u32,
+    field_effect: u32,
+};
+
+/// The VB6 side: room 9's shop service script, stock table and greeting.
+fn compileShop(allocator: std.mem.Allocator, vb6: []const u8) !Shop {
+    const root = try pointerAt(vb6, 0);
+    const rooms = try pointerAt(vb6, root + 8);
+    const room_offset = rooms + shop_room * 16;
+    if (room_offset + 8 > vb6.len) return error.SourceShort;
+    const entity_count = vb6[room_offset + 4];
+    if (entity_count <= shop_entity) return error.SourceShort;
+    const entities = try pointerAt(vb6, room_offset);
+    const entity = entities + shop_entity * entity_stride;
+    if (entity + entity_stride > vb6.len) return error.SourceShort;
+    const script = try pointerAt(vb6, entity + 0x14);
+    if (script + shop_script_bytes.len > vb6.len) return error.SourceShort;
+    if (!std.mem.eql(u8, vb6[script .. script + shop_script_bytes.len], &shop_script_bytes)) return error.ShopServiceChanged;
+
+    const arguments = try pointerAt(vb6, root + 16);
+    const context = try pointerAt(vb6, arguments + 12);
+    const stock = try pointerAt(vb6, context);
+    var ids: [stock_ids.len]u8 = undefined;
+    for (0..stock_ids.len) |i| {
+        if (stock + i >= vb6.len) return error.SourceShort;
+        ids[i] = vb6[stock + i];
+    }
+    if (stock + stock_ids.len < vb6.len and vb6[stock + stock_ids.len] != 0) return error.ShopStockChanged;
+    if (!std.mem.eql(u8, &ids, &stock_ids)) return error.ShopStockChanged;
+    const greeting_offset = try pointerAt(vb6, context + 4);
+    const greeting = try text.decodeText(allocator, vb6, greeting_offset);
+    return .{
+        .script_offset = script,
+        .context_offset = context,
+        .stock_offset = stock,
+        .greeting_offset = greeting_offset,
+        .greeting = greeting,
+        .medicine = undefined,
+        .medicine_addr = 0,
+        .field_effect = 0,
+    };
+}
+
+fn pointerAt(data: []const u8, offset: usize) !usize {
+    const address = try readU32(data, offset);
+    if (address < 0x80010000) return error.PointerOutsideSource;
+    const target: usize = @intCast(address - 0x80010000);
+    if (target >= data.len) return error.PointerOutsideSource;
+    return target;
+}
+
+fn compileFromSources(allocator: std.mem.Allocator, vb6: []const u8, body: []const u8, battle: []const u8) !Output {
+    var shop = try compileShop(allocator, vb6);
+
+    // The medicine record anchors the shop's field-item effect.
+    shop.medicine = try itemRecord(allocator, body, stock_ids[0]);
+    shop.medicine_addr = try mword(body, item_ptr_table + 4 * stock_ids[0]);
+    const medicine_handler = try mword(body, handler_table + 4 * @as(u32, shop.medicine.kind));
+    if (shop.medicine.flags & 12 != 12 or medicine_handler != consumable_pins[0].field_effect or
+        try mword(body, medicine_handler + 0x3C) != 0x24420064)
+    {
+        return error.UnsupportedFieldItemEffect;
+    }
+    shop.field_effect = medicine_handler;
+
+    const records = try itemRecords(allocator, body);
+    const bindings = try runeBindings(allocator, body);
+    const burst_duration = try balloonBurstDuration(battle);
+
+    // The consumable battle effects (particles as exact dyadics).
+    var consumables: std.ArrayList(Consumable) = .empty;
+    var consumable_proofs: std.ArrayList(ConsumableProof) = .empty;
+    for (consumable_pins) |pin| {
+        const record = try itemRecord(allocator, body, pin.item_id);
+        const handler = try mword(body, handler_table + 4 * @as(u32, record.kind));
+        if (record.flags & 12 != 12 or handler != pin.field_effect) return error.UnsupportedItemDescriptor;
+        try consumables.append(allocator, .{
+            .id = pin.stable_id,
+            .name = record.name,
+            .price = record.price,
+            .uses = record.uses,
+            .heal_hp = pin.heal_hp,
+            .cure = pin.cure,
+            .battle = try battleUse(allocator, body, pin.item_id, record.battle, burst_duration),
+        });
+        try consumable_proofs.append(allocator, .{
+            .id = pin.stable_id,
+            .item_id = pin.item_id,
+            .record = try mword(body, item_ptr_table + 4 * @as(u32, pin.item_id)),
+            .field_effect = handler,
+            .battle_callback = record.battle,
+        });
+    }
+
+    // Dragon seal incense: the whole record is pinned.
+    const dragon = try itemRecord(allocator, body, dragon_item_id);
+    if (!std.mem.eql(u8, dragon.name, dragon_name) or dragon.price != dragon_price or
+        dragon.flags != dragon_flags or dragon.uses != dragon_uses or dragon.kind != dragon_kind or
+        dragon.battle != dragon_callback) return error.DragonRecordChanged;
+    for (dragon_lifecycle_words) |pin| {
+        if (try mword(body, pin.addr) != pin.word) return error.DragonLifecycleChanged;
+    }
+    const dragon_commands = try scriptAt(allocator, body, try toOffset(main_base, dragon_recipient, body.len));
+    try expectScript(dragon_commands, &dragon_script_pinned);
+    const dragon_help_text = try text.decodeText(allocator, body, try toOffset(main_base, dragon_help_addr, body.len));
+    if (std.mem.indexOf(u8, dragon_help_text, "only during battles") == null) return error.DragonHelpChanged;
+
+    const reusable = Reusable{
+        .id = "dragon_seal_incense",
+        .name = dragon.name,
+        .price = dragon.price,
+        .uses = dragon.uses,
+        .heal_hp = 50,
+        .cure = null,
+        .field_usable = false,
+        .battle = try battleUse(allocator, body, dragon_item_id, dragon.battle, burst_duration),
+    };
+
+    // Sacrificial Buddha: record pins, lifecycle pins, recipient script.
+    const buddha = try itemRecord(allocator, body, buddha_item_id);
+    if (!std.mem.eql(u8, buddha.name, buddha_name) or buddha.price != buddha_price or
+        buddha.flags != buddha_flags or buddha.uses != buddha_uses or buddha.kind != buddha_kind or
+        buddha.battle != buddha_callback) return error.BuddhaRecordChanged;
+    for (buddha_words) |pin| {
+        if (try mword(body, pin.addr) != pin.word) return error.BuddhaLifecycleChanged;
+    }
+    const recipient = try scriptAt(allocator, body, try toOffset(main_base, buddha_recipient, body.len));
+    try expectScript(recipient, &buddha_script_pinned);
+    const buddha_help_decoded = try text.decodeText(allocator, body, try toOffset(main_base, buddha_help_addr, body.len));
+    if (std.mem.indexOf(u8, buddha_help_decoded, buddha_help) == null) return error.BuddhaHelpChanged;
+
+    // The timers are measured from script installation (age 0).
+    const birth: u32 = @intCast(15 + 1);
+    const move_start = birth + 2;
+    const timer: u32 = (try mword(body, 0x800F3280)) & 0xFFFF;
+    const fade_start = birth + timer + 2;
+    const white_end = fade_start + (255 - 128 + 3) / 4 - 1;
+    const pending = white_end + 3;
+    const revival = Revival{
+        .id = "sacrificial_buddha",
+        .name = buddha.name,
+        .price = 5000,
+        .hp_divisor = 2,
+        .clone_birth = birth,
+        .clone_motion_start = move_start,
+        .clone_motion_stop = fade_start - 1,
+        .clone_release = white_end + 1,
+        .white_start = fade_start,
+        .white_end = white_end,
+        .pending_delay = pending,
+        .impact_delay = pending + 1,
+        .recovery_start = pending + 1,
+        .release_delay = pending + 1 + 10,
+        .particle_tint = .{ 128, 0, 0 },
+        .particle_plane_z = 0,
+        .particles = try buddhaParticles(allocator, body, timer),
+    };
+
+    const appraisals = try appraisalRows(allocator, body, records);
+    const goods = try goodsRows(allocator, body, records, bindings, appraisals.rows);
+
+    // The fourth stock id (143) is the counter rune's crystal.
+    var counter_crystal_id: []const u8 = "";
+    for (bindings) |binding| {
+        if (binding.crystal == stock_ids[3]) counter_crystal_id = binding.id;
+    }
+    if (counter_crystal_id.len == 0) return error.ShopStockChanged;
+
+    const stock = [_][]const u8{
+        consumables.items[0].id, // 25 -> medicine
+        consumables.items[3].id, // 72 -> mega_medicine
+        consumables.items[2].id, // 71 -> needle
+        counter_crystal_id, // 143 -> counter crystal
+    };
+
+    const rules = try emitRules(allocator, .{
+        .shop = shop,
+        .appraisals = appraisals.rows,
+        .consumables = consumables.items,
+        .reusable = reusable,
+        .revival = revival,
+        .goods = goods,
+        .equipment = appraisals.equipment,
+        .stock = &stock,
+    });
+    const provenance = try emitProvenance(allocator, .{
+        .shop = shop,
+        .body = body,
+        .records = records,
+        .bindings = bindings,
+        .consumable_proofs = consumable_proofs.items,
+        .revival = revival,
+        .appraisals = appraisals,
+        .dragon_addr = try mword(body, item_ptr_table + 4 * dragon_item_id),
+    });
+    return .{ .rules = rules, .provenance = provenance };
+}
+
+const dragon_script_pinned = dragon_script;
+const buddha_script_pinned = buddha_script;
+const dragon_help_addr: u32 = 0x8016AB28;
+const buddha_help_addr: u32 = 0x8016AB28;
+const buddha_help_text = "only during battles";
+
+const Battle = struct {
+    pending_delay: u32,
+    impact_delay: u32,
+    release_delay: u32,
+    particle_tint: [3]u32,
+    particles: Particles,
+    targeting: ?[]const u8 = null,
+    reset_pose: ?bool = null,
+};
+
+const Particles = union(enum) {
+    none,
+    triple: []const []const [3]i64,
+    single: []const [2]i64,
+};
+
+/// `battle_use`: the shared battle item effect timing and particles.
+fn battleUse(allocator: std.mem.Allocator, body: []const u8, item_id: u8, callback: u32, burst_duration: u32) !Battle {
+    const expected: u32 = switch (item_id) {
+        25 => 0x800F0708,
+        26 => 0x800F0850,
+        71 => 0x800F0920,
+        72 => 0x800F07AC,
+        80 => 0x800F09F0,
+        else => return error.ItemCallbackChanged,
+    };
+    if (callback != expected) return error.ItemCallbackChanged;
+    for (shared_lifecycle_words) |pin| {
+        if (try mword(body, pin.addr) != pin.word) return error.ItemLifecycleChanged;
+    }
+    if (item_id == 25 or item_id == 72 or item_id == 80) {
+        const count: usize = switch (item_id) {
+            25 => 4,
+            72 => 8,
+            else => 2,
+        };
+        const vector_addr: u32 = switch (count) {
+            4 => 0x8016C338,
+            8 => 0x8016C350,
+            else => 0x8016C380,
+        };
+        const vectors_offset = try toOffset(main_base, vector_addr, body.len);
+        if (vectors_offset + 2 * (count * 3) > body.len) return error.SourceShort;
+        var vectors: [8][3]i32 = undefined;
+        for (0..count) |i| {
+            for (0..3) |j| {
+                vectors[i][j] = std.mem.readInt(i16, body[vectors_offset + 2 * (3 * i + j) ..][0..2], .little);
+            }
+        }
+        const rows = try allocator.alloc([]const [3]i64, 29);
+        for (rows, 1..) |*row, tick| {
+            const particles = try allocator.alloc([3]i64, count);
+            for (particles, 0..) |*coords, i| {
+                for (0..3) |j| {
+                    // Python int() truncates toward zero; the numerators
+                    // stay exact integers and print as dyadics.
+                    const velocity: i64 = @divTrunc(@as(i64, vectors[i][j]) * 4096, 30);
+                    const acceleration: i64 = @divTrunc(-velocity * 30, 435);
+                    const tri: i64 = @divExact(@as(i64, @intCast(tick)) * (@as(i64, @intCast(tick)) - 1), 2);
+                    coords[j] = velocity * @as(i64, @intCast(tick)) + acceleration * tri;
+                }
+            }
+            row.* = particles;
+        }
+        return .{
+            .pending_delay = 31,
+            .impact_delay = 32,
+            .release_delay = if (item_id == 80) 65 else 64,
+            .particle_tint = .{ 64, 128, 0 },
+            .particles = .{ .triple = rows },
+            .targeting = if (item_id == 80) "party" else null,
+            .reset_pose = if (item_id == 80) false else null,
+        };
+    }
+    if (item_id == 26) {
+        const rows = try allocator.alloc([2]i64, 29);
+        for (rows, 1..) |*row, t| {
+            row.* = .{ 0, -512 * @as(i64, @intCast(t)) * (@as(i64, @intCast(t)) - 1) };
+        }
+        return .{
+            .pending_delay = 31,
+            .impact_delay = 31,
+            .release_delay = 33,
+            .particle_tint = .{ 32, 64, 96 },
+            .particles = .{ .single = rows },
+        };
+    }
+    // item 71: the balloon graphic's non-looping burst.
+    return .{
+        .pending_delay = burst_duration + 2,
+        .impact_delay = burst_duration + 2,
+        .release_delay = burst_duration + 4,
+        .particle_tint = .{ 128, 128, 128 },
+        .particles = .none,
+    };
+}
+
+/// The Buddha's expanding ring: Q12 radius decay, 32 angular steps,
+/// 4 clones, absolute Z0.
+fn buddhaParticles(allocator: std.mem.Allocator, body: []const u8, timer: u32) ![]const [4][2]i64 {
+    const rows = try allocator.alloc([4][2]i64, timer - 1);
+    var radius: i64 = 0x32000;
+    for (rows, 1..) |*row, age| {
+        const remaining: i64 = @intCast(timer - age);
+        radius -= @divTrunc(radius, remaining);
+        const units: i64 = radius >> 12;
+        for (0..4) |i| {
+            const slot: u32 = @intCast((@as(u32, @intCast(age)) + 8 * @as(u32, @intCast(i))) % 32);
+            row[i] = .{
+                units * @as(i64, try effectSine(body, slot * 128 + 1024)),
+                units * @as(i64, try effectSine(body, slot * 128)),
+            };
+        }
+    }
+    return rows;
+}
+
+const Consumable = struct {
+    id: []const u8,
+    name: []const u8,
+    price: u32,
+    uses: u8,
+    heal_hp: u32,
+    cure: ?[]const u8,
+    battle: Battle,
+};
+
+const ConsumableProof = struct {
+    id: []const u8,
+    item_id: u8,
+    record: u32,
+    field_effect: u32,
+    battle_callback: u32,
+};
+
+const Reusable = struct {
+    id: []const u8,
+    name: []const u8,
+    price: u32,
+    uses: u8,
+    heal_hp: u32,
+    cure: ?[]const u8,
+    field_usable: bool,
+    battle: Battle,
+};
+
+const Revival = struct {
+    id: []const u8,
+    name: []const u8,
+    price: u32,
+    hp_divisor: u32,
+    clone_birth: u32,
+    clone_motion_start: u32,
+    clone_motion_stop: u32,
+    clone_release: u32,
+    white_start: u32,
+    white_end: u32,
+    pending_delay: u32,
+    impact_delay: u32,
+    recovery_start: u32,
+    release_delay: u32,
+    particle_tint: [3]u32,
+    particle_plane_z: u32,
+    particles: []const [4][2]i64,
+};
+
+const GoodsRow = struct { id: []const u8, name: []const u8, price: u32, uses: u8 };
+
+const AppraisalRow = struct { id: []const u8, name: []const u8, price: u32, fee: u32 };
+const AppraisalProof = struct { id: []const u8, native_id: u16, descriptor: u32, unidentified_name: []const u8 };
+
+const Appraisals = struct {
+    rows: []AppraisalRow,
+    proofs: []AppraisalProof,
+    equipment: []GoodsRow,
+    fee: u32,
+};
+
+fn appraisalRows(allocator: std.mem.Allocator, body: []const u8, records: []const ItemRecord) !Appraisals {
+    const fee_word = try mword(body, appraisal_fee_word);
+    if (fee_word != appraisal_fee_immediate) return error.UnsupportedItemFlags;
+    const fee: u32 = 0x10000 - (fee_word & 0xFFFF);
+    var rows: std.ArrayList(AppraisalRow) = .empty;
+    var proofs: std.ArrayList(AppraisalProof) = .empty;
+    for (records) |record| {
+        const flags = try mhalf(body, record.addr + item_class_off);
+        const band = flags & 0x7000;
+        if (band == 0) continue;
+        if (band != 0x1000 and band != 0x2000 and band != 0x4000) return error.UnsupportedItemFlags;
+        var label: u32 = 0;
+        for (appraisal_labels) |candidate| {
+            if (candidate.band == band) label = candidate.label;
+        }
+        const offset = try toOffset(main_base, record.addr, body.len);
+        const name = try text.decodeText(allocator, body, offset);
+        try rows.append(allocator, .{
+            .id = try stableId(allocator, name),
+            .name = name,
+            .price = record.price,
+            .fee = fee,
+        });
+        try proofs.append(allocator, .{
+            .id = try stableId(allocator, name),
+            .native_id = record.id,
+            .descriptor = record.addr,
+            .unidentified_name = try text.decodeText(allocator, body, try toOffset(main_base, label, body.len)),
+        });
+    }
+    return .{
+        .rows = try rows.toOwnedSlice(allocator),
+        .proofs = try proofs.toOwnedSlice(allocator),
+        .equipment = try equipmentGoods(allocator, body, records),
+        .fee = fee,
+    };
+}
+
+fn equipmentGoods(allocator: std.mem.Allocator, body: []const u8, records: []const ItemRecord) ![]GoodsRow {
+    var out: std.ArrayList(GoodsRow) = .empty;
+    for (records) |record| {
+        const flags = try mhalf(body, record.addr + item_class_off);
+        if (flags & 0x80 == 0) continue;
+        try out.append(allocator, .{
+            .id = try stableId(allocator, record.name),
+            .name = record.name,
+            .price = record.price,
+            .uses = 0,
+        });
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn goodsRows(allocator: std.mem.Allocator, body: []const u8, records: []const ItemRecord, bindings: []const RuneBinding, decorations: []const AppraisalRow) ![]GoodsRow {
+    var out: std.ArrayList(GoodsRow) = .empty;
+    for (bindings) |binding| {
+        try out.append(allocator, .{ .id = binding.id, .name = binding.name, .price = binding.price, .uses = 0 });
+    }
+    for (decorations) |row| {
+        try out.append(allocator, .{ .id = row.id, .name = row.name, .price = row.price, .uses = 0 });
+    }
+    for (trade_good_ids) |item_id| {
+        const record = records[item_id - 1];
+        const flags = try mhalf(body, record.addr + item_class_off);
+        if (flags != 0 or record.price <= 0) return error.UnexpectedTradeGood;
+        try out.append(allocator, .{
+            .id = try stableId(allocator, record.name),
+            .name = record.name,
+            .price = record.price,
+            .uses = 0,
+        });
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+fn hexAddress(allocator: std.mem.Allocator, address: u32) ![]const u8 {
+    return std.fmt.allocPrint(allocator, "0x{x}", .{address});
+}
+
+const TargetingTag = enum { single, party };
+const ZonBattle = struct {
+    targeting: TargetingTag = .single,
+    reset_pose: bool = true,
+    pending_delay: u32,
+    impact_delay: u32,
+    release_delay: u32,
+    particle_tint: [3]u32,
+    particles: []const []const [3]f64,
+};
+
+fn buildZonBattle(allocator: std.mem.Allocator, battle: Battle) !ZonBattle {
+    const particles: []const []const [3]f64 = switch (battle.particles) {
+        .none => &.{},
+        .triple => |rows| blk: {
+            const out_rows = try allocator.alloc([]const [3]f64, rows.len);
+            for (rows, out_rows) |row, *dst_row| {
+                const pts = try allocator.alloc([3]f64, row.len);
+                for (row, pts) |coords, *dst_pt| {
+                    dst_pt.* = .{
+                        @as(f64, @floatFromInt(coords[0])) / 4096.0,
+                        @as(f64, @floatFromInt(coords[1])) / 4096.0,
+                        @as(f64, @floatFromInt(coords[2])) / 4096.0,
+                    };
+                }
+                dst_row.* = pts;
+            }
+            break :blk out_rows;
+        },
+        .single => |rows| blk: {
+            const out_rows = try allocator.alloc([]const [3]f64, rows.len);
+            for (rows, out_rows) |row, *dst_row| {
+                const pts = try allocator.alloc([3]f64, 1);
+                pts[0] = .{
+                    @floatFromInt(row[0]),
+                    @floatFromInt(row[0]),
+                    @as(f64, @floatFromInt(row[1])) / 8192.0,
+                };
+                dst_row.* = pts;
+            }
+            break :blk out_rows;
+        },
+    };
+    const targeting: TargetingTag = if (battle.targeting) |t|
+        std.meta.stringToEnum(TargetingTag, t) orelse return error.ItemCallbackChanged
+    else
+        .single;
+    return .{
+        .targeting = targeting,
+        .reset_pose = battle.reset_pose orelse true,
+        .pending_delay = battle.pending_delay,
+        .impact_delay = battle.impact_delay,
+        .release_delay = battle.release_delay,
+        .particle_tint = battle.particle_tint,
+        .particles = particles,
+    };
+}
+
+const ZonRevival = struct {
+    id: []const u8,
+    name: []const u8,
+    price: u32,
+    hp_divisor: u32,
+    clone_birth: u32,
+    clone_motion_start: u32,
+    clone_motion_stop: u32,
+    clone_release: u32,
+    white_start: u32,
+    white_end: u32,
+    pending_delay: u32,
+    impact_delay: u32,
+    recovery_start: u32,
+    release_delay: u32,
+    particle_tint: [3]u32,
+    particle_plane_z: u32,
+    particles: []const [4][2]f64,
+};
+
+fn buildZonRevival(allocator: std.mem.Allocator, revival: Revival) !ZonRevival {
+    const pts = try allocator.alloc([4][2]f64, revival.particles.len);
+    for (revival.particles, pts) |row, *dst| {
+        for (row, dst) |coords, *pt| {
+            pt.* = .{
+                @as(f64, @floatFromInt(coords[0])) / 4096.0,
+                @as(f64, @floatFromInt(coords[1])) / 4096.0,
+            };
+        }
+    }
+    return .{
+        .id = revival.id,
+        .name = revival.name,
+        .price = revival.price,
+        .hp_divisor = revival.hp_divisor,
+        .clone_birth = revival.clone_birth,
+        .clone_motion_start = revival.clone_motion_start,
+        .clone_motion_stop = revival.clone_motion_stop,
+        .clone_release = revival.clone_release,
+        .white_start = revival.white_start,
+        .white_end = revival.white_end,
+        .pending_delay = revival.pending_delay,
+        .impact_delay = revival.impact_delay,
+        .recovery_start = revival.recovery_start,
+        .release_delay = revival.release_delay,
+        .particle_tint = revival.particle_tint,
+        .particle_plane_z = revival.particle_plane_z,
+        .particles = pts,
+    };
+}
+
+const RulesView = struct {
+    shop: Shop,
+    appraisals: []AppraisalRow,
+    consumables: []Consumable,
+    reusable: Reusable,
+    revival: Revival,
+    goods: []GoodsRow,
+    equipment: []GoodsRow,
+    stock: []const []const u8,
+};
+
+fn itemIdTag(slug: []const u8) !item_ids.Id {
+    return std.meta.stringToEnum(item_ids.Id, slug) orelse return error.ShopStockChanged;
+}
+
+const CureTag = enum { poison, balloon };
+fn cureTag(slug: ?[]const u8) !?CureTag {
+    const s = slug orelse return null;
+    return std.meta.stringToEnum(CureTag, s) orelse return error.ItemCallbackChanged;
+}
+
+fn emitRules(allocator: std.mem.Allocator, view: RulesView) ![]const u8 {
+    const ZonAppraisal = struct { id: item_ids.Id, name: []const u8, price: u32, fee: u32 };
+    const ZonGood = struct { id: item_ids.Id, name: []const u8, price: u32, uses: u8 };
+    const ZonConsumable = struct {
+        id: item_ids.Id,
+        name: []const u8,
+        price: u32,
+        uses: u8,
+        heal_hp: u32,
+        cure: ?CureTag,
+        battle: ZonBattle,
+    };
+    const ZonReusable = struct {
+        id: item_ids.Id,
+        name: []const u8,
+        price: u32,
+        uses: u8,
+        heal_hp: u32,
+        cure: ?CureTag,
+        field_usable: bool,
+        battle: ZonBattle,
+    };
+    const appraisals_out = try allocator.alloc(ZonAppraisal, view.appraisals.len);
+    for (view.appraisals, appraisals_out) |row, *dst| {
+        dst.* = .{ .id = try itemIdTag(row.id), .name = row.name, .price = row.price, .fee = row.fee };
+    }
+    const consumables_out = try allocator.alloc(ZonConsumable, view.consumables.len);
+    for (view.consumables, consumables_out) |row, *dst| {
+        dst.* = .{
+            .id = try itemIdTag(row.id),
+            .name = row.name,
+            .price = row.price,
+            .uses = row.uses,
+            .heal_hp = row.heal_hp,
+            .cure = try cureTag(row.cure),
+            .battle = try buildZonBattle(allocator, row.battle),
+        };
+    }
+    const reusables = [_]ZonReusable{.{
+        .id = try itemIdTag(view.reusable.id),
+        .name = view.reusable.name,
+        .price = view.reusable.price,
+        .uses = view.reusable.uses,
+        .heal_hp = view.reusable.heal_hp,
+        .cure = try cureTag(view.reusable.cure),
+        .field_usable = view.reusable.field_usable,
+        .battle = try buildZonBattle(allocator, view.reusable.battle),
+    }};
+    const goods_out = try allocator.alloc(ZonGood, view.goods.len);
+    for (view.goods, goods_out) |row, *dst| {
+        dst.* = .{ .id = try itemIdTag(row.id), .name = row.name, .price = row.price, .uses = row.uses };
+    }
+    const equip_out = try allocator.alloc(ZonGood, view.equipment.len);
+    for (view.equipment, equip_out) |row, *dst| {
+        dst.* = .{ .id = try itemIdTag(row.id), .name = row.name, .price = row.price, .uses = row.uses };
+    }
+    const stock_out = try allocator.alloc(item_ids.Id, view.stock.len);
+    for (view.stock, stock_out) |slug, *dst| {
+        dst.* = try itemIdTag(slug);
+    }
+    var rev = try buildZonRevival(allocator, view.revival);
+    const ZonRevivalTyped = struct {
+        id: item_ids.Id,
+        name: []const u8,
+        price: u32,
+        hp_divisor: u32,
+        clone_birth: u32,
+        clone_motion_start: u32,
+        clone_motion_stop: u32,
+        clone_release: u32,
+        white_start: u32,
+        white_end: u32,
+        pending_delay: u32,
+        impact_delay: u32,
+        recovery_start: u32,
+        release_delay: u32,
+        particle_tint: [3]u32,
+        particle_plane_z: u32,
+        particles: []const [4][2]f64,
+    };
+    const rev_typed = ZonRevivalTyped{
+        .id = try itemIdTag(rev.id),
+        .name = rev.name,
+        .price = rev.price,
+        .hp_divisor = rev.hp_divisor,
+        .clone_birth = rev.clone_birth,
+        .clone_motion_start = rev.clone_motion_start,
+        .clone_motion_stop = rev.clone_motion_stop,
+        .clone_release = rev.clone_release,
+        .white_start = rev.white_start,
+        .white_end = rev.white_end,
+        .pending_delay = rev.pending_delay,
+        .impact_delay = rev.impact_delay,
+        .recovery_start = rev.recovery_start,
+        .release_delay = rev.release_delay,
+        .particle_tint = rev.particle_tint,
+        .particle_plane_z = rev.particle_plane_z,
+        .particles = rev.particles,
+    };
+    _ = &rev;
+    return zon.stringifyAlloc(allocator, .{
+        .schema = "suikoden-items/7",
+        .appraisals = appraisals_out,
+        .room = "vb6_shop",
+        .npc = "shopkeeper",
+        .greeting = view.shop.greeting,
+        .medicine = .{
+            .name = view.shop.medicine.name,
+            .price = view.shop.medicine.price,
+            .uses = view.shop.medicine.uses,
+            .heal_hp = @as(u32, 100),
+        },
+        .consumables = consumables_out,
+        .battle_reusables = &reusables,
+        .automatic_revival = rev_typed,
+        .goods = goods_out,
+        .equipment_goods = equip_out,
+        .stock = stock_out,
+    });
+}
+
+const ProvenanceView = struct {
+    shop: Shop,
+    body: []const u8,
+    records: []const ItemRecord,
+    bindings: []const RuneBinding,
+    consumable_proofs: []ConsumableProof,
+    revival: Revival,
+    appraisals: Appraisals,
+    dragon_addr: u32,
+};
+
+fn emitProvenance(allocator: std.mem.Allocator, view: ProvenanceView) ![]const u8 {
+    const SourceRow = struct {
+        file: []const u8,
+        lba: u64,
+        size: u64,
+        sha256: ?[]const u8 = null,
+        image_sha256: ?[]const u8 = null,
+        parser: ?[]const u8 = null,
+    };
+    const ProofRow = struct {
+        id: []const u8,
+        item_id: u16,
+        record: []const u8,
+        field_effect: []const u8,
+        battle_callback: []const u8,
+    };
+    const AppraisalProofOut = struct {
+        id: []const u8,
+        native_id: u16,
+        descriptor: []const u8,
+        unidentified_name: []const u8,
+    };
+    const proofs_out = try allocator.alloc(ProofRow, view.consumable_proofs.len);
+    for (view.consumable_proofs, proofs_out) |p, *dst| {
+        dst.* = .{
+            .id = p.id,
+            .item_id = p.item_id,
+            .record = try hexAddress(allocator, p.record),
+            .field_effect = try hexAddress(allocator, p.field_effect),
+            .battle_callback = try hexAddress(allocator, p.battle_callback),
+        };
+    }
+    const app_out = try allocator.alloc(AppraisalProofOut, view.appraisals.proofs.len);
+    for (view.appraisals.proofs, app_out) |p, *dst| {
+        dst.* = .{
+            .id = p.id,
+            .native_id = p.native_id,
+            .descriptor = try hexAddress(allocator, p.descriptor),
+            .unidentified_name = p.unidentified_name,
+        };
+    }
+    var words_out: [buddha_words.len]struct { addr: []const u8, word: []const u8 } = undefined;
+    for (buddha_words, &words_out) |pin, *dst| {
+        dst.* = .{ .addr = try hexAddress(allocator, pin.addr), .word = try hexAddress(allocator, pin.word) };
+    }
+    const sources = [_]SourceRow{
+        .{ .file = "DATA/02_AREA.B/VB6.BIN", .lba = vb6_lba, .size = vb6_size, .sha256 = vb6_sha256 },
+        .{ .file = "MAIN.EXE", .lba = main_lba, .size = main_size, .image_sha256 = main_body_sha256, .parser = "PS-X EXE header stripped; native items compiler" },
+        .{ .file = "DATA/00_INIT/BATTLE.BIN", .lba = battle_lba, .size = battle_size, .parser = "section0 f-record5; ten-update non-looping balloon burst" },
+    };
+    return zon.stringifyAlloc(allocator, .{
+        .schema = "suikoden-items-provenance/1",
+        .sources = &sources,
+        .exporter = "native zig items compiler",
+        .shop_script_offset = view.shop.script_offset,
+        .context_offset = view.shop.context_offset,
+        .stock_offset = view.shop.stock_offset,
+        .stock_item_ids = stock_ids,
+        .medicine_id = stock_ids[0],
+        .medicine_record = try hexAddress(allocator, view.shop.medicine_addr),
+        .field_effect = try hexAddress(allocator, view.shop.field_effect),
+        .greeting_offset = view.shop.greeting_offset,
+        .consumables = proofs_out,
+        .battle_reusables = .{
+            .item_id = dragon_item_id,
+            .record = try hexAddress(allocator, view.dragon_addr),
+            .field_effect = "0x800D1244",
+            .battle_callback = try hexAddress(allocator, dragon_callback),
+            .recipient = "0x8016C3DC",
+            .help = "0x8016AB28",
+            .particle_vectors = "0x8016C380",
+            .shared_helper = "0x800F215C",
+            .consumption = "zero-use count skips decrement/removal at 0x800F5270",
+        },
+        .rune_crystals = view.bindings,
+        .automatic_revival = .{
+            .profile = try buildZonRevival(allocator, view.revival),
+            .proof = .{
+                .item_id = buddha_item_id,
+                .record = try hexAddress(allocator, try mword(view.body, item_ptr_table + 4 * buddha_item_id)),
+                .descriptor_quantity = 1,
+                .consumption = "first matching inventory slot is removed whole; not manual use",
+                .knockout = "0x800E2C90; battle mode 4, HP 0 and actor lock clear",
+                .driver = "0x800E09BC; actor script/callback precedes KO installation",
+                .recipient = "0x8016C400",
+                .helpers = .{ "0x800F3170", "0x800F1DA4", "0x800F1FCC", "0x800F32D4" },
+                .trajectory = "0x800F198C; Q12 radius, 32 angular steps, 4 clones, absolute Z 0",
+                .clone_pose = "0x800E1E3C/0x800E2044; first pose of selected down animation 3, held without animation updates",
+                .sine_table = "0x801765BC; consumers 0x80150810/0x801508EC",
+                .status = "Buddha branch skips ordinary class 0..8 clearing and inactive flags",
+                .hp = "0x800E1654; pending half-maxHP recovery respects protection",
+                .sound = 2068,
+                .words = &words_out,
+            },
+            .runtime = "per-member KO lifecycle and source-world clone composition",
+        },
+        .battle_effects = .{
+            .particles = "MAIN: 0x8016C338/0x8016C350; integrator 0x800F1AF8; healer 0x800F215C; cure 0x800F2838",
+            .clocks = "MAIN: 0x800F24E0/0x800F26CC/0x800F297C/0x800F2C54/0x800F2EB8/0x800F3084",
+            .visual_limits = .{"Detached poison and Needle burst use shared status art in spell schema 43; native GPU/material and human media review remain open."},
+            .remaining_items = .{"Sacrificial Buddha: additional actor/formation qualification, material/GPU review, SFX and media acceptance remain."},
+        },
+        .appraisal_items = app_out,
+        .appraisal_fee = "0x800DBBF4; 0x800DBC58: 500",
+        .rune_mapping_table = "0x8016B080; 29 rows after sentinel",
+        .omitted_stock_item_ids = .{},
+        .consumers = .{
+            "0x801397D0", "0x800D1BE4", "0x800D32B0", "0x800CA38C", "0x800CBBE8",
+            "0x800D0B74", "0x800D0C08", "0x800D0C60", "0x800D0CD8", "0x800CC164",
+            "0x800D5548", "0x800D3BC4", "0x800D4014",
+        },
+        .port_limits = .{
+            "gear/urn/rune-piece sales await their transaction rules",
+            "field use requires a living target and refuses no effect; battle use spends at dispatch",
+            "balloon acquisition and original item effect graphics remain outside this batch",
+            "one bundle per purchase; choose a party member with a free slot",
+            "nine inventory slots per member; no starting items",
+        },
+    });
+}
+
+test "stable_id matches preparation's regex form" {
+    const allocator = std.testing.allocator;
+    const cases = [_]struct { in: []const u8, out: []const u8 }{
+        .{ .in = "Medicine", .out = "medicine" },
+        .{ .in = "Champion's crystal", .out = "champion_s_crystal" },
+        .{ .in = "Fine Bone China", .out = "fine_bone_china" },
+        .{ .in = "Double-beat crystal", .out = "double_beat_crystal" },
+        .{ .in = "Sacrificial Buddha", .out = "sacrificial_buddha" },
+    };
+    for (cases) |case| {
+        const id = try stableId(allocator, case.in);
+        defer allocator.free(id);
+        try std.testing.expectEqualStrings(case.out, id);
+    }
+}
+
+test "effect_sine mirrors the lookup's sign and folding" {
+    const allocator = std.testing.allocator;
+    var body: std.ArrayList(u8) = .empty;
+    defer body.deinit(allocator);
+    try body.appendNTimes(allocator, 0, sine_table - main_base + 2048 * 2 + 4);
+    const base = sine_table - main_base;
+    std.mem.writeInt(i16, body.items[base .. base + 2][0..2], 4096, .little);
+    std.mem.writeInt(i16, body.items[base + 2048 .. base + 2050][0..2], -100, .little);
+    try std.testing.expectEqual(@as(i32, 4096), try effectSine(body.items, 0));
+    try std.testing.expectEqual(@as(i32, -100), try effectSine(body.items, 1024));
+    // 2048 folds to index 0 with a positive sign; 3072 folds to index
+    // 1024 with a negative sign.
+    try std.testing.expectEqual(@as(i32, 4096), try effectSine(body.items, 2048));
+    try std.testing.expectEqual(@as(i32, 100), try effectSine(body.items, 3072));
+}
+
+test "script_at terminates on end, dispatch and unsupported ops" {
+    const allocator = std.testing.allocator;
+    // op 30 (length 2) with arg 7, then op 0.
+    var data: std.ArrayList(u8) = .empty;
+    defer data.deinit(allocator);
+    try data.appendSlice(allocator, &.{ 30, 0, 7, 0, 0, 0 });
+    const script = try scriptAt(allocator, data.items, 0);
+    defer {
+        for (script) |command| allocator.free(command.args);
+        allocator.free(script);
+    }
+    try std.testing.expectEqual(@as(usize, 2), script.len);
+    try std.testing.expectEqual(@as(u16, 30), script[0].op);
+    try std.testing.expectEqual(@as(i16, 7), script[0].args[0]);
+    // Unsupported opcode 45 raises.
+    try std.testing.expectError(error.UnsupportedScriptOp, scriptAt(allocator, &[_]u8{ 45, 0 }, 0));
+}

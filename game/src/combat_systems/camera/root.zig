@@ -105,7 +105,7 @@ pub const Bounds = struct {
 
 pub const ScreenRect = field.ScreenRect;
 
-pub fn load(allocator: std.mem.Allocator) !std.json.Parsed(Packet) {
+pub fn load(allocator: std.mem.Allocator) !@import("zon_load").Parsed(Packet) {
     return model.load(allocator, camera_json);
 }
 

@@ -3,6 +3,7 @@
 //! operations.  This file only parses and validates the asset; the ownership
 //! ledger lives in `progression.zig`.
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-final-roster-progression/1";
 pub const state_schema = "suikoden-final-roster-state/1";
@@ -147,7 +148,7 @@ pub const Asset = struct {
     content_sha256: []const u8,
 };
 pub const Loaded = struct {
-    parsed: std.json.Parsed(Asset),
+    parsed: zon_load.Parsed(Asset),
 
     pub fn deinit(self: Loaded) void {
         self.parsed.deinit();
@@ -155,10 +156,7 @@ pub const Loaded = struct {
 };
 
 pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !Loaded {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{
-        .allocate = .alloc_always,
-        .ignore_unknown_fields = true,
-    });
+    const parsed = try zon_load.parseWire(Asset, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validate(parsed.value);
     return .{ .parsed = parsed };

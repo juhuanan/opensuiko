@@ -15,17 +15,19 @@ const roster = roster_mod.roster;
 
 fn member(profile: packet.Profile, index: usize) battle.OwnedMember {
     var owned: battle.OwnedMember = .{
-        .id = profile.id,
-        .name = profile.name,
-        .hp = 40 + @as(u16, @intCast(index % 20)),
-        .max_hp = 99,
-        .status = .healthy,
-        .rune_charges = .{ 1, 2, 3, 4 },
-        .max_rune_charges = .{ 4, 4, 4, 4 },
-        .inventory = .{},
+        .member = .{
+            .id = profile.id,
+            .name = profile.name,
+            .hp = 40 + @as(u16, @intCast(index % 20)),
+            .max_hp = 99,
+            .status = .healthy,
+            .rune_charges = .{ 1, 2, 3, 4 },
+            .max_rune_charges = .{ 4, 4, 4, 4 },
+            .inventory = .{},
+        },
         .level = 1 + @as(u8, @intCast(index % 40)),
         .experience = @as(u32, @intCast((index * 17) % 1000)),
-        .base_stats = .{
+        .stats = .{
             .attack = 10 + @as(u16, @intCast(index)),
             .defense = 9,
             .skill = 8,
@@ -37,8 +39,8 @@ fn member(profile: packet.Profile, index: usize) battle.OwnedMember {
         .loadout = .{ .head = 0 },
         .rune = null,
     };
-    owned.inventory.slots[0] = .{ .id = .medicine, .uses = 1 };
-    owned.inventory.slots[1] = .{ .id = .bandanna, .uses = 0 };
+    owned.member.inventory.slots[0] = .{ .id = .medicine, .uses = 1 };
+    owned.member.inventory.slots[1] = .{ .id = .bandanna, .uses = 0 };
     return owned;
 }
 
@@ -66,8 +68,8 @@ fn makeFixture(p: packet.Packet, active_count: usize, owned_count: usize) !Fixtu
     };
     for (0..owned_count) |index| {
         const profile = p.profiles[index];
-        snapshot.members[index] = member(profile, index);
-        snapshot.extras[index] = extra(profile.id, index);
+        snapshot.members[index] = battle.OwnedCharacter.fromOwned(member(profile, index));
+        snapshot.members[index].?.extra = extra(profile.id, index);
         snapshot.eligible[index] = true;
     }
     for (0..active_count) |index| snapshot.active[index] = p.profiles[index].id;
@@ -86,11 +88,11 @@ fn makeFixture(p: packet.Packet, active_count: usize, owned_count: usize) !Fixtu
 
 fn canonicalMember(r: *const roster.Roster, id: []const u8) battle.OwnedMember {
     const index = r.memberIndex(id).?;
-    return r.snapshot.members[index].?;
+    return r.snapshot.members[index].?.owned;
 }
 fn canonicalExtra(r: *const roster.Roster, id: []const u8) party.CharacterExtra {
     const index = r.memberIndex(id).?;
-    return r.snapshot.extras[index].?;
+    return r.snapshot.members[index].?.extra;
 }
 
 test "source packet fixes the 108/78 identity partition and twelve operations" {
@@ -173,7 +175,7 @@ test "temporary departure preserves every member field and survives save/load/re
     try std.testing.expectEqual(roster.Presence.temporary_absent, restored.stateOf(id).?.presence);
     try std.testing.expectEqualDeep(before, canonicalMember(&restored, id));
     try std.testing.expectEqualDeep(before_extra, canonicalExtra(&restored, id));
-    try std.testing.expectEqual(@as(u16, 0), canonicalMember(&restored, p.profiles[5].id).hp);
+    try std.testing.expectEqual(@as(u16, 0), canonicalMember(&restored, p.profiles[5].id).member.hp);
     var copy = restored;
     try copy.rejoin(p, id, false, "event-0x3c");
     try std.testing.expectEqual(@as(usize, 6), copy.activeCount());
@@ -212,19 +214,19 @@ test "forced strip keeps Hero and every removed record; reload restores five" {
     var fixture = try makeFixture(p, 6, p.profiles.len);
     var value = try roster.Roster.init(p, fixture.snapshot, &fixture.noncombatants);
     var before: [6]battle.OwnedMember = undefined;
-    for (0..6) |i| before[i] = value.snapshot.members[i].?;
+    for (0..6) |i| before[i] = value.snapshot.members[i].?.owned;
     try value.leaveAllNonHero(p, "event-0x20-ff");
     try std.testing.expectEqual(@as(usize, 1), value.activeCount());
     try std.testing.expectEqualStrings("hero", value.snapshot.active[0].?);
     // The strip releases the removed members' locks but keeps the Hero lock.
     try std.testing.expect(value.isForced("hero"));
     for (1..6) |i| {
-        try std.testing.expectEqual(roster.Presence.detached, value.stateOf(before[i].id).?.presence);
-        try std.testing.expectEqualDeep(before[i], canonicalMember(&value, before[i].id));
+        try std.testing.expectEqual(roster.Presence.detached, value.stateOf(before[i].member.id).?.presence);
+        try std.testing.expectEqualDeep(before[i], canonicalMember(&value, before[i].member.id));
     }
-    for (1..6) |i| try value.loadJoin(p, before[i].id, false, "event-0x1f");
+    for (1..6) |i| try value.loadJoin(p, before[i].member.id, false, "event-0x1f");
     try std.testing.expectEqual(@as(usize, 6), value.activeCount());
-    for (1..6) |i| try std.testing.expectEqualDeep(before[i], canonicalMember(&value, before[i].id));
+    for (1..6) |i| try std.testing.expectEqualDeep(before[i], canonicalMember(&value, before[i].member.id));
 }
 
 test "followers and scene order are scene-only and never create roster entries" {
@@ -280,11 +282,11 @@ test "knockout is a condition; gear, XP, rune and sidecar survive save/load" {
     const before_extra = canonicalExtra(&value, id);
     try value.knockout(p, id, "battle-0x800e2c90");
     const down = canonicalMember(&value, id);
-    try std.testing.expectEqual(@as(u16, 0), down.hp);
-    try std.testing.expectEqual(field.game_state.Status.unconscious, down.status);
+    try std.testing.expectEqual(@as(u16, 0), down.member.hp);
+    try std.testing.expectEqual(field.game_state.Status.unconscious, down.member.status);
     try std.testing.expectEqual(before.experience, down.experience);
     try std.testing.expectEqual(before.weapon_level, down.weapon_level);
-    try std.testing.expectEqualDeep(before.inventory, down.inventory);
+    try std.testing.expectEqualDeep(before.member.inventory, down.member.inventory);
     try std.testing.expectEqualDeep(before.loadout, down.loadout);
     try std.testing.expectEqualDeep(before_extra, canonicalExtra(&value, id));
     const bytes = try value.save(arena.allocator());
@@ -293,8 +295,8 @@ test "knockout is a condition; gear, XP, rune and sidecar survive save/load" {
     try std.testing.expectEqualDeep(before_extra, canonicalExtra(&restored, id));
     var copy = restored;
     try copy.revive(p, id, "battle-0x800de1ec");
-    try std.testing.expectEqual(before.hp, canonicalMember(&copy, id).hp);
-    try std.testing.expectEqual(before.status, canonicalMember(&copy, id).status);
+    try std.testing.expectEqual(before.member.hp, canonicalMember(&copy, id).member.hp);
+    try std.testing.expectEqual(before.member.status, canonicalMember(&copy, id).member.status);
     try std.testing.expectEqual(before.experience, canonicalMember(&copy, id).experience);
 }
 

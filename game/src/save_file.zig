@@ -11,52 +11,8 @@ pub const Snapshot = struct {
     y: i32,
     facing: field.Direction,
     money: u32,
-    party: field.game_state.Party,
+    party: []field.game_state.Member,
     story: ?field.game_state.Story = null,
-
-    const Wire = struct {
-        schema: []const u8,
-        room: []const u8,
-        x: i32,
-        y: i32,
-        facing: field.Direction,
-        money: u32,
-        party: []const field.game_state.CharacterRecord,
-        story: ?field.game_state.Story = null,
-    };
-
-    pub fn jsonStringify(self: Snapshot, writer: *std.json.Stringify) !void {
-        var party: [6]field.game_state.CharacterRecord = undefined;
-        if (self.party.len > party.len) return error.WriteFailed;
-        for (self.party.items(), 0..) |member, i| party[i] = member.record();
-        try writer.write(Wire{
-            .schema = self.schema,
-            .room = self.room,
-            .x = self.x,
-            .y = self.y,
-            .facing = self.facing,
-            .money = self.money,
-            .party = party[0..self.party.len],
-            .story = self.story,
-        });
-    }
-
-    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Snapshot {
-        const wire = try std.json.innerParse(Wire, allocator, source, options);
-        if (wire.party.len > field.game_state.Party.capacity) return error.LengthMismatch;
-        const party = try allocator.alloc(field.game_state.Member, wire.party.len);
-        for (party, wire.party) |*member, record| member.* = record.character();
-        return .{
-            .schema = wire.schema,
-            .room = wire.room,
-            .x = wire.x,
-            .y = wire.y,
-            .facing = wire.facing,
-            .money = wire.money,
-            .party = .init(party),
-            .story = wire.story,
-        };
-    }
 
     pub fn validate(self: Snapshot, package: field.Package) !void {
         if (std.mem.eql(u8, self.schema, "suikoden-save/1")) {
@@ -65,24 +21,26 @@ pub const Snapshot = struct {
             if (self.story == null) return error.MissingStoryState;
         } else return error.UnsupportedSaveVersion;
         if (!std.mem.eql(u8, self.schema, "suikoden-save/3")) {
-            for (self.party.items()) |member| if (member.inventory.count() != 0) return error.InvalidLegacySave;
+            for (self.party) |member| if (member.inventory.count() != 0) return error.InvalidLegacySave;
         }
         const room = package.roomIndex(self.room) orelse return error.UnknownSaveRoom;
         if (!package.rooms[room].canStand(self.x, self.y)) return error.InvalidSavePosition;
-        try (field.game_state.Progress{ .money = self.money, .party = self.party }).validate();
+        if (self.party.len > field.game_state.Party.capacity) return error.InvalidParty;
+        try (field.game_state.Progress{ .money = self.money, .party = .init(self.party) }).validate();
     }
 
-    pub fn capture(state: field.State, package: field.Package) !Snapshot {
+    pub fn capture(state: field.State, package: field.Package, members: *[field.game_state.Party.capacity]field.game_state.Member) !Snapshot {
         if (state.remaining != 0 or state.dialogue != null or state.rest_ticks != 0) return error.GameBusy;
-        const result = Snapshot{ .schema = "suikoden-save/3", .room = package.rooms[state.room].id, .x = state.x, .y = state.y, .facing = state.facing, .money = state.progress.money, .party = state.progress.party, .story = state.progress.story };
+        const party = members[0..state.progress.party.len];
+        state.progress.party.copyTo(party);
+        const result = Snapshot{ .schema = "suikoden-save/3", .room = package.rooms[state.room].id, .x = state.x, .y = state.y, .facing = state.facing, .money = state.progress.money, .party = party, .story = state.progress.story };
         try result.validate(package);
         return result;
     }
 
     pub fn apply(self: Snapshot, package: field.Package, state: *field.State) !void {
         try self.validate(package);
-        var restored_progress: field.game_state.Progress = .{ .money = self.money, .party = self.party, .story = self.story orelse .initial };
-        var restored = field.State.init(package, &restored_progress);
+        var restored = field.State.init(package, .{ .money = self.money, .party = .init(self.party), .story = self.story orelse .initial });
         restored.room = package.roomIndex(self.room).?;
         restored.x = self.x;
         restored.y = self.y;
@@ -90,7 +48,7 @@ pub const Snapshot = struct {
         restored.facing = self.facing;
         restored.inn_rules = state.inn_rules;
         restored.item_rules = state.item_rules;
-        state.commitProgress(restored);
+        state.* = restored;
     }
 };
 
@@ -117,7 +75,8 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, package: field.Pa
 }
 
 pub fn write(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package, state: field.State) !void {
-    const snapshot = try Snapshot.capture(state, package);
+    var members: [field.game_state.Party.capacity]field.game_state.Member = undefined;
+    const snapshot = try Snapshot.capture(state, package, &members);
     const bytes = try std.json.Stringify.valueAlloc(allocator, snapshot, .{ .whitespace = .indent_2 });
     defer allocator.free(bytes);
     try atomicWrite(io, directory, filename, bytes);

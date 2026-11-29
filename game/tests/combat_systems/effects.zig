@@ -7,6 +7,7 @@
 //! instructions, open a window, play media or compose a window.  A synthetic
 //! ready-spell copy proves the drawable branch without claiming any source
 //! palette or page: the committed packet keeps all 33 presentations blocked.
+const zon_load = @import("zon_load");
 
 const std = @import("std");
 const effects_mod = @import("combat_systems").effects;
@@ -17,7 +18,7 @@ const cast_finish: u16 = 120;
 const attack_contact: u16 = 20;
 const attack_finish: u16 = 52;
 
-fn load(allocator: std.mem.Allocator) !std.json.Parsed(effects_mod.Packet) {
+fn load(allocator: std.mem.Allocator) !zon_load.Parsed(effects_mod.Packet) {
     return effects_mod.load(allocator, data.effect_composition_json);
 }
 

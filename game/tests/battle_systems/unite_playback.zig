@@ -239,7 +239,7 @@ test "Blacksmith delayed members and early returns retain all five source clock 
             var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
             combat.integration = .{ .host = host };
             try combat.attachSpellScenes(&packet.value);
-            combat.progress.party.at(owner).base_stats.speed = 999;
+            combat.characterMut(owner).stats.speed = 999;
             combat.enterRoundMenu();
             combat.choose(owner);
             combat.queue(.{ .unite = 0 });
@@ -549,7 +549,7 @@ test "live qualified Unite batches retain source clocks and independent member o
     defer allocator.free(content_bytes);
     const exported = try battle.load(allocator, content_bytes);
     defer exported.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(16 * 1024 * 1024));
     defer allocator.free(bytes);

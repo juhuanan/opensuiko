@@ -1,6 +1,6 @@
 const std = @import("std");
 const runtime = @import("event_runtime");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 const population = @import("scene_population");
 // The caller owns retained source attachment facts; coordinates alone are insufficient.
 pub const GroundAccess = struct {

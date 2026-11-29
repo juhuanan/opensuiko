@@ -1,4 +1,3 @@
-const characterFields = @import("character_fields.zig").capture;
 const std = @import("std");
 const field = @import("field");
 const battle = @import("battle");
@@ -37,17 +36,11 @@ test "scripted crossing owns Journey input and arrives before its final movement
     const events = field.game_state.event_runtime;
     const commands = [_]events.Command{ .{ .kind = .world_mode, .code = 12 }, .{ .kind = .world_mode, .code = 20 }, .{ .kind = .auto_route, .value = 4 }, .{ .kind = .world_transition, .destination = "world_j", .x = 119, .y = 75 } };
     const program: events.Program = .{ .id = "crossing", .entity = 21, .entry = .ordinary, .trigger = .interaction, .commands = &commands };
-    const origin: journey.travel.SceneSource = .{
-        .file = "DATA/02_AREA.B/VB2.BIN",
-        .sha256 = journey.travel.source.caller_sha256,
-        .room = 0,
-        .lba = 0,
-        .size = 0,
-    };
+    const binding = .{ .population = .{ .source = .{ .file = "DATA/02_AREA.B/VB2.BIN", .sha256 = journey.travel.source.caller_sha256, .room = @as(u8, 0) } } };
     var wrong_caller = program;
     wrong_caller.entity = 20;
-    try std.testing.expectError(error.UnsupportedCrossingCaller, journey.travel.Active.begin(state.package, state.field_state, origin, wrong_caller));
-    state.auto_travel = try journey.travel.Active.begin(state.package, state.field_state, origin, program);
+    try std.testing.expectError(error.UnsupportedCrossingCaller, journey.travel.Active.begin(state.package, state.field_state, binding, wrong_caller));
+    state.auto_travel = try journey.travel.Active.begin(state.package, state.field_state, binding, program);
     try std.testing.expectError(error.GameBusy, journey.Snapshot.capture(state));
     const scripted = try state.advanceSimulation(.{ .menu = .{ .menu = true, .field = .{ .direction = .right } } });
     try expect(scripted.crossing == .scripted);
@@ -73,6 +66,7 @@ test "scripted crossing owns Journey input and arrives before its final movement
     state.field_state.enterRoom(0, .{ .x = 800, .y = 600 });
     state.field_state.progress.story.scenario.?.world_mode = 1;
     state.field_state.facing = .right;
+    state.combat.progress = state.field_state.progress;
     state.boat_travel = try journey.travel.Boat.begin(state.package, state.field_state, .left);
     const boat_rng = state.combat.random;
     const idle = try state.advanceSimulation(.{});
@@ -126,9 +120,9 @@ test "defeat departure advances behind retry and preserves checkpoint" {
     state.combat.phase = .defeat;
     state.mode = .defeat;
     const start = state.combat.camera_ticks;
-    const origin = battle.layout.worldPosition(state.combat, 0);
+    const origin = battle.layout.worldPosition(&state.combat, 0);
     for (0..96) |_| _ = state.tick(.{}, .{});
-    try expect(battle.layout.worldPosition(state.combat, 0).z < origin.z);
+    try expect(battle.layout.worldPosition(&state.combat, 0).z < origin.z);
     try equal(start + 96, state.combat.camera_ticks);
     try equal(.defeat, state.mode);
     try equal(hp, state.combat.hp(0));
@@ -147,25 +141,25 @@ test "journey encounter carries rune pieces into battle and retry" {
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    state.roster_extras[state.combat.progress.party.slot(0)] = .{ .member_id = "wrong_member", .weapon_element = .fire, .weapon_fragments = .{ 3, 0, 0, 0, 0 } };
-    const before = state.combat.*;
+    state.combat.characterMut(0).extra = .{ .member_id = "wrong_member", .weapon_element = .fire, .weapon_fragments = .{ 3, 0, 0, 0, 0 } };
+    const before = state.combat;
     try std.testing.expectError(error.InvalidExtras, state.beginEncounter(0));
     try expect(state.checkpoint == null and state.mode == .field);
-    try std.testing.expectEqualDeep(before, state.combat.*);
-    state.roster_extras[state.combat.progress.party.slot(0)].member_id = "";
+    try std.testing.expectEqualDeep(before, state.combat);
+    state.combat.characterMut(0).extra.member_id = "";
     try std.testing.expectError(error.InvalidExtras, state.beginEncounter(0));
-    state.roster_extras[state.combat.progress.party.slot(0)] = .{ .member_id = state.combat.progress.party.at(0).id, .weapon_element = .wind, .weapon_fragments = .{ 0, 0, 3, 0, 0 } };
+    state.combat.characterMut(0).extra = .{ .member_id = state.combat.progress.party.at(0).id, .weapon_element = .wind, .weapon_fragments = .{ 0, 0, 3, 0, 0 } };
     state.save_name = .{};
     try state.beginEncounter(0);
-    try expect(state.combat.progress.party.at(0).weapon_augment.rune == .wind);
-    try equal(@as(u8, 3), state.combat.progress.party.at(0).weapon_augment.fragments);
+    try expect(state.combat.weaponAugment(0).rune == .wind);
+    try equal(@as(u8, 3), state.combat.weaponAugment(0).fragments);
     state.combat.phase = .defeat;
     state.mode = .defeat;
     _ = state.tick(.{}, .{ .confirm = true });
     try equal(.battle, state.mode);
     try equal(@as(u8, 0), state.save_name.len);
-    try expect(state.combat.progress.party.at(0).weapon_augment.rune == .wind);
-    try equal(@as(u8, 3), state.combat.progress.party.at(0).weapon_augment.fragments);
+    try expect(state.combat.weaponAugment(0).rune == .wind);
+    try equal(@as(u8, 3), state.combat.weaponAugment(0).fragments);
 }
 
 test "journey item menu attaches each weapon rune piece and persists its battle effects" {
@@ -194,23 +188,22 @@ test "journey item menu attaches each weapon rune piece and persists its battle 
         confirm(&state);
         try equal(.item_notice, state.menu.phase);
         try equal(next_item.id, members[0].inventory.slots[0].?.id);
-        try equal(case.element, state.roster_extras[state.combat.progress.party.slot(1)].weapon_element);
-        try equal(@as(u8, 1), state.roster_extras[state.combat.progress.party.slot(1)].weapon_fragments[case.index]);
-        try equal(@as(u8, 1), state.combat.progress.party.at(1).weapon_augment.fragments);
+        try equal(case.element, state.combat.characterAt(1).extra.weapon_element);
+        try equal(@as(u8, 1), state.combat.characterAt(1).extra.weapon_fragments[case.index]);
+        try equal(@as(u8, 1), state.combat.weaponAugment(1).fragments);
         try equal(before.defense + if (case.element == .wind) @as(u16, 3) else 0, state.combat.stats(1).defense);
         try equal(before.skill + if (case.element == .earth) @as(u16, 2) else 0, state.combat.stats(1).skill);
         var directory = std.testing.tmpDir(.{});
         defer directory.cleanup();
         try journey.save(std.testing.io, allocator, directory.dir, state);
-        state.roster_extras[state.combat.progress.party.slot(1)] = .{ .member_id = "" };
-        state.combat.progress.party.at(1).weapon_augment = .{};
+        state.combat.characterMut(1).extra = .{ .member_id = "" };
         try journey.restore(std.testing.io, allocator, directory.dir, &state);
-        try equal(case.element, state.roster_extras[state.combat.progress.party.slot(1)].weapon_element);
-        try equal(@as(u8, 1), state.combat.progress.party.at(1).weapon_augment.fragments);
+        try equal(case.element, state.combat.characterAt(1).extra.weapon_element);
+        try equal(@as(u8, 1), state.combat.weaponAugment(1).fragments);
         try equal(before.defense + if (case.element == .wind) @as(u16, 3) else 0, state.combat.stats(1).defense);
         try equal(before.skill + if (case.element == .earth) @as(u16, 2) else 0, state.combat.stats(1).skill);
         try state.beginEncounter(0);
-        try equal(@as(u8, 1), state.combat.progress.party.at(1).weapon_augment.fragments);
+        try equal(@as(u8, 1), state.combat.weaponAugment(1).fragments);
     }
 }
 
@@ -220,8 +213,7 @@ test "weapon rune piece replacement requires confirmation and the cap preserves 
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
     members[0].inventory.slots[0] = .{ .id = .water_rune_piece, .uses = 0 };
-    state.roster_extras[state.combat.progress.party.slot(1)] = .{ .member_id = members[1].id, .weapon_element = .wind, .weapon_fragments = .{ 0, 0, 2, 0, 0 } };
-    state.combat.progress.party.at(1).weapon_augment = party_session.weaponAugment(state.roster_extras[state.combat.progress.party.slot(1)]);
+    state.combat.characterMut(1).extra = .{ .member_id = members[1].id, .weapon_element = .wind, .weapon_fragments = .{ 0, 0, 2, 0, 0 } };
     state.menu.phase = .item_action;
     confirm(&state);
     _ = state.tick(.{ .field = .{ .menu_direction = .down } }, .{});
@@ -230,23 +222,22 @@ test "weapon rune piece replacement requires confirmation and the cap preserves 
     confirm(&state);
     try equal(.item_target, state.menu.phase);
     try equal(.water_rune_piece, members[0].inventory.slots[0].?.id);
-    try equal(@as(u8, 2), state.roster_extras[state.combat.progress.party.slot(1)].weapon_fragments[2]);
+    try equal(@as(u8, 2), state.combat.characterAt(1).extra.weapon_fragments[2]);
     confirm(&state);
     _ = state.tick(.{ .right = true }, .{});
     confirm(&state);
     try equal(.item_notice, state.menu.phase);
-    try equal(.water, state.roster_extras[state.combat.progress.party.slot(1)].weapon_element);
-    try equal([5]u8{ 0, 1, 0, 0, 0 }, state.roster_extras[state.combat.progress.party.slot(1)].weapon_fragments);
+    try equal(.water, state.combat.characterAt(1).extra.weapon_element);
+    try equal([5]u8{ 0, 1, 0, 0, 0 }, state.combat.characterAt(1).extra.weapon_fragments);
     members[0].inventory.slots[0] = .{ .id = .water_rune_piece, .uses = 0 };
-    state.roster_extras[state.combat.progress.party.slot(1)].weapon_fragments[1] = 9;
-    state.combat.progress.party.at(1).weapon_augment = party_session.weaponAugment(state.roster_extras[state.combat.progress.party.slot(1)]);
+    state.combat.characterMut(1).extra.weapon_fragments[1] = 9;
     state.menu.phase = .item_action;
     state.menu.slot = 0;
     confirm(&state);
     _ = state.tick(.{ .field = .{ .menu_direction = .down } }, .{});
     confirm(&state);
     try equal(.item_notice, state.menu.phase);
-    try equal(@as(u8, 9), state.roster_extras[state.combat.progress.party.slot(1)].weapon_fragments[1]);
+    try equal(@as(u8, 9), state.combat.characterAt(1).extra.weapon_fragments[1]);
     try equal(.water_rune_piece, members[0].inventory.slots[0].?.id);
 }
 
@@ -263,7 +254,7 @@ test "weapon rune piece can target its owner without losing shifted equipment" {
     confirm(&state);
     confirm(&state);
     try equal(.item_notice, state.menu.phase);
-    try equal(.earth, state.roster_extras[state.combat.progress.party.slot(0)].weapon_element);
+    try equal(.earth, state.combat.characterAt(0).extra.weapon_element);
     try equal(before_skill + 2, state.combat.stats(0).skill);
     try equal(.bandanna, members[0].inventory.slots[1].?.id);
     try expect(state.combat.itemEquipped(0, 1));
@@ -272,7 +263,7 @@ test "weapon rune piece can target its owner without losing shifted equipment" {
     state.menu.slot = 2;
     confirm(&state);
     confirm(&state);
-    try equal(@as(u8, 2), state.roster_extras[state.combat.progress.party.slot(0)].weapon_fragments[4]);
+    try equal(@as(u8, 2), state.combat.characterAt(0).extra.weapon_fragments[4]);
     try equal(before_skill + 4, state.combat.stats(0).skill);
     try expect(state.combat.itemEquipped(0, 1));
 }
@@ -284,42 +275,39 @@ test "reserve rune pieces follow their owner through swaps saves and battle" {
     var state = try fixtures.session(&members);
     var reserve = state.combat.ownedMember(0);
     const profile = state.combat.content.partyProfile("maas").?;
-    reserve.id = profile.id;
-    reserve.name = profile.name;
+    reserve.member.id = profile.id;
+    reserve.member.name = profile.name;
     try state.retainReserve(reserve);
-    state.roster_extras[state.combat.progress.party.slot(0)] = .{ .member_id = members[0].id, .weapon_element = .fire, .weapon_fragments = .{ 2, 0, 0, 0, 0 } };
-    state.roster_extras[state.reserve_slots[0].?] = .{ .member_id = profile.id, .weapon_element = .wind, .weapon_fragments = .{ 0, 0, 3, 0, 0 } };
-    state.combat.progress.party.at(0).weapon_augment = party_session.weaponAugment(state.activeExtra(0));
-    const reserve_slot = state.reserve_slots[0].?;
-    members[reserve_slot].weapon_augment = party_session.weaponAugment(state.roster_extras[reserve_slot]);
+    state.combat.characterMut(0).extra = .{ .member_id = members[0].id, .weapon_element = .fire, .weapon_fragments = .{ 2, 0, 0, 0, 0 } };
+    state.combat.characters[state.roster.reserves[0].?].extra = .{ .member_id = profile.id, .weapon_element = .wind, .weapon_fragments = .{ 0, 0, 3, 0, 0 } };
     try state.swapReserve("hero", "maas");
-    try expect(state.roster_extras[state.combat.progress.party.slot(0)].weapon_element == .wind);
-    try expect(state.roster_extras[state.reserve_slots[0].?].weapon_element == .fire);
-    const neutral_defense = battle.equippedStats(state.combat.content, state.combat.ownedMember(0), .{}).defense;
-    try equal(neutral_defense + 9, state.combat.stats(0).defense);
-    const roster = state.buildPartySnapshot();
-    try std.testing.expectEqualStrings("hero", roster.members[6].?.id);
-    try expect(roster.extras[6].?.weapon_element == .fire);
-    _ = try party_session.Session.init(state.combat.content.characterRules(), roster, .{});
+    try expect(state.combat.characterAt(0).extra.weapon_element == .wind);
+    try expect(state.combat.reserveMember(state.roster.reserves[0].?).extra.weapon_element == .fire);
+    var neutral = state.combat;
+    neutral.characterMut(0).extra = .{ .member_id = "" };
+    try equal(neutral.stats(0).defense + 9, state.combat.stats(0).defense);
+    try std.testing.expectEqualStrings("hero", state.combat.reserveMember(state.roster.reserves[0].?).owned.member.id);
     var directory = std.testing.tmpDir(.{});
     defer directory.cleanup();
     try journey.save(std.testing.io, allocator, directory.dir, state);
     try state.swapReserve("maas", "hero");
     try journey.restore(std.testing.io, allocator, directory.dir, &state);
-    try equal(state.combat.progress.party.at(0).id.ptr, state.roster_extras[state.combat.progress.party.slot(0)].member_id.ptr);
-    try equal(state.reserveMember(0).?.id.ptr, state.roster_extras[state.reserve_slots[0].?].member_id.ptr);
-    try equal(neutral_defense + 9, state.combat.stats(0).defense);
+    try equal(state.combat.progress.party.at(0).id.ptr, state.combat.characterAt(0).extra.member_id.ptr);
+    try equal(state.combat.reserveMember(state.roster.reserves[0].?).owned.member.id.ptr, state.combat.reserveMember(state.roster.reserves[0].?).extra.member_id.ptr);
+    neutral = state.combat;
+    neutral.characterMut(0).extra = .{ .member_id = "" };
+    try equal(neutral.stats(0).defense + 9, state.combat.stats(0).defense);
     try state.beginEncounter(0);
-    try expect(state.combat.progress.party.at(0).weapon_augment.rune == .wind);
-    try equal(@as(u8, 3), state.combat.progress.party.at(0).weapon_augment.fragments);
+    try expect(state.combat.weaponAugment(0).rune == .wind);
+    try equal(@as(u8, 3), state.combat.weaponAugment(0).fragments);
     state.combat.phase = .defeat;
     state.mode = .defeat;
     _ = state.tick(.{}, .{ .confirm = true });
-    try expect(state.combat.progress.party.at(0).weapon_augment.rune == .wind);
+    try expect(state.combat.weaponAugment(0).rune == .wind);
     state.mode = .field;
     try state.swapReserve("maas", "hero");
-    try expect(state.roster_extras[state.combat.progress.party.slot(0)].weapon_element == .fire);
-    try expect(state.roster_extras[state.reserve_slots[0].?].weapon_element == .wind);
+    try expect(state.combat.characterAt(0).extra.weapon_element == .fire);
+    try expect(state.combat.reserveMember(state.roster.reserves[0].?).extra.weapon_element == .wind);
     const before = try journey.Snapshot.capture(state);
     var bad = before;
     bad.reserve_extras = null;
@@ -336,8 +324,8 @@ test "reserve rune pieces follow their owner through swaps saves and battle" {
     legacy.auxiliary_party = null;
     legacy.reserve_extras = null;
     try legacy.apply(&state);
-    try expect(state.roster_extras[state.combat.progress.party.slot(0)].weapon_element == .fire);
-    try expect(state.roster_extras[state.reserve_slots[0].?].weapon_element == .none);
+    try expect(state.combat.characterAt(0).extra.weapon_element == .fire);
+    try expect(state.combat.reserveMember(state.roster.reserves[0].?).extra.weapon_element == .none);
 }
 
 test "Maas join growth matches original event consumer including raw STR and level cap" {
@@ -360,11 +348,11 @@ test "Maas join growth matches original event consumer including raw STR and lev
         const weapon = state.combat.content.partyProfile("maas").?.weapon.?;
         try equal(vector.expected.level, joined.level);
         try equal(vector.expected.experience, joined.experience);
-        try equal(vector.expected.hp, joined.hp);
-        try equal(vector.expected.max_hp, joined.max_hp);
-        try equal(vector.expected.stats, [_]u16{ joined.base_stats.attack - weapon.powers[weapon.initial_level - 1], joined.base_stats.skill, joined.base_stats.defense, joined.base_stats.speed, joined.base_stats.magic, joined.base_stats.luck });
-        try equal(vector.expected.charges, joined.rune_charges);
-        try std.testing.expectEqualDeep(definition.seed.member.inventory, joined.inventory);
+        try equal(vector.expected.hp, joined.member.hp);
+        try equal(vector.expected.max_hp, joined.member.max_hp);
+        try equal(vector.expected.stats, [_]u16{ joined.stats.attack - weapon.powers[weapon.initial_level - 1], joined.stats.skill, joined.stats.defense, joined.stats.speed, joined.stats.magic, joined.stats.luck });
+        try equal(vector.expected.charges, joined.member.rune_charges);
+        try std.testing.expectEqualDeep(definition.seed.member.inventory, joined.member.inventory);
         try std.testing.expectEqualDeep(definition.seed.loadout, joined.loadout);
         try equal(@as(?usize, null), joined.rune);
         var bad = definition;
@@ -399,11 +387,11 @@ test "Maas recruitment gates and commits membership ownership and RNG atomically
     for (&draws) |*draw| draw.* = expected_random.random().int(u15);
     const expected = try journey.recruitment.prepare(state.data.recruitment.?, state.combat.content.characterRules(), &draws);
     try state.recruitMaas();
-    try std.testing.expectEqualDeep(expected, state.reserveMember(0).?);
+    try std.testing.expectEqualDeep(expected, state.combat.reserveMember(state.roster.reserves[0].?).owned);
     try std.testing.expectEqualDeep(expected_random, state.combat.random);
     try expect(state.combat.progress.story.maas_recruited);
     try expect(!state.canRecruitMaas());
-    for (0..6) |i| try std.testing.expectEqualDeep(before.party[i], members[i].record());
+    for (0..6) |i| try std.testing.expectEqualDeep(before.party[i], members[i]);
     const joined = try journey.Snapshot.capture(state);
     try std.testing.expectError(error.RecruitmentUnavailable, state.recruitMaas());
     try std.testing.expectEqualDeep(joined, try journey.Snapshot.capture(state));
@@ -457,19 +445,19 @@ test "Maas source-gated conversation supports decline service cancel and one per
     try equal(.recruitment_accepted, state.field_state.dialogue.?.phase);
     try std.testing.expectError(error.GameBusy, journey.Snapshot.capture(state));
     _ = state.tick(.{ .field = .{ .cancel = true } }, .{});
-    try expect(state.reserveMember(0) == null);
+    try expect(state.roster.reserves[0] == null);
     try std.testing.expectEqualDeep(before.random, state.combat.random);
     confirm(&state);
     for (0..4) |_| confirm(&state);
     confirm(&state);
     confirm(&state);
     try equal(.recruitment_joined, state.field_state.dialogue.?.phase);
-    try expect(state.reserveMember(0) == null);
+    try expect(state.roster.reserves[0] == null);
     confirm(&state);
     try expect(state.field_state.dialogue == null);
     try equal(.closed, state.menu.phase);
     try expect(state.combat.progress.story.maas_recruited);
-    try equal(@as(u8, 18), state.reserveMember(0).?.level);
+    try equal(@as(u8, 18), state.combat.reserveMember(state.roster.reserves[0].?).owned.level);
     try equal(@as(i32, 184), state.field_state.x);
     try equal(@as(i32, 112), state.field_state.y);
     try expect(!state.package.rooms[room].npcs[0].visible(state.combat.progress.story));
@@ -483,36 +471,7 @@ test "Maas source-gated conversation supports decline service cancel and one per
     try expect(!state.package.rooms[room].npcs[0].visible(state.combat.progress.story));
     confirm(&state);
     try std.testing.expectEqualStrings("forest_blacksmith", state.package.rooms[room].npcs[state.field_state.dialogue.?.source.npc].id);
-    for (saved.reserves.?, 0..) |record, index| {
-        const member = state.reserveMember(index);
-        try std.testing.expectEqualDeep(record, if (member) |value| battle.OwnedMemberRecord.fromCharacter(value) else null);
-    }
     try std.testing.expectEqualDeep(saved.random, state.combat.random);
-}
-
-test "journey optional-game records round trip and migrate absent legacy fields" {
-    const fixtures = try Fixtures.init();
-    defer fixtures.deinit();
-    var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    var state = try fixtures.session(&members);
-    try expect((try journey.Snapshot.capture(state)).optional_games == null);
-    const records: @TypeOf(state.optional_games) = .{ .cup_profit = -420, .card_records = .{ 160, 0, 800, 20 } };
-    state.optional_games = records;
-
-    var directory = std.testing.tmpDir(.{});
-    defer directory.cleanup();
-    try journey.save(std.testing.io, allocator, directory.dir, state);
-    state.optional_games = .{};
-    try journey.restore(std.testing.io, allocator, directory.dir, &state);
-    try std.testing.expectEqualDeep(records, state.optional_games);
-
-    var legacy = try journey.Snapshot.capture(state);
-    legacy.schema = "suikoden-journey-save/42";
-    try std.testing.expectError(error.InvalidSave, legacy.apply(&state));
-    try std.testing.expectEqualDeep(records, state.optional_games);
-    legacy.optional_games = null;
-    try legacy.apply(&state);
-    try std.testing.expectEqualDeep(@as(@TypeOf(state.optional_games), .{}), state.optional_games);
 }
 
 test "version5 saves without recruitment fields migrate locked and reject invalid tier or castle names" {
@@ -572,7 +531,8 @@ test "authored episode initialization is explicit and repeatable without canonic
     try std.testing.expectEqualDeep(baseline, try journey.Snapshot.capture(state));
     var wrong = fixtures.content.value;
     wrong.initial_party = &.{ "maas", "gremio", "pahn", "viktor", "yam_koo", "tai_ho" };
-    try std.testing.expectError(error.InvalidEpisodeParty, journey.State.initEpisode(fixtures.package.value, fixtures.data.value, wrong, fixtures.items.value, fixtures.inn.value, &members, try fixtures.combat_storage.allocator().create(battle.State)));
+    try std.testing.expectError(error.InvalidEpisodeParty, journey.State.init(fixtures.package.value, fixtures.data.value, wrong, fixtures.items.value, fixtures.inn, &members, .episode));
+    try std.testing.expectEqualDeep(baseline, try journey.Snapshot.capture(state));
 }
 
 test "party metadata and save validation follow identity across all catalogue permutations" {
@@ -603,7 +563,7 @@ test "party metadata and save validation follow identity across all catalogue pe
         for (0..6) |i| {
             try std.testing.expectEqualDeep(original[i], state.combat.partyProfile(i));
             try std.testing.expectEqualDeep(stats[i], state.combat.stats(i));
-            try std.testing.expectEqualDeep(original[i].sprite, battle.layout.actorLayout(state.combat.*, i).sprite);
+            try std.testing.expectEqualDeep(original[i].sprite, battle.layout.actorLayout(state.combat, i).sprite);
             try std.testing.expectEqualDeep(original[i].motion, state.combat.actionMotion(i));
             try equal(original[i].weapon_range.?, state.combat.weaponRange(i));
         }
@@ -629,8 +589,8 @@ test "journey saves restore reordered members and owned preparation atomically b
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    for (&members, 0..) |*member, i| member.hp = @intCast(30 + i);
-    state.combat.progress.party.at(3).weapon_level = 2;
+    for (members[0..6], 0..) |*member, i| member.hp = @intCast(30 + i);
+    state.combat.characterMut(3).weapon_level = 2;
     const original = try journey.Snapshot.capture(state);
     var saved = original;
     const order = [_]usize{ 3, 2, 0, 5, 1, 4 };
@@ -652,14 +612,14 @@ test "journey saves restore reordered members and owned preparation atomically b
         try parsed.value.apply(&state);
     }
     for (order, 0..) |old, i| {
-        try std.testing.expectEqualDeep(original.party[old], members[i].record());
+        try std.testing.expectEqualDeep(original.party[old], members[i]);
         try std.testing.expectEqualStrings(original.party[old].id, state.combat.partyProfile(i).id);
         try equal(state.combat.partyProfile(i).id.ptr, members[i].id.ptr);
         try equal(state.combat.partyProfile(i).name.ptr, members[i].name.ptr);
     }
     try std.testing.expectEqualDeep(saved, try journey.Snapshot.capture(state));
     try equal(@as(?usize, 1), state.combat.unitePartner(4));
-    try equal(@as(u8, 2), state.combat.progress.party.at(0).weapon_level);
+    try equal(@as(u8, 2), state.combat.characterAt(0).weapon_level);
     try std.testing.expectError(error.RuneLocked, state.combat.detachRune(1));
     var bad = saved;
     bad.party[0].id = "unknown";
@@ -694,8 +654,8 @@ test "Pahn starts his duel with his reserve HP and equipment stats" {
 
     const maas = state.combat.content.partyProfile("maas").?;
     var reserve = state.combat.ownedMember(0);
-    reserve.id = maas.id;
-    reserve.name = maas.name;
+    reserve.member.id = maas.id;
+    reserve.member.name = maas.name;
     try state.retainReserve(reserve);
 
     const pahn = for (state.combat.progress.party.items(), 0..) |member, index| {
@@ -703,9 +663,8 @@ test "Pahn starts his duel with his reserve HP and equipment stats" {
     } else return error.MissingTestMember;
     const before = state.combat.stats(pahn);
     members[pahn].hp = 29;
-    state.combat.progress.party.at(pahn).weapon_level = 8;
-    state.roster_extras[state.combat.progress.party.slot(pahn)] = .{ .member_id = "pahn", .weapon_element = .wind, .weapon_fragments = .{ 0, 0, 3, 0, 0 } };
-    state.combat.progress.party.at(pahn).weapon_augment = party_session.weaponAugment(state.roster_extras[state.combat.progress.party.slot(pahn)]);
+    state.combat.characterMut(pahn).weapon_level = 8;
+    state.combat.characterMut(pahn).extra = .{ .member_id = "pahn", .weapon_element = .wind, .weapon_fragments = .{ 0, 0, 3, 0, 0 } };
     const expected = state.combat.stats(pahn);
     try expect(expected.attack > before.attack);
     try equal(before.defense + 9, expected.defense);
@@ -729,44 +688,42 @@ test "reserve swaps preserve every owned field, formation and inactive progressi
     var state = try fixtures.session(&members);
     try equal(@as(usize, 7), state.combat.content.party.len);
     try equal(@as(usize, 6), state.combat.partyCount());
-    try equal(@as(usize, 0), state.reserveCount());
+    for (state.roster.reserves) |entry| try expect(entry == null);
     const profile = state.combat.content.partyProfile("maas").?;
     var owned = state.combat.ownedMember(0);
-    owned.id = profile.id;
-    owned.name = profile.name;
-    owned.hp = 55;
-    owned.max_hp = 333;
-    owned.status = .poisoned;
-    owned.balloons = 2;
+    owned.member.id = profile.id;
+    owned.member.name = profile.name;
+    owned.member.hp = 55;
+    owned.member.max_hp = 333;
+    owned.member.status = .poisoned;
+    owned.member.balloons = 2;
     owned.level = 13;
     owned.experience = 777;
     owned.weapon_level = 9;
-    owned.base_stats.skill = 81;
-    owned.inventory.slots[0].?.uses = 3;
-    owned.inventory.slots[3] = .{ .id = .octopus_urn, .uses = 0, .identified = false };
-    owned.rune_charges[0] -= 1;
-    const save_label = state.save_name;
-    state.save_name = .{};
+    owned.stats.skill = 81;
+    owned.member.inventory.slots[0].?.uses = 3;
+    owned.member.inventory.slots[3] = .{ .id = .octopus_urn, .uses = 0, .identified = false };
+    owned.member.rune_charges[0] -= 1;
     try state.retainReserve(owned);
-    state.save_name = save_label;
     try state.combat.swapFormation(0, 4);
     const baseline = try journey.Snapshot.capture(state);
-    const records = members[0..7].*;
-    const extras = state.roster_extras;
-    const maas_slot = state.reserve_slots[0].?;
+    const physical_members = members[0..7].*;
+    const character_data = state.combat.characters;
+    const maas_slot = state.roster.reserves[0].?;
     for (0..6) |i| {
         const before = state.combat.ownedMember(i);
-        const id = before.id;
-        const outgoing_slot = state.combat.progress.party.slot(i);
-        const position = state.combat.formationSlot(i);
+        const outgoing = state.combat.progress.party.slot(i);
+        const formation_position = state.combat.formationSlot(i);
+        const id = members[i].id;
         try state.swapReserve(id, "maas");
         try equal(maas_slot, state.combat.progress.party.slot(i));
-        try equal(outgoing_slot, state.reserve_slots[0].?);
-        try equal(maas_slot, state.combat.formation.positions[position].member);
-        try std.testing.expectEqualDeep(records, members[0..7].*);
-        try std.testing.expectEqualDeep(extras, state.roster_extras);
+        try equal(maas_slot, state.field_state.progress.party.slot(i));
+        try equal(outgoing, state.roster.reserves[0].?);
+        try equal(maas_slot, state.combat.formation.positions[formation_position].member);
+        try std.testing.expectEqualDeep(physical_members, members[0..7].*);
+        try std.testing.expectEqualDeep(character_data, state.combat.characters);
         try std.testing.expectEqualDeep(owned, state.combat.ownedMember(i));
-        try std.testing.expectEqualDeep(before, state.reserveMember(0).?);
+        try std.testing.expectEqualDeep(before, state.combat.reserveMember(state.roster.reserves[0].?).owned);
         try std.testing.expectEqualDeep(baseline.formation, state.combat.formationOrder());
         try std.testing.expectEqualStrings("Maas", state.field_state.progress.party.at(i).name);
         try (try journey.Snapshot.capture(state)).validate(state);
@@ -777,7 +734,7 @@ test "reserve swaps preserve every owned field, formation and inactive progressi
     state.combat.phase = .victory;
     state.combat.enemy_hp = @splat(0);
     state.combat.tick(.{ .confirm = true });
-    try std.testing.expectEqualDeep(owned, state.reserveMember(0).?);
+    try std.testing.expectEqualDeep(owned, state.combat.reserveMember(state.roster.reserves[0].?).owned);
 }
 
 test "reserve failures and malformed snapshots are atomic and old saves clear absent reserves" {
@@ -788,8 +745,8 @@ test "reserve failures and malformed snapshots are atomic and old saves clear ab
     const old = try journey.Snapshot.capture(state);
     var owned = state.combat.ownedMember(0);
     const profile = state.combat.content.partyProfile("maas").?;
-    owned.id = profile.id;
-    owned.name = profile.name;
+    owned.member.id = profile.id;
+    owned.member.name = profile.name;
     try state.retainReserve(owned);
     const before = try journey.Snapshot.capture(state);
     try std.testing.expectError(error.DuplicateMember, state.retainReserve(owned));
@@ -809,14 +766,14 @@ test "reserve failures and malformed snapshots are atomic and old saves clear ab
     bad.reserves.?[0].?.member.id = "unknown";
     try std.testing.expectError(error.InvalidMember, bad.apply(&state));
     bad = before;
-    bad.reserves.?[0] = .fromCharacter(state.combat.ownedMember(0));
+    bad.reserves.?[0] = state.combat.ownedMember(0);
     try std.testing.expectError(error.DuplicateMember, bad.apply(&state));
     bad = before;
-    bad.reserves.?[1] = .fromCharacter(owned);
+    bad.reserves.?[1] = owned;
     try std.testing.expectError(error.DuplicateMember, bad.apply(&state));
     bad = before;
     bad.reserves.?[0] = null;
-    bad.reserves.?[1] = .fromCharacter(owned);
+    bad.reserves.?[1] = owned;
     try std.testing.expectError(error.InvalidReserves, bad.apply(&state));
     bad = before;
     bad.reserves.?[0].?.weapon_level = 0;
@@ -844,7 +801,7 @@ test "reserve failures and malformed snapshots are atomic and old saves clear ab
         const parsed = try std.json.parseFromSlice(journey.Snapshot, allocator, bytes, .{ .allocate = .alloc_always });
         defer parsed.deinit();
         try parsed.value.apply(&state);
-        try equal(@as(usize, 0), state.reserveCount());
+        for (state.roster.reserves) |entry| try expect(entry == null);
         try state.retainReserve(owned);
     }
 }
@@ -856,8 +813,8 @@ test "reserve save storage rebinds both sides after parsed memory is released" {
     var state = try fixtures.session(&members);
     var owned = state.combat.ownedMember(0);
     const profile = state.combat.content.partyProfile("maas").?;
-    owned.id = profile.id;
-    owned.name = profile.name;
+    owned.member.id = profile.id;
+    owned.member.name = profile.name;
     try state.retainReserve(owned);
     try state.swapReserve("hero", "maas");
     const expected = try journey.Snapshot.capture(state);
@@ -871,22 +828,49 @@ test "reserve save storage rebinds both sides after parsed memory is released" {
     state.combat.content.party = profiles;
     try journey.restore(std.testing.io, allocator, directory.dir, &state);
     try std.testing.expectEqualDeep(expected, try journey.Snapshot.capture(state));
-    for (state.reserve_slots, 0..) |entry, index| if (entry != null) {
-        const record = state.reserveMember(index).?;
-        const owner = state.combat.content.partyProfile(record.id).?;
-        try equal(owner.id.ptr, record.id.ptr);
-        try equal(owner.name.ptr, record.name.ptr);
+    for (state.roster.reserves) |entry| if (entry) |slot| {
+        const record = state.combat.reserveMember(slot);
+        const owner = state.combat.content.partyProfile(record.owned.member.id).?;
+        try equal(owner.id.ptr, record.owned.member.id.ptr);
+        try equal(owner.name.ptr, record.owned.member.name.ptr);
     };
     try state.swapReserve("maas", "hero");
-    try std.testing.expectEqualDeep(owned, state.reserveMember(0).?);
+    try std.testing.expectEqualDeep(owned, state.combat.reserveMember(state.roster.reserves[0].?).owned);
+}
+
+test "reserve operations validate gameplay ownership independently of save metadata" {
+    const fixtures = try Fixtures.init();
+    defer fixtures.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try fixtures.session(&members);
+    var owned = state.combat.ownedMember(0);
+    const profile = state.combat.content.partyProfile("maas").?;
+    owned.member.id = profile.id;
+    owned.member.name = profile.name;
+
+    const label = state.save_name;
+    state.save_name = .{};
+    const unsavable = try journey.Snapshot.capture(state);
+    try std.testing.expectError(error.InvalidSaveName, unsavable.validate(state));
+    try state.retainReserve(owned);
+    try state.swapReserve("hero", "maas");
+    try std.testing.expectEqualDeep(owned, state.combat.ownedMember(0));
+
+    state.save_name = label;
+    state.combat.characters[state.roster.reserves[0].?].extra = .{ .member_id = "maas" };
+    const invalid = try journey.Snapshot.capture(state);
+    try std.testing.expectError(error.InvalidExtras, invalid.validate(state));
+    try std.testing.expectError(error.InvalidExtras, state.swapReserve("maas", "hero"));
+    try std.testing.expectError(error.InvalidExtras, state.retainReserve(owned));
+    try std.testing.expectEqualDeep(invalid, try journey.Snapshot.capture(state));
 }
 
 test "BonBon uses exported jump contact and return phases with one physical impact" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    const state = try fixtures.session(&members);
-    const combat = state.combat;
+    var state = try fixtures.session(&members);
+    const combat = &state.combat;
     combat.phase = .resolving;
     const actor = combat.partyCount();
     const motion = combat.enemy(0).motion.?;
@@ -928,9 +912,9 @@ test "Spark ordinary attack drains remaining allies in party order after priorit
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    const state = try fixtures.session(&members);
-    const combat = state.combat;
-    combat.progress.party.at(0).rune = combat.content.systems.?.runeIndex("spark").?;
+    var state = try fixtures.session(&members);
+    const combat = &state.combat;
+    combat.characterMut(0).rune = combat.content.systems.?.runeIndex("spark").?;
     try std.testing.expectEqualStrings("Passive: allies follow an ordinary attack.", combat.runeHint(0));
     combat.phase = .resolving;
     combat.enemy_hp = @splat(1000);
@@ -947,7 +931,7 @@ test "Spark ordinary attack drains remaining allies in party order after priorit
     @memcpy(&enemies, combat.content.enemies);
     for (&enemies) |*enemy| enemy.stats.speed = 9999;
     combat.content.enemies = &enemies;
-    for (combat.progress.party.items()) |member| member.base_stats.speed = 1;
+    for (0..combat.partyCount()) |i| combat.characterMut(i).stats.speed = 1;
     for (combat.acted[1 .. 6 + combat.enemyCount()]) |*acted| acted.* = false;
     for (1..6) |wanted| {
         var expected = combat.random;
@@ -969,7 +953,7 @@ test "Spark ordinary attack drains remaining allies in party order after priorit
     combat.acted[0] = true;
     members[1].hp = 0;
     combat.departed[2] = true;
-    combat.actor_conditions[3].sleep_turns = 1;
+    combat.asleep[3] = 1;
     combat.actions[4] = .{ .assist = 0 };
     combat.tick(.{});
     try equal(@as(usize, 5), combat.active.?.actor);
@@ -984,8 +968,8 @@ test "Spark ordinary attack drains remaining allies in party order after priorit
     try expect(!combat.spark_pending);
     combat.active = null;
     combat.acted[3] = false;
-    combat.actor_conditions[3].sleep_turns = 0;
-    combat.progress.party.at(3).rune = combat.progress.party.at(0).rune;
+    combat.asleep[3] = 0;
+    combat.characterMut(3).rune = combat.characterAt(0).rune;
     combat.actions[3] = .{ .attack = 0 };
     combat.tick(.{});
     try equal(.unavailable, combat.active.?.kind);
@@ -998,9 +982,9 @@ test "Double-beat preserves native target scan, latch, impact and continuous fol
     const vectors = try std.json.parseFromSlice([]const struct { usize, u6, usize, ?usize }, allocator, @embedFile("fixtures/double_beat_targets.json"), .{});
     defer vectors.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    const state = try fixtures.session(&members);
-    const combat = state.combat;
-    combat.progress.party.at(0).rune = combat.content.systems.?.runeIndex("double-beat").?;
+    var state = try fixtures.session(&members);
+    const combat = &state.combat;
+    combat.characterMut(0).rune = combat.content.systems.?.runeIndex("double-beat").?;
     const encounters = try allocator.dupe(battle.Encounter, combat.content.encounters);
     defer allocator.free(encounters);
     combat.content.encounters = encounters;
@@ -1094,9 +1078,9 @@ test "ordinary attacks consume hit then eligible party critical then impact roll
             var state = try fixtures.session(&members);
             state.combat.content.enemies = &enemies;
             try state.beginEncounter(0);
-            const combat = state.combat;
-            combat.progress.party.at(0).base_stats.skill = 20;
-            combat.progress.party.at(0).base_stats.luck = 20;
+            const combat = &state.combat;
+            combat.characterMut(0).stats.skill = 20;
+            combat.characterMut(0).stats.luck = 20;
             combat.random = .init(seed);
             combat.phase = .resolving;
             combat.actions[0] = .{ .attack = 0 };
@@ -1140,7 +1124,7 @@ test "Crow can target surviving rear members and Ant special hits once with sour
         state.combat.restart();
         state.mode = .field;
         try state.beginEncounter(2);
-        const combat = state.combat;
+        const combat = &state.combat;
         // Advance the retained generator so both branches execute across trials.
         for (0..special_count + normal_count) |_| _ = combat.random.random().int(u15);
         try std.testing.expectEqualStrings("red_soldier_ant", combat.enemy(0).id);
@@ -1171,7 +1155,7 @@ test "three balloons depart at the boundary, retain HP, skip actions and EXP, an
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
     try state.beginEncounter(0);
-    const combat = state.combat;
+    const combat = &state.combat;
     const hp = members[0].hp;
     members[0].status = .poisoned;
     for (0..3) |_| try expect(combat.inflictStatus(0, .balloon));
@@ -1195,7 +1179,7 @@ test "three balloons depart at the boundary, retain HP, skip actions and EXP, an
     const mother = spellIndex(combat.*, "spell_30");
     try expect(!combat.spellValid(combat.content.systems.?.spells[drops], 0));
     try expect(combat.spellValid(combat.content.systems.?.spells[mother], 0));
-    combat.progress.party.at(1).rune = combat.content.systems.?.runeIndex("flowing");
+    combat.characterMut(1).rune = combat.content.systems.?.runeIndex("flowing");
     combat.refillMagic(1);
     try combat.castFieldSpell(1, mother, 0);
     try expect(combat.participates(0));
@@ -1223,12 +1207,12 @@ test "three balloons depart at the boundary, retain HP, skip actions and EXP, an
         combat.tick(.{});
         try expect(combat.participates(0));
     }
-    for (&members) |*member| member.balloons = 3;
+    for (members[0..6]) |*member| member.balloons = 3;
     combat.phase = .resolving;
     combat.acted = @splat(true);
     combat.tick(.{});
     try equal(.defeat, combat.phase);
-    for (members) |member| try expect(member.hp > 0);
+    for (members[0..6]) |member| try expect(member.hp > 0);
     combat.clearTemporaryStats();
     for (combat.departed) |departed| try expect(!departed);
 }
@@ -1255,13 +1239,13 @@ test "two hundred scene battle menu and save cycles preserve owned state and cle
         if (iteration % 2 == 0) {
             try finishBattle(&state);
         } else {
-            for (&members) |*member| member.hp = 0;
+            for (members[0..6]) |*member| member.hp = 0;
             state.combat.phase = .defeat;
             _ = state.tick(.{}, .{});
             try equal(.defeat, state.mode);
             confirm(&state);
             try equal(.battle, state.mode);
-            for (members) |member| try expect(member.hp > 0);
+            for (members[0..6]) |member| try expect(member.hp > 0);
             try finishBattle(&state);
         }
         const saved = try journey.Snapshot.capture(state);
@@ -1270,7 +1254,7 @@ test "two hundred scene battle menu and save cycles preserve owned state and cle
         try baseline.apply(&state);
         _ = try journey.restoreSlotWithSource(std.testing.io, allocator, directory.dir, &state, slot);
         try equal(saved.money, state.combat.progress.money);
-        for (saved.party, members[0..saved.party.len]) |record, member| try std.testing.expectEqualDeep(record, member.record());
+        try std.testing.expectEqualDeep(saved.party, state.combat.progress.party.values());
         try equal(@as(?battle.Effect, null), state.combat.active);
         try equal(.field, state.mode);
         try state.combat.progress.validate();
@@ -1422,7 +1406,7 @@ test "appraisal keeps urn identities hidden across saves and charges exactly onc
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    state.combat.progress.party.at(0).loadout = .{};
+    state.combat.characterMut(0).loadout = .{};
     members[0].inventory.slots[2] = .{ .id = .celadon_urn, .uses = 0, .identified = false };
     try std.testing.expectEqualStrings("? pot", members[0].inventory.slots[2].?.name());
     try std.testing.expectError(error.AppraisalRequired, state.combat.depositToStorage(&state.field_state.progress.storage, 0, 2));
@@ -1491,12 +1475,14 @@ test "new decoration drops retain their hidden identity through the reward ledge
 }
 
 test "Turtle blocks new status changes and individual Unite recovery without clearing existing ailments" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
     try state.beginEncounter(0);
-    const combat = state.combat;
+    const combat = &state.combat;
     try expect(combat.inflictStatus(0, .poison));
     try expect(!combat.inflictStatus(0, .poison));
     for (0..3) |_| try expect(combat.inflictStatus(0, .balloon));
@@ -1505,31 +1491,32 @@ test "Turtle blocks new status changes and individual Unite recovery without cle
     try expect(!combat.inflictStatus(0, .sleep));
     try equal(@as(u8, 3), members[0].balloons);
     const turtle = combat.content.systems.?.runeIndex("turtle").?;
-    combat.progress.party.at(0).rune = turtle;
+    combat.characterMut(0).rune = turtle;
     const existing = members[0];
     for (std.enums.values(battle.Ailment)) |ailment| try expect(!combat.inflictStatus(0, ailment));
     try std.testing.expectEqualDeep(existing, members[0]);
-    try equal(@as(u8, 1), combat.actor_conditions[0].sleep_turns);
-    combat.progress.party.at(5).rune = turtle;
+    try equal(@as(u8, 1), combat.asleep[0]);
+    combat.characterMut(5).rune = turtle;
     combat.active = .{ .actor = 4, .partner = 5, .target = 6, .kind = .unite, .amount = 0 };
     combat.phase = .resolving;
     combat.action_ticks = combat.actionDuration() - 1;
     combat.tick(.{});
     try equal(@as(u8, 2), combat.unbalanced[4]);
     try equal(@as(u8, 0), combat.unbalanced[5]);
-    combat.progress.party.at(3).rune = turtle;
-    combat.progress.party.at(0).rune = combat.content.systems.?.runeIndex("earth").?;
-    combat.actor_conditions[0].sleep_turns = 0;
-    combat.progress.party.at(0).base_stats.magic = 200;
+    combat.characterMut(3).rune = turtle;
+    combat.characterMut(0).rune = combat.content.systems.?.runeIndex("earth").?;
+    combat.asleep[0] = 0;
+    combat.characterMut(0).stats.magic = 200;
     combat.refillMagic(0);
     const protection = spellIndex(combat.*, "spell_23");
     const tier = combat.spellTier(0, protection).?;
     const charges = members[0].rune_charges[tier];
+    combat.integration = .{ .host = host };
     combat.active = .{ .actor = 0, .target = 3, .kind = .cast, .spell = protection };
     combat.action_ticks = combat.impactTick() - 1;
     combat.tick(.{});
     // Copper Flesh calls the direct setter, bypassing Turtle's acquisition gate.
-    try equal(@as(u8, 3), combat.actor_conditions[3].protection_rounds);
+    try equal(@as(u8, 3), combat.protection[3]);
     try equal(charges - 1, members[0].rune_charges[tier]);
     try expect(!combat.inflictStatus(99, .sleep));
     members[1].hp = 0;
@@ -1537,12 +1524,15 @@ test "Turtle blocks new status changes and individual Unite recovery without cle
 }
 
 test "accuracy and Rune blocking are distinct, cure at full HP and leave recovery/protection intact" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
     try state.beginEncounter(0);
-    const combat = state.combat;
+    const combat = &state.combat;
+    combat.integration = .{ .host = host };
     const fire = spellIndex(combat.*, "spell_1");
     try expect(combat.canCast(0, fire));
     try expect(combat.inflictStatus(0, .rune_blocked));
@@ -1557,36 +1547,35 @@ test "accuracy and Rune blocking are distinct, cure at full HP and leave recover
     try expect(combat.inflictStatus(2, .rune_blocked));
     try expect(!combat.canPhysicalRune(2));
     combat.unbalanced[0] = 2;
-    combat.actor_conditions[0].protection_rounds = 3;
-    combat.progress.party.at(1).rune = combat.content.systems.?.runeIndex("water").?;
+    combat.protection[0] = 3;
+    combat.characterMut(1).rune = combat.content.systems.?.runeIndex("water").?;
     combat.refillMagic(1);
     const heal = spellIndex(combat.*, "spell_9");
     const tier = combat.spellTier(1, heal).?;
     const before = members[1].rune_charges[tier];
     try equal(members[0].max_hp, members[0].hp);
     try combat.castFieldSpell(1, heal, 0);
-    try expect(!combat.actor_conditions[0].rune_blocked);
-    try expect(!combat.actor_conditions[0].accuracy_reduced);
-    try equal(@as(u8, 0), combat.actor_conditions[0].sleep_turns);
+    try expect(!combat.rune_blocked[0]);
+    try expect(!combat.accuracy_reduced[0]);
+    try equal(@as(u8, 0), combat.asleep[0]);
     try equal(@as(u8, 2), combat.unbalanced[0]);
-    try equal(@as(u8, 3), combat.actor_conditions[0].protection_rounds);
+    try equal(@as(u8, 3), combat.protection[0]);
     try equal(before - 1, members[1].rune_charges[tier]);
-    try expect(combat.actor_conditions[2].rune_blocked);
+    try expect(combat.rune_blocked[2]);
     combat.unbalanced[0] = 0;
     try expect(combat.canCast(0, fire));
-    combat.actor_conditions[0].accuracy_reduced = true;
+    combat.accuracy_reduced[0] = true;
     combat.phase = .escaped;
     confirm(&state);
     try equal(.field, state.mode);
-    try expect(!combat.actor_conditions[2].rune_blocked and !combat.actor_conditions[0].accuracy_reduced);
+    try expect(!combat.rune_blocked[2] and !combat.accuracy_reduced[0]);
 }
 const Fixtures = struct {
-    combat_storage: *std.heap.ArenaAllocator,
-    package: std.json.Parsed(field.Package),
-    content: std.json.Parsed(battle.Content),
-    data: std.json.Parsed(journey.Data),
-    items: std.json.Parsed(field.items.Rules),
-    inn: std.json.Parsed(field.inn.Rules),
+    package: field.ParsedPackage,
+    content: battle.ParsedContent,
+    data: journey.ParsedData,
+    items: field.items.ParsedRules,
+    inn: field.inn.Rules,
     fn init() !Fixtures {
         const package = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
         errdefer package.deinit();
@@ -1594,25 +1583,18 @@ const Fixtures = struct {
         errdefer content.deinit();
         const data = try journey.load(allocator, @embedFile("fixtures/journey.json"), package.value, content.value);
         errdefer data.deinit();
-        const items = try field.items.load(allocator, field.items.json);
+        const items = try field.items.load(allocator, field.items.zon);
         errdefer items.deinit();
-        const inn = try field.inn.load(allocator, field.inn.json);
-        errdefer inn.deinit();
-        const combat_storage = try allocator.create(std.heap.ArenaAllocator);
-        combat_storage.* = .init(allocator);
-        return .{ .combat_storage = combat_storage, .package = package, .content = content, .data = data, .items = items, .inn = inn };
+        return .{ .package = package, .content = content, .data = data, .items = items, .inn = field.inn.zon };
     }
     fn deinit(self: Fixtures) void {
-        self.combat_storage.deinit();
-        allocator.destroy(self.combat_storage);
-        self.inn.deinit();
         self.items.deinit();
         self.data.deinit();
         self.content.deinit();
         self.package.deinit();
     }
     fn session(self: Fixtures, members: []battle.Member) !journey.State {
-        return journey.State.initEpisode(self.package.value, self.data.value, self.content.value, self.items.value, self.inn.value, members, try self.combat_storage.allocator().create(battle.State));
+        return journey.State.init(self.package.value, self.data.value, self.content.value, self.items.value, self.inn, members, .episode);
     }
 };
 fn confirm(state: *journey.State) void {
@@ -1676,7 +1658,7 @@ test "host frame cadence preserves journey movement battle animation and RNG" {
                     break :input if (menu_steps == 4) .{ .confirm = true } else .{ .down = true };
                 };
                 const input: field.Input = .{ .direction = if (ticks < step_ticks) direction else null };
-                _ = try state.advanceSimulation(.{ .menu = .{ .field = input }, .battle = combat });
+                _ = try state.advanceSimulation(.{ .menu = .{ .field = input }, .combat = combat });
                 const position = state.field_state.position(state.package);
                 const sample: Sample = .{
                     .phase = state.combat.phase,
@@ -1703,7 +1685,7 @@ test "connected encounter returns to the same origin with persistent HP, items, 
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    try expect(state.combat.canCast(1, spellIndex(state.combat.*, "spell_30")));
+    try expect(state.combat.canCast(1, spellIndex(state.combat, "spell_30")));
     state.menu.phase = .root;
     state.menu.selected = .rune;
     state.menu.member = 1;
@@ -1726,15 +1708,15 @@ test "connected encounter returns to the same origin with persistent HP, items, 
     try expect(state.combat.progress.story.forest_battle_one_won);
     try equal(@as(usize, 3), state.combat.formationSlot(0));
     try equal(@as(u16, 2), members[1].inventory.slots[0].?.uses);
-    try equal(@as(u8, 6), state.combat.progress.party.at(0).level);
+    try equal(@as(u8, 6), state.combat.characterAt(0).level);
     for (0..6) |i| try expect(state.combat.award_exp[i] > 0);
     const final_money = state.combat.progress.money;
-    const xp = characterFields("experience", state.combat.progress.party);
+    const xp = state.combat.activeCharacters().experience;
     const rng = state.combat.random;
     state.combat.commitRewards();
     for (0..60) |_| _ = state.tick(.{}, .{});
     try equal(final_money, state.combat.progress.money);
-    try equal(xp, characterFields("experience", state.combat.progress.party));
+    try equal(xp, state.combat.activeCharacters().experience);
     try std.testing.expectEqualDeep(rng, state.combat.random);
     try equal(members[0].hp, state.field_state.progress.party.at(0).hp);
 }
@@ -1749,32 +1731,32 @@ test "field character pages transact owned gear and formation without changing i
     state.menu.selected = .formation;
     confirm(&state);
     try equal(.formation, state.menu.phase);
-    const before = state.combat.progress.party.values();
+    const before = members[0..6].*;
     confirm(&state);
     for (0..3) |_| _ = state.tick(.{ .field = .{ .menu_direction = .down } }, .{});
     confirm(&state);
     try equal(@as(usize, 3), state.combat.formationSlot(0));
-    try std.testing.expectEqualDeep(before, state.combat.progress.party.values());
+    try std.testing.expectEqualDeep(before, members[0..6].*);
     state.menu.phase = .equipment_items;
     state.menu.member = 0;
     state.menu.slot = 3;
     const defense = state.combat.stats(0).defense;
     confirm(&state);
     try equal(.character_notice, state.menu.phase);
-    try equal(@as(?usize, 0), state.combat.progress.party.at(0).loadout.head);
+    try equal(@as(?usize, 0), state.combat.characterAt(0).loadout.head);
     try equal(defense, state.combat.stats(0).defense);
     state.menu.phase = .equipment_items;
     state.menu.slot = 0;
     confirm(&state);
-    try equal(@as(?usize, null), state.combat.progress.party.at(0).loadout.head);
+    try equal(@as(?usize, null), state.combat.characterAt(0).loadout.head);
     try equal(defense - 1, state.combat.stats(0).defense);
     state.menu.phase = .equipment_items;
     state.menu.slot = 3;
     confirm(&state);
-    try equal(@as(?usize, 0), state.combat.progress.party.at(0).loadout.head);
+    try equal(@as(?usize, 0), state.combat.characterAt(0).loadout.head);
     try equal(@as(usize, 1), state.combat.gearCount(0, 0));
-    state.combat.progress.party.at(0).rune = fixtures.content.value.systems.?.runeIndex("water").?;
-    state.combat.progress.party.at(0).base_stats.magic = 85;
+    state.combat.characterMut(0).rune = fixtures.content.value.systems.?.runeIndex("water").?;
+    state.combat.characterMut(0).stats.magic = 85;
     state.combat.refillMagic(0);
     members[1].hp = 20;
     state.menu.phase = .rune;
@@ -1798,8 +1780,8 @@ test "journey save owns restored strings, retains all party data and rejects dam
     var state = try fixtures.session(&members);
     members[0].hp = 44;
     state.combat.progress.story.forest_elf_seen = true;
-    state.combat.progress.party.at(2).level = 9;
-    state.combat.progress.party.at(2).experience = 987;
+    state.combat.characterMut(2).level = 9;
+    state.combat.characterMut(2).experience = 987;
     try state.combat.swapFormation(0, 3);
     const before = try journey.Snapshot.capture(state);
     var directory = std.testing.tmpDir(.{ .iterate = true });
@@ -1981,7 +1963,7 @@ test "complete eight-scene episode walks the source route, conversations, encoun
         try equal(@as(u16, 60), state.field_state.rest_ticks);
         try settle(&state);
         try equal(rewards - 600, state.combat.progress.money);
-        for (members) |member| {
+        for (members[0..6]) |member| {
             try equal(member.max_hp, member.hp);
             try equal(.healthy, member.status);
         }
@@ -2007,13 +1989,11 @@ fn castNow(combat: *battle.State, actor: usize, spell: usize, target: usize) voi
     combat.tick(.{});
 }
 
-test "shop purchase uses one progress owner through field battle and restore" {
+test "connected item menus cure, buy different stock and retain supplies through saves" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    const progress_before = state.progress();
-    try expect(progress_before == state.field_state.progress);
     state.bind();
     members[0].inventory.slots[0] = .{ .id = .needle, .uses = 1 };
     members[1].balloons = 2;
@@ -2029,7 +2009,6 @@ test "shop purchase uses one progress owner through field battle and restore" {
     try equal(@as(u8, 1), members[1].balloons);
     try equal(.poisoned, members[1].status);
     try equal(.medicine, members[0].inventory.slots[0].?.id);
-    state.combat.progress.money = 500;
     state.menu.phase = .buy_member;
     state.menu.member = 1;
     _ = state.tick(.{ .field = .{ .menu_direction = .down } }, .{});
@@ -2042,28 +2021,7 @@ test "shop purchase uses one progress owner through field battle and restore" {
     confirm(&state);
     try equal(.shop_notice, state.menu.phase);
     try equal(money - 500, state.combat.progress.money);
-    const purchased = field.items.Stack{ .id = .mega_medicine, .uses = 3 };
-    try std.testing.expectEqualDeep(purchased, members[1].inventory.slots[count].?);
-
-    const before_rejection = members[1].inventory;
-    confirm(&state);
-    confirm(&state);
-    confirm(&state);
-    _ = try state.tickWithFieldEvents(.{ .right = true }, .{});
-    confirm(&state);
-    try equal(.shop_notice, state.menu.phase);
-    try std.testing.expectEqualStrings("You do not have enough bits.", state.menu.message);
-    try equal(@as(u32, 0), state.progress().money);
-    try std.testing.expectEqualDeep(before_rejection, state.progress().party.at(1).*.inventory);
-
-    for (0..2) |_| _ = try state.tickWithFieldEvents(.{ .field = .{ .cancel = true } }, .{});
-    try equal(.closed, state.menu.phase);
-    try state.beginEncounter(0);
-    try equal(@as(u32, 0), state.combat.progress.money);
-    try std.testing.expectEqualDeep(purchased, state.combat.progress.party.at(1).inventory.slots[count].?);
-    try finishBattle(&state);
-    try equal(.field, state.mode);
-    try std.testing.expectEqualDeep(purchased, state.progress().party.at(1).*.inventory.slots[count].?);
+    try std.testing.expectEqualDeep(field.items.Stack{ .id = .mega_medicine, .uses = 3 }, members[1].inventory.slots[count].?);
     members[1].inventory.slots[count + 1] = .{ .id = .antitoxin, .uses = 2 };
     state.menu.phase = .closed;
     const before = try journey.Snapshot.capture(state);
@@ -2074,8 +2032,6 @@ test "shop purchase uses one progress owner through field battle and restore" {
     members[1].inventory.slots[count + 1] = null;
     try journey.restore(std.testing.io, allocator, temp.dir, &state);
     try std.testing.expectEqualDeep(before, try journey.Snapshot.capture(state));
-    try expect(state.field_state.progress == progress_before);
-    try expect(state.progress() == progress_before);
 }
 
 test "battle selects exact item and rechecks target and item identity at a single impact" {
@@ -2085,13 +2041,13 @@ test "battle selects exact item and rechecks target and item identity at a singl
         for (0..4) |failure| {
             var members: [battle.Party.roster_capacity]battle.Member = undefined;
             var state = try fixtures.session(&members);
-            const combat = state.combat;
+            const combat = &state.combat;
             try state.beginEncounter(0);
             members[0].inventory.slots[0] = .{ .id = id, .uses = 2 };
             members[1].hp = 1;
             members[1].status = .poisoned;
             members[1].balloons = 2;
-            combat.actor_conditions[1].sleep_turns = 1;
+            combat.asleep[1] = 1;
             combat.unbalanced[1] = 1;
             combat.choose(0);
             combat.picker.selected = .item;
@@ -2114,7 +2070,7 @@ test "battle selects exact item and rechecks target and item identity at a singl
             combat.active = .{ .actor = 0, .target = 1, .kind = .item, .item_id = id };
             combat.action_ticks = combat.impactTick() - 1;
             combat.tick(.{});
-            try equal(@as(u8, 1), combat.actor_conditions[1].sleep_turns);
+            try equal(@as(u8, 1), combat.asleep[1]);
             try equal(@as(u8, 1), combat.unbalanced[1]);
             if (failure == 0) {
                 const impact = combat.recentItemImpact(1).?;
@@ -2132,9 +2088,9 @@ test "battle selects exact item and rechecks target and item identity at a singl
                 try equal(if (failure == 3) members[1].max_hp else @min(members[1].max_hp, 1 + definition.heal_hp), members[1].hp);
                 try equal(if (failure == 3 or id == .antitoxin) field.game_state.Status.healthy else .poisoned, members[1].status);
                 try equal(@as(u8, if (failure == 3) 0 else if (id == .needle) 1 else 2), members[1].balloons);
-                const after = state.combat.progress.party.values();
+                const after = members[0..6].*;
                 for (0..10) |_| combat.tick(.{});
-                try std.testing.expectEqualDeep(after, state.combat.progress.party.values());
+                try std.testing.expectEqualDeep(after, members[0..6].*);
             }
         }
     }
@@ -2180,10 +2136,10 @@ test "five equipment slots enforce compatibility, owned copies and protect every
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    const state = try fixtures.session(&members);
-    const combat = state.combat;
+    var state = try fixtures.session(&members);
+    const combat = &state.combat;
     members[0].inventory.slots = .{ .{ .id = .bandanna, .uses = 0 }, .{ .id = .tunic, .uses = 0 }, .{ .id = .gloves, .uses = 0 }, null, null, null, null, null, null };
-    const base = combat.progress.party.at(0).base_stats.defense;
+    const base = combat.characterAt(0).stats.defense;
     try combat.equipSlotOwned(0, .head, combat.gearIndex(.bandanna));
     try combat.equipSlotOwned(0, .body, combat.gearIndex(.tunic));
     try combat.equipSlotOwned(0, .accessory_one, combat.gearIndex(.gloves));
@@ -2192,11 +2148,11 @@ test "five equipment slots enforce compatibility, owned copies and protect every
     try combat.equipSlotOwned(0, .accessory_two, combat.gearIndex(.gloves));
     try equal(base + 7, combat.stats(0).defense);
     for (0..4) |slot| try expect(combat.itemEquipped(0, slot));
-    const before = characterFields("loadout", combat.progress.party);
+    const before = combat.activeCharacters().loadouts;
     try std.testing.expectError(error.InvalidEquipment, combat.equipSlotOwned(0, .shield, combat.gearIndex(.gloves)));
     members[0].inventory.slots[4] = .{ .id = .wooden_shield, .uses = 0 };
     try std.testing.expectError(error.InvalidEquipment, combat.equipSlotOwned(0, .shield, combat.gearIndex(.wooden_shield)));
-    try std.testing.expectEqualDeep(before, characterFields("loadout", combat.progress.party));
+    try std.testing.expectEqualDeep(before, combat.activeCharacters().loadouts);
     try combat.equipSlotOwned(0, .accessory_two, null);
     try expect(combat.itemEquipped(0, 2));
     try expect(!combat.itemEquipped(0, 3));
@@ -2219,8 +2175,8 @@ test "equipment menu chooses slot then carried item and updated magic capacity n
     for (0..4) |_| _ = state.tick(.{ .field = .{ .menu_direction = .down } }, .{});
     confirm(&state);
     try equal(.character_notice, state.menu.phase);
-    try equal(state.combat.gearIndex(.emblem), state.combat.progress.party.at(0).loadout.accessory_one);
-    try equal(state.combat.progress.party.at(0).base_stats.magic + 10, state.combat.stats(0).magic);
+    try equal(state.combat.gearIndex(.emblem), state.combat.characterAt(0).loadout.accessory_one);
+    try equal(state.combat.characterAt(0).stats.magic + 10, state.combat.stats(0).magic);
     try equal(charges, members[0].rune_charges);
     try expect(members[0].max_rune_charges[0] > charges[0]);
     state.combat.levelUp(0, @splat(0));
@@ -2228,7 +2184,7 @@ test "equipment menu chooses slot then carried item and updated magic capacity n
     try state.combat.validateOwnedMember(state.combat.ownedMember(0));
     state.combat.refillMagic(0);
     try state.combat.equipSlotOwned(0, .accessory_one, null);
-    try equal(state.combat.content.systems.?.magicCapacity(state.combat.progress.party.at(0).base_stats.magic), members[0].rune_charges);
+    try equal(state.combat.content.systems.?.magicCapacity(state.combat.characterAt(0).stats.magic), members[0].rune_charges);
 }
 
 test "journey saves restore all slots and migrate legacy headgear while rejecting missing owned copies" {
@@ -2244,7 +2200,7 @@ test "journey saves restore all slots and migrate legacy headgear while rejectin
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
     try journey.save(std.testing.io, allocator, temp.dir, state);
-    for (state.combat.progress.party.items()) |member| member.loadout = .{};
+    for (0..state.combat.partyCount()) |member| state.combat.characterMut(member).loadout = .{};
     try journey.restore(std.testing.io, allocator, temp.dir, &state);
     try std.testing.expectEqualDeep(saved, try journey.Snapshot.capture(state));
     var bad = saved;
@@ -2257,8 +2213,42 @@ test "journey saves restore all slots and migrate legacy headgear while rejectin
     legacy.loadouts = null;
     try legacy.apply(&state);
     try equal(saved.equipment, state.combat.headEquipment());
-    try equal(@as(?usize, null), state.combat.progress.party.at(0).loadout.body);
-    try equal(@as(?usize, null), state.combat.progress.party.at(0).loadout.accessory_one);
+    try equal(@as(?usize, null), state.combat.characterAt(0).loadout.body);
+    try equal(@as(?usize, null), state.combat.characterAt(0).loadout.accessory_one);
+}
+
+test "journey saves retire unused prototype fields and rotate existing slots" {
+    const fixtures = try Fixtures.init();
+    defer fixtures.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try fixtures.session(&members);
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const io = std.testing.io;
+    const patrol_enabled = state.world_battle_enabled;
+
+    try journey.save(io, allocator, temp.dir, state);
+    const current = try temp.dir.readFileAlloc(io, journey.filename, allocator, .limited(65536));
+    defer allocator.free(current);
+    const legacy = try std.fmt.allocPrint(allocator, "{{\"party_backing\":null,\"party_catalog\":null,\"party_bindings\":null," ++
+        "\"town_home_ticks\":0,\"town_room_ticks\":0,\"town_world_ticks\":0,\"join_failure_room\":null," ++
+        "\"world_battle_enabled\":{}," ++ "{s}", .{ !patrol_enabled, current[1..] });
+    defer allocator.free(legacy);
+
+    try temp.dir.writeFile(io, .{ .sub_path = journey.filename, .data = legacy });
+    try equal(.ready, journey.summaries(io, allocator, temp.dir, state)[0].status);
+    const snapshot = try journey.Snapshot.capture(state);
+    try equal(.primary, try journey.restoreWithSource(io, allocator, temp.dir, &state));
+    try equal(patrol_enabled, state.world_battle_enabled);
+    try std.testing.expectEqualDeep(snapshot, try journey.Snapshot.capture(state));
+
+    try journey.save(io, allocator, temp.dir, state);
+    const primary = try temp.dir.readFileAlloc(io, journey.filename, allocator, .limited(65536));
+    defer allocator.free(primary);
+    try std.testing.expectEqualStrings(current, primary);
+    const backup = try temp.dir.readFileAlloc(io, journey.backup_filename, allocator, .limited(65536));
+    defer allocator.free(backup);
+    try std.testing.expectEqualStrings(legacy, backup);
 }
 
 test "visit source blacksmith, cancel, reject insufficient funds, sharpen and save the result" {
@@ -2274,21 +2264,21 @@ test "visit source blacksmith, cancel, reject insufficient funds, sharpen and sa
     _ = state.tick(.{}, .{});
     try equal(.blacksmith, state.menu.phase);
     try equal(@as(u8, 5), state.menu.service_limit);
-    const level = state.combat.progress.party.at(0).weapon_level;
+    const level = state.combat.characterAt(0).weapon_level;
     const attack = state.combat.stats(0).attack;
     const money = state.combat.progress.money;
     confirm(&state);
     try equal(.confirm_blacksmith, state.menu.phase);
     try expect(!state.menu.yes);
     confirm(&state);
-    try equal(level, state.combat.progress.party.at(0).weapon_level);
+    try equal(level, state.combat.characterAt(0).weapon_level);
     try equal(money, state.combat.progress.money);
     state.combat.progress.money = 0;
     confirm(&state);
     _ = state.tick(.{ .right = true }, .{});
     confirm(&state);
     try equal(.character_notice, state.menu.phase);
-    try equal(level, state.combat.progress.party.at(0).weapon_level);
+    try equal(level, state.combat.characterAt(0).weapon_level);
     try equal(@as(u32, 0), state.combat.progress.money);
     confirm(&state);
     const price = try state.combat.sharpenPrice(0, state.menu.service_limit);
@@ -2296,7 +2286,7 @@ test "visit source blacksmith, cancel, reject insufficient funds, sharpen and sa
     confirm(&state);
     _ = state.tick(.{ .right = true }, .{});
     confirm(&state);
-    try equal(level + 1, state.combat.progress.party.at(0).weapon_level);
+    try equal(level + 1, state.combat.characterAt(0).weapon_level);
     try equal(@as(u32, 0), state.combat.progress.money);
     const weapon = state.combat.content.party[0].weapon.?;
     try equal(attack + weapon.powers[level] - weapon.powers[level - 1], state.combat.stats(0).attack);
@@ -2305,7 +2295,7 @@ test "visit source blacksmith, cancel, reject insufficient funds, sharpen and sa
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
     try journey.save(std.testing.io, allocator, temp.dir, state);
-    state.combat.progress.party.at(0).weapon_level = level;
+    state.combat.characterMut(0).weapon_level = level;
     try journey.restore(std.testing.io, allocator, temp.dir, &state);
     try std.testing.expectEqualDeep(saved, try journey.Snapshot.capture(state));
     state.menu.phase = .strength;
@@ -2320,14 +2310,14 @@ test "sharpening respects every exported price, cumulative power and shop cap wi
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    const combat = state.combat;
+    const combat = &state.combat;
     for (0..combat.partyCount()) |i| {
         const profile = combat.partyProfile(i);
         const weapon = profile.weapon.?;
         const attack = combat.stats(i).attack;
         var money: u32 = 1000000;
-        while (combat.progress.party.at(i).weapon_level < 5) {
-            const level = combat.progress.party.at(i).weapon_level;
+        while (combat.characterAt(i).weapon_level < 5) {
+            const level = combat.characterAt(i).weapon_level;
             const before = money;
             try equal(weapon.upgrade_costs[level], try combat.sharpenPrice(i, 5));
             try combat.sharpen(i, 5, &money);
@@ -2337,7 +2327,7 @@ test "sharpening respects every exported price, cumulative power and shop cap wi
         const before = money;
         try std.testing.expectError(error.WeaponLimit, combat.sharpen(i, 5, &money));
         try equal(before, money);
-        try equal(@as(u8, 5), combat.progress.party.at(i).weapon_level);
+        try equal(@as(u8, 5), combat.characterAt(i).weapon_level);
     }
     var bad = try journey.Snapshot.capture(state);
     bad.weapon_levels.?[0] = 0;
@@ -2351,13 +2341,13 @@ test "rune crystals respect native character permissions, locked runes and atomi
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    const combat = state.combat;
+    const combat = &state.combat;
     const money = combat.progress.money;
     members[0].inventory.slots[3] = .{ .id = .clone_crystal, .uses = 0 };
     const charges = members[3].rune_charges;
     try std.testing.expectError(error.IncompatibleRune, combat.attachRune(5, 0, 3));
     try equal(.clone_crystal, members[0].inventory.slots[3].?.id);
-    try equal(@as(?usize, null), combat.progress.party.at(5).rune);
+    try equal(@as(?usize, null), combat.characterAt(5).rune);
     try combat.attachRune(3, 0, 3);
     try std.testing.expectEqualStrings("clone", combat.rune(3).?.id);
     try equal(@as(usize, 3), members[0].inventory.count());
@@ -2367,7 +2357,7 @@ test "rune crystals respect native character permissions, locked runes and atomi
     var directory = std.testing.tmpDir(.{});
     defer directory.cleanup();
     try journey.save(std.testing.io, allocator, directory.dir, state);
-    combat.progress.party.at(3).rune = null;
+    combat.characterMut(3).rune = null;
     try journey.restore(std.testing.io, allocator, directory.dir, &state);
     try std.testing.expectEqualDeep(before, try journey.Snapshot.capture(state));
     members[3].inventory.slots = @splat(.{ .id = .medicine, .uses = 6 });
@@ -2376,7 +2366,7 @@ test "rune crystals respect native character permissions, locked runes and atomi
     members[3].inventory.remove(8);
     try combat.detachRune(3);
     try equal(.clone_crystal, members[3].inventory.slots[8].?.id);
-    try equal(@as(?usize, null), combat.progress.party.at(3).rune);
+    try equal(@as(?usize, null), combat.characterAt(3).rune);
     try equal(charges, members[3].rune_charges);
     try std.testing.expectError(error.RuneLocked, combat.detachRune(2));
     try std.testing.expectError(error.RuneLocked, combat.attachRune(2, 3, 8));
@@ -2432,7 +2422,7 @@ test "rune service confirmation cancels safely, consumes chosen owner's crystal 
     try equal(.confirm_rune_attach, state.menu.phase);
     try expect(!state.menu.yes);
     confirm(&state);
-    try equal(@as(?usize, null), state.combat.progress.party.at(3).rune);
+    try equal(@as(?usize, null), state.combat.characterAt(3).rune);
     try equal(.clone_crystal, members[0].inventory.slots[3].?.id);
     confirm(&state);
     _ = state.tick(.{ .right = true }, .{});
@@ -2448,10 +2438,12 @@ test "rune service confirmation cancels safely, consumes chosen owner's crystal 
     try expect(!state.menu.yes);
     _ = state.tick(.{ .right = true }, .{});
     confirm(&state);
-    try equal(@as(?usize, null), state.combat.progress.party.at(3).rune);
+    try equal(@as(?usize, null), state.combat.characterAt(3).rune);
     try equal(.clone_crystal, members[3].inventory.slots[3].?.id);
 }
 test "connected spells match static source semantic vectors and preserve rune ownership and charges" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     const Vectors = struct { damage: []const struct { power: u16, magic: u16, affinity: battle.systems.Affinity, damage: u32 }, status: []const struct { roll: u15, sleep: bool, recover: bool } };
@@ -2464,8 +2456,9 @@ test "connected spells match static source semantic vectors and preserve rune ow
     }
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    const combat = state.combat;
+    const combat = &state.combat;
     try state.beginEncounter(0);
+    combat.integration = .{ .host = host };
     const arrows = spellIndex(combat.*, "spell_1");
     const before = members[0].rune_charges[0];
     castNow(combat, 0, arrows, 8);
@@ -2478,28 +2471,29 @@ test "connected spells match static source semantic vectors and preserve rune ow
     castNow(combat, 1, arrows, 6);
     try equal(.unavailable, combat.active.?.kind);
     try equal(charges, members[1].rune_charges);
-    combat.progress.party.at(1).rune = combat.content.systems.?.runeIndex("water").?;
+    combat.integration = null;
+    combat.characterMut(1).rune = combat.content.systems.?.runeIndex("water").?;
     combat.refillMagic(1);
     members[2].hp = 3;
     members[2].status = .poisoned;
-    combat.actor_conditions[2].sleep_turns = 1;
+    combat.asleep[2] = 1;
     castNow(combat, 1, spellIndex(combat.*, "spell_9"), 2);
     try equal(members[2].max_hp, members[2].hp);
     try equal(.healthy, members[2].status);
-    try equal(@as(u8, 0), combat.actor_conditions[2].sleep_turns);
-    for (&members) |*member| member.hp = 1;
+    try equal(@as(u8, 0), combat.asleep[2]);
+    for (members[0..6]) |*member| member.hp = 1;
     const group_charges = members[1].rune_charges[2];
     castNow(combat, 1, spellIndex(combat.*, "spell_11"), 0);
-    for (members) |member| try equal(member.max_hp, member.hp);
+    for (members[0..6]) |member| try equal(member.max_hp, member.hp);
     try equal(group_charges - 1, members[1].rune_charges[2]);
-    combat.progress.party.at(1).rune = combat.content.systems.?.runeIndex("flowing").?;
-    combat.progress.party.at(1).base_stats.magic = 255;
+    combat.characterMut(1).rune = combat.content.systems.?.runeIndex("flowing").?;
+    combat.characterMut(1).stats.magic = 255;
     combat.refillMagic(1);
     members[0].hp = 0;
     members[0].status = .unconscious;
     members[3].hp = 1;
     castNow(combat, 1, spellIndex(combat.*, "spell_30"), 0);
-    for (members) |member| {
+    for (members[0..6]) |member| {
         try equal(member.max_hp, member.hp);
         try equal(.healthy, member.status);
     }
@@ -2522,13 +2516,13 @@ test "both connected Unites use distinct native tracks, exact chosen target and 
         var members: [battle.Party.roster_capacity]battle.Member = undefined;
         var state = try fixtures.session(&members);
         try state.beginEncounter(0);
-        const combat = state.combat;
+        const combat = &state.combat;
         combat.actions = @splat(.defend);
         combat.actions[pair[1]] = null;
         combat.choose(pair[0]);
         combat.queue(.{ .unite = 2 });
         try equal(pair[0], combat.actions[pair[1]].?.assist);
-        combat.progress.party.at(pair[0]).base_stats.speed = 999;
+        combat.characterMut(pair[0]).stats.speed = 999;
         combat.phase = .resolving;
         combat.tick(.{});
         try equal(.unite, combat.active.?.kind);
@@ -2611,11 +2605,11 @@ test "full battle bags require explicit reward placement or leaving, preserve wo
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
     try state.beginEncounter(0);
-    for (&members) |*member| for (&member.inventory.slots) |*slot| {
+    for (members[0..6]) |*member| for (&member.inventory.slots) |*slot| {
         slot.* = .{ .id = .medicine, .uses = 6 };
     };
     members[0].inventory.slots[2] = .{ .id = .bandanna, .uses = 0 };
-    const combat = state.combat;
+    const combat = &state.combat;
     combat.phase = .victory;
     combat.dropped_item = .{ .id = .failure_urn, .uses = 0 };
     combat.drop_received = false;
@@ -2680,7 +2674,7 @@ test "escape keeps the event pending, defeat restores the complete checkpoint an
     try expect(!state.combat.progress.story.forest_battle_one_won);
     const checkpoint = try journey.Snapshot.capture(state);
     try state.beginEncounter(0);
-    for (&members) |*member| {
+    for (members[0..6]) |*member| {
         member.hp = 0;
         member.status = .unconscious;
     }
@@ -2694,7 +2688,7 @@ test "escape keeps the event pending, defeat restores the complete checkpoint an
     try equal(.battle, state.mode);
     try equal(battle_scene, state.audioScene());
     try equal(checkpoint.money, state.combat.progress.money);
-    for (checkpoint.party, members[0..checkpoint.party.len]) |record, member| try std.testing.expectEqualDeep(record, member.record());
+    try std.testing.expectEqualDeep(checkpoint.party, state.combat.progress.party.values());
     state.combat.phase = .escaped;
     confirm(&state);
     var saves = std.testing.tmpDir(.{});
@@ -2716,7 +2710,7 @@ test "escape keeps the event pending, defeat restores the complete checkpoint an
     try equal(.root, state.menu.phase);
     try equal(before.x, state.field_state.x);
     try equal(before.y, state.field_state.y);
-    for (before.party, members[0..before.party.len]) |record, member| try std.testing.expectEqualDeep(record, member.record());
+    try std.testing.expectEqualDeep(before.party, members[0..6].*);
 }
 
 test "RNG sequence survives save reload and defeat retry" {
@@ -2737,7 +2731,7 @@ test "RNG sequence survives save reload and defeat retry" {
     for (&reloaded_rolls) |*roll| roll.* = state.combat.roll();
     try std.testing.expectEqualDeep(saved_rolls, reloaded_rolls);
 
-    for (&members) |*member| {
+    for (members[0..6]) |*member| {
         member.hp = 0;
         member.status = .unconscious;
     }
@@ -2756,8 +2750,8 @@ test "treasure stays closed with full bags, grants the exact source item once an
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    for (state.combat.progress.party.items()) |member| member.loadout = .{};
-    for (&members) |*member| for (&member.inventory.slots) |*slot| {
+    for (0..state.combat.partyCount()) |member| state.combat.characterMut(member).loadout = .{};
+    for (members[0..6]) |*member| for (&member.inventory.slots) |*slot| {
         slot.* = .{ .id = .medicine, .uses = 6 };
     };
     const room = state.package.roomIndex("vb6_forest_paths").?;
@@ -2775,7 +2769,7 @@ test "treasure stays closed with full bags, grants the exact source item once an
     confirm(&state);
     try equal(.notice, state.menu.phase);
     try expect(!state.combat.progress.story.forest_treasure_needle);
-    for (members) |member| try equal(@as(usize, 9), member.inventory.count());
+    for (members[0..6]) |member| try equal(@as(usize, 9), member.inventory.count());
     state.menu.phase = .closed;
     members[2].inventory.remove(0);
     confirm(&state);
@@ -2808,7 +2802,7 @@ test "source enemy policy honors formation, excludes KO and remains usable after
         try expect(target != 0);
     }
     for (0..3) |slot| {
-        const member = state.combat.formationMember(slot);
+        const member = state.combat.formationOrder()[slot];
         members[member].hp = 0;
         members[member].status = .unconscious;
     }
@@ -2850,17 +2844,19 @@ test "forest scenery advances at exported frame boundaries while field menus pau
 }
 
 test "Fisherman recovery restricts Attack, Rune and Unite for one following round while Item and Defend remain available" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
     try state.beginEncounter(0);
-    const combat = state.combat;
+    const combat = &state.combat;
     combat.actions = @splat(.defend);
     combat.actions[5] = null;
     combat.choose(4);
     combat.queue(.{ .unite = 2 });
-    combat.progress.party.at(4).base_stats.speed = 999;
+    combat.characterMut(4).stats.speed = 999;
     combat.phase = .resolving;
     combat.tick(.{});
     try equal(.unite, combat.active.?.kind);
@@ -2876,7 +2872,12 @@ test "Fisherman recovery restricts Attack, Rune and Unite for one following roun
     try equal(.battle_menu, combat.phase);
     try equal(@as(u8, 1), combat.unbalanced[4]);
     try expect(!combat.canAttackTarget(4, 0));
-    try expect(!combat.canCast(4, spellIndex(combat.*, "spell_13")));
+    const sleep = spellIndex(combat.*, "spell_13");
+    {
+        combat.integration = .{ .host = host };
+        defer combat.integration = null;
+        try expect(!combat.canCast(4, sleep));
+    }
     try expect(!combat.canUnite(4));
     combat.choose(4);
     try equal(.defend, combat.picker.selected);
@@ -2896,16 +2897,20 @@ test "Fisherman recovery restricts Attack, Rune and Unite for one following roun
     try equal(.battle_menu, combat.phase);
     try equal(@as(u8, 0), combat.unbalanced[4]);
     try equal(@as(u8, 0), combat.unbalanced[5]);
-    try expect(combat.canCast(4, spellIndex(combat.*, "spell_13")));
     try expect(combat.canUnite(4));
+    combat.integration = .{ .host = host };
+    try expect(combat.canCast(4, sleep));
 }
 
 test "expanded damage magic resolves each source element and consumes the owning rune tier once" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    const state = try fixtures.session(&members);
-    const combat = state.combat;
+    var state = try fixtures.session(&members);
+    const combat = &state.combat;
+    combat.integration = .{ .host = host };
     const cases = .{
         .{ "fire", "spell_3", @as(u16, 400), true },
         .{ "fire", "spell_4", @as(u16, 700), true },
@@ -2921,16 +2926,16 @@ test "expanded damage magic resolves each source element and consumes the owning
     inline for (cases) |row| {
         combat.encounter = 0;
         combat.startEncounter();
-        combat.progress.party.at(0).base_stats.magic = 255;
-        combat.progress.party.at(0).rune = combat.content.systems.?.runeIndex(row[0]).?;
+        combat.characterMut(0).stats.magic = 255;
+        combat.characterMut(0).rune = combat.content.systems.?.runeIndex(row[0]).?;
         combat.refillMagic(0);
         const spell = spellIndex(combat.*, row[1]);
         const tier = combat.spellTier(0, spell).?;
         const charge = members[0].rune_charges[tier];
-        combat.enemy_hp = @splat(5000);
         castNow(combat, 0, spell, combat.partyCount());
         const expected = battle.systems.elementalDamage(row[2], combat.stats(0).magic, combat.enemyAffinity(0, combat.content.systems.?.spells[spell].element.?));
         try equal(expected, combat.active.?.amounts[combat.partyCount()]);
+        try equal(@as(u16, 0), combat.enemy_hp[0]);
         try equal(charge - 1, members[0].rune_charges[tier]);
         try equal(row[3], combat.content.systems.?.spells[spell].group);
         const hp = combat.enemy_hp;
@@ -2945,25 +2950,25 @@ test "Rain of Kindness heals living allies by300 with cures while preserving rec
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    const state = try fixtures.session(&members);
-    const combat = state.combat;
-    combat.progress.party.at(1).rune = combat.content.systems.?.runeIndex("flowing").?;
+    var state = try fixtures.session(&members);
+    const combat = &state.combat;
+    combat.characterMut(1).rune = combat.content.systems.?.runeIndex("flowing").?;
     combat.refillMagic(1);
-    for (&members, 0..) |*member, i| {
+    for (members[0..6], 0..) |*member, i| {
         member.hp = if (i == 2) 0 else 1;
         member.status = if (i == 2) .unconscious else .poisoned;
         member.balloons = if (i == 2) 0 else 2;
     }
     combat.unbalanced[0] = 1;
-    combat.actor_conditions[0].sleep_turns = 1;
+    combat.asleep[0] = 1;
     const before = members[1].rune_charges[2];
     try combat.castFieldSpell(1, spellIndex(combat.*, "spell_12"), 0);
-    for (members, 0..) |member, i| {
+    for (members[0..6], 0..) |member, i| {
         try equal(if (i == 2) @as(u16, 0) else @min(member.max_hp, 301), member.hp);
         try equal(if (i == 2) field.game_state.Status.unconscious else field.game_state.Status.healthy, member.status);
         try equal(@as(u8, 0), member.balloons);
     }
-    try equal(@as(u8, 0), combat.actor_conditions[0].sleep_turns);
+    try equal(@as(u8, 0), combat.asleep[0]);
     try equal(@as(u8, 1), combat.unbalanced[0]);
     try equal(before - 1, members[1].rune_charges[2]);
 }
@@ -3151,7 +3156,7 @@ test "native poison costs five percent at one battle boundary and a cure prevent
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    const combat = state.combat;
+    const combat = &state.combat;
     try state.beginEncounter(0);
     members[1].hp = 1;
     members[1].status = .poisoned;
@@ -3212,7 +3217,7 @@ test "room movement encounters charge actual movement and use ordered draws thro
     const admitted = try journey.load(allocator, bytes, package, fixtures.content.value);
     defer admitted.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    var state = try journey.State.initEpisode(package, admitted.value, fixtures.content.value, fixtures.items.value, fixtures.inn.value, &members, try fixtures.combat_storage.allocator().create(battle.State));
+    var state = try journey.State.init(package, admitted.value, fixtures.content.value, fixtures.items.value, fixtures.inn, &members, .episode);
     state.combat.random = std.Random.DefaultPrng.init(17);
     var after_rate_miss = state.combat.random;
     try equal(@as(u15, 24127), after_rate_miss.random().int(u15));
@@ -3245,16 +3250,16 @@ test "room movement encounters charge actual movement and use ordered draws thro
     try equal(@as(u15, 32593), after_selection.random().int(u15));
     try equal(@as(u15, 30100), after_selection.random().int(u15));
     state.combat.random = pass_seed;
-    const original_rune = state.combat.progress.party.at(0).rune;
-    const original_level = state.combat.progress.party.at(0).level;
-    state.combat.progress.party.at(0).rune = state.combat.content.systems.?.runeIndex("champion's").?;
-    state.combat.progress.party.at(0).level = 99;
+    const original_rune = state.combat.characterAt(0).rune;
+    const original_level = state.combat.characterAt(0).level;
+    state.combat.characterMut(0).rune = state.combat.content.systems.?.runeIndex("champion's").?;
+    state.combat.characterMut(0).level = 99;
     try move(&state, direction);
     _ = try state.tickWithFieldEvents(.{}, .{});
     try equal(.field, state.mode);
     try std.testing.expectEqualDeep(after_selection, state.combat.random);
-    state.combat.progress.party.at(0).rune = original_rune;
-    state.combat.progress.party.at(0).level = original_level;
+    state.combat.characterMut(0).rune = original_rune;
+    state.combat.characterMut(0).level = original_level;
 
     state.combat.random = pass_seed;
     try move(&state, back);
@@ -3266,17 +3271,17 @@ test "room movement encounters charge actual movement and use ordered draws thro
     defer saves.cleanup();
     const saved_clock = state.field_encounter_clock;
     try journey.save(std.testing.io, allocator, saves.dir, state);
-    state = try journey.State.initEpisode(package, admitted.value, fixtures.content.value, fixtures.items.value, fixtures.inn.value, &members, try fixtures.combat_storage.allocator().create(battle.State));
+    state = try journey.State.init(package, admitted.value, fixtures.content.value, fixtures.items.value, fixtures.inn, &members, .episode);
     try journey.restore(std.testing.io, allocator, saves.dir, &state);
     try std.testing.expectEqualDeep(saved_clock, state.field_encounter_clock);
     try std.testing.expectEqualDeep(pass_seed, state.combat.random);
-    state.roster_extras[state.combat.progress.party.slot(0)].member_id = "mismatched_member";
+    state.combat.characterMut(0).extra.member_id = "mismatched_member";
     _ = try state.tickWithFieldEvents(.{}, .{});
     try equal(.field, state.mode);
     try equal(.notice, state.menu.phase);
     try expect(!state.field_encounter_clock.ready);
     try std.testing.expectEqualDeep(pass_seed, state.combat.random);
-    state.roster_extras[state.combat.progress.party.slot(0)].member_id = "";
+    state.combat.characterMut(0).extra.member_id = "";
     _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true } }, .{});
     _ = try state.tickWithFieldEvents(.{ .field = .{ .cancel = true } }, .{});
     try move(&state, direction);
@@ -3304,7 +3309,7 @@ test "room movement encounters charge actual movement and use ordered draws thro
     try equal(return_x, state.field_state.x);
     try equal(package.start_y, state.field_state.y);
     try journey.save(std.testing.io, allocator, saves.dir, state);
-    state = try journey.State.initEpisode(package, admitted.value, fixtures.content.value, fixtures.items.value, fixtures.inn.value, &members, try fixtures.combat_storage.allocator().create(battle.State));
+    state = try journey.State.init(package, admitted.value, fixtures.content.value, fixtures.items.value, fixtures.inn, &members, .episode);
     try journey.restore(std.testing.io, allocator, saves.dir, &state);
     try equal(return_x, state.field_state.x);
     try equal(package.start_y, state.field_state.y);
@@ -3336,8 +3341,8 @@ test "field poison advances on every moving update and settings survive battle r
     var state = try fixtures.session(&members);
     members[0].status = .poisoned;
     members[0].balloons = 2;
-    var expected_members = state.combat.progress.party.values();
-    var expected = state.combat.*;
+    var expected_members = members[0..6].*;
+    var expected = state.combat;
     expected.progress.party = .init(&expected_members);
     for (0..20) |_| _ = state.tick(.{}, .{});
     try equal(members[0].max_hp, members[0].hp);
@@ -3388,7 +3393,7 @@ test "field poison agrees with original consumers including nonlethal thresholds
         members[0].max_hp = row.maximum;
         members[0].hp = row.hp;
         members[0].status = .poisoned;
-        const others = members[1..].*;
+        const others = members[1..6].*;
         var draws: battle.systems.Draws = .{ .values = &.{row.roll} };
         state.combat.replay_draws = &draws;
         state.combat.applyFieldStatuses();
@@ -3396,7 +3401,7 @@ test "field poison agrees with original consumers including nonlethal thresholds
         try equal(row.result_hp, members[0].hp);
         try equal(row.poisoned, members[0].status == .poisoned);
         try equal(row.draws, draws.cursor);
-        try std.testing.expectEqualDeep(others, members[1..].*);
+        try std.testing.expectEqualDeep(others, members[1..6].*);
     }
 }
 
@@ -3411,10 +3416,10 @@ test "idle blocked and paused movement preserve poison draws and save restores t
     state.field_state.y = 0;
     state.field_state.destination = .{ .x = 0, .y = 0 };
     const random = state.combat.random;
-    const owned = state.combat.progress.party.values();
+    const owned = members[0..6].*;
     for (0..8) |_| _ = state.tick(.{ .field = .{ .direction = .left } }, .{});
     try equal(@as(u64, 0), state.field_state.movement_updates);
-    try std.testing.expectEqualDeep(owned, state.combat.progress.party.values());
+    try std.testing.expectEqualDeep(owned, members[0..6].*);
     try std.testing.expectEqualDeep(random, state.combat.random);
     // Pause in the middle of an existing step; remaining interpolation is not a moving update.
     state.field_state.remaining = 2;
@@ -3423,7 +3428,7 @@ test "idle blocked and paused movement preserve poison draws and save restores t
     for (0..8) |_| _ = state.tick(.{}, .{});
     try equal(@as(u16, 2), state.field_state.remaining);
     try equal(@as(u64, 0), state.field_state.movement_updates);
-    try std.testing.expectEqualDeep(owned, state.combat.progress.party.values());
+    try std.testing.expectEqualDeep(owned, members[0..6].*);
     try std.testing.expectEqualDeep(random, state.combat.random);
     state = try fixtures.session(&members);
     members[0].status = .poisoned;
@@ -3448,33 +3453,36 @@ test "idle blocked and paused movement preserve poison draws and save restores t
 }
 
 test "Fog and Clay scale additive bonuses and Copper Flesh preserves unrelated effects" {
+    const host = try battle.IntegrationHost.init(allocator);
+    defer host.deinit();
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    const combat = state.combat;
+    const combat = &state.combat;
     try state.beginEncounter(0);
-    combat.progress.party.at(1).rune = combat.content.systems.?.runeIndex("water").?;
+    combat.integration = .{ .host = host };
+    combat.characterMut(1).rune = combat.content.systems.?.runeIndex("water").?;
     combat.refillMagic(1);
-    combat.actor_conditions[6].stat_modifiers.skill_bonus = 100;
+    combat.temporary_stats[6].skill_bonus = 100;
     const base_skill = combat.stats(6).skill - 100;
     castNow(combat, 1, spellIndex(combat.*, "spell_10"), 6);
-    try equal(@as(i16, 80), combat.actor_conditions[6].stat_modifiers.skill_bonus);
+    try equal(@as(i16, 80), combat.temporary_stats[6].skill_bonus);
     try equal(base_skill + 80, combat.stats(6).skill);
     castNow(combat, 1, spellIndex(combat.*, "spell_10"), 6);
-    try equal(@as(i16, 64), combat.actor_conditions[6].stat_modifiers.skill_bonus);
-    combat.progress.party.at(1).rune = combat.content.systems.?.runeIndex("earth").?;
+    try equal(@as(i16, 64), combat.temporary_stats[6].skill_bonus);
+    combat.characterMut(1).rune = combat.content.systems.?.runeIndex("earth").?;
     combat.refillMagic(1);
-    combat.actor_conditions[0].stat_modifiers.defense_bonus = 100;
+    combat.temporary_stats[0].defense_bonus = 100;
     const defense = combat.stats(0).defense - 100;
     castNow(combat, 1, spellIndex(combat.*, "spell_21"), 0);
-    try equal(@as(i16, 150), combat.actor_conditions[0].stat_modifiers.defense_bonus);
+    try equal(@as(i16, 150), combat.temporary_stats[0].defense_bonus);
     try equal(defense + 150, combat.stats(0).defense);
     members[0].status = .poisoned;
     members[0].balloons = 2;
     combat.unbalanced[0] = 1;
     castNow(combat, 1, spellIndex(combat.*, "spell_23"), 0);
-    try equal(@as(u8, 3), combat.actor_conditions[0].protection_rounds);
+    try equal(@as(u8, 3), combat.protection[0]);
     try equal(field.game_state.Status.poisoned, members[0].status);
     try equal(@as(u8, 2), members[0].balloons);
     try equal(@as(u8, 1), combat.unbalanced[0]);
@@ -3489,11 +3497,11 @@ test "Fog and Clay scale additive bonuses and Copper Flesh preserves unrelated e
         combat.active = null;
         combat.acted = @splat(true);
         combat.tick(.{});
-        try equal(rounds, combat.actor_conditions[0].protection_rounds);
+        try equal(rounds, combat.protection[0]);
     }
     combat.startEncounter();
-    try equal(@as(i16, 0), combat.actor_conditions[0].stat_modifiers.defense_bonus);
-    try equal(@as(i16, 0), combat.actor_conditions[6].stat_modifiers.skill_bonus);
+    try equal(@as(i16, 0), combat.temporary_stats[0].defense_bonus);
+    try equal(@as(i16, 0), combat.temporary_stats[6].skill_bonus);
 }
 
 test "Copper Flesh blocks healing HP changes and leaves cures and item consumption intact" {
@@ -3501,19 +3509,19 @@ test "Copper Flesh blocks healing HP changes and leaves cures and item consumpti
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    const combat = state.combat;
+    const combat = &state.combat;
     try state.beginEncounter(0);
     members[0].hp = 10;
     members[0].status = .poisoned;
     members[0].balloons = 1;
-    combat.actor_conditions[0].protection_rounds = 3;
-    combat.progress.party.at(1).rune = combat.content.systems.?.runeIndex("water").?;
+    combat.protection[0] = 3;
+    combat.characterMut(1).rune = combat.content.systems.?.runeIndex("water").?;
     combat.refillMagic(1);
     castNow(combat, 1, spellIndex(combat.*, "spell_9"), 0);
     try equal(@as(u16, 10), members[0].hp);
     try equal(field.game_state.Status.healthy, members[0].status);
     try equal(@as(u8, 0), members[0].balloons);
-    try equal(@as(u8, 3), combat.actor_conditions[0].protection_rounds);
+    try equal(@as(u8, 3), combat.protection[0]);
     var expected = members[1].inventory;
     expected.slots[0].?.uses -= 1;
     combat.actions[1] = .{ .item = .{ .slot = 0, .target = 0, .id = .medicine } };
@@ -3530,7 +3538,7 @@ test "round end promotes living rear identities into front vacancies and short w
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    const combat = state.combat;
+    const combat = &state.combat;
     try state.beginEncounter(0);
     const hero_inventory = members[0].inventory;
     try equal(.back, combat.partyRow(3));
@@ -3567,7 +3575,7 @@ test "front promotion handles every KO mask without duplicating identities or mo
     var state = try fixtures.session(&members);
     for (0..64) |mask| {
         state.combat.setFormation(.{ 0, 1, 2, 3, 4, 5 });
-        for (&members, 0..) |*member, i| {
+        for (members[0..6], 0..) |*member, i| {
             member.hp = if (mask & (@as(usize, 1) << @intCast(i)) != 0) 0 else member.max_hp;
             member.status = if (member.hp == 0) .unconscious else .healthy;
         }
@@ -3590,21 +3598,21 @@ test "Gale, Fortune, Sunbeam and stacked Prosperity use live rune ownership" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    const state = try fixtures.session(&members);
-    const combat = state.combat;
+    var state = try fixtures.session(&members);
+    const combat = &state.combat;
     const rules = combat.content.systems.?;
-    combat.progress.party.at(0).rune = null;
+    combat.characterMut(0).rune = null;
     const speed = combat.stats(0).speed;
-    combat.progress.party.at(0).rune = rules.runeIndex("gale").?;
+    combat.characterMut(0).rune = rules.runeIndex("gale").?;
     try equal(speed * 2, combat.stats(0).speed);
-    combat.progress.party.at(0).rune = null;
+    combat.characterMut(0).rune = null;
     const award = combat.experienceAward(0);
-    combat.progress.party.at(0).rune = rules.runeIndex("fortune").?;
+    combat.characterMut(0).rune = rules.runeIndex("fortune").?;
     try equal(award * 2, combat.experienceAward(0));
     members[0].hp = 0;
     try equal(@as(u32, 0), combat.experienceAward(0));
     members[0].hp = members[0].max_hp;
-    combat.progress.party.at(0).rune = rules.runeIndex("sunbeam").?;
+    combat.characterMut(0).rune = rules.runeIndex("sunbeam").?;
     members[0].status = .poisoned;
     combat.phase = .resolving;
     combat.active = null;
@@ -3619,8 +3627,8 @@ test "Gale, Fortune, Sunbeam and stacked Prosperity use live rune ownership" {
     combat.acted = @splat(true);
     combat.tick(.{});
     try equal(@as(u16, 6), members[0].hp);
-    combat.progress.party.at(0).rune = rules.runeIndex("prosperity").?;
-    combat.progress.party.at(1).rune = rules.runeIndex("prosperity").?;
+    combat.characterMut(0).rune = rules.runeIndex("prosperity").?;
+    combat.characterMut(1).rune = rules.runeIndex("prosperity").?;
     members[1].hp = 0;
     members[1].status = .unconscious;
     var money: u32 = 0;
@@ -3644,32 +3652,32 @@ test "passive round HP and unconscious Prosperity owner matrices retain source s
         for ([_]bool{ false, true }) |sunbeam| for ([_]bool{ false, true }) |poisoned| {
             for ([_]u16{ 1, maximum - 1, maximum }) |hp| for ([_]u8{ 0, 1, 2 }) |protection| {
                 var members: [battle.Party.roster_capacity]battle.Member = undefined;
-                const state = try fixtures.session(&members);
-                const combat = state.combat;
-                combat.progress.party.at(0).rune = if (sunbeam) combat.content.systems.?.runeIndex("sunbeam").? else null;
+                var state = try fixtures.session(&members);
+                const combat = &state.combat;
+                combat.characterMut(0).rune = if (sunbeam) combat.content.systems.?.runeIndex("sunbeam").? else null;
                 members[0].max_hp = maximum;
                 members[0].hp = hp;
                 members[0].status = if (poisoned) .poisoned else .healthy;
-                combat.actor_conditions[0].protection_rounds = protection;
+                combat.protection[0] = protection;
                 combat.applyRoundBoundaryStatuses();
                 const regeneration: i32 = if (sunbeam) 5 else 0;
                 const poison: i32 = if (poisoned) maximum / 20 else 0;
                 const expected: u16 = if (protection == 2) hp else @intCast(std.math.clamp(@as(i32, hp) + regeneration - poison, 0, maximum));
                 try equal(expected, members[0].hp);
-                try equal(protection -| 1, combat.actor_conditions[0].protection_rounds);
+                try equal(protection -| 1, combat.protection[0]);
                 try equal(expected == 0, members[0].status == .unconscious);
             };
         };
     }
     for (0..64) |mask| {
         var members: [battle.Party.roster_capacity]battle.Member = undefined;
-        const state = try fixtures.session(&members);
-        const combat = state.combat;
+        var state = try fixtures.session(&members);
+        const combat = &state.combat;
         const rune = combat.content.systems.?.runeIndex("prosperity").?;
         var owners: u5 = 0;
-        for (&members, 0..) |*member, i| {
+        for (members[0..6], 0..) |*member, i| {
             const owns = mask & (@as(usize, 1) << @intCast(i)) != 0;
-            combat.progress.party.at(i).rune = if (owns) rune else null;
+            combat.characterMut(i).rune = if (owns) rune else null;
             owners += @intFromBool(owns);
             member.hp = 0;
             member.status = .unconscious;
@@ -3693,7 +3701,7 @@ test "the source forest exit reaches Kobold village and returns with party and s
     try std.testing.expectEqualStrings("vb6_kobold_village", state.package.rooms[state.field_state.room].id);
     try equal(@as(usize, 0), state.package.rooms[state.field_state.room].npcs.len);
     const money = state.combat.progress.money;
-    const levels = characterFields("level", state.combat.progress.party);
+    const levels = state.combat.activeCharacters().levels;
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
     try journey.save(std.testing.io, allocator, temp.dir, state);
@@ -3701,7 +3709,7 @@ test "the source forest exit reaches Kobold village and returns with party and s
     try journey.restore(std.testing.io, allocator, temp.dir, &state);
     try std.testing.expectEqualStrings("vb6_kobold_village", state.package.rooms[state.field_state.room].id);
     try equal(money, state.combat.progress.money);
-    try equal(levels, characterFields("level", state.combat.progress.party));
+    try equal(levels, state.combat.activeCharacters().levels);
     try walkToRoom(&state, "vb6_inn", 168, 192);
     try std.testing.expectEqualStrings("vb6_inn", state.package.rooms[state.field_state.room].id);
 }
@@ -3730,11 +3738,11 @@ test "pause Rune management is reachable with no rune, preserves stock on cancel
     try expect(!state.menu.yes);
     confirm(&state);
     try equal(.rune_attach, state.menu.phase);
-    try equal(@as(?usize, null), state.combat.progress.party.at(3).rune);
+    try equal(@as(?usize, null), state.combat.characterAt(3).rune);
     confirm(&state);
     _ = state.tick(.{ .right = true }, .{});
     confirm(&state);
-    try equal(state.combat.content.systems.?.runeIndex("clone"), state.combat.progress.party.at(3).rune);
+    try equal(state.combat.content.systems.?.runeIndex("clone"), state.combat.characterAt(3).rune);
     confirm(&state);
     try equal(.rune_service, state.menu.phase);
     _ = state.tick(.{ .field = .{ .cancel = true } }, .{});
@@ -3812,7 +3820,7 @@ test "legacy journey versions migrate metadata while future backups and missing 
         try journey.restore(io, allocator, temp.dir, &state);
         try equal(@as(u64, 0), state.elapsed_ticks);
         try std.testing.expectEqualStrings("Adventure 1", state.save_name.text());
-        try equal(@as(?usize, 0), state.combat.progress.party.at(0).loadout.head);
+        try equal(@as(?usize, 0), state.combat.characterAt(0).loadout.head);
     }
     var missing = try journey.Snapshot.capture(state);
     missing.save_name = null;
@@ -3873,11 +3881,11 @@ test "battle result ledger keeps each award once, records loot owner and reports
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    const combat = state.combat;
+    const combat = &state.combat;
     try state.beginEncounter(0);
     combat.progress.money = field.game_state.max_money - 1;
     combat.reward_drop = true;
-    combat.progress.party.at(0).loadout = .{};
+    combat.characterMut(0).loadout = .{};
     members[0].inventory.slots = @splat(.{ .id = .medicine, .uses = 6 });
     combat.enemy_hp = @splat(0);
     combat.phase = .resolving;
@@ -3889,15 +3897,15 @@ test "battle result ledger keeps each award once, records loot owner and reports
     try expect(combat.reward_money > combat.reward_received);
     try equal(field.game_state.max_money, combat.progress.money);
     try equal(@as(?usize, 1), combat.loot_recipient);
-    const inventories = state.combat.progress.party.values();
+    const inventories = members[0..6].*;
     const awards = combat.award_exp;
-    const xp = characterFields("experience", combat.progress.party);
-    const levels = characterFields("level", combat.progress.party);
+    const xp = combat.activeCharacters().experience;
+    const levels = combat.activeCharacters().levels;
     for (0..60) |_| combat.tick(.{});
-    try std.testing.expectEqualDeep(inventories, state.combat.progress.party.values());
+    try std.testing.expectEqualDeep(inventories, members[0..6].*);
     try equal(awards, combat.award_exp);
-    try equal(xp, characterFields("experience", combat.progress.party));
-    try equal(levels, characterFields("level", combat.progress.party));
+    try equal(xp, combat.activeCharacters().experience);
+    try equal(levels, combat.activeCharacters().levels);
     try equal(field.game_state.max_money, combat.progress.money);
     for (0..6) |i| try expect(combat.award_exp[i] > 0);
 }
@@ -3908,7 +3916,7 @@ test "Boar and Clone choose exact targets without charges then reserve one recov
     for ([_]usize{ 2, 3 }) |actor| {
         var members: [battle.Party.roster_capacity]battle.Member = undefined;
         var state = try fixtures.session(&members);
-        const combat = state.combat;
+        const combat = &state.combat;
         try state.beginEncounter(0);
         if (actor == 3) {
             const slot = members[3].inventory.count();
@@ -3969,7 +3977,7 @@ test "an interrupted physical rune causes no damage, charge cost or recovery" {
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
-    const combat = state.combat;
+    const combat = &state.combat;
     try state.beginEncounter(0);
     combat.choose(2);
     combat.queue(.{ .rune_attack = 2 });
@@ -3980,7 +3988,7 @@ test "an interrupted physical rune causes no damage, charge cost or recovery" {
     combat.tick(.{});
     const before = combat.enemy_hp;
     const charges = members[2].rune_charges;
-    combat.actor_conditions[2].sleep_turns = 1;
+    combat.asleep[2] = 1;
     combat.action_ticks = combat.impactTick() - 1;
     combat.tick(.{});
     try equal(.unavailable, combat.active.?.kind);
@@ -3999,23 +4007,6 @@ test "canonical palace start seeds the completed opening milestones" {
     try equal(@as(u8, 2), route.completed);
     try expect(!route.milestones.opening_battles);
     try expect(!route.milestones.initial_party);
-}
-
-test "journey party snapshot preserves all six owned members" {
-    const fixtures = try Fixtures.init();
-    defer fixtures.deinit();
-    var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    var state = try fixtures.session(&members);
-    const snapshot = state.buildPartySnapshot();
-    var session = try party_session.Session.init(state.combat.content.characterRules(), snapshot, .{});
-    try session.validate();
-    try std.testing.expectEqualStrings("hero", snapshot.active[0].?);
-    try std.testing.expectEqualStrings("gremio", snapshot.active[1].?);
-    for (0..6) |i| {
-        try std.testing.expect(snapshot.members[i] != null);
-        try std.testing.expect(snapshot.eligible[i]);
-        try std.testing.expectEqualStrings(snapshot.members[i].?.id, snapshot.active[i].?);
-    }
 }
 
 test "auxiliary party preserves holes and duplicates across rooms and saves" {
@@ -4079,8 +4070,7 @@ test "Journey dice and party selection refuse input without a source request" {
     const before = try journey.Snapshot.capture(state);
     _ = try journey.party_selection.inspect(&state, "hero");
     try std.testing.expectError(error.MissingFieldDiceRequest, journey.dice.begin(&state));
-    try std.testing.expectError(error.MissingFieldDiceRequest, journey.dice.tick(&state, .start));
-    try std.testing.expectError(error.MissingFieldDiceRequest, journey.dice.finish(&state));
+    try std.testing.expectError(error.MissingFieldDiceRequest, journey.dice.advanceFrame(&state, .{}, .{}, null));
     try std.testing.expectEqualDeep(before, try journey.Snapshot.capture(state));
     state.party_selection = .{ .receipt = .{ .content_sha256 = "", .program = "", .instance = 0, .batch = 0 } };
     try std.testing.expectError(error.GameBusy, journey.Snapshot.capture(state));
@@ -4150,17 +4140,17 @@ test "overload replacement stages compact bags and unequips only the selected wo
     const before = state.combat.ownedMember(0);
     const prepared = try journey.overload.prepareReplacement(&state, 0, 0, .fortune_rune_piece);
     try std.testing.expect(prepared.loadout.head == null);
-    try std.testing.expectEqual(@as(usize, 9), prepared.inventory.count());
-    try std.testing.expectEqual(field.items.Id.medicine, prepared.inventory.slots[0].?.id);
-    try std.testing.expectEqual(field.items.Id.fortune_rune_piece, prepared.inventory.slots[8].?.id);
-    try std.testing.expectEqual(@as(u16, 1), prepared.inventory.slots[8].?.uses);
+    try std.testing.expectEqual(@as(usize, 9), prepared.member.inventory.count());
+    try std.testing.expectEqual(field.items.Id.medicine, prepared.member.inventory.slots[0].?.id);
+    try std.testing.expectEqual(field.items.Id.fortune_rune_piece, prepared.member.inventory.slots[8].?.id);
+    try std.testing.expectEqual(@as(u16, 1), prepared.member.inventory.slots[8].?.uses);
     try std.testing.expectEqualDeep(before, state.combat.ownedMember(0));
     state.combat.progress.party.at(0).inventory.slots[1] = .{ .id = .bandanna, .uses = 0 };
     const unworn_copy = try journey.overload.prepareReplacement(&state, 0, 1, .medicine);
     try std.testing.expectEqual(gear, unworn_copy.loadout.head.?);
-    state.roster_extras[state.combat.progress.party.slot(0)].locked_equipment[0] = true;
+    state.combat.characterMut(0).extra.locked_equipment[0] = true;
     try std.testing.expectError(error.ItemCannotBeDiscarded, journey.overload.prepareReplacement(&state, 0, 0, .medicine));
-    state.roster_extras[state.combat.progress.party.slot(0)].locked_equipment[0] = false;
+    state.combat.characterMut(0).extra.locked_equipment[0] = false;
     state.combat.progress.party.at(0).inventory.slots[1] = .{ .id = .dragon_seal_incense, .uses = 0 };
     try std.testing.expect(!try journey.overload.canDrop(&state, 0, 1));
     state.combat.progress.party.at(0).inventory.slots[1] = .{ .id = .failure_urn, .uses = 0, .identified = false };
@@ -4202,72 +4192,61 @@ test "journey modalOwner follows strict modal and traversal priority" {
     try expect(state.modalOwner(.{}) == .teleport);
 }
 
-test "journey simulation cancels teleport ahead of a pending party selector" {
-    const fixtures = try Fixtures.init();
-    defer fixtures.deinit();
-    var members: [battle.Party.roster_capacity]battle.Member = undefined;
-    var state = try fixtures.session(&members);
-    state.party_selection = @as(journey.party_selection.Active, undefined);
-    var teleport: journey.travel.teleport.Session = undefined;
-    teleport.phase = .selecting;
-    teleport.entry.entry_id = "test_entry";
-    teleport.entry.receipt = 1;
-    teleport.settled = 0;
-    state.teleport_session = teleport;
-    const input = pause.Input{ .field = .{ .cancel = true } };
-    const owner = state.modalOwner(input);
-    try equal(.teleport, owner);
-    try equal(.none, (try state.advanceSimulation(.{ .menu = input })).effect);
-    try expect(state.teleport_session == null);
-    try expect(state.party_selection != null);
-}
-
-test "journey progress stages detached party edits and commits into live storage" {
+test "journey single-owner progress API keeps combat and field_state synchronized" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
 
-    const progress = state.progress();
-    const balance = progress.money;
-    try expect(state.field_state.progress == progress);
+    try expect(state.progressInSync());
+    try equal(state.combat.progress.money, state.progress().money);
+
     state.field_state.progress.money += 250;
-    try equal(balance + 250, state.combat.progress.money);
+    try expect(!state.progressInSync());
+    state.syncProgressToField();
+    try expect(state.progressInSync());
+
+    state.field_state.progress.money += 100;
+    try expect(!state.progressInSync());
+    state.syncProgressFromField();
+    try expect(state.progressInSync());
+    try equal(state.combat.progress.money, state.progress().money);
 
     state.completeStoryFlag(.forest_entered);
+    try expect(state.progressInSync());
     try expect(state.field_state.progress.story.has(.forest_entered));
 
     var story: field.game_state.event_runtime.StoryState = .{};
     story.scenario[10] = 0x55;
     state.setScenarioStory(story);
+    try expect(state.progressInSync());
     try equal(@as(u8, 0x55), state.field_state.progress.story.scenario.?.scenario[10]);
 
-    var staged_members: [6]battle.Member = undefined;
-    var draft: field.game_state.Progress = undefined;
-    const live_party = state.progress().party;
-    const original_member = live_party.at(0).*;
-    var staged = state.stageField(&draft, &staged_members);
-    staged.progress.party.at(0).hp = if (original_member.hp == 0) 1 else 0;
-    staged.progress.party.at(0).inventory = .{};
-    if (original_member.inventory.count() == 0) _ = try staged.progress.party.at(0).inventory.receive(.medicine);
-    staged.progress.party.at(0).max_hp = 0;
-    try std.testing.expectError(error.InvalidMember, staged.progress.validate());
-    try std.testing.expectEqualDeep(original_member, live_party.at(0).*);
-
-    staged = state.stageField(&draft, &staged_members);
-    staged.progress.party.at(0).hp = original_member.max_hp - 1;
+    var staged = state.stageField();
     staged.progress.money += 75;
     staged.progress.story.complete(.forest_returned);
     state.commitFieldTransaction(staged);
-    try expect(state.field_state.progress == progress);
-    try expect(state.progress().party.equal(live_party));
-    try equal(original_member.max_hp - 1, live_party.at(0).*.hp);
+    try expect(state.progressInSync());
     try expect(state.progress().story.has(.forest_returned));
     try equal(staged.progress.money, state.progress().money);
 
     state.field_state.progress.story.complete(.vaa_dungeon_rumor);
+    try expect(!state.progressInSync());
+    state.commitStoryFromField();
+    try expect(state.progressInSync());
     try expect(state.progress().story.has(.vaa_dungeon_rumor));
 
     state.recordPahnDuel(2);
+    try expect(state.progressInSync());
     try equal(@as(u8, 2), state.progress().story.scenario.?.scenario[34] & 2);
+
+    const prior = state.progress().*;
+    var reduced = prior;
+    while (reduced.party.len > 1) reduced.party.remove(reduced.party.len - 1);
+    state.commitProgress(reduced);
+    try expect(state.progressInSync());
+    try equal(@as(usize, 1), state.progress().party.len);
+    state.commitProgress(prior);
+    try expect(state.progressInSync());
+    try equal(prior.party.len, state.progress().party.len);
 }

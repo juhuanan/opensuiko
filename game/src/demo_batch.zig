@@ -81,7 +81,7 @@ pub const Session = struct {
             self.battle.progress.party.at(2).status = .unconscious;
         }
         if (demo == 9) {
-            self.battle.progress.party.at(0).experience = 950;
+            self.battle.characterMut(0).experience = 950;
             self.battle.reward_drop = true;
         }
         if (demo == 4 or demo == 5) self.setDemoRune(0, "fire", 65);
@@ -94,8 +94,8 @@ pub const Session = struct {
         self.battle.enterRoundMenu();
     }
     fn setDemoRune(self: *Session, member: usize, id: []const u8, magic: u16) void {
-        self.battle.progress.party.at(member).rune = self.battle.content.systems.?.runeIndex(id).?;
-        self.battle.progress.party.at(member).base_stats.magic = magic;
+        self.battle.characterMut(member).rune = self.battle.content.systems.?.runeIndex(id).?;
+        self.battle.characterMut(member).stats.magic = magic;
         self.battle.refillMagic(member);
     }
     pub fn next(self: *Session) void {
@@ -128,7 +128,7 @@ pub const Session = struct {
     }
     pub fn cycleEquipment(self: *Session, backwards: bool) void {
         const count = self.battle.content.systems.?.equipment.len + 1;
-        const current = if (self.battle.progress.party.at(self.selection).loadout.head) |item| item + 1 else 0;
+        const current = if (self.battle.characterAt(self.selection).loadout.head) |item| item + 1 else 0;
         const next_item = (current + if (backwards) count - 1 else 1) % count;
         self.battle.equip(self.selection, if (next_item == 0) null else next_item - 1) catch unreachable;
     }
@@ -221,7 +221,7 @@ pub const Snapshot = struct {
     encounter: usize,
     round: u32,
     money: u32,
-    party: [6]field.game_state.CharacterRecord,
+    party: [6]battle.Member,
     levels: [6]u8,
     stats: [6]battle.Stats,
     experience: [6]u32,
@@ -234,22 +234,14 @@ pub const Snapshot = struct {
 
     pub fn capture(session: Session) !Snapshot {
         if (!canSave(session)) return error.SaveAtRoundStart;
-        var asleep: [12]u8 = undefined;
-        for (&asleep, session.battle.actor_conditions) |*turns, conditions| turns.* = conditions.sleep_turns;
-        var result: Snapshot = .{ .schema = "suikoden-demo-save/2", .encounter = session.battle.encounter, .round = session.battle.round, .money = session.battle.progress.money, .party = undefined, .levels = undefined, .stats = undefined, .experience = undefined, .formation = session.battle.formationOrder(), .equipment = session.battle.headEquipment(), .runes = undefined, .asleep = asleep, .enemy_hp = session.battle.enemy_hp, .random = session.battle.random };
-        for (session.battle.progress.party.items(), 0..) |member, i| {
-            result.party[i] = member.record();
-            result.levels[i] = member.level;
-            result.stats[i] = member.base_stats;
-            result.experience[i] = member.experience;
-            result.runes[i] = member.rune;
-        }
-        return result;
+        var party: [6]battle.Member = undefined;
+        session.battle.progress.party.copyTo(&party);
+        const active = session.battle.activeCharacters();
+        return .{ .schema = "suikoden-demo-save/2", .encounter = session.battle.encounter, .round = session.battle.round, .money = session.battle.progress.money, .party = party, .levels = active.levels, .stats = active.base_stats, .experience = active.experience, .formation = active.formation, .equipment = session.battle.headEquipment(), .runes = active.runes, .asleep = session.battle.asleep, .enemy_hp = session.battle.enemy_hp, .random = session.battle.random };
     }
     pub fn restore(self: Snapshot, session: *Session) !void {
         if (!std.mem.eql(u8, self.schema, "suikoden-demo-save/2") or self.encounter >= session.battle.content.encounters.len or self.round == 0 or self.round > 1000000) return error.InvalidDemoSave;
-        var party: [6]battle.Member = undefined;
-        for (&party, self.party) |*member, record| member.* = record.character();
+        var party = self.party;
         var progress = field.game_state.Progress{ .money = self.money, .party = .init(&party) };
         try progress.validate();
         var seen: [6]bool = @splat(false);
@@ -282,22 +274,19 @@ pub const Snapshot = struct {
         session.start(11);
         session.battle.encounter = self.encounter;
         session.battle.progress.money = self.money;
-        for (session.battle.progress.party.items(), party) |member, record| {
-            const weapon_level = member.weapon_level;
-            member.* = record;
-            member.weapon_level = weapon_level;
-        }
+        session.battle.progress.party.copyFrom(&party);
         session.battle.startEncounter();
         const loadouts = battle.systems.legacyLoadouts(self.equipment);
-        for (session.battle.progress.party.items(), 0..) |member, i| {
-            member.level = self.levels[i];
-            member.base_stats = self.stats[i];
-            member.experience = self.experience[i];
-            member.loadout = loadouts[i];
-            member.rune = self.runes[i];
+        for (0..session.battle.partyCount()) |i| {
+            const record = session.battle.characterMut(i);
+            record.level = self.levels[i];
+            record.stats = self.stats[i];
+            record.experience = self.experience[i];
+            record.loadout = loadouts[i];
+            record.rune = self.runes[i];
         }
         session.battle.setFormation(self.formation);
-        for (&session.battle.actor_conditions, self.asleep) |*conditions, turns| conditions.sleep_turns = turns;
+        session.battle.asleep = self.asleep;
         session.battle.enemy_hp = self.enemy_hp;
         session.battle.random = self.random;
         session.battle.round = self.round;

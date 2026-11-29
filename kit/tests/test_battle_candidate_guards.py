@@ -16,10 +16,18 @@ class CandidateGuards(unittest.TestCase):
     def test_unhandled_script_control_flow_is_refused(self):
         data = bytearray(32)
         struct.pack_into('<I', data, 4, 16)
-        struct.pack_into('<H', data, 16, 36)
+        struct.pack_into('<H', data, 16, 45)
         with self.assertRaises(sprites.SectionError) as caught:
             sprites._resolve_script_animations(bytes(data), 4, 'candidate')
         self.assertEqual(caught.exception.code, 'unsupported_script_control_flow')
+
+    def test_tail_target_must_be_valid_and_does_not_admit_a_runtime_program(self):
+        data = bytearray(32)
+        struct.pack_into('<I', data, 4, 16)
+        struct.pack_into('<2h', data, 16, 36, 1)
+        with self.assertRaises(sprites.SectionError) as caught:
+            sprites._resolve_script_animations(bytes(data), 4, 'candidate')
+        self.assertEqual(caught.exception.code, 'invalid_script_tail_target')
         with self.assertRaises(actions.ProgramError) as caught:
             actions._script(bytes(data), 4, 0, 'candidate')
         self.assertEqual(caught.exception.code, 'unsupported_script_operation')

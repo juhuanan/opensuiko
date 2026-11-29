@@ -1,5 +1,6 @@
 //! Source-derived UI font and 9-slice dialogue window metadata.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const field = @import("field");
 
 pub const Glyph = struct { character: []const u8, rect: ?field.Rect, advance: i16 };
@@ -37,6 +38,8 @@ pub const Font = struct {
     }
 };
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Font) {
-    return std.json.parseFromSlice(Font, allocator, bytes, .{ .allocate = .alloc_always });
+pub const ParsedFont = zon_load.Parsed(Font);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedFont {
+    return zon_load.parseWire(Font, allocator, bytes, .{});
 }

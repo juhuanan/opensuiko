@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const story = @import("middle_story.zig");
 
 pub const schema = "suikoden-final-story/1";
@@ -28,11 +29,8 @@ pub const Asset = struct {
     coverage: Coverage,
 };
 
-pub fn open(allocator: std.mem.Allocator, bytes: []const u8, manifest: story.Manifest) !std.json.Parsed(Asset) {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{
-        .allocate = .alloc_always,
-        .ignore_unknown_fields = true,
-    });
+pub fn open(allocator: std.mem.Allocator, bytes: []const u8, manifest: story.Manifest) !zon_load.Parsed(Asset) {
+    const parsed = try zon_load.parseWire(Asset, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validate(parsed.value, manifest);
     return parsed;

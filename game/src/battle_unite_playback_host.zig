@@ -1,10 +1,9 @@
 const actor_host = @import("battle_actor_host.zig");
 const std = @import("std");
-const status = @import("battle_status.zig");
+const status = @import("battle_status");
 const battle_systems = @import("battle_systems");
 const unite_systems = battle_systems.unite;
 const layout = @import("battle_layout.zig");
-const drops = @import("battle_drops.zig");
 const spell_scene = @import("battle_spell_scene.zig");
 const systems = @import("battle_rules");
 const battle = @import("battle.zig");
@@ -234,13 +233,6 @@ pub fn memberDuration(self: *const State, member: usize) u16 {
     if (self.actionMotion(member)) |motion| return motion.duration;
     return 52;
 }
-pub fn hasDrops(self: *const State) bool {
-    return if (self.active) |*effect| effect.drops != null else false;
-}
-pub fn dropsFrame(self: *const State) drops.Frame {
-    const instance = self.active.?.drops.?;
-    return drops.frameWithCamera(self.drops_art.?, self.effectTicks(), instance.draws, instance.caster, instance.target, layout.currentCamera(self.*));
-}
 pub fn hasLiveUniteActors(self: *const State) bool {
     const effect = self.active orelse return false;
     if (effect.kind != .unite) return false;
@@ -289,13 +281,13 @@ pub fn beginUniteActors(self: *State, record: u8, leader: usize, target: usize) 
         if ((self.content.uniteGraphicPose(child.resource, frozen, record) orelse return error.MissingUniteActorArt).trail == null) return error.MissingUniteActorArt;
     }
     if (binding.wave_heights != null) {
-        if ((self.trick_wave != null and !self.trick_wave.?.wave.finished) or self.martial_queue != null or self.unite_scene != null or self.hasSpellScene() or self.hasDrops()) return error.InvalidUniteSceneBinding;
+        if ((self.trick_wave != null and !self.trick_wave.?.wave.finished) or self.martial_queue != null or self.unite_scene != null or self.hasSpellScene()) return error.InvalidUniteSceneBinding;
         for (self.partyCount()..self.partyCount() + self.enemyCount()) |recipient| if (self.hp(recipient) > 0 and !self.hasUniteReactionBinding(record, 0, recipient)) return error.InvalidUniteSceneBinding;
         const resource = bundle.animations.find(binding.members[1].id).?;
         for (resource.find(19).?.frames) |frame| if (self.content.uniteGraphicPose(resource.id, frame.pose, record) == null) return error.MissingUniteActorArt;
     }
     if (binding.target_queue != null) {
-        if (self.martial_queue != null or self.hasSpellScene() or self.hasDrops()) return error.InvalidUniteSceneBinding;
+        if (self.martial_queue != null or self.hasSpellScene()) return error.InvalidUniteSceneBinding;
         for (self.partyCount()..self.partyCount() + self.enemyCount()) |recipient| if (self.hp(recipient) > 0) {
             if (!self.hasUniteReactionBinding(record, 1, recipient) or !self.hasUniteReactionBinding(record, 2, recipient)) return error.InvalidUniteSceneBinding;
         };
@@ -311,7 +303,7 @@ pub fn beginUniteActors(self: *State, record: u8, leader: usize, target: usize) 
         const packet = self.spell_scenes orelse return error.MissingUniteScene;
         const index = packet.uniteIndexOf(spec.vfx) orelse return error.MissingUniteScene;
         const program = packet.unite_scenes[index].program.?;
-        if (self.unite_scene != null or self.hasSpellScene() or self.hasDrops() or program.duration != spec.cleanup_at or program.impact != spec.damage_at) return error.InvalidUniteSceneBinding;
+        if (self.unite_scene != null or self.hasSpellScene() or program.duration != spec.cleanup_at or program.impact != spec.damage_at) return error.InvalidUniteSceneBinding;
         if (spec.mode == .beauty) {
             if (program.cameras.len != 1 or program.cameras[0].at != 2) return error.InvalidUniteSceneBinding;
             for (self.partyCount()..self.partyCount() + self.enemyCount()) |recipient| if (self.hp(recipient) > 0 and !self.hasUniteReactionBinding(record, spec.recipient_variant, recipient)) return error.InvalidUniteSceneBinding;
@@ -322,7 +314,7 @@ pub fn beginUniteActors(self: *State, record: u8, leader: usize, target: usize) 
             if (std.mem.eql(u8, party.id, member.id)) break index;
         } else return error.MissingUniteParticipant;
         // shortcut: rotated Master–Pupil and Kai Flash bodies need the rotated packet footprint.
-        if ((record == 31 or (record == 10 and std.mem.eql(u8, member.id, "kai"))) and !std.mem.eql(i16, &self.actor_transforms[slot].node_angles, &.{ 0, 0, 0 })) return error.InvalidActorBinding;
+        if ((record == 31 or (record == 10 and std.mem.eql(u8, member.id, "kai"))) and !std.mem.eql(i16, &self.actor_node_angles[slot], &.{ 0, 0, 0 })) return error.InvalidActorBinding;
         const resource = bundle.animations.find(member.id).?;
         if (member.fan) |fan| if (self.content.uniteGraphicPose(member.id, resource.find(fan.animation).?.frames[0].pose, record) == null) return error.MissingUniteActorArt;
         var programs: [9][]const u8 = undefined;
@@ -373,7 +365,7 @@ pub fn beginUniteActors(self: *State, record: u8, leader: usize, target: usize) 
         if (member.leader != leader) continue;
         const position = layout.worldPosition(self, actor);
         self.unite_vm.actors[actor].position_q12 = position.toQ12Rounded();
-        self.unite_vm.actors[actor].screen_offset = self.actor_transforms[actor].screen_offset;
+        self.unite_vm.actors[actor].screen_offset = self.actor_screen_offsets[actor];
         self.unite_vm.actors[actor].baseline_offset = self.partyProfile(actor).effect_offset orelse .{ 0, 0 };
         self.unite_vm.actors[actor].signals = self.unite_flags[actor];
     };
@@ -419,7 +411,7 @@ pub fn advanceUniteActors(self: *State) void {
             self.unite_vm.members[actor] = null;
         } else {
             // shortcut: rotated Master–Pupil and Kai Flash bodies need the rotated packet footprint.
-            if ((member.record == 31 or (member.record == 10 and std.mem.eql(u8, self.progress.party.at(actor).id, "kai"))) and !std.mem.eql(i16, &self.actor_transforms[actor].node_angles, &.{ 0, 0, 0 })) {
+            if ((member.record == 31 or (member.record == 10 and std.mem.eql(u8, self.progress.party.at(actor).id, "kai"))) and !std.mem.eql(i16, &self.actor_node_angles[actor], &.{ 0, 0, 0 })) {
                 self.replay_unsupported = .coordinator_action;
                 return;
             }
@@ -451,7 +443,7 @@ pub fn advanceUniteActors(self: *State) void {
         if (self.martial_queue) |queue| if (queue.owner == member.leader) continue;
         self.finishUniteMember(member.leader, actor);
         if (self.replay_exhausted or self.replay_unsupported != null) return;
-        if (self.content.world_art == null) self.actor_transforms[actor].screen_offset = self.unite_vm.actors[actor].screen_offset;
+        if (self.content.world_art == null) self.actor_screen_offsets[actor] = self.unite_vm.actors[actor].screen_offset;
         self.unite_returns[actor] = null;
         self.unite_vm.members[actor] = null;
     };
@@ -539,8 +531,8 @@ pub fn stepUniteScene(self: *State) !void {
     if (elapsed >= spec.recipient_at and phase_age < spec.recipient_rolls.len) {
         for (self.partyCount()..self.partyCount() + self.enemyCount()) |target| {
             if (self.hp(target) == 0) continue;
-            self.actor_transforms[target].node_angles[0] = if (phase_age + 1 < spec.recipient_rolls.len) 1 else 0;
-            self.actor_transforms[target].node_angles[2] = if (phase_age + 1 < spec.recipient_rolls.len) spec.recipient_rolls[phase_age] else 0;
+            self.actor_node_angles[target][0] = if (phase_age + 1 < spec.recipient_rolls.len) 1 else 0;
+            self.actor_node_angles[target][2] = if (phase_age + 1 < spec.recipient_rolls.len) spec.recipient_rolls[phase_age] else 0;
         }
     }
     if (spec.mode != .owner_clock and elapsed == spec.damage_at) {

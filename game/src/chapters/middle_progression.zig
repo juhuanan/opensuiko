@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const events = @import("event_runtime");
 const items = @import("item_ledger");
 const party = @import("party_session");
@@ -57,11 +58,8 @@ pub const Asset = struct {
     coverage: Coverage,
 };
 
-pub fn open(allocator: std.mem.Allocator, bytes: []const u8, packet: items.catalogue.Packet) !std.json.Parsed(Asset) {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{
-        .allocate = .alloc_always,
-        .ignore_unknown_fields = true,
-    });
+pub fn open(allocator: std.mem.Allocator, bytes: []const u8, packet: items.catalogue.Packet) !zon_load.Parsed(Asset) {
+    const parsed = try zon_load.parseWire(Asset, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validate(parsed.value, packet);
     return parsed;
@@ -243,17 +241,17 @@ pub fn planDeposit(asset: Asset, packet: items.catalogue.Packet, entry_id: []con
     var candidate = snapshot;
     const member = &candidate.members[member_index].?;
     var transferred: u8 = 0;
-    var slot = member.inventory.slots.len;
+    var slot = member.owned.member.inventory.slots.len;
     while (slot > 0) {
         slot -= 1;
-        const stack = member.inventory.slots[slot] orelse continue;
+        const stack = member.owned.member.inventory.slots[slot] orelse continue;
         const item = items.catalogue.findById(packet, @tagName(stack.id)) orelse return error.UnknownItemIdentity;
         const eligible = try items.ledger.transferEligible(item, .{
             .identified = stack.identified,
-            .worn = items.owners.wearsItem(catalogue, member.*, slot),
+            .worn = items.owners.wearsItem(catalogue, member.owned, slot),
         });
         if (!eligible) continue;
-        try candidate.storage.deposit(&member.inventory, slot);
+        try candidate.storage.deposit(&member.owned.member.inventory, slot);
         transferred += 1;
     }
     return .{

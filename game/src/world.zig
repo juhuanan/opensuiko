@@ -21,8 +21,6 @@ pub const PixelPoint = struct {
         return .{ .x = @divFloor(self.x, pixels_per_cell), .y = @divFloor(self.y, pixels_per_cell) };
     }
 };
-// Existing callers use Point for world cells.
-pub const Point = Cell;
 const deltas = [_]Cell{ .{ .x = 0, .y = -1 }, .{ .x = 1, .y = 0 }, .{ .x = 0, .y = 1 }, .{ .x = -1, .y = 0 } };
 pub const Entrance = struct { id: []const u8, x: i32, y: i32, destination: ?[]const u8, spawn_x: i32, spawn_y: i32 };
 pub const Enemy = struct { id: []const u8, name: []const u8, level: u8 };

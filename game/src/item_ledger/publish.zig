@@ -16,6 +16,7 @@
 //! journal replays against a baseline reconstructed from canonical data; a
 //! stale revision/digest or an already-applied host receipt is refused.
 const std = @import("std");
+const character = @import("character");
 const field = @import("field");
 const party = @import("party_session");
 const packet = @import("catalogue.zig");
@@ -73,11 +74,11 @@ fn bindingFor(sources: Sources, id: []const u8) ?*const SharedBinding {
     return null;
 }
 
-fn memberAt(snapshot: *party.Snapshot, index: usize) *field.game_state.Character {
+fn memberAt(snapshot: *party.Snapshot, index: usize) *character.OwnedCharacter {
     return &snapshot.members[index].?;
 }
 
-fn slotIndex(slot: owners.systems.EquipmentSlot) usize {
+fn slotIndex(slot: character.systems.EquipmentSlot) usize {
     return switch (slot) {
         .head => 0,
         .body => 1,
@@ -87,7 +88,7 @@ fn slotIndex(slot: owners.systems.EquipmentSlot) usize {
     };
 }
 
-fn slotAccepts(slot: owners.systems.EquipmentSlot, required: packet.EquipmentSlot) bool {
+fn slotAccepts(slot: character.systems.EquipmentSlot, required: packet.EquipmentSlot) bool {
     return switch (required) {
         .head => slot == .head,
         .body => slot == .body,
@@ -96,7 +97,7 @@ fn slotAccepts(slot: owners.systems.EquipmentSlot, required: packet.EquipmentSlo
     };
 }
 
-const SidecarElement = @FieldType(party.CharacterExtra, "weapon_element");
+const SidecarElement = @FieldType(character.WeaponAugment, "element");
 
 fn sidecarElement(fragment: packet.Fragment) SidecarElement {
     return switch (fragment) {
@@ -127,7 +128,7 @@ fn execute(p: packet.Packet, snapshot: *party.Snapshot, sources: Sources, catalo
     }
 }
 
-fn equipmentSlotFor(slot: u8) !owners.systems.EquipmentSlot {
+fn equipmentSlotFor(slot: u8) !character.systems.EquipmentSlot {
     return switch (slot) {
         0 => .head,
         1 => .body,
@@ -147,10 +148,10 @@ fn give(snapshot: *party.Snapshot, catalogue: owners.Catalogue, from_id: []const
     const from = try owners.activeIndex(snapshot.*, from_id);
     const to = try owners.activeIndex(snapshot.*, to_id);
     if (from == to) return error.InvalidRecipient;
-    const source = &memberAt(snapshot, from).inventory;
-    const destination = &memberAt(snapshot, to).inventory;
+    const source = &memberAt(snapshot, from).owned.member.inventory;
+    const destination = &memberAt(snapshot, to).owned.member.inventory;
     if (slot >= source.count()) return error.InvalidItem;
-    if (owners.wearsItem(catalogue, memberAt(snapshot, from).*, slot)) return error.EquippedItem;
+    if (owners.wearsItem(catalogue, memberAt(snapshot, from).ownedMember(), slot)) return error.EquippedItem;
     const count = destination.count();
     if (count == destination.slots.len) return error.InventoryFull;
     destination.slots[count] = source.slots[slot];
@@ -161,27 +162,27 @@ fn swapItems(snapshot: *party.Snapshot, catalogue: owners.Catalogue, first_id: [
     const first = try owners.activeIndex(snapshot.*, first_id);
     const second = try owners.activeIndex(snapshot.*, second_id);
     if (first == second) return error.InvalidRecipient;
-    const source = &memberAt(snapshot, first).inventory;
-    const destination = &memberAt(snapshot, second).inventory;
+    const source = &memberAt(snapshot, first).owned.member.inventory;
+    const destination = &memberAt(snapshot, second).owned.member.inventory;
     if (first_slot >= source.count() or second_slot >= destination.count()) return error.InvalidItem;
-    if (owners.wearsItem(catalogue, memberAt(snapshot, first).*, first_slot) or
-        owners.wearsItem(catalogue, memberAt(snapshot, second).*, second_slot)) return error.EquippedItem;
+    if (owners.wearsItem(catalogue, memberAt(snapshot, first).ownedMember(), first_slot) or
+        owners.wearsItem(catalogue, memberAt(snapshot, second).ownedMember(), second_slot)) return error.EquippedItem;
     std.mem.swap(?field.items.Stack, &source.slots[first_slot], &destination.slots[second_slot]);
 }
 
 fn discard(snapshot: *party.Snapshot, catalogue: owners.Catalogue, member_id: []const u8, slot: u8) !void {
     const index = try owners.activeIndex(snapshot.*, member_id);
-    const bag = &memberAt(snapshot, index).inventory;
+    const bag = &memberAt(snapshot, index).owned.member.inventory;
     if (slot >= bag.count()) return error.InvalidItem;
-    if (owners.wearsItem(catalogue, memberAt(snapshot, index).*, slot)) return error.EquippedItem;
+    if (owners.wearsItem(catalogue, memberAt(snapshot, index).ownedMember(), slot)) return error.EquippedItem;
     bag.remove(slot);
 }
 
 fn deposit(p: packet.Packet, snapshot: *party.Snapshot, catalogue: owners.Catalogue, member_id: []const u8, slot: u8) !void {
     const index = try owners.activeIndex(snapshot.*, member_id);
-    const bag = &memberAt(snapshot, index).inventory;
+    const bag = &memberAt(snapshot, index).owned.member.inventory;
     if (slot >= bag.count()) return error.InvalidItem;
-    if (owners.wearsItem(catalogue, memberAt(snapshot, index).*, slot)) return error.EquippedItem;
+    if (owners.wearsItem(catalogue, memberAt(snapshot, index).ownedMember(), slot)) return error.EquippedItem;
     const stack = bag.slots[slot].?;
     const item = packet.findById(p, @tagName(stack.id)) orelse return error.ControllerIdentityUnbound;
     const eligible = try ledger.transferEligible(item, .{ .identified = stack.identified, .worn = false });
@@ -193,7 +194,7 @@ fn withdraw(p: packet.Packet, snapshot: *party.Snapshot, member_id: []const u8, 
     const index = try owners.activeIndex(snapshot.*, member_id);
     const item = packet.findById(p, item_id) orelse return error.UnknownIdentity;
     const identity = try owners.controllerIdentity(item);
-    try snapshot.storage.withdraw(&memberAt(snapshot, index).inventory, identity);
+    try snapshot.storage.withdraw(&memberAt(snapshot, index).owned.member.inventory, identity);
 }
 
 fn equip(p: packet.Packet, snapshot: *party.Snapshot, catalogue: owners.Catalogue, member_id: []const u8, slot_value: u8, item_id: []const u8, character_type: u8) !void {
@@ -213,17 +214,17 @@ fn equip(p: packet.Packet, snapshot: *party.Snapshot, catalogue: owners.Catalogu
     if ((item.equipment_type_mask & character_type) == 0) return error.EquipmentIneligible;
     const equipment_index = try owners.equipmentIndex(catalogue, item);
     const member = memberAt(snapshot, index);
-    if (!catalogue[equipment_index].allows(member.id, slot)) return error.EquipmentIneligible;
-    if (snapshot.extras[index].?.locked_equipment[slotIndex(slot)] and
-        member.loadout.get(slot) != equipment_index) return error.EquipmentLocked;
-    member.loadout.set(slot, equipment_index);
+    if (!catalogue[equipment_index].allows(member.owned.member.id, slot)) return error.EquipmentIneligible;
+    if (member.extra.locked_equipment[slotIndex(slot)] and
+        member.owned.loadout.get(slot) != equipment_index) return error.EquipmentLocked;
+    member.owned.loadout.set(slot, equipment_index);
 }
 
-fn unequip(snapshot: *party.Snapshot, member_id: []const u8, slot: owners.systems.EquipmentSlot) !void {
+fn unequip(snapshot: *party.Snapshot, member_id: []const u8, slot: character.systems.EquipmentSlot) !void {
     const index = try owners.activeIndex(snapshot.*, member_id);
-    if (snapshot.extras[index].?.locked_equipment[slotIndex(slot)]) return error.EquipmentLocked;
-    if (memberAt(snapshot, index).loadout.get(slot) == null) return error.NotEquipped;
-    memberAt(snapshot, index).loadout.set(slot, null);
+    if (memberAt(snapshot, index).extra.locked_equipment[slotIndex(slot)]) return error.EquipmentLocked;
+    if (memberAt(snapshot, index).owned.loadout.get(slot) == null) return error.NotEquipped;
+    memberAt(snapshot, index).owned.loadout.set(slot, null);
 }
 
 fn sharedAcquire(p: packet.Packet, snapshot: *party.Snapshot, sources: Sources, revision: u32, operation_id: []const u8, item_id: []const u8) !void {
@@ -252,14 +253,14 @@ fn sharedRemove(p: packet.Packet, snapshot: *party.Snapshot, sources: Sources, r
 fn applyFragment(p: packet.Packet, snapshot: *party.Snapshot, owner_id: []const u8, slot: u8, target_id: []const u8, replace: bool) !void {
     const owner = try owners.activeIndex(snapshot.*, owner_id);
     const target = try owners.activeIndex(snapshot.*, target_id);
-    const bag = &memberAt(snapshot, owner).inventory;
+    const bag = &memberAt(snapshot, owner).owned.member.inventory;
     if (slot >= bag.count()) return error.InvalidItem;
     const stack = bag.slots[slot].?;
     const item = packet.findById(p, @tagName(stack.id)) orelse return error.FragmentUnbound;
     if (item.category != .weapon_fragment) return error.NotFragment;
     const fragment = item.weapon_fragment orelse return error.NotFragment;
     const element = sidecarElement(fragment);
-    const extra = &snapshot.extras[target].?;
+    const extra = &memberAt(snapshot, target).extra;
     const index: usize = @as(usize, @backingInt(element)) - 1;
     if (extra.weapon_element != .none and extra.weapon_element != element and !replace)
         return error.ReplacementConfirmationRequired;
@@ -276,7 +277,7 @@ fn applyFragment(p: packet.Packet, snapshot: *party.Snapshot, owner_id: []const 
 
 fn consume(p: packet.Packet, snapshot: *party.Snapshot, member_id: []const u8, slot: u8) !void {
     const index = try owners.activeIndex(snapshot.*, member_id);
-    const bag = &memberAt(snapshot, index).inventory;
+    const bag = &memberAt(snapshot, index).owned.member.inventory;
     if (slot >= bag.count()) return error.InvalidItem;
     var stack = bag.slots[slot].?;
     if (stack.uses > std.math.maxInt(u8)) return error.UsesExceedMaximum;

@@ -205,6 +205,18 @@ def appraisals():
     return result, proof
 
 
+def trade_goods():
+    by_id = {item['id']: item for item in item_tables.items()}
+    result = []
+    for item_id in (100, 101, 160, 161, 162, 163):
+        entry = by_id[item_id]
+        flags = item_tables.half(entry['addr'] + 28)
+        if flags != 0 or entry['price'] <= 0:
+            raise ValueError(f'unexpected trade good descriptor: {item_id}')
+        result.append(dict(id=preparation.stable_id(entry['name']), name=entry['name'], price=entry['price'], uses=0))
+    return result
+
+
 def export():
     data, provenance = source('/VB6.BIN')
     entry = scene.entities(data, scene.room_record(data, 9))[2]
@@ -237,7 +249,7 @@ def export():
     decorations=[dict(id=row['id'],name=row['name'],price=row['price'],uses=0) for row in appraisal_catalog]
     rules = {'schema': 'suikoden-items/7', 'appraisals': appraisal_catalog, 'room': 'vb6_shop', 'npc': 'shopkeeper',
              'greeting': greeting, 'medicine': {'name': name, 'price': price, 'uses': uses, 'heal_hp': 100},
-             'consumables': catalog, 'battle_reusables':reusables, 'automatic_revival':revival, 'goods':preparation.crystal_goods()+decorations, 'equipment_goods': preparation.equipment_goods(), 'stock': [supported[i] for i in ids if i in supported]}
+             'consumables': catalog, 'battle_reusables':reusables, 'automatic_revival':revival, 'goods':preparation.crystal_goods()+decorations+trade_goods(), 'equipment_goods': preparation.equipment_goods(), 'stock': [supported[i] for i in ids if i in supported]}
     proof = {'schema': 'suikoden-items-provenance/1', 'sources': [provenance,
              {'file': 'MAIN.EXE', 'lba': main.EXE_LBA, 'size': main.EXE_SIZE,
               'image_sha256': hashlib.sha256(main.body()).hexdigest(),

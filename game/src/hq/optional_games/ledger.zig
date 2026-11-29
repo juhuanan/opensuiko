@@ -229,8 +229,8 @@ pub const Ledger = struct {
         const coin = try self.requireFamily(.coin);
         if (coin.entry_status != .proven) return error.InvalidLedger;
         if (coin.selector != 11) return error.InvalidLedger;
-        if (coin.callers.len != 2) return error.InvalidLedger;
-        if (!coin.admitsSite(0x26430) or !coin.admitsSite(0x31641)) return error.InvalidLedger;
+        if (coin.callers.len != 3) return error.InvalidLedger;
+        if (!coin.admitsSite(0x26430) or !coin.admitsSite(0x31641) or !coin.admitsSite(0x38D71)) return error.InvalidLedger;
         for (coin.callers) |caller| {
             if (caller.room != 0) return error.InvalidLedger;
             if (!std.mem.eql(u8, caller.guard, "interaction")) return error.InvalidLedger;
@@ -240,7 +240,7 @@ pub const Ledger = struct {
         const karuta = try self.requireFamily(.karuta);
         if (karuta.entry_status != .proven) return error.InvalidLedger;
         if (karuta.selector != 15) return error.InvalidLedger;
-        if (karuta.callers.len != 1 or !karuta.admitsSite(0x3162D)) return error.InvalidLedger;
+        if (karuta.callers.len != 2 or !karuta.admitsSite(0x3162D) or !karuta.admitsSite(0x29D75)) return error.InvalidLedger;
         if (!std.mem.endsWith(u8, karuta.overlay.path, "KARUTA.BIN")) return error.InvalidLedger;
 
         const dice = try self.requireFamily(.dice);
@@ -390,9 +390,11 @@ test "ledger: the pinned asset parses its proven caller sites" {
     try std.testing.expectEqual(@as(u8, 0x47), ledger.entry.event_opcode);
     try std.testing.expectEqual(@as(u8, 16), ledger.entry.table_entries);
     try std.testing.expectEqual(@as(u32, 0x8016F258), ledger.entry.table_va);
-    try std.testing.expectEqual(@as(usize, 2), (ledger.requireFamily(.coin) catch unreachable).callers.len);
+    try std.testing.expectEqual(@as(usize, 3), (ledger.requireFamily(.coin) catch unreachable).callers.len);
     try std.testing.expect((ledger.requireFamily(.coin) catch unreachable).admitsSite(0x26430));
+    try std.testing.expect((ledger.requireFamily(.coin) catch unreachable).admitsSite(0x38D71));
     try std.testing.expect((ledger.requireFamily(.karuta) catch unreachable).admitsSite(0x3162D));
+    try std.testing.expect((ledger.requireFamily(.karuta) catch unreachable).admitsSite(0x29D75));
     try std.testing.expectEqual(CallerStatus.proven, (ledger.requireFamily(.dice) catch unreachable).entry_status);
     try std.testing.expect(ledger.blockers.len >= 3);
 }

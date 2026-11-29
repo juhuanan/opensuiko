@@ -1,3 +1,4 @@
+const character = @import("character");
 const std = @import("std");
 const field = @import("field");
 const battle_systems = @import("battle_systems");
@@ -12,7 +13,7 @@ pub fn battleSchemaVersion(schema: []const u8) ?u8 {
     if (suffix.len == 0 or suffix[0] < '1' or suffix[0] > '9') return null;
     for (suffix) |ch| if (ch < '0' or ch > '9') return null;
     const version = std.fmt.parseInt(u8, suffix, 10) catch return null;
-    return if (version == 2 or (version >= 5 and version <= 46)) version else null;
+    return if (version == 2 or (version >= 5 and version <= 47)) version else null;
 }
 
 pub fn supportedBattleSchema(schema: []const u8) bool {
@@ -22,20 +23,19 @@ pub fn supportedBattleSchema(schema: []const u8) bool {
 pub const Rect = field.Rect;
 pub const trial_seed: u64 = 0x5355494B;
 pub const Member = field.game_state.Member;
-pub const Stats = field.game_state.Stats;
+pub const Stats = character.Stats;
 pub const Ailment = enum { poison, balloon, sleep, accuracy_reduced, rune_blocked };
 pub const systems = @import("battle_rules");
 pub const Pose = struct { rect: Rect, anchor_x: i16, anchor_y: i16 };
 pub const Frame = struct { pose: Pose, ticks: u16, source_pose: ?u16 = null };
 pub const ActorLayout = struct { point: presentation.ScreenPoint, scale: f32, sprite: Pose, source_pose: ?u16 = null };
 pub const layout = @import("battle_layout.zig");
-pub const drops = @import("battle_drops.zig");
 pub const spell_scene = @import("battle_spell_scene.zig");
 pub const presentation = @import("battle_presentation.zig");
 pub const Position = presentation.Vec3;
 pub const Scenery = struct { sprite: Pose, position: Position };
-pub const Row = field.game_state.Row;
-pub const WeaponRange = field.game_state.WeaponRange;
+pub const Row = character.Row;
+pub const WeaponRange = character.WeaponRange;
 pub const Drop = struct { item: ?field.items.Id, uses: u16, rate: u8, identified: bool = true };
 pub const OrdinaryTiming = struct { impact_tick: u16, return_tick: u16, duration: u16, target_release_delay: ?u16 = null };
 pub const DodgeTiming = struct { id: []const u8, target_release_tick: u16 };
@@ -189,7 +189,38 @@ pub const Profile = struct {
     death_immune: ?bool = null,
     airborne: ?bool = null,
     target_policy: enum { random, front_first, any_row } = .random,
-    action_policy: enum { attack, ant_double_strike, rabbit, roc, commander, front_projectile, source_melee, unsupported, source_magic, source_projectile, source_commander, source_rabbit, source_ninja, source_dagon, source_whip_wolf, source_holly_fairy, source_sorcerer, source_siren, source_earth_golem, source_creeper, source_shadow_man, source_mirage_f, source_mirage_h } = .attack,
+    action_policy: enum {
+        attack,
+        ant_double_strike,
+        rabbit,
+        roc,
+        commander,
+        front_projectile,
+        source_melee,
+        unsupported,
+        source_magic,
+        source_projectile,
+        source_commander,
+        source_rabbit,
+        source_ninja,
+        source_dagon,
+        source_whip_wolf,
+        source_holly_fairy,
+        source_sorcerer,
+        source_siren,
+        source_earth_golem,
+        source_creeper,
+        source_shadow_man,
+        source_mirage_f,
+        source_mirage_h,
+
+        pub fn usesSourceDecision(policy: @This()) bool {
+            return switch (policy) {
+                .source_melee, .source_magic, .source_projectile, .source_ninja, .source_dagon, .source_whip_wolf, .source_holly_fairy, .source_sorcerer, .source_siren, .source_earth_golem, .source_creeper, .source_shadow_man, .source_mirage_f, .source_mirage_h => true,
+                else => false,
+            };
+        }
+    } = .attack,
     dodges_attacks: bool = false,
     unavoidable_attack: bool = false,
     drops: ?[3]Drop = null,
@@ -270,8 +301,7 @@ pub const Encounter = struct {
         try writer.endObject();
     }
 };
-// The existing reserve-save and recruitment-seed layout.
-pub const OwnedMemberRecord = field.game_state.OwnedMemberRecord;
+pub const OwnedMember = character.OwnedMember;
 pub const Protection = struct {
     hurt_duration: u16,
     ward_return_duration: u16,
@@ -512,8 +542,7 @@ pub const BattleOutcome = enum { ongoing, victory, defeat };
 /// Result of advancing settlement at a turn checkpoint. Completion hands off to the result UI.
 pub const BattleCompletion = enum { resolving, waiting_for_revival, waiting_for_animation, rewards_pending, complete };
 pub const TemporaryStats = struct { skill_bonus: i16 = 0, defense_bonus: i16 = 0 };
-pub const SpellSelection = struct { index: usize, target: usize };
-pub const Action = union(enum) { attack: usize, rune_attack: usize, defend, item: struct { slot: usize, target: usize, id: field.items.Id = .medicine }, spell: SpellSelection, unite: usize, assist: usize };
+pub const Action = union(enum) { attack: usize, rune_attack: usize, defend, item: struct { slot: usize, target: usize, id: field.items.Id = .medicine }, spell: struct { index: usize, target: usize }, unite: usize, assist: usize };
 pub const Coordinator = struct {
     pub const Stage = enum { await_order, select, check, dispatch, round_boundary, round_ready, round_setup, item_wait, victory_wait };
     pub const Choice = union(enum) { no_ready, round_end, actor: usize };
@@ -529,7 +558,7 @@ pub const Coordinator = struct {
 };
 pub const OrderedAttack = struct { actor: usize, started: bool = false, returning: bool = false, target_released: bool = false, target_down: bool = false };
 pub const UniteImpactEffect = struct { clip: u8, origin_q12: [3]i32, started_at: ?u32 = null };
-pub const Effect = struct { unite_impact_effect: ?UniteImpactEffect = null, motion_origin: ?Position = null, counter_attack: bool = false, instant_knockouts: u16 = 0, spell_hp_loss: u16 = 0, scene: ?spell_scene.Instance = null, drops: ?drops.Instance = null, started_at: u16 = 0, target_down: bool = false, target_released: bool = false, ordered: ?OrderedAttack = null, auxiliary_alive: bool = false, target_reacting: bool = false, owner_released: bool = false, protector: ?usize = null, protector_released: bool = false, protector_down: bool = false, protector_revival_delay: u16 = 0, ward_returning: bool = false, ward_released: bool = false, damage_at_impact: bool = false, returning: bool = false, projectile: bool = false, projectile_alive: bool = false, followup_from: ?usize = null, enemy_special: bool = false, critical: bool = false, rune_attack: bool = false, unite_boundary: bool = false, recovery_rounds: u8 = 0, actor: usize, target: usize, partner: ?usize = null, kind: enum { attack, miss, defend, item, unavailable, cast, unite, sleeping, status_attack, group_order, escape, escape_failed, enemy_magic, enemy_command }, amount: u32 = 0, retargeted_from: ?usize = null, affected: u16 = 0, amounts: [12]u32 = @splat(0), spell: usize = 0, item_id: field.items.Id = .medicine };
+pub const Effect = struct { unite_impact_effect: ?UniteImpactEffect = null, motion_origin: ?Position = null, counter_attack: bool = false, instant_knockouts: u16 = 0, spell_hp_loss: u16 = 0, scene: ?spell_scene.Instance = null, started_at: u16 = 0, target_down: bool = false, target_released: bool = false, ordered: ?OrderedAttack = null, auxiliary_alive: bool = false, target_reacting: bool = false, owner_released: bool = false, protector: ?usize = null, protector_released: bool = false, protector_down: bool = false, protector_revival_delay: u16 = 0, ward_returning: bool = false, ward_released: bool = false, damage_at_impact: bool = false, returning: bool = false, projectile: bool = false, projectile_alive: bool = false, followup_from: ?usize = null, enemy_special: bool = false, critical: bool = false, rune_attack: bool = false, unite_boundary: bool = false, recovery_rounds: u8 = 0, actor: usize, target: usize, partner: ?usize = null, kind: enum { attack, miss, defend, item, unavailable, cast, unite, sleeping, status_attack, group_order, escape, escape_failed, enemy_magic, enemy_command }, amount: u32 = 0, retargeted_from: ?usize = null, affected: u16 = 0, amounts: [12]u32 = @splat(0), spell: usize = 0, item_id: field.items.Id = .medicine };
 pub const Input = struct { up: bool = false, down: bool = false, left: bool = false, right: bool = false, confirm: bool = false, cancel: bool = false, restart: bool = false };
 
 /// Session integration host.  The pointer is opaque to serialisation:

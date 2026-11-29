@@ -44,8 +44,8 @@ fn vectors() !std.json.Parsed(Vectors) {
     return std.json.parseFromSlice(Vectors, allocator, @embedFile("fixtures/duel_vectors.json"), .{});
 }
 
-fn load() !std.json.Parsed(duel.Content) {
-    return duel.load(allocator, duel.content_json);
+fn load() !duel.ParsedContent {
+    return duel.load(allocator, duel.content_zon);
 }
 
 test "semantic export inventories exactly the three source encounters and nine command pairs" {

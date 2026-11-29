@@ -6,6 +6,7 @@
 //! which derives them with a second implementation from the disc bytes. The
 //! tests below are independent hosts: they do not execute original instructions,
 //! an emulator or a legacy CPU fixture.
+const zon_load = @import("zon_load");
 
 const std = @import("std");
 const dialogue_mod = @import("combat_systems").dialogue;
@@ -17,7 +18,7 @@ const host = dialogue_mod.host;
 
 const allocator = std.testing.allocator;
 
-fn load() !std.json.Parsed(model.Pipeline) {
+fn load() !zon_load.Parsed(model.Pipeline) {
     return dialogue_mod.load(allocator);
 }
 

@@ -1,7 +1,6 @@
 const std = @import("std");
 const world = @import("world");
 const field = @import("field");
-const pause = @import("pause_menu");
 
 // A private source-travel view replaces the old warning; the original episode package is untouched.
 pub const Session = struct {
@@ -14,13 +13,9 @@ pub const Session = struct {
     travel: world.State,
     field_state: field.State,
     field_moving_updates: u32 = 0,
-    menu_effect: pause.Effect = .none,
-    /// Static ground query bound by the session owner.  Not save state:
-    /// it is re-derived from the same reviewed geometry on Load.
-    ground: ?field.Ground = null,
     kobold_events: ?[]field.Event = null,
 
-    pub fn enableKoboldExit(self: *Session) !void {
+    fn enableKoboldExit(self: *Session) !void {
         if (self.kobold_events != null) return error.WorldRegionAlreadyBound;
         const room = self.package.roomIndex("vb6_kobold_village") orelse return error.UnknownRoom;
         const original = self.package.rooms[room].events;
@@ -108,52 +103,29 @@ pub const Session = struct {
         return event;
     }
     pub fn tickField(self: *Session, input: field.Input, draws: *world.Draws, step_healing_rune: bool) !bool {
-        return self.updateField(.{ .field = input }, draws, step_healing_rune, null, true);
-    }
-    pub fn tickFieldMenu(self: *Session, input: pause.Input, draws: *world.Draws, step_healing_rune: bool, menu: *pause.State) !bool {
-        // The owning coordinator also rolls back combat metadata on failure.
-        return self.updateField(input, draws, step_healing_rune, menu, true);
-    }
-    pub fn tickFieldMenuSource(self: *Session, input: pause.Input, draws: *world.Draws, step_healing_rune: bool, menu: *pause.State) !bool {
-        return self.updateField(input, draws, step_healing_rune, menu, false);
-    }
-    fn updateField(self: *Session, input: pause.Input, draws: *world.Draws, step_healing_rune: bool, menu: ?*pause.State, allow_exit: bool) !bool {
         if (self.travel.mode != .field) return error.NotInWorldField;
         const before = self.field_state;
-        const before_progress = before.progress.*;
         const old_updates = self.field_moving_updates;
         const old_draws = draws.*;
-        const old_menu: ?pause.State = if (menu) |m| m.* else null;
-        const old_effect = self.menu_effect;
         var members: [6]field.game_state.Member = undefined;
         before.progress.party.copyTo(members[0..before.progress.party.len]);
         errdefer {
             self.field_state = before;
-            before.progress.* = before_progress;
             self.field_moving_updates = old_updates;
             draws.* = old_draws;
             before.progress.party.copyFrom(members[0..before.progress.party.len]);
-            if (menu) |m| m.* = old_menu.?;
-            self.menu_effect = old_effect;
         }
-        self.menu_effect = .none;
-        if (menu) |m| {
-            const effect = m.tick(self.package, &self.field_state, input);
-            if (effect != .none and effect != .settings_changed and !(m.live_world_context and (effect == .save or effect == .load or effect == .inspect_saves)) and !(input.party_transactions and (effect == .party_give or effect == .party_discard or effect == .party_equip))) return error.UnimplementedWorldMenuEffect;
-            self.menu_effect = effect;
-        } else self.field_state.tickWithGround(self.package, input.field, self.ground);
+        self.field_state.tick(self.package, input);
         if (before.movement_updates != self.field_state.movement_updates) {
             self.field_moving_updates +%= 1;
             try (world.Party{ .members = self.field_state.progress.party, .level_sum = 0, .step_healing_rune = step_healing_rune and self.field_moving_updates % 3 == 0 }).step(draws);
         }
         const state = &self.field_state;
-        if (!allow_exit) return false;
-        if (menu) |m| if (m.phase != .closed) return false;
-        // Region exits are selected by the owning controller, including cross-forest returns.
-        const exit_room = if (std.mem.eql(u8, self.content.id, "region_b")) self.village else self.package.roomIndex(self.content.field_room) orelse return error.UnknownRoom;
+        const village = std.mem.eql(u8, self.content.id, "region_b");
+        const exit_room = if (village) self.village else self.package.roomIndex(self.content.field_room) orelse return error.UnknownRoom;
         const exit = self.content.field_exit;
         if (state.room != exit_room or state.remaining != 0 or state.dialogue != null or state.x < exit.x or state.x >= exit.x + exit.w or state.y < exit.y or state.y >= exit.y + exit.h) return false;
-        state.progress.story.complete(if (std.mem.eql(u8, self.content.id, "region_b")) .village_south_exit_reached else .kobold_world_exit_reached);
+        state.progress.story.complete(if (village) .village_south_exit_reached else .kobold_world_exit_reached);
         try self.travel.leaveField(self.content);
         state.walking = false;
         state.action_pending = false;
@@ -162,6 +134,6 @@ pub const Session = struct {
     pub fn finishBattle(self: *Session, outcome: world.Outcome, progress: field.game_state.Progress) !void {
         try progress.validate();
         try self.travel.finishBattle(outcome);
-        self.field_state.progress.* = progress;
+        self.field_state.progress = progress;
     }
 };

@@ -31,7 +31,7 @@ def test_save_fields_are_documented() -> None:
 
 def test_make_check_is_present() -> None:
     assert "check: canonical-assets" in MAKEFILE
-    assert "test_check_journey_package.py" in MAKEFILE
+    assert "suikoden-journey --check-content" in MAKEFILE
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@
 //! phase or a completion opinion.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
 
 pub const schema = "suikoden-effect-composition/1";
@@ -221,11 +222,8 @@ pub const Packet = struct {
     coverage: Coverage,
 };
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
-    const parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{
-        .ignore_unknown_fields = true,
-        .allocate = .alloc_always,
-    });
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Packet) {
+    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validate(&parsed.value);
     return parsed;

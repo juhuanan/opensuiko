@@ -36,8 +36,8 @@ pub const Tape = struct {
 };
 
 pub const Fixture = struct {
-    content: std.json.Parsed(battle.Content),
-    items: std.json.Parsed(field.items.Rules),
+    content: battle.ParsedContent,
+    items: field.items.ParsedRules,
     /// A mutable enemy copy so a case can raise one target's HP and observe an
     /// exact effect amount instead of a saturating kill.
     profiles: ?[]battle.Profile = null,
@@ -48,7 +48,7 @@ pub const Fixture = struct {
         defer allocator.free(bytes);
         var result = Fixture{
             .content = try battle.load(allocator, bytes),
-            .items = try field.items.load(allocator, field.items.json),
+            .items = try field.items.load(allocator, field.items.zon),
         };
         result.view = result.content.value;
         if (raise) |request| {

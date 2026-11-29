@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const battle = @import("battle");
 const world = @import("world");
 const field_link = @import("world_field");
@@ -131,7 +132,7 @@ pub const Data = struct {
         }
         return true;
     }
-    pub fn bindPresentation(self: Data, allocator: std.mem.Allocator, base: battle.Content, index: usize, members: []const battle.Member, formation: [6]u8) !struct { content: battle.Content, encounter: usize } {
+    pub fn bindPresentation(self: Data, allocator: std.mem.Allocator, base: battle.Content, index: usize, members: battle.Party, formation: [6]u8) !struct { content: battle.Content, encounter: usize } {
         const encounter = base.encounters[index];
         if (self.actor_content) |content| if (for (content.encounters, 0..) |entry, source_index| {
             if (std.mem.eql(u8, entry.id, encounter.id)) break @as(?usize, source_index);
@@ -140,7 +141,7 @@ pub const Data = struct {
             try content.validate();
             if (!try sameValue(allocator, encounter, content.encounters[source_index])) return error.InvalidWorldBattleData;
             // Appended source scenery preserves the base atlas and every party profile's coordinates.
-            for (members) |member| {
+            for (members.items()) |member| {
                 const original = base.partyProfile(member.id) orelse return error.InvalidWorldBattleData;
                 const supplied = content.partyProfile(member.id) orelse return error.InvalidWorldBattleData;
                 if (!try sameValue(allocator, original, supplied)) return error.WorldPartyArtMismatch;
@@ -168,7 +169,7 @@ pub const Data = struct {
         };
         if (self.presentation) |art| {
             if (!std.mem.eql(u8, encounter.id, art.encounter)) return error.UnsupportedWorldBattlePresentation;
-            var result = try art.bind(base, index, members, formation);
+            var result = try art.bind(base, index, members.values()[0..members.len], formation);
             if (self.actor_content) |content| result.ground = content.ground;
             try result.validate();
             return .{ .content = result, .encounter = 0 };
@@ -208,12 +209,14 @@ fn checkActorBindings(state: battle.State, content: battle.Content, encounter: u
         if (enemy.action_policy == .source_magic and checked.spell_scenes.?.enemy_magic_art == null) return error.MissingWorldReactionArt;
     }
 }
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Data) {
+pub const ParsedData = zon_load.Parsed(Data);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedData {
     if (bytes.len > 4 * 1024 * 1024) return error.InvalidWorldBattleData;
-    const version = try std.json.parseFromSlice(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true });
+    const version = try zon_load.parseWire(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true });
     defer version.deinit();
     if (!std.mem.eql(u8, version.value.schema, "suikoden-world-battle/31") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/30") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/29") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/28") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/26") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/25") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/24") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/23") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/22") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/21") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/20") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/19") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/18") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/13") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/14") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/15") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/16") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/17")) return error.UnsupportedWorldBattleSchema;
-    return std.json.parseFromSlice(Data, allocator, bytes, .{ .allocate = .alloc_always });
+    return zon_load.parseWire(Data, allocator, bytes, .{});
 }
 
 /// Source loadout identity for the loadout transition guard.  The shared
@@ -222,13 +225,13 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Da
 /// from the profile; a rune/weapon/member substitution is still refused.
 pub fn loadoutOf(host: *const battle_host.Host, state: *const battle.State, index: usize) !techniques_mod.carry.Loadout {
     const owned = state.ownedMember(index);
-    const character = host.characterId(owned.id) orelse return error.MissingCharacterIdentity;
+    const character = host.characterId(owned.member.id) orelse return error.MissingCharacterIdentity;
     const rune_byte: u8 = state.runeByteFor(index) orelse 0;
     if (!techniques_mod.carry.validRuneByte(rune_byte)) return error.InvalidRuneByte;
     return .{
         .member = character,
         .weapon_level = owned.weapon_level,
-        .rune = .{ .byte = rune_byte, .charges = owned.rune_charges, .locked = state.partyProfile(index).rune_locked },
+        .rune = .{ .byte = rune_byte, .charges = owned.member.rune_charges, .locked = state.partyProfile(index).rune_locked },
         .fragments = .{},
     };
 }
@@ -251,17 +254,12 @@ fn consequenceOf(state: *const battle.State) outcomes_mod.Consequence {
     });
 }
 
-// Borrows the parsed overlay and the caller's existing owned party/combat state.
+// Stages combat against scratch party members until world return commits the result.
 pub const Adapter = struct {
-    original: ?battle.Content = null,
-    original_encounter: usize = 0,
     transaction: ?*Transaction = null,
-    /// Loadout baseline for the non-transactional battle entry.
-    carry: [6]?techniques_mod.carry.Loadout = @splat(null),
-    /// Scripted-outcome host.  Only a caller that supplies a
-    /// real packet battle id can begin it; the ordinary route has no invented
-    /// mapping and uses `consequenceOf`.
-    scripted: ?battle_host.ScriptedOutcome = null,
+
+    pub const Result = enum { running, returned, defeated };
+
     const Transaction = struct {
         scratch: [6]battle.Member = undefined,
         admitted: [6]battle.OwnedMember = undefined,
@@ -275,10 +273,6 @@ pub const Adapter = struct {
     };
     pub fn jsonStringify(self: Adapter, writer: anytype) !void {
         try writer.beginObject();
-        try writer.objectField("original");
-        try writer.write(self.original);
-        try writer.objectField("original_encounter");
-        try writer.write(self.original_encounter);
         if (self.transaction) |tx| {
             try writer.objectField("transaction");
             try writer.write(.{ .entry = tx.session.entry, .state = tx.session.state, .draws = tx.session.draws, .receipt = tx.receipt, .original = tx.original });
@@ -290,8 +284,8 @@ pub const Adapter = struct {
         self.transaction = null;
     }
     pub fn beginTransactional(self: *Adapter, link: *field_link.Session, combat: *battle.State, data: Data, draws: world.Draws, last_receipt: u64) !void {
-        if (self.original != null or self.transaction != null or link.travel.mode != .battle or combat.pending_enemy_actor != null or combat.coordinator != null) return error.WorldBattleNotReady;
-        if (combat.partyCount() != 6) return error.UnsupportedWorldCombatParty;
+        if (self.transaction != null or link.travel.mode != .battle or combat.pending_enemy_actor != null or combat.coordinator != null) return error.WorldBattleNotReady;
+        if (combat.partyCount() == 0 or combat.partyCount() > 6) return error.UnsupportedWorldCombatParty;
         if (!combat.progress.party.equal(link.field_state.progress.party)) return error.WorldPartyMismatch;
         var view = try data.view(link.content, combat.content);
         const id = link.travel.selected orelse return error.WorldBattleNotReady;
@@ -299,7 +293,7 @@ pub const Adapter = struct {
             if (std.mem.eql(u8, entry.id, id)) break i;
         } else return error.UnknownWorldEncounter;
         if (!data.supports(view.encounters[index])) return error.UnsupportedWorldEncounter;
-        const bound = try data.bindPresentation(link.allocator, view, index, combat.progress.party.values()[0..combat.partyCount()], combat.formationOrder());
+        const bound = try data.bindPresentation(link.allocator, view, index, combat.progress.party, combat.formationOrder());
         view = bound.content;
         index = bound.encounter;
         try checkActorBindings(combat.*, view, index);
@@ -359,42 +353,41 @@ pub const Adapter = struct {
             const plan = try combat_world_gate.returnPlan(link.content, link.travel, tx.session.entry, result);
             if (plan.after.mode != .world) return error.InvalidWorldBattleReturn;
             if (result.member_count != tx.original.partyCount()) return error.InvalidCombatResult;
-            var members: [6]battle.Member = undefined;
+            var members: [battle.Party.roster_capacity]battle.Member = undefined;
+            const destination = tx.original.progress.party;
             var next = tx.session.state;
             next.content = tx.original.content;
             next.encounter = tx.original.encounter;
-            next.progress.party = .init(members[0..result.member_count]);
+            next.progress.party = destination.stage(&members);
+            next.characters = tx.original.characters;
             for (0..result.member_count) |i| {
                 const current = tx.original.ownedMember(i);
-                if (!std.meta.eql(current, tx.admitted[i]) or !std.mem.eql(u8, current.id, result.members[i].id)) return error.StaleCombatParty;
+                if (!std.meta.eql(current, tx.admitted[i]) or !std.mem.eql(u8, current.member.id, result.members[i].member.id)) return error.StaleCombatParty;
                 try tx.original.validateOwnedMember(result.members[i]);
-                members[i] = current;
                 next.setOwnedMember(i, result.members[i]);
             }
             if (next.integrationHost()) |host| for (0..result.member_count) |i| {
-                const destination = try loadoutOf(host, &next, i);
-                _ = techniques_mod.carry.carry(tx.carry[i].?, destination) catch return error.LoadoutIdentityChanged;
+                const returned_loadout = try loadoutOf(host, &next, i);
+                _ = techniques_mod.carry.carry(tx.carry[i].?, returned_loadout) catch return error.LoadoutIdentityChanged;
             };
             var seen: [6]bool = @splat(false);
-            for (result.formation) |slot| {
-                if (slot >= result.member_count or seen[slot]) return error.InvalidFormation;
-                seen[slot] = true;
+            for (result.formation, 0..) |member, slot| {
+                if (member >= seen.len or seen[member] or (slot < result.member_count and member >= result.member_count)) return error.InvalidFormation;
+                seen[member] = true;
             }
             next.setFormation(result.formation);
             next.progress.money = result.money;
-            next.clearSleep();
+            next.asleep = @splat(0);
             next.clearTemporaryStats();
             next.unbalanced = @splat(0);
             next.medicine_action = null;
             try next.progress.validate();
             var acknowledged = tx.session;
             try acknowledged.acknowledge(draws.*);
-            const destination = tx.original.progress.party;
-            destination.copyFrom(members[0..result.member_count]);
+            for (destination.items(), next.progress.party.items()) |member, staged| member.* = staged.*;
             next.progress.party = destination;
-            next.setFormation(result.formation);
             link.travel = plan.after;
-            link.field_state.progress.* = next.progress;
+            link.field_state.progress = next.progress;
             combat.* = next;
             last_receipt.* = tx.receipt;
             self.transaction = null;
@@ -414,95 +407,5 @@ pub const Adapter = struct {
         }
         combat.* = tx.session.state;
         return if (combat.phase == .defeat) .defeated else .running;
-    }
-    pub fn begin(self: *Adapter, session: *field_link.Session, combat: *battle.State, data: Data) !void {
-        if (self.original != null or session.travel.mode != .battle or combat.pending_enemy_actor != null or combat.coordinator != null) return error.WorldBattleNotReady;
-        if (!combat.progress.party.equal(session.field_state.progress.party)) return error.WorldPartyMismatch;
-        var view = try data.view(session.content, combat.content);
-        const id = session.travel.selected orelse return error.WorldBattleNotReady;
-        var index = for (view.encounters, 0..) |entry, i| {
-            if (std.mem.eql(u8, entry.id, id)) break i;
-        } else return error.UnknownWorldEncounter;
-        const bound = try data.bindPresentation(session.allocator, view, index, combat.progress.party.values()[0..combat.partyCount()], combat.formationOrder());
-        view = bound.content;
-        index = bound.encounter;
-        try checkActorBindings(combat.*, view, index);
-        try session.field_state.progress.validate();
-        self.original = combat.content;
-        self.original_encounter = combat.encounter;
-        combat.content = view;
-        combat.encounter = index;
-        combat.progress = session.field_state.progress.*;
-        combat.escape_allowed = view.encounters[index].escape_allowed;
-        combat.reward_drop = false;
-        combat.quit_requested = false;
-        combat.startEncounter();
-        if (combat.integrationHost()) |host| for (0..combat.partyCount()) |i| {
-            self.carry[i] = loadoutOf(host, combat, i) catch return error.LoadoutIdentityChanged;
-        };
-    }
-    pub const Result = enum { running, returned, defeated };
-    pub fn tick(self: *Adapter, session: *field_link.Session, combat: *battle.State, input: battle.Input, draws: *world.Draws) !Result {
-        if (self.original == null or session.travel.mode != .battle) return error.WorldBattleNotReady;
-        if (input.restart or combat.phase == .complete or combat.phase == .confirm_quit) return error.UnsupportedWorldBattleControl;
-        if (combat.phase == .defeat) {
-            if (consequenceOf(combat).branch != .defeat) return error.InvalidBattleConsequence;
-            return .defeated;
-        }
-        if (combat.phase == .battle_menu and input.cancel) return .running;
-        if (input.confirm and (combat.phase == .escaped or (combat.phase == .victory and combat.rewardReady()))) {
-            const consequence = consequenceOf(combat);
-            switch (combat.phase) {
-                .victory => if (consequence.branch != .victory or !consequence.rewards or consequence.action != .return_to_field) return error.InvalidBattleConsequence,
-                .escaped => if (consequence.branch != .no_reward_end) return error.InvalidBattleConsequence,
-                else => {},
-            }
-            if (combat.integrationHost()) |host| for (0..combat.partyCount()) |i| {
-                if (self.carry[i]) |source| {
-                    const destination = try loadoutOf(host, combat, i);
-                    _ = techniques_mod.carry.carry(source, destination) catch return error.LoadoutIdentityChanged;
-                }
-            };
-            const outcome: world.Outcome = if (combat.phase == .victory) .victory else if (combat.released_enemies) .released else .fled;
-            try session.finishBattle(outcome, combat.progress);
-            combat.clearSleep();
-            combat.clearTemporaryStats();
-            combat.unbalanced = @splat(0);
-            combat.medicine_action = null;
-            combat.content = self.original.?;
-            combat.encounter = self.original_encounter;
-            self.original = null;
-            self.carry = @splat(null);
-            return .returned;
-        }
-        try combat.tickReplay(input, draws);
-        return if (combat.phase == .defeat) .defeated else .running;
-    }
-
-    /// Begin a declared scripted battle result.  `battle_id` must be a real id
-    /// in the control-draws contract; the caller supplies the source-qualified binding.
-    pub fn beginScripted(self: *Adapter, host: *const battle_host.Host, battle_id: []const u8, token: u64) !void {
-        if (self.scripted != null) return error.ScriptedOutcomeBusy;
-        self.scripted = try battle_host.ScriptedOutcome.begin(host.outcomeAsset(), battle_id, token);
-    }
-
-    pub fn resolveScripted(self: *Adapter, signal: outcomes_mod.Signal) !outcomes_mod.Consequence {
-        const scripted = if (self.scripted) |*value| value else return error.ScriptedOutcomeMissing;
-        return scripted.resolve(signal);
-    }
-
-    pub fn commitScripted(self: *Adapter) !outcomes_mod.Receipt {
-        const scripted = if (self.scripted) |*value| value else return error.ScriptedOutcomeMissing;
-        return scripted.commit();
-    }
-
-    pub fn captureScripted(self: *const Adapter) ?outcomes_mod.Capture {
-        if (self.scripted) |value| return value.capture();
-        return null;
-    }
-
-    pub fn restoreScripted(self: *Adapter, snapshot: outcomes_mod.Capture) !void {
-        const scripted = if (self.scripted) |*value| value else return error.ScriptedOutcomeMissing;
-        return scripted.restore(snapshot);
     }
 };

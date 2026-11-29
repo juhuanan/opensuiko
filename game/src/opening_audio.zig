@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 pub const Id = enum { palace, audience };
 pub const Track = struct {
     id: Id,
@@ -28,9 +29,9 @@ pub const Content = struct {
         }
     }
 };
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Content) {
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Content) {
     if (bytes.len > 4096) return error.InvalidOpeningAudio;
-    const parsed = try std.json.parseFromSlice(Content, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Content, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

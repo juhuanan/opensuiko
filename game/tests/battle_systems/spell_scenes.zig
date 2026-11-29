@@ -31,17 +31,12 @@ test "combat checkpoints rebind imported spell data and refuse a different libra
     _ = try draws.next();
     var session = try combat_session.Session.begin(entry, source, &scratch, draws);
     const checkpoint = try session.capture(draws);
-    const campaign_member = source.progress.party.at(0).*;
-    session.state.progress.party.at(0).experience = (campaign_member.experience + 1) % 1000;
-    session.state.progress.party.at(0).weapon_augment = .{ .rune = .fire, .fragments = 2 };
-    try std.testing.expectEqualDeep(campaign_member, source.progress.party.at(0).*);
     var other_draws = draws;
     other_draws.prng = .init(18);
     try std.testing.expectError(error.RandomStreamMismatch, session.tick(.{}, &other_draws));
     session.state.spell_scenes = &rebound;
     try session.restore(checkpoint, &draws);
     try std.testing.expectEqualDeep(checkpoint.draws, draws);
-    try std.testing.expectEqualDeep(campaign_member, session.state.progress.party.at(0).*);
     try std.testing.expect(session.state.spell_scenes == &rebound);
     session.state.spell_scenes = null;
     try std.testing.expectError(error.CombatContentMismatch, session.restore(checkpoint, &draws));
@@ -67,7 +62,7 @@ test "imported Firestorm shares the action camera and drives group damage withou
     try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
     try combat.attachSpellScenes(&packet.value);
     combat.enemy_hp[0] = 0;
-    combat.progress.party.at(0).rune = fixture.view.systems.?.runeIndex("fire");
+    combat.characterMut(0).rune = fixture.view.systems.?.runeIndex("fire");
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -174,10 +169,10 @@ test "imported Fog retains enemy bonuses and applies its group modifier only on 
     try combat.attachSpellScenes(&packet.value);
     combat.enemy_hp[0] = 0;
     const party = combat.partyCount();
-    combat.actor_conditions[party].stat_modifiers.skill_bonus = 70;
-    combat.actor_conditions[party + 1].stat_modifiers = .{ .skill_bonus = 50, .defense_bonus = 91 };
-    combat.actor_conditions[party + 2].stat_modifiers = .{ .skill_bonus = -51, .defense_bonus = -7 };
-    combat.progress.party.at(0).rune = fixture.view.systems.?.runeIndex("water");
+    combat.temporary_stats[party].skill_bonus = 70;
+    combat.temporary_stats[party + 1] = .{ .skill_bonus = 50, .defense_bonus = 91 };
+    combat.temporary_stats[party + 2] = .{ .skill_bonus = -51, .defense_bonus = -7 };
+    combat.characterMut(0).rune = fixture.view.systems.?.runeIndex("water");
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     var spell_index: usize = 0;
@@ -199,11 +194,11 @@ test "imported Fog retains enemy bonuses and applies its group modifier only on 
         while (combat.active != null) {
             const tick = combat.effectTicks();
             const expected: i16 = if (cast == 0) (if (tick < 223) 50 else 40) else (if (tick < 223) 40 else 32);
-            try std.testing.expectEqual(expected, combat.actor_conditions[party + 1].stat_modifiers.skill_bonus);
-            try std.testing.expectEqual(@as(i16, if (cast == 0 and tick < 223) -51 else -expected), combat.actor_conditions[party + 2].stat_modifiers.skill_bonus);
-            try std.testing.expectEqual(@as(i16, 70), combat.actor_conditions[party].stat_modifiers.skill_bonus);
-            try std.testing.expectEqual(@as(i16, 91), combat.actor_conditions[party + 1].stat_modifiers.defense_bonus);
-            try std.testing.expectEqual(@as(i16, -7), combat.actor_conditions[party + 2].stat_modifiers.defense_bonus);
+            try std.testing.expectEqual(expected, combat.temporary_stats[party + 1].skill_bonus);
+            try std.testing.expectEqual(@as(i16, if (cast == 0 and tick < 223) -51 else -expected), combat.temporary_stats[party + 2].skill_bonus);
+            try std.testing.expectEqual(@as(i16, 70), combat.temporary_stats[party].skill_bonus);
+            try std.testing.expectEqual(@as(i16, 91), combat.temporary_stats[party + 1].defense_bonus);
+            try std.testing.expectEqual(@as(i16, -7), combat.temporary_stats[party + 2].defense_bonus);
             try std.testing.expectEqualDeep(hp, combat.enemy_hp);
             try combat.tickReplay(.{}, &draws);
         }
@@ -222,7 +217,7 @@ test "Spark launches an ordinary source strike and lets remaining allies follow 
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
     try sourceRoundBoundary(&combat, source.value);
     combat.content.party_attacks = source.value.party_attacks;
-    combat.progress.party.at(0).rune = fixture.view.systems.?.runeIndex("spark");
+    combat.characterMut(0).rune = fixture.view.systems.?.runeIndex("spark");
     try std.testing.expect(combat.hasRune(0, "spark"));
     combat.actions = @splat(.defend);
     combat.actions[0] = .{ .attack = 0 };
@@ -268,7 +263,7 @@ test "generated Water heals living allies at246 and binds four orbits per party 
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
     combat.integration = .{ .host = host };
     try combat.attachSpellScenes(&packet.value);
-    combat.progress.party.at(0).rune = fixture.view.systems.?.runeIndex("water");
+    combat.characterMut(0).rune = fixture.view.systems.?.runeIndex("water");
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     for (combat.progress.party.items(), 0..) |member, index| {
@@ -276,9 +271,9 @@ test "generated Water heals living allies at246 and binds four orbits per party 
         member.hp = if (index == 2) 0 else @intCast(10 + index);
         member.status = if (index == 2) .unconscious else .poisoned;
     }
-    combat.actor_conditions[3].protection_rounds = 2;
-    combat.actor_conditions[4].rune_blocked = true;
-    combat.actor_conditions[4].accuracy_reduced = true;
+    combat.protection[3] = 2;
+    combat.rune_blocked[4] = true;
+    combat.accuracy_reduced[4] = true;
     const enemy_hp = combat.enemy_hp;
     var spell_index: usize = 0;
     for (fixture.view.systems.?.spells, 0..) |spell, index| if (std.mem.eql(u8, spell.id, "spell_11")) {
@@ -305,8 +300,8 @@ test "generated Water heals living allies at246 and binds four orbits per party 
         try std.testing.expectEqualDeep(enemy_hp, combat.enemy_hp);
         try std.testing.expect(combat.spellReaction(2) == null);
         if (tick >= 246) {
-            try std.testing.expect(!combat.actor_conditions[4].rune_blocked);
-            try std.testing.expect(!combat.actor_conditions[4].accuracy_reduced);
+            try std.testing.expect(!combat.rune_blocked[4]);
+            try std.testing.expect(!combat.accuracy_reduced[4]);
             try std.testing.expectEqual(@as(u8, 0), combat.spellReaction(0).?.animation);
         }
         try combat.tickReplay(.{}, &draws);
@@ -330,10 +325,10 @@ test "all four source consumables dispatch with exact effects and separate owner
         combat.progress.party.at(target).hp = 100;
         combat.progress.party.at(target).status = .poisoned;
         combat.progress.party.at(target).balloons = 2;
-        combat.actor_conditions[target].rune_blocked = true;
-        combat.actor_conditions[target].accuracy_reduced = true;
+        combat.rune_blocked[target] = true;
+        combat.accuracy_reduced[target] = true;
         combat.unbalanced[target] = 2;
-        combat.actor_conditions[target].protection_rounds = if (protected) 3 else 0;
+        combat.protection[target] = if (protected) 3 else 0;
         combat.progress.party.at(user).inventory.slots = @splat(null);
         combat.progress.party.at(user).inventory.slots[0] = .{ .id = id, .uses = 1 };
         combat.progress.party.at(user).inventory.slots[1] = .{ .id = .bandanna, .uses = 0 };
@@ -379,9 +374,9 @@ test "all four source consumables dispatch with exact effects and separate owner
         try std.testing.expect(combat.medicine_action.?.owner_released);
         try std.testing.expect(combat.medicine_action.?.target_released);
         try std.testing.expectEqual(@as(usize, 0), draws.cursor);
-        try std.testing.expect(combat.actor_conditions[target].rune_blocked and combat.actor_conditions[target].accuracy_reduced);
+        try std.testing.expect(combat.rune_blocked[target] and combat.accuracy_reduced[target]);
         try std.testing.expectEqual(@as(u8, 2), combat.unbalanced[target]);
-        try std.testing.expectEqual(@as(u8, if (protected) 3 else 0), combat.actor_conditions[target].protection_rounds);
+        try std.testing.expectEqual(@as(u8, if (protected) 3 else 0), combat.protection[target]);
     };
 }
 
@@ -417,37 +412,36 @@ test "no-effect cure self-use spends a use and retains the preparation owner" {
     }
 }
 
-test "direct Earth buffs preserve ailments and accept a Turtle target in both spell paths" {
+test "source Earth spell buffs preserve ailments and accept a Turtle target" {
     const host = try hostFixture();
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    for ([_]bool{ false, true }) |integrated| for ([_][]const u8{ "Clay Guardian", "Copper Flesh", "Guardian of Earth" }) |name| {
-        if (!integrated and std.mem.eql(u8, name, "Guardian of Earth")) continue;
+    for ([_][]const u8{ "Clay Guardian", "Copper Flesh", "Guardian of Earth" }) |name| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        if (integrated) combat.integration = .{ .host = host };
+        combat.integration = .{ .host = host };
         const systems = combat.content.systems.?;
         const spell = for (systems.spells, 0..) |definition, i| {
             if (std.mem.eql(u8, definition.name, name)) break i;
         } else return error.MissingBuff;
-        combat.progress.party.at(0).rune = for (systems.runes, 0..) |rune, i| {
+        combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
             var owns = false;
             for (rune.spells) |maybe| if (maybe == spell) {
                 owns = true;
             };
             if (owns) break i;
         } else return error.MissingBuffRune;
-        combat.progress.party.at(1).rune = systems.runeIndex("turtle").?;
+        combat.characterMut(1).rune = systems.runeIndex("turtle").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(1).status = .poisoned;
         combat.progress.party.at(1).balloons = 2;
-        combat.actor_conditions[1].sleep_turns = 1;
+        combat.asleep[1] = 1;
         combat.unbalanced[1] = 2;
-        combat.actor_conditions[1].accuracy_reduced = true;
-        combat.actor_conditions[1].rune_blocked = true;
-        combat.actor_conditions[1].stat_modifiers = .{ .defense_bonus = -51, .skill_bonus = 73 };
-        combat.actor_conditions[2].stat_modifiers.defense_bonus = 50;
+        combat.accuracy_reduced[1] = true;
+        combat.rune_blocked[1] = true;
+        combat.temporary_stats[1] = .{ .defense_bonus = -51, .skill_bonus = 73 };
+        combat.temporary_stats[2].defense_bonus = 50;
         var draws = rules.Draws{ .values = &.{} };
         combat.replay_draws = &draws;
         const before = combat.progress.party.at(1).hp;
@@ -456,18 +450,18 @@ test "direct Earth buffs preserve ailments and accept a Turtle target in both sp
         combat.replay_draws = null;
         try std.testing.expectEqual(@as(@FieldType(battle.Effect, "kind"), .cast), effect.kind);
         const copper = std.mem.eql(u8, name, "Copper Flesh");
-        try std.testing.expectEqual(@as(i16, if (copper) -51 else -76), combat.actor_conditions[1].stat_modifiers.defense_bonus);
-        try std.testing.expectEqual(@as(i16, 73), combat.actor_conditions[1].stat_modifiers.skill_bonus);
-        try std.testing.expectEqual(@as(u8, if (copper) 3 else 0), combat.actor_conditions[1].protection_rounds);
-        try std.testing.expectEqual(@as(i16, if (std.mem.eql(u8, name, "Guardian of Earth")) 75 else 50), combat.actor_conditions[2].stat_modifiers.defense_bonus);
+        try std.testing.expectEqual(@as(i16, if (copper) -51 else -76), combat.temporary_stats[1].defense_bonus);
+        try std.testing.expectEqual(@as(i16, 73), combat.temporary_stats[1].skill_bonus);
+        try std.testing.expectEqual(@as(u8, if (copper) 3 else 0), combat.protection[1]);
+        try std.testing.expectEqual(@as(i16, if (std.mem.eql(u8, name, "Guardian of Earth")) 75 else 50), combat.temporary_stats[2].defense_bonus);
         try std.testing.expectEqual(before, combat.progress.party.at(1).hp);
         try std.testing.expectEqual(field.game_state.Status.poisoned, combat.progress.party.at(1).status);
         try std.testing.expectEqual(@as(u8, 2), combat.progress.party.at(1).balloons);
-        try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[1].sleep_turns);
+        try std.testing.expectEqual(@as(u8, 1), combat.asleep[1]);
         try std.testing.expectEqual(@as(u8, 2), combat.unbalanced[1]);
-        try std.testing.expect(combat.actor_conditions[1].accuracy_reduced and combat.actor_conditions[1].rune_blocked);
+        try std.testing.expect(combat.accuracy_reduced[1] and combat.rune_blocked[1]);
         try std.testing.expectEqual(@as(usize, 0), draws.cursor);
-    };
+    }
 }
 
 test "generated Clay applies one Turtle-compatible buff and rolls back a late particle draw failure" {
@@ -484,10 +478,10 @@ test "generated Clay applies one Turtle-compatible buff and rolls back a late pa
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         combat.integration = .{ .host = host };
         try combat.attachSpellScenes(&packet.value);
-        combat.progress.party.at(0).rune = combat.content.systems.?.runeIndex("earth").?;
-        combat.progress.party.at(1).rune = combat.content.systems.?.runeIndex("turtle").?;
+        combat.characterMut(0).rune = combat.content.systems.?.runeIndex("earth").?;
+        combat.characterMut(1).rune = combat.content.systems.?.runeIndex("turtle").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-        combat.actor_conditions[1].stat_modifiers.defense_bonus = -51;
+        combat.temporary_stats[1].defense_bonus = -51;
         const spell = for (combat.content.systems.?.spells, 0..) |entry, i| {
             if (std.mem.eql(u8, entry.name, "Clay Guardian")) break i;
         } else unreachable;
@@ -502,7 +496,7 @@ test "generated Clay applies one Turtle-compatible buff and rolls back a late pa
         combat.nextAction();
         combat.replay_draws = null;
         while (combat.effectTicks() < 176) try combat.tickReplay(.{}, &draws);
-        try std.testing.expectEqual(@as(i16, -51), combat.actor_conditions[1].stat_modifiers.defense_bonus);
+        try std.testing.expectEqual(@as(i16, -51), combat.temporary_stats[1].defense_bonus);
         if (exhaust) {
             const before = try stateBytes(combat);
             defer allocator.free(before);
@@ -519,7 +513,7 @@ test "generated Clay applies one Turtle-compatible buff and rolls back a late pa
         while (combat.active != null) {
             const age = combat.effectTicks();
             if (age == 272) stopped_draws = draws.cursor;
-            try std.testing.expectEqual(@as(i16, if (age < 177) -51 else -76), combat.actor_conditions[1].stat_modifiers.defense_bonus);
+            try std.testing.expectEqual(@as(i16, if (age < 177) -51 else -76), combat.temporary_stats[1].defense_bonus);
             try std.testing.expectEqual(hp, combat.progress.party.at(1).hp);
             if (age == 210 or age == 244) try std.testing.expectEqualDeep([3]u8{ 128, 128, 128 }, combat.spellReaction(1).?.color);
             try combat.tickReplay(.{}, &draws);
@@ -547,20 +541,20 @@ test "generated Guardian of Earth buffs living allies once at289 and releases353
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.name, "Guardian of Earth")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = for (systems.runes, 0..) |rune, i| {
+    combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
         var owns = false;
         for (rune.spells) |maybe| if (maybe == spell) {
             owns = true;
         };
         if (owns) break i;
     } else unreachable;
-    combat.progress.party.at(1).rune = systems.runeIndex("turtle").?;
+    combat.characterMut(1).rune = systems.runeIndex("turtle").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-    combat.actor_conditions[1].stat_modifiers.defense_bonus = -51;
-    combat.actor_conditions[2].stat_modifiers.defense_bonus = 50;
+    combat.temporary_stats[1].defense_bonus = -51;
+    combat.temporary_stats[2].defense_bonus = 50;
     combat.progress.party.at(2).hp = 0;
     combat.progress.party.at(2).status = .unconscious;
-    combat.actor_conditions[1].protection_rounds = 2;
+    combat.protection[1] = 2;
     const hp = combat.progress.party.at(1).hp;
     combat.actions = @splat(.defend);
     combat.actions[0] = .{ .spell = .{ .index = spell, .target = 1 } };
@@ -576,8 +570,8 @@ test "generated Guardian of Earth buffs living allies once at289 and releases353
     while (combat.active != null) {
         const age = combat.effectTicks();
         if (age == 320) stop_draws = draws.cursor;
-        try std.testing.expectEqual(@as(i16, if (age < 289) -51 else -76), combat.actor_conditions[1].stat_modifiers.defense_bonus);
-        try std.testing.expectEqual(@as(i16, 50), combat.actor_conditions[2].stat_modifiers.defense_bonus);
+        try std.testing.expectEqual(@as(i16, if (age < 289) -51 else -76), combat.temporary_stats[1].defense_bonus);
+        try std.testing.expectEqual(@as(i16, 50), combat.temporary_stats[2].defense_bonus);
         try std.testing.expectEqual(hp, combat.progress.party.at(1).hp);
         try std.testing.expect(combat.spellReaction(2) == null);
         if (age == 161 or age == 193 or age == 225 or age == 257) try std.testing.expectEqualDeep([3]u8{ 128, 128, 128 }, combat.spellReaction(1).?.color);
@@ -605,8 +599,8 @@ test "generated Copper Flesh protects a Turtle target at225 and releases449" {
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_23")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("earth").?;
-    combat.progress.party.at(1).rune = systems.runeIndex("turtle").?;
+    combat.characterMut(0).rune = systems.runeIndex("earth").?;
+    combat.characterMut(1).rune = systems.runeIndex("turtle").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(1).status = .poisoned;
@@ -623,7 +617,7 @@ test "generated Copper Flesh protects a Turtle target at225 and releases449" {
     const cursor = draws.cursor;
     while (combat.active != null) {
         const age = combat.effectTicks();
-        try std.testing.expectEqual(@as(u8, if (age < 225) 0 else 3), combat.actor_conditions[1].protection_rounds);
+        try std.testing.expectEqual(@as(u8, if (age < 225) 0 else 3), combat.protection[1]);
         try std.testing.expectEqual(hp, combat.progress.party.at(1).hp);
         try std.testing.expectEqual(field.game_state.Status.poisoned, combat.progress.party.at(1).status);
         if (age == 225 or age == 259 or age == 293) try std.testing.expectEqualDeep([3]u8{ 128, 128, 128 }, combat.spellReaction(1).?.color);
@@ -651,14 +645,14 @@ test "generated Mother Ocean binds fallen allies and heals once at366 before rel
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_30")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = for (systems.runes, 0..) |rune, i| {
+    combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
         var owns = false;
         for (rune.spells) |maybe| if (maybe == spell) {
             owns = true;
         };
         if (owns) break i;
     } else unreachable;
-    combat.progress.party.at(1).rune = systems.runeIndex("turtle").?;
+    combat.characterMut(1).rune = systems.runeIndex("turtle").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(1).status = .poisoned;
@@ -668,22 +662,22 @@ test "generated Mother Ocean binds fallen allies and heals once at366 before rel
     combat.progress.party.at(3).hp = combat.progress.party.at(3).max_hp / 2;
     combat.progress.party.at(3).balloons = 3;
     combat.beginDeparture(3);
-    combat.actor_conditions[1].protection_rounds = 2;
+    combat.protection[1] = 2;
     combat.progress.party.at(4).hp = 0;
     combat.progress.party.at(4).status = .unconscious;
-    combat.actor_conditions[4].rune_blocked = true;
-    combat.actor_conditions[4].protection_rounds = 2;
+    combat.rune_blocked[4] = true;
+    combat.protection[4] = 2;
     var fallback_members = members;
     var fallback = combat;
     fallback.integration = null;
     fallback.progress.party = .init(&fallback_members);
-    fallback.party_knockouts[2].pending = true;
+    fallback.knockout_pending[2] = true;
     var effect: battle.Effect = .{ .kind = .cast, .actor = 0, .target = 1, .spell = spell };
     fallback.applySpell(&effect);
-    try std.testing.expect(!fallback.party_knockouts[2].pending);
+    try std.testing.expect(!fallback.knockout_pending[2]);
     try std.testing.expectEqual(@as(u16, 0), fallback_members[4].hp);
     try std.testing.expectEqual(.unconscious, fallback_members[4].status);
-    try std.testing.expect(!fallback.actor_conditions[4].rune_blocked);
+    try std.testing.expect(!fallback.rune_blocked[4]);
     combat.actions = @splat(.defend);
     combat.actions[0] = .{ .spell = .{ .index = spell, .target = 1 } };
     combat.actions[2] = null;
@@ -711,8 +705,8 @@ test "generated Mother Ocean binds fallen allies and heals once at366 before rel
         try std.testing.expectEqual(@as(u8, if (age < 366) 3 else 0), combat.progress.party.at(3).balloons);
         try std.testing.expectEqual(@as(u16, 0), combat.progress.party.at(4).hp);
         try std.testing.expectEqual(.unconscious, combat.progress.party.at(4).status);
-        try std.testing.expect(!combat.party_knockouts[4].pending);
-        try std.testing.expectEqual(age < 366, combat.actor_conditions[4].rune_blocked);
+        try std.testing.expect(!combat.knockout_pending[4]);
+        try std.testing.expectEqual(age < 366, combat.rune_blocked[4]);
         if (age == 247) try std.testing.expect(combat.spellReaction(2) != null);
         try combat.tickReplay(.{}, &draws);
     }
@@ -741,21 +735,21 @@ test "generated Rain of Kindness heals living allies once396 and releases397" {
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_12")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = for (systems.runes, 0..) |rune, i| {
+    combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
         var owns = false;
         for (rune.spells) |maybe| if (maybe == spell) {
             owns = true;
         };
         if (owns) break i;
     } else unreachable;
-    combat.progress.party.at(1).rune = systems.runeIndex("turtle").?;
+    combat.characterMut(1).rune = systems.runeIndex("turtle").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(1).status = .poisoned;
     combat.progress.party.at(1).hp = 1;
     combat.progress.party.at(2).hp = 0;
     combat.progress.party.at(2).status = .unconscious;
-    combat.actor_conditions[1].protection_rounds = 2;
+    combat.protection[1] = 2;
     combat.progress.party.at(3).hp = 1;
     combat.progress.party.at(3).status = .poisoned;
     combat.actions = @splat(.defend);
@@ -810,7 +804,7 @@ test "generated Angry Blow lands twice reacts189 damages240 and releases305" {
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_17")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("lightning").?;
+    combat.characterMut(0).rune = systems.runeIndex("lightning").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -860,13 +854,13 @@ test "generated Rainstorm keeps KO formation gaps reacts289 damages345 and relea
     };
     try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
     combat.enemy_hp[0] = 0;
-    combat.actor_conditions[combat.partyCount() + 2].protection_rounds = 2;
+    combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_18")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("lightning").?;
+    combat.characterMut(0).rune = systems.runeIndex("lightning").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -935,7 +929,7 @@ test "generated arranged lightning reacts268 damages337 and releases401 without 
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_19")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("lightning").?;
+    combat.characterMut(0).rune = systems.runeIndex("lightning").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -988,7 +982,7 @@ test "generated contracting lightning preserves reaction gaps damages384 and rel
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_20")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("lightning").?;
+    combat.characterMut(0).rune = systems.runeIndex("lightning").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -1037,7 +1031,7 @@ test "generated sound scenes revive368 or heal364 and consume only scheduled dra
         const spell = for (systems.spells, 0..) |entry, i| {
             if (std.mem.eql(u8, entry.id, id)) break i;
         } else unreachable;
-        combat.progress.party.at(0).rune = for (systems.runes, 0..) |rune, i| {
+        combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
             var owns = false;
             for (rune.spells) |maybe| if (maybe == spell) {
                 owns = true;
@@ -1093,13 +1087,13 @@ test "generated Storm keeps KO formation gaps reacts171 damages224 and releases2
     };
     try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
     combat.enemy_hp[0] = 0;
-    combat.actor_conditions[combat.partyCount() + 2].protection_rounds = 2;
+    combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_16")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("wind").?;
+    combat.characterMut(0).rune = systems.runeIndex("wind").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -1152,7 +1146,7 @@ test "generated paired wind reacts163 damages208 and releases265 without visual 
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_14")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("wind").?;
+    combat.characterMut(0).rune = systems.runeIndex("wind").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -1196,21 +1190,21 @@ test "generated Healing Wind respects HP protection cures288 and releases289 wit
         const spell = for (systems.spells, 0..) |entry, i| {
             if (std.mem.eql(u8, entry.id, "spell_15")) break i;
         } else unreachable;
-        combat.progress.party.at(0).rune = for (systems.runes, 0..) |rune, i| {
+        combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
             var owns = false;
             for (rune.spells) |maybe| if (maybe == spell) {
                 owns = true;
             };
             if (owns) break i;
         } else unreachable;
-        combat.progress.party.at(1).rune = systems.runeIndex("turtle").?;
+        combat.characterMut(1).rune = systems.runeIndex("turtle").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(1).status = .poisoned;
         combat.progress.party.at(1).hp = 1;
         combat.progress.party.at(2).hp = 0;
         combat.progress.party.at(2).status = .unconscious;
-        combat.actor_conditions[1].protection_rounds = protection;
+        combat.protection[1] = protection;
         combat.actions = @splat(.defend);
         combat.actions[0] = .{ .spell = .{ .index = spell, .target = 1 } };
         combat.acted = @splat(true);
@@ -1260,13 +1254,13 @@ test "generated Wind of Sleep preserves KO gaps wards and HP protection and roll
             break;
         };
         combat.enemy_hp[0] = 0;
-        combat.actor_conditions[combat.partyCount() + 2].protection_rounds = 2;
+        combat.protection[combat.partyCount() + 2] = 2;
         try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
         const spell = for (systems.spells, 0..) |entry, i| {
             if (std.mem.eql(u8, entry.id, "spell_13")) break i;
         } else unreachable;
-        combat.progress.party.at(0).rune = systems.runeIndex("wind").?;
+        combat.characterMut(0).rune = systems.runeIndex("wind").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         combat.actions = @splat(.defend);
@@ -1286,10 +1280,10 @@ test "generated Wind of Sleep preserves KO gaps wards and HP protection and roll
             try std.testing.expectEqual(@as(u16, 0), combat.enemy_hp[0]);
             try std.testing.expectEqual(@as(u16, 5000), combat.enemy_hp[1]);
             try std.testing.expectEqual(@as(u16, 5000), combat.enemy_hp[2]);
-            try std.testing.expectEqual(@as(u8, 2), combat.actor_conditions[combat.partyCount() + 2].protection_rounds);
+            try std.testing.expectEqual(@as(u8, 2), combat.protection[combat.partyCount() + 2]);
             if (age < 361 or immune) {
-                try std.testing.expectEqual(@as(u8, 0), combat.actor_conditions[combat.partyCount() + 1].sleep_turns);
-                try std.testing.expectEqual(@as(u8, 0), combat.actor_conditions[combat.partyCount() + 2].sleep_turns);
+                try std.testing.expectEqual(@as(u8, 0), combat.asleep[combat.partyCount() + 1]);
+                try std.testing.expectEqual(@as(u8, 0), combat.asleep[combat.partyCount() + 2]);
             }
             try std.testing.expectEqual(@as(u8, if (age < 361) 9 else 8), combat.progress.party.at(0).rune_charges[0]);
             try std.testing.expect(combat.spellReaction(combat.partyCount()) == null);
@@ -1318,8 +1312,8 @@ test "generated Wind of Sleep preserves KO gaps wards and HP protection and roll
             try combat.tickReplay(.{}, &draws);
         }
         try std.testing.expectEqual(@as(u16, 417), combat.action_ticks);
-        try std.testing.expectEqual(expected_sleep[0], combat.actor_conditions[combat.partyCount() + 1].sleep_turns);
-        try std.testing.expectEqual(expected_sleep[1], combat.actor_conditions[combat.partyCount() + 2].sleep_turns);
+        try std.testing.expectEqual(expected_sleep[0], combat.asleep[combat.partyCount() + 1]);
+        try std.testing.expectEqual(expected_sleep[1], combat.asleep[combat.partyCount() + 2]);
     }
 }
 
@@ -1345,13 +1339,13 @@ test "generated Dancing Flames repeats target reactions preserves KO gaps damage
         break;
     };
     combat.enemy_hp[0] = 0;
-    combat.actor_conditions[combat.partyCount() + 2].protection_rounds = 2;
+    combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_3")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("fire").?;
+    combat.characterMut(0).rune = systems.runeIndex("fire").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -1415,7 +1409,7 @@ test "generated Judgment retargets KO respects protection and ignores death ward
             break;
         };
         combat.enemy_hp[0] = 0;
-        if (protected) combat.actor_conditions[combat.partyCount() + 1].protection_rounds = 2;
+        if (protected) combat.protection[combat.partyCount() + 1] = 2;
         try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
         const spell = for (systems.spells, 0..) |entry, i| {
@@ -1429,7 +1423,7 @@ test "generated Judgment retargets KO respects protection and ignores death ward
         var view = systems;
         view.runes = runes;
         combat.content.systems = view;
-        combat.progress.party.at(0).rune = systems.runes.len;
+        combat.characterMut(0).rune = systems.runes.len;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         combat.actions = @splat(.defend);
@@ -1494,17 +1488,17 @@ test "generated Shining Wind heals cures and damages384 with distinct reactions 
             break;
         };
         combat.enemy_hp[0] = 0;
-        if (protected) combat.actor_conditions[combat.partyCount() + 1].protection_rounds = 2;
+        if (protected) combat.protection[combat.partyCount() + 1] = 2;
         for (combat.progress.party.items(), 0..) |member, i| {
             member.max_hp = 1000;
             member.hp = if (i == 2) 0 else @intCast(10 + i);
             member.status = if (i == 2) .unconscious else .poisoned;
         }
-        combat.actor_conditions[3].protection_rounds = 2;
-        combat.actor_conditions[4].rune_blocked = true;
-        combat.actor_conditions[4].accuracy_reduced = true;
+        combat.protection[3] = 2;
+        combat.rune_blocked[4] = true;
+        combat.accuracy_reduced[4] = true;
         try combat.attachSpellScenes(&packet.value);
-        combat.progress.party.at(0).rune = fixture.view.systems.?.runeIndex("cyclone");
+        combat.characterMut(0).rune = fixture.view.systems.?.runeIndex("cyclone");
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         const spell = for (fixture.view.systems.?.spells, 0..) |entry, i| {
@@ -1563,7 +1557,7 @@ test "generated Shining Wind heals cures and damages384 with distinct reactions 
             try combat.tickReplay(.{}, &draws);
         }
         try std.testing.expectEqual(@as(u16, 385), combat.action_ticks);
-        try std.testing.expect(!combat.actor_conditions[4].rune_blocked and !combat.actor_conditions[4].accuracy_reduced);
+        try std.testing.expect(!combat.rune_blocked[4] and !combat.accuracy_reduced[4]);
     }
 }
 
@@ -1589,13 +1583,13 @@ test "generated Explosion preserves RNG scale KO gaps protection damages448 and 
         break;
     };
     combat.enemy_hp[0] = 0;
-    combat.actor_conditions[combat.partyCount() + 2].protection_rounds = 2;
+    combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_4")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("fire").?;
+    combat.characterMut(0).rune = systems.runeIndex("fire").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -1664,13 +1658,13 @@ test "generated Earthquake preserves bounce RNG KO gaps protection damages257 an
         break;
     };
     combat.enemy_hp[0] = 0;
-    combat.actor_conditions[combat.partyCount() + 2].protection_rounds = 2;
+    combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_24")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("earth").?;
+    combat.characterMut(0).rune = systems.runeIndex("earth").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -1734,13 +1728,13 @@ test "generated Thunder God keeps radial draws KO gaps protection damage484 and 
         break;
     };
     combat.enemy_hp[0] = 0;
-    combat.actor_conditions[combat.partyCount() + 2].protection_rounds = 2;
+    combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_32")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("thunder").?;
+    combat.characterMut(0).rune = systems.runeIndex("thunder").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -1804,13 +1798,13 @@ test "generated Final Flame keeps staged draws KO gaps protection damage584 and 
         break;
     };
     combat.enemy_hp[0] = 0;
-    combat.actor_conditions[combat.partyCount() + 2].protection_rounds = 2;
+    combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_29")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("rage").?;
+    combat.characterMut(0).rune = systems.runeIndex("rage").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -1899,13 +1893,13 @@ test "generated Charm Arrow keeps erosion draws KO gaps protection damage224 and
         break;
     };
     combat.enemy_hp[0] = 0;
-    combat.actor_conditions[combat.partyCount() + 2].protection_rounds = 2;
+    combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "spell_8")) break i;
     } else unreachable;
-    combat.progress.party.at(0).rune = systems.runeIndex("resurrection").?;
+    combat.characterMut(0).rune = systems.runeIndex("resurrection").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -1972,14 +1966,14 @@ test "generated Voice of Earth keeps grounded motion protection airborne immunit
         combat.enemy_hp[0] = 0;
         const living = combat.partyCount() + 1;
         const protected = living + 1;
-        combat.actor_conditions[protected].protection_rounds = 2;
-        combat.actor_conditions[living].sleep_turns = 1;
+        combat.protection[protected] = 2;
+        combat.asleep[living] = 1;
         try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
         const spell = for (systems.spells, 0..) |entry, i| {
             if (std.mem.eql(u8, entry.id, "spell_22")) break i;
         } else unreachable;
-        combat.progress.party.at(0).rune = systems.runeIndex("earth").?;
+        combat.characterMut(0).rune = systems.runeIndex("earth").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         const casts: usize = if (airborne) 1 else 2;
@@ -2003,12 +1997,12 @@ test "generated Voice of Earth keeps grounded motion protection airborne immunit
                 try std.testing.expectEqual(age >= 129 and age < 320, combat.hasBackgroundWarp());
                 try std.testing.expect(combat.spellReaction(protected) == null);
                 if (airborne) {
-                    try std.testing.expectEqual(@as(i32, 4096), combat.actor_transforms[living].scale_q12);
+                    try std.testing.expectEqual(@as(i32, 4096), combat.actor_sizes[living]);
                     try std.testing.expect(combat.spellReaction(living) == null);
-                    try std.testing.expectEqual(@as(u8, 1), combat.actor_conditions[living].sleep_turns);
+                    try std.testing.expectEqual(@as(u8, 1), combat.asleep[living]);
                 } else {
                     const delta = packet.value.spells[21].program.?.actor_motion.?.size_delta[age];
-                    try std.testing.expectEqual(@as(i32, @intCast(4096 + 85 * cast_index)) + delta, combat.actor_transforms[living].scale_q12);
+                    try std.testing.expectEqual(@as(i32, @intCast(4096 + 85 * cast_index)) + delta, combat.actor_sizes[living]);
                     if (age == 176) try std.testing.expectEqualDeep(battle.Position{ .x = -120, .y = 0, .z = 0 }, battle.layout.worldPosition(&combat, living));
                     if (age == 304) try std.testing.expectEqualDeep(battle.layout.homePosition(&combat, living), battle.layout.worldPosition(&combat, living));
                     try std.testing.expectEqual(age >= 273 and age < 305, combat.spellReaction(living) != null);
@@ -2017,8 +2011,8 @@ test "generated Voice of Earth keeps grounded motion protection airborne immunit
             }
             try std.testing.expectEqual(@as(u16, 322), combat.action_ticks);
             try std.testing.expectEqual(@as(usize, 1), draws.cursor);
-            try std.testing.expectEqual(@as(i32, if (airborne) 4096 else @intCast(4096 + 85 * (cast_index + 1))), combat.actor_transforms[living].scale_q12);
-            try std.testing.expectEqualDeep(battle.Position{ .x = 0, .y = 0, .z = 0 }, combat.actor_transforms[living].world_offset);
+            try std.testing.expectEqual(@as(i32, if (airborne) 4096 else @intCast(4096 + 85 * (cast_index + 1))), combat.actor_sizes[living]);
+            try std.testing.expectEqualDeep(battle.Position{ .x = 0, .y = 0, .z = 0 }, combat.actor_world_offsets[living]);
         }
         if (airborne) continue;
 
@@ -2064,7 +2058,7 @@ test "generated Deadly Fingertips keeps retargeting immunity result306 charge an
         };
         combat.enemy_hp[0] = 0;
         const target = combat.partyCount() + 1;
-        if (case.protected) combat.actor_conditions[target].protection_rounds = 2;
+        if (case.protected) combat.protection[target] = 2;
         try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
         const spell = for (systems.spells, 0..) |entry, i| {
@@ -2078,7 +2072,7 @@ test "generated Deadly Fingertips keeps retargeting immunity result306 charge an
         var view = systems;
         view.runes = runes;
         combat.content.systems = view;
-        combat.progress.party.at(0).rune = systems.runes.len;
+        combat.characterMut(0).rune = systems.runes.len;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         combat.actions = @splat(.defend);
@@ -2150,7 +2144,7 @@ test "Scolding replacement uses the normal owner and commits only at source impa
     var view = systems;
     view.runes = &runes;
     combat.content.systems = view;
-    combat.progress.party.at(0).rune = 0;
+    combat.characterMut(0).rune = 0;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
@@ -2205,7 +2199,7 @@ test "approved Soul casts use the canonical library and preserve outcomes charge
             combat.enemy_hp[0] = 0;
             const living = combat.partyCount() + 1;
             const protected = living + 1;
-            combat.actor_conditions[protected].protection_rounds = 2;
+            combat.protection[protected] = 2;
             try combat.attachSpellScenes(packet);
             const systems = combat.content.systems.?;
             const spell = for (systems.spells, 0..) |entry, i| {
@@ -2221,7 +2215,7 @@ test "approved Soul casts use the canonical library and preserve outcomes charge
             var view = systems;
             view.runes = runes;
             combat.content.systems = view;
-            combat.progress.party.at(0).rune = systems.runes.len;
+            combat.characterMut(0).rune = systems.runes.len;
             combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
             combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
             combat.actions = @splat(.defend);

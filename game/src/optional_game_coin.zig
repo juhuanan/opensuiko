@@ -170,7 +170,7 @@ pub const CoinSession = struct {
             if (second >= @as(u16, self.rules.shuffle_positions)) continue;
             if (first == second) continue;
             const motion = @as(u32, base) + @as(u32, try random.next()) / divisor;
-            if (motion <= base) return error.InvalidMotion;
+            if (motion < base) return error.InvalidMotion;
             next.last_swap = .{ @intCast(first), @intCast(second) };
             if (next.coin_position == first) {
                 next.coin_position = @intCast(second);

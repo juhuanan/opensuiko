@@ -2,8 +2,8 @@
 //!
 //! One owner consumes ordinary input at a time: the foot-world traveller, the
 //! field scene, the shared pause/party menu, or the combat session.  The
-//! classification below is a direct mirror of the dispatch that already exists
-//! in `game/src/world_travel.zig::State.advance`:
+//! classification records the retired controller's dispatch in
+//! `game/src/world_travel.zig::State.advance` at snapshot 1dba051b:
 //!
 //!   * `world_menu` (pause menu opened from the world) or a non-closed
 //!     `menu.phase` owns the frame (`world_travel.zig` lines 359-376 and

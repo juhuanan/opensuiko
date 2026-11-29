@@ -18,6 +18,27 @@ ROOM_BYTES = b'{"schema":"suikoden-room/7","rooms":[]}'
 
 
 class BundleManifest(unittest.TestCase):
+    def test_canonical_manifest_covers_nested_package_resources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            journey = root / "journey.json"
+            journey.write_text('{"schema":"suikoden-journey/2"}')
+            with self.assertRaisesRegex(ValueError, "canonical Journey package"):
+                bundle.canonical_manifest(root)
+
+            journey.write_text('{"schema":"suikoden-journey/3"}')
+            nested = root / "field/room.png"
+            nested.parent.mkdir()
+            nested.write_bytes(b"room asset")
+            self.assertEqual(bundle.canonical_manifest(root)["files"], {
+                "field/room.png": bundle.digest(nested),
+                "journey.json": bundle.digest(journey),
+            })
+
+            (root / "alias").symlink_to(nested.parent)
+            with self.assertRaisesRegex(ValueError, "invalid canonical content file: alias"):
+                bundle.canonical_manifest(root)
+
     def test_current_spell_and_sound_candidates_are_included_and_verified(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

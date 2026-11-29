@@ -117,7 +117,7 @@ test "Cover live queued hits retain ward HP through protection KO Buddha and rev
     defer base.deinit();
     const donors = try battle.load(allocator, @embedFile("fixtures/parry_battle.json"));
     defer donors.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.json"));
     defer bundle.deinit();
@@ -151,7 +151,7 @@ test "Cover live queued hits retain ward HP through protection KO Buddha and rev
             combat.actions[index] = .defend;
         }
         combat.progress.party.at(ward).hp = 1;
-        if (scenario == 1) combat.actor_conditions[guard].protection_rounds = 2;
+        if (scenario == 1) combat.protection[guard] = 2;
         if (scenario == 2 or scenario == 3 or scenario == 6) combat.progress.party.at(guard).hp = 1;
         if (scenario == 3 or scenario == 6) combat.progress.party.at(guard).inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
         if (scenario == 5) combat.actions[guard] = .{ .attack = 0 };
@@ -227,7 +227,7 @@ test "Cover admission refuses missing scripts or body art before claiming actors
     defer data.deinit();
     const donors = try battle.load(allocator, @embedFile("fixtures/parry_battle.json"));
     defer donors.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const parsed = try host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.json"));
     defer parsed.deinit();

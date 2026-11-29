@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const world = @import("world");
 const field = @import("field");
 pub const json = @import("world_art_data").json;
@@ -54,9 +55,11 @@ pub const Data = struct {
         if (width != self.atlas_width or height != self.atlas_height) return error.InvalidWorldAtlas;
     }
 };
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Data) {
-    if (bytes.len > 256 * 1024) return error.InvalidWorldArt;
-    const parsed = try std.json.parseFromSlice(Data, allocator, bytes, .{ .allocate = .alloc_always });
+pub const ParsedData = zon_load.Parsed(Data);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedData {
+    if (bytes.len > 1024 * 1024) return error.InvalidWorldArt;
+    const parsed = try zon_load.parseWire(Data, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

@@ -18,13 +18,29 @@ const dice_view = @import("../dice_view.zig");
 const side_game_view = @import("../side_game_view.zig");
 const world_view = @import("world_view");
 const world = @import("world");
-const chapters = @import("chapters");
+const war_view = @import("war_view");
+const endings = @import("endings");
 const resources_mod = @import("resources.zig");
 const dialogue_presentation = journey.field_dialogue_view.presentation;
 
+fn crossingMotion(motion: anytype) world.State {
+    return .{
+        .camera = .{ .x = motion.position.x, .y = motion.position.y },
+        .heading = switch (motion.heading) {
+            .north => .north,
+            .east => .east,
+            .south => .south,
+            .west => .west,
+        },
+        .remaining = motion.remaining,
+        .boat = true,
+        .scripted = true,
+    };
+}
+
 pub fn crossingState(state: *const journey.State) ?world.State {
     if (state.auto_travel) |active| {
-        if (!active.flight) return active.motion();
+        if (!active.flight) return crossingMotion(active.controller.state);
     }
     if (state.boat_travel) |active| return active.motion();
     return null;
@@ -60,7 +76,7 @@ fn resolveScene(state: *const journey.State, title: pause.title.State) Scene {
     };
 }
 
-fn findPortraitRect(rooms: @FieldType(journey.State, "room_battles"), prefix: []const u8) ?field.Rect {
+fn findPortraitRect(rooms: anytype, prefix: []const u8) ?field.Rect {
     const rb = rooms orelse return null;
     for (rb.bindings) |binding| {
         for (binding.dialogue.images) |image| {
@@ -320,12 +336,12 @@ fn prepareSubRenderers(
         // Keep the retained field canvas current under field overlays.
         .field, .side_game, .teleport => try prepareFieldCanvas(context, boot_state, state, res, collision),
         .war => if (state.active_war) |*active| try res.war_renderer.prepare(res.allocator, &active.session.engine, active.session.command_index, context),
-        .battle => battle_view.prepare(context, state.combat.*, res.actors, res.floor, res.battle_ground, res.effect_atlas, &res.dynamic_effect),
+        .battle => battle_view.prepare(context, state.combat, res.actors, res.floor, res.battle_ground, res.effect_atlas, &res.dynamic_effect),
         else => {},
     }
 }
 
-fn drawDiceScene(context: *const ui.Context, boot_state: *const boot.Boot, state: *const journey.State, active: journey.dice.Active, res: *resources_mod.Resources) !void {
+fn drawDiceScene(context: *const ui.Context, boot_state: *const boot.Boot, state: *const journey.State, active: anytype, res: *resources_mod.Resources) !void {
     if (journey.dice.usesModel(state)) {
         const model = boot_state.bundle.dice_model.?.*;
         if (active.cursor) |cursor| dice_view.drawCursor(model, cursor);
@@ -336,7 +352,7 @@ fn drawDiceScene(context: *const ui.Context, boot_state: *const boot.Boot, state
     } else side_game_view.drawDice(context, state);
 }
 
-fn drawTeleportOverlay(context: *const ui.Context, session: journey.travel.teleport.Session) void {
+fn drawTeleportOverlay(context: *const ui.Context, session: anytype) void {
     const catalogue = journey.travel.teleport.catalogue;
     var buffer: [catalogue.max_destinations]u8 = undefined;
     const destinations = session.eligible(&buffer);
@@ -350,7 +366,7 @@ fn drawTeleportOverlay(context: *const ui.Context, session: journey.travel.telep
     context.text(if (destinations.len > catalogue.rows_per_page) "Left/Right: Page    Cancel: Return" else "Cancel: Return", 126, 379, 16, .gold);
 }
 
-fn drawPartySelectionScene(context: *const ui.Context, state: *const journey.State, active: journey.party_selection.Active, res: *resources_mod.Resources) !void {
+fn drawPartySelectionScene(context: *const ui.Context, state: *const journey.State, active: anytype, res: *resources_mod.Resources) !void {
     res.party_background.?.draw(active.menu.fade);
     var projection: journey.party_selection.View = .{};
     const roster_view = try projection.read(state);
@@ -440,7 +456,7 @@ fn drawEndingScene(context: *const ui.Context, state: *const journey.State) void
         const start: usize = active.entry_cursor;
         const end = @min(start + 8, asset.entries.len);
         for (asset.entries[start..end], 0..) |entry, row| {
-            const result = chapters.endings.plan(asset, start + row, &active.recruit_flags) catch null;
+            const result = endings.plan(asset, start + row, &active.recruit_flags) catch null;
             const status_label: []const u8 = if (result) |res| switch (res.variant) {
                 .recruited => "Joined",
                 .recruited_alternate => "Joined (Alt)",
@@ -456,7 +472,7 @@ fn drawEndingScene(context: *const ui.Context, state: *const journey.State) void
 }
 
 fn drawBattleScene(context: *const ui.Context, state: *const journey.State, res: *resources_mod.Resources) void {
-    battle_view.draw(context, state.combat.*, res.actors, res.floor, res.battle_ground, res.effect_atlas, &res.dynamic_effect);
+    battle_view.draw(context, state.combat, res.actors, res.floor, res.battle_ground, res.effect_atlas, &res.dynamic_effect);
     if (state.mode == .defeat and !state.combat.hasDepartureFlights()) {
         context.panel(72, 76, 496, 210);
         context.text("Party defeated", 94, 96, 26, .gold);
@@ -492,7 +508,7 @@ fn drawActiveScene(
         .party_selection => try drawPartySelectionScene(context, state, state.party_selection.?, res),
         .crossing => |motion| try drawCrossingScene(boot_state, res, motion),
         .field => {
-            rl.drawTextureRec(res.field_canvas.texture, raylib_app.canvasSource(res.field_canvas.texture), .{ .x = 64, .y = 0 }, .white);
+            rl.drawTextureRec(res.field_canvas.texture, .{ .x = 0, .y = 0, .width = 512, .height = -432 }, .{ .x = 64, .y = 0 }, .white);
             if (state.episodeObjective()) |guide| {
                 context.panel(6, 440, 628, 34);
                 context.text(guide, 14, 450, 13, .gold);
@@ -503,7 +519,7 @@ fn drawActiveScene(
             if (state.active_war != null) {
                 rl.drawTexturePro(
                     res.war_renderer.canvas.texture,
-                    raylib_app.canvasSource(res.war_renderer.canvas.texture),
+                    .{ .x = 0, .y = 0, .width = @floatFromInt(war_view.width), .height = -@as(f32, @floatFromInt(war_view.height)) },
                     .{ .x = 0, .y = 0, .width = 640, .height = 480 },
                     .{ .x = 0, .y = 0 },
                     0,
@@ -541,6 +557,7 @@ pub const Presentation = struct {
         try res.syncPartyBackground(scene == .party_selection);
         try prepareSubRenderers(&context, boot_state, state, res, scene, collision);
 
+        const frame_source: rl.Rectangle = .{ .x = 0, .y = 0, .width = 640, .height = -480 };
         const next_mode: ?journey.Mode = if (scene != .title)
             (if (state.mode == .defeat) .battle else state.mode)
         else
@@ -553,7 +570,7 @@ pub const Presentation = struct {
                 rl.beginTextureMode(res.outgoing_canvas);
                 defer rl.endTextureMode();
                 rl.clearBackground(.black);
-                rl.drawTextureRec(res.canvas.texture, raylib_app.canvasSource(res.canvas.texture), .{ .x = 0, .y = 0 }, .white);
+                rl.drawTextureRec(res.canvas.texture, frame_source, .{ .x = 0, .y = 0 }, .white);
             }
             self.fade.begin();
         }
@@ -571,7 +588,7 @@ pub const Presentation = struct {
         defer rl.endDrawing();
         rl.clearBackground(.black);
         const frame = if (self.fade.showsOutgoing()) res.outgoing_canvas.texture else res.canvas.texture;
-        rl.drawTexturePro(frame, raylib_app.canvasSource(frame), .{ .x = @floatFromInt(layout.x), .y = @floatFromInt(layout.y), .width = @floatFromInt(layout.width), .height = @floatFromInt(layout.height) }, .{ .x = 0, .y = 0 }, 0, .white);
+        rl.drawTexturePro(frame, frame_source, .{ .x = @floatFromInt(layout.x), .y = @floatFromInt(layout.y), .width = @floatFromInt(layout.width), .height = @floatFromInt(layout.height) }, .{ .x = 0, .y = 0 }, 0, .white);
         const opacity = self.fade.alpha();
         if (opacity != 0) {
             rl.drawRectangle(layout.x, layout.y, layout.width, layout.height, .{ .r = 0, .g = 0, .b = 0, .a = opacity });

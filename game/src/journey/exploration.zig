@@ -1,7 +1,7 @@
 //! Field exploration, encounters, room transitions, crossings, and episode objectives.
 const std = @import("std");
-const roster = @import("../journey_roster.zig");
-const battle_flow = @import("../journey_battle.zig");
+const roster = @import("journey_roster");
+const battle_flow = @import("journey_battle");
 const field = @import("field");
 const pause = @import("pause_menu");
 const journey = @import("../journey.zig");
@@ -73,6 +73,7 @@ pub fn tickTeleport(state: *journey.State, input: pause.Input) !void {
         .cancelled => state.teleport_session = null,
         .confirmed => |proposal| {
             try journey.travel.commitTeleport(&session, state.package, &state.field_state, proposal);
+            state.syncProgressFromField();
             state.teleport_session = null;
             try onRoomChange(state, false);
         },
@@ -91,6 +92,7 @@ pub fn tickAutomaticTravel(state: *journey.State) !CrossingUpdate {
     const flight = travel.flight;
     const arrived = try travel.tick(state.package, &state.field_state);
     state.elapsed_ticks +|= 1;
+    state.syncProgressFromField();
     if (arrived) {
         state.auto_travel = null;
         state.field_event = null;
@@ -109,6 +111,7 @@ pub fn tickBoat(state: *journey.State, direction: ?field.Direction) !CrossingUpd
     const packet = state.boat_data orelse return error.MissingBoatOwner;
     const arrived = try state.boat_travel.?.tick(packet.*, state.package, &state.field_state, steering);
     state.elapsed_ticks +|= 1;
+    state.syncProgressFromField();
     if (arrived) {
         state.boat_travel = null;
         state.field_event = null;
@@ -117,27 +120,25 @@ pub fn tickBoat(state: *journey.State, direction: ?field.Direction) !CrossingUpd
     return .{ .steered = steering };
 }
 
-pub fn tickFieldExploration(state: *journey.State, input: pause.Input, room_events: journey.RoomEventMode) !pause.Effect {
-    const old_room = state.field_state.room;
-    const old_entry = state.field_state.room_entries;
-    const old_x = state.field_state.x;
-    const old_y = state.field_state.y;
-    const can_arm = state.menu.phase == .closed and !state.menu.pending and !input.menu and
-        state.field_state.dialogue == null and state.field_state.rest_ticks == 0 and state.field_state.remaining == 0 and input.field.direction != null;
+pub fn tickFieldExploration(state: *journey.State, input: pause.Input) !pause.Effect {
+    state.syncProgressToField();
+    const room_id = state.package.rooms[state.field_state.room].id;
     var menu_input = input;
     menu_input.weapon_pieces = true;
     menu_input.has_shared_items = state.shared_items[0] != null;
     menu_input.travel_tools = state.teleport_catalogue != null;
-    const arrival: field.StepArrival = if (room_events == .enabled and state.room_battles != null and
-        state.room_battles.?.bindingFor(state.package.rooms[old_room].id) != null) .deferred else .immediate;
+    const arrival: field.StepArrival = if (state.room_battles != null and
+        state.room_battles.?.bindingFor(room_id) != null) .deferred else .immediate;
     const ground_ctx: BoundaryGroundContext = .{ .state = state, .direction = input.field.direction };
     const ground: ?field.Ground = if (arrival == .deferred) .{
         .context = &ground_ctx,
         .query = roomBoundaryGroundQuery,
         .authoritative = true,
     } else null;
-    var update = state.menu.tickWithArrivalAndGround(state.package, &state.field_state, menu_input, arrival, ground);
+    const update = state.menu.tickWithArrivalAndGround(state.package, &state.field_state, menu_input, arrival, ground);
+    const field_update = update.field_update;
     var effect = update.effect;
+    state.syncProgressFromField();
     if (effect == .blinking_mirror) {
         journey.travel.useMirror(state.teleport_catalogue.?, state.package, &state.field_state, state.menu.member, state.menu.slot) catch |err| {
             if (err != error.OutsideRequired) return err;
@@ -146,6 +147,7 @@ pub fn tickFieldExploration(state: *journey.State, input: pause.Input, room_even
             return .none;
         };
         state.boat_travel = null;
+        state.syncProgressFromField();
         state.menu.phase = .closed;
         try onRoomChange(state, false);
         return .none;
@@ -165,21 +167,24 @@ pub fn tickFieldExploration(state: *journey.State, input: pause.Input, room_even
         state.menu.slot = @min(state.menu.slot, state.combat.progress.party.at(state.menu.member).inventory.count() -| 1);
         effect = .none;
     }
-    const moved = update.movement.movement_advanced;
-    if (arrival == .deferred and update.movement.step_completed) {
+    const moved = field_update.movement_advanced;
+    var entered_room = field_update.room_entered;
+    if (arrival == .deferred and field_update.step_completed != null) {
         _ = try events_host.admitRoomEvent(state, .{ .direction = input.field.direction }, .automatic);
         if (state.field_event == null) {
-            update.movement.room_entered = state.field_state.finishStepArrival(state.package);
+            entered_room = state.field_state.finishStepArrival(state.package);
             state.menu.finishPending(&state.field_state);
+            state.syncProgressFromField();
         } else state.menu.pending = false;
     }
-    if (update.movement.room_entered) try onRoomChange(state, false);
+    if (entered_room != null) try onRoomChange(state, false);
     if (moved) {
         state.combat.applyFieldStatuses();
+        state.syncProgressToField();
     }
     if (state.field_event != null) {
         if (state.data.field_encounters) |configured| {
-            if (configured.forRoom(state.package.rooms[old_room].id) != null) state.field_encounter_clock.updates +|= @intFromBool(moved);
+            if (configured.forRoom(room_id) != null) state.field_encounter_clock.updates +|= @intFromBool(moved);
         }
         return effect;
     }
@@ -209,6 +214,7 @@ pub fn tickFieldExploration(state: *journey.State, input: pause.Input, room_even
                         state.field_state.enterRoom(next, .{ .x = 184, .y = 352 });
                         state.town_room_ticks = 0;
                         try onRoomChange(state, false);
+                        entered_room = next;
                     }
                 }
             }
@@ -218,6 +224,7 @@ pub fn tickFieldExploration(state: *journey.State, input: pause.Input, room_even
                     if (state.package.roomIndex("va1_room_2")) |next| {
                         state.field_state.enterRoom(next, .{ .x = 152, .y = 264 });
                         try onRoomChange(state, false);
+                        entered_room = next;
                     }
                 }
             }
@@ -227,11 +234,12 @@ pub fn tickFieldExploration(state: *journey.State, input: pause.Input, room_even
                     if (state.package.roomIndex("world_a")) |next| {
                         state.field_state.enterRoom(next, .{ .x = 640, .y = 480 });
                         try onRoomChange(state, false);
+                        entered_room = next;
                     }
                 }
             }
         }
-        state.joinOnRoomEntry(state.party_backing.?, catalog, state.party_bindings, state.package.rooms[state.field_state.room].id) catch {
+        state.joinOnRoomEntry(catalog, state.party_bindings, state.package.rooms[state.field_state.room].id) catch {
             const room: u16 = @intCast(state.field_state.room);
             if (state.join_failure_room != room) {
                 state.join_failure_room = room;
@@ -243,29 +251,21 @@ pub fn tickFieldExploration(state: *journey.State, input: pause.Input, room_even
         configured.forRoom(journey.roomId(state.package, state.field_state.room)) != null
     else
         false;
-    if (old_entry == state.field_state.room_entries and movement_encounters) {
+    if (entered_room == null and movement_encounters) {
         state.field_encounter_clock.updates +|= @intFromBool(moved);
-        if (can_arm and state.menu.phase == .closed and state.field_state.dialogue == null) state.field_encounter_clock.ready = true;
+        if (field_update.movement_attempted and state.menu.phase == .closed and state.field_state.dialogue == null) state.field_encounter_clock.ready = true;
     }
-    const old_dialogue = update.closed_dialogue;
-    if (old_dialogue != null and state.field_state.dialogue == null and input.field.action and old_dialogue.?.source == .npc) {
-        const npc = state.package.rooms[old_room].npcs[old_dialogue.?.source.npc];
-        if (!input.field.cancel and old_dialogue.?.phase == .recruitment_joined and std.mem.eql(u8, npc.id, "maas")) {
-            state.recruitMaas() catch {
-                state.menu.notify("Recruitment could not complete.\nParty and story state were preserved.");
-            };
-        }
-    }
-    applyFieldInteractions(state, old_room, old_dialogue, input.field);
+    applyFieldInteractions(state, field_update.dialogue_closed, input.field.action);
     if (state.suppressed_trigger) |i| if (!state.containsLegacyTrigger(state.data.encounters[i])) {
         state.suppressed_trigger = null;
     };
-    if (!movement_encounters and effect == .none and state.menu.phase == .closed and state.field_state.dialogue == null and state.field_state.remaining == 0 and (old_room != state.field_state.room or old_x != state.field_state.x or old_y != state.field_state.y)) {
+    const location_changed = if (field_update.step_completed) |step| step.changedLocation(&state.field_state) else entered_room != null;
+    if (!movement_encounters and effect == .none and state.menu.phase == .closed and state.field_state.dialogue == null and
+        state.field_state.remaining == 0 and location_changed)
+    {
         for (state.data.encounters, 0..) |trigger, i| if (!std.mem.eql(u8, trigger.room, "world_a") and state.suppressed_trigger != i and !state.combat.progress.story.has(trigger.flag) and state.containsLegacyTrigger(trigger)) {
-            if (room_events == .enabled) {
-                _ = try events_host.admitRoomEvent(state, .{ .direction = input.field.direction }, .automatic);
-                if (state.field_event != null) break;
-            }
+            _ = try events_host.admitRoomEvent(state, .{ .direction = input.field.direction }, .automatic);
+            if (state.field_event != null) break;
             state.beginEncounter(i) catch unreachable;
             break;
         };
@@ -274,10 +274,17 @@ pub fn tickFieldExploration(state: *journey.State, input: pause.Input, room_even
 }
 
 // Shared episode effects; canonical script execution and encounter selection remain separate.
-pub fn applyFieldInteractions(state: *journey.State, old_room: usize, old_dialogue: ?field.Dialogue, input: field.Input) void {
-    if (old_dialogue != null and state.field_state.dialogue == null and input.action and old_dialogue.?.source == .npc) {
-        const npc = state.package.rooms[old_room].npcs[old_dialogue.?.source.npc];
-        if (std.mem.eql(u8, npc.id, "forest_villager")) state.combat.progress.story.complete(.heard_forest_warning);
+fn applyFieldInteractions(state: *journey.State, closed_dialogue: ?field.DialogueClose, action_pressed: bool) void {
+    if (closed_dialogue) |closed| {
+        if (state.field_state.dialogue == null and action_pressed and closed.source == .npc) {
+            const npc = state.package.rooms[closed.room].npcs[closed.source.npc];
+            if (closed.reason == .confirmed and closed.phase == .recruitment_joined and std.mem.eql(u8, npc.id, "maas")) {
+                state.recruitMaas() catch {
+                    state.menu.notify("Recruitment could not complete.\nParty and story state were preserved.");
+                };
+            }
+            if (std.mem.eql(u8, npc.id, "forest_villager")) state.combat.progress.story.complete(.heard_forest_warning);
+        }
     }
     if (state.field_state.dialogue) |dialogue| if (dialogue.source == .npc) {
         const room = state.package.rooms[state.field_state.room];
@@ -300,6 +307,7 @@ pub fn applyFieldInteractions(state: *journey.State, old_room: usize, old_dialog
     };
     const story = &state.combat.progress.story;
     if (story.heard_forest_warning and story.forest_elf_seen and story.forest_treasure_needle and story.forest_treasure_water and story.forest_battle_one_won and story.forest_battle_two_won and story.forest_battle_three_won and std.mem.eql(u8, state.package.rooms[state.field_state.room].id, "vb6_village")) story.complete(.forest_returned);
+    state.syncProgressToField();
 }
 
 pub fn episodeObjective(state: *const journey.State) ?[]const u8 {

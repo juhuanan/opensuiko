@@ -1,7 +1,8 @@
 //! Decoded dice model and its source orthographic screen transform.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const camera = @import("battle_camera");
-const audience = @import("opening_audience");
+const Text = @import("field_dialogue").Text;
 
 pub const path = "dice/presentation.json";
 pub const texture_path = "dice/faces.png";
@@ -15,24 +16,24 @@ pub const Quad = struct { die: u2, face: u3, points: [4]Point, depth_key: i16 };
 pub const Face = struct { id: u3, x: u8, y: u8, width: u8, height: u8, vertices: [4]u3 };
 pub const Portrait = struct { role: enum { opponent, hero }, x: i32, y: i32, width: i32, height: i32, screen: Rectangle, mirror: bool, depth_key: u8 };
 pub const ResultTexts = struct {
-    player_hands: [6]audience.Text,
-    dealer_hands: [6]audience.Text,
-    escaped: audience.Text,
-    straight_receive: audience.Text,
-    straight_pay: audience.Text,
-    storm_pay: audience.Text,
-    storm_receive: audience.Text,
-    zero_score: audience.Text,
-    player_turn: audience.Text,
-    dealer_turn: audience.Text,
-    farewell: audience.Text,
-    player_win: audience.Text,
-    dealer_win: audience.Text,
-    draw: audience.Text,
-    bankrupt: audience.Text,
-    tie_notice: audience.Text,
-    player_straight_pay: audience.Text,
-    player_straight_receive: audience.Text,
+    player_hands: [6]Text,
+    dealer_hands: [6]Text,
+    escaped: Text,
+    straight_receive: Text,
+    straight_pay: Text,
+    storm_pay: Text,
+    storm_receive: Text,
+    zero_score: Text,
+    player_turn: Text,
+    dealer_turn: Text,
+    farewell: Text,
+    player_win: Text,
+    dealer_win: Text,
+    draw: Text,
+    bankrupt: Text,
+    tie_notice: Text,
+    player_straight_pay: Text,
+    player_straight_receive: Text,
 };
 pub const Packet = struct {
     schema: []const u8,
@@ -41,7 +42,7 @@ pub const Packet = struct {
     initial_poses: [3]Pose,
     portraits: [2]Portrait,
     settled_angles: [6][3]i16,
-    entry_messages: struct { rules_question: audience.Text, rules: audience.Text, fixed_notice: audience.Text },
+    entry_messages: struct { rules_question: Text, rules: Text, fixed_notice: Text },
 
     result_messages: ResultTexts,
     hud: struct { box: Rectangle, bet_label: []const u8, money_label: []const u8, number_columns: u8 },
@@ -102,7 +103,7 @@ pub const Packet = struct {
         return vertices;
     }
 
-    pub fn texts(self: Packet) [31]audience.Text {
+    pub fn texts(self: Packet) [31]Text {
         return .{ self.entry_messages.rules_question, self.entry_messages.rules, self.entry_messages.fixed_notice } ++
             self.result_messages.player_hands ++ self.result_messages.dealer_hands ++ .{
             self.result_messages.escaped,
@@ -181,9 +182,9 @@ fn wrap16(value: i64) i16 {
     return @bitCast(@as(u16, @truncate(@as(u64, @bitCast(value)))));
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Packet) {
     if (bytes.len > 128 * 1024) return error.DiceModelTooLarge;
-    const parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

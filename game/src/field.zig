@@ -1,10 +1,11 @@
 const std = @import("std");
-const coordinates = @import("field_coordinates");
+const zon_load = @import("zon_load");
 const validation = @import("validation");
-const movement = @import("field_movement.zig");
-const services = @import("field_services.zig");
-const interaction = @import("field_interaction.zig");
-pub const game_state = @import("game_state.zig");
+const movement = @import("field_movement");
+const services = @import("field_services");
+const interaction = @import("field_interaction");
+const coordinates = @import("route_coordinates");
+pub const game_state = @import("game_state");
 pub const inn = @import("inn.zig");
 pub const items = game_state.items;
 pub const room_flags = @import("area_host").room_flags;
@@ -284,13 +285,13 @@ pub const Room = struct {
         return self.canStand(x, y);
     }
 
-    pub fn mutateScenery(self: Room, visit: *?scenery.State, operation: game_state.event_runtime.SceneryOperation) !void {
+    pub fn mutateScenery(self: Room, visit: *?scenery.State, mutation: game_state.event_runtime.native.SceneryMutation) !void {
         const model = self.scenery_model orelse return error.InvalidFieldSceneryState;
         var state = visit.* orelse try scenery.State.init(model);
-        switch (operation) {
-            .stage_instance => |instance| try state.stage(instance),
-            .restore_instance => |instance| try state.restore(model, instance),
-            .append_template => |template| _ = try state.append(model, template),
+        switch (mutation) {
+            .stage => |object| try state.stage(object),
+            .restore => |object| try state.restore(model, object),
+            .append => |object| _ = try state.append(model, object),
         }
         visit.* = state;
     }
@@ -612,9 +613,11 @@ fn validRect(rect: Rect, width: i32, height: i32) !void {
     if (rect.x < 0 or rect.y < 0 or rect.w <= 0 or rect.h <= 0 or rect.w > width or rect.h > height or rect.x > width - rect.w or rect.y > height - rect.h) return error.InvalidRectangle;
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Package) {
+pub const ParsedPackage = zon_load.Parsed(Package);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPackage {
     if (bytes.len > Package.max_file_size) return error.PackageTooLarge;
-    const parsed = try std.json.parseFromSlice(Package, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Package, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;
@@ -623,11 +626,29 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Pa
 pub const Input = struct { direction: ?Direction = null, menu_direction: ?Direction = null, action: bool = false, cancel: bool = false };
 pub const StepArrival = enum { immediate, deferred };
 pub const Update = struct {
+    movement_attempted: bool = false,
     movement_advanced: bool = false,
-    step_completed: bool = false,
-    room_entered: bool = false,
+    step_completed: ?CompletedStep = null,
+    room_entered: ?usize = null,
+    dialogue_closed: ?DialogueClose = null,
+};
+pub const CompletedStep = struct {
+    room: usize,
+    from: Point,
+
+    pub fn changedLocation(self: CompletedStep, state: *const State) bool {
+        return self.room != state.room or self.from.x != state.x or self.from.y != state.y;
+    }
 };
 pub const Dialogue = @import("field_dialogue").Dialogue;
+pub const DialogueClose = struct {
+    pub const Reason = enum { confirmed, cancelled, service };
+
+    room: usize,
+    source: @FieldType(Dialogue, "source"),
+    phase: @FieldType(Dialogue, "phase"),
+    reason: Reason,
+};
 pub const revealedCount = @import("field_dialogue").revealedCount;
 
 pub const ServiceRequest = struct { kind: game_state.event_runtime.FieldService, id: u8 = 0, shop_items: ?[]const []const u8 = null };
@@ -659,7 +680,7 @@ pub const State = struct {
     walking: bool = false,
     action_pending: bool = false,
     dialogue: ?Dialogue = null,
-    progress: *game_state.Progress,
+    progress: game_state.Progress,
     inn_rules: ?inn.Rules = null,
     item_rules: ?items.Rules = null,
     rest_ticks: u16 = 0,
@@ -668,26 +689,10 @@ pub const State = struct {
     pending_checkpoint: ?CheckpointRequest = null,
     auto_route_id: ?u8 = null,
 
-    // Progress backing belongs to the session and outlives its room state.
-    pub fn init(package: Package, progress: *game_state.Progress) State {
+    pub fn init(package: Package, progress: game_state.Progress) State {
         var result: State = .{ .room = package.roomIndex(package.start_room).?, .x = package.start_x, .y = package.start_y, .destination = .{ .x = package.start_x, .y = package.start_y }, .progress = progress };
         if (package.initial_world_entry) |id| result.setWorldEntry(package, id);
         return result;
-    }
-
-    // Staged scalar edits borrow the existing party unless the caller supplies a copy.
-    pub fn stageProgress(self: *const State, scratch: *game_state.Progress) State {
-        scratch.* = self.progress.*;
-        var staged = self.*;
-        staged.progress = scratch;
-        return staged;
-    }
-
-    pub fn commitProgress(self: *State, staged: State) void {
-        const progress = self.progress;
-        progress.* = staged.progress.*;
-        self.* = staged;
-        self.progress = progress;
     }
 
     pub fn worldEntry(self: State, package: Package) ?WorldEntry {
@@ -768,6 +773,12 @@ pub const State = struct {
         _ = self.tickWithArrival(package, input, ground, .immediate);
     }
 
+    pub fn closeDialogue(self: *State, reason: DialogueClose.Reason) DialogueClose {
+        const dialogue = self.dialogue.?;
+        self.dialogue = null;
+        return .{ .room = self.room, .source = dialogue.source, .phase = dialogue.phase, .reason = reason };
+    }
+
     pub fn tickWithArrival(self: *State, package: Package, input: Input, ground: ?Ground, arrival: StepArrival) Update {
         self.scene_ticks +%= 1;
         if (self.rest_ticks > 0) {
@@ -775,7 +786,12 @@ pub const State = struct {
             return .{};
         }
         const room = package.rooms[self.room];
-        if (services.handleDialogue(self, room, input)) return .{};
+        switch (services.handleDialogue(self, room, input)) {
+            .none => {},
+            .active => return .{},
+            .confirmed => return .{ .dialogue_closed = self.closeDialogue(.confirmed) },
+            .cancelled => return .{ .dialogue_closed = self.closeDialogue(.cancelled) },
+        }
         self.action_pending = !input.cancel and (self.action_pending or input.action);
         if (self.remaining > 0) {
             const update = self.advance(package, arrival);
@@ -810,7 +826,7 @@ pub const State = struct {
             self.dialogue = .{ .source = .boat_rapids, .reveal_started = self.scene_ticks };
             self.action_pending = false;
             self.walking = false;
-            return .{};
+            return .{ .movement_attempted = true };
         }
         const can_walk = if (river) |passage| passage == .open else if (world_mode != 0 and room.boat_walkable != null)
             room.canMoveInMode(next.x, next.y, world_mode)
@@ -820,26 +836,27 @@ pub const State = struct {
             self.destination = next;
             self.remaining = package.step_ticks;
             self.walking = true;
-            return self.advance(package, arrival);
+            var update = self.advance(package, arrival);
+            update.movement_attempted = true;
+            return update;
         }
         self.animation_ticks = 0;
         self.walking = false;
-        return .{};
+        return .{ .movement_attempted = true };
     }
 
     fn advance(self: *State, package: Package, arrival: StepArrival) Update {
+        const step: CompletedStep = .{ .room = self.room, .from = .{ .x = self.x, .y = self.y } };
         const completed = movement.advance(self);
         return .{
             .movement_advanced = true,
-            .step_completed = completed,
-            .room_entered = completed and arrival == .immediate and self.finishStepArrival(package),
+            .step_completed = if (completed) step else null,
+            .room_entered = if (completed and arrival == .immediate) self.finishStepArrival(package) else null,
         };
     }
 
-    pub fn finishStepArrival(self: *State, package: Package) bool {
-        const before = self.room_entries;
-        movement.finish(self, package);
-        return self.room_entries != before;
+    pub fn finishStepArrival(self: *State, package: Package) ?usize {
+        return movement.finish(self, package);
     }
 
     fn triggerEvent(self: *State, room: Room) bool {

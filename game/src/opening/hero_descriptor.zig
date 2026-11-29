@@ -1,7 +1,7 @@
 //! Retained Hero auxiliary objects at descriptor +0x0C and +0x10.
 //! The field session remains the sole owner of the primary animation clock.
 const std = @import("std");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 
 pub const source_sha256 = "e9fdbee8391cc74349a091428767e208a4255960eeb4a118952cb612088b2428";
 

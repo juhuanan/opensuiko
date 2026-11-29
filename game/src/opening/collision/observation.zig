@@ -9,7 +9,7 @@ const std = @import("std");
 const field_actors = @import("field_actors");
 const ground = @import("travel").ground;
 const scenery37 = @import("scenery37.zig");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 
 pub const population_id = "va1_room2";
 pub const population_sha256 = "9cbe4fab4c69616b5437ba520968c692e51d21d1bc526e4dfad46d9e2dec0a10";

@@ -1,0 +1,184 @@
+//! Typed dialogue token decoding and menu normalization.
+const std = @import("std");
+const field_ast = @import("field_ast.zig");
+const text = @import("text.zig");
+const wire = @import("field_wire.zig");
+const object = wire.object;
+const put = wire.put;
+const array = wire.array;
+const add = wire.add;
+const str = wire.str;
+const integer = wire.integer;
+
+pub fn decodeTextTokens(allocator: std.mem.Allocator, data: []const u8, offset: usize) ![]field_ast.Token {
+    var tokens: std.ArrayList(field_ast.Token) = .empty;
+    errdefer tokens.deinit(allocator);
+    var cursor = offset;
+    while (cursor < data.len) {
+        const code = data[cursor];
+        cursor += 1;
+        if (code == 0) break;
+        if (code == 1 or code == 3) {
+            try tokens.append(allocator, .{ .kind = .newline });
+        } else if (code == 2) {
+            try tokens.append(allocator, .{ .kind = .page });
+        } else if (code == 4 or code == 5) {
+            if (cursor >= data.len) return error.InvalidText;
+            try tokens.append(allocator, .{ .kind = if (code == 4) .pace else .countdown, .value = data[cursor] });
+            cursor += 1;
+        } else if (code == 6) {
+            if (cursor >= data.len) return error.InvalidText;
+            const arg = data[cursor];
+            cursor += 1;
+            if (arg == 0) {
+                try tokens.append(allocator, .{ .kind = .player_name });
+            } else if (arg == 1) {
+                for ("Toran") |ch| try tokens.append(allocator, .{ .kind = .glyph, .text = try allocator.dupe(u8, &.{ch}) });
+            } else return error.InvalidText;
+        } else if (code == 7) {
+            if (cursor + 2 > data.len) return error.InvalidText;
+            const arg = data[cursor];
+            cursor += 2;
+            const fallback: []const u8 = if (arg == 0) " ? " else "?";
+            for (fallback) |glyph| try tokens.append(allocator, .{ .kind = .glyph, .text = try allocator.dupe(u8, &.{glyph}) });
+        } else if (text.isTextByte(code)) {
+            const decoded = try text.decodeText(allocator, data[cursor - 1 ..][0..1], 0);
+            for (decoded) |ch| try tokens.append(allocator, .{ .kind = .glyph, .text = try allocator.dupe(u8, &[_]u8{ch}) });
+        } else {
+            return error.InvalidText;
+        }
+    }
+    var result = tokens.items;
+    while (result.len > 0 and result[0].kind == .newline) result = result[1..];
+    while (result.len > 0 and result[result.len - 1].kind == .newline) result = result[0 .. result.len - 1];
+    return allocator.dupe(field_ast.Token, result);
+}
+
+pub fn tokenValue(allocator: std.mem.Allocator, token: field_ast.Token) !std.json.Value {
+    var value = object(allocator);
+    try put(allocator, &value, "kind", try str(allocator, @tagName(token.kind)));
+    if (token.text) |text_value| try put(allocator, &value, "text", try str(allocator, text_value));
+    if (token.value) |number| try put(allocator, &value, "value", integer(number));
+    return .{ .object = value };
+}
+
+pub fn tokensValue(allocator: std.mem.Allocator, tokens: []const field_ast.Token) !std.json.Value {
+    var values = array(allocator);
+    for (tokens) |token| try add(allocator, &values, try tokenValue(allocator, token));
+    return .{ .array = values };
+}
+
+pub fn normalizeMenuText(allocator: std.mem.Allocator, tokens: []const field_ast.Token, count: usize, omit_save: bool) ![]field_ast.Token {
+    var flat: std.ArrayList(field_ast.Token) = .empty;
+    defer flat.deinit(allocator);
+    for (tokens) |token| if (token.kind != .page) try flat.append(allocator, token);
+    var lines: std.ArrayList([]const field_ast.Token) = .empty;
+    defer lines.deinit(allocator);
+    var start: usize = 0;
+    for (flat.items, 0..) |token, i| {
+        if (token.kind != .newline) continue;
+        if (start < i) try lines.append(allocator, flat.items[start..i]);
+        start = i + 1;
+    }
+    if (start < flat.items.len) try lines.append(allocator, flat.items[start..]);
+    const source_count = count + @intFromBool(omit_save and lines.items.len > count);
+    var merged: std.ArrayList(field_ast.Token) = .empty;
+    var used: usize = 0;
+    for (lines.items, 0..) |line, i| {
+        const wrap = if (merged.items.len > 0) merged.items[merged.items.len - 1].text else null;
+        if (!(used + lines.items.len - i > source_count and wrap != null and std.mem.eql(u8, wrap.?, " "))) {
+            if (used != 0) try merged.append(allocator, .{ .kind = .newline });
+            used += 1;
+        }
+        try merged.appendSlice(allocator, line);
+    }
+    if (used != source_count) return error.InvalidText;
+    if (source_count > count) {
+        var end = merged.items.len;
+        while (end > 0 and merged.items[end - 1].kind != .newline) end -= 1;
+        merged.items.len = end - 1;
+    }
+    return merged.toOwnedSlice(allocator);
+}
+
+pub fn mergeGraphMenu(allocator: std.mem.Allocator, rows: []const []const field_ast.Token, count: usize, inn: bool) ![]field_ast.Token {
+    if (rows.len == 1) return normalizeMenuText(allocator, rows[0], count, inn);
+    if (rows.len != count and !(inn and rows.len == count + 1)) return error.InvalidText;
+    var merged: std.ArrayList(field_ast.Token) = .empty;
+    errdefer merged.deinit(allocator);
+    for (rows[0..count], 0..) |tokens, i| {
+        if (i != 0) try merged.append(allocator, .{ .kind = .newline });
+        const first = merged.items.len;
+        for (tokens) |token| {
+            if (token.kind == .page) continue;
+            if (token.kind == .newline) {
+                if (merged.items.len == first or graphSpace(merged.items[merged.items.len - 1])) continue;
+                try merged.append(allocator, .{ .kind = .glyph, .text = try allocator.dupe(u8, " ") });
+            } else try merged.append(allocator, token);
+        }
+        while (merged.items.len > first and graphSpace(merged.items[merged.items.len - 1])) merged.items.len -= 1;
+        if (merged.items.len == first) return error.InvalidText;
+    }
+    return merged.toOwnedSlice(allocator);
+}
+
+pub fn graphSpace(token: field_ast.Token) bool {
+    return if (token.text) |glyph| std.mem.eql(u8, glyph, " ") else false;
+}
+
+pub fn speakerName(code: u8) ?[]const u8 {
+    return switch (code) {
+        3 => "Camille",
+        32 => "Tai Ho",
+        38 => "Yam Koo",
+        1 => "Cleo",
+        2 => "Gremio",
+        4 => "Kirkis",
+        6 => "Pahn",
+        9 => "Sylvina",
+        10 => "Sonya",
+        12 => "Varkas",
+        14 => "Kuromimi",
+        16 => "Kasim",
+        19 => "Futch",
+        26 => "Luc",
+        27 => "Mathiu",
+        28 => "Milich",
+        31 => "Sydonia",
+        35 => "Viktor",
+        40 => "Kessler",
+        78 => "Ledon",
+        36 => "Valeria",
+        46 => "Marie",
+        70 => "Maas",
+        75 => "Stallion",
+        97 => "Viki",
+        103 => "Marco",
+        105 => "Chandler",
+        108 => "Ted",
+        17 => "Flik",
+        115 => "Sanchez",
+        109 => "Odessa",
+        110 => "Teo",
+        111 => "Barbarosa",
+        112 => "Windy",
+        113 => "Kraze",
+        114 => "Kanaan",
+        116 => "Grady",
+        117 => "Ain Gide",
+        118 => "Leknaat",
+        120, 124, 125 => "Soldier",
+        else => null,
+    };
+}
+
+pub fn speakerTokens(allocator: std.mem.Allocator, name: []const u8) !std.json.Value {
+    var tokens = array(allocator);
+    for (name) |ch| {
+        var token = object(allocator);
+        try put(allocator, &token, "kind", try str(allocator, "glyph"));
+        try put(allocator, &token, "text", try str(allocator, &[_]u8{ch}));
+        try add(allocator, &tokens, .{ .object = token });
+    }
+    return .{ .array = tokens };
+}

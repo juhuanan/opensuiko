@@ -448,7 +448,7 @@ KARUTA_FACTS = [
     {
         'id': 'karuta.flag',
         'claim': 'A completed round sets result bit 0x40 only when the caller flag mask '
-                 '0x00a00000 equals 0x00200000; otherwise the game returns to round selection '
+                 '0xa0000000 equals 0x20000000; otherwise the game returns to round selection '
                  'without a flag.',
         'addresses': ['0x800119a0', '0x800119b0', '0x800119dc'],
         'instruction_words': ['0x3c03a000', '0x3c032000', '0xa0820233'],
@@ -544,7 +544,7 @@ def runtime_payload(tables):
                            'deal_ticks': 48, 'neighbours': [[-1, 0], [1, 0], [0, -1], [0, 1]]},
                 'moves_cap': 3600,
                 'settlement': {'pays_bits': False, 'balance_cap': 999999,
-                               'flag_mask': 0x00A00000, 'flag_value': 0x00200000,
+                               'flag_mask': 0xA0000000, 'flag_value': 0x20000000,
                                'result_bit': 0x40},
             },
         },

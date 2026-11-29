@@ -1,37 +1,35 @@
 //! Battle entry/return flow for the journey state.
 const std = @import("std");
-const State = @import("journey.zig").State;
 const battle = @import("battle");
 const field = @import("field");
 const encounter_policy = @import("campaign_policies").encounter;
-const party = @import("party_session");
-const roster = @import("journey_roster.zig");
+const character = @import("character");
 const events = field.game_state.event_runtime;
+pub const EncounterClock = encounter_policy.Clock;
 
-pub const FieldEncounterClock = struct {
-    updates: u16 = 0,
-    ready: bool = false,
-    enabled: bool = true,
-};
-
-/// Battle mutates the shared party backing, so retain the encounter's
-/// original members separately from the other progress fields.
+/// Battle mutates the shared party backing, so keep an owned copy of the
+/// pre-encounter records. Field visits and event receipts remain live.
 pub const Checkpoint = struct {
     progress: field.game_state.Progress,
-    members: [6]field.game_state.Character,
-    formation: field.game_state.Formation,
+    members: [character.max_active]character.Member,
+    characters: [character.max_active]character.State,
+    formation: character.Formation,
     random: std.Random.DefaultPrng,
     elapsed_ticks: u64,
 
-    fn capture(state: *const State) Checkpoint {
-        const party_members = state.combat.progress.party;
-        const members = party_members.values();
+    fn capture(combat: *const battle.State, elapsed_ticks: u64) Checkpoint {
+        const party = combat.progress.party;
+        var members: [character.max_active]character.Member = @splat(party.at(0).*);
+        party.copyTo(members[0..party.len]);
+        var characters: [character.max_active]character.State = @splat(.{});
+        for (characters[0..party.len], 0..) |*data, i| data.* = combat.characterAt(i).*;
         return .{
-            .progress = state.combat.progress,
+            .progress = combat.progress,
             .members = members,
-            .formation = state.combat.formation,
-            .random = state.combat.random,
-            .elapsed_ticks = state.elapsed_ticks,
+            .characters = characters,
+            .formation = combat.formation,
+            .random = combat.random,
+            .elapsed_ticks = elapsed_ticks,
         };
     }
 };
@@ -83,13 +81,13 @@ pub const FieldEncounters = struct {
     }
 };
 
-pub fn initialFieldEncounterClock(data: ?FieldEncounters, story: ?events.StoryState) FieldEncounterClock {
+pub fn initialFieldEncounterClock(data: ?FieldEncounters, story: ?events.StoryState) EncounterClock {
     const suppress_when = (data orelse return .{}).suppress_when orelse return .{};
     const current = story orelse events.StoryState{};
     return .{ .enabled = !current.matches(&.{suppress_when}) };
 }
 
-pub fn beginReadyFieldEncounter(state: *State) !bool {
+pub fn beginReadyFieldEncounter(state: anytype) !bool {
     const world = &state.field_state;
     if (!state.field_encounter_clock.ready or state.mode != .field or state.field_event != null or
         state.menu.phase != .closed or state.menu.pending or world.remaining != 0 or
@@ -97,7 +95,7 @@ pub fn beginReadyFieldEncounter(state: *State) !bool {
     const entry = (state.data.field_encounters orelse return false).forRoom(state.package.rooms[world.room].id) orelse return false;
     var traits: encounter_policy.Party = .{};
     for (0..state.combat.partyCount()) |slot| {
-        traits.level_sum += state.combat.progress.party.at(slot).level;
+        traits.level_sum += state.combat.characterAt(slot).level;
         traits.suppression_rune = traits.suppression_rune or state.combat.hasRune(slot, "champion's");
     }
     const outcome = try encounter_policy.attempt(.{
@@ -128,42 +126,43 @@ pub fn beginReadyFieldEncounter(state: *State) !bool {
     return false;
 }
 
-pub fn beginEncounter(state: *State, index: usize) !void {
+pub fn beginEncounter(state: anytype, index: usize) !void {
     if (index >= state.data.encounters.len) return error.GameBusy;
     const encounter = encounterIndex(state.combat.content, state.data.encounters[index].encounter) orelse return error.UnknownEncounter;
     try beginCombat(state, encounter);
     state.encounter_trigger = index;
 }
 
-pub fn beginCombat(state: *State, encounter: usize) !void {
+pub fn beginCombat(state: anytype, encounter: usize) !void {
     if (state.mode != .field or state.scripted_battle != null or state.menu.phase != .closed or state.field_state.dialogue != null or state.field_state.remaining != 0) return error.GameBusy;
     if (encounter >= state.combat.content.encounters.len) return error.UnknownEncounter;
     try state.requireIdleField();
-    const members = state.combat.progress.party.items();
-    if (members.len == 0 or members.len > battle.Party.capacity) return error.InvalidParty;
-    for (members, 0..) |member, i| {
-        const extra = state.activeExtra(i);
-        if (!roster.extraMatches(extra, member.id)) return error.InvalidExtras;
+    const members = state.field_state.progress.party;
+    if (members.len == 0 or members.len > character.max_active) return error.InvalidParty;
+    for (members.items(), 0..) |member, i| {
+        const extra = state.combat.characterAt(i).extra;
+        if (!extra.matches(member.id)) return error.InvalidExtras;
     }
-    state.checkpoint = .capture(state);
+    state.syncProgressFromField();
+    state.checkpoint = Checkpoint.capture(&state.combat, state.elapsed_ticks);
     startCombat(state, encounter);
 }
 
-pub fn retryCombat(state: *State) !void {
+pub fn retryCombat(state: anytype) !void {
     const checkpoint = state.checkpoint orelse return error.MissingBattleCheckpoint;
     const encounter = state.combat.encounter;
-    checkpoint.progress.party.copyFrom(checkpoint.members[0..checkpoint.progress.party.len]);
-    state.combat.progress = checkpoint.progress;
+    state.commitProgress(checkpoint.progress);
     state.combat.formation = checkpoint.formation;
+    checkpoint.progress.party.copyFrom(checkpoint.members[0..checkpoint.progress.party.len]);
+    for (checkpoint.characters[0..checkpoint.progress.party.len], 0..) |data, i| {
+        state.combat.characterMut(i).* = data;
+    }
     state.combat.random = checkpoint.random;
     state.elapsed_ticks = checkpoint.elapsed_ticks;
     startCombat(state, encounter);
 }
 
-fn startCombat(state: *State, encounter: usize) void {
-    for (0..state.combat.partyCount()) |member| {
-        state.combat.progress.party.at(member).weapon_augment = party.weaponAugment(state.activeExtra(member));
-    }
+fn startCombat(state: anytype, encounter: usize) void {
     state.combat.encounter = encounter;
     state.combat.startEncounter();
     state.combat.quit_requested = false;
@@ -173,7 +172,7 @@ fn startCombat(state: *State, encounter: usize) void {
     state.field_state.action_pending = false;
 }
 
-pub fn returnFromBattle(state: *State, won: bool) void {
+pub fn returnFromBattle(state: anytype, won: bool) void {
     if (state.encounter_trigger) |index| {
         if (won) {
             state.combat.progress.story.complete(state.data.encounters[index].flag);
@@ -185,9 +184,10 @@ pub fn returnFromBattle(state: *State, won: bool) void {
         }
         state.suppressed_trigger = index;
     }
-    state.combat.clearSleep();
+    state.combat.asleep = @splat(0);
     state.combat.clearTemporaryStats();
     state.combat.unbalanced = @splat(0);
+    state.syncProgressToField();
     state.encounter_trigger = null;
     state.checkpoint = null;
     state.mode = .field;

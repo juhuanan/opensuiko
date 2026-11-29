@@ -25,13 +25,7 @@ pub const Declaration = struct {
     note: []const u8 = "a supplied source checkpoint is not canonical access",
 };
 
-pub const Variant = enum {
-    absent,
-    recruited,
-    recruited_alternate,
-    lost,
-    lost_alternate,
-};
+pub const Variant = @import("endings").Variant;
 
 pub const EndingState = struct {
     source_index: u8,
