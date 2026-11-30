@@ -16,12 +16,9 @@ pub const Picker = struct {
     last_refusal: ?combat_menu.model.Refusal = null,
 
     pub fn init(enabled: [5]bool, prior: Command) error{NoEnabledCommands}!Picker {
-        for (enabled, 0..) |available, i| {
-            if (available) return .{
-                .enabled = enabled,
-                .selected = if (enabled[@backingInt(prior)]) prior else @fromBackingInt(@intCast(i)),
-            };
-        }
+        if (enabled[@backingInt(prior)]) return .{ .enabled = enabled, .selected = prior };
+        if (enabled[@backingInt(Command.defend)]) return .{ .enabled = enabled, .selected = .defend };
+        for (enabled, 0..) |available, i| if (available) return .{ .enabled = enabled, .selected = @fromBackingInt(@intCast(i)) };
         return error.NoEnabledCommands;
     }
 

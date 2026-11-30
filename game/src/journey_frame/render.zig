@@ -9,6 +9,7 @@ const field_view = @import("../field_view.zig");
 const menu_view = @import("../menu_view.zig");
 const overload_view = @import("../item_overload_view.zig");
 const battle_view = @import("../battle_trial_view.zig");
+const battle_entrance = @import("battle").entrance;
 const ui = @import("ui");
 const title_view = @import("../title_view.zig");
 const recovery_layer = @import("platform_recovery");
@@ -532,9 +533,38 @@ fn drawActiveScene(
     }
 }
 
+fn drawBattleWipe(field_texture: rl.Texture2D, radius: i32) void {
+    const gl = rl.gl;
+    gl.rlDisableBackfaceCulling();
+    defer {
+        gl.rlDrawRenderBatchActive();
+        gl.rlEnableBackfaceCulling();
+    }
+    gl.rlSetTexture(field_texture.id);
+    gl.rlBegin(4);
+    gl.rlColor4ub(255, 255, 255, 255);
+    var right = battle_entrance.spoke(battle_entrance.sector_count, radius);
+    for (0..battle_entrance.sector_count) |offset| {
+        const left = battle_entrance.spoke(battle_entrance.sector_count - 1 - offset, radius);
+        const vertices = [4]battle_entrance.Point{ left.edge, right.edge, left.inner, right.inner };
+        const texels = [4]battle_entrance.Point{ left.edge, right.edge, battle_entrance.center, battle_entrance.center };
+        for ([_]usize{ 0, 1, 2, 1, 3, 2 }) |corner| {
+            const texel = texels[corner];
+            const vertex = vertices[corner];
+            // The field render texture stores its first screen row at the top of the V range.
+            gl.rlTexCoord2f(@as(f32, @floatFromInt(texel.x)) / 320, 1 - @as(f32, @floatFromInt(texel.y)) / 240);
+            gl.rlVertex2f(@floatFromInt(2 * vertex.x), @floatFromInt(2 * vertex.y));
+        }
+        right = left;
+    }
+    gl.rlEnd();
+    gl.rlSetTexture(0);
+}
+
 pub const Presentation = struct {
     fade: recovery_layer.display.ModeFade = .{},
     presented_mode: ?journey.Mode = null,
+    has_battle_field_frame: bool = false,
 
     pub fn present(
         self: *Presentation,
@@ -565,14 +595,16 @@ pub const Presentation = struct {
         self.fade.advance(gameplay_ticks);
         if (next_mode == null) {
             self.fade = .{};
+            self.has_battle_field_frame = false;
         } else if (self.presented_mode != null and next_mode != self.presented_mode) {
-            if (!self.fade.showsOutgoing()) {
+            self.has_battle_field_frame = self.presented_mode == .field and next_mode == .battle and state.combat.phase == .entering;
+            if (self.has_battle_field_frame or !self.fade.showsOutgoing()) {
                 rl.beginTextureMode(res.outgoing_canvas);
                 defer rl.endTextureMode();
                 rl.clearBackground(.black);
                 rl.drawTextureRec(res.canvas.texture, frame_source, .{ .x = 0, .y = 0 }, .white);
             }
-            self.fade.begin();
+            if (self.has_battle_field_frame) self.fade = .{} else self.fade.begin();
         }
         self.presented_mode = next_mode;
         {
@@ -580,6 +612,9 @@ pub const Presentation = struct {
             defer rl.endTextureMode();
             rl.clearBackground(.black);
             try drawActiveScene(&context, boot_state, state, title, res, scene);
+            if (self.has_battle_field_frame and scene == .battle and state.combat.phase == .entering) {
+                if (battle_entrance.wipeRadius(state.combat.camera_ticks)) |radius| drawBattleWipe(res.outgoing_canvas.texture, radius);
+            }
         }
 
         // Keep the last valid layout through unsupported transient window sizes.

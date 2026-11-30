@@ -3,6 +3,32 @@ const h = @import("helpers.zig");
 const battle = h.battle;
 const allocator = h.allocator;
 
+test "battle camera keeps the Kobold archer's projectile at the same scale throughout flight" {
+    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
+    defer world.deinit();
+    const items = try h.field.items.load(allocator, h.field.items.zon);
+    defer items.deinit();
+    var content = world.value.actor_content.?;
+    content.encounters = world.value.encounters[0..1];
+    var members: [6]battle.Member = undefined;
+    var combat = try battle.State.init(content, items.value, &members, 17);
+    combat.content.world_art = world.value.presentation;
+    const scene = battle.layout.sceneArt(combat);
+    const start = scene.c_tracks.?.projectile_start_tick;
+    var previous_depth: ?f32 = null;
+    for ([_]u16{ 0, 8, 16 }) |elapsed| {
+        combat.front_projectiles[0] = .{ .actor = 6, .target = 0, .ticks = start + elapsed };
+        const frame = battle.world_art.compose(scene, combat);
+        const arrow = for (frame.quads[0..frame.length]) |quad| {
+            if (quad.projectile) break quad;
+        } else return error.MissingArrow;
+        if (previous_depth) |depth| try std.testing.expect(arrow.depth != depth);
+        try std.testing.expectEqual(@as(i32, 80), arrow.w);
+        try std.testing.expectEqual(@as(i32, 16), arrow.h);
+        previous_depth = arrow.depth;
+    }
+}
+
 test "source archer shots overlap without losing target locks or damage" {
     const Source = struct { impact_tick: u32, rows: []const struct { tick: u32, party_hp: []const u16 } };
     const source = try std.json.parseFromSlice(Source, allocator, @embedFile("../fixtures/world_c_archer_pair.json"), .{ .ignore_unknown_fields = true });

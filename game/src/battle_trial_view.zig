@@ -60,6 +60,7 @@ fn actionText(state: battle.State, member: usize, action: battle.Action, buffer:
 
 pub fn queuedActionText(state: battle.State, member: usize, buffer: *[256]u8) []const u8 {
     if (state.departed[member]) return "Departed - no action";
+    if (state.asleep[member] > 0 and state.actions[member] == null and choosingMember(state) != member) return "Asleep";
     if (state.unbalanced[member] > 0 and state.actions[member] == null) return "Recovering: Item/Defend";
     if (state.actions[member]) |action| return actionText(state, member, action, buffer);
     if (state.hp(member) == 0) return "KO - no action";
@@ -548,12 +549,29 @@ pub fn prepare(context: *const ui.Context, state: battle.State, atlas: rl.Textur
     }
 }
 
+fn drawHudWindow(context: *const ui.Context, x: i32, y: i32, w: i32, h: i32, step: i32) void {
+    const duration = battle.entrance.window_updates;
+    // The window grows from one source pixel at its center. The HUD draws at 2×.
+    const width = 2 + @divTrunc((w - 2) * step, duration);
+    const height = 2 + @divTrunc((h - 2) * step, duration);
+    context.window(x + @divTrunc(w - width, 2), y + @divTrunc(h - height, 2), width, height);
+}
+
 pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture) void {
     if (state.content.world_art != null) {
         @import("battle_world_view.zig").draw(context, state, atlas, floor, ground_texture, effect_atlas, dynamic);
     } else {
         drawScene(context, state, atlas, floor, ground_texture, effect_atlas, dynamic, null);
     }
+    const entering = state.phase == .entering;
+    if (entering and state.camera_ticks < battle.entrance.windows_at) return;
+    const window_step: i32 = if (entering) @intCast(@min(state.camera_ticks - battle.entrance.windows_at + 1, battle.entrance.window_updates)) else battle.entrance.window_updates;
+    drawHudWindow(context, 6, 5, 628, 32, window_step);
+    if (state.phase != .resolving) {
+        drawHudWindow(context, 8, 330, 300, 142, window_step);
+        drawHudWindow(context, 314, 330, 318, 142, window_step);
+    }
+    if (entering and state.camera_ticks < battle.entrance.windows_at + battle.entrance.window_updates) return;
     if (state.active) |effect| if (effect.kind == .cast) {
         context.window(100, 40, 440, 27);
         context.numberText("{s} - {s}", .{ state.name(effect.actor), state.content.systems.?.spells[effect.spell].name }, 112, 47, 16, .sky_blue);
@@ -562,11 +580,9 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
         context.window(6, 64, 628, 24);
         context.text(state.presentation_refusal, 16, 70, 14, .orange);
     }
-    context.window(6, 5, 628, 32);
     context.text(state.content.encounters[state.encounter].title, 16, 14, 16, .gold);
     context.numberText("{d} bits", .{state.progress.money}, 540, 14, 12, .gold);
     if (state.phase != .resolving) {
-        context.window(8, 330, 300, 142);
         for (state.progress.party.items(), 0..) |member, index| {
             const row_y: i32 = 337 + @as(i32, @intCast(index)) * 21;
             const active = choosingMember(state) == index;
@@ -574,20 +590,20 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
             context.numberText("{s}{s}", .{ if (active) "> " else "  ", member.name }, 17, row_y, 14, color);
             context.numberText("{d}/{d}", .{ member.hp, member.max_hp }, 205, row_y, 13, color);
         }
-        context.window(314, 330, 318, 142);
     }
     switch (state.phase) {
-        .battle_menu => {
+        .entering, .battle_menu => {
             const labels = [_][]const u8{ "Fight", if (state.canLetGo()) "Let go" else "Run", "Bribe", "Free Will" };
             for (labels, 0..) |label, i| {
                 const enabled = (i != 2 or state.content.encounters[state.encounter].bribe_cost != null) and (i != 3 or state.canFreeWill());
-                context.numberText("{s}{s}", .{ if (state.selection == i) "> " else "  ", label }, command_x, 338 + @as(i32, @intCast(i)) * 23, 15, if (!enabled) .gray else if (state.selection == i) .gold else .ray_white);
+                const selected = !entering and state.selection == i;
+                context.numberText("{s}{s}", .{ if (selected) "> " else "  ", label }, command_x, 338 + @as(i32, @intCast(i)) * 23, 15, if (!enabled) .gray else if (selected) .gold else .ray_white);
             }
             context.text(switch (state.selection) {
                 0 => "Choose action.",
-                1 => if (!state.canEscape()) "Escape blocked." else "Release foes.",
+                1 => if (!state.canEscape()) "Escape blocked." else if (state.canLetGo()) "Release foes." else "Try to escape.",
                 2 => if (state.content.encounters[state.encounter].bribe_cost != null) "Pay bribe." else "No bribe.",
-                else => if (state.canFreeWill()) "Free Will." else "Unavailable.",
+                else => if (state.canFreeWill()) "Review automatic commands." else "Unavailable.",
             }, command_x, 438, 11, .light_gray);
         },
         .command => {
@@ -679,9 +695,12 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
             context.window(110, 60, 420, 270);
             context.text(if (state.phase == .confirm_round) "Begin this round?" else "Leave the battle trial?", 132, 76, 22, .gold);
             if (state.phase == .confirm_round) {
-                for (0..state.partyCount()) |index| {
+                var row: i32 = 0;
+                for (state.formationOrder()) |member| {
+                    if (member >= state.partyCount()) continue;
                     var buffer: [256]u8 = undefined;
-                    context.numberText("{s}: {s}", .{ state.name(index), queuedActionText(state, index, &buffer) }, 132, 112 + @as(i32, @intCast(index)) * 26, 17, if (state.hp(index) == 0) .gray else .ray_white);
+                    context.numberText("{s}: {s}", .{ state.name(member), queuedActionText(state, member, &buffer) }, 132, 112 + row * 26, 17, if (state.hp(member) == 0) .gray else .ray_white);
+                    row += 1;
                 }
                 if (state.content.systems != null) context.text("Turn order uses SPD; spells may follow attacks.", 132, 283, 15, .sky_blue);
             } else context.text("Trial progress will be discarded.", 132, 156, 17, .ray_white);

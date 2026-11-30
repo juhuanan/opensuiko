@@ -203,7 +203,7 @@ pub fn canUnite(self: *const State, actor: usize) bool {
 }
 pub fn roll(self: *State) u15 {
     if (self.replay_draws) |draws| return draws.next() catch {
-        // Accepting sentinel terminates target scans; tickReplay discards the entire update.
+        // tickReplay restores the whole update when the supplied draws run out.
         self.replay_exhausted = true;
         return 32767;
     };

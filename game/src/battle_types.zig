@@ -537,7 +537,7 @@ pub const UniteGraphic = struct {
     }
 };
 
-pub const Phase = enum { intro, battle_menu, command, target, rune_target, item, item_target, spell, spell_target, unite_target, escaped, run_refused, bribe_refused, confirm_round, resolving, victory, loot, loot_replace, confirm_loot_replace, confirm_leave_loot, defeat, complete, confirm_quit };
+pub const Phase = enum { intro, battle_menu, command, target, rune_target, item, item_target, spell, spell_target, unite_target, escaped, run_refused, bribe_refused, confirm_round, resolving, victory, loot, loot_replace, confirm_loot_replace, confirm_leave_loot, defeat, complete, confirm_quit, entering };
 pub const BattleOutcome = enum { ongoing, victory, defeat };
 /// Result of advancing settlement at a turn checkpoint. Completion hands off to the result UI.
 pub const BattleCompletion = enum { resolving, waiting_for_revival, waiting_for_animation, rewards_pending, complete };

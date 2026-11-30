@@ -1,6 +1,7 @@
 const std = @import("std");
 const status = @import("battle_status");
 const damage_rules = @import("battle_damage");
+const camera = @import("battle_camera");
 const field = @import("field");
 const battle_systems = @import("battle_systems");
 const status_systems = battle_systems.status;
@@ -586,7 +587,7 @@ pub fn nextDoubleBeatTarget(self: *const State, actor: usize, current: usize) ?u
     // The original stop-before-wrap comparison can revisit only the first current enemy.
     for (1..self.enemyCount() + @intFromBool(current == 0)) |step| {
         const target = (current + step) % self.enemyCount();
-        if (self.enemy_hp[target] > 0) return if (self.sharedPartyMelee() or self.canAttackTarget(actor, target)) target else null;
+        if (self.enemy_hp[target] > 0) return target;
     }
     return null;
 }
@@ -597,8 +598,10 @@ pub fn followupTarget(self: *const State, effect: Effect) ?usize {
 pub fn usesProfileAttack(self: *const State, enemy_index: usize) bool {
     if (enemy_index >= self.enemyCount() or self.content.world_art != null or self.enemy(enemy_index).action_policy != .attack) return false;
     const packet = (self.unite_actors orelse return false).counterPacket() orelse return false;
-    // shortcut: use the profile's physical presentation until this enemy has actor tracks.
-    return packet.animations.find(self.enemy(enemy_index).id) == null;
+    const id = self.enemy(enemy_index).id;
+    if (packet.animations.find(id) == null) return true;
+    // A room enemy can have reaction scripts while its ordinary attack still uses the profile.
+    return packet.enemy(id) != null and packet.meleeEnemy(id) == null;
 }
 
 pub fn rollAttackHit(self: *State, actor: usize, target: usize) bool {
@@ -616,10 +619,19 @@ pub fn armPartyStrikeRunes(self: *State, actor: usize) void {
     if (self.hasRune(actor, "spark")) self.spark_pending = true;
 }
 
-pub fn replacementPartyTarget(self: *const State, actor: usize) ?usize {
-    if (!self.sharedPartyMelee()) return self.firstAttackTarget(actor);
+/// Weapon reach is checked when the player gives the order. Dispatch keeps a
+/// surviving target or takes the first survivor in enemy slot order.
+pub fn queuedAttackTarget(self: *const State, requested: usize) ?usize {
+    if (requested < self.enemyCount() and self.enemy_hp[requested] > 0) return requested;
     const survivor = self.firstLiving(false) orelse return null;
     return survivor - self.partyCount();
+}
+
+pub fn rememberAttackTarget(self: *State, actor: usize, target: usize) void {
+    self.last_targets[actor] = @intCast(self.partyCount() + 1 + target);
+    if (self.actions[actor]) |*action| if (action.* == .attack) {
+        action.attack = target;
+    };
 }
 
 pub fn beginAttack(self: *State, actor: usize, requested: usize, enemy_special: bool, previous_target: ?usize) void {
@@ -627,19 +639,17 @@ pub fn beginAttack(self: *State, actor: usize, requested: usize, enemy_special: 
     self.presentation_refusal = "";
     const requested_target = if (actor < self.partyCount()) requested + self.partyCount() else requested;
     var target = requested_target;
-    // shortcut: retarget the first survivor; add original target policies with enemy AI.
     if (actor < self.partyCount()) {
-        if (!self.canStartAttack(actor)) {
+        if (!self.canStartAttack(actor) or (!self.sharedPartyMelee() and !self.hasAttackAnimation(actor))) {
             self.active = .{ .actor = actor, .target = actor, .kind = .unavailable };
             return;
         }
-        if (if (self.sharedPartyMelee()) !self.participates(target) else !self.canAttackTarget(actor, requested)) {
-            const replacement = replacementPartyTarget(self, actor) orelse {
-                self.active = .{ .actor = actor, .target = actor, .kind = .unavailable };
-                return;
-            };
-            target = replacement + self.partyCount();
-        }
+        const resolved = queuedAttackTarget(self, requested) orelse {
+            self.active = .{ .actor = actor, .target = actor, .kind = .unavailable };
+            return;
+        };
+        target = self.partyCount() + resolved;
+        rememberAttackTarget(self, actor, resolved);
     } else if (!self.participates(target)) target = self.firstLiving(true).?;
     const profile_attack = self.usesProfileAttack(if (actor < self.partyCount()) target - self.partyCount() else actor - self.partyCount());
     if (actor < self.partyCount() and !profile_attack) if (self.unite_actors) |bundle| if (bundle.counterPacket()) |packet| {
@@ -663,7 +673,7 @@ pub fn beginAttack(self: *State, actor: usize, requested: usize, enemy_special: 
         return;
     }
     const rolled_hit = rollAttackHit(self, actor, target);
-    if (!rolled_hit and actor < self.partyCount() and !profile_attack) {
+    if (!rolled_hit and actor < self.partyCount()) {
         const parry = self.parryAvailable(actor, target) catch {
             self.replay_unsupported = .coordinator_action;
             return;
@@ -678,7 +688,7 @@ pub fn beginAttack(self: *State, actor: usize, requested: usize, enemy_special: 
             return;
         }
     }
-    if (!rolled_hit and actor >= self.partyCount() and !profile_attack) {
+    if (!rolled_hit and actor >= self.partyCount()) {
         // shortcut: ordinary misses only; extend with each source-qualified special-action policy.
         const counter = self.counterAvailable(actor, target) catch |err| {
             if (err == error.RandomInputExhausted) self.replay_exhausted = true else self.replay_unsupported = .coordinator_action;
@@ -691,31 +701,50 @@ pub fn beginAttack(self: *State, actor: usize, requested: usize, enemy_special: 
             return;
         }
     }
-    const connected = rolled_hit or (if (actor < self.partyCount()) !self.enemy(target - self.partyCount()).dodges_attacks else self.enemy(actor - self.partyCount()).unavoidable_attack);
-    const strike = actor < self.partyCount() and connected and rollPartyCritical(self, actor);
-    self.active = .{ .actor = actor, .target = target, .kind = if (connected) .attack else .miss, .critical = strike, .followup_from = previous_target, .amount = if (connected) self.resolvePhysicalDamage(actor, target, self.roll(), defending) * @as(u32, if (strike) 3 else 1) else 0, .retargeted_from = if (target != requested_target) requested_target else null };
-    if (actor < self.partyCount()) self.beginAttackPresentation(actor);
+    const party_attack = actor < self.partyCount();
+    const forces_contact = if (party_attack)
+        !self.enemy(target - self.partyCount()).dodges_attacks
+    else
+        self.enemy(actor - self.partyCount()).unavoidable_attack;
+    const connected = rolled_hit or forces_contact;
+    const is_critical = party_attack and connected and rollPartyCritical(self, actor);
+    if (is_critical) {
+        self.requestCriticalCamera(target, camera.critical_hit, camera.critical_updates) catch {
+            self.replay_unsupported = .coordinator_action;
+            return;
+        };
+        if (self.coordinator) |*clock| clock.cross_side_pending = true;
+    }
+    const damage = if (connected) self.resolvePhysicalDamage(actor, target, self.roll(), defending) else 0;
+    self.active = .{
+        .actor = actor,
+        .target = target,
+        .kind = if (connected) .attack else .miss,
+        .critical = is_critical,
+        .followup_from = previous_target,
+        .amount = if (is_critical) damage * 3 else damage,
+        .retargeted_from = if (target != requested_target) requested_target else null,
+    };
+    if (party_attack) self.beginAttackPresentation(actor);
 }
 pub fn recoverSleep(self: *State, actor: usize) void {
     status.recoverSleep(self, actor);
 }
 
-pub fn chooseEnemyTarget(self: *State, enemy_index: usize) ?usize {
-    if (enemy_index >= self.enemyCount()) return null;
+pub const EnemyTarget = union(enum) { selected: usize, pending, none };
+
+pub fn chooseEnemyTarget(self: *State, enemy_index: usize) !EnemyTarget {
+    if (enemy_index >= self.enemyCount()) return .none;
     if (self.enemy(enemy_index).target_policy == .random) {
         const target = @as(usize, self.roll()) % self.partyCount();
-        return if (self.participates(target)) target else self.firstLiving(true);
+        if (self.replay_exhausted) return error.RandomInputExhausted;
+        if (self.participates(target)) return .{ .selected = target };
+        return if (self.firstLiving(true)) |living| .{ .selected = living } else .none;
     }
     var eligible = false;
-    for (0..self.partyCount()) |i| if (self.participates(i) and (self.enemy(enemy_index).target_policy == .any_row or self.partyRow(i) == .front)) {
-        eligible = true;
-        break;
-    };
-    if (!eligible) return null;
-    while (true) for (0..self.partyCount()) |i| {
-        if (!self.participates(i) or (self.enemy(enemy_index).target_policy == .front_first and self.partyRow(i) != .front)) continue;
-        if (self.roll() % 100 >= 51) return i;
-    };
+    if (try self.scanSourceEnemyTarget(self.partyCount() + enemy_index, &eligible)) |target|
+        return .{ .selected = target };
+    return if (eligible) .pending else .none;
 }
 pub fn applyFieldStatuses(self: *State) void {
     for (self.progress.party.items()) |member| {

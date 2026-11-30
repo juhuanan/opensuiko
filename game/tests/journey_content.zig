@@ -776,6 +776,14 @@ test "native field event packet uses the shared party queue unless a room overri
     try std.testing.expectEqualDeep(override, binding.queues);
 }
 
+fn waitForBattleMenu(state: *journey.State) !void {
+    for (0..battle.entrance.cursor_at) |_| {
+        if (state.combat.phase != .entering) break;
+        _ = try state.tickWithFieldEvents(.{}, .{});
+    }
+    try std.testing.expectEqual(.battle_menu, state.combat.phase);
+}
+
 test "package field battle admits a room event after a real step and resumes it after escape" {
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
@@ -839,6 +847,7 @@ test "package field battle admits a room event after a real step and resumes it 
     try std.testing.expectEqual(@as(u8, 6), world.progress.story.scenario.?.scenario[1]);
     try std.testing.expect(state.combat.canLetGo());
     const before_combat = world.scene_ticks;
+    try waitForBattleMenu(&state);
     _ = try state.tickWithFieldEvents(.{}, .{ .down = true });
     _ = try state.tickWithFieldEvents(.{}, .{ .confirm = true });
     try std.testing.expectEqual(.escaped, state.combat.phase);
@@ -1539,6 +1548,7 @@ test "package field battle choices wait for confirmation and select battle or fi
             try std.testing.expect(defeated.scripted_battle == null and defeated.checkpoint == null);
             try std.testing.expectEqualDeep(state.field_state.progress.story, defeated.field_state.progress.story);
             const run_rng = state.combat.random;
+            try waitForBattleMenu(state);
             _ = try state.tickWithFieldEvents(.{}, .{ .down = true });
             _ = try state.tickWithFieldEvents(.{}, .{ .confirm = true });
             try std.testing.expectEqual(.run_refused, state.combat.phase);
@@ -1560,7 +1570,7 @@ test "package field battle choices wait for confirmation and select battle or fi
                     for (0..3) |_| _ = try state.tickWithFieldEvents(.{}, .{ .down = true });
                     _ = try state.tickWithFieldEvents(.{}, .{ .confirm = true });
                 } else {
-                    _ = try state.tickWithFieldEvents(.{}, .{});
+                    _ = try state.tickWithFieldEvents(.{}, .{ .confirm = state.combat.phase == .confirm_round });
                 }
             } else return error.FieldBattleDidNotFinish;
             try std.testing.expectEqual(@as(u32, 12), state.combat.camera_ticks - (finish_started orelse return error.MissingScriptedFinish));

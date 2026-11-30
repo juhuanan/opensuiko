@@ -1,4 +1,3 @@
-const characterFields = @import("../character_fields.zig").capture;
 const std = @import("std");
 const route = @import("route");
 const field_events = @import("field_events");
@@ -68,14 +67,12 @@ test "scripted battle retries defeat and resumes the field event through the Jou
     defer content.deinit();
     const data = try journey.load(allocator, @embedFile("../fixtures/journey.json"), package.value, content.value);
     defer data.deinit();
-    const items = try field.items.load(allocator, field.items.json);
+    const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const inn = try field.inn.load(allocator, field.inn.json);
-    defer inn.deinit();
+    const inn = field.inn.embedded();
     var party: [battle.Party.roster_capacity]battle.Member = undefined;
-    var combat_backing: battle.State = undefined;
-    var journey_state = try journey.State.initEpisode(package.value, data.value, content.value, items.value, inn.value, &party, &combat_backing);
-    const assets = try field_events.Owned.load(allocator, journey_state.field_state.progress.party.values()[0..journey_state.field_state.progress.party.len]);
+    var journey_state = try journey.State.init(package.value, data.value, content.value, items.value, inn, &party, .episode);
+    const assets = try field_events.Owned.load(allocator, party[0..6]);
     defer assets.deinit();
     var binding = assets.binding();
     const commands: []const runtime.Command = &.{
@@ -97,9 +94,6 @@ test "scripted battle retries defeat and resumes the field event through the Jou
     binding.dispatch = null;
     binding.population.schema = "suikoden-scene-population/2";
     binding.population.story_values = &.{.{ .id = "scenario_0001", .storage = .scenario, .byte_index = 1 }};
-    var event_arena = std.heap.ArenaAllocator.init(allocator);
-    defer event_arena.deinit();
-    binding.content = try binding.content.prepare(event_arena.allocator());
     binding.population.programs = &.{.{ .id = "battle_test", .namespace = runtime.schema, .content_id = binding.content.id }};
     binding.population.entities = &.{
         .{
@@ -140,6 +134,9 @@ test "scripted battle retries defeat and resumes the field event through the Jou
             .event = .{ .reference = "battle_stream", .status = .resolved, .program_id = "battle_test" },
         },
     };
+    var event_arena = std.heap.ArenaAllocator.init(allocator);
+    defer event_arena.deinit();
+    binding.content = try binding.content.prepare(event_arena.allocator());
     const state = &journey_state.field_state;
     state.room = package.value.roomIndex(binding.room).?;
     state.x = 208;
@@ -154,24 +151,24 @@ test "scripted battle retries defeat and resumes the field event through the Jou
 
     try std.testing.expectEqual(.running, try session.tick(binding, state, false));
     try std.testing.expectEqual(@as(u8, 2), state.progress.story.scenario.?.scenario[1]);
-    try std.testing.expect(session.queuedBattle() == null);
+    try std.testing.expect(session.queuedBattle(binding) == null);
     try std.testing.expectEqual(.running, try session.tick(binding, state, false));
     try std.testing.expectEqualStrings("area_a_1", session.pending_battle.?);
     const queued = try field_events.Checkpoint.capture(session, state.*);
-    try std.testing.expect(session.takeBattle() != null);
+    try std.testing.expect(session.takeBattle(binding) != null);
     try std.testing.expectError(error.InvalidFieldBattleReceipt, journey_state.attachFieldEvent(&session, &binding));
     try queued.apply(allocator, binding, &session, state);
-    const request = session.queuedBattle().?;
-    try std.testing.expectEqualDeep(request, session.queuedGameplayRequest().?.battle);
+    const request = session.queuedBattle(binding).?;
+    try std.testing.expectEqualDeep(request, session.queuedGameplayRequest(binding).?.battle);
     journey_state.menu.phase = .root;
     try std.testing.expectError(error.GameBusy, journey_state.beginScriptedBattle(&session, binding));
-    try std.testing.expectEqualStrings(request.id, session.queuedBattle().?.id);
+    try std.testing.expectEqualStrings(request.id, session.queuedBattle(binding).?.id);
     journey_state.menu.phase = .closed;
     state.rest_ticks = 1;
     const combat_progress_before = journey_state.combat.progress;
     try std.testing.expectError(error.GameBusy, journey_state.beginScriptedBattle(&session, binding));
-    try std.testing.expectEqualDeep(combat_progress_before, journey_state.combat.progress);
-    try std.testing.expectEqualStrings(request.id, session.queuedBattle().?.id);
+    try std.testing.expect(combat_progress_before.equal(journey_state.combat.progress));
+    try std.testing.expectEqualStrings(request.id, session.queuedBattle(binding).?.id);
     state.rest_ticks = 0;
     const money_before = state.progress.money;
     try journey_state.attachFieldEvent(&session, &binding);
@@ -189,7 +186,7 @@ test "scripted battle retries defeat and resumes the field event through the Jou
     try std.testing.expectError(error.ScriptedBattleNotReady, journey_state.resumeScriptedBattle(&session, binding));
     const inflight = try field_events.Checkpoint.capture(session, state.*);
     try inflight.apply(allocator, binding, &session, state);
-    try std.testing.expect(session.takeBattle() == null);
+    try std.testing.expect(session.takeBattle(binding) == null);
     try std.testing.expectEqual(.running, try session.tick(binding, state, true));
     try std.testing.expectEqual(@as(u8, 2), state.progress.story.scenario.?.scenario[1]);
     var stale = request;
@@ -224,7 +221,7 @@ test "scripted battle retries defeat and resumes the field event through the Jou
     try std.testing.expectEqual(money_before, journey_state.combat.progress.money);
     try std.testing.expectEqualDeep(request, journey_state.scripted_battle.?.request);
     try std.testing.expect(journey_state.field_event.?.session == &session);
-    try std.testing.expect(session.takeBattle() == null);
+    try std.testing.expect(session.takeBattle(binding) == null);
     try std.testing.expectEqual(.running, try session.tick(binding, state, false));
 
     for (0..6000) |_| {
@@ -234,7 +231,7 @@ test "scripted battle retries defeat and resumes the field event through the Jou
                 for (0..3) |_| _ = try journey_state.tickWithFieldEvents(.{}, .{ .down = true });
                 _ = try journey_state.tickWithFieldEvents(.{}, .{ .confirm = true });
             },
-            .victory => _ = try journey_state.tickWithFieldEvents(.{}, .{ .confirm = true }),
+            .confirm_round, .victory => _ = try journey_state.tickWithFieldEvents(.{}, .{ .confirm = true }),
             .defeat, .escaped => return error.UnexpectedScriptedOutcome,
             else => _ = try journey_state.tickWithFieldEvents(.{}, .{}),
         }
@@ -244,10 +241,8 @@ test "scripted battle retries defeat and resumes the field event through the Jou
     const other = try allocator.create(field_events.Session);
     defer allocator.destroy(other);
     other.* = session;
-    _ = journey_state.tick(.{ .field = .{ .action = true } }, .{ .confirm = true, .restart = true });
     try std.testing.expectError(error.ScriptedBattleFieldMismatch, journey_state.resumeScriptedBattle(other, binding));
-    try std.testing.expect(state.progress == journey_state.progress());
-    try journey_state.resumeScriptedBattle(&session, binding);
+    _ = try journey_state.tickWithFieldEvents(.{ .field = .{ .action = true } }, .{ .confirm = true, .restart = true });
     try std.testing.expectEqual(.field, journey_state.mode);
     try std.testing.expect(earned > 0);
     try std.testing.expectEqual(money_before + earned, state.progress.money);
@@ -264,7 +259,7 @@ test "scripted battle retries defeat and resumes the field event through the Jou
     state.progress.story.scenario = try runtime.StoryState.init(&.{binding.content});
     try std.testing.expect(try session.beginOrdinary(binding, state.*, 13, null));
     const escape_money = state.progress.money;
-    const escape_experience = characterFields("experience", journey_state.combat.progress.party);
+    const escape_experience = journey_state.combat.activeCharacters().experience;
     try journey_state.attachFieldEvent(&session, &binding);
     _ = try journey_state.tickWithFieldEvents(.{}, .{});
     try std.testing.expectEqual(.field, journey_state.mode);
@@ -272,6 +267,8 @@ test "scripted battle retries defeat and resumes the field event through the Jou
     _ = try journey_state.tickWithFieldEvents(.{}, .{});
     try std.testing.expectEqual(.battle, journey_state.mode);
     try std.testing.expect(journey_state.combat.canLetGo());
+    for (0..battle.entrance.cursor_at) |_| _ = try journey_state.tickWithFieldEvents(.{}, .{});
+    try std.testing.expectEqual(.battle_menu, journey_state.combat.phase);
     _ = try journey_state.tickWithFieldEvents(.{}, .{ .down = true });
     _ = try journey_state.tickWithFieldEvents(.{}, .{ .confirm = true });
     try std.testing.expectEqual(.escaped, journey_state.combat.phase);
@@ -281,7 +278,7 @@ test "scripted battle retries defeat and resumes the field event through the Jou
     try std.testing.expectEqual(@as(u32, 0), journey_state.combat.reward_received);
     try std.testing.expectEqual(.field, journey_state.mode);
     try std.testing.expectEqual(escape_money, state.progress.money);
-    try std.testing.expectEqual(escape_experience, characterFields("experience", journey_state.combat.progress.party));
+    try std.testing.expectEqual(escape_experience, journey_state.combat.activeCharacters().experience);
     try std.testing.expect(!state.progress.story.forest_battle_one_won);
     try std.testing.expectError(error.MissingScriptedBattleRequest, journey_state.resumeScriptedBattle(&session, binding));
     _ = try journey_state.tickWithFieldEvents(.{}, .{});

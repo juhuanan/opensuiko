@@ -515,7 +515,7 @@ test "Viktor's back-row short weapon disables Attack in manual and suggested com
     try equal(@as(usize, 0), session.battle.actions[3].?.attack);
 }
 
-test "queued attacks recheck reach after formation changes without damaging an unreachable enemy" {
+test "queued normal attacks keep a live target after the attacker's formation changes" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
@@ -529,20 +529,23 @@ test "queued attacks recheck reach after formation changes without damaging an u
     session.battle.phase = .confirm_round;
     session.tick(.{ .confirm = true });
     try session.battle.swapFormation(0, 3);
-    var blocked = false;
+    try expect(!session.battle.canAttackTarget(3, 0));
+    var attacked = false;
     for (0..5000) |_| {
         if (session.battle.active) |effect| if (effect.actor == 3) {
-            try equal(.unavailable, effect.kind);
-            blocked = true;
+            try equal(.attack, effect.kind);
+            try equal(session.battle.partyCount(), effect.target);
+            attacked = true;
         };
         if (session.battle.phase != .resolving) break;
         session.tick(.{});
     }
-    try expect(blocked);
-    try std.testing.expectEqualSlices(u16, &.{ 18, 18, 18 }, session.battle.enemy_hp[0..3]);
+    try expect(attacked);
+    try expect(session.battle.enemy_hp[0] < 18);
+    try std.testing.expectEqualSlices(u16, &.{ 18, 18 }, session.battle.enemy_hp[1..3]);
 }
 
-test "medium attacks skip enemy back rows and cannot retarget there after the front target falls" {
+test "queued normal attacks retarget the first surviving rear enemy after the front target falls" {
     const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
@@ -564,9 +567,15 @@ test "medium attacks skip enemy back rows and cannot retarget there after the fr
     session.tick(.{ .confirm = true });
     session.battle.enemy_hp[1] = 0;
     try resolve(&session);
-    try std.testing.expectEqualSlices(u16, &.{ 18, 0, 18 }, session.battle.enemy_hp[0..3]);
+    try expect(session.battle.enemy_hp[0] < 18);
+    try std.testing.expectEqualSlices(u16, &.{ 0, 18 }, session.battle.enemy_hp[1..3]);
+    try equal(@as(i8, @intCast(session.battle.partyCount() + 1)), session.battle.last_targets[0]);
     session.battle.choose(0);
     try expect(!session.battle.picker.enabled[0]);
+
+    session.battle.double_beat_pending[0] = true;
+    session.battle.characterMut(0).rune = session.battle.content.systems.?.runeIndex("double-beat").?;
+    try equal(@as(?usize, 2), session.battle.nextDoubleBeatTarget(0, 0));
 }
 
 test "checkpoint restores attack availability from saved formation and first living member" {
@@ -676,6 +685,7 @@ test "battle menu Fight, Run and Let go agree with original decisions and backtr
     session.tick(.{ .confirm = true });
     try equal(.escaped, session.battle.phase);
     try expect(session.battle.released_enemies);
+    for (session.battle.actions[0..session.battle.partyCount()]) |action| try equal(.defend, action.?);
     try equal(@as(u32, 350), session.battle.progress.money);
     try equal(@as([6]u32, @splat(0)), session.battle.activeCharacters().experience);
     session.start(10);
@@ -696,6 +706,8 @@ test "battle menu Fight, Run and Let go agree with original decisions and backtr
     session.battle.content = content.value;
     session.start(0);
     for (0..3) |_| session.tick(.{ .down = true });
+    session.tick(.{ .confirm = true });
+    try equal(.confirm_round, session.battle.phase);
     session.tick(.{ .confirm = true });
     try equal(.resolving, session.battle.phase);
     for (session.battle.actions[0..6], 0..) |action, i| {

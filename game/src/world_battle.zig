@@ -306,6 +306,7 @@ pub const Adapter = struct {
         tx.fingerprint = try combat_session.fingerprint(source);
         const receipt_text = try std.fmt.bufPrint(&tx.receipt_buffer, "{d}", .{receipt});
         tx.session = try combat_session.Session.begin(.{ .id = "world_encounter", .receipt = receipt_text, .content_id = link.content.id, .encounter_id = id, .content_fingerprint = &tx.fingerprint }, source, tx.scratch[0..combat.partyCount()], draws);
+        tx.session.state.beginEntrance();
         self.transaction = tx;
         combat.* = tx.session.state;
     }

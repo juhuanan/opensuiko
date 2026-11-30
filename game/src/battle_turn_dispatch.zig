@@ -15,7 +15,6 @@ const camera = @import("battle_camera");
 const types_mod = @import("battle_types.zig");
 const State = battle.State;
 const priority = damage_rules.priority;
-const Action = types_mod.Action;
 const Coordinator = types_mod.Coordinator;
 const antSpecial = types_mod.antSpecial;
 
@@ -154,7 +153,6 @@ pub fn startSpellAction(self: *State, actor: usize, cast: anytype) ActionStart {
         instance.flicker_phase = @truncate(self.presentation_tick);
         self.actor_camera = controller;
         self.active.?.scene = instance;
-        self.source_camera_return = null;
     };
     self.beginCastPresentation(spell.id);
     return .started;
@@ -395,28 +393,15 @@ pub fn nextAction(self: *State) void {
         self.rocDecision(actor);
         return;
     }
-    if (self.content.world_art != null and actor < self.partyCount()) {
+    if (actor >= self.partyCount()) {
+        _ = ordinaryEnemyDecision(self, actor);
+        return;
+    }
+    if (self.content.world_art != null) {
         self.replay_unsupported = .coordinator_action;
         return;
     }
-    var enemy_special = false;
-    const action: Action = if (actor < self.partyCount()) self.actions[actor].? else blk: {
-        const target = self.chooseEnemyTarget(actor - self.partyCount()) orelse {
-            self.active = .{ .actor = actor, .target = actor, .kind = .unavailable };
-            return;
-        };
-        enemy_special = self.enemy(actor - self.partyCount()).action_policy == .ant_double_strike and antSpecial(self.roll());
-        if (self.replay_exhausted) return;
-        if (!enemy_special and self.enemy(actor - self.partyCount()).action_policy == .ant_double_strike) {
-            if (self.unite_actors) |bundle| if (bundle.counterPacket()) |packet| {
-                if (packet.meleeEnemy(self.enemy(actor - self.partyCount()).id) != null) {
-                    _ = self.sourceEnemyAttack(actor, target);
-                    return;
-                }
-            };
-        }
-        break :blk .{ .attack = target };
-    };
+    const action = self.actions[actor].?;
     switch (action) {
         .assist => |owner| {
             if (owner >= self.partyCount() or !self.acted[owner]) self.replay_unsupported = .coordinator_action;
@@ -443,9 +428,52 @@ pub fn nextAction(self: *State) void {
         },
         .defend => self.active = .{ .actor = actor, .target = actor, .kind = .defend },
         .item => |item| self.active = .{ .actor = actor, .target = item.target, .kind = .item, .item_id = item.id },
-        .attack => |requested| self.beginAttack(actor, requested, enemy_special, null),
+        .attack => |requested| self.beginAttack(actor, requested, false, null),
     }
 }
+
+/// Each decision update scans the eligible party members once.
+pub fn ordinaryEnemyDecision(self: *State, actor: usize) bool {
+    self.pending_enemy_actor = null;
+    const enemy_index = actor - self.partyCount();
+    const enemy = self.enemy(enemy_index);
+    if (enemy.target_policy == .random and self.coordinator != null) {
+        for (0..self.partyCount()) |member| if (self.coordinatorLocked(member)) return false;
+    }
+    const selection = self.chooseEnemyTarget(enemy_index) catch return false;
+    const target = switch (selection) {
+        .selected => |member| member,
+        .pending => {
+            self.acted[actor] = false;
+            // The coordinator retries its dispatch stage. The simpler round runner
+            // needs the actor ID so it can retry without rolling initiative again.
+            if (self.coordinator == null) self.pending_enemy_actor = actor;
+            return false;
+        },
+        .none => {
+            self.acted[actor] = true;
+            if (self.coordinator) |*clock| clock.completed = true;
+            return true;
+        },
+    };
+    const ant = enemy.action_policy == .ant_double_strike;
+    const special = ant and antSpecial(self.roll());
+    if (self.replay_exhausted) return false;
+    if (ant and !special) {
+        if (self.unite_actors) |bundle| if (bundle.counterPacket()) |packet| {
+            if (packet.meleeEnemy(enemy.id) != null) {
+                self.acted[actor] = self.sourceEnemyAttack(actor, target);
+                return self.acted[actor];
+            }
+        };
+    }
+    self.beginAttack(actor, target, special, null);
+    if (self.replay_exhausted or self.replay_unsupported != null) return false;
+    if (self.coordinator) |clock| self.active.?.started_at = clock.elapsed -| 1;
+    self.acted[actor] = true;
+    return true;
+}
+
 pub fn commanderDecision(self: *State, actor: usize) void {
     self.pending_enemy_actor = null;
     if (self.enemy(actor - self.partyCount()).action_policy == .source_commander and !self.hasSourceCommander(actor)) {

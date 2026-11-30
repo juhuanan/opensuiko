@@ -4,6 +4,7 @@ const damage_rules = @import("battle_damage");
 const field = @import("field");
 const menu = @import("game");
 const battle_systems = @import("battle_systems");
+const camera = @import("battle_camera");
 const unite_systems = battle_systems.unite;
 const combat_effects = @import("combat_systems").effects;
 
@@ -81,6 +82,7 @@ pub const Battlefield = types_mod.Battlefield;
 pub const UniteGraphicPose = types_mod.UniteGraphicPose;
 pub const UniteGraphic = types_mod.UniteGraphic;
 pub const Phase = types_mod.Phase;
+pub const entrance = @import("battle_entrance.zig");
 pub const BattleOutcome = types_mod.BattleOutcome;
 pub const BattleCompletion = types_mod.BattleCompletion;
 pub const TemporaryStats = types_mod.TemporaryStats;
@@ -129,10 +131,9 @@ pub const State = struct {
     trick_wave: ?struct { owner: usize, wave: unite_trick.State, updated_at: ?u32 = null } = null,
     martial_queue: ?struct { owner: usize, queue: unite_queue.State, updated_at: ?u32 = null } = null,
     actor_node_angles: [12][3]i16 = @splat(@splat(0)),
-    source_camera_hold: ?@import("battle_camera").Block = null,
-    source_camera_return: ?struct { from: @import("battle_camera").Block, started: u32 } = null,
+    source_camera_hold: ?camera.Block = null,
     unite_trails: [6]UniteTrailState = @splat(.{}),
-    actor_camera: ?@import("battle_camera").ActorController = null,
+    actor_camera: ?camera.ActorController = null,
     replay_draws: ?*systems.Draws = null,
     replay_exhausted: bool = false,
     replay_unsupported: ?enum { enemy_policy, missing_protection, coordinator_action, phero_fallback } = null,
@@ -185,6 +186,7 @@ pub const State = struct {
     actor: usize = 0,
     selection: usize = 0,
     picker: menu.Picker,
+    command_menu: battle_turn_tick_mod.CommandMenu = .{},
     actions: [6]?Action = @splat(null),
     enemy_hp: [6]u16 = .{ 0, 0, 0, 0, 0, 0 },
     acted: [12]bool = @splat(false),
@@ -367,10 +369,21 @@ pub const State = struct {
     pub const uniteTargetReleaseTick = battle_unite_playback_host_mod.uniteTargetReleaseTick;
     pub const advanceActorCamera = battle_unite_playback_host_mod.advanceActorCamera;
     pub fn requestRoundCamera(self: *State, choice: u8, updates: u16) !void {
-        const camera = @import("battle_camera");
         if (self.actor_camera == null) self.actor_camera = try camera.ActorController.init(layout.cameraForTransition(self));
         try self.actor_camera.?.requestBlock(camera.round_cameras[choice], updates);
     }
+
+    pub fn returnToFormationCamera(self: *State) void {
+        // An interrupted camera move retains its fractional position for the return.
+        if (self.actor_camera == null) {
+            const held = self.source_camera_hold orelse return;
+            self.actor_camera = camera.ActorController.init(held) catch unreachable;
+        }
+        self.source_camera_hold = null;
+        self.actor_camera.?.requestBlock(camera.formation_view, camera.recenter_updates) catch unreachable;
+    }
+
+    pub const requestCriticalCamera = battle_coordinator_mod.requestCriticalCamera;
 
     pub const issueUniteCameraRequests = battle_unite_playback_host_mod.issueUniteCameraRequests;
     pub const uniteHandoffTick = battle_unite_playback_host_mod.uniteHandoffTick;
@@ -434,7 +447,7 @@ pub const State = struct {
     pub const canEscape = battle_stats_mod.canEscape;
     pub const canLetGo = battle_stats_mod.canLetGo;
     pub const runSucceeds = battle_stats_mod.runSucceeds;
-    pub const enterRoundMenu = battle_stats_mod.enterRoundMenu;
+    pub const enterRoundMenu = battle_turn_tick_mod.enterRoundMenu;
     pub const openAfterRound = battle_coordinator_mod.openAfterRound;
     pub const stats = battle_stats_mod.stats;
     pub const withTemporaryStats = battle_stats_mod.withTemporaryStats;
@@ -449,6 +462,7 @@ pub const State = struct {
     pub const enemyRow = battle_stats_mod.enemyRow;
     pub const weaponRange = battle_stats_mod.weaponRange;
     pub const canStartAttack = battle_stats_mod.canStartAttack;
+    pub const hasAttackAnimation = battle_stats_mod.hasAttackAnimation;
     pub const combatOutcome = battle_stats_mod.combatOutcome;
     pub const canAttackTarget = battle_stats_mod.canAttackTarget;
     pub const firstAttackTarget = battle_stats_mod.firstAttackTarget;
@@ -492,6 +506,7 @@ pub const State = struct {
     pub const enemySourceSlot = battle_gear_runes_mod.enemySourceSlot;
     pub const firstLiving = battle_gear_runes_mod.firstLiving;
     pub const startEncounter = battle_turn_tick_mod.startEncounter;
+    pub const beginEntrance = battle_turn_tick_mod.beginEntrance;
     pub const choose = battle_turn_tick_mod.choose;
     pub const canSelectItem = battle_turn_tick_mod.canSelectItem;
     pub const canSelectSpell = battle_turn_tick_mod.canSelectSpell;
@@ -566,12 +581,13 @@ pub const State = struct {
     pub const finishEnemyWaveActors = battle_enemy_wave_host_mod.finishEnemyWaveActors;
     pub const scanSourceEnemyTarget = battle_actions_mod.scanSourceEnemyTarget;
     pub const nextAction = battle_turn_dispatch_mod.nextAction;
+    pub const ordinaryEnemyDecision = battle_turn_dispatch_mod.ordinaryEnemyDecision;
     pub const commanderDecision = battle_turn_dispatch_mod.commanderDecision;
     pub const coordinatorLocked = battle_coordinator_mod.coordinatorLocked;
     pub const coordinatorActed = battle_coordinator_mod.coordinatorActed;
     pub const primaryEffectBusy = battle_coordinator_mod.primaryEffectBusy;
     pub const coordinatorChoice = battle_coordinator_mod.coordinatorChoice;
-    pub const retireDefeatedEnemyTurn = battle_coordinator_mod.retireDefeatedEnemyTurn;
+    pub const skipInactiveEnemyTurn = battle_coordinator_mod.skipInactiveEnemyTurn;
     pub const advanceCoordinator = battle_coordinator_mod.advanceCoordinator;
     pub const advanceBattleCompletion = battle_coordinator_mod.advanceBattleCompletion;
     pub const beginMedicine = battle_coordinator_mod.beginMedicine;

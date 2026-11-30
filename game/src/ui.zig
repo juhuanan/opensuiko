@@ -50,7 +50,7 @@ pub const Context = struct {
         const source = self.source orelse return self.panel(x, y, w, h);
         const font = source.font;
         const atlas = source.atlas;
-        const corner: i32 = 12;
+        const corner = @min(12, @divTrunc(@min(w, h), 2));
         drawPiece(atlas, font.piece(.center).?.rect, x + corner, y + corner, w - corner * 2, h - corner * 2);
         drawPiece(atlas, font.piece(.top).?.rect, x + corner, y, w - corner * 2, corner);
         drawPiece(atlas, font.piece(.bottom).?.rect, x + corner, y + h - corner, w - corner * 2, corner);

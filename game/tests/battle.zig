@@ -429,31 +429,26 @@ test "three source encounters load and trial state starts independently" {
     try std.testing.expectEqual(.command, state.phase);
 }
 
-test "battle layout shadowLayout tracks actor ground XY and eases action camera cleanly" {
+test "ordinary hits and misses keep the round camera while the shadow follows the attacker" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/demo_batch.json"));
     defer parsed.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, rules.value, &members, 17);
-    state.camera_ticks = 300;
-    const base_cam = battle.layout.currentCamera(state);
-    state.active = .{ .actor = 0, .target = 6, .kind = .attack, .started_at = 0 };
-    const duration = state.actionDuration();
-
-    state.action_ticks = 0;
-    try std.testing.expectEqualDeep(base_cam, battle.layout.currentCamera(state));
-
-    state.action_ticks = 6;
-    const mid_cam = battle.layout.currentCamera(state);
-    try std.testing.expect(mid_cam.focus[0] != base_cam.focus[0]);
-
-    state.action_ticks = 18;
-    const peak_cam = battle.layout.currentCamera(state);
-    try std.testing.expectEqualDeep(@import("battle_camera").attack_party, peak_cam);
-
-    state.action_ticks = duration;
-    try std.testing.expectEqualDeep(base_cam, battle.layout.currentCamera(state));
+    for (@import("battle_camera").round_cameras) |view| {
+        state.actor_camera = try .init(view);
+        for ([_]battle.Effect{
+            .{ .actor = 6, .target = 0, .kind = .miss },
+            .{ .actor = 0, .target = 6, .kind = .attack },
+        }) |effect| {
+            state.active = effect;
+            for ([_]u16{ 0, 12, state.impactTick(), state.actionDuration() }) |tick| {
+                state.action_ticks = tick;
+                try std.testing.expectEqualDeep(view, battle.layout.currentCamera(state));
+            }
+        }
+    }
 
     // Shadow tracks the acting character on the floor plane instead of staying pinned at home.
     state.action_ticks = 14;
@@ -674,6 +669,109 @@ test "cancel target, item target, earlier actor, round and quit without mutating
     state.tick(.{ .left = true });
     state.tick(.{ .confirm = true });
     try std.testing.expect(state.quit_requested);
+}
+
+test "battle command flow follows formation through sleep, Unite and backtracking" {
+    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
+    defer content.deinit();
+    const rules = try field.items.load(allocator, field.items.zon);
+    defer rules.deinit();
+    var members: [6]battle.Member = undefined;
+    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    state.setFormation(.{ 3, 2, 0, 1, 5, 4 });
+    members[3].hp = 0;
+    state.asleep[0] = 1;
+    state.departed[4] = true;
+    state.enterRoundMenu();
+    state.tick(.{ .confirm = true });
+    try std.testing.expectEqual(@as(usize, 2), state.actor);
+    try choose(&state, .unite);
+    state.tick(.{ .confirm = true });
+    try std.testing.expectEqual(@as(usize, 2), state.actions[1].?.assist);
+    try std.testing.expectEqual(@as(usize, 5), state.actor);
+    try choose(&state, .defend);
+    try std.testing.expectEqual(.confirm_round, state.phase);
+
+    state.tick(.{ .cancel = true });
+    try std.testing.expectEqual(@as(usize, 5), state.actor);
+    try std.testing.expectEqual(.defend, state.picker.selected);
+    state.tick(.{ .cancel = true });
+    try std.testing.expectEqual(@as(usize, 0), state.actor);
+    try std.testing.expectEqual(.defend, state.picker.selected);
+    state.tick(.{ .cancel = true });
+    try std.testing.expectEqual(@as(usize, 2), state.actor);
+    try std.testing.expectEqual(.unite, state.picker.selected);
+    try std.testing.expect(state.actions[1] == null);
+
+    try choose(&state, .defend);
+    for ([_]usize{ 0, 1, 5 }) |member| {
+        try std.testing.expectEqual(member, state.actor);
+        try choose(&state, .defend);
+    }
+    try std.testing.expectEqual(.confirm_round, state.phase);
+}
+
+test "battle command flow keeps a disabled previous item on Defend and handles an all-asleep party" {
+    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
+    defer content.deinit();
+    const rules = try field.items.load(allocator, field.items.zon);
+    defer rules.deinit();
+    var members: [6]battle.Member = undefined;
+    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    state.tick(.{ .confirm = true });
+    state.tick(.{ .confirm = true });
+    try choose(&state, .item);
+    state.tick(.{ .confirm = true });
+    state.tick(.{ .confirm = true });
+    try std.testing.expectEqual(@as(usize, 1), state.actor);
+    members[0].inventory.slots = @splat(null);
+    state.tick(.{ .cancel = true });
+    try std.testing.expect(state.picker.enabled[0]);
+    try std.testing.expectEqual(.defend, state.picker.selected);
+
+    state.asleep = @splat(1);
+    state.enterRoundMenu();
+    state.tick(.{ .confirm = true });
+    try std.testing.expectEqual(.confirm_round, state.phase);
+    const random = state.random;
+    state.tick(.{ .cancel = true });
+    try std.testing.expectEqual(.command, state.phase);
+    try std.testing.expectEqual(@as(usize, 5), state.actor);
+    try std.testing.expectEqualDeep(random, state.random);
+    try choose(&state, .defend);
+    state.tick(.{ .confirm = true });
+    for (state.acted[0..state.partyCount()]) |acted| try std.testing.expect(acted);
+}
+
+test "battle command flow lets the player review or cancel Free Will before combat starts" {
+    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
+    defer content.deinit();
+    const rules = try field.items.load(allocator, field.items.zon);
+    defer rules.deinit();
+    var members: [6]battle.Member = undefined;
+    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    state.tick(.{ .confirm = true });
+    const random = state.random;
+    const enemy_hp = state.enemy_hp;
+    for (0..3) |choice| {
+        state.tick(.{ .up = true });
+        state.tick(.{ .confirm = true });
+        try std.testing.expectEqual(.confirm_round, state.phase);
+        try std.testing.expect(state.yes);
+        try std.testing.expect(state.actions[0].? == .attack);
+        state.tick(.{});
+        try std.testing.expectEqualDeep(random, state.random);
+        try std.testing.expectEqual(enemy_hp, state.enemy_hp);
+        if (choice == 2) break;
+        if (choice == 0) state.tick(.{ .cancel = true }) else {
+            state.tick(.{ .down = true });
+            state.tick(.{ .confirm = true });
+        }
+        try std.testing.expectEqual(.battle_menu, state.phase);
+        for (state.actions) |action| try std.testing.expect(action == null);
+    }
+    state.tick(.{ .confirm = true, .cancel = true });
+    try std.testing.expectEqual(.resolving, state.phase);
 }
 
 fn finishRound(state: *battle.State) !void {
@@ -1022,20 +1120,47 @@ test "battle fixtures carry the source 2x3 party table" {
     }
 }
 
-test "battle camera ticks change the actor scale and settle" {
+test "battle entrance wipe follows the field perimeter and original sine samples" {
+    const entrance = battle.entrance;
+    try std.testing.expectEqual(@as(?i32, 0), entrance.wipeRadius(1));
+    try std.testing.expectEqual(@as(?i32, 240), entrance.wipeRadius(61));
+    try std.testing.expectEqual(@as(?i32, null), entrance.wipeRadius(62));
+    const corner = entrance.spoke(5, entrance.wipeRadius(30).?);
+    try std.testing.expectEqual(entrance.Point{ .x = 0, .y = 0 }, corner.edge);
+    try std.testing.expectEqual(entrance.Point{ .x = 78, .y = 38 }, corner.inner);
+
+    // Reference from the original 32 × 24 perimeter steps and the folded quarter-sine table.
+    var hash = std.crypto.hash.sha2.Sha256.init(.{});
+    for (0..62) |tick| {
+        const radius = entrance.wipeRadius(@intCast(tick)).?;
+        for (0..41) |i| {
+            const spoke = entrance.spoke(i, radius);
+            for ([_]i32{ spoke.edge.x, spoke.edge.y, spoke.inner.x, spoke.inner.y }) |coordinate| {
+                var bytes: [2]u8 = undefined;
+                std.mem.writeInt(i16, &bytes, @intCast(coordinate), .little);
+                hash.update(&bytes);
+            }
+        }
+    }
+    try std.testing.expectEqualStrings("109f6bba2a779d3136d8ad17ff79581b9cac7dd01ac4be533109a02f64195586", &std.fmt.bytesToHex(hash.finalResult(), .lower));
+}
+
+test "first command menu holds the centered formation camera through idle input and retry" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
     defer parsed.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [2]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, rules.value, &members, 17);
-    state.camera_ticks = 0;
-    const intro = battle.layout.actorLayout(state, 0).scale;
-    state.camera_ticks = 200;
-    const settled = battle.layout.actorLayout(state, 0).scale;
-    try std.testing.expect(intro > settled);
-    try std.testing.expectApproxEqAbs(@as(f32, 2.375), intro, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, 1.875), settled, 0.001);
+    state.actor_camera = try .init(@import("battle_camera").attack_party);
+    state.startEncounter();
+    for (0..201) |_| {
+        const origin = battle.layout.worldPoint(state, .{ .x = 0, .y = 0, .z = 0 });
+        try std.testing.expectEqual(@as(f32, 320), origin.x);
+        try std.testing.expectEqual(@as(f32, 240), origin.y);
+        try std.testing.expectEqual(@as(f32, 2), battle.layout.actorLayout(state, 0).scale);
+        state.tick(.{});
+    }
 }
 
 test "source enemy table occupies the leading roster slots" {
@@ -1282,6 +1407,25 @@ test "world drawing and overlays share the action camera at early and late dispa
     state.active.?.started_at = 0;
     state.action_ticks = 7;
     try std.testing.expectEqualDeep(scene.camera, battle.layout.sceneArt(state).camera);
+}
+
+test "Roc battle camera keeps Hero's sprite scale during his approach" {
+    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
+    defer parsed.deinit();
+    const art = try battle.world_art.load(allocator, @embedFile("fixtures/world_roc_art.json"));
+    defer art.deinit();
+    const items = try field.items.load(allocator, field.items.zon);
+    defer items.deinit();
+    var members: [6]battle.Member = undefined;
+    var state = try battle.State.init(parsed.value, items.value, &members, 17);
+    state.content.world_art = art.value;
+    const home = battle.layout.actorLayout(state, 0);
+    state.party_strikes[0] = .{ .actor = 0, .target = 6, .ticks = 66 };
+    const approach = battle.layout.actorLayout(state, 0);
+    try std.testing.expect(approach.point.depth != home.point.depth);
+    try std.testing.expectEqual(home.scale, approach.scale);
+    state.actor_sizes[0] = 2048;
+    try std.testing.expectEqual(home.scale / 2, battle.layout.actorLayout(state, 0).scale);
 }
 
 test "native Drops geometry agrees with independently exported source vectors" {
@@ -1552,8 +1696,8 @@ test "imported spells dispatch normally apply once at source impact and return t
         try std.testing.expect(if (spell == 0) state.hp(target) < hp else state.hp(target) > hp);
         try std.testing.expectEqual(@as(u8, 8), state.progress.party.at(0).rune_charges[0]);
         const after = state.hp(target);
-        state.enterRoundMenu();
-        state.camera_ticks += 30;
+        state.openAfterRound();
+        for (0..31) |_| state.tick(.{});
         try std.testing.expectEqualDeep(battle.drops.initial_camera, battle.layout.currentCamera(state));
         for (0..10) |_| state.tick(.{});
         try std.testing.expectEqual(after, state.hp(target));
@@ -3195,7 +3339,7 @@ test "legacy battle completion waits for playback before dispatch and allows def
     try std.testing.expect(!state.rewards_committed);
 }
 
-test "coordinated battle completion waits for revival and playback before the 31-tick victory delay" {
+test "victory camera recenters during the 31-tick wait after revival and playback" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
@@ -3205,6 +3349,8 @@ test "coordinated battle completion waits for revival and playback before the 31
     for (state.progress.party.items()) |member| member.hp = 0;
     @memset(state.enemy_hp[0..state.enemyCount()], 0);
     state.phase = .resolving;
+    const close = @import("battle_camera").round_cameras[2];
+    state.actor_camera = try .init(close);
     state.coordinator = .{ .stage = .round_ready, .current_actor = 0, .elapsed = 7 };
     state.action_ticks = 7;
     state.revivals[0] = .{ .started_at = state.camera_ticks, .origin = .{ .x = 0, .y = 0, .z = 0 }, .screen_offset = .{ 0, 0 }, .original_status = .healthy };
@@ -3217,11 +3363,14 @@ test "coordinated battle completion waits for revival and playback before the 31
     state.resolveTick();
     try std.testing.expectEqual(.round_ready, state.coordinator.?.stage);
     try std.testing.expectEqual(@as(u16, 7), state.action_ticks);
+    try std.testing.expectEqualDeep(close, battle.layout.currentCamera(state));
 
     state.unite_returns[0] = null;
     state.resolveTick();
     try std.testing.expectEqual(.victory_wait, state.coordinator.?.stage);
     try std.testing.expectEqual(@as(u16, 8), state.action_ticks);
+    const first_step = battle.layout.currentCamera(state);
+    try std.testing.expect(first_step.scale[0] < close.scale[0] and first_step.scale[0] > 4096);
     const balance = state.progress.money;
     const random = state.random;
     for (0..30) |_| {
@@ -3231,6 +3380,7 @@ test "coordinated battle completion waits for revival and playback before the 31
     }
     try std.testing.expectEqual(balance, state.progress.money);
     try std.testing.expectEqualDeep(random, state.random);
+    try std.testing.expectEqualDeep(@import("battle_camera").formation_view, battle.layout.currentCamera(state));
     state.resolveTick();
     try std.testing.expectEqual(battle.Phase.victory, state.phase);
     try std.testing.expectEqual(balance + state.enemy(0).money, state.progress.money);

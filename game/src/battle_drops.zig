@@ -23,7 +23,7 @@ pub fn parameters(update: u16) Parameters {
     const e = std.math.clamp(n - 246, 0, 60);
     return .{ .caster_visible = n > 0 and n < 96, .targets_visible = n > 96 and n < 306, .caster_scale = 1 + 64 * a + 128 * b, .intensity = @truncate(@as(u32, @bitCast((8192 * a - 16384 * b + 5779 * c - 8669 * e) >> 12))), .spread = (1 + 186413 * c - 279620 * e) >> 12, .column_top = -5 - 3 * d, .wash = .{ 0, @intCast(@max(0, (2048 * a - 2184 * e) >> 12)), @intCast(@max(0, (4096 * a - 4369 * e) >> 12)) }, .orbit_updates = @max(n - 96, 0), .healed = n == 306 };
 }
-pub const initial_camera = camera.Block{ .focus = .{ 0, 0, 0 }, .angles = .{ -768, 0, 608 }, .translation = .{ 0, 0, 1024 }, .scale = .{ 4096, 4096, 4096 } };
+pub const initial_camera = camera.formation_view;
 pub fn cameraAt(update: u16) camera.Block {
     var result = initial_camera;
     const target = camera.attack_party;

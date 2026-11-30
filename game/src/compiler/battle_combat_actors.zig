@@ -19,6 +19,20 @@ pub const main_base: u32 = ir.main_base;
 pub const area_base: u32 = 0x80080000;
 pub const battle_bin_base: u32 = 0x800AA000;
 
+pub const RocklandPatrol = struct {
+    pub const path = "DATA/01_AREA.A/VA2.BIN";
+    pub const base: u32 = 0x80010000;
+    pub const directory_offset: usize = 0x80050604 - base;
+    pub const ids = [_][]const u8{ "empire_soldier_1", "empire_soldier_2", "empire_soldier_3" };
+
+    pub fn records(room: []const u8) ![ids.len]usize {
+        const table = try battle_ground.ptr(room, directory_offset + 12, base);
+        var offsets: [ids.len]usize = undefined;
+        for (&offsets, 1..) |*offset, local_id| offset.* = try battle_ground.ptr(room, table + 4 * local_id, base);
+        return offsets;
+    }
+};
+
 pub const PhysicalTechniqueId = enum { boar, clone, falcon, hate, shrike, trick };
 
 pub const PhysicalInitialCamera = struct {
@@ -326,9 +340,15 @@ const recipient_order = [_]EnemySpec{
 const ResolvedEnemy = struct {
     spec: EnemySpec,
     raw: []const u8,
+    base: u32 = area_base,
     record_off: usize,
     section_off: usize,
     anim_table_end_opt: ?usize,
+
+    fn script(self: ResolvedEnemy, allocator: std.mem.Allocator, table: usize, slot: usize) ![]ir.RawOp {
+        const start = try battle_ground.ptr(self.raw, table + 4 * slot, self.base);
+        return ir.stream(allocator, self.raw, start, table, self.base);
+    }
 };
 
 fn resolveRecipientEnemies(allocator: std.mem.Allocator, files: *DiscFileCache) ![]const ResolvedEnemy {
@@ -780,7 +800,22 @@ fn buildCounterActors(
         try lib.mergeResource(res);
     }
 
-    // 3. Enemies (first 21: A/B/C + LATER_ENEMIES)
+    // The room soldiers use the same reaction script table as the area enemies.
+    var reaction_enemies: std.ArrayList(ResolvedEnemy) = .empty;
+    try reaction_enemies.appendSlice(arena, enemies);
+    const room = try files.get(RocklandPatrol.path);
+    for (RocklandPatrol.ids, try RocklandPatrol.records(room), 1..) |id, record, local_id| {
+        if (readU16(room, record + 0x26) & 3 == 0) continue;
+        try reaction_enemies.append(arena, .{
+            .spec = .{ .id = id, .region = 'a', .area_path = RocklandPatrol.path, .native_id = @intCast(local_id), .is_later = false },
+            .raw = room,
+            .base = RocklandPatrol.base,
+            .record_off = record,
+            .section_off = try battle_ground.ptr(room, record + 44, RocklandPatrol.base),
+            .anim_table_end_opt = null,
+        });
+    }
+
     var counter_enemies: std.ArrayList(CounterEnemy) = .empty;
     var parry_defenders: std.ArrayList(ParryDefender) = .empty;
     var melee_enemies: std.ArrayList(MeleeEnemy) = .empty;
@@ -794,7 +829,7 @@ fn buildCounterActors(
     const crow_eff = [_]ir.LocalEffect{.{ .mode = 1, .slot = 5, .id = "crow_dive" }};
     const boar_eff = [_]ir.LocalEffect{.{ .mode = 2, .slot = 5, .id = "recipient_spin" }};
 
-    for (enemies) |e| {
+    for (reaction_enemies.items) |e| {
         const eid = e.spec.id;
         const feat = readU16(e.raw, e.record_off + 0x26);
         const counterable = (feat & 1) != 0;
@@ -822,12 +857,12 @@ fn buildCounterActors(
             &.{};
 
         const tab_va = readU32(e.raw, e.record_off + 40);
-        const tab_off: usize = @intCast(tab_va - area_base);
+        const tab_off = try catalog.toOffset(e.base, tab_va, e.raw.len);
         const melee_prefix = try std.fmt.allocPrint(arena, "melee/{s}", .{eid});
 
         if (ordinary_melee) {
             for ([3]usize{ 1, 2, 4 }) |slot| {
-                const ops = try ir.stream(arena, e.raw, try battle_ground.ptr(e.raw, tab_off + 4 * slot, area_base), tab_off, area_base);
+                const ops = try e.script(arena, tab_off, slot);
                 const comp = try ir.compileOperations(arena, ops, melee_prefix, local_eff, null);
                 if (comp.has_unsupported) {
                     ordinary_melee = false;
@@ -861,7 +896,7 @@ fn buildCounterActors(
                     .{ .slot = 1, .key = c_atk_key },
                     .{ .slot = 4, .key = c_ret_key },
                 }) |item| {
-                    const ops = try ir.stream(arena, e.raw, try battle_ground.ptr(e.raw, tab_off + 4 * item.slot, area_base), tab_off, area_base);
+                    const ops = try e.script(arena, tab_off, item.slot);
                     const comp = try ir.compileOperations(arena, ops, c_prefix, &.{}, eid);
                     if (comp.has_unsupported or comp.instructions == null) return error.UnloweredCounterEnemy;
                     const prog: ir.Program = .{ .id = item.key, .instructions = comp.instructions.? };
@@ -884,7 +919,7 @@ fn buildCounterActors(
                     .{ .slot = 5, .key = p_str },
                     .{ .slot = 2, .key = p_hrt },
                 }) |item| {
-                    const ops = try ir.stream(arena, e.raw, try battle_ground.ptr(e.raw, tab_off + 4 * item.slot, area_base), tab_off, area_base);
+                    const ops = try e.script(arena, tab_off, item.slot);
                     const comp = try ir.compileOperations(arena, ops, p_prefix, &.{}, eid);
                     if (comp.has_unsupported or comp.instructions == null) return error.UnloweredParryEnemy;
                     const prog: ir.Program = .{ .id = item.key, .instructions = comp.instructions.? };
@@ -893,7 +928,7 @@ fn buildCounterActors(
                     try p_roots.append(arena, .{ .operations = ops });
                     try all_roots.append(arena, .{ .operations = ops });
                 }
-                try addAuxChildren(arena, main_body, e.raw, p_roots.items, p_prefix, null, 0, &.{}, eid, lib, &enemy_progs);
+                try addAuxChildren(arena, main_body, e.raw, p_roots.items, p_prefix, tab_va, e.base, &.{}, eid, lib, &enemy_progs);
                 try parry_defenders.append(arena, .{
                     .id = eid,
                     .response_program = p_resp,
@@ -927,7 +962,7 @@ fn buildCounterActors(
                     .{ .slot = 2, .key = m_hrt },
                     .{ .slot = 4, .key = m_ret },
                 }) |item| {
-                    const ops = try ir.stream(arena, e.raw, try battle_ground.ptr(e.raw, tab_off + 4 * item.slot, area_base), tab_off, area_base);
+                    const ops = try e.script(arena, tab_off, item.slot);
                     const comp = try ir.compileOperations(arena, ops, melee_prefix, local_eff, eid);
                     if (comp.has_unsupported or comp.instructions == null) return error.UnloweredMeleeEnemy;
                     const prog: ir.Program = .{ .id = item.key, .instructions = comp.instructions.? };
@@ -1022,7 +1057,7 @@ fn buildCounterActors(
                 try appendUniqueUsize(arena, &selected, 11);
                 try appendUniqueUsize(arena, &selected, 12);
             }
-            const res = try ir.animationResource(arena, eid, e.raw, selected.items, e.section_off, area_base, null, e.anim_table_end_opt);
+            const res = try ir.animationResource(arena, eid, e.raw, selected.items, e.section_off, e.base, null, e.anim_table_end_opt);
             try lib.mergeResource(res);
         }
 

@@ -140,7 +140,7 @@ pub fn cameraForTransition(state: *const battle.State) camera.Block {
 }
 
 fn selectCamera(state: *const battle.State, include_pulse: bool) camera.Block {
-    const block = if (state.content.world_art != null) castCamera(state, camera.sampleAtStandard(state.camera_ticks), include_pulse) else cameraBlock(state, include_pulse);
+    const block = actionCamera(state, include_pulse);
     return withEnemyMagicPulse(state, block, include_pulse);
 }
 
@@ -152,24 +152,7 @@ fn withEnemyMagicPulse(state: *const battle.State, block: camera.Block, include_
     return result;
 }
 
-fn smoothstep(t: f32) f32 {
-    const x = std.math.clamp(t, 0.0, 1.0);
-    return x * x * (3.0 - 2.0 * x);
-}
-
-fn actionEnvelope(tick: u32, duration: u32, ease_in: u32, ease_out: u32) f32 {
-    if (tick < ease_in) return smoothstep(@as(f32, @floatFromInt(tick)) / @as(f32, @floatFromInt(ease_in)));
-    if (duration > ease_in) {
-        const out = @min(ease_out, duration - ease_in);
-        if (tick >= duration) return 0;
-        if (out > 0 and tick > duration - out) {
-            return smoothstep(@as(f32, @floatFromInt(duration - tick)) / @as(f32, @floatFromInt(out)));
-        }
-    }
-    return 1.0;
-}
-
-fn castCamera(state: *const battle.State, original: camera.Block, include_pulse: bool) camera.Block {
+fn actionCamera(state: *const battle.State, include_pulse: bool) camera.Block {
     if (state.hasSpellScene()) {
         const instance = &state.active.?.scene.?;
         const program = state.spell_scenes.?.spells[instance.spell].program.?;
@@ -181,35 +164,17 @@ fn castCamera(state: *const battle.State, original: camera.Block, include_pulse:
         else
             battle.spell_scene.cameraAt(program, update, instance.initial_camera);
     }
-    const base = if (state.actor_camera) |controller| controller.sample() else if (state.source_camera_return) |change| battle.spell_scene.transition(change.from, battle.drops.initial_camera, @intCast(@min(state.camera_ticks - change.started, 30)), 30) else state.source_camera_hold orelse original;
-    if (state.active) |effect| {
-        if (effect.kind == .cast) {
-            if (state.content.systems) |systems| {
-                if (effect.spell < systems.spells.len) {
-                    if (camera.castPreset(systems.spells[effect.spell].name)) |block| {
-                        // shortcut: smoothstep envelope into final preset and back; replace with per-phase source camera events.
-                        const t = actionEnvelope(state.effectTicks(), state.actionDuration(), 20, 16);
-                        return camera.mix(base, block, t);
-                    }
-                }
-            }
-        }
+    const base = if (state.actor_camera) |controller| controller.sample() else state.source_camera_hold orelse camera.formation_view;
+    const effect = state.active orelse return base;
+    // Older Unite scenes without camera scripts use their party close-up.
+    if (effect.kind == .unite and state.content.world_art == null and state.actor_camera == null and !state.hasLiveUniteActors()) {
+        return camera.mix(base, camera.attack_party, camera.actionEnvelope(state.effectTicks(), state.actionDuration(), 12, 12));
     }
-    return base;
-}
-
-fn cameraBlock(state: *const battle.State, include_pulse: bool) camera.Block {
-    const base = castCamera(state, camera.sampleAtStandard(state.camera_ticks), include_pulse);
-    if (state.active) |effect| {
-        if (effect.counter_attack) return base;
-        if (effect.rune_attack and state.sourcePhysicalRuneOwner(effect.actor)) return base;
-        if (effect.kind == .unite and (state.actor_camera != null or state.hasLiveUniteActors())) return base;
-        if (effect.kind != .attack and effect.kind != .unite and effect.kind != .miss) return base;
-        const target = if (effect.actor < state.partyCount()) camera.attack_party else camera.attack_enemy;
-        const t = actionEnvelope(state.effectTicks(), state.actionDuration(), 12, 12);
-        return camera.mix(base, target, t);
-    }
-    return base;
+    if (effect.kind != .cast) return base;
+    const systems = state.content.systems orelse return base;
+    if (effect.spell >= systems.spells.len) return base;
+    const preset = camera.castPreset(systems.spells[effect.spell].name) orelse return base;
+    return camera.mix(base, preset, camera.actionEnvelope(state.effectTicks(), state.actionDuration(), 20, 16));
 }
 
 pub fn sceneCamera(state: *const battle.State) presentation.Camera {
@@ -272,7 +237,7 @@ pub fn actorLayout(state: battle.State, index: usize) battle.ActorLayout {
     }
     const profile = if (index < state.partyCount()) state.partyProfile(index) else state.enemy(index - state.partyCount());
     var point = position(state, index);
-    const scale = std.math.clamp(camera.scaleBlock(cameraBlock(&state, true)) * 2, 0.5, 8);
+    const scale = std.math.clamp(camera.scaleBlock(selectCamera(&state, true)) * 2, 0.5, 8);
     var sprite = profile.sprite;
     const anchors = if (state.spell_scenes) |packet| packet.statusAnchors(profile.id) else null;
     var source_pose: ?u16 = if (anchors) |value| value.idle_pose else null;

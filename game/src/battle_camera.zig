@@ -164,6 +164,7 @@ pub const ActorController = struct {
     }
 };
 
+/// Scream's opening pose, followed by its two camera moves.
 pub const intro_wide = Block{
     .focus = .{ 80, 0, 0 },
     .angles = .{ -768, 0, 608 },
@@ -191,9 +192,35 @@ pub const special_zoom = Block{ .focus = .{ 112, 0, 0 }, .angles = .{ -768, 0, 6
 pub const enemy_wide = Block{ .focus = .{ -160, 0, 0 }, .angles = .{ -704, 0, 352 }, .translation = .{ 0, 0, 1024 }, .scale = .{ 4096, 4096, 4096 } };
 pub const other_default = Block{ .focus = .{ 0, 0, 0 }, .angles = .{ -768, 0, 448 }, .translation = .{ 0, 0, 1024 }, .scale = .{ 3840, 3840, 3840 } };
 
+/// Command selection and the victory countdown share this view of both formations.
+pub const formation_view = Block{
+    .focus = .{ 0, 0, 0 },
+    .angles = .{ -768, 0, 608 },
+    .translation = .{ 0, 0, 1024 },
+    .scale = @splat(4096),
+};
+pub const recenter_updates = 30;
+
+/// The field-to-battle transition starts level and offset from the formations.
+pub const entrance_view = Block{
+    .focus = .{ 0, 0, 0 },
+    .angles = .{ 0, 0, 0 },
+    .translation = .{ 80, 60, 1024 },
+    .scale = @splat(4096),
+};
+
+/// The attack resolver replaces the first two focus coordinates with the defender's current position.
+pub const critical_hit = Q12Block{
+    .focus = .{ 0, 0, -20 * FixedQ12.one },
+    .angles = .{ -864 * FixedQ12.one, 0, 512 * FixedQ12.one },
+    .translation = .{ 0, 0, 1024 * FixedQ12.one },
+    .scale = @splat(10000 * FixedQ12.one),
+};
+pub const critical_updates = 20;
+
 pub const round_cameras = [_]Block{
     .{ .focus = .{ -32, 0, 0 }, .angles = .{ -704, 0, 640 }, .translation = .{ 0, 0, 1024 }, .scale = @splat(2816) },
-    .{ .focus = .{ 0, 0, 0 }, .angles = .{ -768, 0, 608 }, .translation = .{ 0, 0, 1024 }, .scale = @splat(4096) },
+    formation_view,
     .{ .focus = .{ 0, 0, 0 }, .angles = .{ -864, 0, 800 }, .translation = .{ 0, 0, 1024 }, .scale = @splat(5376) },
 };
 
@@ -336,6 +363,18 @@ pub fn mix(a: Block, b: Block, t: f32) Block {
     return blend(a, b, @min(@max(t, 0), 1));
 }
 
+pub fn actionEnvelope(tick: u32, duration: u32, ease_in: u32, ease_out: u32) f32 {
+    if (tick >= duration) return 0;
+    const in_ticks: f32 = @floatFromInt(ease_in);
+    const out_ticks: f32 = @floatFromInt(ease_out);
+    const duration_ticks: f32 = @floatFromInt(duration);
+    const scale = @min(1, duration_ticks / @max(1, in_ticks + out_ticks));
+    const rise = if (ease_in == 0) 1 else @as(f32, @floatFromInt(tick)) / (in_ticks * scale);
+    const fall = if (ease_out == 0) 1 else @as(f32, @floatFromInt(duration - tick)) / (out_ticks * scale);
+    const weight = @min(1, @min(rise, fall));
+    return weight * weight * (3 - 2 * weight);
+}
+
 fn blend(a: Block, b: Block, t: f32) Block {
     var result: Block = undefined;
     for (0..3) |i| {
@@ -347,7 +386,7 @@ fn blend(a: Block, b: Block, t: f32) Block {
     return result;
 }
 
-/// Camera pose after frame interpolation along the standard battle timeline.
+/// The first three camera requests in Scream's effect sequence.
 pub fn sampleAt(ticks: u32) Block {
     if (ticks < Timeline.state0_frames) return intro_wide;
     if (ticks < Timeline.state0_frames + 60) {
@@ -371,32 +410,13 @@ pub fn scaleAt(ticks: u32) f32 {
     return @as(f32, @floatFromInt(@divTrunc(b.scale[0] << 10, b.translation[2]))) / 4096.0;
 }
 
-/// Standard-battle framing observed in the reference: intro zoom into standard_battle, then hold.
-pub fn sampleAtStandard(ticks: u32) Block {
-    if (ticks < Timeline.state0_frames) return intro_wide;
-    if (ticks < Timeline.state0_frames + 60) {
-        const t = @as(f32, @floatFromInt(ticks - Timeline.state0_frames)) / 60.0;
-        return blend(intro_wide, standard_battle, t);
-    }
-    return standard_battle;
-}
-
-pub fn scaleAtStandard(ticks: u32) f32 {
-    const b = sampleAtStandard(ticks);
-    return @as(f32, @floatFromInt(@divTrunc(b.scale[0] << 10, b.translation[2]))) / 4096.0;
-}
-
-pub fn projectStandard(ticks: u32, position: Vec3) ?Screen {
-    return projectBlock(sampleAtStandard(ticks), position, .{});
-}
-
 pub const Timeline = struct {
     pub const state0_frames: u32 = 64;
     pub const state1_frames: u32 = 32;
     pub const state2_frames: u32 = 80;
     pub const state3_frames: u32 = 60;
 
-    /// Camera state installed by the battle state machine at a battle tick.
+    /// Effect phase at a local Scream update.
     pub fn stateAt(ticks: u32) usize {
         if (ticks < state0_frames) return 0;
         if (ticks < state0_frames + state1_frames) return 1;

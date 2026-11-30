@@ -129,21 +129,6 @@ pub fn canLetGo(self: *const State) bool {
 pub fn runSucceeds(self: *const State, random: u15) bool {
     return self.canEscape() and (self.canLetGo() or random % 100 >= 51);
 }
-pub fn enterRoundMenu(self: *State) void {
-    if (self.actor_camera) |controller| {
-        self.source_camera_hold = controller.sample();
-        self.actor_camera = null;
-    }
-    if (self.source_camera_hold) |held| {
-        self.source_camera_return = .{ .from = held, .started = self.camera_ticks };
-        self.source_camera_hold = null;
-    }
-    if (self.firstLiving(true)) |first| {
-        self.choose(first);
-        if (self.content.systems != null) self.phase = .battle_menu;
-    } else self.phase = .defeat;
-}
-
 pub fn stats(self: *const State, index: usize) Stats {
     if (index >= self.partyCount()) return withTemporaryStats(self, index, self.enemy(index - self.partyCount()).stats);
     const result = equippedStats(self.content, self.ownedMember(index), self.weaponAugment(index));
@@ -226,13 +211,15 @@ pub fn combatOutcome(self: *const State, simultaneous_knockout: enum { victory, 
 pub fn canStartAttack(self: *const State, member: usize) bool {
     return member < self.partyCount() and self.participates(member) and self.unbalanced[member] == 0 and self.asleep[member] == 0;
 }
+pub fn hasAttackAnimation(self: *const State, member: usize) bool {
+    const profile = self.partyProfile(member);
+    if (profile.motion != null or profile.attack.len > 0) return true;
+    const packet = (self.unite_actors orelse return false).counterPacket() orelse return false;
+    return packet.rangedAttacker(profile.id) != null;
+}
 pub fn canAttackTarget(self: *const State, member: usize, target: usize) bool {
     if (!self.canStartAttack(member) or target >= self.enemyCount() or self.enemy_hp[target] == 0) return false;
-    if (self.partyProfile(member).motion == null and self.partyProfile(member).attack.len == 0) {
-        const packet = (self.unite_actors orelse return false).counterPacket() orelse return false;
-        if (packet.rangedAttacker(self.progress.party.at(member).id) == null) return false;
-    }
-    return self.weaponRange(member).reaches(self.partyRow(member), self.enemyRow(target));
+    return self.hasAttackAnimation(member) and self.weaponRange(member).reaches(self.partyRow(member), self.enemyRow(target));
 }
 pub fn firstAttackTarget(self: *const State, member: usize) ?usize {
     for (0..self.enemyCount()) |target| if (self.canAttackTarget(member, target)) return target;

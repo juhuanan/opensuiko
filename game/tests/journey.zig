@@ -9,6 +9,24 @@ const allocator = std.testing.allocator;
 const equal = std.testing.expectEqual;
 const expect = std.testing.expect;
 
+fn nextChosenEnemyTarget(combat: *battle.State, enemy_index: usize) !usize {
+    for (0..128) |_| switch (try combat.chooseEnemyTarget(enemy_index)) {
+        .selected => |target| return target,
+        .none => return error.NoEnemyTarget,
+        .pending => continue,
+    };
+    return error.TargetSelectionTimedOut;
+}
+
+fn nextEnemyAttack(combat: *battle.State) !battle.Effect {
+    for (0..128) |_| {
+        combat.tick(.{});
+        if (combat.active) |effect| return effect;
+        if (combat.pending_enemy_actor == null) return error.MissingEnemyTurn;
+    }
+    return error.TargetSelectionTimedOut;
+}
+
 test "scripted crossing owns Journey input and arrives before its final movement finishes" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
@@ -107,6 +125,43 @@ test "scripted crossing owns Journey input and arrives before its final movement
     try std.testing.expectEqualDeep(boat_rng, state.combat.random);
 }
 
+test "battle entrance rotates into formation before the first command accepts input" {
+    const fixtures = try Fixtures.init();
+    defer fixtures.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try fixtures.session(&members);
+    state.combat.presentation_refusal = "InvalidUniteSceneBinding";
+    state.combat.unite_trails[0].visible = true;
+    const random = state.combat.random;
+    try state.beginEncounter(0);
+    try expect(state.combat.presentation_refusal.len == 0 and !state.combat.unite_trails[0].visible);
+
+    const Sample = struct { tick: u32, pitch: i32, rotation: i32, x: f32, y: f32 };
+    for ([_]Sample{
+        .{ .tick = 0, .pitch = 0, .rotation = 0, .x = 480, .y = 360 },
+        .{ .tick = 1, .pitch = -13, .rotation = 10, .x = 476, .y = 358 },
+        .{ .tick = 30, .pitch = -384, .rotation = 303, .x = 400, .y = 300 },
+        .{ .tick = 60, .pitch = -768, .rotation = 607, .x = 320, .y = 240 },
+        .{ .tick = 61, .pitch = -768, .rotation = 608, .x = 320, .y = 240 },
+        .{ .tick = 82, .pitch = -768, .rotation = 608, .x = 320, .y = 240 },
+    }) |sample| {
+        while (state.combat.camera_ticks < sample.tick) {
+            try equal(battle.Phase.entering, state.combat.phase);
+            _ = state.tick(.{}, .{ .down = true, .confirm = true, .cancel = true });
+        }
+        const pose = battle.layout.currentCamera(state.combat);
+        try equal([3]i32{ sample.pitch, 0, sample.rotation }, pose.angles);
+        const origin = battle.layout.worldPoint(state.combat, .{ .x = 0, .y = 0, .z = 0 });
+        try equal(sample.x, origin.x);
+        try equal(sample.y, origin.y);
+    }
+    try equal(battle.Phase.battle_menu, state.combat.phase);
+    try equal(@as(usize, 0), state.combat.selection);
+    try std.testing.expectEqualDeep(random, state.combat.random);
+    _ = state.tick(.{}, .{ .confirm = true });
+    try equal(battle.Phase.command, state.combat.phase);
+}
+
 test "defeat departure advances behind retry and preserves checkpoint" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
@@ -132,6 +187,8 @@ test "defeat departure advances behind retry and preserves checkpoint" {
     try expect(state.combat.departures[0] == null);
     _ = state.tick(.{}, .{ .confirm = true });
     try equal(.battle, state.mode);
+    try equal(battle.Phase.entering, state.combat.phase);
+    try equal([3]i32{ 80, 60, 1024 }, battle.layout.currentCamera(state.combat).translation);
     try expect(!state.combat.departed[0] and state.combat.departures[0] == null);
     try equal(@as(u8, 0), state.combat.progress.party.at(0).balloons);
 }
@@ -890,6 +947,28 @@ test "BonBon uses exported jump contact and return phases with one physical impa
     try std.testing.expectError(error.InvalidBattleAssets, bad.validate());
 }
 
+test "an enemy that falls asleep during target selection skips its turn without a roll" {
+    const fixtures = try Fixtures.init();
+    defer fixtures.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try fixtures.session(&members);
+    const combat = &state.combat;
+    const enemy = combat.partyCount();
+    for ([_]bool{ false, true }) |pending| {
+        combat.startEncounter();
+        combat.phase = .resolving;
+        combat.coordinator = .{ .stage = .dispatch, .current_actor = enemy, .remaining = 7 };
+        if (pending) combat.pending_enemy_actor = enemy;
+        combat.asleep[enemy] = 1;
+        var draws = battle.systems.Draws{ .values = &.{} };
+        try combat.tickReplay(.{}, &draws);
+        try expect(combat.acted[enemy] and combat.active == null);
+        try expect(combat.pending_enemy_actor == null and combat.coordinator.?.completed);
+        try equal(.select, combat.coordinator.?.stage);
+        try equal(@as(i32, 7), combat.coordinator.?.remaining);
+    }
+}
+
 test "Spark ordinary attack drains remaining allies in party order after priority rolls" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
@@ -924,8 +1003,7 @@ test "Spark ordinary attack drains remaining allies in party order after priorit
         try std.testing.expectEqualDeep(expected, combat.random);
         while (combat.active != null) combat.tick(.{});
     }
-    combat.tick(.{});
-    try expect(combat.active.?.actor >= 6);
+    try expect((try nextEnemyAttack(combat)).actor >= combat.partyCount());
     try expect(!combat.spark_pending);
     try std.testing.expectEqualDeep(charges, members[0].rune_charges);
 
@@ -952,6 +1030,7 @@ test "Spark ordinary attack drains remaining allies in party order after priorit
     combat.acted[3] = false;
     combat.asleep[3] = 0;
     combat.characterMut(3).rune = combat.characterAt(0).rune;
+    combat.unbalanced[3] = 1;
     combat.actions[3] = .{ .attack = 0 };
     combat.tick(.{});
     try equal(.unavailable, combat.active.?.kind);
@@ -1096,7 +1175,7 @@ test "Crow can target surviving rear members and Ant special hits once with sour
         member.status = .unconscious;
     }
     for (0..32) |_| {
-        const target = state.combat.chooseEnemyTarget(0).?;
+        const target = try nextChosenEnemyTarget(&state.combat, 0);
         try expect(target >= 3);
         try equal(.back, state.combat.partyRow(target));
     }
@@ -1114,8 +1193,8 @@ test "Crow can target surviving rear members and Ant special hits once with sour
         combat.actions = @splat(.defend);
         combat.acted = @splat(true);
         combat.acted[combat.partyCount()] = false;
-        combat.tick(.{});
-        const effect = combat.active.?;
+        const effect = try nextEnemyAttack(combat);
+        try equal(combat.partyCount(), effect.actor);
         if (effect.enemy_special) {
             special_count += 1;
             try expect(!effect.critical);
@@ -1156,7 +1235,7 @@ test "three balloons depart at the boundary, retain HP, skip actions and EXP, an
     try equal(.back, combat.partyRow(0));
     try equal(.front, combat.partyRow(3));
     try expect(combat.actor != 0);
-    for (0..10) |_| try expect(combat.chooseEnemyTarget(0).? != 0);
+    for (0..10) |_| try expect(try nextChosenEnemyTarget(combat, 0) != 0);
     const drops = spellIndex(combat.*, "spell_9");
     const mother = spellIndex(combat.*, "spell_30");
     try expect(!combat.spellValid(combat.content.systems.?.spells[drops], 0));
@@ -1589,7 +1668,7 @@ fn finishBattle(state: *journey.State) !void {
         if (state.combat.phase == .battle_menu) {
             for (0..3) |_| _ = state.tick(.{}, .{ .down = true });
             _ = state.tick(.{}, .{ .confirm = true });
-        } else if (state.combat.phase == .victory or state.combat.phase == .escaped) confirm(state) else _ = state.tick(.{}, .{});
+        } else if (state.combat.phase == .confirm_round or state.combat.phase == .victory or state.combat.phase == .escaped) confirm(state) else _ = state.tick(.{}, .{});
     }
     try equal(.field, state.mode);
 }
@@ -1633,7 +1712,9 @@ test "host frame cadence preserves journey movement battle animation and RNG" {
                     try equal(@as(u64, step_ticks), state.field_state.movement_updates);
                     try state.beginEncounter(0);
                 }
-                const combat: battle.Input = if (state.combat.phase != .battle_menu or menu_steps >= 4)
+                const combat: battle.Input = if (state.combat.phase == .confirm_round)
+                    .{ .confirm = true }
+                else if (state.combat.phase != .battle_menu or menu_steps >= 4)
                     .{}
                 else input: {
                     menu_steps += 1;
@@ -2774,7 +2855,7 @@ test "source enemy policy honors formation, excludes KO and remains usable after
     var state = try fixtures.session(&members);
     try state.combat.swapFormation(0, 3);
     for (0..128) |_| {
-        const target = state.combat.chooseEnemyTarget(0).?;
+        const target = try nextChosenEnemyTarget(&state.combat, 0);
         try equal(.front, state.combat.partyRow(target));
         try expect(target != 0);
     }
@@ -2784,11 +2865,11 @@ test "source enemy policy honors formation, excludes KO and remains usable after
         members[member].status = .unconscious;
     }
     state.combat.encounter = 2;
-    try equal(@as(?usize, null), state.combat.chooseEnemyTarget(1));
-    try equal(@as(?usize, null), state.combat.chooseEnemyTarget(0));
+    try expect(try state.combat.chooseEnemyTarget(1) == .none);
+    try expect(try state.combat.chooseEnemyTarget(0) == .none);
     state.combat.promoteRearMembers();
     for (0..32) |_| {
-        const target = state.combat.chooseEnemyTarget(0).?;
+        const target = try nextChosenEnemyTarget(&state.combat, 0);
         try expect(members[target].hp > 0);
         try equal(.front, state.combat.partyRow(target));
     }
@@ -3122,6 +3203,12 @@ test "controller outputs drive the connected field, Setup and battle command men
     try equal(.setup, state.menu.phase);
     state.menu.phase = .closed;
     try state.beginEncounter(0);
+    _ = controller.update(.{ .connected = true }, 0.01);
+    for (0..battle.entrance.cursor_at + 1) |_| {
+        pad = controller.update(.{ .connected = true, .confirm = true }, 1.0 / 60.0);
+        _ = state.tick(.{}, .{ .confirm = pad.confirm });
+    }
+    try equal(.battle_menu, state.combat.phase);
     _ = controller.update(.{ .connected = true }, 0.01);
     pad = controller.update(.{ .connected = true, .confirm = true }, 0.01);
     _ = state.tick(.{}, .{ .confirm = pad.confirm });

@@ -3,6 +3,13 @@ const std = @import("std");
 const field = @import("field");
 const systems = @import("battle_rules");
 
+pub fn resetRoundTurns(state: anytype) void {
+    state.acted = @splat(false);
+    for (0..state.partyCount() + state.enemyCount()) |actor| {
+        state.acted[actor] = !state.participates(actor) or state.asleep[actor] > 0;
+    }
+}
+
 pub fn resolveTick(state: anytype) void {
     defer state.advanceRevivals();
     var camera_with_actors = false;
@@ -34,8 +41,7 @@ pub fn resolveTick(state: anytype) void {
             return;
         };
         state.round_start_pending = false;
-        state.acted = @splat(false);
-        for (0..state.partyCount() + state.enemyCount()) |actor| state.acted[actor] = !state.participates(actor) or state.asleep[actor] > 0;
+        resetRoundTurns(state);
         state.action_ticks = 0;
         state.coordinator = .{ .stage = .select, .current_actor = state.last_round_actor, .cached = .round_end, .completed = true, .remaining = @intCast(timing.selection_delay), .elapsed = 0 };
         return;
@@ -62,13 +68,14 @@ pub fn resolveTick(state: anytype) void {
             state.coordinator.?.elapsed += 1;
             state.action_ticks = state.coordinator.?.elapsed;
         }
-        if (state.hp(actor) == 0) {
-            state.retireDefeatedEnemyTurn(actor);
+        if (state.hp(actor) == 0 or state.asleep[actor] > 0) {
+            state.skipInactiveEnemyTurn(actor);
         } else {
             const policy = state.enemy(actor - state.partyCount()).action_policy;
-            if (policy.usesSourceDecision() or policy == .ant_double_strike) {
+            if (policy.usesSourceDecision() or state.hasSourceAnt(actor)) {
                 state.sourceEnemyDecision(actor);
             } else switch (policy) {
+                .attack, .ant_double_strike => _ = state.ordinaryEnemyDecision(actor),
                 .commander, .source_commander => state.commanderDecision(actor),
                 .roc => state.rocDecision(actor),
                 .front_projectile => _ = state.frontProjectileDecision(actor),

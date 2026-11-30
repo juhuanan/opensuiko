@@ -59,27 +59,30 @@ fn withoutActors(allocator: std.mem.Allocator, rows: anytype, excluded: []const 
     return retained[0..count];
 }
 
-// Field saves contain no active actor program. Recover the exact predecessor
-// digests for the additive Area C actor cutovers. All other package changes still
-// affect the comparison.
-fn matchesBeforeAreaCActors(bundle: anytype, saved: [32]u8) !bool {
+// Field saves contain no active actor program. Remove known actor additions in
+// reverse release order and compare the complete remaining bundle at each step.
+fn matchesEarlierActorBundle(bundle: battle.actor_host.Bundle, saved: [32]u8) !bool {
     const packet = bundle.counterPacket() orelse return false;
-    if (packet.meleeEnemy("vc1_dwarf_27d5c") == null or packet.meleeEnemy("vc1_eagle_man_25e80") == null) return false;
+    const rockland = packet.defenderFor("empire_soldier_2", .parry) != null and packet.defenderFor("empire_soldier_3", .parry) != null;
+    const area_c = packet.meleeEnemy("vc1_dwarf_27d5c") != null and packet.meleeEnemy("vc1_eagle_man_25e80") != null;
+    if (!rockland and !area_c) return false;
     var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer scratch.deinit();
     const allocator = scratch.allocator();
     var previous = bundle;
-    const stages = [_][]const []const u8{
-        &.{"vc3_death_boar_366fc"},
-        &.{"vc1_death_boar_2987c"},
-        &.{ "vc1_dwarf_27d5c", "vc1_eagle_man_25e80" },
+    const stages = [_]struct { present: bool, actors: []const []const u8 }{
+        .{ .present = rockland, .actors = &.{ "empire_soldier_2", "empire_soldier_3" } },
+        .{ .present = area_c and packet.meleeEnemy("vc3_death_boar_366fc") != null, .actors = &.{"vc3_death_boar_366fc"} },
+        .{ .present = area_c and packet.meleeEnemy("vc1_death_boar_2987c") != null, .actors = &.{"vc1_death_boar_2987c"} },
+        .{ .present = area_c, .actors = &.{ "vc1_dwarf_27d5c", "vc1_eagle_man_25e80" } },
     };
-    for (stages) |excluded| {
-        if (packet.meleeEnemy(excluded[0]) == null) continue;
+    for (stages) |stage| {
+        if (!stage.present) continue;
+        const excluded = stage.actors;
         previous.programs.programs = try withoutActors(allocator, previous.programs.programs, excluded);
         previous.animations.resources = try withoutActors(allocator, previous.animations.resources, excluded);
         previous.counter.?.enemies = try withoutActors(allocator, previous.counter.?.enemies, excluded);
-        previous.counter.?.melee.?.enemies = try withoutActors(allocator, previous.counter.?.melee.?.enemies, excluded);
+        if (previous.counter.?.melee) |*melee| melee.enemies = try withoutActors(allocator, melee.enemies, excluded);
         if (previous.counter.?.parries) |*parries| parries.defenders = try withoutActors(allocator, parries.defenders, excluded);
         if (std.mem.eql(u8, &(try previous.digest()), &saved)) return true;
     }
@@ -279,7 +282,7 @@ pub const Snapshot = struct {
         if (!std.meta.eql(self.unite_actor_hash, expected_actor_hash)) {
             const packet = state.combat.unite_actors orelse return error.UniteActorContentMismatch;
             const saved = self.unite_actor_hash orelse return error.UniteActorContentMismatch;
-            if (!try matchesBeforeAreaCActors(packet.*, saved)) return error.UniteActorContentMismatch;
+            if (!try matchesEarlierActorBundle(packet.*, saved)) return error.UniteActorContentMismatch;
         }
         if (version >= 3 and (self.save_name == null or self.elapsed_ticks == null)) return error.MissingSaveMetadata;
         if (version >= 4 and self.storage == null) return error.MissingStorage;

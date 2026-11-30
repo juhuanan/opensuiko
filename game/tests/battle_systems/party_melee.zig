@@ -34,8 +34,8 @@ test "first round camera launches from Fight Free Will and a refused Bribe" {
             while (combat.phase == .command) combat.queue(.defend);
             try std.testing.expectEqual(.confirm_round, combat.phase);
             try combat.tickReplay(.{ .confirm = true }, &draws);
-        } else if (selection == 2) {
-            try std.testing.expectEqual(.bribe_refused, combat.phase);
+        } else {
+            try std.testing.expectEqual(if (selection == 2) battle.Phase.bribe_refused else .confirm_round, combat.phase);
             try combat.tickReplay(.{ .confirm = true }, &draws);
         }
         try std.testing.expectEqual(.resolving, combat.phase);
@@ -321,7 +321,7 @@ test "shared party melee catalogue completes full Free Will encounters" {
                 combat.selection = 3;
                 input.confirm = true;
                 rounds += 1;
-            }
+            } else if (combat.phase == .confirm_round) input.confirm = true;
             combat.tickReplay(input, &draws) catch |err| {
                 std.debug.print("full catalogue {s} round={d} tick={d}: {s}\n", .{ entry.id, combat.round, combat.camera_ticks, @errorName(err) });
                 std.debug.print("clock={any} actions={any} hp={any}\n", .{ combat.coordinator, combat.actions, combat.enemy_hp });

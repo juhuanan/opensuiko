@@ -6,10 +6,16 @@ const layout = @import("battle_layout.zig");
 const passive = @import("battle_systems").techniques.passive;
 const State = battle.State;
 
+fn enemyReaction(self: *const State, packet: battle.counter.Packet, enemy_index: usize) !?battle.counter.Enemy {
+    if (packet.enemy(self.enemy(enemy_index).id)) |binding| return binding;
+    if (self.usesProfileAttack(enemy_index)) return null;
+    return error.MissingCounterCapability;
+}
+
 pub fn counterAvailable(self: *State, attacker: usize, defender: usize) !bool {
     if (attacker <= self.partyCount() or defender >= self.partyCount()) return false;
     const packet = (self.unite_actors orelse return false).counterPacket() orelse return false;
-    const enemy = packet.enemy(self.enemy(attacker - self.partyCount()).id) orelse return error.MissingCounterCapability;
+    const enemy = try enemyReaction(self, packet, attacker - self.partyCount()) orelse return false;
     if (!enemy.counterable) return false;
     const range = self.partyProfile(defender).weapon_range orelse return error.MissingCounterWeaponRange;
     var input = passive.Input{ .actor_index = @intCast(attacker + 1), .counter_actor_floor = @intCast(self.partyCount() + 1), .attacker_capability = enemy.counterable, .target_persistent_flag = range != .long, .target_slot_47 = self.actions[defender] != null and self.actions[defender].? == .defend, .target_rune = self.runeByteFor(defender) orelse 0, .roll_low_bit = 0 };
@@ -28,7 +34,7 @@ pub fn parryAvailable(self: *const State, attacker: usize, defender: usize) !boo
     if (attacker >= self.partyCount() or defender < self.partyCount()) return false;
     const packet = (self.unite_actors orelse return false).counterPacket() orelse return false;
     if (packet.parries == null) return false;
-    const enemy = packet.enemy(self.enemy(defender - self.partyCount()).id) orelse return error.MissingCounterCapability;
+    const enemy = try enemyReaction(self, packet, defender - self.partyCount()) orelse return false;
     if (packet.defenderFor(enemy.id, .parry) == null) return false;
     const range = self.partyProfile(attacker).weapon_range orelse return error.MissingParryCapability;
     return range != .long;

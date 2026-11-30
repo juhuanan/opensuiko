@@ -165,6 +165,7 @@ pub fn retryCombat(state: anytype) !void {
 fn startCombat(state: anytype, encounter: usize) void {
     state.combat.encounter = encounter;
     state.combat.startEncounter();
+    state.combat.beginEntrance();
     state.combat.quit_requested = false;
     state.mode = .battle;
     state.field_encounter_clock = .{ .enabled = state.field_encounter_clock.enabled };

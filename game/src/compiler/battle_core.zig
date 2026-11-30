@@ -11,6 +11,7 @@ const battle_enemy_specials = @import("battle_enemy_specials.zig");
 const battle_ground = @import("battle_ground.zig");
 const battle_sections = @import("battle_sections.zig");
 const battle_spell_assets = @import("battle_spell_assets.zig");
+const jumpTarget = @import("battle_spell_source.zig").jumpTarget;
 const battle_systems = @import("battle_systems.zig");
 const battle_trial_graphics = @import("battle_trial_graphics.zig");
 const catalog = @import("catalog.zig");
@@ -31,7 +32,6 @@ const zon = @import("zon_fmt.zig");
 
 const area_base: u32 = 0x80080000;
 const room_base: u32 = 0x80010000;
-const va2_dir_va: u32 = 0x80050604;
 
 const Affinity = enum { neutral, weak, resistant, immune };
 const Element = enum { fire, water, earth, lightning, wind };
@@ -351,6 +351,13 @@ fn decodeMoney(raw_rec: []const u8) i32 {
     return encoded;
 }
 
+fn bribeCost(raw: []const u8, slots: []const battle_ground.EncounterSlot) !u32 {
+    // The offer uses each enemy's raw money field, before victory reward decoding.
+    var total: i32 = 0;
+    for (slots) |slot| total += readI16(raw, slot.stats_offset + 0x34);
+    return std.math.cast(u32, 3 * total) orelse error.UnsupportedBribeCredit;
+}
+
 const DropTableEntry = struct {
     id: item_ids.Id,
     uses: u32,
@@ -436,7 +443,7 @@ const AreaEnemySpecList = struct {
     const route_specs = [_]EnemySpec{
         .{ .area_path = "DATA/02_AREA.B/VB1.BIN", .base = room_base, .rec_va = 0x80051F50, .stable_id = "vb1_soldier_1" },
         .{ .area_path = "DATA/02_AREA.B/VB1.BIN", .base = room_base, .rec_va = 0x800530F0, .stable_id = "vb1_soldier_2" },
-        .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .base = room_base, .rec_va = 0x800699B4, .stable_id = "va3_soldier_1", .target_policy = .any_row },
+        .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .base = room_base, .rec_va = 0x800699B4, .stable_id = "va3_soldier_1" },
         .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .base = room_base, .rec_va = 0x8006AE08, .stable_id = "va3_soldier_2" },
         .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .base = room_base, .rec_va = 0x8006BFA8, .stable_id = "va3_soldier_3" },
         .{ .area_path = "DATA/01_AREA.A/VA8.BIN", .base = room_base, .rec_va = 0x8004A5C4, .stable_id = "va8_slasher_rabbit" },
@@ -549,10 +556,49 @@ const EnemyOpts = struct {
     include_drops: bool = true,
     extra_knockout_from_table: bool = false,
     effect_offset_from_rec: bool = false,
-    u8_magic_luck: bool = false,
     axis_aligned: bool = false,
     trim_name: bool = true,
 };
+
+fn enemyStats(record: []const u8) EnemyStats {
+    return .{
+        .attack = readU16(record, 20),
+        .skill = readU16(record, 22),
+        .defense = readU16(record, 24),
+        .speed = readU16(record, 26),
+        .magic = readU16(record, 28),
+        .luck = readU16(record, 30),
+    };
+}
+
+fn roomEnemyTargetPolicy(area_a: []const u8, room: []const u8, record: usize, fallback: TargetPolicy) TargetPolicy {
+    const callback = readU32(room, record + 48);
+    if (callback < room_base) return fallback;
+    const start = callback - room_base;
+    if (start >= room.len) return fallback;
+
+    // A_DATA's ordinary front-row selector and the Crow's either-row selector.
+    // Copies in room overlays relocate their two internal jumps.
+    const selectors = [_]struct { offset: u32, size: u32, policy: TargetPolicy }{
+        .{ .offset = 0x004, .size = 0x174, .policy = .front_first },
+        .{ .offset = 0x604, .size = 0x15c, .policy = .any_row },
+    };
+    for (selectors) |selector| {
+        if (room.len - start < selector.size or area_a.len < selector.offset + selector.size) continue;
+        const reference = area_base + selector.offset;
+        var offset: u32 = 0;
+        while (offset < selector.size) : (offset += 4) {
+            const expected = readU32(area_a, selector.offset + offset);
+            const actual = readU32(room, start + offset);
+            if (expected >> 26 == 2 and actual >> 26 == 2) {
+                const reference_target = jumpTarget(reference + offset, expected) -% reference;
+                const room_target = jumpTarget(callback + offset, actual) -% callback;
+                if (room_target != reference_target) break;
+            } else if (actual != expected) break;
+        } else return selector.policy;
+    }
+    return fallback;
+}
 
 fn buildRegularEnemy(
     arena: std.mem.Allocator,
@@ -571,12 +617,6 @@ fn buildRegularEnemy(
     const name = if (opts.trim_name) try decodeTextTrim(arena, raw_rec, 16) else try decodeTextRaw(arena, raw_rec, 16);
     const lvl = raw_rec[16];
     const max_hp = readU16(raw_rec, 18);
-    const atk = readU16(raw_rec, 20);
-    const skl = readU16(raw_rec, 22);
-    const defn = readU16(raw_rec, 24);
-    const spd = readU16(raw_rec, 26);
-    const mgc: u16 = if (opts.u8_magic_luck) raw_rec[28] else readU16(raw_rec, 28);
-    const lck: u16 = if (opts.u8_magic_luck) raw_rec[29] else readU16(raw_rec, 30);
     const flags = readU16(raw_rec, 38);
     const atab_off: usize = @intCast(readU32(raw_rec, 40) - base);
     const sec_off: usize = @intCast(readU32(raw_rec, 44) - base);
@@ -612,7 +652,7 @@ fn buildRegularEnemy(
         .max_hp = max_hp,
         .level = lvl,
         .money = money,
-        .stats = .{ .attack = atk, .defense = defn, .skill = skl, .speed = spd, .magic = mgc, .luck = lck },
+        .stats = enemyStats(raw_rec),
         .sprite = idle_packed,
         .foot_offset_y = foot_y,
         .attack = attack_frames,
@@ -624,8 +664,8 @@ fn buildRegularEnemy(
         .airborne = (flags & 32) != 0,
         .target_policy = target_policy,
         .action_policy = action_policy,
-        .dodges_attacks = if (action_policy == .attack) false else (flags & 4) != 0,
-        .unavoidable_attack = if (action_policy == .attack) false else (flags & 8) != 0,
+        .dodges_attacks = (flags & 4) != 0,
+        .unavoidable_attack = (flags & 8) != 0,
         .drops = if (opts.include_drops) try buildDrops(raw_rec, drop_table, opts.include_identified) else null,
         .knockout_ticks = if (opts.extra_knockout_from_table) try battle_art.squirrelKnockoutTicks(arena, raw, atab_off) else null,
         .effect_offset = if (opts.effect_offset_from_rec) .{ readI16(raw_rec, 60), readI16(raw_rec, 62) } else null,
@@ -1277,19 +1317,14 @@ fn compileBattleToDir(
     }
 
     // 3e. VA2 Imperial Soldiers (32..34)
-    const va2_data = try files.get("DATA/01_AREA.A/VA2.BIN");
-    const va2_dir_off: usize = @intCast(va2_dir_va - room_base);
-    const va2_table = try battle_ground.ptr(va2_data, va2_dir_off + 12, room_base);
+    const patrol = battle_combat.RocklandPatrol;
+    const va2_data = try files.get(patrol.path);
+    const va2_dir_off = patrol.directory_offset;
     var va2_hurt_sources: [3]battle_spell_assets.HurtEnemySource = undefined;
-    for ([3]struct { lid: u8, id: []const u8, tpol: TargetPolicy }{
-        .{ .lid = 1, .id = "empire_soldier_1", .tpol = .any_row },
-        .{ .lid = 2, .id = "empire_soldier_2", .tpol = .front_first },
-        .{ .lid = 3, .id = "empire_soldier_3", .tpol = .front_first },
-    }, 0..) |spec, va2_idx| {
-        const rec_off = try battle_ground.ptr(va2_data, va2_table + 4 * @as(usize, spec.lid), room_base);
+    for (patrol.ids, try patrol.records(va2_data), 0..) |id, rec_off, va2_idx| {
         va2_hurt_sources[va2_idx] = .{
-            .id = spec.id,
-            .path = "DATA/01_AREA.A/VA2.BIN",
+            .id = id,
+            .path = patrol.path,
             .base = room_base,
             .rec_off = rec_off,
             .anim_indices = null,
@@ -1299,8 +1334,8 @@ fn compileBattleToDir(
             va2_data,
             room_base,
             rec_off,
-            spec.id,
-            spec.tpol,
+            id,
+            roomEnemyTargetPolicy(a_data, va2_data, rec_off, .front_first),
             .attack,
             null,
             &drop_table,
@@ -1579,14 +1614,13 @@ fn compileBattleToDir(
             spec.base,
             rec_off,
             spec.stable_id,
-            spec.target_policy,
+            roomEnemyTargetPolicy(a_data, raw, rec_off, spec.target_policy),
             .attack,
             spec.anim_indices,
             &drop_table,
             &actor_atlas,
             .{
                 .include_foot = true,
-                .u8_magic_luck = true,
             },
         );
         try recordEnemy(arena, &enemies_list, &enemy_by_id, prof);
@@ -1723,7 +1757,7 @@ fn compileBattleToDir(
             emap: *std.StringHashMap(EnemyProfile),
             elist: *std.ArrayList(Encounter),
             seen_e: *std.StringHashMap(void),
-            bribe_mode: bool,
+            use_runtime_experience: bool,
             title_prefix: ?[]const u8,
             music_omit_normal: bool,
             exp_party_size: u32,
@@ -1762,7 +1796,6 @@ fn compileBattleToDir(
                 const src_slots = try alloc.alloc(u8, re.slots.len);
                 const rows = try alloc.alloc(Row, re.slots.len);
                 const levels = try alloc.alloc(u8, re.slots.len);
-                var raw_money_sum: i32 = 0;
 
                 for (re.slots, 0..) |sl, k| {
                     const eid = local_to_id[sl.enemy_id].?;
@@ -1771,7 +1804,6 @@ fn compileBattleToDir(
                     src_slots[k] = sl.slot;
                     rows[k] = if (sl.slot < 3) .front else .back;
                     levels[k] = emap.get(eid).?.level;
-                    raw_money_sum += readI16(raw, sl.stats_offset + 0x34);
                 }
 
                 const fl_word = readU32(raw, re.descriptor_offset + 12);
@@ -1801,14 +1833,14 @@ fn compileBattleToDir(
                     .id = enc_id,
                     .title = title,
                     .enemies = roster,
-                    .experience_per_member = if (bribe_mode) 0 else @intCast(battle_systems.awardPerMemberForParty(&systems_xp_placeholder, levels, exp_party_size)),
+                    .experience_per_member = if (use_runtime_experience) 0 else @intCast(battle_systems.awardPerMemberForParty(&systems_xp_placeholder, levels, exp_party_size)),
                     .positions = positions,
                     .source_slots = src_slots,
                     .escape_allowed = (fl_word & 0x80000000) == 0,
                     .enemy_rows = rows,
                     .battlefield = bf_id,
                     .music = music_str,
-                    .bribe_cost = if (bribe_mode) @as(u32, @intCast(3 * raw_money_sum)) else null,
+                    .bribe_cost = try bribeCost(raw, re.slots),
                 });
                 _ = xp_tab;
             }
@@ -1863,10 +1895,10 @@ fn compileBattleToDir(
     try addWorldEncounters.run(arena, &files, "DATA/11_AREA.H/H_DATA.BIN", &h_map_later, "area_h_", "world_h", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
     try addWorldEncounters.run(arena, &files, "DATA/15_AREA.Z/Z_DATA.BIN", &z_map_later, "area_z_", "world_z", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
 
-    // 5e. world_c_encounter_1..8 (`bribe_cost` mode)
+    // 5e. world_c_encounter_1..8
     try addWorldEncounters.run(arena, &files, "DATA/06_AREA.C/C_DATA.BIN", &c_map, "world_c_encounter_", "world_c", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, true, "Region C encounter ", true, 6);
 
-    // 5f. area_b_1,5,7,8 (export_enemy_orders + rabbit -> `bribe_cost` mode)
+    // 5f. area_b_1,5,7,8 (Beast Commander and Killer Rabbit)
     try addWorldEncounters.run(arena, &files, "DATA/02_AREA.B/B_DATA.BIN", &b_map, "area_b_", "world_b", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, true, "Region B encounter ", true, 6);
 
     // 5g. Incremental remaining world formations (`ninja`, `dagon`, `whip_wolf`, `holly_fairy`, `area_magic`, `regional`)
@@ -1914,6 +1946,7 @@ fn compileBattleToDir(
             .positions = positions,
             .source_slots = src_slots,
             .escape_allowed = (readU32(va2_data, re.descriptor_offset + 12) & 0x80000000) == 0,
+            .bribe_cost = try bribeCost(va2_data, re.slots),
             .enemy_rows = rows,
             .battlefield = "va2_s0",
             .music = .normal,
@@ -1994,6 +2027,7 @@ fn compileBattleToDir(
                     .enemy_rows = rows,
                     .battlefield = bf_id,
                     .music = battle_systems.encounterMusic(fl_word),
+                    .bribe_cost = try bribeCost(raw, re.slots),
                     .reward_policy = rpol,
                     .scripted_finish = finish,
                 });
@@ -2046,14 +2080,7 @@ fn compileBattleToDir(
             .max_hp = readU16(vb5a2, off + 18),
             .level = vb5a2[off + 16],
             .money = 0,
-            .stats = .{
-                .attack = readU16(vb5a2, off + 20),
-                .skill = readU16(vb5a2, off + 22),
-                .defense = readU16(vb5a2, off + 24),
-                .speed = readU16(vb5a2, off + 26),
-                .magic = vb5a2[off + 28],
-                .luck = vb5a2[off + 29],
-            },
+            .stats = enemyStats(vb5a2[off..][0..64]),
             .sprite = donor.sprite,
             .foot_offset_y = donor.foot_offset_y,
             .attack = donor.attack,
@@ -2065,6 +2092,8 @@ fn compileBattleToDir(
             .airborne = (flags & 32) != 0,
             .target_policy = .front_first,
             .action_policy = .attack,
+            .dodges_attacks = (flags & 4) != 0,
+            .unavoidable_attack = (flags & 8) != 0,
         });
 
         try seen_enc_ids.put("toran_intruder", {});
@@ -2078,6 +2107,7 @@ fn compileBattleToDir(
             .source_slots = &.{0},
             .escape_allowed = false,
             .battlefield = "va3_raid",
+            .bribe_cost = try bribeCost(vb5a2, formations[0].slots),
             .reward_policy = .none,
             .scripted_finish = .{ .after_round = 3, .wait_ticks = 12 },
             .music = .normal,
@@ -2282,6 +2312,14 @@ fn compileBattleToDir(
 
     const zon_bytes = try zon.stringifyDenseAlloc(arena, doc);
     try out_dir.writeFile(io, .{ .sub_path = if (full) "trial.zon" else "trial_core.zon", .data = zon_bytes });
+}
+
+test "enemy Magic and Luck occupy separate halfwords" {
+    var record: [64]u8 = @splat(0);
+    record[28..32].* = .{ 0x23, 0x01, 0x45, 0x02 };
+    const stats = enemyStats(&record);
+    try std.testing.expectEqual(@as(u16, 0x0123), stats.magic);
+    try std.testing.expectEqual(@as(u16, 0x0245), stats.luck);
 }
 
 test "battle_core money decode matches Python" {

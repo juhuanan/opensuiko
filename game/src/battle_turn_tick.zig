@@ -4,6 +4,7 @@ const layout = @import("battle_layout.zig");
 const presentation = @import("battle_presentation.zig");
 const systems = @import("battle_rules");
 const status = @import("battle_status");
+const camera = @import("battle_camera");
 const battle = @import("battle.zig");
 const types_mod = @import("battle_types.zig");
 const unite_host_mod = @import("battle_unite_host.zig");
@@ -33,6 +34,9 @@ pub fn advanceDefeatDeparture(self: *State) void {
 
 pub fn startEncounter(self: *State) void {
     self.presentation_tick = 0;
+    self.presentation = null;
+    self.presentation_refusal = "";
+    self.action_ticks = 0;
     self.dodge_idle_at = @splat(null);
     self.actor_sizes = @splat(4096);
     self.actor_world_offsets = @splat(.{ .x = 0, .y = 0, .z = 0 });
@@ -50,7 +54,6 @@ pub fn startEncounter(self: *State) void {
     self.last_round_actor = 0;
     self.round_camera_choice = null;
     self.source_camera_hold = null;
-    self.source_camera_return = null;
     self.actor_camera = null;
     self.physical_numerator = 10;
     self.clearTemporaryStats();
@@ -76,6 +79,8 @@ pub fn startEncounter(self: *State) void {
     self.unite_flags = @splat(0);
     self.unite_vm = .{};
     self.unite_scene = null;
+    self.unite_trails = @splat(.{});
+    self.trick_wave = null;
     self.martial_queue = null;
     self.actor_node_angles = @splat(@splat(0));
     self.last_targets = @splat(-1);
@@ -100,6 +105,16 @@ pub fn startEncounter(self: *State) void {
     self.enterRoundMenu();
     status.advanceIcons(self);
 }
+
+/// Play the entrance when a field or world encounter takes over the screen.
+pub fn beginEntrance(self: *State) void {
+    if (self.phase == .defeat) return;
+    self.phase = .entering;
+    self.camera_ticks = 0;
+    self.actor_camera = camera.ActorController.init(camera.entrance_view) catch unreachable;
+    self.actor_camera.?.requestBlock(camera.formation_view, battle.entrance.camera_updates) catch unreachable;
+}
+
 pub fn canSelectItem(self: *const State, actor: usize, slot: usize) bool {
     const inventory = &self.progress.party.at(actor).inventory;
     if (slot >= inventory.count()) return false;
@@ -131,6 +146,47 @@ pub fn canSelectSpell(self: *const State, index: usize) bool {
     return spell.group or firstSpellTarget(self, spell) != null;
 }
 
+pub const CommandMenu = struct {
+    rows: [6]menu.Command = @splat(.attack),
+    // Backing up can reopen a sleeping member for the rest of this command menu.
+    reopened_sleepers: [6]bool = @splat(false),
+    free_will: bool = false,
+};
+
+pub fn enterRoundMenu(self: *State) void {
+    self.command_menu = .{};
+    if (self.firstLiving(true) == null) {
+        self.phase = .defeat;
+        return;
+    }
+    openRoundMenu(self);
+}
+
+fn openRoundMenu(self: *State) void {
+    advanceCommands(self, 0);
+    if (self.content.systems != null) {
+        self.phase = .battle_menu;
+        self.selection = 0;
+    }
+}
+
+fn canChooseCommand(self: *const State, member: usize) bool {
+    return member < self.partyCount() and self.participates(member) and
+        (self.actions[member] == null or self.actions[member].? != .assist);
+}
+
+fn advanceCommands(self: *State, first_position: usize) void {
+    const order = self.formationOrder();
+    for (order[first_position..]) |member| {
+        if (!canChooseCommand(self, member)) continue;
+        if (self.asleep[member] > 0 and !self.command_menu.reopened_sleepers[member]) continue;
+        self.choose(member);
+        return;
+    }
+    self.phase = .confirm_round;
+    self.yes = true;
+}
+
 pub fn choose(self: *State, actor: usize) void {
     unite_host_mod.releaseUniteFor(self, actor);
     if (self.actions[actor]) |prior| if (prior == .unite) {
@@ -139,7 +195,7 @@ pub fn choose(self: *State, actor: usize) void {
     self.actions[actor] = null;
     self.actor = actor;
     if (self.integration != null and self.selected_unites[actor] != null and !self.canUniteIntegrated(actor)) self.selected_unites[actor] = null;
-    self.picker = menu.Picker.init(.{ self.firstAttackTarget(actor) != null, true, self.canUseRune(actor), firstBattleItem(self, actor) != null, self.canUnite(actor) }, .attack) catch unreachable;
+    self.picker = menu.Picker.init(.{ self.firstAttackTarget(actor) != null, true, self.canUseRune(actor), firstBattleItem(self, actor) != null, self.canUnite(actor) }, self.command_menu.rows[actor]) catch unreachable;
     self.phase = .command;
     self.selection = 0;
 }
@@ -174,20 +230,44 @@ pub fn queue(self: *State, action: Action) void {
         if (action == .attack) self.last_targets[self.actor] = @intCast(self.partyCount() + 1 + action.attack);
         if (action == .rune_attack) self.last_targets[self.actor] = @intCast(self.partyCount() + 1 + action.rune_attack);
     }
-    for (self.actor + 1..self.partyCount()) |index| if (self.participates(index) and (self.actions[index] == null or self.actions[index].? != .assist)) {
-        self.choose(index);
-        return;
+    self.command_menu.rows[self.actor] = switch (action) {
+        .attack => .attack,
+        .defend => .defend,
+        .spell, .rune_attack => .rune,
+        .item => .item,
+        .unite, .assist => .unite,
     };
-    self.phase = .confirm_round;
-    self.yes = true;
+    advanceCommands(self, self.formationSlot(self.actor) + 1);
 }
-pub fn previousActor(self: *const State) ?usize {
-    var index = self.actor;
-    while (index > 0) {
-        index -= 1;
-        if (self.participates(index) and (self.actions[index] == null or self.actions[index].? != .assist)) return index;
+
+fn previousCommandActor(self: *const State, before_position: usize) ?usize {
+    const order = self.formationOrder();
+    var position = before_position;
+    while (position > 0) {
+        position -= 1;
+        const member = order[position];
+        if (canChooseCommand(self, member)) return member;
     }
     return null;
+}
+
+pub fn previousActor(self: *const State) ?usize {
+    return previousCommandActor(self, self.formationSlot(self.actor));
+}
+
+fn backToCommand(self: *State, previous: ?usize) void {
+    if (previous) |member| {
+        if (self.asleep[member] > 0) self.command_menu.reopened_sleepers[member] = true;
+        self.choose(member);
+    } else if (self.content.systems != null) {
+        self.actions = @splat(null);
+        self.command_menu.rows = @splat(.attack);
+        self.command_menu.free_will = false;
+        openRoundMenu(self);
+    } else {
+        self.phase = .confirm_quit;
+        self.yes = false;
+    }
 }
 pub const TargetSelection = struct {
     first_actor: usize,
@@ -247,7 +327,7 @@ pub fn tick(self: *State, input: Input) void {
 
 fn beginCommandRound(self: *State) void {
     self.round_start_pending = self.content.round_start != null and self.sourceRounds();
-    if (!self.round_start_pending) self.acted = @splat(false);
+    if (!self.round_start_pending) @import("battle_turn").resetRoundTurns(self);
     self.active = null;
     self.phase = .resolving;
 }
@@ -278,17 +358,22 @@ pub fn tickCore(self: *State, input: Input) void {
     retireDepartures(self);
     const advance_unite_tail = self.phase != .resolving;
     defer if (advance_unite_tail) {
-        if (self.unite_vm.hasActors()) {
-            self.advancePhysicalRunes();
-            self.advanceActorCamera();
-            self.advanceUniteActors();
-        } else self.advanceUniteReactionEvents();
+        const has_actors = self.unite_vm.hasActors();
+        if (has_actors) self.advancePhysicalRunes();
+        self.advanceActorCamera();
+        if (has_actors) self.advanceUniteActors() else self.advanceUniteReactionEvents();
     };
     if (input.restart and (self.phase == .complete or self.phase == .defeat)) {
         self.restart();
         return;
     }
     switch (self.phase) {
+        .entering => {
+            if (self.camera_ticks == battle.entrance.cursor_at) {
+                self.actor_camera = null;
+                self.enterRoundMenu();
+            }
+        },
         .intro => {
             if (input.confirm) self.enterRoundMenu();
             if (input.cancel) {
@@ -303,13 +388,13 @@ pub fn tickCore(self: *State, input: Input) void {
                 self.phase = .confirm_quit;
                 self.yes = false;
             } else if (input.confirm) switch (self.selection) {
-                0 => self.choose(self.firstLiving(true).?),
+                0 => advanceCommands(self, 0),
                 1 => {
+                    self.actions = @splat(.defend);
                     self.released_enemies = self.canLetGo();
                     if (self.released_enemies) {
                         self.phase = .escaped;
                     } else {
-                        self.actions = @splat(.defend);
                         if (self.canEscape()) {
                             self.acted = @splat(false);
                             self.phase = .resolving;
@@ -329,49 +414,46 @@ pub fn tickCore(self: *State, input: Input) void {
                 },
                 3 => if (self.canFreeWill()) {
                     self.chooseFreeWill();
-                    beginCommandRound(self);
+                    self.command_menu.free_will = true;
+                    self.phase = .confirm_round;
+                    self.yes = true;
                 },
                 else => unreachable,
             };
         },
         .command => switch (self.picker.update(.{ .up = input.up, .down = input.down, .confirm = input.confirm, .cancel = input.cancel })) {
             .none => {},
-            .cancelled => {
-                if (self.previousActor()) |previous| self.choose(previous) else if (self.content.systems != null) {
-                    self.actions = @splat(null);
-                    self.enterRoundMenu();
-                } else {
-                    self.phase = .confirm_quit;
-                    self.yes = false;
-                }
-            },
-            .confirmed => |command| switch (command) {
-                .attack => {
-                    self.selection = self.firstAttackTarget(self.actor).?;
-                    self.phase = .target;
-                },
-                .defend => self.queue(.defend),
-                .item => {
-                    self.selection = firstBattleItem(self, self.actor) orelse return;
-                    self.phase = .item;
-                },
-                .rune => {
-                    if (self.canPhysicalRune(self.actor)) {
+            .cancelled => backToCommand(self, self.previousActor()),
+            .confirmed => |command| {
+                self.command_menu.rows[self.actor] = command;
+                switch (command) {
+                    .attack => {
+                        self.selection = self.firstAttackTarget(self.actor).?;
+                        self.phase = .target;
+                    },
+                    .defend => self.queue(.defend),
+                    .item => {
+                        self.selection = firstBattleItem(self, self.actor) orelse return;
+                        self.phase = .item;
+                    },
+                    .rune => {
+                        if (self.canPhysicalRune(self.actor)) {
+                            self.selection = self.firstLiving(false).? - self.partyCount();
+                            self.phase = .rune_target;
+                            return;
+                        }
+                        self.selection = 0;
+                        for (self.rune(self.actor).?.spells, 0..) |slot, tier| if (slot) |spell| if (self.canSelectSpell(spell)) {
+                            self.selection = tier;
+                            break;
+                        };
+                        self.phase = .spell;
+                    },
+                    .unite => {
                         self.selection = self.firstLiving(false).? - self.partyCount();
-                        self.phase = .rune_target;
-                        return;
-                    }
-                    self.selection = 0;
-                    for (self.rune(self.actor).?.spells, 0..) |slot, tier| if (slot) |spell| if (self.canSelectSpell(spell)) {
-                        self.selection = tier;
-                        break;
-                    };
-                    self.phase = .spell;
-                },
-                .unite => {
-                    self.selection = self.firstLiving(false).? - self.partyCount();
-                    self.phase = .unite_target;
-                },
+                        self.phase = .unite_target;
+                    },
+                }
             },
         },
         .target, .item_target, .unite_target, .rune_target => {
@@ -461,14 +543,11 @@ pub fn tickCore(self: *State, input: Input) void {
         },
         .run_refused, .bribe_refused => if (input.confirm) beginCommandRound(self),
         .confirm_round => {
-            if (input.left or input.right or input.up or input.down) self.yes = !self.yes;
-            if (input.cancel or (input.confirm and !self.yes)) {
-                var last = self.partyCount() - 1;
-                while ((!self.participates(last) or (self.actions[last] != null and self.actions[last].? == .assist)) and last > 0) last -= 1;
-                self.choose(last);
-                return;
-            }
-            if (input.confirm) beginCommandRound(self);
+            if (input.confirm and self.yes) {
+                beginCommandRound(self);
+            } else if (input.cancel or input.confirm) {
+                backToCommand(self, if (self.command_menu.free_will) null else previousCommandActor(self, battle.Party.capacity));
+            } else if (input.left or input.right or input.up or input.down) self.yes = !self.yes;
         },
         .resolving => self.resolveTick(),
         .loot => {

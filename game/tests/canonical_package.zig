@@ -108,6 +108,279 @@ test "canonical Area C Dwarf, Eagle Man and Death Boar use actor programs in eve
     if (vault_bound) try std.testing.expect(vault_attack);
 }
 
+fn encounterIndex(content: battle.Content, id: []const u8) !usize {
+    for (content.encounters, 0..) |encounter, index| {
+        if (std.mem.eql(u8, encounter.id, id)) return index;
+    }
+    return error.MissingEncounter;
+}
+
+test "packaged Bribe uses the original price on success and refusal" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    const trial = harness.bundle.combat;
+    var members: [battle.Party.capacity]battle.Member = undefined;
+    var combat = try battle.State.init(trial, harness.bundle.items, members[0..trial.initialPartyCount()], 17);
+    var draws = battle.systems.Draws{ .values = &.{} };
+    const Case = struct { id: []const u8, cost: u32, wallet: u32, pays: bool };
+    for ([_]Case{
+        .{ .id = "area_a_1", .cost = 210, .wallet = 210, .pays = true },
+        .{ .id = "area_a_2", .cost = 630, .wallet = 629, .pays = false },
+        .{ .id = "area_b_2", .cost = 600, .wallet = 650, .pays = true },
+        .{ .id = "va2_s0_e11", .cost = 1140, .wallet = 1200, .pays = false },
+        // This formation's odd money field decodes differently for a victory reward.
+        .{ .id = "vf2_dir_5b038_1", .cost = 21003, .wallet = 50000, .pays = false },
+    }) |case| {
+        combat.encounter = try encounterIndex(trial, case.id);
+        try std.testing.expectEqual(case.cost, trial.encounters[combat.encounter].bribe_cost);
+        combat.startEncounter();
+        combat.progress.money = case.wallet;
+        try combat.tickReplay(.{ .down = true }, &draws);
+        try combat.tickReplay(.{ .down = true }, &draws);
+        try combat.tickReplay(.{ .confirm = true }, &draws);
+        try std.testing.expectEqual(if (case.pays) battle.Phase.escaped else .bribe_refused, combat.phase);
+        try std.testing.expectEqual(if (case.pays) case.wallet - case.cost else case.wallet, combat.progress.money);
+        for (combat.actions[0..combat.partyCount()]) |action| try std.testing.expect(action.? == .defend);
+    }
+    try std.testing.expectEqual(@as(usize, 0), draws.cursor);
+}
+
+test "Rockland Imperial Patrol camera and dodge follow the original hit resolution" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    const trial = harness.bundle.combat;
+    var members: [battle.Party.capacity]battle.Member = undefined;
+    var combat = try battle.State.init(trial, harness.bundle.items, members[0..trial.initialPartyCount()], 17);
+    try combat.attachSpellScenes(harness.bundle.spell_scenes.?);
+    try combat.attachUniteActors(harness.bundle.unite_actors.?);
+    combat.encounter = try encounterIndex(trial, "va2_s0_e11");
+    try std.testing.expectEqualStrings("empire_soldier_1", combat.enemy(2).id);
+
+    const Strike = struct { slot: usize, rolls: [3]u15, result: enum { hit, critical, dodge } };
+    for ([_]Strike{
+        .{ .slot = 0, .rolls = .{ 0, 99, 0 }, .result = .hit },
+        .{ .slot = 0, .rolls = .{ 0, 0, 0 }, .result = .critical },
+        .{ .slot = 2, .rolls = .{ 99, 99, 0 }, .result = .dodge },
+    }) |strike| {
+        combat.startEncounter();
+        combat.phase = .resolving;
+        combat.coordinator = .{ .current_actor = 0 };
+        combat.action_ticks = combat.coordinator.?.elapsed;
+        combat.actions[0] = .{ .attack = strike.slot };
+        try combat.requestRoundCamera(1, 30);
+        const target = combat.partyCount() + strike.slot;
+        const hp_before = combat.hp(target);
+        var draws = battle.systems.Draws{ .values = &strike.rolls };
+        combat.replay_draws = &draws;
+        try std.testing.expect(combat.beginPartyStrike(0, strike.slot));
+        try std.testing.expect(!combat.replay_exhausted);
+        combat.replay_draws = null;
+        if (strike.result == .critical) {
+            for (0..10) |_| combat.tick(.{});
+            try std.testing.expectEqual([3]i32{ -79, 25, -10 }, battle.layout.currentCamera(combat).focus);
+        }
+        for (combat.effectTicks()..combat.impactTick()) |_| combat.tick(.{});
+        switch (strike.result) {
+            .hit => {
+                try std.testing.expect(combat.hp(target) < hp_before);
+                try std.testing.expectEqualDeep(battle.drops.initial_camera, battle.layout.currentCamera(combat));
+                // The first soldier is at x=35 on the original 320-wide screen.
+                try std.testing.expectEqual(@as(f32, 70), battle.layout.position(combat, target).x);
+            },
+            .critical => {
+                try std.testing.expect(combat.active.?.critical and combat.coordinator.?.cross_side_pending);
+                const view = battle.layout.currentCamera(combat);
+                try std.testing.expectEqual([3]i32{ -158, 50, -20 }, view.focus);
+                try std.testing.expectEqual([3]i32{ 10000, 10000, 10000 }, view.scale);
+            },
+            .dodge => {
+                try std.testing.expectEqual(.miss, combat.active.?.kind);
+                try std.testing.expectEqual(hp_before, combat.hp(target));
+            },
+        }
+        try std.testing.expectEqual(@as(usize, if (strike.result == .dodge) 1 else 3), draws.cursor);
+    }
+}
+
+test "Rockland soldiers parry melee attacks and can be countered by a defending party member" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    var trial = harness.bundle.combat;
+    trial.initial_party = &.{ "hero", "gremio", "pahn", "viktor", "cleo", "tai_ho" };
+    const encounter = try encounterIndex(trial, "va2_s0_e11");
+    const Case = struct { member: usize, soldier: usize, reaction: ?battle.counter.Kind, rolls: []const u15 };
+    // A parry rolls accuracy and contact damage. Cleo also rolls critical.
+    // The counter starts with the soldier choosing a party target.
+    for ([_]Case{
+        .{ .member = 0, .soldier = 0, .reaction = .parry, .rolls = &.{ 99, 24 } }, // Hero, medium
+        .{ .member = 2, .soldier = 1, .reaction = .parry, .rolls = &.{ 99, 24 } }, // Pahn, short
+        .{ .member = 4, .soldier = 0, .reaction = null, .rolls = &.{ 99, 99, 24 } }, // Cleo, long
+        .{ .member = 0, .soldier = 1, .reaction = .counter, .rolls = &.{ 51, 99, 24 } },
+    }) |case| {
+        var members: [battle.Party.capacity]battle.Member = undefined;
+        var combat = try battle.State.init(trial, harness.bundle.items, &members, 17);
+        try combat.attachSpellScenes(harness.bundle.spell_scenes.?);
+        try combat.attachUniteActors(harness.bundle.unite_actors.?);
+        combat.encounter = encounter;
+        combat.startEncounter();
+        combat.phase = .resolving;
+        combat.acted = @splat(true);
+        const soldier = combat.partyCount() + case.soldier;
+        const counter = case.reaction == .counter;
+        const owner = if (counter) soldier else case.member;
+        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner };
+        combat.acted[owner] = false;
+        combat.actions[case.member] = if (counter) .defend else .{ .attack = case.soldier };
+        const member_hp = combat.hp(case.member);
+        const soldier_hp = combat.hp(soldier);
+
+        var draws = battle.systems.Draws{ .values = case.rolls };
+        var reaction: ?battle.counter.Kind = null;
+        for (0..400) |_| {
+            try combat.tickReplay(.{}, &draws);
+            for (combat.unite_vm.counter_actions) |playback| if (playback) |action| {
+                reaction = action.kind;
+            };
+            if (combat.hp(case.member) != member_hp or combat.hp(soldier) != soldier_hp) {
+                if (!combat.unite_vm.hasActors()) break;
+            }
+        } else return error.UnfinishedSoldierAttack;
+        try std.testing.expectEqual(case.reaction, reaction);
+        try std.testing.expectEqual(draws.values.len, draws.cursor);
+        if (case.reaction == .parry) {
+            try std.testing.expect(combat.hp(case.member) < member_hp);
+            try std.testing.expectEqual(soldier_hp, combat.hp(soldier));
+        } else {
+            try std.testing.expectEqual(member_hp, combat.hp(case.member));
+            try std.testing.expect(combat.hp(soldier) < soldier_hp);
+        }
+    }
+}
+
+test "Rockland reaction scripts preserve saves from the preceding actor bundle" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try harness.newState(&members);
+    var snapshot = try journey.Snapshot.capture(&state);
+    var previous: [32]u8 = undefined;
+    // Actor digest recorded by the previous build in all three field save slots.
+    _ = try std.fmt.hexToBytes(&previous, "d90e1bcbe1193655c0c7794f4ce58208c8ae72634df25c9f044b57c781b5c3b4");
+    try std.testing.expect(!std.mem.eql(u8, &snapshot.unite_actor_hash.?, &previous));
+    snapshot.unite_actor_hash = previous;
+    try snapshot.apply(&state);
+    snapshot.unite_actor_hash.?[0] ^= 1;
+    try std.testing.expectError(error.UniteActorContentMismatch, snapshot.validate(&state));
+}
+
+test "Imperial Soldiers and Elementals scan the eligible rows once per battle update" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    const trial = harness.bundle.combat;
+    var members: [battle.Party.capacity]battle.Member = undefined;
+    var combat = try battle.State.init(trial, harness.bundle.items, members[0..trial.initialPartyCount()], 17);
+    try combat.attachUniteActors(harness.bundle.unite_actors.?);
+    combat.encounter = try encounterIndex(trial, "va2_s0_e11");
+    for ([_][]const u8{ "empire_soldier_1", "empire_soldier_2", "empire_soldier_3", "va3_soldier_1" }) |id|
+        try std.testing.expectEqual(.front_first, trial.enemies[trial.enemyIndex(id).?].target_policy);
+    for ([_][]const u8{ "ve2_red_elemental_5c7f4", "vf1_black_elemental_617dc" }) |id|
+        try std.testing.expectEqual(.any_row, trial.enemies[trial.enemyIndex(id).?].target_policy);
+
+    combat.startEncounter();
+    combat.phase = .resolving;
+    const soldier = combat.partyCount() + 2;
+    combat.coordinator = .{ .stage = .dispatch, .current_actor = soldier };
+    // The first front-row member is reviving. Only the other two get target rolls.
+    members[0].hp = 0;
+    members[0].status = .unconscious;
+    combat.revivals[0] = .{ .started_at = combat.camera_ticks, .origin = battle.layout.homePosition(&combat, 0), .original_status = .healthy };
+    var rejected = battle.systems.Draws{ .values = &.{ 50, 50 } };
+    try combat.tickReplay(.{}, &rejected);
+    try std.testing.expectEqual(@as(usize, 2), rejected.cursor);
+    try std.testing.expect(combat.active == null and !combat.acted[soldier]);
+    try std.testing.expectEqual(.dispatch, combat.coordinator.?.stage);
+
+    const elapsed = combat.coordinator.?.elapsed;
+    var incomplete = battle.systems.Draws{ .values = &.{50} };
+    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &incomplete));
+    try std.testing.expectEqual(@as(usize, 0), incomplete.cursor);
+    try std.testing.expectEqual(elapsed, combat.coordinator.?.elapsed);
+
+    var accepted = battle.systems.Draws{ .values = &.{ 50, 51, 0, 0 } };
+    try combat.tickReplay(.{}, &accepted);
+    try std.testing.expectEqual(@as(usize, 4), accepted.cursor);
+    try std.testing.expectEqual(@as(usize, 2), combat.active.?.target);
+    try std.testing.expectEqual(soldier, combat.active.?.actor);
+    try std.testing.expect(combat.acted[soldier]);
+
+    // The round runner without a coordinator also keeps the selected soldier.
+    combat.startEncounter();
+    combat.phase = .resolving;
+    members[0].hp = members[0].max_hp;
+    members[0].status = .healthy;
+    combat.acted = @splat(true);
+    combat.acted[soldier] = false;
+    var first_turn = battle.systems.Draws{ .values = &.{ 0, 50, 50, 50 } };
+    try combat.tickReplay(.{}, &first_turn);
+    try std.testing.expectEqual(@as(usize, 4), first_turn.cursor);
+    try std.testing.expectEqual(@as(?usize, soldier), combat.pending_enemy_actor);
+    var retry = battle.systems.Draws{ .values = &.{ 51, 0, 0 } };
+    try combat.tickReplay(.{}, &retry);
+    try std.testing.expectEqual(@as(usize, 3), retry.cursor);
+    try std.testing.expect(combat.pending_enemy_actor == null and combat.acted[soldier]);
+    try std.testing.expectEqual(@as(usize, 0), combat.active.?.target);
+
+    combat.startEncounter();
+    combat.phase = .resolving;
+    combat.coordinator = .{ .stage = .dispatch, .current_actor = soldier };
+    for (members[0..3]) |*member| {
+        member.hp = 0;
+        member.status = .unconscious;
+    }
+    var no_draws = battle.systems.Draws{ .values = &.{} };
+    try combat.tickReplay(.{}, &no_draws);
+    try std.testing.expect(combat.active == null and combat.acted[soldier]);
+    try std.testing.expect(combat.coordinator.?.completed);
+
+    combat.encounter = try encounterIndex(trial, "ve2_dir_5df20_9");
+    combat.startEncounter();
+    combat.phase = .resolving;
+    try std.testing.expectEqualStrings("ve2_red_elemental_5c7f4", combat.enemy(0).id);
+    combat.coordinator = .{ .stage = .dispatch, .current_actor = combat.partyCount() };
+    var rear_hit = battle.systems.Draws{ .values = &.{ 51, 0, 0 } };
+    try combat.tickReplay(.{}, &rear_hit);
+    try std.testing.expectEqual(@as(usize, 3), combat.active.?.target);
+}
+
+test "packaged Giant Snail lands its unavoidable attack after a failed accuracy roll" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    const trial = harness.bundle.combat;
+    var members: [battle.Party.capacity]battle.Member = undefined;
+    var combat = try battle.State.init(trial, harness.bundle.items, members[0..trial.initialPartyCount()], 17);
+    try combat.attachUniteActors(harness.bundle.unite_actors.?);
+    combat.encounter = try encounterIndex(trial, "va8_ord_2");
+    combat.startEncounter();
+    combat.phase = .resolving;
+    const snail = combat.partyCount();
+    const hp_before = combat.hp(0);
+    try std.testing.expectEqualStrings("va8_giant_snail", combat.enemy(0).id);
+    try std.testing.expectEqual(@as(u16, 18), combat.stats(snail).magic);
+    try std.testing.expectEqual(@as(u16, 30), combat.stats(snail).luck);
+    const hydra = trial.enemies[trial.enemyIndex("vzv_golden_hydra_96e0").?];
+    try std.testing.expectEqual(@as(u16, 420), hydra.stats.magic);
+    try std.testing.expectEqual(@as(u16, 80), hydra.stats.luck);
+    try std.testing.expect(!battle.hits(combat.stats(snail).skill, combat.stats(0).skill, 99));
+    var draws = battle.systems.Draws{ .values = &.{ 99, 0 } };
+    combat.replay_draws = &draws;
+    combat.beginAttack(snail, 0, false, null);
+    combat.replay_draws = null;
+    try std.testing.expectEqual(.attack, combat.active.?.kind);
+    try std.testing.expectEqual(@as(usize, 2), draws.cursor);
+    for (0..combat.impactTick()) |_| combat.tick(.{});
+    try std.testing.expect(combat.hp(0) < hp_before);
+}
+
 test "packaged optional games admit from field input and settle before returning" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -7613,12 +7886,31 @@ test "canonical B01 B02 B04 VB6 and B20 live encounters, suppression, battlefiel
         // Transition into vb6_room_2 samples clear bit -> encounters re-enable and fire normally.
         try walkTo(allocator, &state, "vb6_room_2", 488, 208, &.{});
         try std.testing.expect(state.field_encounter_clock.enabled);
+        var progress = state.field_state.progress;
+        progress.money = 20000;
+        state.commitProgress(progress);
         var ticks: usize = 0;
         while (state.mode == .field and ticks < 512) : (ticks += 1) {
             try stepToCoord(&state, if ((ticks & 1) == 0) .right else .left);
         }
         try std.testing.expectEqual(journey.Mode.battle, state.mode);
-        try finishBattleWith(&state, .victory);
+        const offer = state.combat.content.encounters[state.combat.encounter].bribe_cost orelse return error.MissingBribePrice;
+        const experience = state.combat.characterAt(0).experience;
+        for (0..100) |_| {
+            if (state.combat.phase == .battle_menu) break;
+            _ = state.tick(.{}, .{});
+        }
+        try std.testing.expectEqual(battle.Phase.battle_menu, state.combat.phase);
+        _ = state.tick(.{}, .{ .down = true });
+        _ = state.tick(.{}, .{ .down = true });
+        _ = state.tick(.{}, .{ .confirm = true });
+        try std.testing.expectEqual(battle.Phase.escaped, state.combat.phase);
+        _ = state.tick(.{}, .{ .confirm = true });
+        try std.testing.expectEqual(journey.Mode.field, state.mode);
+        try std.testing.expect(state.checkpoint == null);
+        try std.testing.expectEqualStrings("vb6_room_2", currentRoomName(&state));
+        try std.testing.expectEqual(20000 - offer, state.field_state.progress.money);
+        try std.testing.expectEqual(experience, state.combat.characterAt(0).experience);
 
         // Exiting vb6_room_0 to world_b via e01 clears scenario[43]&64 and sets scenario[39]&16.
         setScenarioBit(&state, 43, 64);

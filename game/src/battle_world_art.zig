@@ -635,9 +635,7 @@ pub fn actorLayout(data: Data, state: battle.State, index: usize) battle.ActorLa
     const shift = state.actor_world_offsets[index];
     const position: p.Vec3 = battle.layout.departurePosition(&state, index) orelse state.uniteActorPosition(index) orelse state.spellActorPosition(index) orelse .{ .x = visual.sample.position.x + shift.x, .y = visual.sample.position.y + shift.y, .z = visual.sample.position.z + shift.z };
     var point = p.project(data.camera, position);
-    // Perspective scaling reuses the port's billboard policy; the source camera/anchors remain explicit.
-    const home = if (index < 6) data.formation_slots[index] else data.enemy_positions[index - 6];
-    const scale = (if (state.uniteActorPosition(index) != null or state.spellActorPosition(index) != null) data.sprite_scale else std.math.clamp(data.sprite_scale * p.project(data.camera, home).depth / point.depth, 0.25, 4)) * state.actorSize(index);
+    const scale = data.sprite_scale * state.actorSize(index);
     point.x += @as(f32, @floatFromInt(visual.sample.offset[0])) * scale;
     point.y += @as(f32, @floatFromInt(visual.sample.offset[1])) * scale;
     var sprite = data.actors[index].poses[visual.sample.pose];
@@ -691,7 +689,7 @@ pub fn compose(data: Data, state: battle.State) List {
         if (tick >= track.len) continue;
         const sample = track[tick];
         var point = p.project(data.camera, sample.position);
-        const scale = std.math.clamp(data.sprite_scale * p.project(data.camera, data.enemy_positions[enemy]).depth / point.depth, 0.25, 4);
+        const scale = data.sprite_scale;
         point.x += @as(f32, @floatFromInt(sample.offset[0])) * scale;
         point.y += @as(f32, @floatFromInt(sample.offset[1])) * scale;
         append(&list, data.actors[6 + enemy].poses[sample.pose], point, scale, 6 + enemy, sample.pose, sample.position);

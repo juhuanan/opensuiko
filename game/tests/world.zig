@@ -433,6 +433,7 @@ test "C actor world transactions run source melee cover Parry and counters throu
         try combat.attachUniteActors(&actors.value);
         try combat.attachSpellScenes(&spells.value);
         try adapter.beginTransactional(&session, &combat, overlay, draws, receipt);
+        try finishEntrance(&adapter, &session, &combat, &draws, &receipt);
         try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
         for (0..3) |enemy| try std.testing.expectEqual(enemy, combat.enemySourceSlot(enemy));
         if (scenario < 2) {
@@ -581,6 +582,7 @@ test "C archer knockout and Buddha survive the world battle transaction" {
         var receipt: u64 = 0;
         try adapter.beginTransactional(&session, &combat, data.value, draws, receipt);
         const retained = &adapter.transaction.?.session.state;
+        try finishEntrance(&adapter, &session, &combat, &draws, &receipt);
         for (retained.progress.party.items(), 0..) |_, index| {
             retained.characterMut(index).stats.defense = 40;
             retained.characterMut(index).stats.skill = 0;
@@ -660,6 +662,7 @@ test "C actor world transactions retain source archers mages and Strong Arm thro
             combat.unite_actors = &actors.value;
         }
         try adapter.beginTransactional(&session, &combat, data.value, draws, receipt);
+        try finishEntrance(&adapter, &session, &combat, &draws, &receipt);
         var expected: u16 = 0;
         var expected_archers: u16 = 0;
         for (0..combat.enemyCount()) |enemy| if (std.mem.eql(u8, combat.enemy(enemy).id, "kobold_type_3")) {
@@ -754,6 +757,16 @@ fn armBattle(session: *world_field.Session, draws: *world.Draws) !void {
     try std.testing.expectEqualStrings("world_b_encounter_2", handoff.battle.id);
 }
 
+fn finishEntrance(adapter: *world_battle.Adapter, session: *world_field.Session, combat: *battle.State, draws: *world.Draws, receipt: *u64) !void {
+    const before = draws.*;
+    for (0..100) |_| {
+        if (combat.phase != .entering) break;
+        _ = try adapter.tickTransactional(session, combat, .{}, draws, receipt);
+    }
+    try std.testing.expectEqual(battle.Phase.battle_menu, combat.phase);
+    try std.testing.expectEqualDeep(before, draws.*);
+}
+
 test "world battle entry carries live roster rune pieces with identity and rollback checks" {
     const fixture = try CombatFixture.open();
     defer fixture.deinit();
@@ -786,12 +799,17 @@ test "world battle entry carries live roster rune pieces with identity and rollb
     try std.testing.expect(adapter.transaction == null);
     session.field_state.progress.party = field_party;
     try adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt);
+    try std.testing.expectEqual(battle.Phase.entering, combat.phase);
+    const entrance_origin = battle.layout.worldPoint(combat, .{ .x = 0, .y = 0, .z = 0 });
+    try std.testing.expectEqual(@as(f32, 480), entrance_origin.x);
+    try std.testing.expectEqual(@as(f32, 360), entrance_origin.y);
     try std.testing.expectEqual(battle.systems.WeaponRune.fire, combat.weaponAugment(0).rune);
     try std.testing.expectEqual(@as(u8, 4), combat.weaponAugment(0).fragments);
     var neutral = combat;
     neutral.characterMut(0).extra = .{ .member_id = "" };
     try std.testing.expect(combat.resolvePhysicalDamage(0, combat.partyCount(), 0, false) > neutral.resolvePhysicalDamage(0, neutral.partyCount(), 0, false));
     try std.testing.expectError(error.WorldBattleNotReady, adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt));
+    try finishEntrance(&adapter, &session, &combat, &draws, &receipt);
     _ = try adapter.tickTransactional(&session, &combat, .{ .down = true }, &draws, &receipt);
     _ = try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt);
     for (0..200) |_| {
@@ -1022,6 +1040,7 @@ test "world battle replay exhaustion preserves owned state and cursors" {
     const before_members = members;
     session.travel.selected = "world_b_encounter_2";
     try adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt);
+    try finishEntrance(&adapter, &session, &combat, &draws, &receipt);
     _ = try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt);
     for (0..combat.partyCount()) |_| {
         try std.testing.expectEqual(.command, combat.phase);
@@ -1072,6 +1091,7 @@ test "world battle Run and Let go resolve through combat while defeat never heal
         defer adapter.deinit(allocator);
         var receipt: u64 = 0;
         try adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt);
+        try finishEntrance(&adapter, &session, &combat, &draws, &receipt);
         _ = try adapter.tickTransactional(&session, &combat, .{ .cancel = true }, &draws, &receipt);
         try std.testing.expectEqual(.battle_menu, combat.phase);
         if (scenario != 2) {
@@ -1253,6 +1273,7 @@ test "transactional Bribe charges the party only after the escape commits" {
     defer adapter.deinit(allocator);
     var receipt: u64 = 0;
     try adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt);
+    try finishEntrance(&adapter, &session, &combat, &draws, &receipt);
     _ = try adapter.tickTransactional(&session, &combat, .{ .down = true }, &draws, &receipt);
     _ = try adapter.tickTransactional(&session, &combat, .{ .down = true }, &draws, &receipt);
     _ = try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt);

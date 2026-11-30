@@ -24,6 +24,7 @@ pub fn advanceBattleCompletion(self: *State, checkpoint: CompletionCheckpoint) t
     if (outcome == .ongoing) return .resolving;
     if ((outcome == .victory or checkpoint == .before_dispatch) and self.hasUniteReturns()) return .waiting_for_animation;
 
+    if (outcome == .victory) self.returnToFormationCamera();
     if (checkpoint == .round_ready) {
         const clock = &self.coordinator.?;
         self.action_ticks = clock.elapsed + 1;
@@ -51,6 +52,7 @@ fn finishBattle(self: *State, outcome: types_mod.BattleOutcome) void {
 }
 
 pub fn openAfterRound(self: *State) void {
+    self.returnToFormationCamera();
     if (self.content.encounters[self.encounter].scripted_finish) |finish| {
         if (self.firstLiving(true)) |actor| {
             if (self.round == @as(u32, finish.after_round) + 1) {
@@ -146,7 +148,7 @@ pub fn coordinatorChoice(self: *State) Coordinator.Choice {
     return if (chosen) |actor| .{ .actor = actor } else if (waiting) .no_ready else .round_end;
 }
 
-pub fn retireDefeatedEnemyTurn(self: *State, actor: usize) void {
+pub fn skipInactiveEnemyTurn(self: *State, actor: usize) void {
     if (self.pending_enemy_actor == actor) self.pending_enemy_actor = null;
     if (self.enemy_branch_selection) |selection| {
         if (selection.owner == actor) self.enemy_branch_selection = null;
@@ -156,7 +158,8 @@ pub fn retireDefeatedEnemyTurn(self: *State, actor: usize) void {
         if (clock.current_actor != actor) return;
         clock.completed = true;
         clock.stage = .select;
-        clock.remaining = 0;
+        // A sleeping enemy returns to selection with the existing delay.
+        if (self.hp(actor) == 0) clock.remaining = 0;
     }
 }
 
@@ -206,7 +209,7 @@ pub fn advanceCoordinator(self: *State) void {
             const actor = clock.current_actor;
             const party_actor = actor < self.partyCount();
             const party_inactive = party_actor and battle.revival.committedPartyInactive(self.*, actor);
-            const enemy_inactive = !party_actor and self.hp(actor) == 0;
+            const enemy_inactive = !party_actor and (self.hp(actor) == 0 or self.asleep[actor] > 0);
             if (party_actor and !party_inactive and (!self.participates(actor) or self.revivals[actor] != null)) return;
             const action_interrupted = party_actor and switch (self.actions[actor] orelse .defend) {
                 .attack => self.unbalanced[actor] > 0,
@@ -214,7 +217,7 @@ pub fn advanceCoordinator(self: *State) void {
                 else => false,
             };
             if (enemy_inactive) {
-                self.retireDefeatedEnemyTurn(actor);
+                self.skipInactiveEnemyTurn(actor);
             } else if (party_inactive or self.asleep[actor] > 0 or action_interrupted) {
                 if (party_inactive) self.discardUnite(actor);
                 self.acted[actor] = true;
@@ -237,15 +240,7 @@ pub fn advanceCoordinator(self: *State) void {
                 if (self.active == null) return;
             } else if (!party_actor and self.enemy(actor - self.partyCount()).action_policy == .attack) {
                 if (self.active != null) return;
-                for (0..self.partyCount()) |target| if (self.coordinatorLocked(target)) return;
-                if (self.chooseEnemyTarget(actor - self.partyCount())) |target| {
-                    self.beginAttack(actor, target, false, null);
-                    if (self.replay_exhausted or self.replay_unsupported != null) return;
-                    self.active.?.started_at = clock.elapsed -| 1;
-                } else {
-                    clock.completed = true;
-                }
-                self.acted[actor] = true;
+                if (!self.ordinaryEnemyDecision(actor)) return;
                 clock.remaining = 0;
                 clock.stage = .select;
             } else if (actor < self.partyCount() and self.actions[actor] != null and self.actions[actor].? == .defend) {
@@ -258,8 +253,7 @@ pub fn advanceCoordinator(self: *State) void {
                     // shortcut: serialize legacy party attacks until their source actor tracks are bound.
                     if (self.active != null) return;
                     const requested = self.actions[actor].?.attack;
-                    const resolved: ?usize = if (self.canAttackTarget(actor, requested)) requested else self.firstAttackTarget(actor);
-                    if (resolved) |target| if (self.coordinatorLocked(self.partyCount() + target)) return;
+                    if (attack.queuedAttackTarget(self, requested)) |target| if (self.coordinatorLocked(self.partyCount() + target)) return;
                     self.beginAttack(actor, requested, false, null);
                     if (self.replay_exhausted or self.replay_unsupported != null or self.active == null) return;
                     self.active.?.started_at = clock.elapsed -| 1;
@@ -507,18 +501,17 @@ pub fn beginPartyStrike(self: *State, actor: usize, requested: usize) bool {
 }
 fn startPartyStrike(self: *State, actor: usize, requested: usize, origin: ?battle.Position) bool {
     // shortcut: only exported owner/target tracks; counters and other formations remain gated.
-    if (requested < self.enemyCount() and self.enemy_hp[requested] == 0) {
+    if (!self.canStartAttack(actor) or requested >= self.enemyCount()) {
+        self.replay_unsupported = .coordinator_action;
+        return false;
+    }
+    if (self.enemy_hp[requested] == 0) {
         if (!self.enemyInactive(requested)) return false;
-        // Source dispatch rescans valid survivors without repeating command-menu reach filtering.
-        const replacement = attack.replacementPartyTarget(self, actor) orelse {
-            if (self.firstLiving(false) != null) {
-                self.replay_unsupported = .coordinator_action;
-                return false;
-            }
+        const replacement = attack.queuedAttackTarget(self, requested) orelse {
             self.coordinator.?.completed = true;
             return true;
         };
-        self.actions[actor] = .{ .attack = replacement };
+        attack.rememberAttackTarget(self, actor, replacement);
         return false;
     }
     if (self.usesProfileAttack(requested)) {
@@ -534,52 +527,52 @@ fn startPartyStrike(self: *State, actor: usize, requested: usize, origin: ?battl
         if (packet.rangedAttacker(self.progress.party.at(actor).id) != null) return startRangedStrike(self, actor, requested);
         if (packet.partyAttacker(self.progress.party.at(actor).id, .melee_hit) != null) return startMeleeStrike(self, actor, requested);
     };
-    const tracks = if (self.content.world_art) |art| art.attackTracks(self.progress.party.at(actor).id, requested) else null;
-    if ((!std.mem.eql(u8, self.progress.party.at(actor).id, "hero") and tracks == null) or self.party_strikes[actor] != null or self.partyAttackTiming(actor) == null or requested >= self.enemyCount() or self.asleep[actor] > 0 or self.unbalanced[actor] > 0) {
-        self.replay_unsupported = .coordinator_action;
-        return false;
-    }
-    const resolved = if (self.enemy_hp[requested] > 0) requested else self.firstAttackTarget(actor) orelse {
+    const owner_id = self.progress.party.at(actor).id;
+    const tracks = if (self.content.world_art) |art| art.attackTracks(owner_id, requested) else null;
+    const timing = self.partyAttackTiming(actor) orelse {
         self.replay_unsupported = .coordinator_action;
         return false;
     };
-    if (!self.canAttackTarget(actor, resolved)) {
+    if (!self.hasAttackAnimation(actor) or self.party_strikes[actor] != null or (tracks == null and !std.mem.eql(u8, owner_id, "hero"))) {
         self.replay_unsupported = .coordinator_action;
         return false;
     }
-    const target = self.partyCount() + resolved;
+    const target = self.partyCount() + requested;
     if (origin == null and self.coordinatorLocked(target)) return false;
-    if ((!std.mem.eql(u8, self.enemy(resolved).id, "flying_squirrel") and !std.mem.eql(u8, self.enemy(resolved).id, "roc") and !std.mem.eql(u8, self.enemy(resolved).id, "kobold_type_2")) or self.enemy(resolved).knockout_ticks == null) {
+    const enemy = self.enemy(requested);
+    const supported_enemy = std.mem.eql(u8, enemy.id, "flying_squirrel") or std.mem.eql(u8, enemy.id, "roc") or std.mem.eql(u8, enemy.id, "kobold_type_2");
+    if (!supported_enemy or enemy.knockout_ticks == null) {
         self.replay_unsupported = .coordinator_action;
         return false;
     }
-    if (self.hasRune(actor, "double-beat") and self.partyAttackTiming(actor).?.motion == null) {
+    if (self.hasRune(actor, "double-beat") and timing.motion == null) {
         self.replay_unsupported = .coordinator_action;
         return false;
     }
     attack.armPartyStrikeRunes(self, actor);
     const hit = attack.rollAttackHit(self, actor, target);
-    const missed = !hit and self.enemy(resolved).dodges_attacks;
+    const missed = !hit and enemy.dodges_attacks;
     if (missed) {
         const art = self.content.world_art;
-        const dodge = self.enemy(resolved).dodge;
-        if (dodge == null or self.partyAttackTiming(actor).?.dodge_start_tick == null or art == null or art.?.actors[target].animations.len <= dodge.?.animation or art.?.actors[target].animations[dodge.?.animation].len == 0) {
+        const dodge = enemy.dodge;
+        if (dodge == null or timing.dodge_start_tick == null or art == null or art.?.actors[target].animations.len <= dodge.?.animation or art.?.actors[target].animations[dodge.?.animation].len == 0) {
             self.replay_unsupported = .coordinator_action;
             return false;
         }
     }
     const selected_critical = !missed and attack.rollPartyCritical(self, actor);
-    if (selected_critical and (self.enemy(resolved).action_policy == .roc or self.enemy(resolved).action_policy == .front_projectile) and !criticalReady(self, actor, target)) {
+    if (selected_critical and (enemy.action_policy == .roc or enemy.action_policy == .front_projectile) and !criticalReady(self, actor, target)) {
         self.replay_unsupported = .coordinator_action;
         return false;
     }
-    if (selected_critical) if (self.partyAttackTiming(actor).?.critical_camera) |request| {
+    if (selected_critical) if (timing.critical_camera) |request| {
         requestCriticalCamera(self, target, request.target, request.updates) catch {
             self.replay_unsupported = .coordinator_action;
             return false;
         };
     };
     if (self.medicine_action) |*item| item.interrupt(actor);
+    attack.rememberAttackTarget(self, actor, requested);
     self.party_strikes[actor] = .{ .actor = actor, .target = target, .critical = selected_critical, .missed = missed, .origin = origin };
     // Critical camera ownership uses the same completion gate as a side change.
     if (selected_critical) self.coordinator.?.cross_side_pending = true;
@@ -592,12 +585,13 @@ pub fn startRangedStrike(self: *State, actor: usize, requested: usize) bool {
     return startActorStrike(self, actor, requested, false);
 }
 fn startActorStrike(self: *State, actor: usize, requested: usize, melee: bool) bool {
-    if (!self.canStartAttack(actor) or requested >= self.enemyCount() or self.enemy_hp[requested] == 0 or (!self.sharedPartyMelee() and !self.canAttackTarget(actor, requested))) {
+    if (!self.canStartAttack(actor) or requested >= self.enemyCount() or self.enemy_hp[requested] == 0) {
         self.replay_unsupported = .coordinator_action;
         return false;
     }
     const target = self.partyCount() + requested;
     if (self.coordinatorLocked(target) or self.unite_vm.ownsActor(actor) or self.unite_vm.ownsActor(target)) return false;
+    attack.rememberAttackTarget(self, actor, requested);
     attack.armPartyStrikeRunes(self, actor);
     const hit = attack.rollAttackHit(self, actor, target);
     if (melee and !hit) {
@@ -636,13 +630,14 @@ fn startActorStrike(self: *State, actor: usize, requested: usize, melee: bool) b
     return true;
 }
 
-fn requestCriticalCamera(self: *State, target: usize, block: camera.Q12Block, updates: u16) !void {
-    if (self.actor_camera == null) self.actor_camera = try camera.ActorController.init(battle.layout.cameraForTransition(self));
+pub fn requestCriticalCamera(self: *State, target: usize, block: camera.Q12Block, updates: u16) !void {
+    var controller = self.actor_camera orelse try camera.ActorController.init(battle.layout.cameraForTransition(self));
     var destination = block;
-    const anchor = battle.layout.worldPosition(self, target);
-    destination.focus[0] = @intFromFloat(@round(anchor.x * 4096));
-    destination.focus[1] = @intFromFloat(@round(anchor.y * 4096));
-    try self.actor_camera.?.requestQ12(destination, updates);
+    const anchor = battle.layout.worldPosition(self, target).toQ12Rounded();
+    destination.focus[0] = anchor[0];
+    destination.focus[1] = anchor[1];
+    try controller.requestQ12(destination, updates);
+    self.actor_camera = controller;
 }
 
 fn criticalReady(self: *const State, actor: usize, target: usize) bool {

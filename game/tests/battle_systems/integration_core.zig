@@ -45,6 +45,57 @@ fn sourceDoubleBeat(combat: *battle.State, data: world_battle.Data, art: battle.
     for (0..combat.enemyCount()) |enemy| combat.enemy_hp[enemy] = 20000;
 }
 
+test "queued normal attacks wait for the replacement before aiming the critical camera" {
+    var fixture = try Fixture.open(null);
+    defer fixture.deinit();
+    const data = try world_battle.load(allocator, world_battle.json_c);
+    defer data.deinit();
+    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
+    defer art.deinit();
+    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    defer scenes.deinit();
+    var members: [6]battle.Member = undefined;
+    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
+    sourceDoubleBeat(&combat, data.value, art.value, 0, 0);
+    combat.characterMut(0).rune = null;
+    try combat.attachSpellScenes(&scenes.value);
+    var encounters = [_]battle.Encounter{combat.content.encounters[combat.encounter]};
+    encounters[0].enemy_rows = &.{ .front, .back };
+    combat.content.encounters = &encounters;
+    combat.encounter = 0;
+    combat.enemy_hp[0] = 0;
+    const replacement = combat.partyCount() + 1;
+    try std.testing.expect(!combat.canAttackTarget(0, 1));
+
+    const prior = combat.partyAttackTiming(1).?;
+    combat.party_strikes[1] = .{ .actor = 1, .target = replacement, .ticks = prior.impact_tick + prior.target_release_delay - 3, .owner_released = true };
+    var draws = rules.Draws{ .values = &.{ 51, 0, 51 } };
+    try combat.tickReplay(.{}, &draws);
+    try std.testing.expectEqual(@as(usize, 1), combat.actions[0].?.attack);
+    try std.testing.expectEqual(@as(i8, @intCast(replacement + 1)), combat.last_targets[0]);
+    try combat.tickReplay(.{}, &draws);
+    try std.testing.expect(combat.coordinatorLocked(replacement));
+    try std.testing.expectEqual(@as(usize, 0), draws.cursor);
+    try std.testing.expect(combat.party_strikes[0] == null and combat.actor_camera == null);
+
+    for (0..3) |_| {
+        if (combat.party_strikes[0] != null) break;
+        try combat.tickReplay(.{}, &draws);
+    }
+    const strike = combat.party_strikes[0] orelse return error.AttackDidNotStart;
+    try std.testing.expect(strike.critical);
+    try std.testing.expectEqual(replacement, strike.target);
+    const position = art.value.enemy_positions[1].toQ12Rounded();
+    try std.testing.expectEqualSlices(i32, position[0..2], combat.actor_camera.?.target[0][0..2]);
+    const impact = combat.partyAttackTiming(0).?.impact_tick;
+    for (strike.ticks..impact - 1) |_| try combat.tickReplay(.{}, &draws);
+    try std.testing.expectEqual(@as(usize, 2), draws.cursor);
+    try std.testing.expectEqual(@as(u16, 20000), combat.enemy_hp[1]);
+    try combat.tickReplay(.{}, &draws);
+    try std.testing.expectEqual(@as(usize, 3), draws.cursor);
+    try std.testing.expect(combat.enemy_hp[1] < 20000 and combat.enemy_hp[0] == 0);
+}
+
 test "Double-Beat source coordinator repeats five melee actors before home and retains the first reaction" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
@@ -2827,8 +2878,8 @@ test "Sleep source rounds skip sleeping actors before priority and roll back a l
     try std.testing.expectEqual(combat.enemyCount(), draws.cursor);
     try std.testing.expect(combat.phase == .battle_menu);
     try combat.tickReplay(.{ .confirm = true }, &draws);
-    for (0..combat.partyCount()) |_| combat.queue(.defend);
     try std.testing.expect(combat.phase == .confirm_round);
+    for (combat.actions) |action| try std.testing.expect(action == null);
     try combat.tickReplay(.{ .confirm = true }, &draws);
     try std.testing.expect(combat.round_start_pending);
     try combat.tickReplay(.{}, &draws);

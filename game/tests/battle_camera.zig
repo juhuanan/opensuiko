@@ -99,7 +99,7 @@ test "battle scale is constant per camera state" {
     try std.testing.expectEqual(@as(f32, 0.9375), camera.actorScale(1));
 }
 
-test "battle camera state timeline matches the state-machine timers" {
+test "Scream camera requests use the spell's state timers" {
     try std.testing.expectEqual(@as(usize, 0), camera.Timeline.blockAt(0));
     try std.testing.expectEqual(@as(usize, 0), camera.Timeline.blockAt(63));
     try std.testing.expectEqual(@as(usize, 1), camera.Timeline.blockAt(64));
