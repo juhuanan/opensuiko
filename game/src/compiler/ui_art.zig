@@ -2,7 +2,7 @@
 //! No final atlas coordinates or text rendering policy are assigned here.
 const std = @import("std");
 const catalog = @import("catalog.zig");
-const items = @import("items.zig");
+const ps1 = @import("ps1_release.zig");
 const text = @import("text.zig");
 const mips = @import("war_source.zig");
 const pixels = @import("ui_pixels.zig");
@@ -94,18 +94,18 @@ const Source = struct {
     }
 };
 
-fn readSource(slus: []const u8) !Source {
+fn readSource(slus: []const u8, first_pair: u32) !Source {
     const base = catalog.slus_base;
     const Specs = struct { role: UploadRole, pair: u32, rect: VramRect };
     const specs = [_]Specs{
-        .{ .role = .ui, .pair = 0x800114F8, .rect = .{ .x_words = 960, .y = 0, .w_words = 32, .h = 128 } },
-        .{ .role = .glyph_top, .pair = 0x8001151C, .rect = .{ .x_words = 992, .y = 0, .w_words = 32, .h = 128 } },
-        .{ .role = .glyph_bottom, .pair = 0x8001153C, .rect = .{ .x_words = 992, .y = 128, .w_words = 32, .h = 128 } },
-        .{ .role = .palettes, .pair = 0x8001156C, .rect = .{ .x_words = 1008, .y = 504, .w_words = 16, .h = 8 } },
+        .{ .role = .ui, .pair = 0x00, .rect = .{ .x_words = 960, .y = 0, .w_words = 32, .h = 128 } },
+        .{ .role = .glyph_top, .pair = 0x24, .rect = .{ .x_words = 992, .y = 0, .w_words = 32, .h = 128 } },
+        .{ .role = .glyph_bottom, .pair = 0x44, .rect = .{ .x_words = 992, .y = 128, .w_words = 32, .h = 128 } },
+        .{ .role = .palettes, .pair = 0x74, .rect = .{ .x_words = 1008, .y = 504, .w_words = 16, .h = 8 } },
     };
     var source: Source = undefined;
     for (specs, &source.uploads) |spec, *upload| {
-        const pair_off = try catalog.toOffset(base, spec.pair, slus.len);
+        const pair_off = try catalog.toOffset(base, first_pair + spec.pair, slus.len);
         const va = try mips.address(slus, pair_off);
         const off = try catalog.toOffset(base, va, slus.len);
         const size = @as(usize, spec.rect.w_words) * spec.rect.h * 2;
@@ -125,10 +125,12 @@ fn glyphUv(code: u8) Uv {
     return .{ .u = 128 + 8 * (i & 15), .v = (12 * (i >> 4)) -% 128 };
 }
 
-pub fn compile(allocator: std.mem.Allocator, slus: catalog.ExeImage, main: []const u8) !Contribution {
+pub fn compile(allocator: std.mem.Allocator, exe: ps1.Executables, layout: ps1.RoomLayout) !Contribution {
+    const slus = exe.boot;
+    const main = exe.main.body;
     if (try catalog.readU32(slus.file, 0x18) != catalog.slus_base or try catalog.readU32(slus.file, 0x1c) != slus.body.len)
         return error.InvalidUiExeMapping;
-    const source = try readSource(slus.body);
+    const source = try readSource(slus.body, layout.ui_upload_pair);
     var out: Contribution = undefined;
     var used: usize = 0;
     for (0x10..0x69) |number| {
@@ -148,17 +150,17 @@ pub fn compile(allocator: std.mem.Allocator, slus: catalog.ExeImage, main: []con
         glyph.uv = uv;
         glyph.pixels = try source.crop(8, 12, uv, .binary);
         if (code >= 0x11 and code <= 0x2a) {
-            const trim = try catalog.vbyte(main, items.main_base, 0x80171F5C + @as(u32, code) - 0x11);
+            const trim = try catalog.vbyte(main, catalog.main_base, layout.window_uv + 0x3C + @as(u32, code) - 0x11);
             if (trim >= 8) return error.InvalidUiGlyphAdvance;
             glyph.advance -= trim;
         }
     }
     if (used != out.glyphs.len) return error.UiGlyphInventoryChanged;
     for (&out.window, std.enums.values(Role), 0..) |*piece, role, i| {
-        const va = 0x80171F20 + 2 * @as(u32, @intCast(i));
+        const va = layout.window_uv + 2 * @as(u32, @intCast(i));
         const uv: Uv = .{
-            .u = try catalog.vbyte(main, items.main_base, va),
-            .v = try catalog.vbyte(main, items.main_base, va + 1),
+            .u = try catalog.vbyte(main, catalog.main_base, va),
+            .v = try catalog.vbyte(main, catalog.main_base, va + 1),
         };
         if (@as(usize, uv.u) + 12 > 128) return error.InvalidUiTextureRect;
         piece.* = .{ .role = role, .uv = uv, .pixels = try source.crop(12, 12, uv, .psx_window) };
@@ -176,13 +178,13 @@ pub fn compile(allocator: std.mem.Allocator, slus: catalog.ExeImage, main: []con
     }
     out.provenance = try zon.stringifyAlloc(allocator, .{
         .schema = "suikoden-ui-art-source/1",
-        .source = catalog.slus_path,
+        .source = exe.profile.boot_path,
         .lba = slus.lba,
         .size = slus.size,
         .uploads = uploads,
         .cluts = source.cluts,
-        .window_uv_va = @as(u32, 0x80171F20),
-        .glyph_trim_va = @as(u32, 0x80171F5C),
+        .window_uv_va = layout.window_uv,
+        .glyph_trim_va = layout.window_uv + 0x3C,
     });
     return out;
 }

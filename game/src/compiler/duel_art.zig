@@ -1,6 +1,7 @@
 //! Production IC pose and gauge artwork. This does not qualify backdrops,
 //! experimental palettes, palette deltas, or flash-colour rendering.
 const std = @import("std");
+const catalog = @import("catalog.zig");
 const duels = @import("duels.zig");
 const lzss = @import("lzss.zig");
 const Pixel = @import("rgba_png.zig").Pixel;
@@ -12,16 +13,15 @@ const plane_size = plane_side * plane_side;
 const ic_pages = 7;
 
 // Tuple order: LBA, file length in bytes.
-const PageLocation = struct { u64, u64 };
-const PageSet = struct { family: []const u8, pages: [ic_pages]PageLocation, plane_sha256: []const u8 };
+const PageSet = struct { family: []const u8, plane_sha256: []const u8 };
 // DATA/12_IKKI/DATA/IC_<family>_<page>.BIN in numeric page order.
 // Locations are from the disc catalog; hashes cover concatenated strict LZSS
 // planes in that order, independently decoded by ikki_palettes.pages("IC_").
 const page_sources = [_]PageSet{
-    .{ .family = "KWA", .pages = .{ .{ 162148, 5300 }, .{ 162151, 5250 }, .{ 162154, 5584 }, .{ 162157, 4650 }, .{ 162160, 3255 }, .{ 162162, 3427 }, .{ 162164, 3718 } }, .plane_sha256 = "1e37e698e48a2f482ac51959164e0f69ad5c759f0c0a36df596aea5bda040aee" },
-    .{ .family = "PAN", .pages = .{ .{ 162166, 4609 }, .{ 162169, 4577 }, .{ 162172, 4560 }, .{ 162175, 3824 }, .{ 162177, 3672 }, .{ 162179, 3590 }, .{ 162181, 2013 } }, .plane_sha256 = "7c09f4569c49e80ebd20c6b4505024665623f6e9fe88598fd0e54c67958eed05" },
-    .{ .family = "SHU", .pages = .{ .{ 162182, 4998 }, .{ 162185, 5261 }, .{ 162188, 5069 }, .{ 162191, 3855 }, .{ 162193, 5323 }, .{ 162196, 3384 }, .{ 162198, 3244 } }, .plane_sha256 = "6cc402447953d6a071291223c2fcfed4e183e0ec31aac55e196d204aef7e2c82" },
-    .{ .family = "TEO", .pages = .{ .{ 162200, 5227 }, .{ 162203, 4917 }, .{ 162206, 5342 }, .{ 162209, 4228 }, .{ 162212, 5596 }, .{ 162215, 3514 }, .{ 162217, 3348 } }, .plane_sha256 = "2cbd7ed4fe68d17b43f75cd7a9e2b0295f6c0615800c941853e89246019e947e" },
+    .{ .family = "KWA", .plane_sha256 = "1e37e698e48a2f482ac51959164e0f69ad5c759f0c0a36df596aea5bda040aee" },
+    .{ .family = "PAN", .plane_sha256 = "7c09f4569c49e80ebd20c6b4505024665623f6e9fe88598fd0e54c67958eed05" },
+    .{ .family = "SHU", .plane_sha256 = "6cc402447953d6a071291223c2fcfed4e183e0ec31aac55e196d204aef7e2c82" },
+    .{ .family = "TEO", .plane_sha256 = "2cbd7ed4fe68d17b43f75cd7a9e2b0295f6c0615800c941853e89246019e947e" },
 };
 
 pub const FamilyArt = struct {
@@ -59,14 +59,16 @@ pub fn describeFamily(allocator: std.mem.Allocator, raw: []const u8, family: due
     };
 }
 
-pub fn loadPages(art: *FamilyArt, io: std.Io, allocator: std.mem.Allocator, image: anytype) !void {
+pub fn loadPages(art: *FamilyArt, io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog.CatalogEntry) !void {
     const source = for (page_sources) |s| {
         if (std.mem.eql(u8, art.name, s.family)) break s;
     } else return error.UnknownIcFamily;
     var sha = std.crypto.hash.sha2.Sha256.init(.{});
-    for (&art.pages, source.pages) |*page, entry| {
-        const lba, const file_size = entry;
-        const packed_bytes = try image.extract(io, allocator, lba, file_size);
+    for (&art.pages, 0..) |*page, page_number| {
+        var path_buf: [64]u8 = undefined;
+        const path = try std.fmt.bufPrint(&path_buf, "DATA/12_IKKI/DATA/IC_{s}_{d}.BIN", .{ art.name, page_number });
+        const entry = try catalog.findEntry(entries, path);
+        const packed_bytes = try image.extract(io, allocator, entry.lba, entry.size);
         defer allocator.free(packed_bytes);
         page.* = try lzss.decodeContainerStrict(allocator, packed_bytes);
         if (page.len != plane_size) return error.InvalidIcPageSize;

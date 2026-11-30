@@ -1,10 +1,12 @@
 //! Shared ISO catalog, PS-X EXE loader, 04_PLAY resource loader, and binary/text readers.
 const std = @import("std");
-const items = @import("items.zig");
+const disc = @import("disc.zig");
+const ps1 = @import("ps1_release.zig");
 const text = @import("text.zig");
 
 pub const slus_path = "SLUS_002.92";
 pub const slus_base: u32 = 0x80010000;
+pub const main_base: u32 = 0x800C0800;
 pub const psx_header_size: usize = 2048;
 
 pub const CatalogEntry = struct {
@@ -48,6 +50,84 @@ pub fn parseCatalog(allocator: std.mem.Allocator, catalog_bytes: []const u8) ![]
     return std.json.parseFromSliceLeaky([]const CatalogEntry, allocator, catalog_bytes, .{ .ignore_unknown_fields = true });
 }
 
+/// Enumerate directories and files in ISO record order, visiting each
+/// directory before its next sibling. The caller owns the paths and slice.
+pub fn readCatalog(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image) ![]CatalogEntry {
+    var rows: std.ArrayList(CatalogEntry) = .empty;
+    errdefer {
+        for (rows.items) |row| allocator.free(row.path);
+        rows.deinit(allocator);
+    }
+    var ancestors: std.ArrayList(u64) = .empty;
+    defer ancestors.deinit(allocator);
+    try appendDirectory(io, allocator, image, try image.rootDirectory(io, allocator), "", &ancestors, &rows);
+    return rows.toOwnedSlice(allocator);
+}
+
+pub fn freeCatalog(allocator: std.mem.Allocator, entries: []CatalogEntry) void {
+    for (entries) |entry| allocator.free(entry.path);
+    allocator.free(entries);
+}
+
+/// Native compilers enumerate their image. An explicit override imports a historical catalog.
+pub fn inputCatalog(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, override_path: ?[]const u8) ![]const CatalogEntry {
+    const path = override_path orelse return readCatalog(io, arena, image);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(16 * 1024 * 1024));
+    return parseCatalog(arena, bytes);
+}
+
+fn appendDirectory(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    directory: disc.Extent,
+    prefix: []const u8,
+    ancestors: *std.ArrayList(u64),
+    rows: *std.ArrayList(CatalogEntry),
+) error{ InvalidIsoDirectory, ShortRead, OutOfMemory }!void {
+    if (std.mem.indexOfScalar(u64, ancestors.items, directory.lba) != null) return error.InvalidIsoDirectory;
+    try ancestors.append(allocator, directory.lba);
+    defer _ = ancestors.pop();
+    var offset: u64 = 0;
+    while (offset < directory.size) : (offset += disc.logical_payload_bytes) {
+        const lba = directory.lba + offset / disc.logical_payload_bytes;
+        const length = @min(directory.size - offset, disc.logical_payload_bytes);
+        const bytes = try image.extract(io, allocator, lba, length);
+        defer allocator.free(bytes);
+        var sector: disc.DirectorySector = .{ .remaining = bytes };
+        while (try sector.next()) |entry| {
+            try rows.ensureUnusedCapacity(allocator, 1);
+            const path = if (prefix.len == 0)
+                try allocator.dupe(u8, entry.name)
+            else
+                try std.fmt.allocPrint(allocator, "{s}/{s}", .{ prefix, entry.name });
+            rows.appendAssumeCapacity(.{ .path = path, .lba = entry.extent.lba, .size = entry.extent.size, .dir = entry.dir });
+            if (entry.dir) try appendDirectory(io, allocator, image, entry.extent, path, ancestors, rows);
+        }
+    }
+}
+
+pub fn findFileBySuffix(entries: []const CatalogEntry, suffix: []const u8) !CatalogEntry {
+    var found: ?CatalogEntry = null;
+    for (entries) |entry| {
+        if (entry.dir or !std.mem.endsWith(u8, entry.path, suffix)) continue;
+        if (found != null) return error.CatalogRowAmbiguous;
+        found = entry;
+    }
+    return found orelse error.CatalogRowMissing;
+}
+
+test "catalog file suffix lookup requires one matching file" {
+    const rows = [_]CatalogEntry{
+        .{ .path = "A/VA1.BIN", .lba = 2, .size = 15 },
+        .{ .path = "B/VA1.BIN", .lba = 3, .size = 16 },
+        .{ .path = "C/VA1.BIN", .lba = 4, .size = 2048, .dir = true },
+    };
+    try std.testing.expectEqual(rows[1], try findFileBySuffix(rows[1..], "/VA1.BIN"));
+    try std.testing.expectError(error.CatalogRowAmbiguous, findFileBySuffix(&rows, "/VA1.BIN"));
+    try std.testing.expectError(error.CatalogRowMissing, findFileBySuffix(&rows, "/VA.BIN"));
+}
+
 pub fn findEntry(entries: []const CatalogEntry, path: []const u8) !CatalogEntry {
     var found: ?CatalogEntry = null;
     for (entries) |entry| {
@@ -64,12 +144,13 @@ pub fn sha256Hex(data: []const u8) [64]u8 {
     return std.fmt.bytesToHex(digest, .lower);
 }
 
-pub fn loadSlus(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const CatalogEntry) !ExeImage {
-    const entry = try findEntry(entries, slus_path);
+pub fn loadExe(io: std.Io, allocator: std.mem.Allocator, image: anytype, entry: CatalogEntry, load_base: u32) !ExeImage {
     const file = try image.extract(io, allocator, entry.lba, entry.size);
+    errdefer allocator.free(file);
     if (file.len <= psx_header_size) return error.SourceShort;
-    if (!std.mem.eql(u8, file[0..8], "PS-X EXE")) return error.InvalidPsxExe;
     const body = file[psx_header_size..];
+    if (!std.mem.eql(u8, file[0..8], "PS-X EXE") or
+        try readU32(file, 24) != load_base or try readU32(file, 28) != body.len) return error.InvalidPsxExe;
     return .{
         .file = file,
         .body = body,
@@ -80,18 +161,63 @@ pub fn loadSlus(io: std.Io, allocator: std.mem.Allocator, image: anytype, entrie
     };
 }
 
-pub fn loadMain(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const CatalogEntry) !ExeImage {
-    const entry = try findEntry(entries, "MAIN.EXE");
-    const file = try items.mainFile(io, allocator, image);
-    const body = try items.mainBody(io, allocator, image);
-    return .{
-        .file = file,
-        .body = body,
-        .lba = entry.lba,
-        .size = entry.size,
-        .file_sha256 = sha256Hex(file),
-        .body_sha256 = sha256Hex(body),
+test "PS-X executable uses its catalog extent once and checks the linked image bounds" {
+    const Reader = struct {
+        calls: usize = 0,
+        size_field: u32 = 4,
+
+        pub fn extract(self: *@This(), _: std.Io, a: std.mem.Allocator, lba: u64, size: u64) ![]u8 {
+            try std.testing.expectEqual(729, lba);
+            try std.testing.expectEqual(psx_header_size + 4, size);
+            self.calls += 1;
+            const bytes = try a.alloc(u8, @intCast(size));
+            @memset(bytes, 0);
+            @memcpy(bytes[0..8], "PS-X EXE");
+            std.mem.writeInt(u32, bytes[24..28], main_base, .little);
+            std.mem.writeInt(u32, bytes[28..32], self.size_field, .little);
+            @memcpy(bytes[psx_header_size..], "body");
+            return bytes;
+        }
     };
+    var reader: Reader = .{};
+    const a = std.testing.allocator;
+    const row: CatalogEntry = .{ .path = "MAIN.EXE", .lba = 729, .size = psx_header_size + 4 };
+    const exe = try loadExe(std.testing.io, a, &reader, row, main_base);
+    defer a.free(exe.file);
+    try std.testing.expectEqual(1, reader.calls);
+    try std.testing.expectEqualStrings("body", exe.body);
+    try std.testing.expect(exe.body.ptr == exe.file[psx_header_size..].ptr);
+    try std.testing.expectError(error.InvalidPsxExe, loadExe(std.testing.io, a, &reader, row, slus_base));
+    reader.size_field = 8;
+    try std.testing.expectError(error.InvalidPsxExe, loadExe(std.testing.io, a, &reader, row, main_base));
+}
+
+// Callers with unresolved NA 1.1 link addresses must use the verified reference
+// executable. Migrated consumers select their layout through ps1.executables.
+fn referenceExe(io: std.Io, allocator: std.mem.Allocator, image: anytype, entry: CatalogEntry, base: u32, pin: *const [64]u8) !ExeImage {
+    const exe = try loadExe(io, allocator, image, entry, base);
+    errdefer allocator.free(exe.file);
+    if (!std.mem.eql(u8, &exe.file_sha256, pin)) {
+        std.log.err("{s} at LBA {d} has SHA-256 {s}. This extractor uses the NA 1.1 executable layout.", .{ entry.path, exe.lba, exe.file_sha256 });
+        return error.UnsupportedExecutableLayout;
+    }
+    return exe;
+}
+
+pub fn loadSlus(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const CatalogEntry) !ExeImage {
+    const ref = ps1.profileFor(.north_america_1_1);
+    const boot = try ps1.bootEntry(io, allocator, image, entries);
+    return referenceExe(io, allocator, image, boot, slus_base, ref.boot_sha256);
+}
+
+pub fn loadMain(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const CatalogEntry) !ExeImage {
+    return referenceExe(io, allocator, image, try findEntry(entries, "MAIN.EXE"), main_base, ps1.profileFor(.north_america_1_1).main_sha256);
+}
+
+pub fn readReferenceMain(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image) !ExeImage {
+    const entries = try readCatalog(io, allocator, image);
+    defer freeCatalog(allocator, entries);
+    return loadMain(io, allocator, image, entries);
 }
 
 /// Load all `DATA/04_PLAY/*.BIN` files in sorted path order, matching `face_portraits.sprite_names()`.

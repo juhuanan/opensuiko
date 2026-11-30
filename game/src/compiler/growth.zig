@@ -18,9 +18,6 @@ pub const xp_table_lo_va: u32 = 0x8016BD90;
 pub const hp_table_va: u32 = 0x8016BE08;
 pub const stat_table_va: u32 = 0x8016BEC8;
 
-pub const boot_seed_src_va: u32 = 0x80042FE0;
-pub const boot_seed_len: usize = 0x1D60;
-
 const WordPin = struct { va: u32, word: u32 };
 
 const main_word_pins = [_]WordPin{
@@ -50,7 +47,7 @@ const main_word_pins = [_]WordPin{
 };
 
 pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog.CatalogEntry) !content.GrowthTables {
-    const main_body = try items.mainBody(io, allocator, image);
+    const main_body = (try catalog.loadMain(io, allocator, image, entries)).body;
     const slus = try catalog.loadSlus(io, allocator, image, entries);
     return compileFromImages(main_body, slus.body);
 }
@@ -61,14 +58,7 @@ pub fn compileFromImages(main_body: []const u8, slus_body: []const u8) !content.
         if (got != pin.word) return error.GrowthInstructionMismatch;
     }
 
-    // Verify SLUS boot seed copy source/destination/length and initial party seed.
-    const slus_src_lo = try catalog.vword(slus_body, slus_base, 0x80017554);
-    const slus_len = try catalog.vword(slus_body, slus_base, 0x80017564);
-    if ((slus_src_lo & 0xFFFF) != 0x2FE0 or (slus_len & 0xFFFF) != boot_seed_len) {
-        return error.BootSeedChanged;
-    }
-    const boot_off = try catalog.toOffset(slus_base, boot_seed_src_va, slus_body.len);
-    if (boot_off + boot_seed_len > slus_body.len) return error.SourceShort;
+    const boot_off = (try @import("new_game_seed.zig").locate(slus_body, slus_base)).data_offset;
     if (slus_body[boot_off + 0x08] != 8) return error.BootSeedPartyChanged;
 
     var stat_table: [content.table_entries]u32 = undefined;

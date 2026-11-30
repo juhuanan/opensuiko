@@ -25,9 +25,9 @@ pub fn main(init: std.process.Init) !void {
     const upstream = try cwd.openDir(io, args[2], .{});
     defer upstream.close(io);
     const path = try candidatePath(io, arena, args[1], args[2], args[4]);
-    const entries = try catalog.parseCatalog(arena, try read(io, arena, repo, "kit/data/catalogs/extracted/iso_files.json"));
     var image = try disc.resolve(.{ .io = io, .allocator = arena, .environ = init.environ_map }, if (args.len == 6) args[5] else null);
     defer image.close(io);
+    const entries = try catalog.readCatalog(io, arena, &image);
     const rgba = try read(io, arena, cwd, args[3]);
     const result = try world.compile(io, arena, &image, entries, .{
         .rooms = try readArtifact(io, arena, upstream, "room"),

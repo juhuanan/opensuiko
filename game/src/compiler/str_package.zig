@@ -1,6 +1,7 @@
 //! Legacy-compatible SJV1 and WAV packaging. FFmpeg is the explicit
 //! psxstr/MDEC/XA presentation codec; no Python or playback is needed.
 const std = @import("std");
+const ps1 = @import("ps1_release.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const str = @import("str_stream.zig");
@@ -163,9 +164,10 @@ pub fn compile(io: std.Io, allocator: Allocator, root: std.Io.Dir, image: *disc.
     try root.createDir(io, "video", .default_dir);
     const version = try ffmpeg(allocator, io, root, &.{ "ffmpeg", "-version" });
     defer allocator.free(version);
-    var movies: [str.movies.len]Movie = undefined;
-    var source: [str.movies.len]MovieEvidence = undefined;
-    for (str.movies, &movies, &source) |spec, *movie, *evidence| {
+    const specs = str.movies((try ps1.identify(io, allocator, image, entries)).id);
+    var movies: [specs.len]Movie = undefined;
+    var source: [specs.len]MovieEvidence = undefined;
+    for (specs, &movies, &source) |spec, *movie, *evidence| {
         try root.createDir(io, ".codec", .default_dir);
         defer root.deleteTree(io, ".codec") catch |err| std.log.warn("codec scratch cleanup failed: {s}", .{@errorName(err)});
         var scratch = try root.openDir(io, ".codec", .{ .iterate = true });
@@ -186,8 +188,8 @@ pub fn compile(io: std.Io, allocator: Allocator, root: std.Io.Dir, image: *disc.
         movie.* = .{
             .id = spec.id,
             .disc_path = spec.path,
-            .lba_start = spec.lba,
-            .lba_end = spec.lba + spec.sectors - 1,
+            .lba_start = stream.source.lba,
+            .lba_end = stream.source.lba + spec.sectors - 1,
             .sector_count = spec.sectors,
             .video_sectors = stream.inventory.video_sectors,
             .xa_sectors = stream.inventory.xa_sectors,

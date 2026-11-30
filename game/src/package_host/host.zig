@@ -45,12 +45,54 @@ pub fn resolveContent(
     environ: *const std.process.Environ.Map,
     diagnostic: *discovery_mod.Diagnostic,
 ) !Content {
-    const location = try discovery_mod.discovery.contentRoot(allocator, io, .{
+    var location = try discovery_mod.discovery.contentRoot(allocator, io, .{
         .explicit = explicit,
         .environment = environ.get("SUIKODEN_CONTENT"),
         .executable_dir = executable_dir,
     }, diagnostic);
+    errdefer location.deinit();
+    verifyDisc(allocator, io, location.path) catch |err| {
+        if (err != error.DiscSourceMismatch) return err;
+        return diagnostic.fail(.provenance_invalid, "disc-source.zon", "the package and executable have different disc sources", .{}, "use the executable built for this content package");
+    };
     return .{ .location = location };
+}
+
+/// The executable embeds some rules at build time. Check the receipt before
+/// combining them with loose assets. Legacy builds and packages have no receipt.
+pub fn verifyDisc(allocator: std.mem.Allocator, io: std.Io, root: []const u8) !void {
+    var directory = try std.Io.Dir.cwd().openDir(io, root, .{});
+    defer directory.close(io);
+    const expected = @import("compiled_disc").source;
+    const bytes = directory.readFileAlloc(io, "disc-source.zon", allocator, .limited(4096)) catch |err| switch (err) {
+        error.FileNotFound => if (expected.len == 0) return else return error.DiscSourceMismatch,
+        else => return err,
+    };
+    defer allocator.free(bytes);
+    if (expected.len == 0) return error.DiscSourceMismatch;
+    if (std.mem.eql(u8, bytes, expected)) return;
+    if (!std.meta.eql(try discIdentity(allocator, bytes), try discIdentity(allocator, expected))) return error.DiscSourceMismatch;
+}
+
+const DiscIdentity = struct { boot: [32]u8, main: [32]u8 };
+
+// Sector locations are provenance. A repacked disc with the same two
+// executables uses the same release rules.
+fn discIdentity(allocator: std.mem.Allocator, bytes: []const u8) !DiscIdentity {
+    const File = struct { sha256: []const u8 };
+    const Receipt = struct { schema: []const u8, boot: File, main: File };
+    const parsed = @import("zon_load").parseFromSlice(Receipt, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false }) catch |err| switch (err) {
+        error.ParseZon => return error.DiscSourceMismatch,
+        else => return err,
+    };
+    defer parsed.deinit();
+    const value = parsed.value;
+    if (!std.mem.eql(u8, value.schema, "suikoden-ps1-package-source/1") or
+        value.boot.sha256.len != 64 or value.main.sha256.len != 64) return error.DiscSourceMismatch;
+    var result: DiscIdentity = undefined;
+    _ = std.fmt.hexToBytes(&result.boot, value.boot.sha256) catch return error.DiscSourceMismatch;
+    _ = std.fmt.hexToBytes(&result.main, value.main.sha256) catch return error.DiscSourceMismatch;
+    return result;
 }
 
 pub const PackageKind = enum { absent, journey_manifest, validated_package };

@@ -18,6 +18,7 @@
 
 const std = @import("std");
 const audio = @import("audio.zig");
+const catalog_reader = @import("catalog.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const items = @import("items.zig");
@@ -980,7 +981,7 @@ pub const Output = struct {
 
 pub const WavFile = struct { relative_path: []const u8, bytes: []const u8 };
 
-const Catalog = []const std.json.Value;
+const Catalog = []const catalog_reader.CatalogEntry;
 
 fn parseAreaPrefix(room: []const u8) ?[]const u8 {
     if (room.len == 0) return null;
@@ -1089,35 +1090,15 @@ pub fn parseRoomMusicInput(allocator: std.mem.Allocator, raw_bytes: []const u8) 
     return out.toOwnedSlice(allocator);
 }
 
-fn catalogRowBySuffix(catalog: Catalog, fname: []const u8) !struct { file: []const u8, lba: u64, size: u64 } {
-    var found: ?std.json.ObjectMap = null;
-    for (catalog) |row_value| {
-        const row = switch (row_value) {
-            .object => |object| object,
-            else => return error.CatalogRowMissing,
-        };
-        const path = identity.valueString(row.get("path") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing;
-        if (!std.mem.endsWith(u8, path, fname)) continue;
-        if (found != null) return error.CatalogRowAmbiguous;
-        found = row;
-    }
-    const row = found orelse return error.CatalogRowMissing;
-    return .{
-        .file = identity.valueString(row.get("path").?).?,
-        .lba = @intCast(identity.valueInt(row.get("lba") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing),
-        .size = @intCast(identity.valueInt(row.get("size") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing),
-    };
-}
-
 pub const RoomRef = struct { file: []const u8, fname: []const u8, room: u8, id: []const u8 };
 
 /// `discover_area_entries`' room census: BFS from the pinned seeds over
 /// local warps, per area file.
-pub fn discoverAreaRooms(allocator: std.mem.Allocator, image: anytype, io: std.Io, catalog: []const std.json.Value) ![]RoomRef {
+pub fn discoverAreaRooms(allocator: std.mem.Allocator, image: anytype, io: std.Io, catalog: Catalog) ![]RoomRef {
     var rooms: std.ArrayList(RoomRef) = .empty;
     errdefer rooms.deinit(allocator);
     for (area_descriptors) |descriptor| {
-        const row = try catalogRowBySuffix(catalog, descriptor.fname);
+        const row = try catalog_reader.findFileBySuffix(catalog, descriptor.fname);
         const data = try image.extract(io, allocator, row.lba, row.size);
         defer allocator.free(data);
         var seen = std.AutoHashMap(u8, void).init(allocator);
@@ -1157,7 +1138,7 @@ pub fn discoverAreaRooms(allocator: std.mem.Allocator, image: anytype, io: std.I
         std.mem.sort(u8, sorted_rooms.items, {}, std.sort.asc(u8));
         for (sorted_rooms.items) |room_number| {
             const id = try std.fmt.allocPrint(allocator, "{s}_room_{d}", .{ prefix, room_number });
-            try rooms.append(allocator, .{ .file = row.file, .fname = descriptor.fname, .room = room_number, .id = id });
+            try rooms.append(allocator, .{ .file = row.path, .fname = descriptor.fname, .room = room_number, .id = id });
         }
     }
     return rooms.toOwnedSlice(allocator);
@@ -1187,7 +1168,7 @@ fn collectRoomMusicSelectors(
         }
         const cached = try cache.getOrPut(ref.fname);
         if (!cached.found_existing) {
-            const row = try catalogRowBySuffix(catalog, ref.fname);
+            const row = try catalog_reader.findFileBySuffix(catalog, ref.fname);
             cached.value_ptr.* = try image.extract(io, allocator, row.lba, row.size);
         }
         const data = cached.value_ptr.*;
@@ -1387,17 +1368,11 @@ pub fn compileWithRoomInput(
     io: std.Io,
     allocator: std.mem.Allocator,
     image: anytype,
-    catalog_bytes: []const u8,
+    catalog: Catalog,
     room_inputs: []const RoomMusicInput,
 ) !Output {
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, catalog_bytes, .{});
-    defer parsed.deinit();
-    const catalog: Catalog = switch (parsed.value) {
-        .array => |array| array.items,
-        else => return error.CatalogRowMissing,
-    };
-    const body = try items.mainBody(io, allocator, image);
-    const rows = try audio.resources(allocator, body, catalog_bytes);
+    const body = (try catalog_reader.loadMain(io, allocator, image, catalog)).body;
+    const rows = try audio.resources(allocator, body, catalog);
 
     // The selector table: request 0x401..0x445 -> .8 index, excluding CDSE
     // streams and indices above 28.
@@ -1553,16 +1528,10 @@ pub fn compileWithRoomInput(
     return .{ .manifest = manifest, .wavs = try wavs.toOwnedSlice(allocator) };
 }
 
-pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog_bytes: []const u8) !Output {
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, catalog_bytes, .{});
-    defer parsed.deinit();
-    const catalog: Catalog = switch (parsed.value) {
-        .array => |array| array.items,
-        else => return error.CatalogRowMissing,
-    };
+pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog: Catalog) !Output {
     const rooms = try discoverAreaRooms(allocator, image, io, catalog);
     const room_inputs = try collectRoomMusicSelectors(allocator, io, image, catalog, rooms);
-    return compileWithRoomInput(io, allocator, image, catalog_bytes, room_inputs);
+    return compileWithRoomInput(io, allocator, image, catalog, room_inputs);
 }
 
 test "field graph shares a continuation and represents a backward edge once" {

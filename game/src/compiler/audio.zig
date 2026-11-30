@@ -8,7 +8,7 @@
 //!
 //! The resource table is MAIN.EXE's `.8` stream directory at 0x80164E68
 //! (index * 12: LBA, rate, loop sector, end sector, volume), joined against
-//! the tracked ISO catalog by LBA. Streams are 32 KiB stereo chunks: 16 KiB
+//! the disc catalog by LBA. Streams are 32 KiB stereo chunks: 16 KiB
 //! left, then 16 KiB right, each 16-byte SPU ADPCM block decoding to 28
 //! samples low-nibble-first with the predictor history preserved across
 //! CD chunks (the `dot8-spu-v1/low-first` contract).
@@ -20,6 +20,7 @@
 //! byte.
 
 const std = @import("std");
+const iso = @import("catalog.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const items = @import("items.zig");
@@ -29,7 +30,6 @@ const chunk_bytes = 0x4000;
 const stereo_chunk_bytes = 2 * chunk_bytes;
 const samples_per_channel_chunk = (chunk_bytes / 16) * 28;
 const decoder_version = "dot8-spu-v1/low-first";
-const dot8_table_va: u32 = 0x80164E68;
 const dot8_table_stride = 12;
 const dot8_index_first = 1;
 const dot8_index_last = 70;
@@ -57,20 +57,6 @@ pub const Error = error{
     ValueKindUnsupported,
     OutOfMemory,
 };
-
-fn mword(body: []const u8, va: u32) !u32 {
-    if (va < items.main_base) return error.PointerOutsideSource;
-    const offset: usize = @intCast(va - items.main_base);
-    if (offset + 4 > body.len) return error.SourceShort;
-    return std.mem.readInt(u32, body[offset..][0..4], .little);
-}
-
-fn mhalf(body: []const u8, va: u32) !u16 {
-    if (va < items.main_base) return error.PointerOutsideSource;
-    const offset: usize = @intCast(va - items.main_base);
-    if (offset + 2 > body.len) return error.SourceShort;
-    return std.mem.readInt(u16, body[offset..][0..2], .little);
-}
 
 pub const AdpcmLoop = struct {
     loop_start: ?usize = null,
@@ -180,9 +166,6 @@ pub fn decodeStereo(allocator: std.mem.Allocator, data: []const u8) ![]u8 {
 }
 
 pub const ResourceRow = struct {
-    /// The verbatim catalog row for the provenance output.
-    entry: std.json.Value,
-    entry_map: std.json.ObjectMap,
     path: []const u8,
     lba: u64,
     size: u64,
@@ -194,58 +177,47 @@ pub const ResourceRow = struct {
 };
 
 /// `dot8_audio.resources()`: MAIN.EXE's stream directory joined against
-/// the tracked ISO catalog by LBA.
-pub fn resources(allocator: std.mem.Allocator, body: []const u8, catalog_bytes: []const u8) ![]ResourceRow {
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, catalog_bytes, .{});
-    const catalog = switch (parsed.value) {
-        .array => |array| array.items,
-        else => return error.CatalogRowInvalid,
-    };
+/// the disc catalog by LBA.
+pub fn resources(allocator: std.mem.Allocator, body: []const u8, entries: []const iso.CatalogEntry) ![]ResourceRow {
+    // The stream player multiplies the request index by 12 and reads the
+    // volume byte at descriptor +10. The other fields and catalog extents
+    // independently check the table reached through that pointer.
+    const volume = try @import("mips_reference.zig").findAddress(body, 1, &.{ 0x00031040, 0x00431021, 0x00021080 }, &.{ 0x00220821, 0x90220000 });
+    const start = try iso.toOffset(items.main_base, volume.address, body.len);
+    if (start < 10 or body.len - (start - 10) < (dot8_index_last + 1) * dot8_table_stride) return error.SourceShort;
+    const table = body[start - 10 ..];
     var by_lba = std.AutoHashMap(u64, usize).init(allocator);
     defer by_lba.deinit();
     var dot8_total: usize = 0;
-    for (catalog, 0..) |row_value, row_index| {
-        const row = switch (row_value) {
-            .object => |object| object,
-            else => return error.CatalogRowInvalid,
-        };
-        const path = identity.valueString(row.get("path") orelse return error.CatalogRowInvalid) orelse return error.CatalogRowInvalid;
-        if (!std.mem.endsWith(u8, path, ".8")) continue;
+    for (entries, 0..) |entry, row_index| {
+        if (entry.dir or !std.mem.endsWith(u8, entry.path, ".8")) continue;
         dot8_total += 1;
-        const lba: u64 = @intCast(identity.valueInt(row.get("lba") orelse return error.CatalogRowInvalid) orelse return error.CatalogRowInvalid);
-        try by_lba.put(lba, row_index);
+        try by_lba.put(entry.lba, row_index);
     }
     var rows: std.ArrayList(ResourceRow) = .empty;
     errdefer rows.deinit(allocator);
     for (dot8_index_first..dot8_index_last + 1) |index| {
-        const va = dot8_table_va + dot8_table_stride * @as(u32, @intCast(index));
-        const lba = try mword(body, va);
+        const at = dot8_table_stride * index;
+        const lba = try iso.readU32(table, at);
         if (lba == 0) continue;
-        const rate = try mhalf(body, va + 4);
-        const loop = try mhalf(body, va + 6);
-        const end = try mhalf(body, va + 8);
-        const volume = try mhalf(body, va + 10);
+        const rate = try iso.readU16(table, at + 4);
+        const loop = try iso.readU16(table, at + 6);
+        const end = try iso.readU16(table, at + 8);
+        const stream_volume = try iso.readU16(table, at + 10);
         const catalog_index = by_lba.get(lba) orelse return error.ResourceMissing;
-        const entry = catalog[catalog_index];
-        const entry_map = switch (entry) {
-            .object => |object| object,
-            else => return error.CatalogRowInvalid,
-        };
-        const size: u64 = @intCast(identity.valueInt(entry_map.get("size") orelse return error.CatalogRowInvalid) orelse return error.CatalogRowInvalid);
-        if (!(loop < end and end <= size / 2048)) return error.InvalidLoopWindow;
+        const entry = entries[catalog_index];
+        if (!(loop < end and end <= entry.size / 2048)) return error.InvalidLoopWindow;
         if (loop % 16 != 0 or end % 16 != 0) return error.InvalidLoopWindow;
-        if (!(rate > 0 and rate <= 44100) or volume > 127) return error.InvalidStreamRate;
+        if (!(rate > 0 and rate <= 44100) or stream_volume > 127) return error.InvalidStreamRate;
         try rows.append(allocator, .{
-            .entry = entry,
-            .entry_map = entry_map,
-            .path = identity.valueString(entry_map.get("path") orelse return error.CatalogRowInvalid) orelse return error.CatalogRowInvalid,
+            .path = entry.path,
             .lba = lba,
-            .size = size,
+            .size = entry.size,
             .index = index,
             .rate = rate,
             .loop_sector = loop,
             .end_sector = end,
-            .volume = volume,
+            .volume = stream_volume,
         });
     }
     // Two table rows are duplicate requests for the same stream: the
@@ -397,13 +369,13 @@ const battle_word_pins = [12]struct { addr: u32, word: u32 }{
 };
 
 /// Compile both audio reference sets straight off the disc and the
-/// tracked ISO catalog.
-pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog_bytes: []const u8) !Output {
-    const body = try items.mainBody(io, allocator, image);
+/// disc catalog.
+pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const iso.CatalogEntry) !Output {
+    const body = (try iso.loadMain(io, allocator, image, entries)).body;
     for (battle_word_pins) |pin| {
-        if (try mword(body, pin.addr) != pin.word) return error.BattleAudioSourceChanged;
+        if (try iso.vword(body, items.main_base, pin.addr) != pin.word) return error.BattleAudioSourceChanged;
     }
-    const rows = try resources(allocator, body, catalog_bytes);
+    const rows = try resources(allocator, body, entries);
 
     var opening: std.ArrayList(ExportedTrack) = .empty;
     for (opening_tracks) |spec| {

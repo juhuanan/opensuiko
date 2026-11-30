@@ -2,7 +2,7 @@
 const std = @import("std");
 const party_session = @import("party_session");
 const zon = @import("zon_load");
-const schema = party_session.catalogue;
+pub const schema = party_session.catalogue;
 const BindingDocument = struct {
     catalogue_sha256: []const u8,
     source: schema.OwnershipBindings,
@@ -80,11 +80,17 @@ pub fn emit(allocator: std.mem.Allocator, io: std.Io, output: std.Io.Dir, catalo
     defer catalogue.deinit();
     const bindings = try schema.decodeBindings(allocator, binding_bytes, catalogue_bytes);
     defer bindings.deinit();
-    const native = try zon.stringifyAlloc(allocator, catalogue.value);
+    return emitNative(allocator, io, output, catalogue.value, bindings.value);
+}
+
+pub fn emitNative(allocator: std.mem.Allocator, io: std.Io, output: std.Io.Dir, catalogue: schema.Catalogue, bindings: schema.OwnershipBindings) !void {
+    try schema.validateCatalogue(catalogue);
+    try schema.validateBindings(bindings);
+    const native = try zon.stringifyAlloc(allocator, catalogue);
     defer allocator.free(native);
     const digest = try zon.sha256HexAlloc(allocator, native);
     defer allocator.free(digest);
-    const native_bindings = try zon.stringifyAlloc(allocator, BindingDocument{ .catalogue_sha256 = digest, .source = bindings.value });
+    const native_bindings = try zon.stringifyAlloc(allocator, BindingDocument{ .catalogue_sha256 = digest, .source = bindings });
     defer allocator.free(native_bindings);
     try output.writeFile(io, .{ .sub_path = "catalogue.zon", .data = native });
     try output.writeFile(io, .{ .sub_path = "ownership_bindings.zon", .data = native_bindings });

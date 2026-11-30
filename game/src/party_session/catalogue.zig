@@ -50,14 +50,22 @@ pub fn validateBindings(value: OwnershipBindings) !void {
 /// The binding digest covers the exact D file bytes; its roster hash covers the
 /// exact B file bytes. C's canonical-JSON hashes are a separate host check.
 pub fn decodeBindings(allocator: std.mem.Allocator, bytes: []const u8, roster_bytes: []const u8) !std.json.Parsed(OwnershipBindings) {
-    if (bytes.len > 64 * 1024 or roster_bytes.len > 1024 * 1024) return error.CatalogueTooLarge;
+    if (roster_bytes.len > 1024 * 1024) return error.CatalogueTooLarge;
+    const parsed = try decodeBindingSource(allocator, bytes);
+    errdefer parsed.deinit();
+    var hash: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(roster_bytes, &hash, .{});
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), parsed.value.roster_content_sha256)) return error.InvalidBindings;
+    return parsed;
+}
+
+pub fn decodeBindingSource(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(OwnershipBindings) {
+    if (bytes.len > 64 * 1024) return error.CatalogueTooLarge;
     var hash: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &hash, .{});
     if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), binding_digest)) return error.InvalidBindings;
     const parsed = try std.json.parseFromSlice(OwnershipBindings, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer parsed.deinit();
-    std.crypto.hash.sha2.Sha256.hash(roster_bytes, &hash, .{});
-    if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), parsed.value.roster_content_sha256)) return error.InvalidBindings;
     try validateBindings(parsed.value);
     return parsed;
 }

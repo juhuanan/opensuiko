@@ -10,6 +10,7 @@ pub const host = @import("host.zig");
 pub const Diagnostic = host.Diagnostic;
 pub const Content = host.Content;
 pub const resolveContent = host.resolveContent;
+pub const verifyDisc = host.verifyDisc;
 pub const PackageKind = host.PackageKind;
 pub const verifyPackage = host.verifyPackage;
 pub const stateDirectory = host.stateDirectory;

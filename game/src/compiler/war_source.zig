@@ -1,5 +1,6 @@
 //! Qualified war overlays, resolved through the pinned MAIN selector table.
 const std = @import("std");
+const catalog = @import("catalog.zig");
 const items = @import("items.zig");
 const identity = @import("identity.zig");
 
@@ -89,7 +90,9 @@ pub fn callTarget(raw: []const u8, at: usize) !u32 {
     return ((pc + 4) & 0xF0000000) | ((instruction & 0x03FFFFFF) << 2);
 }
 
-pub const mainBody = items.mainBody;
+pub fn mainBody(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![]const u8 {
+    return (try catalog.readReferenceMain(io, allocator, image)).body;
+}
 
 pub fn load(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![selector_count]Overlay {
     const main = try mainBody(io, allocator, image);

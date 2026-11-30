@@ -8,6 +8,7 @@ const dice_audio = @import("dice_audio.zig");
 const dice_art = @import("dice_art.zig");
 const audio_route = @import("audio_route");
 const disc = @import("disc.zig");
+const catalog_reader = @import("catalog.zig");
 const encounters = @import("encounters.zig");
 const region = @import("region.zig");
 const sound_context = @import("sound_context.zig");
@@ -32,13 +33,6 @@ const items = @import("items.zig");
 const ledger = @import("ledger.zig");
 const lzss = @import("lzss.zig");
 const Rules = @import("inn_content").Rules;
-
-// VB6.BIN source pin, recorded in game/assets/inn.provenance.json. The
-// disc-reading mode refuses an image whose VB6 bytes do not match the
-// pinned hash, so a wrong or damaged image can never compile.
-const vb6_lba = 62561;
-const vb6_size = 458655;
-const vb6_sha256 = "3f67b5fe69b6fd591a1e7ebab5934cf7ceab6b7f5bdb1f090146b51ce3fc1f6a";
 
 const oracle_schema = "suikoden-disc-parity/1";
 
@@ -68,14 +62,24 @@ const Fixture = struct {
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    if (args.len >= 2 and std.mem.eql(u8, args[1], "--disc")) {
-        return compileInnFromDisc(init, arena, optionalPathArg(args));
+    const inspect_inn = args.len >= 2 and std.mem.eql(u8, args[1], "--inspect-inn");
+    if (inspect_inn or (args.len >= 2 and std.mem.eql(u8, args[1], "--disc"))) {
+        if (args.len > 3) return error.InvalidArguments;
+        const path = if (args.len == 3 and args[2].len != 0) args[2] else null;
+        return compileInnFromDisc(init, arena, path, inspect_inn);
     }
     if (args.len >= 2 and std.mem.eql(u8, args[1], "--duels")) {
         return compileDuelsFromDisc(init, arena, optionalPathArg(args));
     }
-    if (args.len >= 3 and std.mem.eql(u8, args[1], "--items")) {
-        return compileItemsFromDisc(init, arena, args[2]);
+    if (args.len >= 2 and std.mem.eql(u8, args[1], "--inspect-shop")) {
+        if (args.len > 3) return error.InvalidArguments;
+        const path = if (args.len == 3 and args[2].len != 0) args[2] else null;
+        return compileItemsFromDisc(init, arena, null, path);
+    }
+    if (args.len >= 2 and std.mem.eql(u8, args[1], "--items")) {
+        if (args.len < 3 or args.len > 4) return error.InvalidArguments;
+        const path = if (args.len == 4 and args[3].len != 0) args[3] else null;
+        return compileItemsFromDisc(init, arena, args[2], path);
     }
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--ledger")) {
         return compileLedgerFromDisc(init, arena, args[2], if (args.len >= 4) args[3] else null);
@@ -120,11 +124,10 @@ pub fn main(init: std.process.Init) !void {
     if (args.len == 3 and std.mem.eql(u8, args[1], "--dice-art")) {
         const ctx = compilerContext(init, arena);
         const dir = std.Io.Dir.cwd();
-        const catalog_bytes = try dir.readFileAlloc(ctx.io, "../kit/data/catalogs/extracted/iso_files.json", arena, .limited(16 * 1024 * 1024));
-        const entries = try @import("catalog.zig").parseCatalog(arena, catalog_bytes);
         const witness = try dir.readFileAlloc(ctx.io, "../kit/data/reports/dice_presentation.json", arena, .limited(256 * 1024));
         var image = try disc.resolve(ctx, null);
         defer image.close(ctx.io);
+        const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
         try dir.createDir(ctx.io, args[2], .default_dir);
         var output = try dir.openDir(ctx.io, args[2], .{});
         defer output.close(ctx.io);
@@ -175,15 +178,17 @@ pub fn main(init: std.process.Init) !void {
     std.debug.print(
         "Usage: {s} <extracted VB6.BIN overlay>\n" ++
             "       {s} --disc [<image>]         compile inn rules directly from the disc\n" ++
-            "       {s} --duels [<image>]        compile duel rules JSON directly from the disc\n" ++
-            "       {s} --items <output-dir>     compile shop rules JSON directly from the disc\n" ++
+            "       {s} --inspect-inn [<image>]  report the release, verified inn source and rate\n" ++
+            "       {s} --duels [<image>]        compile duel rules from the disc to ZON\n" ++
+            "       {s} --items <out> [<image>]  compile shop rules and source evidence to ZON\n" ++
+            "       {s} --inspect-shop [<image>] report stock prices and appraisal source locations\n" ++
             "       {s} --ledger <out-dir> [<admission>]  compile the item identity packet\n" ++
             "       {s} --encounters [<image>]   emit world encounter ZON on stdout\n" ++
             "       {s} --battle-sections [<image>]  emit a candidate battle decode report\n" ++
-            "       {s} --verify-encounters <zon>  validate and emit its canonical JSON projection\n" ++
+            "       {s} --verify-encounters <zon>  validate and write the encounter report as ZON\n" ++
             "       {s} --verify-disc <manifest> check native extraction against the Python oracle\n" ++
             "       {s} --verify-lzss <fixtures> replay the golden LZSS fixtures\n",
-        .{ args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0] },
+        .{ args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0] },
     );
     std.process.exit(1);
 }
@@ -199,14 +204,13 @@ fn compileDefeatFromDisc(init: std.process.Init, arena: std.mem.Allocator, outpu
         std.process.exit(1);
     }
     const ctx = compilerContext(init, arena);
-    const path = catalog_path orelse "../kit/data/catalogs/extracted/iso_files.json";
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, arena, .limited(64 * 1024 * 1024));
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
+    const entries = try catalog_reader.inputCatalog(ctx.io, arena, &image, catalog_path);
     // The XA stream lives in Form 2 sectors: the raw MODE2/2352 image.
     var raw_image = try disc.resolveRaw(ctx, null);
     defer raw_image.close(ctx.io);
-    const output = try defeat.compile(ctx.io, arena, &image, &raw_image, catalog_bytes);
+    const output = try defeat.compile(ctx.io, arena, &image, &raw_image, entries);
     var dir = try std.Io.Dir.cwd().createDirPathOpen(ctx.io, output_dir, .{});
     defer dir.close(ctx.io);
     try dir.writeFile(ctx.io, .{ .sub_path = "defeat.wav", .data = output.wav });
@@ -239,15 +243,14 @@ fn compileRegionFromDisc(init: std.process.Init, arena: std.mem.Allocator, tail:
         }
     }
     const ctx = compilerContext(init, arena);
-    const path = catalog_path orelse "../kit/data/catalogs/extracted/iso_files.json";
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, arena, .limited(64 * 1024 * 1024));
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
+    const entries = try catalog_reader.inputCatalog(ctx.io, arena, &image, catalog_path);
     const output = if (room_map_path) |rm_path| blk: {
         const rm_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, rm_path, arena, .limited(16 * 1024 * 1024));
         const room_inputs = try region.parseRoomMusicInput(arena, rm_bytes);
-        break :blk try region.compileWithRoomInput(ctx.io, arena, &image, catalog_bytes, room_inputs);
-    } else try region.compile(ctx.io, arena, &image, catalog_bytes);
+        break :blk try region.compileWithRoomInput(ctx.io, arena, &image, entries, room_inputs);
+    } else try region.compile(ctx.io, arena, &image, entries);
     var root = try std.Io.Dir.cwd().createDirPathOpen(ctx.io, output_root, .{});
     defer root.close(ctx.io);
     var bgm_dir = try root.createDirPathOpen(ctx.io, "bgm", .{});
@@ -311,8 +314,6 @@ fn compileBattleSfxFromDisc(init: std.process.Init, arena: std.mem.Allocator, ta
     }
     if ((actors_path == null) == (cues_csv == null)) return error.InvalidArguments;
     const ctx = compilerContext(init, arena);
-    const path = catalog_path orelse "../kit/data/catalogs/extracted/iso_files.json";
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, arena, .limited(64 * 1024 * 1024));
     const requested: []const u16 = if (actors_path) |ap| blk: {
         const actors_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, ap, arena, .limited(64 * 1024 * 1024));
         break :blk try battle_sfx.cuesFromActorsZon(arena, actors_bytes);
@@ -329,7 +330,8 @@ fn compileBattleSfxFromDisc(init: std.process.Init, arena: std.mem.Allocator, ta
     };
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
-    const output = try battle_sfx.compileRequested(ctx.io, arena, &image, catalog_bytes, requested);
+    const entries = try catalog_reader.inputCatalog(ctx.io, arena, &image, catalog_path);
+    const output = try battle_sfx.compileRequested(ctx.io, arena, &image, entries, requested);
     var dir = try std.Io.Dir.cwd().createDirPathOpen(ctx.io, output_dir, .{});
     defer dir.close(ctx.io);
     try dir.writeFile(ctx.io, .{ .sub_path = "battle_sfx.zon", .data = output.manifest });
@@ -348,11 +350,10 @@ fn compileDiceAudioFromDisc(init: std.process.Init, arena: std.mem.Allocator, ou
         std.process.exit(1);
     }
     const ctx = compilerContext(init, arena);
-    const path = catalog_path orelse "../kit/data/catalogs/extracted/iso_files.json";
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, arena, .limited(64 * 1024 * 1024));
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
-    const output = try dice_audio.compileDice(ctx.io, arena, &image, catalog_bytes);
+    const entries = try catalog_reader.inputCatalog(ctx.io, arena, &image, catalog_path);
+    const output = try dice_audio.compileDice(ctx.io, arena, &image, entries);
     var root = try std.Io.Dir.cwd().createDirPathOpen(ctx.io, output_dir, .{});
     defer root.close(ctx.io);
     var sfx_dir = try root.createDirPathOpen(ctx.io, "sfx", .{});
@@ -379,13 +380,12 @@ fn compileFieldAudioFromDisc(init: std.process.Init, arena: std.mem.Allocator, o
         std.process.exit(1);
     }
     const ctx = compilerContext(init, arena);
-    const path = catalog_path orelse "../kit/data/catalogs/extracted/iso_files.json";
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, arena, .limited(64 * 1024 * 1024));
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
+    const entries = try catalog_reader.inputCatalog(ctx.io, arena, &image, catalog_path);
     var raw_image = try disc.resolveRaw(ctx, null);
     defer raw_image.close(ctx.io);
-    const output = try dice_audio.compileFieldAudio(ctx.io, arena, &image, &raw_image, catalog_bytes);
+    const output = try dice_audio.compileFieldAudio(ctx.io, arena, &image, &raw_image, entries);
     var root = try std.Io.Dir.cwd().createDirPathOpen(ctx.io, output_dir, .{});
     defer root.close(ctx.io);
     try root.writeFile(ctx.io, .{ .sub_path = "field.zon", .data = output.field_zon });
@@ -420,16 +420,15 @@ fn compileCanonicalAudioFromDisc(init: std.process.Init, arena: std.mem.Allocato
         }
     }
     const ctx = compilerContext(init, arena);
-    const path = catalog_path orelse "../kit/data/catalogs/extracted/iso_files.json";
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, arena, .limited(64 * 1024 * 1024));
     if (room_map_path) |rm_path| {
         opts.room_map_json = try std.Io.Dir.cwd().readFileAlloc(ctx.io, rm_path, arena, .limited(16 * 1024 * 1024));
     }
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
+    const entries = try catalog_reader.inputCatalog(ctx.io, arena, &image, catalog_path);
     var raw_image = try disc.resolveRaw(ctx, null);
     defer raw_image.close(ctx.io);
-    const summary = try canonical_audio.compileToDir(ctx.io, init.gpa, &image, &raw_image, catalog_bytes, output_dir, opts);
+    const summary = try canonical_audio.compileToDir(ctx.io, init.gpa, &image, &raw_image, entries, output_dir, opts);
     var buffer: [256]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
     try stdout.interface.print(
@@ -445,11 +444,10 @@ fn compileVabFromDisc(init: std.process.Init, arena: std.mem.Allocator, output_r
         std.process.exit(1);
     }
     const ctx = compilerContext(init, arena);
-    const path = catalog_path orelse "../kit/data/catalogs/extracted/iso_files.json";
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, arena, .limited(64 * 1024 * 1024));
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
-    const output = try vab.compile(ctx.io, arena, &image, catalog_bytes);
+    const entries = try catalog_reader.inputCatalog(ctx.io, arena, &image, catalog_path);
+    const output = try vab.compile(ctx.io, arena, &image, entries);
     var root = try std.Io.Dir.cwd().createDirPathOpen(ctx.io, output_root, .{});
     defer root.close(ctx.io);
     for (output.wavs) |wav| {
@@ -514,17 +512,16 @@ fn lowerFieldPacket(init: std.process.Init, arena: std.mem.Allocator, input: []c
 
 fn compileFieldFromDisc(init: std.process.Init, arena: std.mem.Allocator, output_path: []const u8, art_path: ?[]const u8, policy_path: ?[]const u8, report_blockers: bool) !void {
     const ctx = compilerContext(init, arena);
-    const catalog_path = "../kit/data/catalogs/extracted/iso_files.json";
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, catalog_path, arena, .limited(64 * 1024 * 1024));
     const art = art_path orelse "../kit/work/build/opening/canonical_field_art.json";
     const art_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, art, arena, .limited(16 * 1024 * 1024));
     const ledger_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/campaign_policies/item_shared_ledger.json", arena, .limited(16 * 1024 * 1024));
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
+    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
     const wheel_root = if (art_path != null) std.fs.path.dirname(art) orelse "../kit/work/build/canonical" else "../kit/work/build/canonical";
     const wheel = try field.loadWheelMedia(ctx.io, arena, wheel_root);
     const art_index = try field_art_input.load(arena, art_bytes, std.mem.endsWith(u8, art, ".zon"));
-    const source = try field.compile(ctx.io, arena, &image, catalog_bytes, art_index, ledger_bytes, wheel, report_blockers);
+    const source = try field.compile(ctx.io, arena, &image, entries, art_index, ledger_bytes, wheel, report_blockers);
     const zon_only = std.mem.endsWith(u8, output_path, ".zon");
     if (policy_path != null and !zon_only) return error.FieldPolicyRequiresZonOutput;
     const policy = if (policy_path) |path| try zon_load.parseFromSliceLeaky(
@@ -572,10 +569,10 @@ fn compileRoomArtFromDisc(init: std.process.Init, arena: std.mem.Allocator, tail
         }
     }
     const ctx = compilerContext(init, arena);
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "../kit/data/catalogs/extracted/iso_files.json", arena, .limited(64 * 1024 * 1024));
     var image = try disc.resolve(ctx, disc_path);
     defer image.close(ctx.io);
-    try room_art_compose.compileToDir(ctx.io, init.gpa, &image, catalog_bytes, output_dir, art_out);
+    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
+    try room_art_compose.compileToDir(ctx.io, init.gpa, &image, entries, output_dir, art_out);
     var buffer: [256]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
     try stdout.interface.print("room art compiled from the disc -> {s}\n", .{output_dir});
@@ -637,16 +634,15 @@ fn compileBattleFromDisc(init: std.process.Init, arena: std.mem.Allocator, tail:
     }
     const disc_path: ?[]const u8 = if (tail.len == 2) tail[1] else null;
     const ctx = compilerContext(init, arena);
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "../kit/data/catalogs/extracted/iso_files.json", arena, .limited(64 * 1024 * 1024));
     const pose_families_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/combat_systems/pose_families.zon", arena, .limited(64 * 1024 * 1024));
-    const catalogue_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/party_session/catalogue.json", arena, .limited(16 * 1024 * 1024));
     const magic_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/magic_actions/catalogue.json", arena, .limited(16 * 1024 * 1024));
     var image = try disc.resolve(ctx, disc_path);
     defer image.close(ctx.io);
+    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
     if (full) {
-        try battle_core.compileFullToDir(ctx.io, init.gpa, &image, catalog_bytes, pose_families_bytes, catalogue_bytes, magic_bytes, output_dir);
+        try battle_core.compileFullToDir(ctx.io, init.gpa, &image, entries, pose_families_bytes, magic_bytes, output_dir);
     } else {
-        try battle_core.compileToDir(ctx.io, init.gpa, &image, catalog_bytes, pose_families_bytes, catalogue_bytes, magic_bytes, output_dir);
+        try battle_core.compileToDir(ctx.io, init.gpa, &image, entries, pose_families_bytes, magic_bytes, output_dir);
     }
     var buffer: [256]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
@@ -665,10 +661,10 @@ fn compileBattleActors2b1FromDisc(init: std.process.Init, arena: std.mem.Allocat
     }
     const disc_path: ?[]const u8 = if (tail.len == 2) tail[1] else null;
     const ctx = compilerContext(init, arena);
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "../kit/data/catalogs/extracted/iso_files.json", arena, .limited(64 * 1024 * 1024));
     var image = try disc.resolve(ctx, disc_path);
     defer image.close(ctx.io);
-    try battle_combat_actors.compilePhase2b1ToDir(ctx.io, init.gpa, &image, catalog_bytes, output_dir);
+    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
+    try battle_combat_actors.compilePhase2b1ToDir(ctx.io, init.gpa, &image, entries, output_dir);
     var buffer: [256]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
     try stdout.interface.print("battle actors 2B-1 compiled from the disc -> {s}\n", .{output_dir});
@@ -686,10 +682,10 @@ fn compileBattleUnites2b2aFromDisc(init: std.process.Init, arena: std.mem.Alloca
     }
     const disc_path: ?[]const u8 = if (tail.len == 2) tail[1] else null;
     const ctx = compilerContext(init, arena);
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "../kit/data/catalogs/extracted/iso_files.json", arena, .limited(64 * 1024 * 1024));
     var image = try disc.resolve(ctx, disc_path);
     defer image.close(ctx.io);
-    try battle_unites.compilePhase2b2aToDir(ctx.io, init.gpa, &image, catalog_bytes, output_dir);
+    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
+    try battle_unites.compilePhase2b2aToDir(ctx.io, init.gpa, &image, entries, output_dir);
     var buffer: [256]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
     try stdout.interface.print("battle unites 2B-2a compiled from the disc -> {s}\n", .{output_dir});
@@ -707,10 +703,10 @@ fn compileBattleUnitesFromDisc(init: std.process.Init, arena: std.mem.Allocator,
     }
     const disc_path: ?[]const u8 = if (tail.len == 2) tail[1] else null;
     const ctx = compilerContext(init, arena);
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "../kit/data/catalogs/extracted/iso_files.json", arena, .limited(64 * 1024 * 1024));
     var image = try disc.resolve(ctx, disc_path);
     defer image.close(ctx.io);
-    try battle_enemy_specials.compileFullUnitesToDir(ctx.io, init.gpa, &image, catalog_bytes, output_dir);
+    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
+    try battle_enemy_specials.compileFullUnitesToDir(ctx.io, init.gpa, &image, entries, output_dir);
     var buffer: [256]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
     try stdout.interface.print("battle unites compiled from the disc -> {s}\n", .{output_dir});
@@ -723,24 +719,21 @@ fn compilerContext(init: std.process.Init, arena: std.mem.Allocator) disc.Contex
 
 fn compileBattleSections(init: std.process.Init, arena: std.mem.Allocator, image_path: ?[]const u8) !void {
     const ctx = compilerContext(init, arena);
-    const cwd = std.Io.Dir.cwd();
-    const catalog = try cwd.readFileAlloc(ctx.io, "../kit/data/catalogs/extracted/iso_files.json", arena, .limited(1024 * 1024));
-    const catalogue = try cwd.readFileAlloc(ctx.io, "assets/party_session/catalogue.json", arena, .limited(1024 * 1024));
     var image = try disc.resolve(ctx, image_path);
     defer image.close(ctx.io);
+    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(ctx.io, &buffer);
-    try battle_report.write(&stdout.interface, init.gpa, ctx.io, &image, catalog, catalogue);
+    try battle_report.write(&stdout.interface, init.gpa, ctx.io, &image, entries);
     try stdout.interface.flush();
 }
 
 fn compileEncountersFromDisc(init: std.process.Init, arena: std.mem.Allocator, image_path: ?[]const u8) !void {
     const ctx = compilerContext(init, arena);
-    const catalog_path = "../kit/data/catalogs/extracted/iso_files.json";
-    const catalog = try std.Io.Dir.cwd().readFileAlloc(ctx.io, catalog_path, arena, .limited(1024 * 1024));
     var image = try disc.resolve(ctx, image_path);
     defer image.close(ctx.io);
-    const report = try encounters.compile(ctx.io, arena, &image, catalog);
+    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
+    const report = try encounters.compile(ctx.io, arena, &image, entries);
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(ctx.io, &buffer);
     try stdout.interface.print("{f}\n", .{std.zon.fmt(report, .{})});
@@ -765,24 +758,36 @@ fn verifyEncounters(init: std.process.Init, arena: std.mem.Allocator, path: []co
 }
 
 fn compileInnOverlay(init: std.process.Init, arena: std.mem.Allocator, path: []const u8) !void {
-    const overlay_size = 458655;
-    const overlay = try std.Io.Dir.cwd().readFileAlloc(init.io, path, arena, .limited(overlay_size + 1));
-    if (overlay.len != overlay_size) return error.WrongVb6OverlaySize;
-    const rules = try inn.extract(arena, overlay);
-    try printRules(init, rules);
+    const overlay = try std.Io.Dir.cwd().readFileAlloc(init.io, path, arena, .limited(inn.max_overlay_size + 1));
+    try printRules(init, try inn.extractOverlay(arena, overlay));
 }
 
-fn compileInnFromDisc(init: std.process.Init, arena: std.mem.Allocator, image_path: ?[]const u8) !void {
+fn compileInnFromDisc(init: std.process.Init, arena: std.mem.Allocator, image_path: ?[]const u8, inspect_only: bool) !void {
     const ctx = compilerContext(init, arena);
     var image = try disc.resolve(ctx, image_path);
     defer image.close(ctx.io);
-    const overlay = try image.extract(ctx.io, arena, vb6_lba, vb6_size);
-    const digest = sha256Hex(overlay);
-    if (!std.mem.eql(u8, &digest, vb6_sha256)) {
-        std.log.err("VB6.BIN at LBA {d} does not match the provenance pin {s} (got {s}); refusing to compile from {s}", .{ vb6_lba, vb6_sha256, &digest, image.path });
-        std.process.exit(1);
+    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
+    defer catalog_reader.freeCatalog(arena, entries);
+    const source = try inn.readDisc(ctx.io, arena, &image, entries);
+    defer arena.free(source.data);
+    if (inspect_only) {
+        var buffer: [4096]u8 = undefined;
+        var stdout = std.Io.File.stdout().writerStreaming(ctx.io, &buffer);
+        try stdout.interface.print("{f}\n", .{std.zon.fmt(.{
+            .schema = "suikoden-ps1-inn-source/1",
+            .release = source.profile.*,
+            .source = .{ .path = source.file.path, .lba = source.file.lba, .size = source.file.size, .sha256 = @as([]const u8, &source.sha256) },
+            .layout = source.layout,
+            .price_per_member = source.layout.pricePerMember(),
+            .text = source.text,
+        }, .{})});
+        return stdout.interface.flush();
     }
-    const rules = try inn.extract(arena, overlay);
+    const rules = inn.rulesForText(arena, source.data, source.layout, source.text) catch |err| {
+        if (err == error.UnsupportedJapaneseInnText)
+            std.log.err("Japanese inn text needs a verified glyph decoder. Use --inspect-inn for the source and rate.", .{});
+        return err;
+    };
     try printRules(init, rules);
 }
 
@@ -805,24 +810,32 @@ fn compileDuelsFromDisc(init: std.process.Init, arena: std.mem.Allocator, image_
     try stdout.interface.flush();
 }
 
-fn compileItemsFromDisc(init: std.process.Init, arena: std.mem.Allocator, output_dir: []const u8) !void {
-    // The semantic export must not write the accepted tree (the same guard
-    // export_shop.py's write() enforces).
-    if (std.mem.indexOf(u8, output_dir, "kit/work/accepted") != null) {
-        std.log.err("semantic export must not write the accepted tree: {s}", .{output_dir});
-        std.process.exit(1);
-    }
+fn compileItemsFromDisc(init: std.process.Init, arena: std.mem.Allocator, output_dir: ?[]const u8, image_path: ?[]const u8) !void {
     const ctx = compilerContext(init, arena);
-    var image = try disc.resolve(ctx, null);
+    var image = try disc.resolve(ctx, image_path);
     defer image.close(ctx.io);
-    const output = try items.compile(ctx.io, arena, &image);
-    var dir = try std.Io.Dir.cwd().createDirPathOpen(ctx.io, output_dir, .{});
+    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
+    defer catalog_reader.freeCatalog(arena, entries);
+    const destination = output_dir orelse {
+        const source = try items.readShop(ctx.io, arena, &image, entries);
+        defer source.deinit(arena);
+        var buffer: [4096]u8 = undefined;
+        var stdout = std.Io.File.stdout().writerStreaming(ctx.io, &buffer);
+        try stdout.interface.print("{f}\n", .{std.zon.fmt(source.report, .{})});
+        return stdout.interface.flush();
+    };
+    if (std.mem.indexOf(u8, destination, "kit/work/accepted") != null) return error.RefusedStagingWrite;
+    const output = items.compile(ctx.io, arena, &image, entries) catch |err| {
+        if (err == error.UnsupportedJapaneseShopRules) std.log.err("Japanese shop rules need a verified item text decoder and effect tables. Use --inspect-shop for prices and the appraisal fee.", .{});
+        return err;
+    };
+    var dir = try std.Io.Dir.cwd().createDirPathOpen(ctx.io, destination, .{});
     defer dir.close(ctx.io);
     try dir.writeFile(ctx.io, .{ .sub_path = "items.zon", .data = output.rules });
     try dir.writeFile(ctx.io, .{ .sub_path = "items.provenance.zon", .data = output.provenance });
     var buffer: [256]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
-    try stdout.interface.print("shop rules compiled from the disc -> {s}\n", .{output_dir});
+    try stdout.interface.print("shop rules compiled from the disc -> {s}\n", .{destination});
     try stdout.interface.flush();
 }
 
@@ -852,11 +865,10 @@ fn compileAudioFromDisc(init: std.process.Init, arena: std.mem.Allocator, output
         std.process.exit(1);
     }
     const ctx = compilerContext(init, arena);
-    const path = catalog_path orelse "../kit/data/catalogs/extracted/iso_files.json";
-    const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, arena, .limited(64 * 1024 * 1024));
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
-    const output = try audio.compile(ctx.io, arena, &image, catalog_bytes);
+    const entries = try catalog_reader.inputCatalog(ctx.io, arena, &image, catalog_path);
+    const output = try audio.compile(ctx.io, arena, &image, entries);
     var root = try std.Io.Dir.cwd().createDirPathOpen(ctx.io, output_root, .{});
     defer root.close(ctx.io);
     var opening_dir = try root.createDirPathOpen(ctx.io, "opening", .{});

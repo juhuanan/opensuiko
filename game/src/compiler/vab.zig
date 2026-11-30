@@ -10,8 +10,8 @@
 //! in 8-byte units). The units must consume the VB body exactly.
 
 const std = @import("std");
+const iso = @import("catalog.zig");
 const audio = @import("audio.zig");
-const identity = @import("identity.zig");
 const metadata = @import("vab_metadata.zig");
 
 const Bank = struct {
@@ -52,25 +52,6 @@ pub const WavFile = struct {
 };
 
 pub const Output = struct { wavs: []WavFile };
-
-fn catalogEntry(catalog: []const std.json.Value, path: []const u8) !struct { lba: u64, size: u64 } {
-    var found: ?std.json.ObjectMap = null;
-    for (catalog) |value| {
-        const row = switch (value) {
-            .object => |object| object,
-            else => return error.CatalogRowMissing,
-        };
-        const candidate = identity.valueString(row.get("path") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing;
-        if (!std.mem.eql(u8, candidate, path)) continue;
-        if (found != null) return error.CatalogRowAmbiguous;
-        found = row;
-    }
-    const row = found orelse return error.CatalogRowMissing;
-    return .{
-        .lba = @intCast(identity.valueInt(row.get("lba") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing),
-        .size = @intCast(identity.valueInt(row.get("size") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing),
-    };
-}
 
 pub const SplitOptions = metadata.SplitOptions;
 pub const Vag = metadata.Vag;
@@ -149,17 +130,22 @@ pub fn parseVab(allocator: std.mem.Allocator, va: []const u8, vb: []const u8, op
 
 /// Compile the three VAB banks straight off the disc. Each VAG becomes a
 /// mono 44.1 kHz 16-bit WAV, matching `vag_extract.py`.
-pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog_bytes: []const u8) !Output {
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, catalog_bytes, .{});
-    const catalog = switch (parsed.value) {
-        .array => |array| array.items,
-        else => return error.CatalogRowMissing,
-    };
+fn bankFile(entries: []const iso.CatalogEntry, path: []const u8) !iso.CatalogEntry {
+    var found: ?iso.CatalogEntry = null;
+    for (entries) |entry| {
+        if (!std.mem.eql(u8, entry.path, path)) continue;
+        if (found != null) return error.CatalogRowAmbiguous;
+        found = entry;
+    }
+    return found orelse error.CatalogRowMissing;
+}
+
+pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const iso.CatalogEntry) !Output {
     var wavs: std.ArrayList(WavFile) = .empty;
     errdefer wavs.deinit(allocator);
     for (banks) |bank| {
-        const va_row = try catalogEntry(catalog, bank.va_path);
-        const vb_row = try catalogEntry(catalog, bank.vb_path);
+        const va_row = try bankFile(entries, bank.va_path);
+        const vb_row = try bankFile(entries, bank.vb_path);
         const va = try image.extract(io, allocator, va_row.lba, va_row.size);
         const vb = try image.extract(io, allocator, vb_row.lba, vb_row.size);
         const extents = try splitVab(allocator, va, vb);

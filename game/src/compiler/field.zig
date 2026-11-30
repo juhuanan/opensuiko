@@ -433,18 +433,9 @@ fn pointerAt(data: []const u8, offset: usize) !?usize {
     return target;
 }
 
-fn catalogSource(catalog: []const std.json.Value, path: []const u8) !SourceExtent {
-    for (catalog) |value| {
-        const row = switch (value) {
-            .object => |row_map| row_map,
-            else => return error.CatalogRowMissing,
-        };
-        const candidate = identity.valueString(row.get("path") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing;
-        if (!std.mem.eql(u8, candidate, path)) continue;
-        return .{
-            .lba = @intCast(identity.valueInt(row.get("lba") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing),
-            .size = @intCast(identity.valueInt(row.get("size") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing),
-        };
+fn catalogSource(entries: []const catalog_reader.CatalogEntry, path: []const u8) !SourceExtent {
+    for (entries) |entry| {
+        if (!entry.dir and std.mem.eql(u8, entry.path, path)) return .{ .lba = entry.lba, .size = entry.size };
     }
     return error.CatalogRowMissing;
 }
@@ -14244,7 +14235,7 @@ fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_body: [
     return true;
 }
 
-fn loadGraphFacilities(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog: []const std.json.Value) !FacilitySet {
+fn loadGraphFacilities(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog: []const catalog_reader.CatalogEntry) !FacilitySet {
     var available: FacilitySet = .{};
     for ([_]struct { facility: Facility, path: []const u8, offset: usize, first: u16, style: u8 }{
         .{ .facility = .window_styles, .path = "DATA/03_SHIRO/WIN_SEL.BIN", .offset = 0x3DC8, .first = 95, .style = 0 },
@@ -14271,15 +14262,10 @@ fn loadGraphFacilities(io: std.Io, allocator: std.mem.Allocator, image: anytype,
     return available;
 }
 
-pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog_bytes: []const u8, art: field_art.Index, ledger_bytes: []const u8, wheel: ?WheelMedia, report_blockers: bool) !std.json.Value {
-    const catalog_parsed = try std.json.parseFromSlice(std.json.Value, allocator, catalog_bytes, .{});
-    const catalog = switch (catalog_parsed.value) {
-        .array => |values| values.items,
-        else => return error.CatalogRowMissing,
-    };
+pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog: []const catalog_reader.CatalogEntry, art: field_art.Index, ledger_bytes: []const u8, wheel: ?WheelMedia, report_blockers: bool) !std.json.Value {
     const clips = art.clips;
     const bindings = try loadItemBindings(allocator, ledger_bytes);
-    const main_body = try items.mainBody(io, allocator, image);
+    const main_body = (try catalog_reader.loadMain(io, allocator, image, catalog)).body;
     const facilities = try loadGraphFacilities(io, allocator, image, catalog);
     const service_extents: ServiceExtents = .{
         .storage = try catalogSource(catalog, "DATA/03_SHIRO/AZUKARI.BIN"),
@@ -14297,13 +14283,12 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
     var explicit = std.StringHashMap(void).init(allocator);
     defer explicit.deinit();
     const discovered = try region.discoverAreaRooms(allocator, image, io, catalog);
-    const catalog_entries = try catalog_reader.parseCatalog(allocator, catalog_bytes);
-    const directories = try world_points.decode(allocator, main_body, catalog_entries);
+    const directories = try world_points.decode(allocator, main_body, catalog);
     var party_ids: [256]?[]const u8 = @splat(null);
     {
         var scratch = std.heap.ArenaAllocator.init(allocator);
         defer scratch.deinit();
-        for (try catalog_reader.loadPlayResources(io, scratch.allocator(), image, catalog_entries)) |member| {
+        for (try catalog_reader.loadPlayResources(io, scratch.allocator(), image, catalog)) |member| {
             if (member.character_id >= party_ids.len or party_ids[member.character_id] != null) continue;
             party_ids[member.character_id] = try items.stableId(allocator, member.name);
         }
@@ -14461,7 +14446,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
                 var programs: [255]u8 = undefined;
                 var spec: RoomSpec = .{ .file = file, .number = ref.room, .id = ref.id, .kind = .transition, .facilities = facilities, .graph_party_ids = graph_party_ids, .service_extents = service_extents };
                 if (report_blockers) spec.trace = &graph_trace;
-                const admitted_graph = qualifyGraphRoom(scratch.allocator(), data, main_body, record, entities, &present, &spec, &graph_warps, &owners, &programs, clips, directories, io, image, discovered, catalog_entries) catch |err| {
+                const admitted_graph = qualifyGraphRoom(scratch.allocator(), data, main_body, record, entities, &present, &spec, &graph_warps, &owners, &programs, clips, directories, io, image, discovered, catalog) catch |err| {
                     if (err == error.OutOfMemory) return err;
                     graph_trace.result = @errorName(err);
                     break :graph_room;
@@ -14551,7 +14536,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
                 const box = sourceTail(data, entities[choice.index].stream_offsets[1]);
                 if (box[2] >= grid.width or box[5] >= grid.height) break :boat_room;
                 const alignment = (try collision.outsideBoxWalkable(allocator, grid, box[1], box[2], box[4], box[5])) orelse break :boat_room;
-                const target = (try resolveBoatTarget(io, allocator, image, catalog_entries, main_body, choice.menu)) orelse break :boat_room;
+                const target = (try resolveBoatTarget(io, allocator, image, catalog, main_body, choice.menu)) orelse break :boat_room;
                 const spec: RoomSpec = .{
                     .file = file,
                     .number = ref.room,

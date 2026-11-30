@@ -19,12 +19,12 @@ const overlay_base: u32 = 0x80010000;
 const room_record_size: usize = 16;
 const entity_stride: usize = 24;
 const max_map_dim: usize = 256;
-const vb6_path = "DATA/02_AREA.B/VB6.BIN";
-const inn_insufficient_offset: usize = 213808;
+const vb6_path = inn.disc_path;
 
 pub const Output = struct {
     service_catalog: content.ServiceCatalog,
     inn_rules: inn_content.Rules,
+    inn_layout: inn.Layout,
     vb6_entry: catalog.CatalogEntry,
     vb6_sha256: [64]u8,
     items_zon: []const u8,
@@ -239,12 +239,13 @@ pub fn compile(
     tables: item_tables.Output,
 ) !Output {
     // 1. Canonical shop & item rules (`export_shop.py` port in `items.zig`).
-    const shop_out = try items.compile(io, allocator, image);
+    const shop_out = try items.compile(io, allocator, image, entries);
 
     // 2. Canonical VB6 inn rules (`export_inn.py` port in `inn.zig`).
     const vb6_entry = try catalog.findEntry(entries, vb6_path);
     const vb6_bytes = try image.extract(io, allocator, vb6_entry.lba, vb6_entry.size);
-    const inn_rules = try inn.extract(allocator, vb6_bytes);
+    const inn_layout = try inn.inspect(vb6_bytes);
+    const inn_rules = try inn.rulesForText(allocator, vb6_bytes, inn_layout, .english);
     const vb6_sha = catalog.sha256Hex(vb6_bytes);
 
     var item_names = std.AutoHashMap(u16, []const u8).init(allocator);
@@ -443,6 +444,7 @@ pub fn compile(
     return .{
         .service_catalog = svc,
         .inn_rules = inn_rules,
+        .inn_layout = inn_layout,
         .vb6_entry = vb6_entry,
         .vb6_sha256 = vb6_sha,
         .items_zon = shop_out.rules,
@@ -464,12 +466,12 @@ pub fn emitInnProvenanceZon(allocator: std.mem.Allocator, out_data: Output) ![]c
             .sha256 = try allocator.dupe(u8, &out_data.vb6_sha256),
         },
         .exporter = "native zig inn compiler",
-        .script_offset = 219804,
-        .context_offset = 214132,
-        .rate_offset = 214100,
-        .rate_factors = .{ 100, 1 },
-        .choices_offset = 225656,
-        .insufficient_funds_offset = inn_insufficient_offset,
+        .script_offset = out_data.inn_layout.script_offset,
+        .context_offset = out_data.inn_layout.context_offset,
+        .rate_offset = out_data.inn_layout.rate_offset,
+        .rate_factors = .{ out_data.inn_layout.rate, out_data.inn_layout.multiplier },
+        .choices_offset = out_data.inn_layout.choices_offset,
+        .insufficient_funds_offset = out_data.inn_layout.insufficient_funds_offset,
         .consumers = .{ "0x801397D0", "0x800D9DEC", "0x800D9F2C", "0x800CA60C" },
         .port_choices = .{
             "Save choice deferred to the save/load milestone",

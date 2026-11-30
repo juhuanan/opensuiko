@@ -8,7 +8,8 @@ const disc = @import("disc.zig");
 const lzss = @import("lzss.zig");
 const png = @import("rgba_png.zig");
 const zon_fmt = @import("zon_fmt.zig");
-const main_base = @import("items.zig").main_base;
+const ps1 = @import("ps1_release.zig");
+const main_base = catalog.main_base;
 
 pub const atlas_path = "travel/crossing.png";
 /// Legacy JSON path still consumed by the world package owner.
@@ -16,7 +17,6 @@ pub const packet_path = "travel/crossing.json";
 /// Canonical ZON doc emitted by the room-art composer.
 pub const zon_path = "travel/crossing.zon";
 const lake_sha = "cc9a5fa6d406cc611986572ba78c665626f9620b65bdc1202e6f8f06b85c2ba1";
-const main_sha = "439a166609dab8cde26249bd7661a835e4d55e79bb37a964761c981524e89d95";
 const base = 0x80080000;
 const width = 256;
 const height = 352;
@@ -214,22 +214,41 @@ fn source(entry: catalog.CatalogEntry, bytes: []const u8) maps.Source {
 }
 
 pub fn compile(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry) !Contribution {
+    const exe = try ps1.executables(io, arena, image, entries);
+    defer exe.deinit(arena);
+    return compileForLayout(io, arena, image, entries, exe.main, try ps1.RoomLayout.forRelease(exe.profile.id));
+}
+
+// Only the checked lake instructions, their callees, and the four direction
+// entries use these link groups. Pointers inside the lake itself are unchanged.
+fn lakeAddress(layout: ps1.RoomLayout, comptime address: u32) u32 {
+    return switch (address) {
+        0x800c3dac, 0x800c4244, 0x800c4268 => address + layout.graphics_code_shift,
+        0x801267f4...0x80128138 => address + layout.river_code_shift,
+        0x8016f33c...0x8016f348 => layout.mode1_table - (0x8016f3b4 - address),
+        else => @compileError("unmapped lake source address"),
+    };
+}
+
+pub fn compileForLayout(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry, main: catalog.ExeImage, layout: ps1.RoomLayout) !Contribution {
     const lake = try catalog.findEntry(entries, maps.Region.j.sourcePath());
-    const main = try catalog.findEntry(entries, "MAIN.EXE");
     const raw = try image.extract(io, arena, lake.lba, lake.size);
-    const exe = try image.extract(io, arena, main.lba, main.size);
     const lake_source = source(lake, raw);
-    const main_source = source(main, exe);
-    if (!std.mem.eql(u8, &lake_source.sha256, lake_sha) or !std.mem.eql(u8, &main_source.sha256, main_sha))
-        return error.UnsupportedCrossingSource;
-    if (try catalog.readU32(exe, 0x18) != main_base) return error.UnsupportedCrossingSource;
-    const body = exe[catalog.psx_header_size..];
-    for (main_anchors) |anchor| {
-        if (try catalog.vword(body, main_base, anchor.address) != anchor.word) return error.UnsupportedCrossingSource;
+    if (!std.mem.eql(u8, &lake_source.sha256, lake_sha)) return error.UnsupportedCrossingSource;
+    const main_source: maps.Source = .{ .path = "MAIN.EXE", .lba = main.lba, .size = main.size, .sha256 = main.file_sha256 };
+    const anchors = try arena.alloc(Anchor, main_anchors.len);
+    inline for (main_anchors, 0..) |pin, i| {
+        const address = lakeAddress(layout, pin.address);
+        const word = if (comptime pin.word >> 26 == 3) blk: {
+            const target = comptime ((pin.address + 4) & 0xF0000000) | ((pin.word & 0x03FFFFFF) << 2);
+            break :blk (pin.word & 0xFC000000) | ((lakeAddress(layout, target) >> 2) & 0x03FFFFFF);
+        } else pin.word;
+        if (try catalog.vword(main.body, main_base, address) != word) return error.UnsupportedCrossingSource;
+        anchors[i] = .{ .address = address, .word = word };
     }
     var direction_clips: [clip_count]u16 = undefined;
     for (&direction_clips, 0..) |*clip, i| {
-        clip.* = @intCast(try catalog.vword(body, main_base, 0x8016f33c + 4 * @as(u32, @intCast(i))));
+        clip.* = @intCast(try catalog.vword(main.body, main_base, lakeAddress(layout, 0x8016f33c) + 4 * @as(u32, @intCast(i))));
     }
 
     const map = try maps.decode(arena, raw);
@@ -289,7 +308,7 @@ pub fn compile(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, entries
             .main = main_source,
             .boat = boat.proof,
             .terrain = .{ .pages = pages, .palettes = palettes, .tilemap = map.header.cells_container.offset },
-            .source_words = &main_anchors,
+            .source_words = anchors,
             .atlas_sha256 = packet.atlas_sha256,
         },
     };

@@ -44,6 +44,49 @@ pub const logical_payload_bytes: u64 = 2048;
 pub const raw_sector_bytes: u64 = 2352;
 pub const raw_payload_offset: u64 = 24;
 
+pub const Extent = struct { lba: u64, size: u64 };
+
+pub const DirectoryRecord = struct {
+    name: []const u8,
+    extent: Extent,
+    dir: bool,
+
+    fn parse(bytes: []const u8) !DirectoryRecord {
+        if (bytes.len < 34 or bytes[0] < 34 or bytes[0] > bytes.len) return error.InvalidIsoDirectory;
+        const end = 33 + @as(usize, bytes[32]);
+        if (bytes[32] == 0 or end > bytes[0]) return error.InvalidIsoDirectory;
+        const lba = std.mem.readInt(u32, bytes[2..6], .little);
+        const size = std.mem.readInt(u32, bytes[10..14], .little);
+        if (lba != std.mem.readInt(u32, bytes[6..10], .big) or
+            size != std.mem.readInt(u32, bytes[14..18], .big)) return error.InvalidIsoDirectory;
+        return .{
+            .name = bytes[33..end],
+            // File data follows any extended attribute blocks at the extent.
+            .extent = .{ .lba = @as(u64, lba) + bytes[1], .size = size },
+            .dir = bytes[25] & 2 != 0,
+        };
+    }
+};
+
+/// Directory records end at a logical block boundary. A zero length pads
+/// the rest of this sector, including in the middle of a multi-sector directory.
+pub const DirectorySector = struct {
+    remaining: []const u8,
+
+    pub fn next(self: *DirectorySector) !?DirectoryRecord {
+        while (self.remaining.len != 0 and self.remaining[0] != 0) {
+            var record = try DirectoryRecord.parse(self.remaining);
+            self.remaining = self.remaining[self.remaining[0]..];
+            if (record.name.len == 1 and record.name[0] <= 1) continue; // self, parent
+            record.name = std.mem.sliceTo(record.name, ';');
+            if (record.name.len == 0 or std.mem.indexOfAny(u8, record.name, "/\x00") != null)
+                return error.InvalidIsoDirectory;
+            return record;
+        }
+        return null;
+    }
+};
+
 pub const Geometry = struct {
     sector_bytes: u64,
     payload_offset: u64,
@@ -78,6 +121,27 @@ pub const Image = struct {
 
     pub fn close(self: *Image, io: std.Io) void {
         self.file.close(io);
+    }
+
+    /// Read the root directory extent from the primary volume descriptor.
+    pub fn rootDirectory(self: *Image, io: std.Io, allocator: std.mem.Allocator) !Extent {
+        var lba: u64 = 16;
+        while (true) : (lba += 1) {
+            const descriptor = try self.extract(io, allocator, lba, logical_payload_bytes);
+            defer allocator.free(descriptor);
+            if (!std.mem.eql(u8, descriptor[1..6], "CD001") or descriptor[6] != 1) return error.InvalidIsoVolume;
+            switch (descriptor[0]) {
+                1 => {
+                    if (std.mem.readInt(u16, descriptor[128..130], .little) != logical_payload_bytes or
+                        std.mem.readInt(u16, descriptor[130..132], .big) != logical_payload_bytes) return error.InvalidIsoVolume;
+                    const root = try DirectoryRecord.parse(descriptor[156..190]);
+                    if (!root.dir or !std.mem.eql(u8, root.name, &.{0}) or root.extent.size == 0) return error.InvalidIsoVolume;
+                    return root.extent;
+                },
+                255 => return error.InvalidIsoVolume,
+                else => continue,
+            }
+        }
     }
 
     /// Read `size` logical payload bytes starting at `lba` (the Form 1 user
@@ -215,23 +279,27 @@ pub fn resolve(ctx: Context, explicit: ?[]const u8) !Image {
 /// candidates; subheaders are never synthesised from an .iso.
 pub fn resolveRaw(ctx: Context, explicit: ?[]const u8) !Image {
     if (explicitOverride(ctx, explicit)) |over| {
-        const image = try openValidated(ctx, over.path, over.source);
+        var image = try openValidated(ctx, over.path, over.source);
         if (!image.geometry.isRaw()) {
             std.log.err("resolveRaw needs the raw MODE2/2352 image, but {s} is not raw; subheader and Form 2 bytes do not exist in an ISO9660 .iso. Refusing to substitute a different file.", .{over.path});
+            image.close(ctx.io);
+            ctx.allocator.free(image.path);
             return error.RawImageRequired;
         }
         return image;
     }
     for (auto_candidates) |candidate| {
         const file = std.Io.Dir.cwd().openFile(ctx.io, candidate, .{ .mode = .read_only, .allow_directory = false }) catch continue;
-        var image = validateOpened(ctx, candidate, file) catch |err| switch (err) {
-            // disc.py skips candidates that cannot be sniffed (its
-            // GeometryError subclasses DiscNotFound there); mirror that.
-            error.DiscNotFound, error.GeometryError => continue,
-            else => return err,
+        var image = validateOpened(ctx, candidate, file) catch |err| {
+            file.close(ctx.io);
+            switch (err) {
+                error.DiscNotFound, error.GeometryError => continue,
+                else => return err,
+            }
         };
         if (image.geometry.isRaw()) return image;
         image.close(ctx.io);
+        ctx.allocator.free(image.path);
     }
     return error.DiscNotFound;
 }
@@ -295,4 +363,24 @@ test "extensionOf preserves case; only geometry matching is case-insensitive" {
     try std.testing.expectEqualStrings(".bin", extensionOf("disc/Suikoden (v1.1).bin"));
     try std.testing.expectEqualStrings(".ISO", extensionOf("Suikoden (v1.1).ISO"));
     try std.testing.expectEqualStrings("", extensionOf("disc/README"));
+}
+
+test "ISO directory records bound each identifier to its record and sector" {
+    const name = "XA1.;1";
+    var bytes: [40]u8 = @splat(0);
+    bytes[0] = bytes.len;
+    bytes[32] = name.len;
+    @memcpy(bytes[33..][0..name.len], name);
+    var sector: DirectorySector = .{ .remaining = &bytes };
+    try std.testing.expectEqualStrings("XA1.", (try sector.next()).?.name);
+    try std.testing.expect(try sector.next() == null);
+
+    sector.remaining = bytes[0 .. bytes.len - 1];
+    try std.testing.expectError(error.InvalidIsoDirectory, sector.next());
+    sector.remaining = &bytes;
+    bytes[32] = 8;
+    try std.testing.expectError(error.InvalidIsoDirectory, sector.next());
+    bytes[32] = name.len;
+    bytes[2] = 1;
+    try std.testing.expectError(error.InvalidIsoDirectory, sector.next());
 }

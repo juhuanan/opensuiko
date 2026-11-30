@@ -9,6 +9,7 @@
 const std = @import("std");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
+const catalog = @import("catalog.zig");
 const items = @import("items.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -280,7 +281,7 @@ pub fn emitZon(allocator: std.mem.Allocator, ctx: Context) ![]const u8 {
 
 /// Compile `suikoden-battle-sound-context/2` ZON straight off the disc image.
 pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![]const u8 {
-    const main_body = try items.mainBody(io, allocator, image);
+    const main_body = (try catalog.readReferenceMain(io, allocator, image)).body;
     const ctx = try build(allocator, main_body);
     defer ctx.deinit(allocator);
     return emitZon(allocator, ctx);

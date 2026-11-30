@@ -330,9 +330,9 @@ pub fn compile(io: std.Io, arena: Allocator, image: *disc.Image, entries: []cons
     var packet = try nav.parseWire(Packet, arena, qualification);
     if (!std.mem.eql(u8, packet.schema, schema)) return error.InvalidLakeQualification;
     const main_entry = try catalog.findEntry(entries, "MAIN.EXE");
-    const exe = try @import("items.zig").mainFile(io, arena, image);
-    try checkSource(main_entry, exe, packet.sources.main);
-    const main = exe[catalog.psx_header_size..];
+    const exe = try catalog.loadMain(io, arena, image, entries);
+    try checkSource(main_entry, exe.file, packet.sources.main);
+    const main = exe.body;
     for (packet.anchors) |anchor| {
         const address = try std.fmt.parseInt(u32, anchor.address, 0);
         const word = try std.fmt.parseInt(u32, anchor.word, 0);

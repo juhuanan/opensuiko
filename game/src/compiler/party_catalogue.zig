@@ -1,9 +1,8 @@
 //! Native party session source catalogue compiler (C6): ports
 //! `kit/tools/export_party_session_catalogue.py`.
 //!
-//! Emits `suikoden-party-source-facts/1` (`catalogue.json`) byte-identical to
-//! `game/assets/party_session/catalogue.json`. Keeps source seed templates
-//! distinct from recruited or active runtime party members.
+//! The standalone output retains source facts and provenance. The package uses
+//! the runtime projection of these same records.
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const characters = @import("characters.zig");
@@ -13,7 +12,8 @@ const items = @import("items.zig");
 const zon = @import("zon_fmt.zig");
 const preparation = @import("preparation.zig");
 
-const main_base = items.main_base;
+const ps1 = @import("ps1_release.zig");
+const main_base = catalog.main_base;
 
 pub const Error = error{
     CharacterCountMismatch,
@@ -23,13 +23,77 @@ pub const Error = error{
     OutOfMemory,
 };
 
-pub fn compile(
+const InvRow = struct {
+    id: []const u8,
+    source_item_id: u16,
+    source_status: u8,
+    uses: u8,
+    slot: ?[]const u8,
+    locked: bool,
+    identified: bool,
+};
+pub const CharacterFacts = struct {
+    id: []const u8,
+    name: []const u8,
+    source_character_id: u32,
+    resource: []const u8,
+    resource_sha256: []const u8,
+    resource_provenance: struct {
+        file: []const u8,
+        lba: u64,
+        size: u64,
+        sha256: []const u8,
+    },
+    growth: [6]u8,
+    seed: struct {
+        hp: u16,
+        max_hp: u16,
+        level: u8,
+        experience: u32,
+        stats: [6]u8,
+        status: ?[]const u8,
+        source_status: u8,
+        charges: [4]u8,
+        inventory: []const InvRow,
+        weapon: struct {
+            level: u8,
+            names: [16]?[]const u8,
+            powers: [16]u16,
+        },
+        rune_source_id: u8,
+        rune_name: ?[]const u8,
+        rune_unresolved: bool,
+        rune_locked: bool,
+        weapon_element: enum { none, fire, water, wind, thunder, earth },
+        weapon_fragments: [5]u8,
+    },
+    allowed_equipment: []const []const u8,
+};
+
+pub fn widenStats(values: [6]u8) [6]u16 {
+    var result: [6]u16 = undefined;
+    for (values, &result) |value, *out| out.* = value;
+    return result;
+}
+
+pub fn fromDisc(io: std.Io, arena: std.mem.Allocator, image: *@import("disc.zig").Image, entries: []const catalog.CatalogEntry) ![]CharacterFacts {
+    const exe = try ps1.executables(io, arena, image, entries);
+    defer exe.deinit(arena);
+    const layout = try ps1.PartyLayout.forRelease(exe.profile.id);
+    const resources = try catalog.loadPlayResources(io, arena, image, entries);
+    const roster = try characters.compileForLayout(arena, exe.boot, exe.main.body, resources, layout);
+    const tables = try item_tables.compileForLayout(arena, exe.main.body, layout);
+    return build(arena, exe.main.body, roster.templates, tables, resources, layout);
+}
+
+pub fn build(
     allocator: std.mem.Allocator,
     main_body: []const u8,
     roster: char_content.RosterTemplates,
     tables: item_tables.Output,
     play_resources: []const catalog.PlayResource,
-) ![]const u8 {
+    layout: ps1.PartyLayout,
+) ![]CharacterFacts {
     if (roster.templates.len != 78) return error.CharacterCountMismatch;
 
     var res_by_cid = std.AutoHashMap(u32, catalog.PlayResource).init(allocator);
@@ -40,13 +104,10 @@ pub fn compile(
 
     var item_by_id = std.AutoHashMap(u16, @TypeOf(tables.tables.items[0])).init(allocator);
     defer item_by_id.deinit();
-    var item_addrs = std.AutoHashMap(u16, u32).init(allocator);
-    defer item_addrs.deinit();
     var name_counts = std.StringHashMap(u16).init(allocator);
     defer name_counts.deinit();
-    for (tables.tables.items, tables.provenance.item_addrs) |it, addr| {
+    for (tables.tables.items) |it| {
         try item_by_id.put(it.id, it);
-        try item_addrs.put(it.id, addr);
         const sid = try items.stableId(allocator, it.name);
         const entry = try name_counts.getOrPut(sid);
         if (!entry.found_existing) entry.value_ptr.* = 0;
@@ -64,60 +125,13 @@ pub fn compile(
         try item_slug_by_id.put(it.id, slug);
     }
 
-    const InvRow = struct {
-        id: []const u8,
-        source_item_id: u16,
-        source_status: u8,
-        uses: u8,
-        slot: ?[]const u8,
-        locked: bool,
-        identified: bool,
-    };
-    const CharRow = struct {
-        id: []const u8,
-        name: []const u8,
-        source_character_id: u32,
-        resource: []const u8,
-        resource_sha256: []const u8,
-        resource_provenance: struct {
-            file: []const u8,
-            lba: u64,
-            size: u64,
-            sha256: []const u8,
-        },
-        growth: [6]u8,
-        seed: struct {
-            hp: u16,
-            max_hp: u16,
-            level: u8,
-            experience: u32,
-            stats: [6]u8,
-            status: ?[]const u8,
-            source_status: u8,
-            charges: [4]u8,
-            inventory: []const InvRow,
-            weapon: struct {
-                level: u8,
-                names: [16]?[]const u8,
-                powers: [16]u16,
-            },
-            rune_source_id: u8,
-            rune_name: ?[]const u8,
-            rune_unresolved: bool,
-            rune_locked: bool,
-            weapon_element: enum { none, fire, water, wind, thunder, earth },
-            weapon_fragments: [5]u8,
-        },
-        allowed_equipment: []const []const u8,
-    };
-
-    const char_rows = try allocator.alloc(CharRow, roster.templates.len);
+    const char_rows = try allocator.alloc(CharacterFacts, roster.templates.len);
     for (roster.templates, char_rows) |tpl, *dst| {
         const res = res_by_cid.get(tpl.id) orelse return error.CharacterResourceIdentityMismatch;
         if (res.header[0] != tpl.id) return error.CharacterResourceIdentityMismatch;
         const stable_name = try items.stableId(allocator, tpl.name.?);
 
-        const weapon_ptr = try catalog.vword(main_body, main_base, item_tables.weapon_blacksmith_ptr_va + 4 * @as(u32, tpl.weapon_id));
+        const weapon_ptr = try catalog.vword(main_body, main_base, layout.table(item_tables.weapon_blacksmith_ptr_va) + 4 * @as(u32, tpl.weapon_id));
         const weapon_off = try catalog.toOffset(main_base, weapon_ptr, main_body.len);
         if (weapon_off + 0x58 > main_body.len) return error.SourceShort;
         const first = main_body[weapon_off + 0x15];
@@ -161,7 +175,7 @@ pub fn compile(
             const lvl = idx + 1;
             const tier_idx: usize = if (lvl < first) 0 else if (lvl < second) 1 else 2;
             w_names[idx] = tiers[tier_idx];
-            w_powers[idx] = try catalog.vhalf(main_body, main_base, item_tables.sharpen_bonus_va + 32 * @as(u32, curve) + 2 * @as(u32, @intCast(idx)));
+            w_powers[idx] = try catalog.vhalf(main_body, main_base, layout.table(item_tables.sharpen_bonus_va) + 32 * @as(u32, curve) + 2 * @as(u32, @intCast(idx)));
         }
 
         const rune_id = tpl.rune_id;
@@ -220,6 +234,10 @@ pub fn compile(
         };
     }
 
+    return char_rows;
+}
+
+pub fn emitZon(allocator: std.mem.Allocator, char_rows: []CharacterFacts) ![]const u8 {
     return zon.stringifyAlloc(allocator, .{
         .schema = "suikoden-party-source-facts/1",
         .characters = char_rows,

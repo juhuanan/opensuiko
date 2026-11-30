@@ -10,7 +10,7 @@ const characters = @import("characters.zig");
 const disc = @import("disc.zig");
 const growth = @import("growth.zig");
 const item_tables = @import("item_tables.zig");
-const items = @import("items.zig");
+const ps1 = @import("ps1_release.zig");
 const ledger = @import("ledger.zig");
 const magic = @import("magic.zig");
 const party_catalogue = @import("party_catalogue.zig");
@@ -19,7 +19,7 @@ const services = @import("services.zig");
 
 const Options = struct {
     disc_path: ?[]const u8 = null,
-    catalog_path: []const u8 = "../kit/data/catalogs/extracted/iso_files.json",
+    catalog_path: ?[]const u8 = null,
     admission_path: []const u8 = "../kit/data/curated/item_runtime_admission.json",
     magic_catalogue_path: []const u8 = "assets/magic_actions/catalogue.json",
     items_zig_path: []const u8 = "src/items.zig",
@@ -115,9 +115,17 @@ pub fn main(init: std.process.Init) !void {
     var image = try disc.resolve(ctx, opts.disc_path);
     defer image.close(init.io);
 
-    const cat_bytes = try readCwdFile(init.io, arena, opts.catalog_path, 16 * 1024 * 1024);
-    const entries = try catalog.parseCatalog(arena, cat_bytes);
-    const main_exe = try catalog.loadMain(init.io, arena, &image, entries);
+    const entries = try catalog.inputCatalog(init.io, arena, &image, opts.catalog_path);
+    const executable = try ps1.executables(init.io, arena, &image, entries);
+    defer executable.deinit(arena);
+    const layout = try ps1.PartyLayout.forRelease(executable.profile.id);
+    const main_exe = executable.main;
+    if (executable.profile.id != .north_america_1_1 and
+        (opts.all_dir != null or opts.growth_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.ledger_dir != null))
+    {
+        std.log.err("{t} supports --characters, --item-tables, --party-catalogue and --services. Growth, preparation, magic and ledger still require the NA 1.1 executable layout.", .{executable.profile.id});
+        return error.UnsupportedGameplayLayout;
+    }
 
     // Lazy shared stages compiled once per invocation as required.
     const play_resources = if (opts.all_dir != null or opts.characters_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.party_catalogue_dir != null)
@@ -126,12 +134,12 @@ pub fn main(init: std.process.Init) !void {
         null;
 
     const roster_out = if (opts.all_dir != null or opts.characters_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.party_catalogue_dir != null)
-        try characters.compile(init.io, arena, &image, entries, play_resources.?)
+        try characters.compileForLayout(arena, executable.boot, main_exe.body, play_resources.?, layout)
     else
         null;
 
     const tables_out = if (opts.all_dir != null or opts.item_tables_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.party_catalogue_dir != null or opts.services_dir != null)
-        try item_tables.compileFromMainBody(arena, main_exe.body)
+        try item_tables.compileForLayout(arena, main_exe.body, layout)
     else
         null;
 
@@ -175,8 +183,8 @@ pub fn main(init: std.process.Init) !void {
 
     // C6: Character catalogue
     if (opts.party_catalogue_dir orelse opts.all_dir) |out_dir| {
-        const catalogue_bytes = try party_catalogue.compile(arena, main_exe.body, roster_out.?.templates, tables_out.?, play_resources.?);
-        try writeCandidate(init.io, out_dir, "catalogue.zon", catalogue_bytes);
+        const facts = try party_catalogue.build(arena, main_exe.body, roster_out.?.templates, tables_out.?, play_resources.?, layout);
+        try writeCandidate(init.io, out_dir, "catalogue.zon", try party_catalogue.emitZon(arena, facts));
     }
 
     // C7: Item identity and ownership ledger

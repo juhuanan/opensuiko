@@ -1,17 +1,15 @@
 //! Native character template extractor (C1): ports `kit/tools/character_table.py`.
 //!
-//! Reads the 78 x 0x50 new-game character records from `SLUS_002.92` at image offset
-//! 0x33274 (VA 0x80043274), resolves names and sprite filenames from `DATA/04_PLAY/*.BIN`,
-//! and bridges `portrait_index` unambiguously by name against MAIN.EXE's 124-entry
-//! character name list at 0x80170104.
+//! Follows the boot executable's state-copy pointer to 78 x 0x50 new-game records.
+//! Sprite IDs come from DATA/04_PLAY files and portraits join by name to MAIN's list.
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const content = @import("character_content");
 const zon = @import("zon_fmt.zig");
-const items = @import("items.zig");
 const text = @import("text.zig");
+const seed = @import("new_game_seed.zig");
 
-pub const image_offset: usize = 0x33274;
+const PartyLayout = @import("ps1_release.zig").PartyLayout;
 pub const record_stride: usize = 0x50;
 pub const record_count: usize = 78;
 
@@ -40,7 +38,7 @@ pub fn compile(
     play_resources: []const catalog.PlayResource,
 ) !Output {
     const slus = try catalog.loadSlus(io, allocator, image, entries);
-    const main_body = try items.mainBody(io, allocator, image);
+    const main_body = (try catalog.loadMain(io, allocator, image, entries)).body;
     return compileFromImages(allocator, slus, main_body, play_resources);
 }
 
@@ -50,7 +48,18 @@ pub fn compileFromImages(
     main_body: []const u8,
     play_resources: []const catalog.PlayResource,
 ) !Output {
-    const portrait_names = try readMainCharacterNames(allocator, main_body);
+    return compileForLayout(allocator, slus, main_body, play_resources, .reference);
+}
+
+pub fn compileForLayout(
+    allocator: std.mem.Allocator,
+    slus: catalog.ExeImage,
+    main_body: []const u8,
+    play_resources: []const catalog.PlayResource,
+    layout: PartyLayout,
+) !Output {
+    const portrait_names = try characterNamesForLayout(allocator, main_body, layout);
+    const roster_offset = (try seed.locate(slus.body, catalog.slus_base)).data_offset + seed.roster_field;
 
     var by_cid = std.AutoHashMap(u32, catalog.PlayResource).init(allocator);
     defer by_cid.deinit();
@@ -62,7 +71,7 @@ pub fn compileFromImages(
     const provenance = try allocator.alloc(ProvenanceRecord, record_count);
 
     for (0..record_count) |i| {
-        const off = image_offset + i * record_stride;
+        const off = roster_offset + i * record_stride;
         if (off + record_stride > slus.body.len) return error.SourceShort;
         const raw = slus.body[off .. off + record_stride];
         const cid = try catalog.readU32(raw, 0);
@@ -138,8 +147,12 @@ pub fn compileFromImages(
 
 /// `main_tables.read_name_list("characters")`: 124 byte-packed names at 0x80170104..0x80170780.
 pub fn readMainCharacterNames(allocator: std.mem.Allocator, main_body: []const u8) ![]const []const u8 {
-    const lo: usize = @intCast(main_char_names_lo - items.main_base);
-    const hi: usize = @intCast(main_char_names_hi - items.main_base);
+    return characterNamesForLayout(allocator, main_body, .reference);
+}
+
+pub fn characterNamesForLayout(allocator: std.mem.Allocator, main_body: []const u8, layout: PartyLayout) ![]const []const u8 {
+    const lo: usize = @intCast(layout.table(main_char_names_lo) - catalog.main_base);
+    const hi: usize = @intCast(layout.table(main_char_names_hi) - catalog.main_base);
     if (hi > main_body.len) return error.SourceShort;
     var out: std.ArrayList([]const u8) = .empty;
     var i = lo;

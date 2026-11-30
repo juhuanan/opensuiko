@@ -108,6 +108,10 @@ const river_anchors = [_]struct { u32, u32 }{
 };
 
 pub fn project(allocator: std.mem.Allocator, region: maps.Region, map: maps.Map, main_body: []const u8) !Projection {
+    return projectForLayout(allocator, region, map, main_body, .{});
+}
+
+pub fn projectForLayout(allocator: std.mem.Allocator, region: maps.Region, map: maps.Map, main_body: []const u8, layout: @import("ps1_release.zig").RoomLayout) !Projection {
     const dimensions = map.header.dimensions;
     if (map.cells.len != dimensions.count()) return error.InvalidNavigationDimensions;
     const boat: ?BoatRule = switch (region) {
@@ -117,7 +121,7 @@ pub fn project(allocator: std.mem.Allocator, region: maps.Region, map: maps.Map,
     };
     if (region == .k) {
         for (river_anchors) |anchor| {
-            if ((catalog.vword(main_body, main_base, anchor[0]) catch return error.InvalidRiverNavigationSource) != anchor[1])
+            if ((catalog.vword(main_body, main_base, anchor[0] + layout.river_code_shift) catch return error.InvalidRiverNavigationSource) != anchor[1])
                 return error.InvalidRiverNavigationSource;
         }
     }

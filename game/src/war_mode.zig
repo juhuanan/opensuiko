@@ -20,6 +20,7 @@ pub fn check(init: std.process.Init, root: ?[]const u8) !void {
     defer rules.deinit();
     const manifest = try content.load(allocator, manifest_data.zon);
     defer manifest.deinit();
+    if (root) |path| try packages.verifyDisc(allocator, init.io, path);
     var player: ?audio.Platform = if (root) |path| try audio.Platform.open(init.io, allocator, path, false) else null;
     defer if (player) |*checked| checked.deinit();
     for (rules.value.scenarios) |scenario| {

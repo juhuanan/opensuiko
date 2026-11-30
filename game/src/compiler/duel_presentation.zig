@@ -1,6 +1,7 @@
 //! Compile the existing journey presentation contract. The fixed stage,
 //! direction and clip timing are parity-only, not a full duel renderer.
 const std = @import("std");
+const catalog = @import("catalog.zig");
 const art = @import("duel_art.zig");
 const duels = @import("duels.zig");
 const png = @import("rgba_png.zig");
@@ -60,7 +61,8 @@ fn findFamily(families: []art.FamilyArt, name: []const u8) ?*art.FamilyArt {
 }
 
 pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype) !Candidate {
-    const sources = try duels.compilePresentationSources(io, allocator, image);
+    const entries = try catalog.readCatalog(io, allocator, image);
+    const sources = try duels.compilePresentationSources(io, allocator, image, entries);
     var families: std.ArrayList(art.FamilyArt) = .empty;
     var gauges: [sources.len]art.Gauge = undefined;
     for (sources, &gauges, 0..) |source, *gauge, i| {
@@ -82,7 +84,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype) !Candid
     for (families.items) |*family| {
         family.first_cell = next_cell;
         next_cell += family.pose_offsets.len;
-        try art.loadPages(family, io, allocator, image);
+        try art.loadPages(family, io, allocator, image, entries);
     }
     const gauge_y: u32 = @intCast(std.math.divCeil(usize, next_cell, columns) catch unreachable);
     const gauge_top = gauge_y * art.pose_height;

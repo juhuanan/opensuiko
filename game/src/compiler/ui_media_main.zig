@@ -1,10 +1,10 @@
 //! Standalone candidate driver for title, UI and cinematic contributions.
 const std = @import("std");
+const ps1 = @import("ps1_release.zig");
 const audio = @import("audio.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const ending_source = @import("ending_source.zig");
-const items = @import("items.zig");
 const str = @import("str_stream.zig");
 const str_package = @import("str_package.zig");
 const title = @import("title_art.zig");
@@ -49,13 +49,12 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const cwd = std.Io.Dir.cwd();
     const output = try candidatePath(io, allocator, args[2]);
-    const cat = try cwd.readFileAlloc(io, "../kit/data/catalogs/extracted/iso_files.json", allocator, .limited(16 * 1024 * 1024));
-    const entries = try catalog.parseCatalog(allocator, cat);
     const ctx: disc.Context = .{ .io = io, .allocator = allocator, .environ = init.environ_map };
     const source = if (args.len == 4) args[3] else null;
     const mode = std.meta.stringToEnum(enum { title, str, str_attract, movies, ui, portraits, faces, ending }, args[1]) orelse return error.UnknownUiMediaMode;
     var image = if (mode == .str or mode == .movies) try disc.resolveRaw(ctx, source) else try disc.resolve(ctx, source);
     defer image.close(io);
+    const entries = try catalog.readCatalog(io, allocator, &image);
     if (mode == .movies) {
         try cwd.createDir(io, output, .default_dir);
         var root = try cwd.openDir(io, output, .{});
@@ -73,10 +72,10 @@ pub fn main(init: std.process.Init) !void {
         return root.writeFile(io, .{ .sub_path = "ending-source.zon", .data = bytes });
     }
     if (mode != .title) return writeStreams(io, allocator, output, &image, entries, mode == .str_attract);
-    const art = try title.compile(allocator, try catalog.loadSlus(io, allocator, &image, entries));
+    const exe = try ps1.executables(io, allocator, &image, entries);
+    const art = try title.compile(allocator, exe);
     // The audio compiler owns all .8 extraction, PCM, WAV and loop metadata.
-    const body = try items.mainBody(io, allocator, &image);
-    const rows = try audio.resources(allocator, body, cat);
+    const rows = try audio.resources(allocator, exe.main.body, entries);
     const track = try audio.rowByIndex(rows, 1);
     if (!std.mem.eql(u8, track.path, "DATA/03_SHIRO/TITLE.8")) return error.UnexpectedTitleAudioSource;
     const music = try audio.exportResource(io, allocator, &image, "title", track);
@@ -139,7 +138,7 @@ fn writePortraits(io: std.Io, allocator: std.mem.Allocator, output: []const u8, 
     var root = try cwd.openDir(io, output, .{});
     defer root.close(io);
     if (faces_only) {
-        const body = try items.mainBody(io, allocator, image);
+        const body = (try catalog.loadMain(io, allocator, image, entries)).body;
         const names = try characters.readMainCharacterNames(allocator, body);
         const faces = try portraits.compileFace(io, allocator, image, entries, names);
         try root.createDir(io, "faces", .default_dir);
@@ -197,9 +196,8 @@ fn writePortraits(io: std.Io, allocator: std.mem.Allocator, output: []const u8, 
 }
 
 fn writeUi(io: std.Io, allocator: std.mem.Allocator, output: []const u8, image: *disc.Image, entries: []const catalog.CatalogEntry) !void {
-    const exe = try catalog.loadSlus(io, allocator, image, entries);
-    const body = try items.mainBody(io, allocator, image);
-    const art = try ui.compile(allocator, exe, body);
+    const exe = try ps1.executables(io, allocator, image, entries);
+    const art = try ui.compile(allocator, exe, try ps1.RoomLayout.forRelease(exe.profile.id));
     const cwd = std.Io.Dir.cwd();
     try cwd.createDir(io, output, .default_dir);
     var root = try cwd.openDir(io, output, .{});
@@ -241,7 +239,7 @@ fn writeStreams(io: std.Io, allocator: std.mem.Allocator, output: []const u8, im
     try cwd.createDir(io, output, .default_dir);
     var root = try cwd.openDir(io, output, .{});
     defer root.close(io);
-    for (str.movies) |spec| {
+    for (str.movies((try ps1.identify(io, allocator, image, entries)).id)) |spec| {
         if (attract_only and spec.id != .attract) continue;
         const stream = try str.extract(io, allocator, image, entries, spec);
         defer allocator.free(stream.sectors);
@@ -251,7 +249,7 @@ fn writeStreams(io: std.Io, allocator: std.mem.Allocator, output: []const u8, im
         const bytes = try zon.stringifyAlloc(allocator, .{
             .schema = "suikoden-str-source/1",
             .source = spec.path,
-            .lba = spec.lba,
+            .lba = stream.source.lba,
             .catalog_bytes = spec.catalog_bytes,
             .sector_count = spec.sectors,
             .sha256 = try zon.sha256HexAlloc(allocator, stream.sectors),

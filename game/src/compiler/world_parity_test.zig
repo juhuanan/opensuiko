@@ -22,7 +22,6 @@ const field_reader = @import("region.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
-const items = @import("items.zig");
 
 test "assemble isolated P5 world layer" {
     var pool = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -137,7 +136,7 @@ test "disc world resource, navigation, points and graphics parity" {
     const entries = try catalog.parseCatalog(arena, catalog_bytes);
     var image = try disc.resolve(.{ .io = io, .allocator = arena, .environ = &env }, null);
     defer image.close(io);
-    const main = try items.mainBody(io, arena, &image);
+    const main = (try catalog.loadMain(io, arena, &image, entries)).body;
 
     const teleports = try teleport.compile(io, arena, &image, entries);
     try compare(arena, oracle.get("teleport").?, try toValue(arena, teleports, true));

@@ -50,6 +50,7 @@ pub fn main(init: std.process.Init) !void {
         defer war.close(io);
         try war.writeFile(io, .{ .sub_path = "content_manifest.zon", .data = candidate.content_manifest });
         try war.writeFile(io, .{ .sub_path = "resources.bin", .data = candidate.resource_binary });
+        try war.writeFile(io, .{ .sub_path = "resources.zon", .data = candidate.resource_spans });
         try war.writeFile(io, .{ .sub_path = "resources.zig", .data = candidate.resource_index });
         try war.writeFile(io, .{ .sub_path = "scenarios.zon", .data = candidate.scenarios });
         try war.writeFile(io, .{ .sub_path = "content_manifest.zig", .data = "pub const zon = @embedFile(\"content_manifest.zon\");\n" });

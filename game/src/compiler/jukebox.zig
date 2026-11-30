@@ -14,6 +14,7 @@
 const std = @import("std");
 const audio = @import("audio.zig");
 const identity = @import("identity.zig");
+const catalog_reader = @import("catalog.zig");
 
 pub const sample_rate: u32 = 32000;
 pub const renderer_version = "jukebox_music/1";
@@ -280,33 +281,14 @@ pub fn renderAll(allocator: std.mem.Allocator) ![3]RenderedTrack {
     return out;
 }
 
-fn catalogRowBySuffix(catalog: []const std.json.Value, suffix: []const u8) !struct { lba: u64, size: u64 } {
-    var found: ?std.json.ObjectMap = null;
-    for (catalog) |row_value| {
-        const row = switch (row_value) {
-            .object => |object| object,
-            else => return error.CatalogRowMissing,
-        };
-        const path = identity.valueString(row.get("path") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing;
-        if (!std.mem.endsWith(u8, path, suffix)) continue;
-        if (found != null) return error.CatalogRowAmbiguous;
-        found = row;
-    }
-    const row = found orelse return error.CatalogRowMissing;
-    return .{
-        .lba = @intCast(identity.valueInt(row.get("lba") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing),
-        .size = @intCast(identity.valueInt(row.get("size") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing),
-    };
-}
-
 /// `jukebox_music.playlist_indices`: 16 selector rows from `DATA/03_SHIRO/SD_TEST.BIN`.
 pub fn playlistIndices(
     allocator: std.mem.Allocator,
     io: std.Io,
     image: anytype,
-    catalog: []const std.json.Value,
+    catalog: []const catalog_reader.CatalogEntry,
 ) ![]u64 {
-    const row = try catalogRowBySuffix(catalog, playlist_path_suffix);
+    const row = try catalog_reader.findFileBySuffix(catalog, playlist_path_suffix);
     const overlay = try image.extract(io, allocator, row.lba, row.size);
     defer allocator.free(overlay);
     for (playlist_pins) |pin| {
@@ -398,21 +380,14 @@ test "playlistIndices validates SD_TEST.BIN pins and decodes 16 unique requests"
         std.mem.writeInt(u16, overlay[off..][0..2], 0x400 + idx, .little);
     }
 
-    const catalog_json = try std.fmt.allocPrint(
-        allocator,
-        "[{{\"path\":\"DATA/03_SHIRO/SD_TEST.BIN\",\"lba\":1234,\"size\":{d}}}]",
-        .{overlay.len},
-    );
-    defer allocator.free(catalog_json);
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, catalog_json, .{});
-    defer parsed.deinit();
+    const catalog = [_]catalog_reader.CatalogEntry{.{ .path = "DATA/03_SHIRO/SD_TEST.BIN", .lba = 1234, .size = overlay.len }};
 
     const image = FakeImage{
         .payload = overlay,
         .expected_lba = 1234,
         .expected_size = overlay.len,
     };
-    const indices = try playlistIndices(allocator, undefined, image, parsed.value.array.items);
+    const indices = try playlistIndices(allocator, undefined, image, &catalog);
     defer allocator.free(indices);
 
     try std.testing.expectEqual(@as(usize, playlist_rows), indices.len);
@@ -424,7 +399,7 @@ test "playlistIndices validates SD_TEST.BIN pins and decodes 16 unique requests"
     overlay[0x0864] ^= 0xFF;
     try std.testing.expectError(
         error.PlaylistSourceChanged,
-        playlistIndices(allocator, undefined, image, parsed.value.array.items),
+        playlistIndices(allocator, undefined, image, &catalog),
     );
     overlay[0x0864] ^= 0xFF;
 
@@ -432,18 +407,18 @@ test "playlistIndices validates SD_TEST.BIN pins and decodes 16 unique requests"
     std.mem.writeInt(u16, overlay[playlist_table_offset + playlist_row_stride ..][0..2], 0x401, .little);
     try std.testing.expectError(
         error.PlaylistSourceChanged,
-        playlistIndices(allocator, undefined, image, parsed.value.array.items),
+        playlistIndices(allocator, undefined, image, &catalog),
     );
 
     // Out-of-range request (0x400 or 0x446) rejects the overlay.
     std.mem.writeInt(u16, overlay[playlist_table_offset + playlist_row_stride ..][0..2], 0x400, .little);
     try std.testing.expectError(
         error.PlaylistSourceChanged,
-        playlistIndices(allocator, undefined, image, parsed.value.array.items),
+        playlistIndices(allocator, undefined, image, &catalog),
     );
     std.mem.writeInt(u16, overlay[playlist_table_offset + playlist_row_stride ..][0..2], 0x446, .little);
     try std.testing.expectError(
         error.PlaylistSourceChanged,
-        playlistIndices(allocator, undefined, image, parsed.value.array.items),
+        playlistIndices(allocator, undefined, image, &catalog),
     );
 }

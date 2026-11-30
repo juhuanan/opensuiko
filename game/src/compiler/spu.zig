@@ -7,6 +7,7 @@
 //! -infinity), saturation, and IEEE-754 floor/fmod semantics.
 
 const std = @import("std");
+const catalog = @import("catalog.zig");
 const items = @import("items.zig");
 
 pub const Error = error{
@@ -995,7 +996,7 @@ test "pitchRegister matches render_seq.py against MAIN.EXE when disc is present"
 
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const body = try items.mainBody(io, arena.allocator(), &image);
+    const body = (try catalog.readReferenceMain(io, arena.allocator(), &image)).body;
 
     try std.testing.expectEqual(@as(u16, 4096), try pitchRegister(body, 60, 60, 0, null));
     try std.testing.expectEqual(@as(u16, 4323), try pitchRegister(body, 60, 60, 124, null));

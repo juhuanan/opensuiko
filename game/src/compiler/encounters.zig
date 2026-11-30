@@ -17,12 +17,7 @@ const source_paths = std.EnumArray(content.Region, []const u8).init(.{
     .z = "DATA/15_AREA.Z/Z_DATA.BIN",
 });
 
-const CatalogEntry = struct {
-    path: []const u8,
-    lba: u64,
-    size: u64,
-    dir: bool,
-};
+const CatalogEntry = @import("catalog.zig").CatalogEntry;
 
 const Source = struct {
     region: content.Region,
@@ -108,8 +103,7 @@ fn decodeArea(allocator: std.mem.Allocator, data: []const u8) !struct { encounte
     return .{ .encounters = encounters, .selectors_offset = selectors };
 }
 
-pub fn compile(io: std.Io, arena: std.mem.Allocator, image: anytype, catalog_bytes: []const u8) !Report {
-    const catalog = try std.json.parseFromSliceLeaky([]const CatalogEntry, arena, catalog_bytes, .{ .ignore_unknown_fields = true });
+pub fn compile(io: std.Io, arena: std.mem.Allocator, image: anytype, catalog: []const CatalogEntry) !Report {
     const regions = std.enums.values(content.Region);
     const areas = try arena.alloc(content.Area, regions.len);
     const sources = try arena.alloc(Source, regions.len);

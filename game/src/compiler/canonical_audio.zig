@@ -9,13 +9,13 @@
 //! footprint.
 
 const std = @import("std");
+const iso = @import("catalog.zig");
 const audio = @import("audio.zig");
 const battle_sfx = @import("battle_sfx.zig");
 const defeat = @import("defeat.zig");
 const dice_audio = @import("dice_audio.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
-const items = @import("items.zig");
 const region = @import("region.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -186,7 +186,7 @@ pub fn compileToDir(
     allocator: std.mem.Allocator,
     image: *disc.Image,
     raw_image: *disc.Image,
-    catalog_bytes: []const u8,
+    entries: []const iso.CatalogEntry,
     output_dir: []const u8,
     opts: Options,
 ) !Summary {
@@ -212,7 +212,7 @@ pub fn compileToDir(
         defer stage.deinit();
         const scratch = stage.allocator();
 
-        const audio_out = try audio.compile(io, scratch, image, catalog_bytes);
+        const audio_out = try audio.compile(io, scratch, image, entries);
         try root_dir.writeFile(io, .{ .sub_path = "audio.zon", .data = audio_out.opening_zon });
         try root_dir.writeFile(io, .{ .sub_path = "battle.zon", .data = audio_out.battle_zon });
         try root_dir.writeFile(io, .{ .sub_path = "battle_provenance.zon", .data = audio_out.battle_provenance });
@@ -241,7 +241,7 @@ pub fn compileToDir(
         defer stage.deinit();
         const scratch = stage.allocator();
 
-        const defeat_out = try defeat.compile(io, scratch, image, raw_image, catalog_bytes);
+        const defeat_out = try defeat.compile(io, scratch, image, raw_image, entries);
         try root_dir.writeFile(io, .{ .sub_path = "defeat.zon", .data = defeat_out.packet });
         try root_dir.writeFile(io, .{ .sub_path = "defeat.wav", .data = defeat_out.wav });
         try root_dir.writeFile(io, .{ .sub_path = "defeat_provenance.zon", .data = defeat_out.provenance });
@@ -255,9 +255,9 @@ pub fn compileToDir(
         const scratch = stage.allocator();
 
         const region_out = if (parsed_room_inputs) |inputs|
-            try region.compileWithRoomInput(io, scratch, image, catalog_bytes, inputs)
+            try region.compileWithRoomInput(io, scratch, image, entries, inputs)
         else
-            try region.compile(io, scratch, image, catalog_bytes);
+            try region.compile(io, scratch, image, entries);
 
         if (parsed_room_inputs) |inputs| {
             region.freeRoomMusicInput(allocator, inputs);
@@ -289,7 +289,7 @@ pub fn compileToDir(
         defer sfx_dir.close(io);
 
         if (!opts.include_field) {
-            const sounds = try dice_audio.exportSounds(io, scratch, image, catalog_bytes, &.{window_cue_id});
+            const sounds = try dice_audio.exportSounds(io, scratch, image, entries, &.{window_cue_id});
             const sfx_zon = try emitWindowSfxZon(scratch, &sounds);
 
             var cue_path: ?[]const u8 = null;
@@ -305,7 +305,7 @@ pub fn compileToDir(
             try sfx_dir.writeFile(io, .{ .sub_path = "battle_sfx.zon", .data = sfx_zon });
             summary.sfx_wavs = 1;
         } else {
-            const sounds = try dice_audio.exportSounds(io, scratch, image, catalog_bytes, &crossing_cue_ids);
+            const sounds = try dice_audio.exportSounds(io, scratch, image, entries, &crossing_cue_ids);
             const sfx_zon = try emitCrossingSfxZon(scratch, &sounds);
 
             for (sounds.cues) |cue| {
@@ -324,7 +324,7 @@ pub fn compileToDir(
         defer stage.deinit();
         const scratch = stage.allocator();
 
-        const field_out = try dice_audio.compileFieldAudio(io, scratch, image, raw_image, catalog_bytes);
+        const field_out = try dice_audio.compileFieldAudio(io, scratch, image, raw_image, entries);
         try root_dir.writeFile(io, .{ .sub_path = "field.zon", .data = field_out.field_zon });
         for (field_out.wavs) |wav| {
             try root_dir.writeFile(io, .{ .sub_path = wav.relative_path, .data = wav.bytes });
@@ -338,8 +338,8 @@ pub fn compileToDir(
         defer stage.deinit();
         const scratch = stage.allocator();
 
-        const body = try items.mainBody(io, scratch, image);
-        const rows = try audio.resources(scratch, body, catalog_bytes);
+        const body = (try iso.loadMain(io, scratch, image, entries)).body;
+        const rows = try audio.resources(scratch, body, entries);
         const row = try audio.rowByIndex(rows, title_stream_index);
         const exported = try audio.exportResource(io, scratch, image, "title", row);
         try root_dir.writeFile(io, .{ .sub_path = exported.track.path, .data = exported.wav_bytes });
@@ -352,24 +352,6 @@ pub fn compileToDir(
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
-
-fn readRepoFileForTest(io: std.Io, allocator: std.mem.Allocator, rel_path: []const u8) ![]u8 {
-    return std.Io.Dir.cwd().readFileAlloc(
-        io,
-        rel_path,
-        allocator,
-        .limited(4 * 1024 * 1024),
-    ) catch blk: {
-        const parent_path = try std.fmt.allocPrint(allocator, "../{s}", .{rel_path});
-        defer allocator.free(parent_path);
-        break :blk std.Io.Dir.cwd().readFileAlloc(
-            io,
-            parent_path,
-            allocator,
-            .limited(4 * 1024 * 1024),
-        );
-    };
-}
 
 test "validateOutputPath and compileToDir reject kit/work/accepted paths" {
     const allocator = std.testing.allocator;
@@ -390,11 +372,11 @@ test "validateOutputPath and compileToDir reject kit/work/accepted paths" {
     var dummy_raw: disc.Image = undefined;
     try std.testing.expectError(
         error.AcceptedStagingForbidden,
-        compileToDir(io, allocator, &dummy_image, &dummy_raw, "[]", "kit/work/accepted/audio", .{}),
+        compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "kit/work/accepted/audio", .{}),
     );
     try std.testing.expectError(
         error.AcceptedStagingForbidden,
-        compileToDir(io, allocator, &dummy_image, &dummy_raw, "[]", "../kit/work/accepted/canonical/audio", .{
+        compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "../kit/work/accepted/canonical/audio", .{
             .include_field = true,
             .include_title = true,
         }),
@@ -408,7 +390,7 @@ test "compileToDir validates bad room_map_json cleanly before touching disc" {
     var dummy_raw: disc.Image = undefined;
 
     // Syntax error in JSON.
-    const bad_syntax = compileToDir(io, allocator, &dummy_image, &dummy_raw, "[]", "kit/work/scratch/unused-audio-test", .{
+    const bad_syntax = compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "kit/work/scratch/unused-audio-test", .{
         .room_map_json = "{not valid json",
     });
     try std.testing.expect(std.meta.isError(bad_syntax));
@@ -416,7 +398,7 @@ test "compileToDir validates bad room_map_json cleanly before touching disc" {
     // Wrong schema version.
     try std.testing.expectError(
         error.InvalidRoomMusicInputSchema,
-        compileToDir(io, allocator, &dummy_image, &dummy_raw, "[]", "kit/work/scratch/unused-audio-test", .{
+        compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "kit/work/scratch/unused-audio-test", .{
             .room_map_json = "{\"schema\":\"suikoden-room-music-input/99\",\"rooms\":[]}",
         }),
     );
@@ -424,7 +406,7 @@ test "compileToDir validates bad room_map_json cleanly before touching disc" {
     // Missing rooms field.
     try std.testing.expectError(
         error.InvalidRoomMusicInput,
-        compileToDir(io, allocator, &dummy_image, &dummy_raw, "[]", "kit/work/scratch/unused-audio-test", .{
+        compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "kit/work/scratch/unused-audio-test", .{
             .room_map_json = "{\"schema\":\"suikoden-room-music-input/1\"}",
         }),
     );
@@ -432,7 +414,7 @@ test "compileToDir validates bad room_map_json cleanly before touching disc" {
     // Malformed room identifier.
     try std.testing.expectError(
         error.InvalidRoomId,
-        compileToDir(io, allocator, &dummy_image, &dummy_raw, "[]", "kit/work/scratch/unused-audio-test", .{
+        compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "kit/work/scratch/unused-audio-test", .{
             .room_map_json = "{\"schema\":\"suikoden-room-music-input/1\",\"rooms\":[{\"room\":\"not_a_room\"}]}",
         }),
     );
@@ -440,7 +422,7 @@ test "compileToDir validates bad room_map_json cleanly before touching disc" {
     // Out-of-range music selector byte.
     try std.testing.expectError(
         error.InvalidMusicSelector,
-        compileToDir(io, allocator, &dummy_image, &dummy_raw, "[]", "kit/work/scratch/unused-audio-test", .{
+        compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "kit/work/scratch/unused-audio-test", .{
             .room_map_json = "{\"schema\":\"suikoden-room-music-input/1\",\"rooms\":[{\"room\":\"va2_room_0\",\"music_selectors\":[300]}]}",
         }),
     );
@@ -462,10 +444,10 @@ test "emitWindowSfxZon emits suikoden-battle-sfx/4 with only 0x501 cue on live d
         allocator.free(image.path);
     }
 
-    const catalog_bytes = readRepoFileForTest(io, allocator, "kit/data/catalogs/extracted/iso_files.json") catch return;
-    defer allocator.free(catalog_bytes);
+    const entries = try iso.readCatalog(io, allocator, &image);
+    defer iso.freeCatalog(allocator, entries);
 
-    var sounds = try dice_audio.exportSounds(io, allocator, &image, catalog_bytes, &.{window_cue_id});
+    var sounds = try dice_audio.exportSounds(io, allocator, &image, entries, &.{window_cue_id});
     defer sounds.deinit(allocator);
 
     const window_zon = try emitWindowSfxZon(allocator, &sounds);
@@ -491,10 +473,10 @@ test "emitCrossingSfxZon emits suikoden-battle-sfx/5 with 5 crossing cues and 5 
         allocator.free(image.path);
     }
 
-    const catalog_bytes = readRepoFileForTest(io, allocator, "kit/data/catalogs/extracted/iso_files.json") catch return;
-    defer allocator.free(catalog_bytes);
+    const entries = try iso.readCatalog(io, allocator, &image);
+    defer iso.freeCatalog(allocator, entries);
 
-    var sounds = try dice_audio.exportSounds(io, allocator, &image, catalog_bytes, &crossing_cue_ids);
+    var sounds = try dice_audio.exportSounds(io, allocator, &image, entries, &crossing_cue_ids);
     defer sounds.deinit(allocator);
 
     const crossing_zon = try emitCrossingSfxZon(allocator, &sounds);

@@ -866,7 +866,7 @@ pub fn compilePhase2b2aToDir(
     io: std.Io,
     gpa: std.mem.Allocator,
     image: *disc.Image,
-    catalog_bytes: []const u8,
+    entries: []const catalog.CatalogEntry,
     out_dir_path: []const u8,
 ) !void {
     if (std.mem.indexOf(u8, out_dir_path, "kit/work/accepted") != null or
@@ -879,7 +879,6 @@ pub fn compilePhase2b2aToDir(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const entries = try catalog.parseCatalog(arena, catalog_bytes);
     const slus = try catalog.loadSlus(io, arena, image, entries);
     const main = try catalog.loadMain(io, arena, image, entries);
     const play_resources = try catalog.loadPlayResources(io, arena, image, entries);

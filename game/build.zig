@@ -117,17 +117,46 @@ pub fn build(b: *std.Build) !void {
     // the generator's cache key. No host compiler import points back at the
     // runtime modules, and none of the generated assets modify the source tree.
     const war_disc = b.option(std.Build.LazyPath, "war-disc", "Build runtime war assets from this disc image");
+    const package_content = b.option(std.Build.LazyPath, "package-content", "Embed Journey rules and war resources from this native content package");
+    if (war_disc != null and package_content != null) @panic("Select one war content source");
     const war_assets_dir = if (war_disc) |disc_path| dir: {
         const generate = b.addRunArtifact(special_battle_compiler);
         generate.addArg("war-package");
         const output = generate.addOutputDirectoryArg2("war-candidate", .{ .suffix = "/generated" });
         generate.addFileArg(disc_path);
         break :dir output.path(b, "generated/war");
+    } else if (package_content) |content| dir: {
+        const files = b.addWriteFiles();
+        inline for (.{ "resources.bin", "resources.zon", "scenarios.zon", "content_manifest.zon" }) |name|
+            _ = files.addCopyFile(content.path(b, "war/" ++ name), name);
+        _ = files.add("resources.zig", @embedFile("src/war/packaged_resources.zig"));
+        inline for (.{ "scenarios.zig", "content_manifest.zig" }) |name|
+            _ = files.addCopyFile(b.path("assets/war/" ++ name), name);
+        break :dir files.getDirectory();
     } else b.path("assets/war");
     r.addData("war_data", war_assets_dir.path(b, "resources.zig"));
     r.addData("war_scenarios_data", war_assets_dir.path(b, "scenarios.zig"));
     r.addData("war_manifest_data", war_assets_dir.path(b, "content_manifest.zig"));
 
+    const receipt = b.addWriteFiles();
+    if (package_content) |content| {
+        _ = receipt.addCopyFile(content.path(b, "disc-source.zon"), "disc-source.zon");
+    } else {
+        _ = receipt.add("disc-source.zon", "");
+    }
+    r.addData("compiled_disc", receipt.add("binding.zig", "pub const source = @embedFile(\"disc-source.zon\");\n"));
+
+    const rules_dir = if (package_content) |content| dir: {
+        const files = b.addWriteFiles();
+        inline for (.{ "items.zig", "inn_zon.zig", "duels.zig" }) |name|
+            _ = files.addCopyFile(b.path("assets/" ++ name), name);
+        inline for (.{ "items.zon", "inn.zon" }) |name|
+            _ = files.addCopyFile(content.path(b, "services/" ++ name), name);
+        _ = files.addCopyFile(content.path(b, "duel/duels.zon"), "duels.zon");
+        break :dir files.getDirectory();
+    } else b.path("assets");
+    r.addData("item_data", rules_dir.path(b, "items.zig"));
+    r.addData("duel_data", rules_dir.path(b, "duels.zig"));
     const data_modules = [_][2][]const u8{
         .{ "inn_content", "src/content/inn.zig" },
         .{ "encounter_content", "src/content/encounters.zig" },
@@ -161,18 +190,18 @@ pub fn build(b: *std.Build) !void {
         .{ "world_data", "assets/world_b.zig" },
         .{ "world_battle_data", "assets/world_b_battle.zig" },
         .{ "world_art_data", "assets/world_art_b.zig" },
-        .{ "item_data", "assets/items.zig" },
-        .{ "duel_data", "assets/duels.zig" },
         .{ "battle_sin_cos_data", "assets/battle_sin_cos.zig" },
     };
     for (data_modules) |pair| r.addData(pair[0], b.path(pair[1]));
+
+    r.addData("inn_zon", rules_dir.path(b, "inn_zon.zig"));
+    r.get("inn_zon").addImport("inn_content", r.get("inn_content"));
 
     const core_modules = [_]ModSpec{
         .{ "preparation_content", "src/content/preparation.zig", &.{"item_tables_content"} },
         .{ "validation", "src/validation.zig", &.{} },
         .{ "battle_rules", "src/battle_rules.zig", &.{} },
         .{ "zon_load", "src/zon_load.zig", &.{} },
-        .{ "inn_zon", "assets/inn_zon.zig", &.{"inn_content"} },
         .{ "campaign_content_zon", "assets/campaign/content_zon.zig", &.{} },
         .{ "audio_route", "src/audio_route.zig", &.{"zon_load"} },
         .{ "content_identity", "src/content_identity.zig", &.{} },
@@ -269,7 +298,7 @@ pub fn build(b: *std.Build) !void {
         .{ "hq", "src/hq/root.zig", &.{ "owner_state_hq", "battle", "field", "party_session", "event_runtime", "scene_population", "validation", "campaign_policies", "optional_game_contracts", "hq_data", "zon_load" } },
         .{ "platform_recovery", "src/platform_recovery/root.zig", &.{ "pause_menu", "field_audio", "field", "zon_load" } },
         .{ "journey_manifest", "src/journey_manifest.zig", &.{} },
-        .{ "package_host", "src/package_host/root.zig", &.{ "validation", "package_host_data", "hq", "pause_menu", "zon_load", "journey_manifest" } },
+        .{ "package_host", "src/package_host/root.zig", &.{ "validation", "package_host_data", "hq", "pause_menu", "zon_load", "journey_manifest", "compiled_disc" } },
         .{ "route", "src/campaign/route.zig", &.{"field"} },
         .{ "journey_travel", "src/journey_travel.zig", &.{ "field", "world", "travel_modes", "travel", "travel_data" } },
         .{ "journey_roster", "src/journey_roster.zig", &.{ "character", "field", "party_session" } },
@@ -311,13 +340,23 @@ pub fn build(b: *std.Build) !void {
     // Compile the native runtime and views during headless checks without executing a window loop.
     test_step.dependOn(&journey_exe.step);
 
+    const inspect_disc = b.addRunArtifact(b.addExecutable(.{
+        .name = "suikoden-package-disc",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/compiler/package_disc.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+        }),
+    }));
+    inspect_disc.addPassthruArgs();
+    b.step("inspect-disc", "Identify the selected PS1 source for native packaging").dependOn(&inspect_disc.step);
     const party_packager = b.addRunArtifact(b.addExecutable(.{
         .name = "suikoden-party-package",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/compiler/party_package_main.zig"),
             .target = b.graph.host,
             .optimize = optimize,
-            .imports = r.imports(&.{"party_content"}),
+            .imports = r.imports(&.{ "party_content", "character_content", "item_tables_content", "preparation_content" }),
         }),
     }));
     party_packager.addPassthruArgs();
@@ -428,6 +467,9 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(compiler_tests, "src/compiler/war_rules.zig", &.{}, false);
     _ = r.addTest(compiler_tests, "src/compiler/war_visual.zig", &.{}, false);
     _ = r.addTest(compiler_tests, "src/compiler/war_text.zig", &.{}, false);
+    _ = r.addTest(compiler_tests, "src/compiler/ps1_release.zig", &.{}, false);
+    _ = r.addTest(compiler_tests, "src/compiler/new_game_seed.zig", &.{}, false);
+    _ = r.addTest(compiler_tests, "src/compiler/catalog.zig", &.{}, false);
     _ = r.addTest(compiler_tests, "src/compiler/items.zig", &.{}, false);
     const battle_section_tests = b.step("test-battle-sections", "Check battle section framing, pose sampling and script references");
     _ = r.addTest(battle_section_tests, "src/compiler/battle_sections.zig", &.{}, false);

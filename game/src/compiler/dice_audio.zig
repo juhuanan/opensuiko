@@ -9,6 +9,7 @@
 //! and JSON cue/bank emission) with zero codec duplication.
 
 const std = @import("std");
+const iso = @import("catalog.zig");
 const audio = @import("audio.zig");
 const battle_sfx = @import("battle_sfx.zig");
 const defeat = @import("defeat.zig");
@@ -263,56 +264,12 @@ fn validateCommonCues(common_cues: []const u16) !void {
     }
 }
 
-const CatalogEntry = struct {
-    path: []const u8,
-    lba: u64,
-    size: u64,
-};
-
-fn parseCatalog(allocator: std.mem.Allocator, catalog_bytes: []const u8) ![]const std.json.Value {
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, catalog_bytes, .{});
-    return switch (parsed.value) {
-        .array => |arr| arr.items,
-        else => error.CatalogInvalid,
-    };
-}
-
-fn lookupCatalogSuffix(catalog: []const std.json.Value, suffix: []const u8) !CatalogEntry {
-    var found: ?CatalogEntry = null;
-    for (catalog) |value| {
-        const obj = switch (value) {
-            .object => |o| o,
-            else => return error.CatalogInvalid,
-        };
-        const path = identity.valueString(obj.get("path") orelse return error.CatalogInvalid) orelse return error.CatalogInvalid;
-        if (!std.mem.endsWith(u8, path, suffix)) continue;
-        if (found != null) return error.CatalogRowAmbiguous;
-        const lba_i = identity.valueInt(obj.get("lba") orelse return error.CatalogInvalid) orelse return error.CatalogInvalid;
-        const size_i = identity.valueInt(obj.get("size") orelse return error.CatalogInvalid) orelse return error.CatalogInvalid;
-        if (lba_i < 0 or size_i < 0) return error.CatalogInvalid;
-        found = .{
-            .path = path,
-            .lba = @intCast(lba_i),
-            .size = @intCast(size_i),
-        };
-    }
-    return found orelse error.CatalogRowMissing;
-}
-
-fn lookupCatalogByExtent(catalog: []const std.json.Value, lba: u64, size: u64) ![]const u8 {
+fn lookupCatalogByExtent(entries: []const iso.CatalogEntry, lba: u64, size: u64) ![]const u8 {
     var found: ?[]const u8 = null;
-    for (catalog) |value| {
-        const obj = switch (value) {
-            .object => |o| o,
-            else => return error.CatalogInvalid,
-        };
-        const lba_i = identity.valueInt(obj.get("lba") orelse return error.CatalogInvalid) orelse return error.CatalogInvalid;
-        const size_i = identity.valueInt(obj.get("size") orelse return error.CatalogInvalid) orelse return error.CatalogInvalid;
-        if (lba_i < 0 or size_i < 0) return error.CatalogInvalid;
-        if (@as(u64, @intCast(lba_i)) != lba or @as(u64, @intCast(size_i)) != size) continue;
-        const path = identity.valueString(obj.get("path") orelse return error.CatalogInvalid) orelse return error.CatalogInvalid;
+    for (entries) |entry| {
+        if (entry.dir or entry.lba != lba or entry.size != size) continue;
         if (found != null) return error.CatalogRowAmbiguous;
-        found = path;
+        found = entry.path;
     }
     return found orelse error.CatalogRowMissing;
 }
@@ -321,10 +278,10 @@ fn extractSource(
     io: std.Io,
     allocator: std.mem.Allocator,
     image: anytype,
-    catalog: []const std.json.Value,
+    entries: []const iso.CatalogEntry,
     suffix: []const u8,
 ) !ExtractedSource {
-    const row = try lookupCatalogSuffix(catalog, suffix);
+    const row = try iso.findFileBySuffix(entries, suffix);
     const bytes = try image.extract(io, allocator, row.lba, row.size);
     return .{
         .bytes = bytes,
@@ -539,9 +496,9 @@ pub fn exportFoundingXa(
     io: std.Io,
     allocator: std.mem.Allocator,
     raw_image: *disc.Image,
-    catalog: []const std.json.Value,
+    entries: []const iso.CatalogEntry,
 ) !FoundingXaOutput {
-    const xa_row = try lookupCatalogSuffix(catalog, "/XA2.");
+    const xa_row = try iso.findFileBySuffix(entries, "/XA2.");
     if (xa_row.lba != founding_xa_lba or xa_row.size != founding_xa_size) {
         return error.FoundingXaExtentChanged;
     }
@@ -589,7 +546,7 @@ pub fn exportSounds(
     io: std.Io,
     allocator: std.mem.Allocator,
     image: anytype,
-    catalog_bytes: []const u8,
+    entries: []const iso.CatalogEntry,
     common_cues: []const u16,
 ) !SoundsOutput {
     try validateCommonCues(common_cues);
@@ -598,9 +555,7 @@ pub fn exportSounds(
     defer scratch_arena.deinit();
     const scratch = scratch_arena.allocator();
 
-    const catalog = try parseCatalog(scratch, catalog_bytes);
-
-    const vb2 = try extractSource(io, scratch, image, catalog, "/VB2.BIN");
+    const vb2 = try extractSource(io, scratch, image, entries, "/VB2.BIN");
     if (!std.mem.eql(u8, &vb2.origin.sha256, vb2_sha256)) {
         return error.SourceIdentityMismatch;
     }
@@ -610,7 +565,7 @@ pub fn exportSounds(
         }
     }
 
-    const main = try extractSource(io, scratch, image, catalog, "MAIN.EXE");
+    const main = try extractSource(io, scratch, image, entries, "MAIN.EXE");
     if (!std.mem.eql(u8, &main.origin.sha256, main_sha256)) {
         return error.SourceIdentityMismatch;
     }
@@ -639,7 +594,7 @@ pub fn exportSounds(
     }
 
     // Verify /CHIN.VA and /CHIN.VB catalog & disc contents match bank 0x4b.
-    const chin_va = try extractSource(io, scratch, image, catalog, "/CHIN.VA");
+    const chin_va = try extractSource(io, scratch, image, entries, "/CHIN.VA");
     if (chin_va.origin.lba != mode.va_lba or chin_va.origin.size != mode.va_size or
         !std.mem.eql(u8, &chin_va.origin.sha256, &mode.va_sha256))
     {
@@ -647,7 +602,7 @@ pub fn exportSounds(
     }
     mode.va_file = chin_va.origin.file;
 
-    const chin_vb = try extractSource(io, scratch, image, catalog, "/CHIN.VB");
+    const chin_vb = try extractSource(io, scratch, image, entries, "/CHIN.VB");
     if (chin_vb.origin.lba != mode.vb_lba or chin_vb.origin.size != mode.vb_size or
         !std.mem.eql(u8, &chin_vb.origin.sha256, &mode.vb_sha256))
     {
@@ -657,8 +612,8 @@ pub fn exportSounds(
 
     // Attach catalog paths to all 5 common banks.
     for (&common) |*bank| {
-        bank.va_file = try lookupCatalogByExtent(catalog, bank.va_lba, bank.va_size);
-        bank.vb_file = try lookupCatalogByExtent(catalog, bank.vb_lba, bank.vb_size);
+        bank.va_file = try lookupCatalogByExtent(entries, bank.va_lba, bank.va_size);
+        bank.vb_file = try lookupCatalogByExtent(entries, bank.vb_lba, bank.vb_size);
     }
 
     // Verify direct cue descriptors in MAIN.EXE sound table.
@@ -811,16 +766,14 @@ pub fn compileDice(
     io: std.Io,
     allocator: std.mem.Allocator,
     image: anytype,
-    catalog_bytes: []const u8,
+    entries: []const iso.CatalogEntry,
 ) !DiceOutput {
     var scratch_arena = std.heap.ArenaAllocator.init(allocator);
     defer scratch_arena.deinit();
     const scratch = scratch_arena.allocator();
 
-    const catalog = try parseCatalog(scratch, catalog_bytes);
-
-    const vb2 = try extractSource(io, scratch, image, catalog, "/VB2.BIN");
-    const main = try extractSource(io, scratch, image, catalog, "MAIN.EXE");
+    const vb2 = try extractSource(io, scratch, image, entries, "/VB2.BIN");
+    const main = try extractSource(io, scratch, image, entries, "MAIN.EXE");
     if (!std.mem.eql(u8, &vb2.origin.sha256, vb2_sha256) or
         !std.mem.eql(u8, &main.origin.sha256, main_sha256))
     {
@@ -842,7 +795,7 @@ pub fn compileDice(
         }
     }
 
-    const rows = try audio.resources(scratch, main_body, catalog_bytes);
+    const rows = try audio.resources(scratch, main_body, entries);
     const dice_specs = [_]struct { name: []const u8, index: u64 }{
         .{ .name = "area_b", .index = 12 },
         .{ .name = "dice", .index = 43 },
@@ -868,7 +821,7 @@ pub fn compileDice(
     errdefer allocator.free(dice_zon);
 
     // Export dice SFX (`0x501`, `0x52a`, plus slot-2 `0x5a1`).
-    var sounds = try exportSounds(io, allocator, image, catalog_bytes, &.{ 0x501, 0x52a });
+    var sounds = try exportSounds(io, allocator, image, entries, &.{ 0x501, 0x52a });
     errdefer sounds.deinit(allocator);
 
     // Emit dice_provenance.zon (`suikoden-dice-audio-proof/1`).
@@ -940,14 +893,13 @@ pub fn compileFieldAudio(
     allocator: std.mem.Allocator,
     image: anytype,
     raw_image: *disc.Image,
-    catalog_bytes: []const u8,
+    entries: []const iso.CatalogEntry,
 ) !FieldAudioOutput {
     var scratch_arena = std.heap.ArenaAllocator.init(allocator);
     defer scratch_arena.deinit();
     const scratch = scratch_arena.allocator();
 
-    const catalog = try parseCatalog(scratch, catalog_bytes);
-    const main = try extractSource(io, scratch, image, catalog, "MAIN.EXE");
+    const main = try extractSource(io, scratch, image, entries, "MAIN.EXE");
     if (!std.mem.eql(u8, &main.origin.sha256, main_sha256)) {
         return error.SourceIdentityMismatch;
     }
@@ -967,7 +919,7 @@ pub fn compileFieldAudio(
         if (req != pin.expected) return error.FieldMusicSelectorChanged;
     }
 
-    const rows = try audio.resources(scratch, main_body, catalog_bytes);
+    const rows = try audio.resources(scratch, main_body, entries);
 
     const before_xa = [_]struct { name: []const u8, index: u64 }{
         .{ .name = "area_b", .index = 12 },
@@ -1026,7 +978,7 @@ pub fn compileFieldAudio(
     }
 
     {
-        var xa = try exportFoundingXa(io, allocator, raw_image, catalog);
+        var xa = try exportFoundingXa(io, allocator, raw_image, entries);
         errdefer xa.deinit(allocator);
 
         try field_tracks.append(scratch, .{
@@ -1095,40 +1047,16 @@ test "validateCommonCues rejects empty, duplicate, and unknown cues" {
     try validateCommonCues(&.{ 0x501, 0x508, 0x50b, 0x52a, 0x813 });
 }
 
-fn readRepoFileForTest(io: std.Io, allocator: std.mem.Allocator, rel_path: []const u8) ![]u8 {
-    return std.Io.Dir.cwd().readFileAlloc(
-        io,
-        rel_path,
-        allocator,
-        .limited(4 * 1024 * 1024),
-    ) catch blk: {
-        const parent_path = try std.fmt.allocPrint(allocator, "../{s}", .{rel_path});
-        defer allocator.free(parent_path);
-        break :blk std.Io.Dir.cwd().readFileAlloc(
-            io,
-            parent_path,
-            allocator,
-            .limited(4 * 1024 * 1024),
-        );
-    };
-}
-
 test "catalog lookup helpers reject missing and ambiguous rows" {
-    const allocator = std.testing.allocator;
-    const sample =
-        \\[
-        \\  {"path": "DATA/00_INIT/A.VA", "lba": 100, "size": 512},
-        \\  {"path": "DATA/01_AREA/A.VA", "lba": 100, "size": 512},
-        \\  {"path": "DATA/02_AREA/B.VB", "lba": 200, "size": 1024}
-        \\]
-    ;
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, sample, .{});
-    defer parsed.deinit();
-    const rows = parsed.value.array.items;
+    const rows = &[_]iso.CatalogEntry{
+        .{ .path = "DATA/00_INIT/A.VA", .lba = 100, .size = 512 },
+        .{ .path = "DATA/01_AREA/A.VA", .lba = 100, .size = 512 },
+        .{ .path = "DATA/02_AREA/B.VB", .lba = 200, .size = 1024 },
+    };
 
-    try std.testing.expectError(error.CatalogRowMissing, lookupCatalogSuffix(rows, "/MISSING.BIN"));
-    try std.testing.expectError(error.CatalogRowAmbiguous, lookupCatalogSuffix(rows, "/A.VA"));
-    const b_row = try lookupCatalogSuffix(rows, "/B.VB");
+    try std.testing.expectError(error.CatalogRowMissing, iso.findFileBySuffix(rows, "/MISSING.BIN"));
+    try std.testing.expectError(error.CatalogRowAmbiguous, iso.findFileBySuffix(rows, "/A.VA"));
+    const b_row = try iso.findFileBySuffix(rows, "/B.VB");
     try std.testing.expectEqual(@as(u64, 200), b_row.lba);
     try std.testing.expectEqual(@as(u64, 1024), b_row.size);
 
@@ -1154,10 +1082,10 @@ test "exportSounds matches export_dice_audio.py byte-for-byte for all 5 common c
         allocator.free(image.path);
     }
 
-    const catalog_bytes = readRepoFileForTest(io, allocator, "kit/data/catalogs/extracted/iso_files.json") catch return;
-    defer allocator.free(catalog_bytes);
+    const entries = try iso.readCatalog(io, allocator, &image);
+    defer iso.freeCatalog(allocator, entries);
 
-    var out5 = try exportSounds(io, allocator, &image, catalog_bytes, &.{ 0x501, 0x508, 0x50b, 0x52a, 0x813 });
+    var out5 = try exportSounds(io, allocator, &image, entries, &.{ 0x501, 0x508, 0x50b, 0x52a, 0x813 });
     defer out5.deinit(allocator);
 
     try std.testing.expectEqualStrings("suikoden-battle-sfx/5", out5.schema);
@@ -1188,7 +1116,7 @@ test "exportSounds matches export_dice_audio.py byte-for-byte for all 5 common c
     }
 
     // Verify caller order is preserved rather than sorted.
-    var reversed = try exportSounds(io, allocator, &image, catalog_bytes, &.{ 0x52a, 0x501 });
+    var reversed = try exportSounds(io, allocator, &image, entries, &.{ 0x52a, 0x501 });
     defer reversed.deinit(allocator);
     try std.testing.expectEqualStrings("suikoden-battle-sfx/4", reversed.schema);
     try std.testing.expectEqual(@as(usize, 3), reversed.cues.len);
@@ -1213,10 +1141,10 @@ test "compileDice matches export_dice_audio.py byte-for-byte on live disc" {
         allocator.free(image.path);
     }
 
-    const catalog_bytes = readRepoFileForTest(io, allocator, "kit/data/catalogs/extracted/iso_files.json") catch return;
-    defer allocator.free(catalog_bytes);
+    const entries = try iso.readCatalog(io, allocator, &image);
+    defer iso.freeCatalog(allocator, entries);
 
-    var out = try compileDice(io, allocator, &image, catalog_bytes);
+    var out = try compileDice(io, allocator, &image, entries);
     defer out.deinit(allocator);
 
     try std.testing.expect(std.mem.indexOf(u8, out.dice_zon, ".schema = \"suikoden-dice-audio/1\"") != null);
@@ -1267,14 +1195,12 @@ test "exportFoundingXa and compileFieldAudio match Python oracle byte-for-byte o
     }, null) catch return;
     defer raw_image.close(io);
 
-    const catalog_bytes = readRepoFileForTest(io, allocator, "kit/data/catalogs/extracted/iso_files.json") catch return;
-    defer allocator.free(catalog_bytes);
+    const entries = try iso.readCatalog(io, allocator, &image);
+    defer iso.freeCatalog(allocator, entries);
 
     // Direct exportFoundingXa check.
     {
-        const parsed = try std.json.parseFromSlice(std.json.Value, allocator, catalog_bytes, .{});
-        defer parsed.deinit();
-        var xa = try exportFoundingXa(io, allocator, &raw_image, parsed.value.array.items);
+        var xa = try exportFoundingXa(io, allocator, &raw_image, entries);
         defer xa.deinit(allocator);
 
         try std.testing.expectEqual(@as(u64, 4632768), xa.frames);
@@ -1297,7 +1223,7 @@ test "exportFoundingXa and compileFieldAudio match Python oracle byte-for-byte o
     }
 
     // Full compileFieldAudio check (`audio/field.zon` suikoden-field-audio/6 + 8 WAVs).
-    var field = try compileFieldAudio(io, allocator, &image, &raw_image, catalog_bytes);
+    var field = try compileFieldAudio(io, allocator, &image, &raw_image, entries);
     defer field.deinit(allocator);
 
     try std.testing.expect(std.mem.indexOf(u8, field.field_zon, ".schema = \"suikoden-field-audio/6\"") != null);

@@ -3326,19 +3326,7 @@ test "battle_spell_source matches Python oracle invariants across all 33 disc sp
     }, null) catch return;
     defer image_file.close(io);
 
-    const catalog_bytes = std.Io.Dir.cwd().readFileAlloc(
-        io,
-        "kit/data/catalogs/extracted/iso_files.json",
-        arena,
-        .limited(4 * 1024 * 1024),
-    ) catch std.Io.Dir.cwd().readFileAlloc(
-        io,
-        "../kit/data/catalogs/extracted/iso_files.json",
-        arena,
-        .limited(4 * 1024 * 1024),
-    ) catch return;
-
-    const entries = try catalog.parseCatalog(arena, catalog_bytes);
+    const entries = try catalog.readCatalog(io, arena, &image_file);
     const main = try catalog.loadMain(io, arena, &image_file, entries);
     const main_exe = main.body;
     const img = Image{ .body = main_exe };

@@ -58,7 +58,7 @@ const Resources = struct {
         return rows;
     }
 
-    fn encode(self: *const Resources) !struct { index: []const u8, binary: []const u8 } {
+    fn encode(self: *const Resources) !struct { index: []const u8, spans_zon: []const u8, binary: []const u8 } {
         const allocator = self.allocator;
         var packed_bytes: std.ArrayList(u8) = .empty;
         var spans = std.StringHashMap(Span).init(allocator);
@@ -72,19 +72,23 @@ const Resources = struct {
             \\pub const entries = [_]Entry{
             \\
         );
-        for (self.entries.items) |entry| {
+        const IndexRow = struct { id: Id, kind: Id, data: Span, palette: ?Span };
+        const rows = try allocator.alloc(IndexRow, self.entries.items.len);
+        for (self.entries.items, rows) |entry, *row| {
             const data = try pack(allocator, &packed_bytes, &spans, entry.data);
+            row.* = .{ .id = entry.id, .kind = @tagName(entry.identity.kind), .data = data, .palette = null };
             try out.print("    .{{ .id = \"{s}\", .kind = \"{s}\", .data = raw[{d}..{d}], .palette = ", .{
                 entry.id, @tagName(entry.identity.kind), data.start, data.end,
             });
             if (entry.palette) |bytes| {
                 const palette = try pack(allocator, &packed_bytes, &spans, bytes);
+                row.palette = palette;
                 try out.print("raw[{d}..{d}]", .{ palette.start, palette.end });
             } else try out.writeAll("null");
             try out.writeAll(" },\n");
         }
         try out.writeAll("};\n");
-        return .{ .index = try index.toOwnedSlice(), .binary = try packed_bytes.toOwnedSlice(allocator) };
+        return .{ .index = try index.toOwnedSlice(), .spans_zon = try zon.stringifyAlloc(allocator, rows), .binary = try packed_bytes.toOwnedSlice(allocator) };
     }
 };
 
@@ -205,6 +209,7 @@ fn scene(allocator: Allocator, overlay: source.Overlay, resources: *Resources) !
 pub const Candidate = struct {
     content_manifest: []const u8,
     resource_index: []const u8,
+    resource_spans: []const u8,
     resource_binary: []const u8,
     scenarios: []const u8,
 };
@@ -229,6 +234,7 @@ pub fn compile(io: std.Io, allocator: Allocator, image: anytype) !Candidate {
     return .{
         .content_manifest = manifest,
         .resource_index = packed_bytes.index,
+        .resource_spans = packed_bytes.spans_zon,
         .resource_binary = packed_bytes.binary,
         .scenarios = try rules.compileOverlays(allocator, overlays),
     };

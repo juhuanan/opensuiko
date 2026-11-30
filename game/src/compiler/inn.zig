@@ -1,5 +1,21 @@
 const std = @import("std");
+const catalog = @import("catalog.zig");
+const disc = @import("disc.zig");
+const ps1 = @import("ps1_release.zig");
 const Rules = @import("inn_content").Rules;
+
+pub const disc_path = ps1.vb6_path;
+pub const Text = enum { english, japanese_unmapped };
+const na11 = ps1.vb6Pin(.north_america_1_1);
+const na10 = ps1.vb6Pin(.north_america_1_0);
+pub const max_overlay_size = @max(na11.size, na10.size, ps1.vb6Pin(.japan_1_1).size);
+
+fn textForRelease(release: ps1.Id) Text {
+    return switch (release) {
+        .north_america_1_1, .north_america_1_0, .europe => .english,
+        .japan_1_1 => .japanese_unmapped,
+    };
+}
 
 const overlay_base = 0x80010000;
 const inn_room = 7;
@@ -11,8 +27,22 @@ const inn_script = [_]u8{
     0xfb, 0x43, 0x06, 0x01, 0xfd, 0xfc, 0xfd, 0xfb, 0x43, 0x07, 0xff, 0xfd, 0x00,
 };
 
-// The US v1.1 VB6 layout and script are pinned by assets/inn.provenance.json.
-pub fn extract(arena: std.mem.Allocator, data: []const u8) !Rules {
+pub const Layout = struct {
+    script_offset: usize,
+    context_offset: usize,
+    rate_offset: usize,
+    rate: u8,
+    multiplier: u8,
+    choices_offset: usize,
+    insufficient_funds_offset: usize,
+
+    pub fn pricePerMember(self: Layout) u16 {
+        return @as(u16, self.rate) * self.multiplier;
+    }
+};
+
+// The four PS1 releases use the same interaction and service pointer chain.
+pub fn inspect(data: []const u8) !Layout {
     const root = try pointer(data, 0);
     const rooms = try pointer(data, root + 8);
     const room = try bytes(data, rooms + inn_room * 16, 16);
@@ -23,13 +53,60 @@ pub fn extract(arena: std.mem.Allocator, data: []const u8) !Rules {
 
     const arguments = try pointer(data, root + 16);
     const context = try pointer(data, arguments + 12 + 4);
-    const rate = try bytes(data, try pointer(data, context), 2);
-    const failure = try pointer(data, context + 4);
+    const rate_offset = try pointer(data, context);
+    const rate = try bytes(data, rate_offset, 2);
     const text_tables = try pointer(data, root + 20);
     const text_table = try pointer(data, text_tables + 4);
-    const choice_text = try pointer(data, text_table + choice_index * 4);
+    return .{
+        .script_offset = interaction,
+        .context_offset = context,
+        .rate_offset = rate_offset,
+        .rate = rate[0],
+        .multiplier = rate[1],
+        .choices_offset = try pointer(data, text_table + choice_index * 4),
+        .insufficient_funds_offset = try pointer(data, context + 4),
+    };
+}
 
-    var labels = std.mem.splitScalar(u8, try decodeText(arena, data[choice_text..]), '\n');
+pub const DiscInn = struct {
+    profile: *const ps1.Profile,
+    file: catalog.CatalogEntry,
+    sha256: [64]u8,
+    data: []u8,
+    layout: Layout,
+    text: Text,
+};
+
+/// The caller owns the overlay bytes. The entry path belongs to the catalog.
+pub fn readDisc(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry) !DiscInn {
+    const profile = try ps1.identify(io, allocator, image, entries);
+    const pin = ps1.vb6Pin(profile.id);
+    const vb6 = ps1.readPinned(io, allocator, image, entries, disc_path, pin, profile.id) catch |err| switch (err) {
+        error.SourceSizeMismatch => return error.InnOverlaySizeMismatch,
+        error.SourceDigestMismatch => return error.InnOverlayDigestMismatch,
+        else => return err,
+    };
+    errdefer allocator.free(vb6.data);
+    return .{ .profile = profile, .file = vb6.entry, .sha256 = pin.sha256.*, .data = vb6.data, .layout = try inspect(vb6.data), .text = textForRelease(profile.id) };
+}
+
+/// Detached overlays have no executable pair to identify their release.
+/// Retain the English structural checks used by the original overlay input.
+pub fn extractOverlay(allocator: std.mem.Allocator, data: []const u8) !Rules {
+    if (data.len != na11.size and data.len != na10.size) return error.WrongVb6OverlaySize;
+    return extract(allocator, data);
+}
+
+pub fn extract(arena: std.mem.Allocator, data: []const u8) !Rules {
+    return rulesForText(arena, data, try inspect(data), .english);
+}
+
+pub fn rulesForText(arena: std.mem.Allocator, data: []const u8, layout: Layout, text: Text) !Rules {
+    switch (text) {
+        .english => {},
+        .japanese_unmapped => return error.UnsupportedJapaneseInnText,
+    }
+    var labels = std.mem.splitScalar(u8, try decodeText(arena, data[layout.choices_offset..]), '\n');
     const stay = labels.next() orelse return error.UnsupportedInnChoices;
     const decline = labels.next() orelse return error.UnsupportedInnChoices;
     const save = labels.next() orelse return error.UnsupportedInnChoices;
@@ -40,9 +117,9 @@ pub fn extract(arena: std.mem.Allocator, data: []const u8) !Rules {
         .schema = Rules.schema_id,
         .room = "vb6_inn",
         .npc = "innkeeper",
-        .price_per_member = @as(u16, rate[0]) * rate[1],
+        .price_per_member = layout.pricePerMember(),
         .choices = .{ stay, decline },
-        .insufficient_funds = try decodeText(arena, data[failure..]),
+        .insufficient_funds = try decodeText(arena, data[layout.insufficient_funds_offset..]),
     };
     try rules.validate();
     return rules;
@@ -85,4 +162,36 @@ test "inn extraction rejects truncated pointers and dialogue controls" {
     try std.testing.expectError(error.InvalidOverlayPointer, extract(arena.allocator(), &.{ 0, 0, 0, 0 }));
     try std.testing.expectError(error.UnterminatedInnText, decodeText(arena.allocator(), &.{0x11}));
     try std.testing.expectError(error.UnsupportedInnText, decodeText(arena.allocator(), &.{ 0x02, 0 }));
+}
+
+test "PS1 inn inspects the shared service before applying a text decoder" {
+    var data: [0x300]u8 = @splat(0);
+    const fixture = struct {
+        fn ptr(buf: []u8, offset: usize, target: u32) void {
+            std.mem.writeInt(u32, buf[offset..][0..4], overlay_base + target, .little);
+        }
+    };
+    fixture.ptr(&data, 0, 0x10);
+    fixture.ptr(&data, 0x10 + 8, 0x30);
+    const room = 0x30 + 7 * 16;
+    data[room + 4] = 3;
+    fixture.ptr(&data, room, 0xc0);
+    fixture.ptr(&data, 0xc0 + 2 * 24 + 20, 0x120);
+    @memcpy(data[0x120..][0..inn_script.len], &inn_script);
+    fixture.ptr(&data, 0x10 + 16, 0x160);
+    fixture.ptr(&data, 0x160 + 16, 0x180);
+    fixture.ptr(&data, 0x180, 0x1a0);
+    fixture.ptr(&data, 0x180 + 4, 0x1b0);
+    data[0x1a0..][0..2].* = .{ 75, 2 };
+    fixture.ptr(&data, 0x10 + 20, 0x1d0);
+    fixture.ptr(&data, 0x1d0 + 4, 0x200);
+    fixture.ptr(&data, 0x200 + 46 * 4, 0x2d0);
+    data[0x2d0] = 0xdf;
+
+    const layout = try inspect(&data);
+    try std.testing.expectEqual(@as(u16, 150), layout.pricePerMember());
+    try std.testing.expectEqual(@as(usize, 0x2d0), layout.choices_offset);
+    try std.testing.expectError(error.UnsupportedJapaneseInnText, rulesForText(std.testing.allocator, &data, layout, textForRelease(.japan_1_1)));
+    data[0x120] ^= 1;
+    try std.testing.expectError(error.UnsupportedInnScript, inspect(&data));
 }

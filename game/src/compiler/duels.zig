@@ -22,6 +22,8 @@
 //! insertion-ordered keys.
 
 const std = @import("std");
+const catalog = @import("catalog.zig");
+const ps1 = @import("ps1_release.zig");
 const text = @import("text.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -55,9 +57,8 @@ const FamilyPin = struct {
 const OverlayPin = struct {
     disc_file: []const u8,
     duel_id: []const u8,
-    lba: u64,
-    size: u64,
-    sha256: []const u8,
+    size: usize,
+    sha256: struct { na11: *const [64]u8, na10: *const [64]u8, europe: *const [64]u8 },
     families: [2]FamilyPin,
 };
 
@@ -67,9 +68,12 @@ const overlay_pins = [_]OverlayPin{
     .{
         .disc_file = "DATA/12_IKKI/PAN_TEO.BIN",
         .duel_id = "pahn_teo",
-        .lba = 161871,
         .size = 140104,
-        .sha256 = "65c9b5e687c57d65bfa63686d75faa9acb0480a9e5305122290dd42de7515cff",
+        .sha256 = .{
+            .na11 = "65c9b5e687c57d65bfa63686d75faa9acb0480a9e5305122290dd42de7515cff",
+            .na10 = "0ff1d7ecc243cb88fcf07b971fd71cbddf6314aba9da170555527e5350596032",
+            .europe = "fce905b6aee29f622fb15b943d80f9ea59c62f32e81f611d28e2eb1f12565b5f",
+        },
         .families = .{
             .{ .family = "PAN", .stable_id = "pahn", .display_name = "Pahn", .context_offset = 0x11528 },
             .{ .family = "TEO", .stable_id = "teo", .display_name = "Teo McDohl", .context_offset = 0x10F28 },
@@ -78,9 +82,12 @@ const overlay_pins = [_]OverlayPin{
     .{
         .disc_file = "DATA/12_IKKI/SHU_KWA.BIN",
         .duel_id = "shu_kwanda",
-        .lba = 161940,
         .size = 138612,
-        .sha256 = "14cd3067299141bf694d2c3640bdd835642cd97dcbb329bb42d72c8b65373d91",
+        .sha256 = .{
+            .na11 = "14cd3067299141bf694d2c3640bdd835642cd97dcbb329bb42d72c8b65373d91",
+            .na10 = "1497f38b69247bb4b4fdb1718740bf6bafbdd7b98f4094008c8eaf868a18e784",
+            .europe = "2ef27c90938ba9a21e5832c6b095cd17304aad2ad967ddbe103084274f591f59",
+        },
         .families = .{
             .{ .family = "SHU", .stable_id = "hero", .display_name = "Hero", .context_offset = 0x11634 },
             .{ .family = "KWA", .stable_id = "kwanda", .display_name = "Kwanda Rosman", .context_offset = 0x11C34 },
@@ -89,9 +96,12 @@ const overlay_pins = [_]OverlayPin{
     .{
         .disc_file = "DATA/12_IKKI/SHU_TEO.BIN",
         .duel_id = "shu_teo",
-        .lba = 162008,
         .size = 138712,
-        .sha256 = "53a5e7f2d96d4d8d9646927ed30718bc0451237a04357451a19881cc61b8e952",
+        .sha256 = .{
+            .na11 = "53a5e7f2d96d4d8d9646927ed30718bc0451237a04357451a19881cc61b8e952",
+            .na10 = "4866486babc6f4c453aa640dbf7997c34213d63964a4812ae4cd5af86b1b9882",
+            .europe = "cfce8126c03105b3528454479e453b9999db55c5a70f7c9ba986d39db2bf808e",
+        },
         .families = .{
             .{ .family = "SHU", .stable_id = "hero", .display_name = "Hero", .context_offset = 0x11698 },
             .{ .family = "TEO", .stable_id = "teo", .display_name = "Teo McDohl", .context_offset = 0x109B8 },
@@ -512,7 +522,7 @@ fn decodeOverlay(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin)
     return .{ .families = families, .directions = directions, .rounds = rounds };
 }
 
-fn compileDuel(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin, compiled: *const CompiledOverlay, render: ?*[9]std.ArrayList(RenderRun)) !Duel {
+fn compileDuel(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin, provenance: Provenance, compiled: *const CompiledOverlay, render: ?*[9]std.ArrayList(RenderRun)) !Duel {
     const families = compiled.families;
     const hp_offset = try materialized(raw, opponent_hp_pointer) + 4;
     const stats_offset = try materialized(raw, opponent_stats_pointer) + 16;
@@ -564,13 +574,7 @@ fn compileDuel(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin, c
         .initial_opponent = initial_opponent,
         .cues = cues,
         .exchanges = exchanges,
-        .provenance = .{
-            .disc_file = pin.disc_file,
-            .lba = pin.lba,
-            .size = pin.size,
-            .sha256 = pin.sha256,
-            .decoder = decoder_note,
-        },
+        .provenance = provenance,
     };
 }
 
@@ -585,21 +589,34 @@ pub const PresentationSource = struct {
     render: [9]std.ArrayList(RenderRun),
 };
 
-fn loadOverlay(io: std.Io, allocator: std.mem.Allocator, image: anytype, pin: OverlayPin) ![]const u8 {
-    const raw = try image.extract(io, allocator, pin.lba, pin.size);
-    var digest: [64]u8 = undefined;
-    digestFromSha256(&digest, raw);
-    if (!std.mem.eql(u8, &digest, pin.sha256)) return error.OverlayDigestMismatch;
-    return raw;
+const OverlaySource = struct { raw: []const u8, provenance: Provenance };
+
+fn loadOverlay(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog.CatalogEntry, release: ps1.Id, pin: OverlayPin) !OverlaySource {
+    const digest = switch (release) {
+        .north_america_1_1 => pin.sha256.na11,
+        .north_america_1_0 => pin.sha256.na10,
+        .europe => pin.sha256.europe,
+        .japan_1_1 => return error.UnsupportedJapaneseDuelLayout,
+    };
+    const source = try ps1.readPinned(io, allocator, image, entries, pin.disc_file, .{ .size = pin.size, .sha256 = digest }, release);
+    return .{ .raw = source.data, .provenance = .{
+        .disc_file = pin.disc_file,
+        .lba = source.entry.lba,
+        .size = source.entry.size,
+        .sha256 = digest,
+        .decoder = decoder_note,
+    } };
 }
 
-pub fn compilePresentationSources(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![overlay_pins.len]PresentationSource {
+pub fn compilePresentationSources(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog.CatalogEntry) ![overlay_pins.len]PresentationSource {
+    const release = (try ps1.identify(io, allocator, image, entries)).id;
     var sources: [overlay_pins.len]PresentationSource = undefined;
     for (overlay_pins, &sources) |pin, *source| {
-        const raw = try loadOverlay(io, allocator, image, pin);
+        const source_file = try loadOverlay(io, allocator, image, entries, release, pin);
+        const raw = source_file.raw;
         const overlay = try decodeOverlay(allocator, raw, pin);
         var render: [9]std.ArrayList(RenderRun) = @splat(.empty);
-        const rules = try compileDuel(allocator, raw, pin, &overlay, &render);
+        const rules = try compileDuel(allocator, raw, pin, source_file.provenance, &overlay, &render);
         source.* = .{
             .raw = raw,
             .rules = rules,
@@ -620,20 +637,18 @@ pub fn compilePresentationSources(io: std.Io, allocator: std.mem.Allocator, imag
 
 /// Compile every pinned duel straight off the disc image.
 pub fn compileAll(io: std.Io, allocator: std.mem.Allocator, image: anytype) !Report {
+    const entries = try catalog.readCatalog(io, allocator, image);
+    const release = (try ps1.identify(io, allocator, image, entries)).id;
     var duels = try allocator.alloc(Duel, overlay_pins.len);
     for (overlay_pins, 0..) |pin, i| {
-        const raw = try loadOverlay(io, allocator, image, pin);
+        const source_file = try loadOverlay(io, allocator, image, entries, release, pin);
+        const raw = source_file.raw;
         const overlay = try decodeOverlay(allocator, raw, pin);
-        duels[i] = try compileDuel(allocator, raw, pin, &overlay, null);
+        duels[i] = try compileDuel(allocator, raw, pin, source_file.provenance, &overlay, null);
     }
     return .{ .duels = duels };
 }
 
-fn digestFromSha256(out: *[64]u8, data: []const u8) void {
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data, &digest, .{});
-    out.* = std.fmt.bytesToHex(digest, .lower);
-}
 /// Serialize the report as native ZON matching `duel.Content`.
 pub fn emit(allocator: std.mem.Allocator, report: Report) ![]const u8 {
     const SideTag = enum { player, opponent };

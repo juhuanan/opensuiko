@@ -7,13 +7,12 @@ const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 
 pub const schema = "suikoden-battle-sections/2";
-const catalogue_schema = "suikoden-party-source-facts/1";
+const party = @import("party_catalogue.zig");
 const Character = struct {
     id: []const u8,
     resource: []const u8,
     resource_sha256: []const u8,
 };
-const Catalogue = struct { schema: []const u8, characters: []Character };
 
 const Source = struct {
     file: []const u8,
@@ -119,23 +118,26 @@ pub fn write(
     gpa: std.mem.Allocator,
     io: std.Io,
     image: *disc.Image,
-    catalog_bytes: []const u8,
-    catalogue_bytes: []const u8,
+    entries: []const catalog.CatalogEntry,
 ) !void {
     var scratch = std.heap.ArenaAllocator.init(gpa);
     defer scratch.deinit();
     const alloc = scratch.allocator();
-    const entries = try catalog.parseCatalog(alloc, catalog_bytes);
-    const roster = try std.json.parseFromSliceLeaky(Catalogue, alloc, catalogue_bytes, .{ .ignore_unknown_fields = true });
-    if (!std.mem.eql(u8, roster.schema, catalogue_schema) or roster.characters.len != 78) return error.InvalidPartyCatalogue;
+    const facts = try party.fromDisc(io, alloc, image, entries);
+    // This compatibility report identifies the reviewed JSON witness. Only attach its
+    // original digest when the source catalogue exactly matches the native counterpart.
+    const native = try party.emitZon(alloc, facts);
+    if (!std.mem.eql(u8, &catalog.sha256Hex(native), "da22fdfc38c3add3491ae65bf79579d7d1e7c67e88a5555b50e12de152531ab5")) return error.InvalidPartyCatalogue;
+    const roster = try alloc.alloc(Character, facts.len);
+    for (facts, roster) |row, *out| out.* = .{ .id = row.id, .resource = row.resource, .resource_sha256 = row.resource_sha256 };
     const Order = struct {
         fn less(_: void, a: Character, b: Character) bool {
             return std.mem.lessThan(u8, a.id, b.id);
         }
     };
-    std.mem.sort(Character, roster.characters, {}, Order.less);
-    for (roster.characters, 0..) |row, i| {
-        if (row.id.len == 0 or (i > 0 and std.mem.eql(u8, row.id, roster.characters[i - 1].id))) return error.InvalidPartyCatalogue;
+    std.mem.sort(Character, roster, {}, Order.less);
+    for (roster, 0..) |row, i| {
+        if (row.id.len == 0 or (i > 0 and std.mem.eql(u8, row.id, roster[i - 1].id))) return error.InvalidPartyCatalogue;
     }
 
     const entry = try catalog.findEntry(entries, battle.battle_bin_path);
@@ -149,12 +151,12 @@ pub fn write(
     try json.objectField("schema");
     try json.write(schema);
     try json.objectField("catalogue_sha256");
-    try json.write(catalog.sha256Hex(catalogue_bytes));
+    try json.write("32c43243829886c69de039789bb76cf3be1a630cfdb50fed5c19967bebeb948a");
     try json.objectField("battle_bin");
     try json.write(.{ .source = Source.from(entry, bytes), .sections = inventory.sections, .blobs = blobs });
     try json.objectField("characters");
     try json.beginArray();
-    for (roster.characters) |row| {
+    for (roster) |row| {
         writePlay(&json, gpa, io, image, entries, row) catch |err| {
             std.log.err("battle section {s} ({s}): {s}", .{ row.id, row.resource, @errorName(err) });
             return err;

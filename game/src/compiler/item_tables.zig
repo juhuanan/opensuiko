@@ -6,10 +6,10 @@
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const content = @import("item_tables_content");
-const items = @import("items.zig");
 const zon = @import("zon_fmt.zig");
 
-const main_base = items.main_base;
+const ps1 = @import("ps1_release.zig");
+const main_base = catalog.main_base;
 
 pub const item_ptr_table: u32 = 0x80167658;
 pub const item_region_lo: u32 = 0x801686CC;
@@ -60,20 +60,24 @@ pub const Output = struct {
 };
 
 pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype) !Output {
-    const body = try items.mainBody(io, allocator, image);
+    const body = (try catalog.readReferenceMain(io, allocator, image)).body;
     return compileFromMainBody(allocator, body);
 }
 
 pub fn compileFromMainBody(allocator: std.mem.Allocator, body: []const u8) !Output {
+    return compileForLayout(allocator, body, .reference);
+}
+
+pub fn compileForLayout(allocator: std.mem.Allocator, body: []const u8, layout: ps1.PartyLayout) !Output {
     // Verify item pointer array bounds (Reading A discriminator).
-    if (try catalog.vword(body, main_base, item_ptr_table) == 0) return error.InvalidItemPointerTable;
-    const after_last = try catalog.vword(body, main_base, item_ptr_table + 4 * @as(u32, content.item_count + 1));
-    if (after_last >= item_region_lo and after_last < item_region_hi) return error.ItemPointerArrayNotBounded;
+    if (try catalog.vword(body, main_base, layout.table(item_ptr_table)) == 0) return error.InvalidItemPointerTable;
+    const after_last = try catalog.vword(body, main_base, layout.table(item_ptr_table) + 4 * @as(u32, content.item_count + 1));
+    if (after_last >= layout.table(item_region_lo) and after_last < layout.table(item_region_hi)) return error.ItemPointerArrayNotBounded;
 
     var ptrs: [content.item_count]u32 = undefined;
     for (0..content.item_count) |i| {
-        const ptr = try catalog.vword(body, main_base, item_ptr_table + 4 * @as(u32, @intCast(i + 1)));
-        if (ptr < item_region_lo or ptr >= item_region_hi) return error.PointerOutsideSource;
+        const ptr = try catalog.vword(body, main_base, layout.table(item_ptr_table) + 4 * @as(u32, @intCast(i + 1)));
+        if (ptr < layout.table(item_region_lo) or ptr >= layout.table(item_region_hi)) return error.PointerOutsideSource;
         ptrs[i] = ptr;
     }
 
@@ -82,7 +86,7 @@ pub fn compileFromMainBody(allocator: std.mem.Allocator, body: []const u8) !Outp
 
     for (0..content.item_count) |i| {
         const p = ptrs[i];
-        const next_p: u32 = if (i + 1 < content.item_count) ptrs[i + 1] else item_region_hi;
+        const next_p: u32 = if (i + 1 < content.item_count) ptrs[i + 1] else layout.table(item_region_hi);
         const stride_i32: i32 = @as(i32, @intCast(next_p - main_base)) - @as(i32, @intCast(p - main_base));
         const name = (try catalog.nameAt(allocator, body, main_base, p, 0x18)) orelse return error.NameNotText;
         const flags = try catalog.vhalf(body, main_base, p + item_class_off);
@@ -136,12 +140,12 @@ pub fn compileFromMainBody(allocator: std.mem.Allocator, body: []const u8) !Outp
 
     // Verify exact region end and expected class runs (8, 16, 4, 30).
     const last_end: i64 = @as(i64, prov.item_addrs[content.item_count - 1]) + tables.items[content.item_count - 1].stride;
-    if (last_end != item_region_hi) {
+    if (last_end != layout.table(item_region_hi)) {
         return error.ItemRegionNotConsumed;
     }
 
     for (0..content.class_handler_count) |i| {
-        const va = class_handlers_va + 8 * @as(u32, @intCast(i));
+        const va = layout.table(class_handlers_va) + 8 * @as(u32, @intCast(i));
         tables.class_handlers[i] = .{
             try catalog.vword(body, main_base, va),
             try catalog.vword(body, main_base, va + 4),
@@ -149,7 +153,7 @@ pub fn compileFromMainBody(allocator: std.mem.Allocator, body: []const u8) !Outp
     }
 
     for (0..content.weapon_count) |i| {
-        const base_va = weapon_table_va + weapon_stride * @as(u32, @intCast(i));
+        const base_va = layout.table(weapon_table_va) + weapon_stride * @as(u32, @intCast(i));
         prov.weapon_addrs[i] = base_va;
         var tiers: [3]content.WeaponTier = undefined;
         for (weapon_subs, 0..) |sub_off, k| {
@@ -164,7 +168,7 @@ pub fn compileFromMainBody(allocator: std.mem.Allocator, body: []const u8) !Outp
     }
 
     for (0..content.blacksmith_weapon_count) |i| {
-        const ptr = try catalog.vword(body, main_base, weapon_blacksmith_ptr_va + 4 * @as(u32, @intCast(i + 1)));
+        const ptr = try catalog.vword(body, main_base, layout.table(weapon_blacksmith_ptr_va) + 4 * @as(u32, @intCast(i + 1)));
         prov.blacksmith_addrs[i] = ptr;
         tables.blacksmith_weapons[i] = .{
             .id = @intCast(i + 1),
@@ -172,7 +176,7 @@ pub fn compileFromMainBody(allocator: std.mem.Allocator, body: []const u8) !Outp
             .power_threshold = try catalog.vbyte(body, main_base, ptr + weapon_tier_power_off),
             .sharpen_curve = try catalog.vbyte(body, main_base, ptr + 0x54),
         };
-        const sh_va = sharpen_bonus_va + 0x20 * @as(u32, @intCast(i + 1));
+        const sh_va = layout.table(sharpen_bonus_va) + 0x20 * @as(u32, @intCast(i + 1));
         prov.sharpen_addrs[i] = sh_va;
         var levels: [16]u16 = undefined;
         for (0..16) |lvl| {
@@ -182,20 +186,20 @@ pub fn compileFromMainBody(allocator: std.mem.Allocator, body: []const u8) !Outp
     }
 
     for (0..16) |lvl| {
-        tables.upgrade_costs[lvl] = try catalog.vword(body, main_base, sharpen_level_table_va + 4 * @as(u32, @intCast(lvl)));
+        tables.upgrade_costs[lvl] = try catalog.vword(body, main_base, layout.table(sharpen_level_table_va) + 4 * @as(u32, @intCast(lvl)));
     }
     if (tables.upgrade_costs[0] != 0 or tables.upgrade_costs[15] != 0x11170) return error.InvalidSharpenLevelTable;
 
-    if (try catalog.vword(body, main_base, rune_name_count_word_va) != content.rune_record_count) {
+    if (try catalog.vword(body, main_base, layout.table(rune_name_count_word_va)) != content.rune_record_count) {
         return error.RuneCountChanged;
     }
     for (0..content.rune_name_count) |i| {
-        const ptr = try catalog.vword(body, main_base, rune_name_ptr_va + 4 * @as(u32, @intCast(i)));
+        const ptr = try catalog.vword(body, main_base, layout.table(rune_name_ptr_va) + 4 * @as(u32, @intCast(i)));
         tables.rune_names[i] = try catalog.literalAt(allocator, body, main_base, ptr, 0x14);
     }
 
     for (0..content.rune_record_count) |i| {
-        const addr = rune_table_va + rune_stride * @as(u32, @intCast(i));
+        const addr = layout.table(rune_table_va) + rune_stride * @as(u32, @intCast(i));
         prov.rune_addrs[i] = addr;
         var sids: [4]u8 = undefined;
         for (0..4) |b| sids[b] = try catalog.vbyte(body, main_base, addr + rune_spell_off + @as(u32, @intCast(b)));
@@ -209,14 +213,14 @@ pub fn compileFromMainBody(allocator: std.mem.Allocator, body: []const u8) !Outp
     }
 
     for (0..content.spell_name_count) |i| {
-        const ptr = try catalog.vword(body, main_base, spell_name_ptr_va + 4 * @as(u32, @intCast(i)));
+        const ptr = try catalog.vword(body, main_base, layout.table(spell_name_ptr_va) + 4 * @as(u32, @intCast(i)));
         tables.spell_names[i] = try catalog.nameAt(allocator, body, main_base, ptr, 0x18);
     }
 
-    if (try catalog.vword(body, main_base, unite_ptr_va) != 0) return error.InvalidUnitePointerTable;
+    if (try catalog.vword(body, main_base, layout.table(unite_ptr_va)) != 0) return error.InvalidUnitePointerTable;
     for (0..content.unite_count) |i| {
-        const addr = unite_table_va + unite_stride * @as(u32, @intCast(i));
-        if (try catalog.vword(body, main_base, unite_ptr_va + 4 * @as(u32, @intCast(i + 1))) != addr) {
+        const addr = layout.table(unite_table_va) + unite_stride * @as(u32, @intCast(i));
+        if (try catalog.vword(body, main_base, layout.table(unite_ptr_va) + 4 * @as(u32, @intCast(i + 1))) != addr) {
             return error.UnitePointerMismatch;
         }
         prov.unite_addrs[i] = addr;
@@ -236,11 +240,11 @@ pub fn compileFromMainBody(allocator: std.mem.Allocator, body: []const u8) !Outp
         };
     }
 
-    try verifyInvariants(body, tables, prov);
+    try verifyInvariants(body, tables, prov, layout);
     return .{ .tables = tables, .provenance = prov };
 }
 
-fn verifyInvariants(body: []const u8, tables: content.Tables, prov: Provenance) !void {
+fn verifyInvariants(body: []const u8, tables: content.Tables, prov: Provenance, layout: ps1.PartyLayout) !void {
     try tables.validate();
 
     // Verify equipment class counts [8, 16, 4, 30].
@@ -251,11 +255,11 @@ fn verifyInvariants(body: []const u8, tables: content.Tables, prov: Provenance) 
     if (!std.mem.eql(usize, &eq_counts, &.{ 8, 16, 4, 30 })) return error.EquipmentCountsChanged;
 
     // Verify blacksmith 14+65 split.
-    if (prov.blacksmith_addrs[0] != weapon_char_region_va or prov.blacksmith_addrs[14] != weapon_table_va) {
+    if (prov.blacksmith_addrs[0] != layout.table(weapon_char_region_va) or prov.blacksmith_addrs[14] != layout.table(weapon_table_va)) {
         return error.BlacksmithSplitChanged;
     }
     for (1..content.weapon_count) |k| {
-        if (prov.blacksmith_addrs[14 + k] != weapon_table_va + weapon_stride * @as(u32, @intCast(k))) {
+        if (prov.blacksmith_addrs[14 + k] != layout.table(weapon_table_va) + weapon_stride * @as(u32, @intCast(k))) {
             return error.BlacksmithSplitChanged;
         }
     }
@@ -275,9 +279,9 @@ fn verifyInvariants(body: []const u8, tables: content.Tables, prov: Provenance) 
     if (casting != 11) return error.CastingRuneCountChanged;
 
     // Verify rune effect kinds [0] == 0 and [1..7] inside MAIN.EXE.
-    if (try catalog.vword(body, main_base, rune_effect_kinds_va) != 0) return error.InvalidRuneEffectKinds;
+    if (try catalog.vword(body, main_base, layout.table(rune_effect_kinds_va)) != 0) return error.InvalidRuneEffectKinds;
     for (1..8) |i| {
-        const k = try catalog.vword(body, main_base, rune_effect_kinds_va + 4 * @as(u32, @intCast(i)));
+        const k = try catalog.vword(body, main_base, layout.table(rune_effect_kinds_va) + 4 * @as(u32, @intCast(i)));
         if (k < main_base or k >= 0x80180000) return error.InvalidRuneEffectKinds;
     }
 }

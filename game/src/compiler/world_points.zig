@@ -4,12 +4,10 @@ const std = @import("std");
 const catalog = @import("catalog.zig");
 const maps = @import("world_maps.zig");
 const nav = @import("world_navigation.zig");
-const main_base = @import("items.zig").main_base;
+const RoomLayout = @import("ps1_release.zig").RoomLayout;
+const main_base = catalog.main_base;
 
-const master_table = 0x80163d64;
 const master_count = 344;
-const mode1_table = 0x8016f3b4;
-const point_table = 0x80170064;
 const region_count = 12;
 const record_size = 14;
 const max_points = 64;
@@ -46,6 +44,10 @@ fn mainWord(body: []const u8, address: u32) !u32 {
 }
 
 pub fn resolveMasterDescriptor(body: []const u8, entries: []const catalog.CatalogEntry, address: u32) !catalog.CatalogEntry {
+    return resolveDescriptor(body, entries, address, (RoomLayout{}).master_table);
+}
+
+fn resolveDescriptor(body: []const u8, entries: []const catalog.CatalogEntry, address: u32, master_table: u32) !catalog.CatalogEntry {
     if (address < master_table or address >= master_table + master_count * 8 or
         (address - master_table) % 8 != 0)
         return error.InvalidWorldLoaderDescriptor;
@@ -88,8 +90,12 @@ fn readPoints(arena: std.mem.Allocator, body: []const u8, address: u32) ![]const
 /// Long-lived slices (including catalog path strings) borrow the caller's
 /// arena or catalog. Source-only kinds, zero markers and loader holes survive.
 pub fn decode(arena: std.mem.Allocator, body: []const u8, entries: []const catalog.CatalogEntry) !Directories {
-    const upper = try mainWord(body, 0x80130f54);
-    const lower = try mainWord(body, 0x80130f58);
+    return decodeForLayout(arena, body, entries, .{});
+}
+
+pub fn decodeForLayout(arena: std.mem.Allocator, body: []const u8, entries: []const catalog.CatalogEntry, layout: RoomLayout) !Directories {
+    const upper = try mainWord(body, layout.loader_pair);
+    const lower = try mainWord(body, layout.loader_pair + 4);
     if (upper >> 16 != 0x3c01 or lower >> 16 != 0x2421)
         return error.InvalidWorldLoaderAnchor;
     const immediate: i16 = @bitCast(@as(u16, @truncate(lower)));
@@ -111,13 +117,13 @@ pub fn decode(arena: std.mem.Allocator, body: []const u8, entries: []const catal
         const files = try arena.alloc(?catalog.CatalogEntry, (end - start) / 4);
         for (files, 0..) |*file, j| {
             const address = try mainWord(body, start + 4 * @as(u32, @intCast(j)));
-            file.* = if (address == 0) null else try resolveMasterDescriptor(body, entries, address);
+            file.* = if (address == 0) null else try resolveDescriptor(body, entries, address, layout.master_table);
         }
         directory.* = .{ .field_sources = files };
         if (regionFor(i)) |region| {
-            const map_file = try resolveMasterDescriptor(body, entries, try mainWord(body, mode1_table + 4 * index));
+            const map_file = try resolveDescriptor(body, entries, try mainWord(body, layout.mode1_table + 4 * index), layout.master_table);
             if (!std.mem.eql(u8, map_file.path, region.sourcePath())) return error.InvalidWorldRegionBinding;
-            directory.points = try readPoints(arena, body, try mainWord(body, point_table + 4 * index));
+            directory.points = try readPoints(arena, body, try mainWord(body, layout.point_table + 4 * index));
         }
     }
     return result;
@@ -244,10 +250,7 @@ pub fn project(arena: std.mem.Allocator, dirs: Directories, rooms: []const Room)
 }
 
 pub fn initialEntry(slus: catalog.ExeImage, start_area: ?[]const u8, projected: Projection) !?[]const u8 {
-    if (try catalog.readU32(slus.file, 0x18) != catalog.slus_base) return error.InvalidWorldBootSource;
-    const size = try catalog.readU32(slus.file, 0x1c);
-    const offset = 0x32fe0;
-    if (size < offset + 3 or slus.body.len < size) return error.InvalidWorldBootSource;
+    const offset = (try @import("new_game_seed.zig").locate(slus.body, catalog.slus_base)).data_offset;
     const region = regionFor(slus.body[offset + 2]) orelse return error.InvalidWorldBootRegion;
     const area = start_area orelse return null;
     for (projected.entries) |entry| {

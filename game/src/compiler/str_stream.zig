@@ -1,8 +1,9 @@
-//! Source framing for the three qualified US v1.1 STR resources.
+//! Source framing for the application movie cuts on the four identified PS1 releases.
 //! XA audio remains interleaved; this module does not decode MDEC or XA.
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
+const ps1 = @import("ps1_release.zig");
 
 const sector_bytes = disc.raw_sector_bytes;
 const logical_bytes = disc.logical_payload_bytes;
@@ -15,18 +16,23 @@ pub const Destination = enum { opening, title };
 pub const Spec = struct {
     id: Id,
     path: []const u8,
-    lba: u64,
+    source_sha256: *const [64]u8,
     catalog_bytes: u64,
     sectors: u32,
     next: Destination,
     /// The source cut retains only this many sectors of its final frame.
     partial_last_chunks: ?u16 = null,
 };
-pub const movies = [_]Spec{
-    .{ .id = .logo, .path = "DEMO/573LOGO.STR", .lba = 24, .catalog_bytes = 2932736, .sectors = 1135, .next = .opening, .partial_last_chunks = 4 },
-    .{ .id = .opening, .path = "DEMO/SUIKODEN.STR", .lba = 1456, .catalog_bytes = 33830912, .sectors = 16489, .next = .title },
-    .{ .id = .attract, .path = "OPEN15MX.STR", .lba = 231476, .catalog_bytes = 39473728, .sectors = 19275, .next = .title, .partial_last_chunks = 7 },
-};
+/// Physical addresses are taken from the selected ISO directory. The two raw
+/// cuts pin subheaders and user fields, excluding sector addresses and ECC.
+pub fn movies(release: ps1.Id) [3]Spec {
+    const jp = release == .japan_1_1;
+    return .{
+        .{ .id = .logo, .path = if (jp) "DEMO/KONAMIC5.STR" else "DEMO/573LOGO.STR", .catalog_bytes = if (jp) 3440640 else 2932736, .sectors = 1135, .next = .opening, .partial_last_chunks = if (jp) 5 else 4, .source_sha256 = if (jp) "16fdd13b9645c4ea8c578218a97b86d20370d77b1c1106289655cb299fd2e95b" else "6f944bf085f22a976cb3c5affe4351a963b6d16ccfb1b5d8f17980cbc12f17c2" },
+        .{ .id = .opening, .path = if (jp) "DEMO/OPEN15MX.STR" else "DEMO/SUIKODEN.STR", .catalog_bytes = if (jp) 34607104 else 33830912, .sectors = 16489, .next = .title, .source_sha256 = if (jp) "e0b6626cbc513efe1d51c4fd1c5944091a13e8fe2585b129aeb3612d48b51a8a" else "a3fa056f26760b8dbed6dabc4b3981ee7d291aa168875b777eaa5a0e3e3a04cb" },
+        .{ .id = .attract, .path = "OPEN15MX.STR", .catalog_bytes = 39473728, .sectors = 19275, .next = .title, .partial_last_chunks = 7, .source_sha256 = "249f84aab87f95484fd5215cfec2860a67c791d832050d7adf7363c2f16a90a1" },
+    };
+}
 pub const width = 320;
 pub const height = 240;
 pub const fps = 15;
@@ -41,10 +47,12 @@ pub const Inventory = struct {
     last_frame_chunks: u16 = 0,
     last_frame: Frame = .{ .id = 0, .chunks = 0, .encoded_bytes = 0 },
 };
-pub const Stream = struct {
+const Decoded = struct {
     sectors: []const u8,
     inventory: Inventory,
 };
+
+pub const Stream = struct { source: catalog.CatalogEntry, sectors: []const u8, inventory: Inventory };
 
 const VideoChunk = struct { index: u16, frame: Frame };
 
@@ -106,32 +114,37 @@ fn classify(subheader: []const u8, payload: []const u8) !Kind {
     return error.UnrecognizedStrSector;
 }
 
-fn readRaw(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, spec: Spec) ![]u8 {
+fn readRaw(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entry: catalog.CatalogEntry, spec: Spec) ![]u8 {
     if (!image.geometry.isRaw()) return error.RawImageRequired;
     const out = try allocator.alloc(u8, @as(usize, spec.sectors) * sector_bytes);
     errdefer allocator.free(out);
-    const read = try image.file.readPositionalAll(io, out, spec.lba * sector_bytes);
+    const read = try image.file.readPositionalAll(io, out, entry.lba * sector_bytes);
     if (read != out.len) return error.ShortRead;
     return out;
 }
 
-fn normal(raw: []const u8, spec: Spec) !Stream {
+fn normal(raw: []const u8, spec: Spec) !Decoded {
     if (raw.len != @as(usize, spec.sectors) * sector_bytes) return error.InvalidStrStreamLength;
     var inv: Inventory = .{};
+    var hash = std.crypto.hash.sha2.Sha256.init(.{});
     var it = std.mem.window(u8, raw, sector_bytes, sector_bytes);
     while (it.next()) |sector| {
         try checkRawHeader(sector);
+        hash.update(sector[16..24]);
+        const payload_bytes: usize = if (sector[18] & 0x20 != 0) 2324 else 2048;
+        hash.update(sector[24..][0..payload_bytes]);
         switch (try classify(sector[16..24], sector[24..])) {
             .video => try addVideo(&inv, try videoChunk(sector[24..])),
             .xa => inv.xa_sectors += 1,
             .padding => return error.UnexpectedStrPadding,
         }
     }
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash.finalResult(), .lower), spec.source_sha256)) return error.StrSourceDigestMismatch;
     try checkEnd(inv, spec);
     return .{ .sectors = raw, .inventory = inv };
 }
 
-fn wrapped(allocator: std.mem.Allocator, logical: []const u8, spec: Spec) !Stream {
+fn wrapped(allocator: std.mem.Allocator, logical: []const u8, spec: Spec) !Decoded {
     // The last outer 0x89 sector is padding and was not part of Python's
     // submode-0x08 run. The preceding run ends with one short video chunk.
     const run_bytes = (@as(usize, spec.sectors) - 1) * logical_bytes;
@@ -170,14 +183,15 @@ fn wrapped(allocator: std.mem.Allocator, logical: []const u8, spec: Spec) !Strea
 
 pub fn extract(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry, spec: Spec) !Stream {
     const entry = try catalog.findEntry(entries, spec.path);
-    if (entry.lba != spec.lba or entry.size != spec.catalog_bytes) return error.UnknownStrDiscIdentity;
+    if (entry.size != spec.catalog_bytes or spec.sectors > std.math.divCeil(u64, entry.size, logical_bytes) catch unreachable) return error.UnknownStrDiscIdentity;
     if (spec.id != .attract) {
-        const raw = try readRaw(io, allocator, image, spec);
+        const raw = try readRaw(io, allocator, image, entry, spec);
         errdefer allocator.free(raw);
-        return normal(raw, spec);
+        const cut = try normal(raw, spec);
+        return .{ .source = entry, .sectors = cut.sectors, .inventory = cut.inventory };
     }
     const logical = if (image.geometry.isRaw()) blk: {
-        const raw = try readRaw(io, allocator, image, spec);
+        const raw = try readRaw(io, allocator, image, entry, spec);
         defer allocator.free(raw);
         const out = try allocator.alloc(u8, @as(usize, spec.sectors) * logical_bytes);
         errdefer allocator.free(out);
@@ -192,7 +206,9 @@ pub fn extract(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, ent
         break :blk out;
     } else try image.extract(io, allocator, entry.lba, entry.size);
     defer allocator.free(logical);
-    return wrapped(allocator, logical, spec);
+    if (!std.mem.eql(u8, &catalog.sha256Hex(logical[0..@intCast(entry.size)]), spec.source_sha256)) return error.StrSourceDigestMismatch;
+    const cut = try wrapped(allocator, logical, spec);
+    return .{ .source = entry, .sectors = cut.sectors, .inventory = cut.inventory };
 }
 
 test "STR rejects bad subheaders, unexpected sectors, and video chunks out of order" {

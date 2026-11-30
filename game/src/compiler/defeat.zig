@@ -19,6 +19,7 @@
 //! restores the history it had before that sector.
 
 const std = @import("std");
+const iso = @import("catalog.zig");
 const audio = @import("audio.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
@@ -105,35 +106,16 @@ const Binding = struct {
     },
 };
 
-const CatalogRow = struct {
-    path: []const u8,
-    lba: u64,
-    size: u64,
-};
-
-fn catalogRow(catalog: []const std.json.Value, path_suffix: []const u8, lba: ?u64) !CatalogRow {
-    for (catalog) |row_value| {
-        const row = switch (row_value) {
-            .object => |object| object,
-            else => return error.CatalogRowMissing,
-        };
-        const path = identity.valueString(row.get("path") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing;
-        if (!std.mem.endsWith(u8, path, path_suffix)) continue;
-        const row_lba: u64 = @intCast(identity.valueInt(row.get("lba") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing);
-        if (lba) |wanted| {
-            if (row_lba != wanted) continue;
-        }
-        return .{
-            .path = path,
-            .lba = row_lba,
-            .size = @intCast(identity.valueInt(row.get("size") orelse return error.CatalogRowMissing) orelse return error.CatalogRowMissing),
-        };
+fn catalogRow(entries: []const iso.CatalogEntry, suffix: []const u8, lba: ?u64) !iso.CatalogEntry {
+    for (entries) |entry| {
+        if (entry.dir or !std.mem.endsWith(u8, entry.path, suffix)) continue;
+        if (lba == null or entry.lba == lba.?) return entry;
     }
     return error.CatalogRowMissing;
 }
 
 /// `export_defeat_audio.contract`: the pinned game-over XA request.
-fn contract(io: std.Io, allocator: std.mem.Allocator, image: anytype, body: []const u8, catalog: []const std.json.Value) !Binding {
+fn contract(io: std.Io, allocator: std.mem.Allocator, image: anytype, body: []const u8, catalog: []const iso.CatalogEntry) !Binding {
     const gameover = try catalogRow(catalog, gameover_path_suffix, null);
     const raw = try image.extract(io, allocator, gameover.lba, gameover.size);
     const pinned = [_]struct { offset: u32, word: u32 }{
@@ -332,13 +314,8 @@ pub const Output = struct {
 /// image supplies GAMEOVER.BIN and MAIN.EXE; the raw MODE2/2352 image
 /// (already resolved by the caller through `disc.resolveRaw`) supplies the
 /// XA Form 2 sectors.
-pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, raw_image: *disc.Image, catalog_bytes: []const u8) !Output {
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, catalog_bytes, .{});
-    const catalog = switch (parsed.value) {
-        .array => |array| array.items,
-        else => return error.CatalogRowInvalid,
-    };
-    const body = try items.mainBody(io, allocator, image);
+pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, raw_image: *disc.Image, catalog: []const iso.CatalogEntry) !Output {
+    const body = (try iso.loadMain(io, allocator, image, catalog)).body;
     const binding = try contract(io, allocator, image, body, catalog);
     const decoded = try decodeChannel(io, allocator, raw_image, &binding);
 

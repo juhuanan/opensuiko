@@ -1,6 +1,7 @@
-//! US v1.1 title and naming-screen resource decoder. Presentation below
+//! English PS1 title and naming-screen resource decoder. Presentation below
 //! reproduces the qualified Python crop/strip contract, not the PS1 renderer.
 const std = @import("std");
+const ps1 = @import("ps1_release.zig");
 const catalog = @import("catalog.zig");
 const lzss = @import("lzss.zig");
 const png = @import("rgba_png.zig");
@@ -9,6 +10,22 @@ const zon = @import("zon_fmt.zig");
 const Allocator = std.mem.Allocator;
 const base = catalog.slus_base;
 const side = 128;
+
+const Layout = struct {
+    pages: u32,
+    copyright: u32,
+    source_site: u32,
+
+    fn forRelease(release: ps1.Id) !Layout {
+        return switch (release) {
+            .north_america_1_1 => .{ .pages = 0, .copyright = 0, .source_site = 0x80018488 },
+            .europe => .{ .pages = 0x6B8, .copyright = 0x6B8, .source_site = 0x8001849C },
+            // The copyright page is loaded at 0x80018668 in this revision.
+            .north_america_1_0 => .{ .pages = 0x3480, .copyright = 0x353C, .source_site = 0x80018668 },
+            .japan_1_1 => error.UnsupportedJapaneseTitleLayout,
+        };
+    }
+};
 
 const Page = enum {
     water_tl,
@@ -33,8 +50,8 @@ const Page = enum {
     hero_left,
     hero_right,
 
-    fn address(self: Page) u32 {
-        return ([_]u32{
+    fn address(self: Page, layout: Layout) u32 {
+        return (if (self == .copyright) layout.copyright else layout.pages) + ([_]u32{
             0x8006C2FC, 0x8006DBEC, 0x8006FB10, 0x800709F8, 0x80072A38, 0x800756D8,
             0x80054988, 0x800552F4, 0x80055C00, 0x80057C94, 0x80059F3C, 0x8005C020,
             0x80042A38, 0x800495F0, 0x8004B458, 0x8004D25C, 0x8004E5D8, 0x8004FC6C,
@@ -50,8 +67,8 @@ const Palette = enum {
     clouds,
     hero,
 
-    fn address(self: Palette) u32 {
-        return ([_]u32{ 0x800707F8, 0x8005DCCC, 0x8005FCCC, 0x80042528, 0x80052988, 0x80047488 })[@backingInt(self)];
+    fn address(self: Palette, layout: Layout) u32 {
+        return (if (self == .copyright) layout.copyright else layout.pages) + ([_]u32{ 0x800707F8, 0x8005DCCC, 0x8005FCCC, 0x80042528, 0x80052988, 0x80047488 })[@backingInt(self)];
     }
     fn count(self: Palette) usize {
         return if (self == .hero) 32 else 256;
@@ -82,8 +99,8 @@ fn checkRect(r: Rect) !void {
     if (r.w == 0 or r.h == 0 or r.x + r.w > side or r.y + r.h > side) return error.InvalidTitleTextureRect;
 }
 
-fn pushFrame(body: []const u8, i: u32) !Frame {
-    const address = 0x80042530 + i * 6;
+fn pushFrame(body: []const u8, i: u32, layout: Layout) !Frame {
+    const address = 0x80042530 + layout.copyright + i * 6;
     const texture_x = try catalog.vhalf(body, base, address);
     const v = try catalog.vhalf(body, base, address + 2);
     if (v >= 2 * side) return error.InvalidTitleTextureRect;
@@ -97,11 +114,11 @@ fn pushFrame(body: []const u8, i: u32) !Frame {
     return .{ .page = page, .rect = r, .ticks = try catalog.vhalf(body, base, address + 4) };
 }
 
-fn heroFrame(body: []const u8, i: u32) !Frame {
-    const address = 0x80047598 + i * 2;
+fn heroFrame(body: []const u8, i: u32, layout: Layout) !Frame {
+    const address = 0x80047598 + layout.pages + i * 2;
     const frame = try catalog.vbyte(body, base, address);
     if (frame >= 10) return error.InvalidTitleHeroFrame;
-    const descriptor = try catalog.vword(body, base, 0x8004756C + @as(u32, frame) * 4);
+    const descriptor = try catalog.vword(body, base, 0x8004756C + layout.pages + @as(u32, frame) * 4);
     const off = try catalog.toOffset(base, descriptor, body.len);
     if (body.len - off < 16) return error.TruncatedTitleHeroFrame;
     const data = body[off + 8 ..][0..8];
@@ -129,10 +146,10 @@ fn heroFrame(body: []const u8, i: u32) !Frame {
     };
 }
 
-fn decode(allocator: Allocator, body: []const u8) !Resources {
+fn decode(allocator: Allocator, body: []const u8, layout: Layout) !Resources {
     var res: Resources = undefined;
     for (std.enums.values(Page)) |page| {
-        const off = try catalog.toOffset(base, page.address(), body.len);
+        const off = try catalog.toOffset(base, page.address(layout), body.len);
         const container = try lzss.decodeContainer(allocator, body, off);
         if (container.output.len != side * side) return error.InvalidTitlePlaneSize;
         res.planes.set(page, .{ .indices = container.output, .compressed_len = container.used });
@@ -140,12 +157,12 @@ fn decode(allocator: Allocator, body: []const u8) !Resources {
     for (std.enums.values(Palette)) |palette| {
         const words = try allocator.alloc(u16, palette.count());
         for (words, 0..) |*word, i| {
-            word.* = try catalog.vhalf(body, base, palette.address() + 2 * @as(u32, @intCast(i)));
+            word.* = try catalog.vhalf(body, base, palette.address(layout) + 2 * @as(u32, @intCast(i)));
         }
         res.palettes.set(palette, words);
     }
-    for (&res.push, 0..) |*frame, i| frame.* = try pushFrame(body, @intCast(i));
-    for (&res.hero, 0..) |*frame, i| frame.* = try heroFrame(body, @intCast(i));
+    for (&res.push, 0..) |*frame, i| frame.* = try pushFrame(body, @intCast(i), layout);
+    for (&res.hero, 0..) |*frame, i| frame.* = try heroFrame(body, @intCast(i), layout);
     return res;
 }
 
@@ -180,6 +197,7 @@ const Canvas = struct {
 };
 
 pub const Art = struct {
+    source: []const u8,
     water: []const u8,
     clouds: []const u8,
     hero_spin: []const u8,
@@ -199,13 +217,10 @@ fn uniformTicks(frames: []const Frame) !u16 {
 const PlaneEvidence = struct { address: u32, compressed_bytes: usize, indices_sha256: []const u8 };
 const PaletteEvidence = struct { address: u32, source_words: []const u16 };
 
-pub fn compile(allocator: Allocator, exe: catalog.ExeImage) !Art {
-    if (try catalog.readU32(exe.file, 0x18) != base or try catalog.readU32(exe.file, 0x1c) != exe.body.len)
-        return error.InvalidTitleExeMapping;
-    // The address table and compatibility crops are qualified for this US disc.
-    if (!std.mem.eql(u8, &exe.file_sha256, "68a41f0228ae1fca8cb8b39f29dfed552f1305a3c86a686917290124e77f131d"))
-        return error.UnsupportedTitleExecutable;
-    const res = try decode(allocator, exe.body);
+pub fn compile(allocator: Allocator, executables: ps1.Executables) !Art {
+    const layout = try Layout.forRelease(executables.profile.id);
+    const exe = executables.boot;
+    const res = try decode(allocator, exe.body, layout);
     const water = try Canvas.init(allocator, 320, 240);
     const clouds = try Canvas.init(allocator, 320, 240);
     const water_pages = [_]Page{ .water_tl, .water_tm, .water_tr, .water_bl, .water_bm, .water_br };
@@ -231,13 +246,14 @@ pub fn compile(allocator: Allocator, exe: catalog.ExeImage) !Art {
     var planes: [std.enums.values(Page).len]PlaneEvidence = undefined;
     for (std.enums.values(Page), &planes) |page, *out| {
         const plane = res.planes.get(page);
-        out.* = .{ .address = page.address(), .compressed_bytes = plane.compressed_len, .indices_sha256 = try zon.sha256HexAlloc(allocator, plane.indices) };
+        out.* = .{ .address = page.address(layout), .compressed_bytes = plane.compressed_len, .indices_sha256 = try zon.sha256HexAlloc(allocator, plane.indices) };
     }
     var palettes: [std.enums.values(Palette).len]PaletteEvidence = undefined;
     for (std.enums.values(Palette), &palettes) |palette, *out| {
-        out.* = .{ .address = palette.address(), .source_words = res.palettes.get(palette) };
+        out.* = .{ .address = palette.address(layout), .source_words = res.palettes.get(palette) };
     }
     return .{
+        .source = try std.fmt.allocPrint(allocator, "{s}@0x{X}; DATA/03_SHIRO/TITLE.8", .{ executables.profile.boot_path, layout.source_site }),
         .water = try water.encode(allocator),
         .clouds = try clouds.encode(allocator),
         .hero_spin = try hero.encode(allocator),
@@ -248,7 +264,7 @@ pub fn compile(allocator: Allocator, exe: catalog.ExeImage) !Art {
         .push_ticks = try uniformTicks(&res.push),
         .provenance = try zon.stringifyAlloc(allocator, .{
             .schema = "suikoden-title-art-source/1",
-            .source = catalog.slus_path,
+            .source = executables.profile.boot_path,
             .lba = exe.lba,
             .size = exe.size,
             .sha256 = try allocator.dupe(u8, &exe.file_sha256),
@@ -292,7 +308,7 @@ fn strip(allocator: Allocator, comptime path: []const u8, w: u32, h: u32, frames
 pub fn manifest(allocator: Allocator, art: Art, music: @import("audio.zig").ExportedTrack) ![]const u8 {
     return zon.stringifyAlloc(allocator, .{
         .schema = "suikoden-title-screen/1",
-        .source = "SLUS_002.92@0x80018488; DATA/03_SHIRO/TITLE.8",
+        .source = art.source,
         .media_accepted = false,
         .water = .{
             .path = "title/water.png",

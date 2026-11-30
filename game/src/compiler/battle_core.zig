@@ -14,6 +14,7 @@ const battle_spell_assets = @import("battle_spell_assets.zig");
 const battle_systems = @import("battle_systems.zig");
 const battle_trial_graphics = @import("battle_trial_graphics.zig");
 const catalog = @import("catalog.zig");
+const party_catalogue = @import("party_catalogue.zig");
 const characters = @import("characters.zig");
 const char_content = @import("character_content");
 const disc = @import("disc.zig");
@@ -246,51 +247,6 @@ const Encounter = struct {
     reward_policy: RewardPolicy = .standard,
     scripted_finish: ?ScriptedFinish = null,
 };
-
-const CatalogueItem = struct {
-    id: []const u8,
-    slot: ?[]const u8 = null,
-};
-
-const CatalogueSeed = struct {
-    hp: u16 = 0,
-    max_hp: u16,
-    level: u8,
-    experience: u32 = 0,
-    stats: [6]u16,
-    status: []const u8 = "healthy",
-    source_status: u8 = 0,
-    charges: [4]u16 = @splat(0),
-    inventory: []const CatalogueItem = &.{},
-    rune_locked: bool = false,
-    rune_name: ?[]const u8 = null,
-};
-
-const CatalogueCharacter = struct {
-    id: []const u8,
-    name: []const u8,
-    source_character_id: u32,
-    resource: []const u8,
-    growth: [6]u16,
-    seed: CatalogueSeed,
-};
-
-const Catalogue = struct {
-    schema: []const u8 = "suikoden-party-source-facts/1",
-    characters: []const CatalogueCharacter,
-};
-
-/// Parses the tracked party catalogue from either its legacy JSON form or the
-/// native ZON form, so the compiler accepts both during the asset cutover.
-fn parseCatalogue(allocator: std.mem.Allocator, bytes: []const u8) !Catalogue {
-    const trimmed = std.mem.trimStart(u8, bytes, " \t\r\n");
-    if (trimmed.len > 0 and trimmed[0] == '.') {
-        const parsed = try zon.parseFromSlice(Catalogue, allocator, bytes, .{ .ignore_unknown_fields = true });
-        return parsed.value;
-    }
-    const parsed = try std.json.parseFromSlice(Catalogue, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
-    return parsed.value;
-}
 
 const RoomGroup = struct {
     rooms: []const []const u8,
@@ -680,35 +636,32 @@ pub fn compileToDir(
     io: std.Io,
     gpa: std.mem.Allocator,
     image: *disc.Image,
-    catalog_bytes: []const u8,
+    entries: []const catalog.CatalogEntry,
     pose_families_bytes: []const u8,
-    catalogue_json_bytes: []const u8,
     magic_catalogue_bytes: []const u8,
     out_dir_path: []const u8,
 ) !void {
-    return compileBattleToDir(io, gpa, image, catalog_bytes, pose_families_bytes, catalogue_json_bytes, magic_catalogue_bytes, out_dir_path, false);
+    return compileBattleToDir(io, gpa, image, entries, pose_families_bytes, magic_catalogue_bytes, out_dir_path, false);
 }
 
 pub fn compileFullToDir(
     io: std.Io,
     gpa: std.mem.Allocator,
     image: *disc.Image,
-    catalog_bytes: []const u8,
+    entries: []const catalog.CatalogEntry,
     pose_families_bytes: []const u8,
-    catalogue_json_bytes: []const u8,
     magic_catalogue_bytes: []const u8,
     out_dir_path: []const u8,
 ) !void {
-    return compileBattleToDir(io, gpa, image, catalog_bytes, pose_families_bytes, catalogue_json_bytes, magic_catalogue_bytes, out_dir_path, true);
+    return compileBattleToDir(io, gpa, image, entries, pose_families_bytes, magic_catalogue_bytes, out_dir_path, true);
 }
 
 fn compileBattleToDir(
     io: std.Io,
     gpa: std.mem.Allocator,
     image: *disc.Image,
-    catalog_bytes: []const u8,
+    entries: []const catalog.CatalogEntry,
     pose_families_bytes: []const u8,
-    catalogue_json_bytes: []const u8,
     magic_catalogue_bytes: []const u8,
     out_dir_path: []const u8,
     full: bool,
@@ -723,8 +676,6 @@ fn compileBattleToDir(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const entries = try catalog.parseCatalog(arena, catalog_bytes);
-    const parsed_cat = try std.json.parseFromSlice([]const std.json.Value, arena, catalog_bytes, .{});
     const slus = try catalog.loadSlus(io, arena, image, entries);
     const main = try catalog.loadMain(io, arena, image, entries);
 
@@ -761,8 +712,7 @@ fn compileBattleToDir(
         }
     }
 
-    // Parse the party catalogue (exact late 25 character order + initial
-    // inventory/rune seeds) from ZON, falling back to the legacy JSON form.
+    // Preserve catalogue order for late party profiles and inventory seeds.
     const CatSeed = struct {
         id: []const u8,
         name: []const u8,
@@ -779,8 +729,8 @@ fn compileBattleToDir(
     var cat_seeds: std.ArrayList(CatSeed) = .empty;
     var cat_by_id = std.StringHashMap(CatSeed).init(arena);
     {
-        const catalogue = try parseCatalogue(arena, catalogue_json_bytes);
-        for (catalogue.characters) |ch| {
+        const facts = try party_catalogue.build(arena, main.body, char_out.templates, tables, play_resources, .reference);
+        for (facts) |ch| {
             var eq_ids: std.ArrayList([]const u8) = .empty;
             for (ch.seed.inventory) |entry| {
                 if (entry.slot != null) try eq_ids.append(arena, entry.id);
@@ -790,10 +740,10 @@ fn compileBattleToDir(
                 .name = ch.name,
                 .source_cid = ch.source_character_id,
                 .resource = ch.resource,
-                .growth = ch.growth,
+                .growth = party_catalogue.widenStats(ch.growth),
                 .hp_max = ch.seed.max_hp,
                 .level = ch.seed.level,
-                .stats = ch.seed.stats,
+                .stats = party_catalogue.widenStats(ch.seed.stats),
                 .rune_locked = ch.seed.rune_locked,
                 .rune_name = ch.seed.rune_name,
                 .equipped_ids = try eq_ids.toOwnedSlice(arena),
@@ -997,15 +947,12 @@ fn compileBattleToDir(
             rune_id = h.rune;
         }
 
-        var growth_u16: [6]u16 = undefined;
-        for (tpl.growth, 0..) |g, gk| growth_u16[gk] = g;
-
         try party_list.append(arena, .{
             .id = id,
             .name = tpl.name.?,
             .max_hp = max_hp,
             .level = level,
-            .growth = growth_u16,
+            .growth = party_catalogue.widenStats(tpl.growth),
             .stats = stats,
             .sprite = sprite,
             .foot_offset_y = foot_y,
@@ -1375,7 +1322,7 @@ fn compileBattleToDir(
     var room_entries: std.ArrayList(struct { id: []const u8, rate: u8, thr: u8, dir_key: []const u8 }) = .empty;
 
     var dir_paths = std.StringHashMap(DiscDirItem).init(arena);
-    var discovered_rooms = try region.discoverAreaRooms(arena, image, io, parsed_cat.value);
+    var discovered_rooms = try region.discoverAreaRooms(arena, image, io, entries);
     _ = &discovered_rooms;
     for (discovered_rooms) |ref| {
         const slash = std.mem.lastIndexOfScalar(u8, ref.file, '/') orelse 0;

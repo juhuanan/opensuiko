@@ -27,6 +27,15 @@ ZIG_BUILD = cd game && $(ZIG) build --cache-dir "$(ZIG_LOCAL_CACHE_DIR)"
 # cwd-relative disc/ candidates.
 DISC ?= $(SUIKODEN_DISC)
 
+# Make starts in the repository root; native tools run in game/. Keep spaces
+# inside a selected filename when passing it to every compiler subprocess.
+root_path = $(if $(filter /%,$(firstword $(1))),$(1),$(CURDIR)/$(1))
+selected_disc := $(or $(DISC),$(SUIKODEN_ISO))
+ifneq ($(strip $(selected_disc)),)
+override SUIKODEN_DISC := $(call root_path,$(selected_disc))
+export SUIKODEN_DISC
+endif
+
 .PHONY: help fmt-check prepare build test test-game test-kit test-duels duel-assets test-room room-assets restore-room inn-data shop-data battle-assets test-battles demo-assets test-demos journey-assets test-journey run-journey canonical-assets run-canonical opening-audio check bundle-macos assets
 help:
 	@echo "make test-duels Export and check every source-backed duel without windows"
@@ -38,6 +47,7 @@ help:
 	@echo "make test-journey  Check the connected forest episode without opening windows"
 	@echo "make run-journey   Export and launch the canonical palace package"
 	@echo "make check         Export canonical package and run campaign/doc gates without windows"
+	@echo "make inspect-disc  Identify the selected PS1 release and executable pair"
 	@echo "make canonical-assets  Export canonical package artifacts under kit/work/build/canonical"
 	@echo "make opening-audio     Export opening audio tracks under kit/work/build/opening/audio"
 	@echo "make bundle-macos      Build and bundle the macOS application"
@@ -63,7 +73,7 @@ help:
 	@echo "make test-war-visual-compiler  Verify native war visual decodes are deterministic"
 	@echo "make test-war-text-compiler  Verify native war text rows are deterministic"
 	@echo "make test-war-package-compiler  Compare the native war package with tracked ZON artifacts"
-	@echo "make test-items-compiler  Compare native shop rules JSON (float particle tables) with the Python reference"
+	@echo "make test-items-compiler  Compare native shop rules and provenance with the reference ZON"
 	@echo "make test-ledger-compiler  Compare the native item identity packet with the tracked reference"
 	@echo "make test-audio-compiler  Compare native SPU ADPCM WAVs with the Python reference decode"
 	@echo "make test-defeat-audio-compiler  Compare the native Form 2 CD-XA decode with the Python reference"
@@ -114,9 +124,16 @@ journey-assets: prepare
 	$(PYTHON) kit/tools/export_world_battle.py --region c-actors
 
 CANONICAL_CONTENT ?= kit/work/build/canonical
+# Packages carrying a disc receipt supply their own embedded rules and war data.
+define build_package_runtime
+	@set -eu; content="$(call root_path,$(1))"; set --; \
+		if [ -f "$$content/disc-source.zon" ]; then set -- "-Dpackage-content=$$content"; fi; \
+		$(if $(2),set -- "$$@" --prefix "$(2)";) \
+		$(ZIG_BUILD) -j1 build-journey "$$@"
+endef
 run-journey:
-	$(MAKE) build ZIG_BUILD_ARGS=build-journey
-	game/zig-out/bin/suikoden-journey "$(abspath $(CANONICAL_CONTENT))"
+	$(call build_package_runtime,$(CANONICAL_CONTENT))
+	cd game && ./zig-out/bin/suikoden-journey "$(call root_path,$(CANONICAL_CONTENT))"
 
 opening-audio:
 	$(PYTHON) kit/tools/export_opening_audio.py
@@ -146,52 +163,21 @@ run-canonical: run-journey
 # Fresh headless package qualification; no Python tools or prebuilt journey
 # assets participate. Used directly for probes and by canonical-assets.
 CANONICAL_NATIVE_OUT ?= kit/work/scratch/canonical-native
-NATIVE_OUT := $(abspath $(CANONICAL_NATIVE_OUT))
+NATIVE_OUT := $(call root_path,$(CANONICAL_NATIVE_OUT))
 NATIVE_BUILD = $(ZIG_BUILD) -Doptimize=ReleaseSafe
-.PHONY: canonical-native-candidate
+.PHONY: inspect-disc canonical-native-candidate
+inspect-disc:
+	@$(NATIVE_BUILD) inspect-disc
+
 canonical-native-candidate:
 	@case "$$(cd "$$(dirname "$(NATIVE_OUT)")" && pwd -P)/" in \
 		"$$(cd kit/work/scratch && pwd -P)/"*|"$$(cd kit/work/build && pwd -P)/"*) ;; \
 		*) echo "Native output must be a new directory under kit/work/scratch or kit/work/build" >&2; exit 1;; \
 	esac
 	mkdir "$(NATIVE_OUT)"
-	cp game/assets/campaign/new_game.zon "$(NATIVE_OUT)/new_game.zon"
-	mkdir "$(NATIVE_OUT)/party"
-	$(NATIVE_BUILD) compile-party-package -- assets/party_session/catalogue.json assets/magic_actions/ownership_bindings.json "$(NATIVE_OUT)/party"
-	$(NATIVE_BUILD) compile-room-art -- --room-art "$(NATIVE_OUT)"
-	$(NATIVE_BUILD) compile-battle-full -- --battle-full "$(NATIVE_OUT)/battle"
-	$(NATIVE_BUILD) compile-journey-encounters -- --journey-encounters "$(NATIVE_OUT)/room.zon" assets/campaign/journey_base.zon "$(NATIVE_OUT)/battle/trial.zon" "$(NATIVE_OUT)/battle/provenance.zon" "$(NATIVE_OUT)/journey.zon"
-	$(NATIVE_BUILD) compile-canonical-audio -- --canonical-audio "$(NATIVE_OUT)/audio"
-	$(NATIVE_BUILD) compile-war-audio -- "$(NATIVE_OUT)/audio/war"
-	$(NATIVE_BUILD) compile-dice-audio -- --dice-audio "$(NATIVE_OUT)/.dice-audio"
-	$(NATIVE_BUILD) compile-battle-sfx -- --battle-sfx "$(NATIVE_OUT)/.battle-sfx" --cues 0501,050c,0518,051a,051b,0570,0571,0572,1000
-	$(NATIVE_BUILD) merge-sfx -- --merge-sfx "$(NATIVE_OUT)/.dice-audio/sfx/battle_sfx.zon" "$(NATIVE_OUT)/.battle-sfx/battle_sfx.zon" "$(NATIVE_OUT)/.merged-sfx.zon"
-	mv "$(NATIVE_OUT)/.dice-audio/dice.zon" "$(NATIVE_OUT)/audio/"
-	mv "$(NATIVE_OUT)/.dice-audio/"*.wav "$(NATIVE_OUT)/audio/"
-	cp "$(NATIVE_OUT)/.dice-audio/sfx/"*.wav "$(NATIVE_OUT)/.battle-sfx/"*.wav "$(NATIVE_OUT)/audio/sfx/"
-	mv "$(NATIVE_OUT)/.dice-audio/dice_provenance.zon" "$(NATIVE_OUT)/audio/"
-	mv "$(NATIVE_OUT)/.dice-audio/sfx/battle_sfx.zon" "$(NATIVE_OUT)/audio/sfx/dice-source.zon"
-	mv "$(NATIVE_OUT)/.battle-sfx/battle_sfx.zon" "$(NATIVE_OUT)/audio/sfx/battle-source.zon"
-	rm "$(NATIVE_OUT)/.dice-audio/sfx/"*.wav "$(NATIVE_OUT)/.battle-sfx/"*.wav
-	mv -f "$(NATIVE_OUT)/.merged-sfx.zon" "$(NATIVE_OUT)/audio/sfx/battle_sfx.zon"
-	rmdir "$(NATIVE_OUT)/.dice-audio/sfx" "$(NATIVE_OUT)/.dice-audio" "$(NATIVE_OUT)/.battle-sfx"
-	$(NATIVE_BUILD) compile-dice-art -- --dice-art "$(NATIVE_OUT)/dice"
-	$(NATIVE_BUILD) compile-field -- --field "$(NATIVE_OUT)/battle/field_events.zon" "$(NATIVE_OUT)/canonical_field_art.zon" assets/campaign/field_policy.zon
-	$(NATIVE_BUILD) compile-duel-presentation -- "$(NATIVE_OUT)/.duel-native"
-	mv "$(NATIVE_OUT)/.duel-native/duel" "$(NATIVE_OUT)/duel"
-	mv "$(NATIVE_OUT)/.duel-native/duels.zon" "$(NATIVE_OUT)/duel/"
-	rmdir "$(NATIVE_OUT)/.duel-native"
-	$(NATIVE_BUILD) compile-ui-media -- title "$(NATIVE_OUT)/.title-native"
-	mv "$(NATIVE_OUT)/.title-native/title" "$(NATIVE_OUT)/title"
-	mv "$(NATIVE_OUT)/.title-native/title-source.zon" "$(NATIVE_OUT)/title/"
-	rmdir "$(NATIVE_OUT)/.title-native"
-	$(NATIVE_BUILD) compile-ui-media -- movies "$(NATIVE_OUT)/.movies-native"
-	mv "$(NATIVE_OUT)/.movies-native/video" "$(NATIVE_OUT)/video"
-	mv "$(NATIVE_OUT)/.movies-native/movies-source.zon" "$(NATIVE_OUT)/video/"
-	rmdir "$(NATIVE_OUT)/.movies-native"
-	@test -z "$$(find "$(NATIVE_OUT)" -type f -name '*.json' -print)" || { echo "Canonical content must not ship JSON artifacts" >&2; exit 1; }
-	$(ZIG_BUILD) build-journey
-	game/zig-out/bin/suikoden-journey --check-content "$(NATIVE_OUT)"
+	@set -eu; \
+		image=$$($(NATIVE_BUILD) inspect-disc -- --select "$(NATIVE_OUT)/disc-source.zon"); \
+		$(MAKE) -j1 -f Makefile -f kit/tools/native-package.mk native-package-check DISC="$$image"
 
 test-journey: journey-assets
 	$(PYTHON) kit/tests/test_preparation.py
@@ -255,15 +241,13 @@ restore-room:
 	$(PYTHON) kit/tools/export_first_room.py --restore-reviewed
 
 .PHONY: inn-data-zig test-inn-compiler disc-parity-oracle test-disc-compiler
-# VB6.BIN LBA/size/sha256 are pinned in game/assets/inn.provenance.json and
-# in game/src/compiler/main.zig. The compiler reads the disc directly and
-# refuses an image whose VB6 bytes do not match the pinned hash.
+# Resolve the inn overlay through the selected disc directory and verify its release fingerprint.
 inn-data-zig:
 	@mkdir -p kit/work/build/inn-zig
 	@set -eu; \
 		tmp=$$(mktemp -d kit/work/build/inn-zig/.compile.XXXXXX); \
 		trap 'rm -rf "$$tmp"' EXIT; \
-		( $(ZIG_BUILD) compile-inn -- --disc $(DISC) ) > "$$tmp/inn.zon"; \
+		( $(ZIG_BUILD) compile-inn -- --disc ) > "$$tmp/inn.zon"; \
 		mv "$$tmp/inn.zon" kit/work/build/inn-zig/inn.zon
 
 test-inn-compiler: inn-data-zig
@@ -280,6 +264,7 @@ disc-parity-oracle: prepare
 # MODE2/2352 extraction path is gated, not just the auto-resolved .iso
 # (disc.py guarantees both give identical logical bytes per LBA).
 test-disc-compiler: disc-parity-oracle
+	sh kit/tests/test_ps1_disc_selection.sh
 	$(MAKE) build ZIG_BUILD_ARGS=test-compiler
 	( $(ZIG_BUILD) compile-inn -- --verify-disc ../kit/work/build/disc-parity/oracle.json )
 	@if [ -f "disc/Suikoden (v1.1).bin" ]; then SUIKODEN_DISC="../disc/Suikoden (v1.1).bin"; export SUIKODEN_DISC; ( $(ZIG_BUILD) compile-inn -- --verify-disc ../kit/work/build/disc-parity/oracle.json ); fi
@@ -293,7 +278,7 @@ duels-data-zig:
 	@set -eu; \
 		tmp=$$(mktemp -d kit/work/build/duels-zig/.compile.XXXXXX); \
 		trap 'rm -rf "$$tmp"' EXIT; \
-		( $(ZIG_BUILD) compile-duels -- --duels $(DISC) ) > "$$tmp/duels.zon"; \
+		( $(ZIG_BUILD) compile-duels -- --duels ) > "$$tmp/duels.zon"; \
 		mv "$$tmp/duels.zon" kit/work/build/duels-zig/duels.zon
 
 # P1 semantic-exporter gate: the native duel compiler must reproduce the
@@ -360,20 +345,19 @@ test-war-package-compiler: prepare
 		echo "PASS: native war package matches tracked ZON artifacts and is deterministic"
 
 .PHONY: items-data-zig test-items-compiler
-# Shop rules: sources pinned in game/src/compiler/items.zig (VB6.BIN, the
-# headerless MAIN.EXE image at 0x800C0800, BATTLE.BIN section 0's f-record).
+# Shop rules from an identified PS1 disc. Relative outputs are rooted here.
+ITEMS_OUT ?= kit/work/build/items-zig
+items-data-zig: export ITEMS_OUT := $(ITEMS_OUT)
 items-data-zig:
-	@mkdir -p kit/work/build/items-zig
 	@set -eu; \
-		( $(ZIG_BUILD) compile-items -- --items ../kit/work/build/items-zig ) >/dev/null
+		: "$${ITEMS_OUT:?ITEMS_OUT must name a candidate output directory}"; \
+		case "$$ITEMS_OUT" in /*) out="$$ITEMS_OUT";; *) out="$$PWD/$$ITEMS_OUT";; esac; \
+		( $(ZIG_BUILD) compile-items -- --items "$$out" ) >/dev/null
 
-# P1 float-parity stress case: the shop rules' particle tables are exact
-# dyadic rationals printed through the JSON writer's dyadic formatter. The
-# Python reference (items.json + items.provenance.json) is regenerated
-# first; both files must be cmp-identical.
-test-items-compiler: shop-data items-data-zig
-	cmp game/assets/items.json kit/work/build/items-zig/items.json
-	cmp game/assets/items.provenance.json kit/work/build/items-zig/items.provenance.json
+# The reference package uses NA 1.1.
+test-items-compiler: items-data-zig
+	cmp game/assets/items.zon "$(ITEMS_OUT)/items.zon"
+	cmp game/assets/items.provenance.zon "$(ITEMS_OUT)/items.provenance.zon"
 
 .PHONY: ledger-data-zig test-ledger-compiler
 # The item identity packet: the admission fingerprint
@@ -437,7 +421,7 @@ test-gameplay-compiler: gameplay-data-zig
 audio-data-zig:
 	@mkdir -p kit/work/build/audio-zig
 	@set -eu; \
-		( $(ZIG_BUILD) compile-audio -- --audio ../kit/work/build/audio-zig ../kit/data/catalogs/extracted/iso_files.json ) >/dev/null
+		( $(ZIG_BUILD) compile-audio -- --audio ../kit/work/build/audio-zig ) >/dev/null
 
 # P2 audio gate: the native decode must reproduce the Python reference
 # WAVs byte-for-byte -- pure decoded PCM, no formatting ambiguity. The
@@ -463,7 +447,7 @@ test-audio-compiler: audio-data-zig
 defeat-audio-zig:
 	@mkdir -p kit/work/build/defeat-zig
 	@set -eu; \
-		( $(ZIG_BUILD) compile-defeat -- --defeat ../kit/work/build/defeat-zig ../kit/data/catalogs/extracted/iso_files.json ) >/dev/null
+		( $(ZIG_BUILD) compile-defeat -- --defeat ../kit/work/build/defeat-zig ) >/dev/null
 
 # P2 Form 2 gate: the XA decode must reproduce the Python reference WAV
 # byte-for-byte, and the provenance's raw-sector hash binds the exact
@@ -482,7 +466,7 @@ test-defeat-audio-compiler: defeat-audio-zig
 region-bgm-zig:
 	@mkdir -p kit/work/build/region-zig
 	@set -eu; \
-		( $(ZIG_BUILD) compile-region -- --region ../kit/work/build/region-zig ../kit/data/catalogs/extracted/iso_files.json ) >/dev/null
+		( $(ZIG_BUILD) compile-region -- --region ../kit/work/build/region-zig ) >/dev/null
 
 # P2 region gate: the manifest and ALL 23 WAVs (20 disc-derived + 3
 # authored Kasios tracks) must match the regenerated Python reference
@@ -504,19 +488,19 @@ battle-sfx-zig:
 	@rm -rf kit/work/build/battle-sfx-zig
 	@mkdir -p kit/work/build/battle-sfx-zig
 	@set -eu; \
-		( $(ZIG_BUILD) compile-battle-sfx -- --battle-sfx ../kit/work/build/battle-sfx-zig --cues 0501,0505,050c,051a,051b,052a,0572,0813,0819 ../kit/data/catalogs/extracted/iso_files.json ) >/dev/null
+		( $(ZIG_BUILD) compile-battle-sfx -- --battle-sfx ../kit/work/build/battle-sfx-zig --cues 0501,0505,050c,051a,051b,052a,0572,0813,0819 ) >/dev/null
 
 dice-audio-zig:
 	@rm -rf kit/work/build/dice-audio-zig
 	@mkdir -p kit/work/build/dice-audio-zig
 	@set -eu; \
-		( $(ZIG_BUILD) compile-dice-audio -- --dice-audio ../kit/work/build/dice-audio-zig ../kit/data/catalogs/extracted/iso_files.json ) >/dev/null
+		( $(ZIG_BUILD) compile-dice-audio -- --dice-audio ../kit/work/build/dice-audio-zig ) >/dev/null
 
 field-audio-zig:
 	@rm -rf kit/work/build/field-audio-zig
 	@mkdir -p kit/work/build/field-audio-zig
 	@set -eu; \
-		( $(ZIG_BUILD) compile-field-audio -- --field-audio ../kit/work/build/field-audio-zig ../kit/data/catalogs/extracted/iso_files.json ) >/dev/null
+		( $(ZIG_BUILD) compile-field-audio -- --field-audio ../kit/work/build/field-audio-zig ) >/dev/null
 
 test-dice-audio-compiler: dice-audio-zig field-audio-zig
 	$(PYTHON) kit/tests/test_dice_audio_compiler.py kit/work/build/dice-audio-zig kit/work/build/field-audio-zig
@@ -525,7 +509,7 @@ canonical-audio-zig:
 	@rm -rf kit/work/build/canonical-audio-zig
 	@mkdir -p kit/work/build/canonical-audio-zig
 	@set -eu; \
-		( $(ZIG_BUILD) compile-canonical-audio -- --canonical-audio ../kit/work/build/canonical-audio-zig ../kit/data/catalogs/extracted/iso_files.json ) >/dev/null
+		( $(ZIG_BUILD) compile-canonical-audio -- --canonical-audio ../kit/work/build/canonical-audio-zig ) >/dev/null
 
 test-all-audio-compilers:
 	$(MAKE) build ZIG_BUILD_ARGS=test
@@ -539,7 +523,7 @@ test-all-audio-compilers:
 vab-zig:
 	@mkdir -p kit/work/build/vab-zig
 	@set -eu; \
-		( $(ZIG_BUILD) compile-vab -- --vab ../kit/work/build/vab-zig ../kit/data/catalogs/extracted/iso_files.json ) >/dev/null
+		( $(ZIG_BUILD) compile-vab -- --vab ../kit/work/build/vab-zig ) >/dev/null
 
 # P2 VAB/VAG foundation gate: the independent Python oracle regenerates
 # all three banks from the disc and compares every WAV byte-for-byte.
@@ -721,9 +705,10 @@ test: test-game test-kit test-world
 .PHONY: check
 .PHONY: check-research
 check:
-	$(MAKE) build ZIG_BUILD_ARGS='-j2 build-journey test-war-playback'
-	game/zig-out/bin/suikoden-journey --check-content "$(abspath $(CANONICAL_CONTENT))"
-	game/zig-out/bin/suikoden-journey --war-check "$(abspath $(CANONICAL_CONTENT))"
+	$(call build_package_runtime,$(CANONICAL_CONTENT))
+	$(ZIG_BUILD) -j2 test-war-playback
+	game/zig-out/bin/suikoden-journey --check-content "$(call root_path,$(CANONICAL_CONTENT))"
+	game/zig-out/bin/suikoden-journey --war-check "$(call root_path,$(CANONICAL_CONTENT))"
 
 check-research: canonical-assets
 	git diff --check
@@ -856,9 +841,9 @@ assets: prepare
 BUNDLE_CONTENT ?= kit/work/build/canonical
 BUNDLE_OUT ?= kit/work/build/standalone/Suikoden.app
 bundle-macos:
-	$(ZIG_BUILD) build-journey
-	mkdir -p "$(dir $(BUNDLE_OUT))"
-	$(ZIG_BUILD) bundle-macos -- "$(abspath $(BUNDLE_CONTENT))" "$(abspath $(BUNDLE_OUT))" zig-out/bin/suikoden-journey
+	$(call build_package_runtime,$(BUNDLE_CONTENT))
+	mkdir -p "$$(dirname "$(BUNDLE_OUT)")"
+	$(ZIG_BUILD) bundle-macos -- "$(call root_path,$(BUNDLE_CONTENT))" "$(call root_path,$(BUNDLE_OUT))" zig-out/bin/suikoden-journey
 
 .PHONY: test-world world-data world-battle-art
 world-battle-art: prepare

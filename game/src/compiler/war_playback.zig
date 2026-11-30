@@ -15,6 +15,7 @@ pub fn main(init: std.process.Init) !void {
     if (args.len < 2 or args.len > 3) return error.ExpectedNewOutputDirectoryAndOptionalRawDisc;
     const io = init.io;
     var raw = try disc.resolveRaw(.{ .io = io, .allocator = init.gpa, .environ = init.environ_map }, if (args.len == 3) args[2] else null);
+    defer init.gpa.free(raw.path);
     defer raw.close(io);
     const cwd = std.Io.Dir.cwd();
     try cwd.createDir(io, args[1], .default_dir);

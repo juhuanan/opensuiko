@@ -4,6 +4,7 @@
 //! scenery models, world terrain PNGs, crossing atlas, shared `atlas.png`,
 //! `ui.zon`, `room.zon`, and `canonical_field_art.zon`).
 const std = @import("std");
+const ps1 = @import("ps1_release.zig");
 const zon_fmt = @import("zon_fmt.zig");
 const area_art = @import("area_art.zig");
 const catalog = @import("catalog.zig");
@@ -458,7 +459,7 @@ pub fn compileToDir(
     io: std.Io,
     gpa: std.mem.Allocator,
     image: *disc.Image,
-    catalog_bytes: []const u8,
+    entries: []const catalog.CatalogEntry,
     out_dir_path: []const u8,
     art_out_path: ?[]const u8,
 ) !void {
@@ -471,10 +472,8 @@ pub fn compileToDir(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const entries = try catalog.parseCatalog(arena, catalog_bytes);
-    const parsed_cat = try std.json.parseFromSlice([]const std.json.Value, arena, catalog_bytes, .{});
-    const slus = try catalog.loadSlus(io, arena, image, entries);
-    const main = try catalog.loadMain(io, arena, image, entries);
+    const exe = try ps1.executables(io, arena, image, entries);
+    const layout = try ps1.RoomLayout.forRelease(exe.profile.id);
 
     var area_cache = AreaCache.init(io, gpa, image, entries);
     defer area_cache.deinit();
@@ -555,7 +554,7 @@ pub fn compileToDir(
     }
 
     // UI glyphs (73) and window pieces (9)
-    const ui_contrib = try ui_art.compile(arena, slus, main.body);
+    const ui_contrib = try ui_art.compile(arena, exe, layout);
     var glyph_rects: [73]?ui_art.AtlasRect = undefined;
     for (ui_contrib.glyphs, &glyph_rects) |g, *gr| {
         if (g.pixels) |px| {
@@ -591,7 +590,7 @@ pub fn compileToDir(
     }, 0, 0);
 
     // 3. Discover all 585 field rooms in exact AREA_ENTRIES order
-    const discovered = try region.discoverAreaRooms(arena, image, io, parsed_cat.value);
+    const discovered = try region.discoverAreaRooms(arena, image, io, entries);
 
     // Prepare final rooms list in canonical order: 7 opening + 11 world + 578 remaining field
     var room_list: std.ArrayList(Room) = .empty;
@@ -607,7 +606,7 @@ pub fn compileToDir(
         defer scratch.deinit();
         const sa = scratch.allocator();
         const res = try world_maps.load(io, sa, image, entries, reg);
-        const nav_proj = try world_navigation.project(arena, reg, res.map, main.body);
+        const nav_proj = try world_navigation.projectForLayout(arena, reg, res.map, exe.main.body, layout);
 
         var draws: []const RoomDraw = &.{};
         var scenery_atlas: ?[]const u8 = null;
@@ -657,11 +656,11 @@ pub fn compileToDir(
         });
     }
 
-    const boat = try world_crossing.compile(io, arena, image, entries);
+    const boat = try world_crossing.compileForLayout(io, arena, image, entries, exe.main, layout);
     try travel_dir.writeFile(io, .{ .sub_path = "crossing.png", .data = boat.png_bytes });
     try travel_dir.writeFile(io, .{ .sub_path = std.fs.path.basename(world_crossing.zon_path), .data = try boat.zon(arena) });
 
-    // 4. Compile all 585 field rooms (room PNGs, walkable grids, draws, scenery_model)
+    // 4. Compile all discovered field rooms (room PNGs, walkable grids, draws, scenery_model)
     for (discovered) |ref| {
         var scratch = std.heap.ArenaAllocator.init(gpa);
         defer scratch.deinit();
@@ -908,14 +907,14 @@ pub fn compileToDir(
     }
 
     // 6. Bind world entrances (world_points.zig) onto room.zon
-    const dirs = try world_points.decode(arena, main.body, entries);
+    const dirs = try world_points.decodeForLayout(arena, exe.main.body, entries, layout);
     const point_rooms = try arena.alloc(world_points.Room, room_list.items.len);
     for (room_list.items, point_rooms) |r, *pr| {
         pr.* = .{ .id = r.id, .width = r.width, .height = r.height, .walkable = r.walkable };
     }
     const projected = try world_points.project(arena, dirs, point_rooms);
     const start_area = world_points.sourceArea(dirs, "vaa_room_2");
-    const initial_entry = try world_points.initialEntry(slus, start_area, projected);
+    const initial_entry = try world_points.initialEntry(exe.boot, start_area, projected);
 
     for (room_list.items) |*r| {
         r.source_area = world_points.sourceArea(dirs, r.id);

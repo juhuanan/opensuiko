@@ -20,6 +20,7 @@
 const std = @import("std");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
+const catalog = @import("catalog.zig");
 const items = @import("items.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -556,10 +557,10 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, admissi
     const admission = try parseAdmission(allocator, admission_bytes);
 
     // MAIN.EXE must match the reviewed source fingerprints.
-    const file = try items.mainFile(io, allocator, image);
-    const body = try items.mainBody(io, allocator, image);
-    const file_hex = identity.sha256Hex(file);
-    const image_hex = identity.sha256Hex(body);
+    const exe = try catalog.readReferenceMain(io, allocator, image);
+    const body = exe.body;
+    const file_hex = exe.file_sha256;
+    const image_hex = exe.body_sha256;
     if (!std.mem.eql(u8, &file_hex, admission.source.main_file_sha256) or
         !std.mem.eql(u8, &image_hex, admission.source.main_image_sha256))
     {

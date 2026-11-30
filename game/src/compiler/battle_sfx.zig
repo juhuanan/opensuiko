@@ -10,6 +10,7 @@
 //! byte-exact `battle_sfx.json` (`suikoden-battle-sfx/{1,2,3,5,6}`).
 
 const std = @import("std");
+const iso = @import("catalog.zig");
 const audio = @import("audio.zig");
 const ir = @import("battle_actor_ir.zig");
 const disc = @import("disc.zig");
@@ -345,32 +346,17 @@ fn extractCatalogSuffix(
     io: std.Io,
     allocator: std.mem.Allocator,
     image: anytype,
-    catalog: []const std.json.Value,
+    entries: []const iso.CatalogEntry,
     suffix: []const u8,
 ) !CatalogFileSource {
-    var found: ?std.json.ObjectMap = null;
-    for (catalog) |value| {
-        const row = switch (value) {
-            .object => |obj| obj,
-            else => return error.CatalogInvalid,
-        };
-        const path = identity.valueString(row.get("path") orelse return error.CatalogInvalid) orelse return error.CatalogInvalid;
-        if (!std.mem.endsWith(u8, path, suffix)) continue;
-        if (found != null) return error.CatalogRowAmbiguous;
-        found = row;
-    }
-    const row = found orelse return error.CatalogRowMissing;
-    const path = identity.valueString(row.get("path") orelse return error.CatalogInvalid) orelse return error.CatalogInvalid;
-    const lba_i = identity.valueInt(row.get("lba") orelse return error.CatalogInvalid) orelse return error.CatalogInvalid;
-    const size_i = identity.valueInt(row.get("size") orelse return error.CatalogInvalid) orelse return error.CatalogInvalid;
-    if (lba_i < 0 or size_i < 0) return error.CatalogInvalid;
-    const lba: u32 = @intCast(lba_i);
-    const size: u32 = @intCast(size_i);
+    const row = try iso.findFileBySuffix(entries, suffix);
+    const lba = std.math.cast(u32, row.lba) orelse return error.CatalogInvalid;
+    const size = std.math.cast(u32, row.size) orelse return error.CatalogInvalid;
     const bytes = try image.extract(io, allocator, lba, size);
     return .{
-        .file = path,
+        .file = row.path,
         .lba = lba,
-        .size = @intCast(bytes.len),
+        .size = size,
         .sha256 = identity.sha256Hex(bytes),
         .bytes = bytes,
     };
@@ -383,13 +369,13 @@ pub fn dwarfTrailBank(
     allocator: std.mem.Allocator,
     image: anytype,
     main_body: []const u8,
-    catalog: []const std.json.Value,
+    entries: []const iso.CatalogEntry,
 ) !LoadedBank {
-    const vc1 = try extractCatalogSuffix(io, allocator, image, catalog, "/VC1.BIN");
+    const vc1 = try extractCatalogSuffix(io, allocator, image, entries, "/VC1.BIN");
     defer allocator.free(vc1.bytes);
-    const va = try extractCatalogSuffix(io, allocator, image, catalog, "/C01.VA");
+    const va = try extractCatalogSuffix(io, allocator, image, entries, "/C01.VA");
     defer allocator.free(va.bytes);
-    const vb = try extractCatalogSuffix(io, allocator, image, catalog, "/C01.VB");
+    const vb = try extractCatalogSuffix(io, allocator, image, entries, "/C01.VB");
     defer allocator.free(vb.bytes);
 
     const ctx = try sound_context.build(allocator, main_body);
@@ -422,7 +408,7 @@ pub fn dwarfTrailBank(
         return error.DwarfTrailContextChanged;
     }
 
-    const teleport = try extractCatalogSuffix(io, allocator, image, catalog, "/VB5CG.BIN");
+    const teleport = try extractCatalogSuffix(io, allocator, image, entries, "/VB5CG.BIN");
     defer allocator.free(teleport.bytes);
     const viki_off: usize = 474108 + 6 * 4;
     if (teleport.bytes.len < viki_off + 4 or
@@ -471,9 +457,9 @@ fn dwarfVaultBank(
     allocator: std.mem.Allocator,
     image: anytype,
     main_body: []const u8,
-    catalog: []const std.json.Value,
+    entries: []const iso.CatalogEntry,
 ) !LoadedBank {
-    const vc3 = try extractCatalogSuffix(io, allocator, image, catalog, "/VC3.BIN");
+    const vc3 = try extractCatalogSuffix(io, allocator, image, entries, "/VC3.BIN");
     defer allocator.free(vc3.bytes);
     // Pin the sources for the field graph and handoff traced by dwarf_vault_bank.
     if (!std.mem.eql(u8, &vc3.sha256, "48aa354373b182eae435f11b6c80464ed46088150d87cea9a2b83fadd152bad9") or
@@ -481,9 +467,9 @@ fn dwarfVaultBank(
         try mword(main_body, 0x801644ac) != vc3.size or try mword(main_body, 0x801644b0) != vc3.lba)
         return error.VaultSoundContextChanged;
 
-    const va = try extractCatalogSuffix(io, allocator, image, catalog, "/C02.VA");
+    const va = try extractCatalogSuffix(io, allocator, image, entries, "/C02.VA");
     defer allocator.free(va.bytes);
-    const vb = try extractCatalogSuffix(io, allocator, image, catalog, "/C02.VB");
+    const vb = try extractCatalogSuffix(io, allocator, image, entries, "/C02.VB");
     defer allocator.free(vb.bytes);
     var bank = try loadBank(io, allocator, image, main_body, dwarf_vault_bank_request, .{ .vb_body_size = vb.size });
     errdefer bank.deinit(allocator);
@@ -952,7 +938,7 @@ pub fn compileRequested(
     io: std.Io,
     allocator: std.mem.Allocator,
     image: anytype,
-    catalog_bytes: []const u8,
+    entries: []const iso.CatalogEntry,
     requested: []const u16,
 ) !ExportOutput {
     var scratch_arena = std.heap.ArenaAllocator.init(allocator);
@@ -980,7 +966,7 @@ pub fn compileRequested(
         if (id == vault_boar_attack) needs_vault = true;
     }
 
-    const main_body = try items.mainBody(io, scratch, image);
+    const main_body = (try iso.loadMain(io, scratch, image, entries)).body;
     try verifyDispatcherPins(main_body, has_timed);
 
     const source_banks = try commonBanks(io, scratch, image, main_body);
@@ -988,13 +974,8 @@ pub fn compileRequested(
     var trail_bank: ?LoadedBank = null;
     var vault_bank: ?LoadedBank = null;
     if (needs_trail or needs_vault) {
-        const parsed_catalog = try std.json.parseFromSlice(std.json.Value, scratch, catalog_bytes, .{});
-        const catalog = switch (parsed_catalog.value) {
-            .array => |arr| arr.items,
-            else => return error.CatalogInvalid,
-        };
-        if (needs_trail) trail_bank = try dwarfTrailBank(io, scratch, image, main_body, catalog);
-        if (needs_vault) vault_bank = try dwarfVaultBank(io, scratch, image, main_body, catalog);
+        if (needs_trail) trail_bank = try dwarfTrailBank(io, scratch, image, main_body, entries);
+        if (needs_vault) vault_bank = try dwarfVaultBank(io, scratch, image, main_body, entries);
     }
 
     var cues_list: std.ArrayList(CueEntry) = .empty;
@@ -1300,20 +1281,6 @@ test "cueZon preserves ordinary and timed cue fields in ZON" {
     try std.testing.expect(std.mem.indexOf(u8, timed_zon, ".pitch_delta = 1") != null);
 }
 
-fn readCatalogForTest(io: std.Io, allocator: std.mem.Allocator) ![]u8 {
-    return std.Io.Dir.cwd().readFileAlloc(
-        io,
-        "kit/data/catalogs/extracted/iso_files.json",
-        allocator,
-        .limited(4 * 1024 * 1024),
-    ) catch std.Io.Dir.cwd().readFileAlloc(
-        io,
-        "../kit/data/catalogs/extracted/iso_files.json",
-        allocator,
-        .limited(4 * 1024 * 1024),
-    );
-}
-
 test "compileRequested matches export_battle_sfx.py byte-for-byte on live disc" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -1330,8 +1297,8 @@ test "compileRequested matches export_battle_sfx.py byte-for-byte on live disc" 
         allocator.free(image.path);
     }
 
-    const catalog_bytes = readCatalogForTest(io, allocator) catch return;
-    defer allocator.free(catalog_bytes);
+    const entries = try iso.readCatalog(io, allocator, &image);
+    defer iso.freeCatalog(allocator, entries);
 
     // Rich test vector covering:
     // - 0x501: unsigned-byte level wrap ((226 + 55) & 255 == 25)
@@ -1344,7 +1311,7 @@ test "compileRequested matches export_battle_sfx.py byte-for-byte on live disc" 
     // - 0x1000: Vault alias for the distinct C02 sample of source cue 0x570
     // Intentionally unsorted + duplicate 0x501 to verify sort/dedup.
     const requested = [_]u16{ 0x819, 0x501, 0x572, 0x505, 0x50c, 0x501, 0x51a, 0x813, 0x51b, 0x52a, 0x571, 0x570, vault_boar_attack };
-    var output = try compileRequested(io, allocator, &image, catalog_bytes, &requested);
+    var output = try compileRequested(io, allocator, &image, entries, &requested);
     defer output.deinit(allocator);
 
     try std.testing.expectEqualStrings("suikoden-battle-sfx/6", output.schema);
@@ -1381,17 +1348,17 @@ test "compileRequested matches export_battle_sfx.py byte-for-byte on live disc" 
     try std.testing.expectEqualStrings("sound request also changes stream volume", output.unsupported[1].reason);
 
     // Schema v1, v2, v3 manifest checks.
-    var v1 = try compileRequested(io, allocator, &image, catalog_bytes, &[_]u16{0x501});
+    var v1 = try compileRequested(io, allocator, &image, entries, &[_]u16{0x501});
     defer v1.deinit(allocator);
     try std.testing.expectEqualStrings("suikoden-battle-sfx/1", v1.schema);
     try std.testing.expect(std.mem.indexOf(u8, v1.manifest, ".schema = \"suikoden-battle-sfx/1\"") != null);
 
-    var v2 = try compileRequested(io, allocator, &image, catalog_bytes, &[_]u16{ 0x501, 0x819 });
+    var v2 = try compileRequested(io, allocator, &image, entries, &[_]u16{ 0x501, 0x819 });
     defer v2.deinit(allocator);
     try std.testing.expectEqualStrings("suikoden-battle-sfx/2", v2.schema);
     try std.testing.expect(std.mem.indexOf(u8, v2.manifest, ".schema = \"suikoden-battle-sfx/2\"") != null);
 
-    var v3 = try compileRequested(io, allocator, &image, catalog_bytes, &[_]u16{ 0x501, 0x572 });
+    var v3 = try compileRequested(io, allocator, &image, entries, &[_]u16{ 0x501, 0x572 });
     defer v3.deinit(allocator);
     try std.testing.expectEqualStrings("suikoden-battle-sfx/3", v3.schema);
     try std.testing.expect(std.mem.indexOf(u8, v3.manifest, ".schema = \"suikoden-battle-sfx/3\"") != null);
@@ -1415,7 +1382,7 @@ test "resolve handles restore_stream=true on 0x52a and retrigger=false on 0x520"
 
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const main_body = try items.mainBody(io, arena.allocator(), &image);
+    const main_body = (try iso.readReferenceMain(io, arena.allocator(), &image)).body;
     var banks = try commonBanks(io, allocator, &image, main_body);
     defer {
         for (&banks) |*b| b.deinit(allocator);
