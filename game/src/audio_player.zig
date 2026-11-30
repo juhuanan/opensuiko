@@ -2,6 +2,7 @@
 const std = @import("std");
 const zon_load = @import("zon_load");
 const rl = @import("raylib");
+const WarAudio = @import("war_audio_platform").Platform;
 const route = @import("audio_route");
 const Track = route.Track;
 const MenuTheme = @import("field").game_state.event_runtime.SoundTheme;
@@ -10,6 +11,8 @@ const ordinary_channels = 24;
 const SoundChannel = struct { sound: rl.Sound, cue: usize };
 
 pub const Player = struct {
+    war: ?WarAudio = null,
+    io: ?std.Io = null,
     palace: ?rl.Music = null,
     audience: ?rl.Music = null,
     battle: ?rl.Music = null,
@@ -60,7 +63,7 @@ pub const Player = struct {
     pub fn init(init_context: std.process.Init, root: []const u8, region_bgm: ?route.RegionBgmContent) !Player {
         const allocator = init_context.gpa;
         rl.initAudioDevice();
-        var self: Player = .{ .ready = rl.isAudioDeviceReady(), .region_bgm = region_bgm };
+        var self: Player = .{ .io = init_context.io, .ready = rl.isAudioDeviceReady(), .region_bgm = region_bgm };
         errdefer self.deinit();
         if (!self.ready) return self;
         self.allocator = allocator;
@@ -242,11 +245,16 @@ pub const Player = struct {
     }
 
     pub fn update(self: *Player, room_id: []const u8, scene: route.Scene, jukebox: ?[]const u8) !void {
+        if (scene != .war) if (self.war) |*war_audio| {
+            war_audio.deinit();
+            self.war = null;
+        };
         if (!self.ready) {
             if (scene == .field and jukebox != null) return error.JukeboxTrackUnavailable;
             return;
         }
         const previous_scene = self.scene;
+        if (scene == .war and previous_scene != .war) self.mode_gain = .{};
         if (scene.clearsSoundsFrom(previous_scene)) self.clearSounds();
         self.scene = scene;
         const active = if (self.jukebox_track) |track| track.id else null;
@@ -275,7 +283,7 @@ pub const Player = struct {
         const want_region = if (use_region and self.region_bgm != null) self.region_bgm.?.trackForRoom(room_id) else null;
         const same_region = if (self.region_track) |current| if (want_region) |next| std.mem.eql(u8, current.id, next.id) else false else false;
         const level_before = self.mode_gain.level;
-        const changing_track = scene != .title and scene.clearsSoundsFrom(previous_scene) and
+        const changing_track = scene != .title and scene != .war and scene.clearsSoundsFrom(previous_scene) and
             ((wanted != self.current and self.music() != null) or (self.region_started and !same_region));
         const hold_previous = self.mode_gain.advance(changing_track);
         if (level_before != self.mode_gain.level) self.setBackgroundVolume();
@@ -577,8 +585,15 @@ pub const Player = struct {
         }
     }
 
+    pub fn updateWar(self: *Player, session: anytype) !void {
+        if (!self.ready) return;
+        if (self.war == null) self.war = try WarAudio.openForPlayback(self.io.?, self.allocator.?, self.root_dir.?, true);
+        self.war.?.update(session, self.volume, self.effects_volume);
+    }
+
     pub fn deinit(self: *Player) void {
         if (!self.ready) return;
+        if (self.war) |*war_audio| war_audio.deinit();
         self.clearSounds();
         for (self.sounds) |sound| if (sound) |value| rl.unloadSound(value);
         for (self.menu_sounds) |sounds| for (sounds) |slot| if (slot) |sound| {

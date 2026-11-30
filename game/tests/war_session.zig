@@ -20,6 +20,61 @@ fn completeIntro(engine: *war.Engine, scenario: war.Scenario) !void {
     try std.testing.expect(engine.phase == .player_command);
 }
 
+test "war sound follows accepted orders and never replays a consumed request" {
+    const packet = try load();
+    defer packet.deinit();
+    const scenario = packet.value.scenarios[1];
+    var value = try session.Session.init(std.testing.allocator, .{ .scenario = scenario, .rng = .{ .state = 23 } });
+    defer value.deinit();
+    try std.testing.expectEqual(.battle, value.score);
+    try value.update(.{ .down = true });
+    try std.testing.expectEqual(0, value.takeSounds().len);
+    try completeIntro(&value.engine, scenario);
+    try value.update(.{});
+    try value.update(.{ .down = true });
+    try std.testing.expectEqualSlices(war.sound.Cue, &.{.cursor}, value.takeSounds().slice());
+    try value.update(.{ .confirm = true });
+    try std.testing.expectEqualSlices(war.sound.Cue, &.{.invalid}, value.takeSounds().slice());
+    try value.update(.{ .cancel = true });
+    try std.testing.expectEqualSlices(war.sound.Cue, &.{.cancel}, value.takeSounds().slice());
+    // A ninja's scouting command leaves both troop totals intact.
+    value.command_index = 3;
+    value.engine.selected_index = 33;
+    value.engine.troops = .{ 2000, 1000 };
+    try value.update(.{ .confirm = true });
+    try std.testing.expectEqual(.battle, value.score);
+    try std.testing.expectEqualSlices(war.sound.Cue, &.{.confirm}, value.takeSounds().slice());
+    try std.testing.expectEqual(0, value.takeSounds().len);
+    try value.update(.{});
+    value.engine.troops = .{ 30000, 100 };
+    value.command_index = 0;
+    value.engine.selected_index = 0;
+    try value.update(.{ .confirm = true });
+    try std.testing.expectEqual(.advantage, value.score);
+    const cues = value.takeSounds();
+    try std.testing.expect(std.mem.indexOfScalar(war.sound.Cue, cues.slice(), .casualty) != null);
+    try std.testing.expect(std.mem.indexOfScalar(war.sound.Cue, cues.slice(), .remove_unit) != null);
+    try std.testing.expectEqual(0, value.takeSounds().len);
+    try value.update(.{ .restart = true });
+    try std.testing.expectEqual(.battle, value.score);
+    try std.testing.expectEqual(0, value.takeSounds().len);
+}
+
+test "war score restarts once past the descriptor timeout and switches independently of effects" {
+    var player: war.sound.Transport = .{};
+    var request: war.sound.Request = .{ .selector = 1, .attempt = 4, .score = .battle };
+    try std.testing.expectEqual(.start, player.advance(request, 2));
+    try std.testing.expectEqual(.playing, player.advance(request, 2));
+    try std.testing.expectEqual(.playing, player.advance(request, 2));
+    try std.testing.expectEqual(.repeat, player.advance(request, 2));
+    request.score = .advantage;
+    try std.testing.expectEqual(.change_score, player.advance(request, 2));
+    request.attempt += 1;
+    try std.testing.expectEqual(.start, player.advance(request, 2));
+    request.selector += 1;
+    try std.testing.expectEqual(.start, player.advance(request, 2));
+}
+
 test "midwar snapshots continue deterministically" {
     const packet = try load();
     defer packet.deinit();
@@ -27,6 +82,7 @@ test "midwar snapshots continue deterministically" {
     var original = try session.Session.init(std.testing.allocator, .{ .scenario = scenario, .rng = .{ .state = 19 } });
     defer original.deinit();
     try completeIntro(&original.engine, scenario);
+    original.score = .advantage;
     try original.engine.issueTeam(0, 0);
     try original.engine.tick();
     try original.engine.tick();
@@ -35,6 +91,8 @@ test "midwar snapshots continue deterministically" {
     try std.testing.expectEqual(.zon, try zon.wireFormat(bytes));
     var restored = try session.Session.init(std.testing.allocator, .{ .scenario = scenario, .rng = .{ .state = 19 }, .snapshot = bytes });
     defer restored.deinit();
+    try std.testing.expectEqual(.advantage, restored.score);
+    try std.testing.expectEqual(0, restored.takeSounds().len);
     for (0..500) |_| {
         try original.engine.tick();
         try restored.engine.tick();

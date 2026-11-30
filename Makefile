@@ -162,6 +162,7 @@ canonical-native-candidate:
 	$(NATIVE_BUILD) compile-battle-full -- --battle-full "$(NATIVE_OUT)/battle"
 	$(NATIVE_BUILD) compile-journey-encounters -- --journey-encounters "$(NATIVE_OUT)/room.zon" assets/campaign/journey_base.zon "$(NATIVE_OUT)/battle/trial.zon" "$(NATIVE_OUT)/battle/provenance.zon" "$(NATIVE_OUT)/journey.zon"
 	$(NATIVE_BUILD) compile-canonical-audio -- --canonical-audio "$(NATIVE_OUT)/audio"
+	$(NATIVE_BUILD) compile-war-audio -- "$(NATIVE_OUT)/audio/war"
 	$(NATIVE_BUILD) compile-dice-audio -- --dice-audio "$(NATIVE_OUT)/.dice-audio"
 	$(NATIVE_BUILD) compile-battle-sfx -- --battle-sfx "$(NATIVE_OUT)/.battle-sfx" --cues 0501,050c,0518,051a,051b,0570,0571,0572,1000
 	$(NATIVE_BUILD) merge-sfx -- --merge-sfx "$(NATIVE_OUT)/.dice-audio/sfx/battle_sfx.zon" "$(NATIVE_OUT)/.battle-sfx/battle_sfx.zon" "$(NATIVE_OUT)/.merged-sfx.zon"
@@ -720,9 +721,9 @@ test: test-game test-kit test-world
 .PHONY: check
 .PHONY: check-research
 check:
-	$(MAKE) build ZIG_BUILD_ARGS=build-journey
+	$(MAKE) build ZIG_BUILD_ARGS='-j2 build-journey test-war-playback'
 	game/zig-out/bin/suikoden-journey --check-content "$(abspath $(CANONICAL_CONTENT))"
-	game/zig-out/bin/suikoden-journey --war-check
+	game/zig-out/bin/suikoden-journey --war-check "$(abspath $(CANONICAL_CONTENT))"
 
 check-research: canonical-assets
 	git diff --check

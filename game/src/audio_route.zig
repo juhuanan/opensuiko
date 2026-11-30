@@ -363,7 +363,8 @@ pub const Scene = enum {
             .title => .none,
             .field => trackForRoom(room_id),
             .battle => if (has_battle) .battle else trackForRoom(room_id),
-            .boss, .duel, .war => if (has_battle) .boss else trackForRoom(room_id),
+            .war => .none,
+            .boss, .duel => if (has_battle) .boss else trackForRoom(room_id),
             .victory, .ending => if (has_battle) .victory else trackForRoom(room_id),
             .defeat => if (has_defeat) .defeat else trackForRoom(room_id),
         };
@@ -375,7 +376,7 @@ pub const Scene = enum {
     }
 
     pub fn usesRegionTrack(self: Scene, selected: Track, field_music: ?Track) bool {
-        if (selected != .none or self == .title) return false;
+        if (selected != .none or self == .title or self == .war) return false;
         // A script can explicitly mute the room by selecting .none.
         return self != .field or field_music == null;
     }

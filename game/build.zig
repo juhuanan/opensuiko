@@ -98,6 +98,16 @@ pub fn build(b: *std.Build) !void {
             .optimize = optimize,
         }),
     });
+    r.addData("war_sound", b.path("src/war_sound.zig"));
+    const war_audio_compiler = b.addExecutable(.{ .name = "suikoden-war-audio", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/compiler/war_playback.zig"),
+        .target = b.graph.host,
+        .optimize = optimize,
+        .imports = r.imports(&.{"war_sound"}),
+    }) });
+    const run_war_audio = b.addRunArtifact(war_audio_compiler);
+    run_war_audio.addPassthruArgs();
+    b.step("compile-war-audio", "Export war music and sound effects to WAV").dependOn(&run_war_audio.step);
     const run_war_package = b.addRunArtifact(special_battle_compiler);
     run_war_package.addArg("war-package");
     run_war_package.addPassthruArgs();
@@ -182,7 +192,7 @@ pub fn build(b: *std.Build) !void {
         .{ "battle_camera", "src/battle_camera.zig", &.{ "battle_sin_cos_data", "fixed_q12" } },
         .{ "hq_state", "src/hq_state.zig", &.{} },
         .{ "campaign_state", "src/campaign_state.zig", &.{} },
-        .{ "war", "src/war.zig", &.{"zon_load"} },
+        .{ "war", "src/war.zig", &.{ "zon_load", "war_sound" } },
         .{ "field_motion", "src/field_motion.zig", &.{} },
         .{ "field_dialogue", "src/field_dialogue.zig", &.{"field_motion"} },
         .{ "field_movement", "src/field_movement.zig", &.{} },
@@ -269,8 +279,9 @@ pub fn build(b: *std.Build) !void {
         .{ "war_content", "src/war_content.zig", &.{ "war_data", "zon_load" } },
         .{ "war_view", "src/war_view.zig", &.{ "war", "war_content", "war_data" } },
         .{ "war_view_platform", "src/war_view_platform.zig", &.{ "raylib", "war", "war_view", "ui" } },
-        .{ "war_audio_platform", "src/war_audio_platform.zig", &.{ "raylib", "war_content" } },
-        .{ "war_mode", "src/war_mode.zig", &.{ "raylib", "raylib_app", "war", "war_session", "war_content", "war_view", "war_view_platform", "war_scenarios_data", "war_manifest_data", "zon_load" } },
+        .{ "settings_platform", "src/settings_platform.zig", &.{ "raylib", "pause_menu" } },
+        .{ "war_audio_platform", "src/war_audio_platform.zig", &.{ "raylib", "war_sound", "zon_load" } },
+        .{ "war_mode", "src/war_mode.zig", &.{ "raylib", "raylib_app", "war", "war_session", "war_content", "war_view", "war_view_platform", "war_audio_platform", "package_host", "settings_platform", "save_file", "war_scenarios_data", "war_manifest_data", "zon_load" } },
         .{ "endings", "src/endings.zig", &.{"zon_load"} },
         .{ "chapters", "tests/evidence/chapters/root.zig", &.{ "event_runtime", "duel", "war", "war_session", "item_ledger", "party_session", "hq", "battle", "field", "endings", "zon_load" } },
         .{ "journey", "src/journey.zig", &.{ "character", "campaign_state", "hq_state", "hq", "new_game", "field", "field_events", "field_dialogue", "field_presentation", "ui_font", "battle", "pause_menu", "recruitment", "party_session", "route", "journey_save", "journey_roster", "journey_battle", "audio_route", "item_ledger", "dice_presentation", "travel_modes", "journey_travel", "item_overload_data", "duel", "war", "war_session", "war_scenarios_data", "endings", "ending_data", "zon_load" } },
@@ -279,7 +290,7 @@ pub fn build(b: *std.Build) !void {
         .{ "engine", "src/engine.zig", &.{"journey"} },
         .{ "journey_boot", "src/journey_boot.zig", &.{ "field", "battle", "engine", "journey", "journey_content", "new_game", "party_content", "package_host", "save_file", "audio_route", "field_audio" } },
         .{ "journey_persistence", "src/journey_persistence.zig", &.{ "engine", "pause_menu" } },
-        .{ "journey_frame", "src/journey_frame.zig", &.{ "journey_clock", "journey_content", "field", "battle", "pause_menu", "raylib", "raylib_app", "platform_recovery", "journey_persistence", "journey", "journey_boot", "game", "audio_route", "ui", "menu_layout", "battle_camera", "world_view", "world", "war_content", "war_view", "war_view_platform", "war_manifest_data", "endings", "zon_load" } },
+        .{ "journey_frame", "src/journey_frame.zig", &.{ "journey_clock", "journey_content", "field", "battle", "pause_menu", "raylib", "raylib_app", "platform_recovery", "journey_persistence", "journey", "journey_boot", "game", "audio_route", "ui", "menu_layout", "battle_camera", "world_view", "world", "war_content", "war_view", "war_view_platform", "war_audio_platform", "settings_platform", "war_manifest_data", "endings", "zon_load" } },
         .{ "opening_launch", "src/campaign/opening_launch.zig", &.{ "opening_start", "opening_assets", "opening", "opening_events", "opening_audience", "field", "field_events", "opening_destination", "opening_save_policy", "opening_dungeon", "opening_battle", "opening_party" } },
         .{ "opening_package", "src/campaign/opening_package.zig", &.{ "opening_launch", "field" } },
         .{ "hq_session", "src/hq_session.zig", &.{ "hq", "journey" } },
@@ -381,6 +392,11 @@ pub fn build(b: *std.Build) !void {
     const embedded_war_tests = b.step("test-embedded-war", "Validate the rules, manifest and resource pool selected for runtime embedding");
     _ = r.addTest(embedded_war_tests, "tests/war_embedded.zig", &.{ "war", "war_content", "war_scenarios_data", "war_manifest_data" }, false);
     _ = r.addTest(test_step, "tests/war_session.zig", &.{ "war", "war_session", "zon_load" }, true);
+    const war_playback_tests = b.step("test-war-playback", "Check war sessions, music routing and effects");
+    _ = r.addTest(war_playback_tests, "tests/war_session.zig", &.{ "war", "war_session", "zon_load" }, true);
+    _ = r.addTest(war_playback_tests, "tests/audio_route.zig", &.{"audio_route"}, true);
+    const war_audio_files = r.addTest(war_playback_tests, "src/war_audio_platform.zig", &.{ "raylib", "war_sound", "zon_load" }, false);
+    war_audio_files.root_module.linkLibrary(raylib.artifact("raylib"));
     _ = r.addTest(test_step, "tests/war_view.zig", &.{ "war", "war_content", "war_view" }, true);
 
     _ = r.addTest(b.step("test-settings", "Check ZON settings persistence"), "tests/settings.zig", &.{"settings"}, false);

@@ -56,17 +56,18 @@ test "region music fallback follows scene ownership and scripted silence" {
     try std.testing.expect(route.Scene.field.usesRegionTrack(route.Scene.field.track(room, true, true), null));
     try std.testing.expect(!route.Scene.field.usesRegionTrack(.none, route.Track.none));
     try std.testing.expect(!route.Scene.field.usesRegionTrack(.wheel, .wheel));
-    for ([_]route.Scene{ .battle, .boss, .victory, .defeat, .duel, .war, .ending }) |scene| {
+    for ([_]route.Scene{ .battle, .boss, .victory, .defeat, .duel, .ending }) |scene| {
         try std.testing.expect(!scene.usesRegionTrack(scene.track(room, true, true), null));
         try std.testing.expect(scene.usesRegionTrack(scene.track(room, false, false), null));
     }
     try std.testing.expect(!route.Scene.title.usesRegionTrack(route.Scene.title.track(room, true, true), null));
+    try std.testing.expect(!route.Scene.war.usesRegionTrack(.none, null));
 }
 
 test "duel, war and ending cues hand off to field or the next mode" {
     const room = "va1_room_2";
     for ([_]route.Scene{ .duel, .war }) |mode| {
-        try std.testing.expectEqual(.boss, mode.track(room, true, true));
+        try std.testing.expectEqual(if (mode == .war) route.Track.none else route.Track.boss, mode.track(room, true, true));
         try std.testing.expect(mode.clearsSoundsFrom(.field));
         try std.testing.expect(mode.clearsSoundsFrom(.boss));
         try std.testing.expect(route.Scene.field.clearsSoundsFrom(mode));

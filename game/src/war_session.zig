@@ -42,6 +42,7 @@ pub const Snapshot = struct {
     updates: u64,
     result: ?war.Result,
     consumed_receipt: ?u64,
+    score: ?war.sound.Score = null,
 };
 
 pub const Input = struct {
@@ -87,6 +88,7 @@ pub const Session = struct {
     target_index: u8 = 0,
     command_index: u8 = 0,
     repeat: Repeat = .{},
+    score: war.sound.Score = .battle,
 
     pub fn init(allocator: std.mem.Allocator, entry: Entry) !Session {
         if (entry.snapshot) |bytes| {
@@ -107,6 +109,7 @@ pub const Session = struct {
             session.target_index = parsed.value.target_index;
             session.command_index = parsed.value.command_index;
             session.consumed_receipt = parsed.value.consumed_receipt;
+            session.score = parsed.value.score orelse if (session.engine.script == null and session.hasAdvantage()) .advantage else .battle;
             return session;
         }
         var scenario = entry.scenario;
@@ -141,7 +144,18 @@ pub const Session = struct {
         }
     }
 
+    fn hasAdvantage(self: *const Session) bool {
+        return self.engine.troops[0] > @as(u64, self.engine.troops[1]) * 2;
+    }
+
+    pub fn takeSounds(self: *Session) war.sound.Batch {
+        const batch = self.engine.sounds;
+        self.engine.sounds.len = 0;
+        return batch;
+    }
+
     pub fn update(self: *Session, input: Input) !void {
+        self.engine.sounds.len = 0;
         const action = self.repeat.advance(input) orelse {
             if (self.engine.phase != .result) try self.engine.tick();
             return;
@@ -157,6 +171,7 @@ pub const Session = struct {
             self.target_index = 0;
             self.command_index = 0;
             self.repeat = .{};
+            self.score = .battle;
             return;
         }
         if (self.engine.phase == .result) return;
@@ -172,6 +187,8 @@ pub const Session = struct {
             }
             return;
         }
+        const previous_team = self.engine.selected_index;
+        const previous_force = [2]u8{ self.engine.sides[0].remaining, self.engine.sides[1].remaining };
         switch (action) {
             .up => self.command_index = (self.command_index + 3) % 4,
             .down => self.command_index = (self.command_index + 1) % 4,
@@ -179,11 +196,28 @@ pub const Session = struct {
             .right => try self.stepTeam(1),
             .target => {},
             .cancel => self.command_index = 0,
-            .confirm => self.engine.issueTeam(self.command_index, self.engine.selected_index) catch |err| switch (err) {
-                error.InvalidWarCommand => return,
-                else => return err,
+            .confirm => {
+                self.engine.issueTeam(self.command_index, self.engine.selected_index) catch |err| switch (err) {
+                    error.InvalidWarCommand => {
+                        self.engine.sounds.add(.invalid);
+                        return;
+                    },
+                    else => return err,
+                };
+                self.engine.sounds.add(.confirm);
+                if (self.engine.sides[0].remaining < previous_force[0] or self.engine.sides[1].remaining < previous_force[1]) {
+                    self.engine.sounds.add(.casualty);
+                    self.engine.sounds.add(.remove_unit);
+                }
+                if (self.hasAdvantage()) self.score = .advantage;
             },
             .restart => unreachable,
+        }
+        switch (action) {
+            .up, .down => self.engine.sounds.add(.cursor),
+            .left, .right => if (self.engine.selected_index != previous_team) self.engine.sounds.add(.cursor),
+            .cancel => self.engine.sounds.add(.cancel),
+            else => {},
         }
         if (self.engine.phase != .result) try self.engine.tick();
     }
@@ -217,6 +251,7 @@ pub const Session = struct {
             .updates = self.engine.updates,
             .result = self.engine.result,
             .consumed_receipt = self.consumed_receipt,
+            .score = self.score,
         };
         return zon.stringifyAlloc(allocator, value);
     }

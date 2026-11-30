@@ -89,8 +89,10 @@ pub fn callTarget(raw: []const u8, at: usize) !u32 {
     return ((pc + 4) & 0xF0000000) | ((instruction & 0x03FFFFFF) << 2);
 }
 
+pub const mainBody = items.mainBody;
+
 pub fn load(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![selector_count]Overlay {
-    const main = try items.mainBody(io, allocator, image);
+    const main = try mainBody(io, allocator, image);
     var overlays: [selector_count]Overlay = undefined;
     for (pins, &overlays, 0..) |contract, *overlay, selector| {
         const row = try read(u32, main, selector_table - items.main_base + selector * 4);

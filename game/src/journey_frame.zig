@@ -1,6 +1,6 @@
 //! Top-level application coordinator for window lifetime, input, fixed-step update, and presentation.
 const std = @import("std");
-const settings_platform = @import("settings_platform.zig");
+const settings_platform = @import("settings_platform");
 const rl = @import("raylib");
 const raylib_app = @import("raylib_app");
 const field = @import("field");

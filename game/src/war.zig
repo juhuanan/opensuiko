@@ -1,4 +1,5 @@
 const std = @import("std");
+pub const sound = @import("war_sound");
 const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-war-rules/4";
@@ -456,6 +457,7 @@ pub const Engine = struct {
     troops: [2]u32,
     rng: Random,
     attempt_id: u64 = 1,
+    sounds: sound.Batch = .{},
     enemy: EnemyState = .{},
     scouted_attack: ?u8 = null,
     ninja_scouts_used: u8 = 0,
@@ -662,9 +664,13 @@ pub const Engine = struct {
                 self.transition(side, index, .retreat);
             }
         }
-        const roll = self.rng.next() % 8192;
-        const message: i32 = if (roll == 1) 0x59B else if (roll < 2) 0x59A else 0x59C;
-        self.emit(.{ .kind = .message, .side = side, .index = index, .amount = message, .x = unit.x, .y = unit.y });
+        // WAR_GARA 0x80015FDC uses the quotient. Only cases 0, 1 and 2 key a voice.
+        switch (self.rng.next() / 8191) {
+            0 => self.sounds.add(.melee_a),
+            1 => self.sounds.add(.melee_b),
+            2 => self.sounds.add(.melee_c),
+            else => {},
+        }
         if (side == 0 and index == 0) {
             self.moveEffect(0, index, @intCast(self.scenario.initial.scenario_parameter), 150);
         } else {
@@ -765,6 +771,7 @@ pub const Engine = struct {
                         unit.y +%= unit.target_y;
                         unit.counter -%= 1;
                         if (unit.counter <= 0) {
+                            self.sounds.add(.ranged);
                             self.emit(.{ .kind = .effect, .side = side, .index = index, .x = unit.x, .y = unit.y });
                             const delay = self.rng.next() % 1057 + 60;
                             unit.counter = @intCast(delay);
@@ -811,9 +818,10 @@ pub const Engine = struct {
                                             target = @intCast(self.rng.next() % self.sides[other].remaining);
                                         }
                                         self.emit(.{ .kind = .effect, .side = other, .index = target, .x = opponents[target].x + 6, .y = opponents[target].y + 16 });
+                                        self.sounds.add(.impact);
                                     }
                                 } else if (self.sides[1 - side].remaining == 0) {
-                                    self.emit(.{ .kind = .message, .side = side, .index = index, .amount = 0x5A0 });
+                                    if (side == 0) self.sounds.add(.retire);
                                 }
                             }
                             if (unit.counter == 0) self.transition(side, index, .move);

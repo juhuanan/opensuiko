@@ -11,12 +11,12 @@ pub const native_content_only = true;
 
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
-    if (args.len == 2 and std.mem.eql(u8, args[1], "--war-check")) {
-        try war_mode.check(init);
+    if ((args.len == 2 or args.len == 3) and std.mem.eql(u8, args[1], "--war-check")) {
+        try war_mode.check(init, if (args.len == 3) args[2] else null);
         return;
     }
-    if ((args.len == 2 or args.len == 3) and std.mem.eql(u8, args[1], "--war")) {
-        try war_mode.run(init, if (args.len == 3) args[2] else null);
+    if ((args.len >= 2 and args.len <= 4) and std.mem.eql(u8, args[1], "--war")) {
+        try war_mode.run(init, if (args.len >= 3) args[2] else null, if (args.len == 4) args[3] else null);
         return;
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "--check-content")) {

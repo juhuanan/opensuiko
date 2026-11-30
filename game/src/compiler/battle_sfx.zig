@@ -209,6 +209,7 @@ pub const ExportOutput = struct {
 
 fn slotTwoBank(request: u16) ?u16 {
     return switch (request) {
+        0x59a...0x59c, 0x5a0 => 0x48,
         dwarf_trail_first_cue...dwarf_trail_wings => dwarf_trail_bank_request,
         vault_boar_attack => dwarf_vault_bank_request,
         dice_landing => dice_landing_bank_request,

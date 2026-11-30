@@ -1,91 +1,134 @@
 const std = @import("std");
 const rl = @import("raylib");
-const content = @import("war_content");
+const sound = @import("war_sound");
+const zon = @import("zon_load");
 
 pub const Platform = struct {
-    wave: rl.Wave,
-    sample_bytes: []const content.Sample,
-    device: bool = false,
-    current: ?rl.Sound = null,
-    music: [3]?rl.Music = @splat(null),
-    active_music: ?usize = null,
+    const Music = struct { stream: ?rl.Music, restart_ticks: u32, volume: u8 };
+    music: [std.enums.values(sound.Score).len]Music = @splat(.{ .stream = null, .restart_ticks = 0, .volume = 0 }),
+    effects: [std.enums.values(sound.Cue).len]?rl.Sound = @splat(null),
+    transport: sound.Transport = .{},
 
-    pub fn open(init: std.process.Init, path: []const u8, audio: content.Audio) !Platform {
-        const filename = try std.fs.path.joinZ(init.gpa, &.{ path, "banks/WAR.wav" });
-        defer init.gpa.free(filename);
-        var self: Platform = .{
-            .wave = try rl.loadWave(filename),
-            .sample_bytes = audio.samples,
+    pub fn openForPlayback(io: std.Io, allocator: std.mem.Allocator, root: []const u8, device: bool) !Platform {
+        return open(io, allocator, root, device) catch |err| switch (err) {
+            error.WarAudioNotInstalled => {
+                if (device) std.log.warn("War audio is missing from the content package. Use compile-war-audio to add audio/war.", .{});
+                return .{};
+            },
+            else => return err,
         };
+    }
+
+    /// Headless checks traverse exactly the same package and WAV validation path.
+    pub fn open(io: std.Io, allocator: std.mem.Allocator, root: []const u8, device: bool) !Platform {
+        const folder = try std.fs.path.join(allocator, &.{ root, "audio/war" });
+        defer allocator.free(folder);
+        var dir = std.Io.Dir.cwd().openDir(io, folder, .{}) catch |err| switch (err) {
+            error.FileNotFound => return error.WarAudioNotInstalled,
+            else => return err,
+        };
+        defer dir.close(io);
+        const bytes = try dir.readFileAlloc(io, "war.zon", allocator, .limited(16384));
+        defer allocator.free(bytes);
+        const parsed = try zon.parseFromSlice(sound.Manifest, allocator, bytes, .{});
+        defer parsed.deinit();
+        try parsed.value.validate();
+        var self: Platform = .{};
         errdefer self.deinit();
-        rl.initAudioDevice();
-        self.device = rl.isAudioDeviceReady();
-        if (!self.device) return error.AudioDeviceUnavailable;
-        for (audio.xa2.channels) |channel| {
-            const music_path = try std.fs.path.joinZ(init.gpa, &.{ path, channel.path });
-            defer init.gpa.free(music_path);
-            self.music[channel.index] = try rl.loadMusicStream(music_path);
-            self.music[channel.index].?.looping = false;
+        for (parsed.value.tracks, &self.music) |track, *music| {
+            const name = sound.filename(@backingInt(track.score));
+            try verify(io, allocator, dir, &name, track.file, 37800);
+            music.* = .{ .stream = null, .restart_ticks = track.restart_ticks, .volume = track.volume };
+            if (device) {
+                const path = try std.fs.path.joinZ(allocator, &.{ folder, &name });
+                defer allocator.free(path);
+                var stream = try rl.loadMusicStream(path);
+                stream.looping = false;
+                music.stream = stream;
+            }
+        }
+        for (parsed.value.effects, &self.effects) |effect, *voice| {
+            const name = sound.filename(@backingInt(effect.cue));
+            try verify(io, allocator, dir, &name, effect.file, 44100);
+            if (device) {
+                const path = try std.fs.path.joinZ(allocator, &.{ folder, &name });
+                defer allocator.free(path);
+                voice.* = try rl.loadSound(path);
+            }
         }
         return self;
     }
 
+    fn verify(io: std.Io, allocator: std.mem.Allocator, dir: std.Io.Dir, name: []const u8, file: sound.File, rate: u32) !void {
+        const bytes = try dir.readFileAlloc(io, name, allocator, .limited(@as(usize, file.frames) * 4 + 45));
+        defer allocator.free(bytes);
+        file.check(bytes, rate) catch |err| {
+            std.log.err("audio/war/{s}: {s}", .{ name, @errorName(err) });
+            return err;
+        };
+    }
+
+    fn musicForScore(self: *Platform, score: sound.Score) *Music {
+        return &self.music[@backingInt(score) - @backingInt(sound.Score.battle)];
+    }
+
+    pub fn update(self: *Platform, session: anytype, volume: f32, effects_volume: f32) void {
+        const request: sound.Request = .{ .selector = session.engine.scenario.selector, .attempt = session.engine.attempt_id, .score = session.score };
+        const previous = self.transport.active;
+        const music = self.musicForScore(request.score);
+        const batch = session.takeSounds();
+        if (music.restart_ticks == 0) return;
+        const action = self.transport.advance(request, music.restart_ticks);
+        if (action != .playing) {
+            if (action == .start) for (self.effects) |voice| {
+                if (voice) |playing| rl.stopSound(playing);
+            };
+            if (previous) |old| if (self.musicForScore(old.score).stream) |stream| rl.stopMusicStream(stream);
+            if (music.stream) |stream| {
+                rl.seekMusicStream(stream, 0);
+                rl.playMusicStream(stream);
+            }
+        }
+        if (music.stream) |stream| {
+            rl.setMusicVolume(stream, volume * @as(f32, @floatFromInt(music.volume)) / 127);
+            rl.updateMusicStream(stream);
+        }
+        for (self.effects) |voice| if (voice) |playing| {
+            rl.setSoundVolume(playing, effects_volume);
+        };
+        for (batch.slice()) |cue| {
+            if (self.effects[std.enums.EnumIndexer(sound.Cue).indexOf(cue)]) |playing| {
+                rl.stopSound(playing);
+                rl.playSound(playing);
+            }
+        }
+    }
+
     pub fn deinit(self: *Platform) void {
-        if (self.current) |sound| {
-            rl.stopSound(sound);
-            rl.unloadSound(sound);
-        }
-        for (self.music) |stream| if (stream) |music| {
-            rl.stopMusicStream(music);
-            rl.unloadMusicStream(music);
+        for (self.effects) |voice| if (voice) |playing| {
+            rl.stopSound(playing);
+            rl.unloadSound(playing);
         };
-        if (self.device) rl.closeAudioDevice();
-        rl.unloadWave(self.wave);
-        self.* = undefined;
-    }
-
-    fn range(self: *const Platform, index: u16) !struct { start: usize, end: usize } {
-        if (index >= self.sample_bytes.len) return error.UnknownWarAudioSample;
-        var start: usize = 0;
-        for (self.sample_bytes[0..index]) |size| start += size * 28;
-        return .{ .start = start, .end = start + self.sample_bytes[index] * 28 };
-    }
-
-    pub fn stopXa(self: *Platform) void {
-        if (self.active_music) |index| {
-            rl.stopMusicStream(self.music[index].?);
-            self.active_music = null;
-        }
-    }
-
-    pub fn playXa(self: *Platform, index: usize) !void {
-        if (index >= self.music.len or self.music[index] == null) return error.UnknownWarAudioChannel;
-        self.stopXa();
-        rl.playMusicStream(self.music[index].?);
-        self.active_music = index;
-    }
-
-    pub fn playSample(self: *Platform, index: u16) !void {
-        self.stopXa();
-        const bounds = try self.range(index);
-        if (self.current) |sound| {
-            rl.stopSound(sound);
-            rl.unloadSound(sound);
-            self.current = null;
-        }
-        const samples = @as([*]i16, @ptrCast(@alignCast(self.wave.data))) + bounds.start;
-        const event_wave: rl.Wave = .{
-            .frameCount = @intCast(bounds.end - bounds.start),
-            .sampleRate = self.wave.sampleRate,
-            .sampleSize = self.wave.sampleSize,
-            .channels = self.wave.channels,
-            .data = samples,
+        for (self.music) |music| if (music.stream) |stream| {
+            rl.stopMusicStream(stream);
+            rl.unloadMusicStream(stream);
         };
-        self.current = rl.loadSoundFromWave(event_wave);
-        rl.playSound(self.current.?);
-    }
-
-    pub fn update(self: *Platform) void {
-        if (self.active_music) |index| rl.updateMusicStream(self.music[index].?);
+        self.* = .{};
     }
 };
+
+test "older packages can enter war and incomplete audio packages report errors" {
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = try tmp.dir.realPath(io, &path);
+    const root = path[0..len];
+    try std.testing.expectError(error.WarAudioNotInstalled, Platform.open(io, allocator, root, false));
+    var legacy = try Platform.openForPlayback(io, allocator, root, false);
+    defer legacy.deinit();
+    try std.testing.expectEqual(0, legacy.music[0].restart_ticks);
+    try tmp.dir.createDirPath(io, "audio/war");
+    try std.testing.expectError(error.FileNotFound, Platform.openForPlayback(io, allocator, root, false));
+}
