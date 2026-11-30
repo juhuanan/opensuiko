@@ -1368,7 +1368,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, reco
                     try appendGraphHeroPlacement(allocator, ctx.grid, &cmds, x, y);
                     continue;
                 }
-                if (callback_scene == .manor_reposition) {
+                if (callback_scene == .manor_reposition or callbacks.manorRuneResidentPlacement(callback_scene, args)) {
                     const ctx = motion orelse return error.UnsupportedScript;
                     if (args.len != 3 or args[0] >= 3) return error.UnsupportedScript;
                     if (args[1] != 1) {
@@ -2330,6 +2330,21 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, reco
                     try put(allocator, &battle, "battle", try str(allocator, if (selector == 0) "va2_rescue_pair" else "va2_rescue_squad"));
                     try put(allocator, &battle, "defeat_ends_run", boolean(true));
                     try add(allocator, &cmds, .{ .object = battle });
+                    // Each squad's constructor requires its battle flag to be clear.
+                    // Retire those residents after a victory, before field movement resumes.
+                    if (i == 0) return error.UnsupportedScript;
+                    const write_index = if (graph.instructions[i - 1].row.op == 0x0A and i >= 2) i - 2 else i - 1;
+                    const write = graph.instructions[write_index].row;
+                    if (write.op != 9 or write.operands.len != 2 or write.operands[0] != 46 or write.operands[1] == 0)
+                        return error.UnsupportedScript;
+                    const present = [_]u8{ 8, write.operands[0], write.operands[1], 6 };
+                    for (ctx.entities, 0..) |resident, entity_index| {
+                        if (!resident.constructsActor() or !std.mem.startsWith(u8, sourceTail(data, resident.stream_offsets[0]), &present)) continue;
+                        const actor = try std.fmt.allocPrint(allocator, "{s}_actor_{d:0>2}_{d:0>3}", .{ room, entity_index, resident.id });
+                        var release = try command(allocator, "release_actor");
+                        try put(allocator, &release, "actor", try str(allocator, actor));
+                        try add(allocator, &cmds, .{ .object = release });
+                    }
                     continue;
                 }
                 if (rockland_script and index >= 35) {

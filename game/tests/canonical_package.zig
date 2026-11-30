@@ -3123,6 +3123,11 @@ fn walkTo(allocator: std.mem.Allocator, state: *journey.State, target_room: ?[]c
     defer allocator.free(move_dir);
     const queue = try allocator.alloc(usize, total);
     defer allocator.free(queue);
+    // Journey also tests resident occupancy when it attempts a step. Remember
+    // rejected directions until a field event changes the room's population.
+    const blocked = try allocator.alloc(std.EnumSet(field.Direction), total);
+    defer allocator.free(blocked);
+    @memset(blocked, .empty);
 
     const dx = [_]i32{ 0, 0, -1, 1 };
     const dy = [_]i32{ 1, -1, 0, 0 };
@@ -3156,6 +3161,7 @@ fn walkTo(allocator: std.mem.Allocator, state: *journey.State, target_room: ?[]c
             const cx: i32 = @intCast(cur % cols);
             const cy: i32 = @intCast(cur / cols);
             for (dx, dy, 0..) |ox, oy, d| {
+                if (blocked[cur].contains(dirs[d])) continue;
                 var pushed: ?field.Point = null;
                 if (route_scripts) |rooms| if (state.field_state.progress.story.scenario) |*story| {
                     pushed = rooms.ordinaryPushAt(room.id, story, @intCast(state.combat.partyCount()), &state.field_state.local_flags.values, state.field_state.progress.money, cx, cy, dirs[d]);
@@ -3228,7 +3234,17 @@ fn walkTo(allocator: std.mem.Allocator, state: *journey.State, target_room: ?[]c
         for (steps.items, 0..) |dir, step_idx| {
             if (state.field_state.room != start_room_idx or state.mode != .field) break;
             if (target_room == null and state.field_state.x == target_x and state.field_state.y == target_y) break;
+            const before = field.Point{ .x = state.field_state.x, .y = state.field_state.y };
             const event_ran = try walkStep(state, dir, choices, &choice_cursor);
+            if (event_ran) @memset(blocked, .empty);
+            if (!event_ran and state.field_state.room == start_room_idx and state.mode == .field and state.party_selection == null and
+                state.field_state.x == before.x and state.field_state.y == before.y)
+            {
+                const cell: usize = @intCast(@divExact(before.y, 8) * @as(i32, @intCast(cols)) + @divExact(before.x, 8));
+                blocked[cell].insert(dir);
+                replan = true;
+                break;
+            }
             if (target_room) |want| {
                 if (std.mem.eql(u8, currentRoomName(state), want) and state.field_event == null) break;
             }
@@ -3683,6 +3699,10 @@ test "canonical O02 live movement traverses palace, halls, town exits, mansion, 
     // Secret basement route: va1_room_1_e24 -> va1_room_16 -> va1_room_1 when scenario[4]&(64|8) set inside mansion.
     // (Setting both bits in va1_room_0 fires va1_room_0_e40 which clears scenario[4]&64 before entering va1_room_1.)
     try walkTo(allocator, &state, "va1_room_1", 1040, 352, &.{});
+    // The ambush follows the family dinner. Pahn's earlier conversation has
+    // ended, and he is still in the party when the Soul Eater scene begins.
+    setScenarioBit(&state, 1, 16);
+    try state.joinPartyMember(state.party_catalog.?, state.party_bindings, "pahn");
     setScenarioBit(&state, 4, 64 | 8);
     _ = try state.tickWithFieldEvents(.{}, .{});
     _ = try drainFieldEvent(&state, &.{0});
@@ -3693,7 +3713,12 @@ test "canonical O02 live movement traverses palace, halls, town exits, mansion, 
     _ = try state.tickWithFieldEvents(.{}, .{});
     _ = try drainFieldEvent(&state, &.{});
     try std.testing.expectEqualStrings("va1_room_1", currentRoomName(&state));
-    try walkTo(allocator, &state, "va1_room_0", 176, 384, &.{});
+    // The basement returns the hero to the bedroom side of Pahn.
+    try walkTo(allocator, &state, null, 72, 184, &.{});
+    try interactFacing(&state, .down, &.{ 0, 0 });
+    try std.testing.expect(scenarioBitSet(&state, 5, 8));
+    try walkTo(allocator, &state, "va1_room_0", 176, 384, &.{1});
+    try std.testing.expectEqualStrings("va1_room_0", currentRoomName(&state));
 
     // World map -> Rockland (va2_room_0 <-> va2_room_3) -> World map -> Gregminster.
     try walkTo(allocator, &state, "world_a", 720, 872, &.{});
@@ -4087,7 +4112,7 @@ fn finishBattleWithInput(state: *journey.State, strategy: enum { free_will, defe
                 .intro, .confirm_round, .victory, .escaped, .defeat => .{ .confirm = true },
                 .loot => .{ .cancel = true },
                 .confirm_leave_loot => if (state.combat.yes) .{ .confirm = true } else .{ .right = true },
-                .resolving => .{},
+                .entering, .resolving => .{},
                 else => break,
             },
         };
@@ -4122,6 +4147,9 @@ fn finishBattleWithInput(state: *journey.State, strategy: enum { free_will, defe
 fn freeRocklandPrisoners(allocator: std.mem.Allocator, state: *journey.State) !void {
     try walkTo(allocator, state, "va2_room_0", 8, 232, &.{});
     try std.testing.expectEqualStrings("va2_room_0", currentRoomName(state));
+    // The west passage lands inside the stockade. The front door leads to the same room.
+    try std.testing.expectEqual(@as(i32, 312), state.field_state.x);
+    try std.testing.expectEqual(@as(i32, 128), state.field_state.y);
     try walkTo(allocator, state, null, 232, 80, &.{});
     try interactFacing(state, .up, &.{});
     try std.testing.expect(scenarioBitSet(state, 7, 8));
@@ -4346,24 +4374,20 @@ test "canonical O04 and B16 party joins/leaves commit in source order and soul e
         try walkTo(allocator, &state, null, 184, 368, &.{});
         try expectPartyOrder(&state, &.{ "hero", "gremio", "pahn", "cleo", "ted" });
 
-        // Seed the completed Rockland audience and return, then e39 commits Ted leave.
+        // Seed the Rockland audience, Mt. Seifu victory and mission report before Ted leaves.
         setScenarioBit(&state, 3, 32);
-        setScenarioBit(&state, 4, 2);
+        setScenarioBit(&state, 4, 1 | 2);
         try walkTo(allocator, &state, "va1_room_0", 176, 384, &.{});
         _ = try state.tickWithFieldEvents(.{}, .{});
         _ = try drainFieldEvent(&state, &.{});
         try expectPartyOrder(&state, &.{ "hero", "gremio", "pahn", "cleo" });
 
-        // Advance Hero 6 levels (matching early campaign growth past magic_thresholds[0][0] == 15)
-        // so tier-0 Soul Eater charge slot is ready when Ted passes the rune.
-        for (0..6) |_| {
-            var rolls: [7]u15 = undefined;
-            for (&rolls) |*roll| roll.* = state.combat.roll();
-            state.combat.levelUp(0, rolls);
-        }
+        // This checkpoint skips the Mt. Seifu battles. Give the returning party
+        // the same early growth so Hero can cast and his companions can travel.
+        for (0..state.combat.partyCount()) |member| try trainMember(&state, member, 7);
         state.field_state.progress = state.combat.progress;
 
-        // Re-enter va1_room_1 under Imperial ambush (scenario[4]|=8, scenario[5]|=1|128 -> e32 places Ted at 72, 200 and sets scenario[5]|=4):
+        // Re-enter under the Imperial ambush. The conversation about Ted is reached through Pahn at (72, 200).
         // va1_room_1_e08_interaction commits Pahn leave and grants Soul Eater to Hero (B16); scenario[5]&128 spawns Viktor.
         setScenarioBit(&state, 4, 8);
         setScenarioBit(&state, 5, 1 | 128);
@@ -4372,6 +4396,14 @@ test "canonical O04 and B16 party joins/leaves commit in source order and soul e
         // Refuse first prompt ("No."), then accept both ("What is it, Ted?" + "I'll take it,Ted.Don't worry.").
         try interactFacing(&state, .up, &.{ 1, 0, 0 });
         try expectPartyOrder(&state, &.{ "hero", "gremio", "cleo" });
+
+        // VA1.BIN's rune scene moves the three residents before the return to the front hall.
+        const rooms = state.room_battles.?;
+        const binding = rooms.bindingFor(currentRoomName(&state)).?;
+        const visit = rooms.settledForVisit(binding, state.field_state.room_entries).?;
+        for ([_]u8{ 6, 5, 9 }, [_]field.Point{ .{ .x = 216, .y = 328 }, .{ .x = 208, .y = 272 }, .{ .x = 160, .y = 272 } }) |entity, point| {
+            try std.testing.expectEqual(point, binding.interactionPosition(entity, &visit.state).?);
+        }
 
         const granted_rune = state.combat.rune(0) orelse return error.MissingSoulEater;
         try std.testing.expectEqualStrings("soul_eater", granted_rune.id);
@@ -4535,7 +4567,7 @@ test "canonical O04 and B16 party joins/leaves commit in source order and soul e
         _ = try reloaded.tickWithFieldEvents(.{ .field = .{ .action = true, .direction = .up } }, .{});
         _ = try drainFieldEvent(&reloaded, &.{});
         try std.testing.expectEqualStrings("va3_room_1", currentRoomName(&reloaded));
-        try walkTo(allocator, &reloaded, null, 144, 288, &.{});
+        try walkTo(allocator, &reloaded, null, 152, 288, &.{});
         const before_odessa = try journey.Snapshot.capture(reloaded);
         try interactFacing(&reloaded, .left, &.{0});
         try std.testing.expect(scenarioBitSet(&reloaded, 8, 1));
@@ -4546,10 +4578,10 @@ test "canonical O04 and B16 party joins/leaves commit in source order and soul e
         try std.testing.expect(scenarioBitSet(&reloaded, 7, 128));
         try std.testing.expect(!scenarioBitSet(&reloaded, 8, 1));
         try expectPartyOrder(&reloaded, &.{ "hero", "gremio", "cleo", "viktor" });
-        try walkTo(allocator, &reloaded, null, 144, 288, &.{});
+        try walkTo(allocator, &reloaded, null, 152, 288, &.{});
         try interactFacing(&reloaded, .left, &.{1});
         try std.testing.expect(!scenarioBitSet(&reloaded, 8, 1));
-        try walkTo(allocator, &reloaded, null, 144, 288, &.{});
+        try walkTo(allocator, &reloaded, null, 152, 288, &.{});
         try interactFacing(&reloaded, .left, &.{0});
         try std.testing.expect(scenarioBitSet(&reloaded, 8, 1));
         try expectPartyOrder(&reloaded, &.{ "hero", "gremio", "cleo", "viktor", "odessa" });
@@ -4598,11 +4630,11 @@ test "canonical O04 and B16 party joins/leaves commit in source order and soul e
         try journey.restore(io, allocator, temp.dir, &reloaded);
         reloaded.bind();
         try std.testing.expect(scenarioBitSet(&reloaded, 8, 8));
-        try walkTo(allocator, &reloaded, null, 240, 176, &.{});
+        try walkTo(allocator, &reloaded, null, 232, 176, &.{});
         try interactFacing(&reloaded, .right, &.{});
         try std.testing.expect(scenarioBitSet(&reloaded, 8, 16));
         try std.testing.expect(!scenarioBitSet(&reloaded, 8, 64));
-        try walkTo(allocator, &reloaded, null, 296, 176, &.{});
+        try walkTo(allocator, &reloaded, null, 304, 176, &.{});
         const before_morning_money = reloaded.field_state.progress.money;
         for (reloaded.combat.progress.party.items()) |member| {
             member.hp = 1;
@@ -4679,7 +4711,7 @@ test "canonical O04 and B16 party joins/leaves commit in source order and soul e
         try std.testing.expectEqual(@as(i32, 328), reloaded.field_state.y);
         try std.testing.expect(!scenarioBitSet(&reloaded, 9, 4));
         try std.testing.expect(!scenarioBitSet(&reloaded, 9, 8));
-        try walkTo(allocator, &reloaded, null, 288, 280, &.{});
+        try walkTo(allocator, &reloaded, null, 296, 280, &.{});
         const before_odessa_night = try journey.Snapshot.capture(reloaded);
         const night_choices = [_][]const u8{ &.{ 0, 0 }, &.{ 0, 1 }, &.{ 1, 0 }, &.{ 1, 1, 0 }, &.{ 1, 1, 1 } };
         for (night_choices) |choices| {
@@ -4761,6 +4793,24 @@ test "canonical O04 and B16 party joins/leaves commit in source order and soul e
         try std.testing.expectEqual(@as(i32, 464), reloaded.field_state.y);
         try stepToCoord(&reloaded, .up);
         try std.testing.expectEqual(@as(i32, 464), reloaded.field_state.y);
+        // Recover from the pass and buy supplies before entering the hideout raid.
+        try walkThroughEncounters(allocator, &reloaded, "va2_room_0", 832, 408, &.{}, .retreat);
+        try walkTo(allocator, &reloaded, "va2_room_4", 288, 544, &.{});
+        try walkTo(allocator, &reloaded, null, 112, 272, &.{});
+        try interactFacing(&reloaded, .up, &.{0});
+        for (0..60) |_| _ = try reloaded.tickWithFieldEvents(.{}, .{});
+        for (reloaded.combat.progress.party.items()) |member| {
+            try std.testing.expectEqual(member.max_hp, member.hp);
+            try std.testing.expectEqual(member.max_rune_charges, member.rune_charges);
+        }
+        try walkTo(allocator, &reloaded, "va2_room_0", 120, 368, &.{});
+        try walkTo(allocator, &reloaded, "va2_room_5", 544, 512, &.{});
+        try walkTo(allocator, &reloaded, null, 184, 240, &.{});
+        try interactService(&reloaded, .up);
+        for (0..reloaded.combat.partyCount()) |member| try buyStockItem(&reloaded, .medicine, member);
+        _ = try reloaded.tickWithFieldEvents(.{ .field = .{ .cancel = true } }, .{});
+        try walkTo(allocator, &reloaded, "va2_room_0", 184, 368, &.{});
+        try walkTo(allocator, &reloaded, "world_a", 608, 624, &.{});
         try enterLenankampHideout(allocator, &reloaded);
         _ = try reloaded.tickWithFieldEvents(.{}, .{});
         _ = try drainFieldEvent(&reloaded, &.{});
@@ -5740,7 +5790,7 @@ test "canonical continuous New Game story through full and partial-roster credit
     try walkTo(allocator, &state, null, 448, 80, &.{});
     try interactFacing(&state, .up, &.{});
     try std.testing.expectEqualStrings("va3_room_1", currentRoomName(&state));
-    try walkTo(allocator, &state, null, 144, 288, &.{});
+    try walkTo(allocator, &state, null, 152, 288, &.{});
     try interactFacing(&state, .left, &.{0});
     try std.testing.expect(scenarioBitSet(&state, 8, 1));
     try expectPartyOrder(&state, &.{ "hero", "gremio", "cleo", "viktor", "odessa" });
@@ -5751,10 +5801,10 @@ test "canonical continuous New Game story through full and partial-roster credit
     _ = try state.tickWithFieldEvents(.{}, .{});
     _ = try drainFieldEvent(&state, &.{1});
     try std.testing.expect(scenarioBitSet(&state, 8, 8));
-    try walkTo(allocator, &state, null, 240, 176, &.{});
+    try walkTo(allocator, &state, null, 232, 176, &.{});
     try interactFacing(&state, .right, &.{});
     try std.testing.expect(scenarioBitSet(&state, 8, 16));
-    try walkTo(allocator, &state, null, 296, 176, &.{});
+    try walkTo(allocator, &state, null, 304, 176, &.{});
     try interactFacing(&state, .left, &.{});
     _ = try state.tickWithFieldEvents(.{}, .{});
     _ = try drainFieldEvent(&state, &.{});
@@ -5774,7 +5824,7 @@ test "canonical continuous New Game story through full and partial-roster credit
     try walkTo(allocator, &state, null, 96, 112, &.{});
     try interactFacing(&state, .up, &.{0});
     try std.testing.expect(scenarioBitSet(&state, 9, 2));
-    try walkTo(allocator, &state, null, 288, 280, &.{});
+    try walkTo(allocator, &state, null, 296, 280, &.{});
     try interactFacing(&state, .left, &.{ 0, 0 });
     _ = try state.tickWithFieldEvents(.{}, .{});
     _ = try drainFieldEvent(&state, &.{});
@@ -7736,7 +7786,7 @@ test "canonical Pahn duel aftermath returns to the right castle tier" {
     }
 }
 
-fn trainDuelMember(state: *journey.State, member: usize, target: u8) !void {
+fn trainMember(state: *journey.State, member: usize, target: u8) !void {
     const level = state.combat.characterAt(member).level;
     for (0..target -| level) |step| {
         var rolls: [7]u15 = undefined;
@@ -7757,7 +7807,7 @@ test "canonical Pahn duel outcomes return to Toran through ordinary inputs" {
         defer state.deinitActiveModes();
         try state.joinPartyMember(state.party_catalog.?, state.party_bindings, "pahn");
         try expectPartyOrder(&state, &.{ "hero", "pahn" });
-        if (prepared) try trainDuelMember(&state, 1, 75);
+        if (prepared) try trainMember(&state, 1, 75);
         state.combat.progress.story.scenario.?.markCharacterLoaded(6);
         state.combat.progress.story.scenario.?.castle_tier = 2;
         state.combat.progress.story.recruitment_tier = 2;
@@ -11557,7 +11607,7 @@ test "canonical duel art presentation and headless battle duel war transitions" 
 
     try baseline.apply(&state);
     try state.joinPartyMember(state.party_catalog.?, state.party_bindings, "pahn");
-    try trainDuelMember(&state, 1, 75);
+    try trainMember(&state, 1, 75);
     state.combat.progress.story.scenario.?.markCharacterLoaded(6);
     state.combat.progress.story.scenario.?.castle_tier = 2;
     state.combat.progress.story.recruitment_tier = 2;

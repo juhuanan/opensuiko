@@ -502,6 +502,12 @@ pub fn siegeInitGuard(guard: []const u8) bool {
     return std.mem.startsWith(u8, guard, &.{ 7, 0xD3, 8, 8, 0xD3, 0x10, 6 });
 }
 
+pub fn manorRuneResidentPlacement(scene: ?CallbackScene, operands: []const u8) bool {
+    // The rune scene moves the same three residents as the ambush.
+    return scene == .manor_rune and operands.len == 3 and operands[0] < 3 and
+        (operands[1] == 1 or operands[1] == 2);
+}
+
 pub fn callbackSceneSourceOnly(scene: CallbackScene, instruction: region.FieldInstruction) bool {
     if (scene == .milich_town_choice or scene == .milich_town_reply) return switch (instruction.row.op) {
         0, 0x11, 0x32, 0x33, 0x3A => true,
@@ -626,8 +632,9 @@ pub fn callbackSceneSourceOnly(scene: CallbackScene, instruction: region.FieldIn
     };
     if (earlyManorProjection(scene)) return switch (instruction.row.op) {
         0, 6, 8, 0x11, 0x26, 0x30, 0x31, 0x32, 0x33, 0x3A, 0x41, 0x4D => true,
-        7 => scene != .manor_reposition and !(instruction.row.operands.len == 3 and instruction.row.operands[0] == 0x80 and
-            (scene == .manor_rune or scene == .manor_ted_choice)),
+        7 => scene != .manor_reposition and !manorRuneResidentPlacement(scene, instruction.row.operands) and
+            !(instruction.row.operands.len == 3 and instruction.row.operands[0] == 0x80 and
+                (scene == .manor_rune or scene == .manor_ted_choice)),
         0x42 => scene == .manor_departure,
         0x3D => scene == .manor_rune and instruction.callback == .cursor_only and std.mem.eql(u8, instruction.row.operands, &.{ 0, 16, 10, 11 }),
         else => false,
