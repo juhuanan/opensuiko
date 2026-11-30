@@ -52,9 +52,13 @@ pub const Summary = struct {
     status: enum { empty, ready, backup, damaged, future } = .empty,
     name: Label = .{},
     scene: []const u8 = "",
-    leader: []const u8 = "",
+    leader_bytes: [@import("field").game_state.Member.max_name_bytes]u8 = @splat(0),
     level: u8 = 0,
     seconds: u64 = 0,
+
+    pub fn leaderName(self: *const Summary) []const u8 {
+        return std.mem.sliceTo(&self.leader_bytes, 0);
+    }
 };
 pub fn emptySummaries() [count]Summary {
     var result: [count]Summary = @splat(.{});

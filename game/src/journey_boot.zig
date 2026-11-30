@@ -6,11 +6,13 @@ const battle = @import("battle");
 const engine = @import("engine");
 const journey = @import("journey");
 const journey_content = @import("journey_content");
-const opening = @import("opening");
-const opening_data = @import("opening_data");
+const new_game = @import("new_game");
 const party_content = @import("party_content");
 const package_host = @import("package_host");
 const saves = @import("save_file");
+const audio_route = @import("audio_route");
+const field_audio = @import("field_audio");
+pub const ParsedSeed = new_game.Parsed;
 
 pub const Boot = struct {
     allocator: std.mem.Allocator,
@@ -18,7 +20,7 @@ pub const Boot = struct {
     save_path: ?[]u8,
     bundle: journey_content.Bundle,
     party: ?party_content.Content,
-    opening_seed: ?opening.ParsedContent = null,
+    seed: ?new_game.Parsed = null,
     hero_name_override: ?[]u8 = null,
     members: []battle.Member,
     state: engine.State,
@@ -28,19 +30,33 @@ pub const Boot = struct {
     }
 
     pub fn newStateNamed(self: *Boot, hero_name: ?[]const u8) !engine.State {
-        const start: engine.State.Start = if (self.opening_seed) |seed| blk: {
-            var hero = seed.value.hero;
-            if (hero_name) |custom| {
-                if (custom.len != 0) {
-                    const duped = try self.allocator.dupe(u8, custom);
-                    if (self.hero_name_override) |old| self.allocator.free(old);
-                    self.hero_name_override = duped;
-                    hero.member.name = duped;
-                }
-            }
-            break :blk .{ .opening = .{ .hero = hero, .money = seed.value.money } };
-        } else .episode;
+        const seed = (self.seed orelse return error.MissingNewGameSeed).value;
+        var hero = seed.hero;
+        const name = if (hero_name) |custom| if (custom.len != 0) try self.allocator.dupe(u8, custom) else null else null;
+        errdefer if (name) |owned| self.allocator.free(owned);
+        if (name) |owned| hero.member.name = owned;
+        try hero.validate();
+        const state = try self.initialize(.{ .opening = .{ .hero = hero, .money = seed.money } });
+        switch (seed.story_defaults) {
+            .field_programs => if (state.field_state.progress.story.scenario == null) return error.MissingNewGameStoryDefaults,
+        }
+        if (self.hero_name_override) |old| self.allocator.free(old);
+        self.hero_name_override = name;
+        return state;
+    }
+
+    pub fn namingDefault(self: Boot) []const u8 {
+        return self.seed.?.value.default_name;
+    }
+
+    pub fn newFixtureState(self: *Boot, start: engine.State.Start) !engine.State {
+        if (!@import("builtin").is_test) @compileError("fixture starts are test-only");
+        return self.initialize(start);
+    }
+
+    fn initialize(self: *Boot, start: engine.State.Start) !engine.State {
         var state = try engine.State.init(self.bundle.package, self.bundle.data, self.bundle.combat, self.bundle.items, self.bundle.inn, self.members, start);
+        state.save_content_hashes = self.bundle.save_content_hashes;
         if (self.bundle.battle_host) |host| state.combat.integration = .{ .host = host };
         if (self.bundle.spell_scenes) |packet| try state.combat.attachSpellScenes(packet);
         if (self.bundle.unite_actors) |packet| try state.combat.attachUniteActors(packet);
@@ -73,7 +89,7 @@ pub const Boot = struct {
     pub fn deinit(self: *Boot) void {
         if (self.hero_name_override) |name| self.allocator.free(name);
         if (self.party) |*value| value.deinit();
-        if (self.opening_seed) |seed| seed.deinit();
+        if (self.seed) |seed| seed.deinit();
         self.bundle.deinit();
         self.allocator.free(self.members);
         self.allocator.free(self.path);
@@ -109,33 +125,67 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
     };
     var directory = try std.Io.Dir.cwd().openDir(init.io, path, .{});
     defer directory.close(init.io);
-    var bundle = try journey_content.Bundle.load(allocator, init.io, directory, diagnostic);
+    for ([_][]const u8{ "room.zon", "journey.zon", "battle/trial.zon", "battle/field_events.zon" }) |artifact| {
+        directory.access(init.io, artifact, .{}) catch |err| {
+            diagnostic.* = .{ .path = artifact, .cause = err };
+            return err;
+        };
+    }
+    if (check_journey_files) {
+        try validateAudio(allocator, init.io, directory, diagnostic);
+        try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
+    }
+    var bundle = try journey_content.Bundle.loadNative(allocator, init.io, directory, diagnostic);
     errdefer bundle.deinit();
-    if (!package_host.verifyStartSeed(@import("opening_data").json).ok) return error.CanonicalSeedMismatch;
-    const packaged_opening = if (bundle.room_battles) |rooms| rooms.opening_route != null else false;
-    const canonical = journey.usesOpeningSeed(bundle.package.start_room);
-    const opening_seed = if (canonical or packaged_opening) try opening.load(allocator, opening_data.json) else null;
-    errdefer if (opening_seed) |seed| seed.deinit();
+    const seed = loadSeed(allocator, init.io, directory, bundle.package) catch |err| {
+        diagnostic.* = .{ .path = new_game.Config.path, .cause = err };
+        return err;
+    };
+    errdefer seed.deinit();
     const members = try allocator.alloc(battle.Member, journey.roster_capacity);
     errdefer allocator.free(members);
     var party_diagnostic: party_content.Diagnostic = .{};
-    var party = party_content.load(allocator, init.io, directory, canonical, &party_diagnostic) catch |err| {
+    var party = party_content.load(allocator, init.io, directory, true, &party_diagnostic) catch |err| {
         if (party_diagnostic.path.len != 0) diagnostic.* = .{ .path = party_diagnostic.path, .cause = err };
         return err;
     };
     errdefer if (party) |*value| value.deinit();
-    var save_path: ?[]u8 = package_host.stateDirectory(allocator, init.io, path, executable_directory, init.environ_map, &content_diagnostic) catch |err| blk: {
-        if (init.environ_map.get("SUIKODEN_USER_DATA") != null) {
-            std.log.err("User data ({s}): {s}", .{ content_diagnostic.subject orelse "SUIKODEN_USER_DATA", content_diagnostic.message orelse @errorName(err) });
-            diagnostic.* = .{ .path = "SUIKODEN_USER_DATA", .cause = err };
-            return err;
-        }
-        std.log.warn("Candidate user-state layout ({s}) is unreadable: {s}", .{ path, @errorName(err) });
-        break :blk null;
+    var save_path: ?[]u8 = package_host.stateDirectory(allocator, init.io, path, executable_directory, init.environ_map, &content_diagnostic) catch |err| {
+        std.log.err("User data ({s}): {s}", .{ content_diagnostic.subject orelse "SUIKODEN_USER_DATA", content_diagnostic.message orelse @errorName(err) });
+        diagnostic.* = .{ .path = "SUIKODEN_USER_DATA", .cause = err };
+        return err;
     };
     errdefer if (save_path) |save| allocator.free(save);
     if (save_path == null) save_path = saves.defaultDirectory(allocator, init.environ_map) catch null;
-    var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .opening_seed = opening_seed, .members = members, .state = undefined };
+    var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .seed = seed, .members = members, .state = undefined };
     result.state = try result.newState();
     return result;
+}
+
+pub fn loadSeed(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package) !new_game.Parsed {
+    const bytes = try directory.readFileAlloc(io, new_game.Config.path, allocator, .limited(new_game.Config.max_bytes));
+    defer allocator.free(bytes);
+    try new_game.verifyCanonical(bytes);
+    return new_game.load(allocator, bytes, package);
+}
+
+fn validateAudio(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *journey_content.Diagnostic) !void {
+    inline for (.{
+        .{ field_audio.Content.manifest_path, field_audio.load },
+        .{ audio_route.battle_manifest_path, audio_route.loadBattle },
+        .{ audio_route.defeat_manifest_path, audio_route.loadDefeat },
+        .{ audio_route.DiceContent.manifest_path, audio_route.loadDice },
+    }) |entry| {
+        const path, const parse = entry;
+        const bytes = audio_route.readNativeManifest(directory, io, allocator, path, 4096) catch |err| {
+            diagnostic.* = .{ .path = path, .cause = err };
+            return err;
+        };
+        defer allocator.free(bytes);
+        const parsed = parse(allocator, bytes) catch |err| {
+            diagnostic.* = .{ .path = path, .cause = err };
+            return err;
+        };
+        parsed.deinit();
+    }
 }

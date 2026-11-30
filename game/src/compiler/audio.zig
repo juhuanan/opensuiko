@@ -418,8 +418,8 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
         try battle.append(allocator, exported);
     }
 
-    const opening_zon = try emitTracks(allocator, "suikoden-opening-audio/1", opening.items);
-    const battle_zon = try emitTracks(allocator, "suikoden-battle-audio/1", battle.items);
+    const opening_zon = try emitTracks(enum { palace, audience }, allocator, "suikoden-opening-audio/1", opening.items);
+    const battle_zon = try emitTracks(enum { battle, boss, victory }, allocator, "suikoden-battle-audio/1", battle.items);
     const opening_provenance = try emitProvenance(
         allocator,
         "suikoden-opening-audio-proof/1",
@@ -462,9 +462,9 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
     };
 }
 
-fn emitTracks(allocator: std.mem.Allocator, schema: []const u8, tracks: []const ExportedTrack) ![]const u8 {
+fn emitTracks(comptime Id: type, allocator: std.mem.Allocator, schema: []const u8, tracks: []const ExportedTrack) ![]const u8 {
     const TrackOut = struct {
-        id: []const u8,
+        id: Id,
         path: []const u8,
         sample_rate: u32,
         frames: u64,
@@ -476,7 +476,7 @@ fn emitTracks(allocator: std.mem.Allocator, schema: []const u8, tracks: []const 
     for (tracks, out_tracks) |exported, *dst| {
         const track = &exported.track;
         dst.* = .{
-            .id = track.id,
+            .id = std.meta.stringToEnum(Id, track.id) orelse return error.InvalidAudioTrackId,
             .path = track.path,
             .sample_rate = track.sample_rate,
             .frames = track.frames,

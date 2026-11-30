@@ -2,7 +2,7 @@ const std = @import("std");
 const field = @import("field");
 const events = @import("../field_events.zig");
 const runtime = @import("event_runtime");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 const native = runtime.native;
 const state_mod = @import("../field_events_state.zig");
 const actor_commands = @import("actor_commands.zig");
@@ -37,13 +37,13 @@ fn applyWheel(self: *Session, binding: Binding, action: native.WheelAction, stat
     return true;
 }
 
-fn applyFieldEffect(self: *Session, binding: Binding, operation: runtime.FieldEffectOperation) !bool {
+fn applyFieldEffect(self: *Session, binding: Binding, command: native.FieldEffect, origin: u16) !bool {
     if (!self.initialization_done or binding.room_package == null or !binding.content.hasFieldEffects()) return false;
     if (self.field_effect) |effect| if (effect.model.clock.callback != null) return error.FieldEffectStillActive;
     self.field_effect = .{
-        .command = operation.origin,
-        .position = .{ .x = operation.x, .y = operation.y },
-        .model = field.area_effect.Effect.init(operation.effect),
+        .command = origin,
+        .position = .{ .x = command.x, .y = command.y },
+        .model = field.area_effect.Effect.init(command.effect),
     };
     return true;
 }
@@ -96,49 +96,40 @@ fn applyAreaAction(binding: Binding, action: native.AreaAction, state: *field.St
     return true;
 }
 
-fn enterRoom(self: *Session, binding: Binding, transition: runtime.RoomTransition, state: *field.State) !bool {
+fn enterRoom(self: *Session, binding: Binding, command: native.RoomEntry, state: *field.State) !bool {
     const package = binding.room_package orelse return false;
-    const room = package.roomIndex(transition.destination) orelse return error.UnknownEventRoom;
-    const spawn: field.Point = .{ .x = transition.x, .y = transition.y };
+    const room = package.roomIndex(command.destination) orelse return error.UnknownEventRoom;
+    const spawn: field.Point = .{ .x = command.x, .y = command.y };
     if (!package.rooms[room].contains(spawn.x, spawn.y) or
-        (!transition.source_arrival and !package.rooms[room].canStand(spawn.x, spawn.y))) return error.InvalidFieldEventTransition;
-    if (transition.world_entry == .named) {
-        const entry_id = transition.world_entry.named;
+        (!command.source_arrival and !package.rooms[room].canStand(spawn.x, spawn.y))) return error.InvalidFieldEventTransition;
+    if (command.world_entry) |entry_id| {
         const entry = package.world_entries[package.worldEntryIndex(entry_id) orelse return error.MissingWorldEntry];
         if (!std.mem.eql(u8, entry.area, package.rooms[room].source_area orelse "")) return error.InvalidFieldEventTransition;
     }
     state.enterRoom(room, spawn);
-    switch (transition.world_entry) {
-        .named => |entry_id| state.setWorldEntry(package, entry_id),
-        .point => |point| state.reconcileWorldEntry(package, point),
-        .reconcile => state.reconcileWorldEntry(package, null),
-    }
+    if (command.world_entry) |entry_id| state.setWorldEntry(package, entry_id) else state.reconcileWorldEntry(package, command.world_point);
     self.field_effect = null;
-    if (transition.facing) |facing| state.facing = events.fieldDirection(facing);
+    if (command.arrival_facing) |facing| state.facing = events.fieldDirection(facing);
     return true;
 }
 
-fn enterWorld(self: *Session, binding: Binding, transition: runtime.WorldTransition, state: *field.State) !bool {
+fn enterWorld(self: *Session, binding: Binding, destination: native.WorldEntry, state: *field.State) !bool {
     const package = binding.room_package orelse return false;
-    const target: struct { room: []const u8, spawn: field.Point } = switch (transition) {
-        .destination => |destination| .{
-            .room = destination.room,
-            .spawn = (field.HalfCell{ .x = destination.cell.x, .y = destination.cell.y }).toPixels(),
-        },
-        .retained_region => |cell| blk: {
-            const context = state.world_context orelse return error.MissingWorldRegion;
-            const spawn = (field.HalfCell{ .x = cell.x, .y = cell.y }).toPixels();
-            break :blk .{ .room = package.rooms[context.room].id, .spawn = spawn };
-        },
+    const arrival: struct { room: []const u8, spawn: field.Point } = switch (destination) {
         .return_to_entry => blk: {
             state.reconcileWorldEntry(package, null);
             const entry = state.worldEntry(package) orelse return error.MissingWorldEntry;
             break :blk .{ .room = entry.world_room, .spawn = .{ .x = entry.return_x, .y = entry.return_y } };
         },
+        .current_region => |spawn| blk: {
+            const context = state.world_context orelse return error.MissingWorldRegion;
+            break :blk .{ .room = package.rooms[context.room].id, .spawn = spawn };
+        },
+        .destination => |arrival| .{ .room = arrival.room, .spawn = arrival.spawn },
     };
-    const room = package.roomIndex(target.room) orelse return error.UnknownEventRoom;
-    if (!package.rooms[room].contains(target.spawn.x, target.spawn.y)) return error.InvalidFieldEventTransition;
-    state.enterRoom(room, target.spawn);
+    const room = package.roomIndex(arrival.room) orelse return error.UnknownEventRoom;
+    if (!package.rooms[room].contains(arrival.spawn.x, arrival.spawn.y)) return error.InvalidFieldEventTransition;
+    state.enterRoom(room, .{ .x = arrival.spawn.x, .y = arrival.spawn.y });
     self.field_effect = null;
     state.reconcileWorldEntry(package, null);
     state.crossed_world_exit = true;
@@ -155,8 +146,8 @@ fn applyMoneyEdit(binding: Binding, operation: native.MoneyEdit, state: *field.S
             const sum = @as(u64, state.progress.money) + @as(u64, amount);
             state.progress.money = @intCast(@min(sum, field.game_state.max_money));
         },
-        1 => state.progress.money -|= amt,
-        2 => {
+        .subtract => |amount| state.progress.money -|= amount,
+        .heal_party => {
             for (state.progress.party.items()) |member| {
                 member.hp = member.max_hp;
                 member.status = .healthy;
@@ -188,8 +179,10 @@ pub noinline fn apply(self: *Session, binding: Binding, operation: native.Operat
         .spawn_actor => |id| return actor_commands.applySpawnActor(self, binding, id),
         .release_actor => |id| return actor_commands.applyReleaseActor(self, binding, id),
         .place_actor => |placement| return actor_commands.applyPlaceActor(self, binding, placement),
-        .move_actor_axis => |move| return actor_commands.applyActorAxis(self, binding, move),
-        .actor_transition => |facing| return actor_commands.applyActorTransition(self, binding, facing),
+        .actor_x => |axis| return actor_commands.applyActorAxis(self, binding, axis, .x, origin),
+        .actor_y => |axis| return actor_commands.applyActorAxis(self, binding, axis, .y, origin),
+        .actor_transition => |transition| return actor_commands.applyActorTransition(self, binding, transition.actor, transition.transition),
+        .source_hero_transition => |transition| return actor_commands.applyActorTransition(self, binding, "hero", transition),
         .move_actor => |track| return actor_commands.queueMovement(self, binding, track),
         .source_move_batch => |group| return actor_commands.applySourceMoveBatch(self, group, origin),
         .descriptor_display => |edit| return actor_commands.applyDescriptorDisplay(self, binding, edit, origin),
@@ -219,7 +212,7 @@ pub noinline fn apply(self: *Session, binding: Binding, operation: native.Operat
             self.sound_effect = cue;
         },
         .source_area_command => return false,
-        .field_effect => |effect| return applyFieldEffect(self, binding, effect),
+        .field_effect => |effect| return applyFieldEffect(self, binding, effect, origin),
         .show_prop => |prop| {
             if (!binding.content.hasProps() or binding.room_package == null) return false;
             state.shown_props |= @as(u64, 1) << prop;

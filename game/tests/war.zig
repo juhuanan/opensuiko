@@ -54,6 +54,27 @@ test "caller RNG is stable and unsupported commands are atomic" {
     try std.testing.expectEqual(before.state, engine.rng.state);
 }
 
+test "retiring visual effect skips an all-retreating target pool" {
+    const packet = try load();
+    defer packet.deinit();
+    var engine = try war.Engine.init(std.testing.allocator, packet.value.scenarios[0], .{ .state = 0x69f });
+    defer engine.deinit();
+    engine.script = null;
+    for (engine.sides[0].units) |*unit| unit.state = .idle;
+    for (engine.sides[1].units) |*unit| {
+        unit.state = .retreat;
+        unit.counter = 0;
+    }
+    engine.sides[0].units[0].state = .retiring;
+    engine.sides[0].units[0].counter = 29;
+    var probe = engine.rng;
+    try std.testing.expectEqual(@as(u15, 1), probe.next() % 16384);
+    try engine.tick();
+    try std.testing.expectEqual(@as(u64, 1), engine.updates);
+    try std.testing.expectEqual(war.Phase.player_command, engine.phase);
+    for (engine.events[0..engine.event_count]) |event| try std.testing.expect(event.kind != .effect);
+}
+
 test "all nine scenarios complete through public action paths" {
     const packet = try load();
     defer packet.deinit();

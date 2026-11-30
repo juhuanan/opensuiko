@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon = @import("zon_load");
 const rl = @import("raylib");
 const raylib_app = @import("raylib_app");
 const war = @import("war");
@@ -6,26 +7,23 @@ const session = @import("war_session");
 const content = @import("war_content");
 const view = @import("war_view");
 const view_platform = @import("war_view_platform");
-const audio_platform = @import("war_audio_platform");
 const scenarios_data = @import("war_scenarios_data");
 const manifest_data = @import("war_manifest_data");
-
-fn dirExists(io: std.Io, path: []const u8) bool {
-    var dir = std.Io.Dir.cwd().openDir(io, path, .{}) catch return false;
-    dir.close(io);
-    return true;
-}
-
-fn openWarAudio(init: std.process.Init, audio: content.Audio) !audio_platform.Platform {
-    const audio_dir = if (dirExists(init.io, "../kit/work/accepted/audio")) "../kit/work/accepted/audio" else "kit/work/accepted/audio";
-    return audio_platform.Platform.open(init, audio_dir, audio);
-}
 
 pub fn check(init: std.process.Init) !void {
     const allocator = init.gpa;
     const rules = try war.load(allocator, scenarios_data.zon);
     defer rules.deinit();
-    std.debug.print("{{\"schema\":\"suikoden-war-check/1\",\"scenarios\":{d}}}\n", .{rules.value.scenarios.len});
+    const manifest = try content.load(allocator, manifest_data.zon);
+    defer manifest.deinit();
+    for (rules.value.scenarios) |scenario| {
+        var battle = try session.Session.init(allocator, .{ .scenario = scenario, .rng = .{ .state = 1 } });
+        defer battle.deinit();
+        _ = try view.View.init(manifest.value, scenario.id);
+    }
+    const report = try zon.stringifyAlloc(allocator, .{ .schema = "suikoden-war-check/1", .scenarios = rules.value.scenarios.len });
+    defer allocator.free(report);
+    std.debug.print("{s}", .{report});
 }
 
 pub fn run(init: std.process.Init, selector_arg: ?[]const u8) !void {
@@ -54,8 +52,6 @@ pub fn run(init: std.process.Init, selector_arg: ?[]const u8) !void {
 
     var platform = try view_platform.Platform.init();
     defer platform.deinit();
-    var audio = try openWarAudio(init, manifest.value.audio);
-    defer audio.deinit();
 
     while (!rl.windowShouldClose()) {
         const input: session.Input = .{
@@ -69,7 +65,6 @@ pub fn run(init: std.process.Init, selector_arg: ?[]const u8) !void {
             .restart = rl.isKeyDown(.r),
         };
         try session_value.update(input);
-        audio.update();
         rl.beginDrawing();
         defer rl.endDrawing();
         rl.clearBackground(.black);

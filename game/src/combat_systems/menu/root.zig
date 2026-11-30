@@ -44,7 +44,7 @@ pub fn menu() model.Menu {
 }
 
 pub fn loadAsset(allocator: std.mem.Allocator) !vocabulary.Opened {
-    return vocabulary.load(allocator, json);
+    return vocabulary.load(allocator, data.zon);
 }
 
 pub fn windowOptions(catalogue: *const vocabulary.Packet, key: []const u8, fallback_rows: u16) model.Options {

@@ -359,7 +359,9 @@ pub fn validate(packet: Packet) !void {
         const prop = std.mem.eql(u8, packet.schema, prop_schema) and entity.record_role == .event and
             entity.trigger == .interaction and entity.position.placement == .placed;
         if (character) {
-            if (entity.source_character_id == null or entity.source_character_id.? == 0 or entity.resource_id == null or entity.resource_domain == null or entity.initialization_order != null or entity.trigger == .initialization) return error.InvalidPopulationEntityRole;
+            // Area character banks can bind index zero to a real constructor.
+            if (entity.source_character_id == 0 and (entity.resource_domain != .area_character_context or !entity.population_candidate)) return error.InvalidPopulationEntityRole;
+            if (entity.source_character_id == null or entity.resource_id == null or entity.resource_domain == null or entity.initialization_order != null or entity.trigger == .initialization) return error.InvalidPopulationEntityRole;
             try validId(entity.resource_id.?);
         } else {
             if (entity.source_character_id != null or entity.resource_id != null or entity.resource_domain != null or entity.population_candidate or (!prop and entity.position.placement != .not_applicable)) return error.InvalidPopulationEntityRole;

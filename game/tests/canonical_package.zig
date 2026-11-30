@@ -1136,7 +1136,7 @@ test "source camera pushes intercept held input and retain the decoded endpoint"
     try std.testing.expectError(error.InvalidSave, invalid.validate(state));
     var restored_members: [battle.Party.roster_capacity]battle.Member = undefined;
     var restored = try harness.newState(&restored_members);
-    const saved_bytes = try std.json.Stringify.valueAlloc(allocator, pushed_save, .{});
+    const saved_bytes = try journey.encodeSnapshot(allocator, &pushed_save);
     defer allocator.free(saved_bytes);
     const decoded_save = try journey.decodeSnapshot(allocator, saved_bytes, restored);
     defer decoded_save.deinit();
@@ -1392,9 +1392,6 @@ test "real initialization opens the canonical palace start" {
     var restored = try journey.State.fromSnapshot(bound.package, data.value, content.value, rules.value, field.inn.embedded(), saved, battle.trial_seed, &fresh_members);
     try std.testing.expectEqual(@as(usize, 1), restored.combat.progress.party.len);
     try std.testing.expectEqual(state.combat.characterAt(0).loadout, restored.combat.characterAt(0).loadout);
-    try std.testing.expect(journey.usesOpeningSeed("vaa_room_2"));
-    try std.testing.expect(journey.usesOpeningSeed("vaa_room_1"));
-    try std.testing.expect(!journey.usesOpeningSeed("vb6_inn"));
     restored.field_state.room = bound.package.roomIndex("vaa_room_1").?;
     restored.syncRoute();
     try std.testing.expectEqual(.dungeon, restored.route.stage);
@@ -1842,7 +1839,7 @@ const CanonicalHarness = struct {
     allocator: std.mem.Allocator,
     bundle: journey_content.Bundle,
     party: party_content.Content,
-    opening_seed: journey.opening.ParsedContent,
+    seed: journey_boot.ParsedSeed,
 
     fn load(allocator: std.mem.Allocator, io: std.Io) !CanonicalHarness {
         const candidate = std.testing.environ.getAlloc(allocator, "SUIKODEN_TEST_CANONICAL_PACKAGE") catch |err| switch (err) {
@@ -1861,30 +1858,72 @@ const CanonicalHarness = struct {
         var pdiag: party_content.Diagnostic = .{};
         var party = (try party_content.load(allocator, io, dir, true, &pdiag)).?;
         errdefer party.deinit();
-        const opening_seed = try journey.opening.load(allocator, journey.opening.json);
-        return .{ .allocator = allocator, .bundle = bundle, .party = party, .opening_seed = opening_seed };
+        const seed = try journey_boot.loadSeed(allocator, io, dir, bundle.package);
+        return .{ .allocator = allocator, .bundle = bundle, .party = party, .seed = seed };
     }
 
     fn deinit(self: *CanonicalHarness) void {
-        self.opening_seed.deinit();
+        self.seed.deinit();
         self.party.deinit();
         self.bundle.deinit();
     }
 
     fn newState(self: *CanonicalHarness, members: *[battle.Party.roster_capacity]battle.Member) !journey.State {
-        var boot: journey_boot.Boot = .{
+        var boot = self.bootFor(members);
+        return boot.newState();
+    }
+
+    fn bootFor(self: *CanonicalHarness, members: *[battle.Party.roster_capacity]battle.Member) journey_boot.Boot {
+        return .{
             .allocator = self.allocator,
             .path = @constCast(""),
             .save_path = null,
             .bundle = self.bundle,
             .party = self.party,
-            .opening_seed = self.opening_seed,
+            .seed = self.seed,
             .members = members,
             .state = undefined,
         };
-        return try boot.newState();
     }
 };
+
+test "canonical package seed matches source and named New Game saves and restores" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var harness = try CanonicalHarness.load(allocator, io);
+    defer harness.deinit();
+    const opening = @import("opening");
+    const witness = try opening.load(allocator, opening.json);
+    defer witness.deinit();
+    const seed = harness.seed.value;
+    try std.testing.expectEqualStrings(witness.value.room, seed.room);
+    try std.testing.expectEqual(witness.value.position, seed.spawn);
+    try std.testing.expectEqual(witness.value.money, seed.money);
+    try std.testing.expectEqualDeep(witness.value.hero, seed.hero);
+    var wrong_spawn = seed;
+    wrong_spawn.spawn.x += 8;
+    try std.testing.expectError(error.NewGameEntryMismatch, wrong_spawn.validate(harness.bundle.package));
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var boot = harness.bootFor(&members);
+    defer if (boot.hero_name_override) |name| allocator.free(name);
+    const state = try boot.newStateNamed("Jaster");
+    try std.testing.expectEqualStrings(seed.room, currentRoomName(&state));
+    try std.testing.expectEqual(seed.spawn.x, state.field_state.x);
+    try std.testing.expectEqual(seed.spawn.y, state.field_state.y);
+    try std.testing.expectEqualStrings("Jaster", state.combat.progress.party.at(0).name);
+    try std.testing.expectEqual(@as(usize, 1), state.combat.progress.party.len);
+    try std.testing.expectEqual(seed.money, state.combat.progress.money);
+    try std.testing.expect(state.field_state.progress.story.scenario != null);
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    try journey.saveSlot(io, allocator, temp.dir, state, 0, try pause_menu.save_slots.Label.init("New Game"));
+    var rebuilt_members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var rebuilt = try harness.newState(&rebuilt_members);
+    defer rebuilt.releaseRestoredSave();
+    _ = try journey.restoreSlotWithSource(io, allocator, temp.dir, &rebuilt, 0);
+    try std.testing.expectEqualStrings("Jaster", rebuilt.combat.progress.party.at(0).name);
+    try std.testing.expectEqual(seed.money, rebuilt.combat.progress.money);
+}
 
 fn currentRoomName(state: *const journey.State) []const u8 {
     return state.package.rooms[state.field_state.room].id;
@@ -6616,6 +6655,16 @@ test "canonical Pahn duel aftermath returns to the right castle tier" {
     }
 }
 
+fn trainDuelMember(state: *journey.State, member: usize, target: u8) !void {
+    const level = state.combat.characterAt(member).level;
+    for (0..target -| level) |step| {
+        var rolls: [7]u15 = undefined;
+        for (&rolls) |*roll| roll.* = state.combat.roll();
+        state.combat.levelUp(member, rolls);
+        try std.testing.expectEqual(level + @as(u8, @intCast(step + 1)), state.combat.characterAt(member).level);
+    }
+}
+
 test "canonical Pahn duel outcomes return to Toran through ordinary inputs" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
@@ -6627,11 +6676,7 @@ test "canonical Pahn duel outcomes return to Toran through ordinary inputs" {
         defer state.deinitActiveModes();
         try state.joinPartyMember(state.party_catalog.?, state.party_bindings, "pahn");
         try expectPartyOrder(&state, &.{ "hero", "pahn" });
-        if (prepared) while (state.combat.characterAt(1).level < 75) {
-            var rolls: [7]u15 = undefined;
-            for (&rolls) |*roll| roll.* = state.combat.roll();
-            state.combat.levelUp(1, rolls);
-        };
+        if (prepared) try trainDuelMember(&state, 1, 75);
         state.combat.progress.story.scenario.?.markCharacterLoaded(6);
         state.combat.progress.story.scenario.?.castle_tier = 2;
         state.combat.progress.story.recruitment_tier = 2;
@@ -7211,7 +7256,7 @@ test "canonical B01 B02 B04 VB6 and B20 live encounters, suppression, battlefiel
             .members = &members,
             .state = undefined,
         };
-        var state = try boot.newState();
+        var state = try boot.newFixtureState(.episode);
         const room = state.package.roomIndex("vb6_room_3").?;
         state.field_state.enterRoom(room, .{ .x = 24, .y = 288 });
         state.enterEncounterRoom();
@@ -7521,9 +7566,9 @@ test "interaction position follows the live actor for own and inherited records"
     var fresh_members: [battle.Party.roster_capacity]battle.Member = undefined;
     var restored = try harness.newState(&fresh_members);
     {
-        const bytes = try std.json.Stringify.valueAlloc(allocator, saved, .{});
+        const bytes = try journey.encodeSnapshot(allocator, &saved);
         defer allocator.free(bytes);
-        const parsed = try std.json.parseFromSlice(journey.Snapshot, allocator, bytes, .{});
+        const parsed = try journey.decodeSnapshot(allocator, bytes, restored);
         defer parsed.deinit();
         try parsed.value.apply(&restored);
     }
@@ -7607,9 +7652,9 @@ test "source actor initializers place residents on entry and preserve positions 
     var fresh_members: [battle.Party.roster_capacity]battle.Member = undefined;
     var restored = try harness.newState(&fresh_members);
     {
-        const bytes = try std.json.Stringify.valueAlloc(allocator, saved, .{});
+        const bytes = try journey.encodeSnapshot(allocator, &saved);
         defer allocator.free(bytes);
-        const parsed = try std.json.parseFromSlice(journey.Snapshot, allocator, bytes, .{});
+        const parsed = try journey.decodeSnapshot(allocator, bytes, restored);
         defer parsed.deinit();
         try parsed.value.apply(&restored);
     }
@@ -8114,12 +8159,12 @@ test "world entry context survives rooms and reload before retained return" {
     state.field_state.enterRoom(house_index, .{ .x = @intCast(floor % columns * 8), .y = @intCast(floor / columns * 8) });
     state.field_state.reconcileWorldEntry(state.package, null);
     const saved = try journey.Snapshot.capture(state);
-    const bytes = try std.json.Stringify.valueAlloc(allocator, saved, .{});
+    const bytes = try journey.encodeSnapshot(allocator, &saved);
     defer allocator.free(bytes);
-    const parsed = try std.json.parseFromSlice(journey.Snapshot, allocator, bytes, .{});
-    defer parsed.deinit();
     var fresh_members: [battle.Party.roster_capacity]battle.Member = undefined;
     var restored = try harness.newState(&fresh_members);
+    const parsed = try journey.decodeSnapshot(allocator, bytes, restored);
+    defer parsed.deinit();
     try parsed.value.apply(&restored);
     try std.testing.expectEqualStrings("world_a_point_0", restored.field_state.worldEntry(restored.package).?.id);
     restored.field_state.enterRoom(restored.package.roomIndex("va1_room_0").?, .{ .x = 808, .y = 872 });
@@ -10412,11 +10457,7 @@ test "canonical duel art presentation and headless battle duel war transitions" 
 
     try baseline.apply(&state);
     try state.joinPartyMember(state.party_catalog.?, state.party_bindings, "pahn");
-    while (state.combat.characterAt(1).level < 75) {
-        var rolls: [7]u15 = undefined;
-        for (&rolls) |*roll| roll.* = state.combat.roll();
-        state.combat.levelUp(1, rolls);
-    }
+    try trainDuelMember(&state, 1, 75);
     state.combat.progress.story.scenario.?.markCharacterLoaded(6);
     state.combat.progress.story.scenario.?.castle_tier = 2;
     state.combat.progress.story.recruitment_tier = 2;

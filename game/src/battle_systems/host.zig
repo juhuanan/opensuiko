@@ -33,7 +33,7 @@ pub const OutcomeHost = outcomes_mod.Host;
 
 pub const Host = struct {
     allocator: std.mem.Allocator,
-    spell: std.json.Parsed(spells_mod.rules.Rules),
+    spell: @import("zon_load").Parsed(spells_mod.rules.Rules),
     unite: unite_mod.Catalogue,
     outcomes: outcomes_mod.Opened,
 
@@ -41,11 +41,11 @@ pub const Host = struct {
         const self = try allocator.create(Host);
         errdefer allocator.destroy(self);
         self.allocator = allocator;
-        self.spell = try spells_mod.rules.load(allocator, spells_mod.asset.json);
+        self.spell = try spells_mod.rules.loadZon(allocator, spells_mod.asset.zon);
         errdefer self.spell.deinit();
         self.unite = try unite_mod.load(allocator);
         errdefer self.unite.deinit(allocator);
-        self.outcomes = try outcomes_mod.open(allocator, outcomes_data.json);
+        self.outcomes = try outcomes_mod.openZon(allocator, outcomes_data.zon);
         return self;
     }
 

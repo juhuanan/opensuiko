@@ -66,7 +66,7 @@ pub const Commit = struct {
 pub const Snapshot = struct {
     entry_id: []const u8,
     host: session.Host,
-    session_json: []const u8,
+    session_bytes: []const u8,
 };
 
 pub const Adapter = struct {
@@ -97,7 +97,7 @@ pub const Adapter = struct {
         return .{
             .entry_id = self.entry_id,
             .host = self.host,
-            .session_json = try self.session.snapshot(allocator),
+            .session_bytes = try self.session.snapshot(allocator),
         };
     }
 
@@ -107,7 +107,7 @@ pub const Adapter = struct {
         var adapter = Adapter{
             .entry_id = entry_id,
             .facts = expected,
-            .session = try session.Session.init(allocator, .{ .scenario = scenario, .rng = .{ .state = 0 }, .snapshot = snapshot.session_json }),
+            .session = try session.Session.init(allocator, .{ .scenario = scenario, .rng = .{ .state = 0 }, .snapshot = snapshot.session_bytes }),
             .host = snapshot.host,
         };
         errdefer adapter.deinit();

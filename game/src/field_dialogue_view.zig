@@ -1,20 +1,20 @@
 const std = @import("std");
 const field = @import("field");
 const dialogue = @import("field_dialogue");
-const opening = @import("opening");
-pub const presentation = opening.presentation;
+const font = @import("ui_font");
+pub const presentation = @import("field_presentation");
 
 pub const Art = struct {
     schema: []const u8,
     atlas: []const u8,
     content_sha256: []const u8,
     atlas_sha256: []const u8,
-    glyphs: []const opening.art.Glyph,
-    window: []const opening.art.WindowPiece,
+    glyphs: []const font.Glyph,
+    window: []const font.WindowPiece,
     portraits: []const struct { image: u8, id: []const u8, rect: ?field.Rect, plane_sha256: []const u8, palette_sha256: []const u8 },
     followers: []const struct { character: u8, id: []const u8, content_sha256: []const u8, clips: [4]field.Clip } = &.{},
 
-    pub fn glyph(self: Art, byte: u8) ?opening.art.Glyph {
+    pub fn glyph(self: Art, byte: u8) ?font.Glyph {
         for (self.glyphs) |entry| if (entry.character.len == 1 and entry.character[0] == byte) return entry;
         return null;
     }

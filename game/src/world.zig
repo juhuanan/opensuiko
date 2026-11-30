@@ -1,6 +1,7 @@
 const std = @import("std");
 const field = @import("field");
 const rules = @import("battle_rules");
+const zon_load = @import("zon_load");
 pub const json = @import("world_data").json;
 pub const json_c = @import("world_data").json_c;
 pub const Direction = enum { north, east, south, west };
@@ -84,9 +85,11 @@ pub const Content = struct {
         return self.walkable[@intCast(y * self.width + x)] == '1';
     }
 };
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Content) {
+pub const ParsedContent = zon_load.Parsed(Content);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedContent {
     if (bytes.len > 256 * 1024) return error.InvalidWorldContent;
-    const parsed = try std.json.parseFromSlice(Content, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseWire(Content, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

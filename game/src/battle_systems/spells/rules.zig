@@ -264,3 +264,10 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Ru
     try parsed.value.validate();
     return parsed;
 }
+
+pub fn loadZon(allocator: std.mem.Allocator, bytes: []const u8) !@import("zon_load").Parsed(Rules) {
+    const parsed = try @import("zon_load").parseFromSlice(Rules, allocator, bytes, .{});
+    errdefer parsed.deinit();
+    try parsed.value.validate();
+    return parsed;
+}

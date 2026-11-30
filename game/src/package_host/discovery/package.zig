@@ -7,6 +7,8 @@
 //! rights notice and the provenance documents.  Any mismatch is rejected with a
 //! stable code and a concrete fix; consumers never see a half-validated package.
 const std = @import("std");
+const native_manifest = @import("journey_manifest");
+const zon = @import("zon_load");
 const data = @import("package_host_data");
 const diagnostics = @import("diagnostic.zig");
 
@@ -595,6 +597,7 @@ pub const Package = struct {
 fn scanClosed(
     io: std.Io,
     root: []const u8,
+    manifest_path: []const u8,
     declared: anytype,
     backing: std.mem.Allocator,
     diag: *Diagnostic,
@@ -616,14 +619,14 @@ fn scanClosed(
                 else
                     backing.dupe(u8, entry.path) catch return error.OutOfMemory;
                 defer backing.free(relative);
-                if (std.mem.eql(u8, relative, manifest_name)) continue;
+                if (std.mem.eql(u8, relative, manifest_path)) continue;
                 if (declared.contains(relative)) continue;
                 return diag.fail(
                     .resource_unlisted,
                     relative,
                     "content package contains a file the manifest does not declare",
                     .{},
-                    "remove the file or declare it in manifest.json; a closure-verified package never carries unknown resources",
+                    "remove the file or declare it in the manifest; a closure-verified package never carries unknown resources",
                 );
             },
             .sym_link => return diag.fail(
@@ -645,7 +648,7 @@ fn scanClosed(
 }
 
 fn isJourneyResourcePath(path: []const u8) bool {
-    if (std.mem.eql(u8, path, manifest_name) or !isPrintable(path) or
+    if (std.mem.eql(u8, path, manifest_name) or std.mem.eql(u8, path, native_manifest.filename) or !isPrintable(path) or
         std.mem.findAny(u8, path, "\\:") != null) return false;
     var parts = std.mem.splitScalar(u8, path, '/');
     while (parts.next()) |part| {
@@ -666,23 +669,52 @@ pub fn verifyJourneyFiles(allocator: std.mem.Allocator, io: std.Io, root: []cons
     for (declared.keys(), declared.values()) |path, digest| {
         if (!isJourneyResourcePath(path) or digest != .string or !isLowerHex64(digest.string))
             return diag.fail(.manifest_malformed, manifest_name, "invalid path or SHA-256 for {s}", .{path}, manifest_hint);
-        const resource = try openRegularFile(directory, io, path, diag, .resource_file_missing, .resource_file_symlink, resource_hint);
-        defer resource.file.close(io);
-        var buffer: [8192]u8 = undefined;
-        var file_reader = resource.file.reader(io, &buffer);
-        var chunk: [32768]u8 = undefined;
-        var hasher = std.crypto.hash.sha2.Sha256.init(.{});
-        while (true) {
-            const count = file_reader.interface.readSliceShort(&chunk) catch |err|
-                return diag.fail(.io_failure, path, "cannot hash file: {s}", .{@errorName(err)}, resource_hint);
-            hasher.update(chunk[0..count]);
-            if (count < chunk.len) break;
-        }
-        const actual = std.fmt.bytesToHex(hasher.finalResult(), .lower);
-        if (!std.mem.eql(u8, &actual, digest.string))
-            return diag.fail(.resource_hash_mismatch, path, "declared sha256 {s} but found {s}", .{ digest.string, actual }, resource_hint);
+        try verifyJourneyHash(io, directory, path, digest.string, diag);
     }
-    try scanClosed(io, root, declared, allocator, diag);
+    try scanClosed(io, root, manifest_name, declared, allocator, diag);
+}
+
+pub fn verifyNativeJourney(allocator: std.mem.Allocator, io: std.Io, root: []const u8, check_files: bool, diag: *Diagnostic) !void {
+    var directory = try openRoot(io, root, false);
+    defer directory.close(io);
+    const name = native_manifest.filename;
+    const hint = "restore manifest.zon or rebuild the native bundle";
+    const bytes = try readFile(directory, io, name, allocator, native_manifest.max_bytes, diag, .manifest_missing, .manifest_symlink, .manifest_malformed, hint);
+    defer allocator.free(bytes);
+    const parsed = zon.parseFromSlice(native_manifest.Document, allocator, bytes, .{ .log_errors = false }) catch |err| {
+        if (err == error.OutOfMemory) return err;
+        return diag.fail(.manifest_malformed, name, "invalid native Journey manifest", .{}, hint);
+    };
+    defer parsed.deinit();
+    const doc = parsed.value;
+    if (!std.mem.eql(u8, doc.schema, native_manifest.Document.version) or !std.mem.eql(u8, doc.status, "candidate") or doc.files.len == 0)
+        return diag.fail(.manifest_malformed, name, "unsupported schema, status or empty file index", .{}, hint);
+    var declared: std.StringHashMapUnmanaged(void) = .empty;
+    defer declared.deinit(allocator);
+    for (doc.files) |file| {
+        if (!isJourneyResourcePath(file.path) or !isLowerHex64(&file.sha256) or try declared.fetchPut(allocator, file.path, {}) != null)
+            return diag.fail(.manifest_malformed, name, "invalid or duplicate path or SHA-256 for {s}", .{file.path}, hint);
+        if (check_files) try verifyJourneyHash(io, directory, file.path, &file.sha256, diag);
+    }
+    if (check_files) try scanClosed(io, root, name, declared, allocator, diag);
+}
+
+fn verifyJourneyHash(io: std.Io, directory: std.Io.Dir, path: []const u8, expected: []const u8, diag: *Diagnostic) !void {
+    const resource = try openRegularFile(directory, io, path, diag, .resource_file_missing, .resource_file_symlink, resource_hint);
+    defer resource.file.close(io);
+    var buffer: [8192]u8 = undefined;
+    var file_reader = resource.file.reader(io, &buffer);
+    var chunk: [32768]u8 = undefined;
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    while (true) {
+        const count = file_reader.interface.readSliceShort(&chunk) catch |err|
+            return diag.fail(.io_failure, path, "cannot hash file: {s}", .{@errorName(err)}, resource_hint);
+        hasher.update(chunk[0..count]);
+        if (count < chunk.len) break;
+    }
+    const actual = std.fmt.bytesToHex(hasher.finalResult(), .lower);
+    if (!std.mem.eql(u8, &actual, expected))
+        return diag.fail(.resource_hash_mismatch, path, "declared sha256 {s} but found {s}", .{ expected, actual }, resource_hint);
 }
 
 /// Open and fully validate a package rooted at an absolute directory.
@@ -763,7 +795,7 @@ pub fn open(backing: std.mem.Allocator, io: std.Io, root: []const u8, options: O
         try checkResource(backing, resource, spec, bytes, diag);
     }
 
-    if (options.closed) try scanClosed(io, root, manifest, backing, diag);
+    if (options.closed) try scanClosed(io, root, manifest_name, manifest, backing, diag);
 
     return .{ .arena = arena, .root = try allocator.dupe(u8, root), .table = table, .manifest = manifest };
 }

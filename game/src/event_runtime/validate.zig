@@ -129,12 +129,12 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         } else if (command.target == null or command.target.? >= count) return error.InvalidEventBranch;
     }
     if (!vm.isBranch(command.kind) and (command.target != null or command.targets != null)) return error.InvalidEventCommand;
-    if (command.kind == .branch_wheel or command.kind == .branch_castle_tier or command.kind == .branch_party) {
+    if (command.kind == .branch_wheel or command.kind == .branch_castle_tier or command.kind == .branch_party or command.kind == .branch_party_full) {
         const targets = command.targets orelse return error.InvalidEventBranch;
         const count_required: usize = switch (command.kind) {
             .branch_wheel => 7,
             .branch_castle_tier => 3,
-            .branch_party => 2,
+            .branch_party, .branch_party_full => 2,
             else => unreachable,
         };
         if (command.target != null or targets.len != count_required) return error.InvalidEventBranch;
@@ -202,16 +202,21 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         .branch_wheel => self.hasWheelMotion() and command.targets != null and
             semanticEqual(command, Command{ .kind = .branch_wheel, .targets = command.targets, .origin = command.origin }),
         .branch_castle_tier => (self.hasBranchHistory() or self.hasActorOwners()) and command.targets != null and
-            semanticEqual(command, Command{ .kind = .branch_castle_tier, .targets = command.targets, .origin = command.origin }),
+            (command.parameter == null or command.parameter == 1) and
+            semanticEqual(command, Command{ .kind = .branch_castle_tier, .targets = command.targets, .parameter = command.parameter, .origin = command.origin }),
+        .branch_party_full => self.hasActorOwners() and command.targets != null and
+            semanticEqual(command, Command{ .kind = .branch_party_full, .targets = command.targets, .origin = command.origin }),
         .branch_party => self.hasActorOwners() and command.index != null and command.index.? < 108 and command.targets != null and
             semanticEqual(command, Command{ .kind = .branch_party, .index = command.index, .targets = command.targets, .origin = command.origin }),
-        .field_effect => self.hasFieldEffects() and command.fieldEffectOperation() != null,
+        .field_effect => self.hasFieldEffects() and command.effect != null and command.x != null and command.y != null and
+            command.x.? >= 0 and command.x.? <= 2040 and @mod(command.x.?, 8) == 0 and
+            command.y.? >= 0 and command.y.? <= 2040 and @mod(command.y.?, 8) == 0 and command.wait == null and command.requires == null,
         .wait_field_effect => self.hasFieldEffects() and command.wait == null and command.requires == null,
         .camera_push => self.hasCameraPush() and command.push != null and push_valid: {
             command.push.?.validate() catch break :push_valid false;
             break :push_valid semanticEqual(command, Command{ .kind = .camera_push, .push = command.push, .wait = .{ .kind = .camera_push, .id = "camera_push" }, .origin = command.origin });
         },
-        .scenery_stage, .scenery_restore, .scenery_append => self.hasSceneryMutations() and command.sceneryOperation() != null and
+        .scenery_stage, .scenery_restore, .scenery_append => self.hasSceneryMutations() and command.scenery_object != null and
             semanticEqual(command, Command{ .kind = command.kind, .scenery_object = command.scenery_object, .origin = command.origin }),
         .sequence_input => self.hasSceneryMutations() and command.flag != null and command.flag.?.mask == 255 and
             command.parameter != null and command.value != null and command.value.? <= 1 and
@@ -235,12 +240,19 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         .warehouse_deposit => self.hasCharacters() and command.character != null and
             semanticEqual(command, Command{ .kind = .warehouse_deposit, .character = command.character, .origin = command.origin }),
         .shared_inventory_edit => command.character == null and command.inventory != null and command.wait == null,
-        .room_transition => command.roomTransition() != null,
-        .world_transition => command.worldTransition() != null,
-        .actor_transition => command.actorFacing() != null,
+        .room_transition => command.destination != null and command.x != null and command.y != null and
+            command.x.? >= 0 and command.x.? <= 2040 and @mod(command.x.?, 8) == 0 and
+            command.y.? >= 0 and command.y.? <= 2040 and @mod(command.y.?, 8) == 0,
+        .world_transition => if (command.return_to_entry)
+            self.hasWorldEntries() and command.destination == null and command.x == null and command.y == null
+        else
+            (command.destination != null or (self.hasWorldEntries() and command.retain_world_region)) and command.x != null and command.y != null and
+                command.x.? >= 0 and command.x.? <= 255 and command.y.? >= 0 and command.y.? <= 255,
+        .actor_transition => command.actor != null and command.transition != null,
         .next_variant, .previous_variant, .wait_variant, .release_actor => command.actor != null,
         .set_variant => command.actor != null and command.variant != null,
-        .place_actor => self.hasActorPositions() and command.actorPlacement() != null and self.actor(command.actor.?) != null and
+        .place_actor => self.hasActorPositions() and command.actor != null and self.actor(command.actor.?) != null and
+            (command.x != null or command.y != null) and command.wait == null and command.requires == null and
             (command.x == null or command.y == null or (self.hasFieldEffects() and semanticEqual(command, Command{
                 .kind = .place_actor,
                 .actor = command.actor,
@@ -248,9 +260,10 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
                 .y = command.y,
                 .if_actor_constructed = command.if_actor_constructed,
                 .origin = command.origin,
-            }))),
-        .actor_motion => command.actorMotionRestore() != null,
-        .actor_x, .actor_y => command.actorAxisMove() != null,
+            }))) and
+            (if (command.x) |x| x >= 0 and x <= 2040 and @mod(x, 8) == 0 else true) and
+            (if (command.y) |y| y >= 0 and y <= 2040 and @mod(y, 8) == 0 else true),
+        .actor_motion, .actor_x, .actor_y => command.actor != null and command.value != null,
         .spawn_actor => self.hasSceneActors() and command.actor != null and self.actor(command.actor.?) != null and
             semanticEqual(command, Command{ .kind = .spawn_actor, .actor = command.actor, .origin = command.origin }),
         .create_double => command.actor != null and command.character != null and command.x != null and command.y != null,
@@ -321,10 +334,10 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
     };
     if (!valid) return error.InvalidEventCommand;
     if (command.return_to_entry and (!self.hasWorldEntries() or command.kind != .world_transition)) return error.InvalidEventCommand;
-    if (command.retain_world_region and (!self.hasWorldEntries() or command.kind != .world_transition)) return error.InvalidEventCommand;
+    if (command.retain_world_region and (!self.hasWorldEntries() or command.kind != .world_transition or command.return_to_entry or command.destination != null)) return error.InvalidEventCommand;
     if (command.world_point != null and (!self.hasWorldEntries() or command.kind != .room_transition)) return error.InvalidEventCommand;
     if (command.world_entry) |entry| {
-        if (!self.hasWorldEntries() or command.kind != .room_transition) return error.InvalidEventCommand;
+        if (!self.hasWorldEntries() or command.kind != .room_transition or command.world_point != null) return error.InvalidEventCommand;
         try validId(entry);
     }
     if (command.kind != .service and (command.shop_items != null or command.facility != null)) return error.InvalidEventCommand;
@@ -458,15 +471,19 @@ pub fn validateContent(self: Content) !void {
             if ((command.kind == .set_camera or command.kind == .set_hero_display) and
                 ((!self.isScene()) or (entry.entry != .initialization and !(self.hasFadeIn() and entry.entry == .ordinary and command.kind == .set_camera)))) return error.InvalidEventCommand;
             try validateCommand(self, command, entry.commands.len, command_index);
-            if (command.kind == .branch_party and (entry.entry != .ordinary or (entry.trigger != .none and entry.trigger != .interaction))) return error.InvalidEventCommand;
+            if ((command.kind == .branch_party or command.kind == .branch_party_full) and (entry.entry != .ordinary or (entry.trigger != .none and entry.trigger != .interaction))) return error.InvalidEventCommand;
             if (command.kind == .room_transition and command_index + 1 != entry.commands.len) {
                 if (entry.commands[command_index + 1].kind != .end_stream) return error.InvalidEventEnd;
                 for (entry.commands[0..command_index]) |prior| {
                     if (prior.kind == .branch_choice or prior.kind == .branch_castle_tier) break;
                 } else return error.InvalidEventEnd;
             }
-            if (command.facility != null and (entry.entry != .ordinary or entry.trigger != .interaction or
-                command_index + 1 == entry.commands.len or entry.commands[command_index + 1].kind != .end_stream)) return error.InvalidEventCommand;
+            if (command.facility) |service| {
+                if (entry.entry != .ordinary or entry.trigger != .interaction or command_index + 1 == entry.commands.len) return error.InvalidEventCommand;
+                const next_kind = entry.commands[command_index + 1].kind;
+                const game_return = (service == .cup_game or service == .card_game) and next_kind == .room_transition;
+                if (next_kind != .end_stream and !game_return) return error.InvalidEventCommand;
+            }
             if (command.if_actor_constructed != null and
                 (command_index == 0 or command_index >= entry.commands.len -| 2 or !self.actorInitialization(entry))) return error.InvalidEventCommand;
             if (command.kind == .party_load or command.kind == .advance_character or command.kind == .field_music) {

@@ -1,8 +1,9 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const field = @import("field");
+const zon = @import("zon_load");
 
-pub const filename = "slot1.json";
+pub const filename = "slot1.zon";
 pub const max_bytes = 64 * 1024;
 pub const Snapshot = struct {
     schema: []const u8,
@@ -52,23 +53,18 @@ pub const Snapshot = struct {
     }
 };
 
-pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, package: field.Package) !std.json.Parsed(Snapshot) {
+pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, package: field.Package) !zon.Parsed(Snapshot) {
     if (bytes.len > max_bytes) return error.SaveTooLarge;
-    const document = try std.json.parseFromSlice(std.json.Value, allocator, bytes, .{});
-    defer document.deinit();
-    if (document.value != .object) return error.InvalidSave;
-    if (document.value.object.get("schema")) |schema| {
-        if (schema == .string and std.mem.eql(u8, schema.string, "suikoden-save/3")) {
-            const party = document.value.object.get("party") orelse return error.InvalidParty;
-            if (party != .array) return error.InvalidParty;
-            for (party.array.items) |member| {
-                if (member != .object) return error.InvalidMember;
-                const inventory = member.object.get("inventory") orelse return error.MissingInventory;
-                if (inventory != .object or !inventory.object.contains("slots")) return error.MissingInventory;
-            }
-        }
-    }
-    const parsed = try std.json.parseFromSlice(Snapshot, allocator, bytes, .{ .allocate = .alloc_always });
+    if ((zon.wireFormat(bytes) catch return error.InvalidSave) != .zon) return error.InvalidSave;
+    const Required = struct {
+        schema: []const u8,
+        party: []const struct { inventory: struct { slots: [9]?field.items.Stack } },
+    };
+    const required = zon.parseFromSlice(Required, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false }) catch |err| {
+        return if (err == error.ParseZon) error.MissingInventory else err;
+    };
+    required.deinit();
+    const parsed = try zon.parseFromSlice(Snapshot, allocator, bytes, .{ .log_errors = false });
     errdefer parsed.deinit();
     try parsed.value.validate(package);
     return parsed;
@@ -77,7 +73,7 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, package: field.Pa
 pub fn write(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package, state: field.State) !void {
     var members: [field.game_state.Party.capacity]field.game_state.Member = undefined;
     const snapshot = try Snapshot.capture(state, package, &members);
-    const bytes = try std.json.Stringify.valueAlloc(allocator, snapshot, .{ .whitespace = .indent_2 });
+    const bytes = try zon.stringifyAlloc(allocator, snapshot);
     defer allocator.free(bytes);
     try atomicWrite(io, directory, filename, bytes);
 }
@@ -90,13 +86,13 @@ pub fn atomicWrite(io: std.Io, directory: std.Io.Dir, name: []const u8, bytes: [
     try atomic.replace(io);
 }
 
-pub fn read(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package) !std.json.Parsed(Snapshot) {
+pub fn read(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package) !zon.Parsed(Snapshot) {
     const bytes = try directory.readFileAlloc(io, filename, allocator, .limited(max_bytes));
     defer allocator.free(bytes);
     return decode(allocator, bytes, package);
 }
 
-pub fn restore(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package, state: *field.State) !std.json.Parsed(Snapshot) {
+pub fn restore(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package, state: *field.State) !zon.Parsed(Snapshot) {
     const parsed = try read(allocator, io, directory, package);
     errdefer parsed.deinit();
     try parsed.value.apply(package, state);

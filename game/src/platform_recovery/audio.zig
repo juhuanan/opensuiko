@@ -1,5 +1,5 @@
 //! Audio availability recovery over the existing opening-audio logical
-//! adapter (`opening_audio.State`).  No device call is made here: the running
+//! adapter (`field_audio.State`). No device call is made here: the running
 //! platform loop supplies a typed backend, and this gate owns at most one
 //! device stream lease.
 //!
@@ -11,10 +11,10 @@
 //! audio waiver without inventing a second audio host.
 
 const std = @import("std");
-const opening_audio = @import("opening").audio;
+const field_audio = @import("field_audio");
 const diagnostic = @import("diagnostic.zig");
 
-pub const Id = opening_audio.Id;
+pub const Id = field_audio.Id;
 
 pub const Backend = struct {
     context: *anyopaque,
@@ -46,7 +46,7 @@ pub const Counters = struct {
 pub const Gate = struct {
     backend: ?Backend = null,
     ready: bool = false,
-    state: opening_audio.State = .{},
+    state: field_audio.State = .{},
     /// The single device stream this gate currently owns, if any.
     device_track: ?Id = null,
     pending: ?u16 = null,

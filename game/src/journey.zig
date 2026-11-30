@@ -1,9 +1,7 @@
 const std = @import("std");
 const zon_load = @import("zon_load");
 const item_ledger = @import("item_ledger");
-pub const opening = @import("opening");
 pub const field_dialogue_view = @import("field_dialogue_view.zig");
-pub const opening_events = @import("opening_events");
 pub const opening_route = @import("route");
 const roster = @import("journey_roster");
 const battle_flow = @import("journey_battle");
@@ -50,7 +48,8 @@ pub const Data = struct {
 
     pub fn validate(self: Data, package: field.Package, content: battle.Content) !void {
         const canonical = std.mem.eql(u8, self.schema, canonical_schema);
-        if ((!std.mem.eql(u8, self.schema, "suikoden-journey/1") and !std.mem.eql(u8, self.schema, "suikoden-journey/2") and !canonical) or !std.mem.eql(u8, self.battle, "battle/trial.json")) return error.InvalidJourney;
+        if (!std.mem.eql(u8, self.schema, "suikoden-journey/1") and !std.mem.eql(u8, self.schema, "suikoden-journey/2") and !canonical) return error.InvalidJourney;
+        if (!std.mem.eql(u8, self.battle, "battle/trial.zon") and !std.mem.eql(u8, self.battle, "battle/trial.json")) return error.InvalidJourney;
         if (std.mem.eql(u8, self.schema, "suikoden-journey/2") and self.recruitment == null) return error.MissingRecruitmentData;
         if (self.title.len == 0 or self.title.len > 80 or (!canonical and self.encounters.len == 0 and self.field_encounters == null) or self.encounters.len > 32 or self.treasures.len > 32) return error.InvalidJourney;
         if (self.field_encounters) |configured| try configured.validate(package, content);
@@ -160,6 +159,7 @@ pub const State = struct {
     boat_data: ?*const travel.BoatData = null,
     active_duel: ?ActiveDuel = null,
     active_war: ?ActiveWar = null,
+    save_content_hashes: ?*SaveContentHashes = null,
     active_ending: ?ActiveEnding = null,
     scripted_battle: ?struct { owner: *field_events.Session, request: field_events.BattleRequest, opening: bool = false, confirmed: ?ScriptedBattleResult = null } = null,
     suppressed_trigger: ?usize = null,
@@ -184,10 +184,11 @@ pub const State = struct {
     route: opening_route.Controller = .{},
     campaign: ?campaign_state.Snapshot = null,
     hq: ?hq_state.HqState = null,
+    episode_objectives: bool = false,
 
     pub const Start = union(enum) {
         episode,
-        opening: struct { hero: opening.Hero, money: u32 },
+        opening: struct { hero: @import("new_game").Hero, money: u32 },
     };
 
     pub fn init(package: field.Package, data: Data, content: battle.Content, rules: field.items.Rules, inn: field.inn.Rules, members: []battle.Member, start: Start) !State {
@@ -197,6 +198,7 @@ pub const State = struct {
         var initial = content;
         const count: usize = switch (start) {
             .episode => blk: {
+                if (!@import("builtin").is_test) return error.TestFixtureOnly;
                 if (content.initialPartyCount() != 6) return error.InvalidParty;
                 try content.validate();
                 const expected = [_][]const u8{ "hero", "gremio", "pahn", "viktor", "yam_koo", "tai_ho" };
@@ -254,7 +256,7 @@ pub const State = struct {
         @memcpy(members[0..count], staged[0..count]);
         combat.progress.party = .selectInitial(members, count);
         world.progress = combat.progress;
-        return .{ .package = package, .data = data, .field_state = world, .combat = combat, .route = initialRoute(package), .field_encounter_clock = battle_flow.initialFieldEncounterClock(data.field_encounters, world.progress.story.scenario) };
+        return .{ .package = package, .data = data, .field_state = world, .combat = combat, .route = initialRoute(package), .episode_objectives = start == .episode, .field_encounter_clock = battle_flow.initialFieldEncounterClock(data.field_encounters, world.progress.story.scenario) };
     }
 
     pub fn progress(self: *const State) *const field.game_state.Progress {
@@ -672,16 +674,14 @@ pub const State = struct {
     }
 };
 
-pub fn usesOpeningSeed(start_room: []const u8) bool {
-    return std.mem.eql(u8, start_room, "vaa_room_1") or std.mem.eql(u8, start_room, "vaa_room_2");
-}
-
+pub const SaveContentHashes = @import("journey_save").ContentHashes;
 pub const Snapshot = @import("journey_save").Snapshot;
 
 pub const filename = @import("journey_save").filename;
 pub const backup_filename = @import("journey_save").backup_filename;
 pub const RestoreSource = @import("journey_save").RestoreSource;
 pub const decodeSnapshot = @import("journey_save").decodeSnapshot;
+pub const encodeSnapshot = @import("journey_save").encodeSnapshot;
 pub const slotFilename = @import("journey_save").slotFilename;
 pub const save = @import("journey_save").save;
 pub const saveSlot = @import("journey_save").saveSlot;

@@ -35,11 +35,14 @@ pub const Checkpoint = struct {
 
 // Hash the validated semantic content and item rules, including derived views.
 pub fn fingerprint(state: battle.State) ![64]u8 {
-    const bytes = if (state.spell_scenes) |packet| try std.json.Stringify.valueAlloc(std.heap.page_allocator, .{ .content = state.content, .rules = state.rules, .spell_scene_hash = try packet.digest() }, .{}) else try std.json.Stringify.valueAlloc(std.heap.page_allocator, .{ .content = state.content, .rules = state.rules }, .{});
-    defer std.heap.page_allocator.free(bytes);
+    const identity = @import("content_identity");
     var digest: [32]u8 = undefined;
     var hash = std.crypto.hash.sha2.Sha256.init(.{});
-    hash.update(bytes);
+    if (state.spell_scenes) |packet| {
+        try identity.hashInto(&hash, .{ .content = state.content, .rules = state.rules, .spell_scene_hash = try packet.digest() });
+    } else {
+        try identity.hashInto(&hash, .{ .content = state.content, .rules = state.rules });
+    }
     if (state.unite_actors) |bundle| {
         hash.update("unite-actors/1");
         const actor_hash = try bundle.digest();

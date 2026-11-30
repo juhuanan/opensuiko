@@ -6,6 +6,9 @@ const journey_content = @import("journey_content");
 const persistence = @import("journey_persistence");
 const war_mode = @import("war_mode");
 
+/// Shared content readers also serve historical tooling. The player only reads ZON.
+pub const native_content_only = true;
+
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len == 2 and std.mem.eql(u8, args[1], "--war-check")) {
@@ -82,7 +85,7 @@ fn validateStrikeReactions(bundle: *const journey_content.Bundle) !void {
     var missing_knockout = false;
     for (bundle.combat.enemies) |enemy| {
         if (!bundle.missingStrikeKnockout(enemy.id)) continue;
-        std.debug.print("ERROR: battle/spells.json: MissingCounterKnockout for enemy '{s}'\n", .{enemy.id});
+        std.debug.print("ERROR: battle/spells.zon: MissingCounterKnockout for enemy '{s}'\n", .{enemy.id});
         missing_knockout = true;
     }
     if (missing_knockout) return error.MissingCounterKnockout;
@@ -92,7 +95,7 @@ fn run(init: std.process.Init, args: []const [:0]const u8, diagnostic: *journey_
     var boot_state = try boot.load(init, args, false, diagnostic);
     defer boot_state.deinit();
     validateStrikeReactions(&boot_state.bundle) catch |err| {
-        diagnostic.* = .{ .path = "battle/spells.json", .cause = err };
+        diagnostic.* = .{ .path = "battle/spells.zon", .cause = err };
         return err;
     };
     try frame.run(init, &boot_state);

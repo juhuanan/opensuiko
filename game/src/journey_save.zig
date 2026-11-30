@@ -1,5 +1,6 @@
 //! Journey checkpoint shape and migration rules.
 const std = @import("std");
+const battle = @import("battle");
 const field = @import("field");
 const character = @import("character");
 const pause = @import("pause_menu");
@@ -10,9 +11,29 @@ const hq_state = @import("hq_state");
 const travel = @import("journey_travel");
 const ordinary = @import("field_actors");
 const roster = @import("journey_roster");
+const zon = @import("zon_load");
 
 const current_save_version = 43;
 const save_prefix = "suikoden-journey-save/";
+
+fn PacketHash(comptime T: type) type {
+    return struct {
+        packet: ?*const T = null,
+        hash: ?[32]u8 = null,
+
+        fn get(self: *@This(), packet: ?*const T) !?[32]u8 {
+            const current = packet orelse return null;
+            if (self.packet != current) return try current.digest();
+            if (self.hash == null) self.hash = try current.digest();
+            return self.hash;
+        }
+    };
+}
+
+pub const ContentHashes = struct {
+    spells: PacketHash(battle.spell_scene.Packet) = .{},
+    unites: PacketHash(battle.actor_host.Bundle) = .{},
+};
 
 fn saveVersion(schema: []const u8) !u8 {
     if (!std.mem.startsWith(u8, schema, save_prefix)) return error.UnsupportedSaveVersion;
@@ -124,7 +145,9 @@ pub const Snapshot = struct {
         if (state.boat_travel) |boat| try boat.validate((state.boat_data orelse return error.MissingBoatOwner).*, state.package.rooms[world.room].id, world.x, world.y, world.facing, combat.progress.story.scenario orelse return error.MissingSourceStoryState);
         const count: u8 = @intCast(combat.partyCount());
         const active = combat.activeCharacters();
-        var snapshot: Snapshot = .{ .schema = std.fmt.comptimePrint("{s}{d}", .{ save_prefix, current_save_version }), .spell_scene_hash = if (combat.spell_scenes) |packet| try packet.digest() else null, .unite_actor_hash = if (combat.unite_actors) |packet| try packet.digest() else null, .party_count = count, .party = @splat(combat.progress.party.at(0).*), .extras = active.extras, .reserves = @as(roster.Reserves, @splat(null)), .reserve_extras = @as(roster.ReserveExtras, @splat(null)), .storage = combat.progress.storage, .save_name = state.save_name, .elapsed_ticks = state.elapsed_ticks, .room = state.package.rooms[world.room].id, .x = world.x, .y = world.y, .facing = world.facing, .field_music = world.music, .money = combat.progress.money, .story = combat.progress.story, .levels = active.levels, .experience = active.experience, .stats = active.base_stats, .formation = active.formation, .weapon_levels = active.weapon_levels, .equipment = combat.headEquipment(), .loadouts = active.loadouts, .runes = active.runes, .random = combat.random, .opening_event = state.opening_event, .route = state.route.checkpoint(), .campaign = state.campaign, .hq = state.hq, .world_battle_ticks = state.world_battle_ticks, .world_battle_started = state.world_battle_started };
+        var local_hashes: ContentHashes = .{};
+        const hashes = state.save_content_hashes orelse &local_hashes;
+        var snapshot: Snapshot = .{ .schema = std.fmt.comptimePrint("{s}{d}", .{ save_prefix, current_save_version }), .spell_scene_hash = try hashes.spells.get(combat.spell_scenes), .unite_actor_hash = try hashes.unites.get(combat.unite_actors), .party_count = count, .party = @splat(combat.progress.party.at(0).*), .extras = active.extras, .reserves = @as(roster.Reserves, @splat(null)), .reserve_extras = @as(roster.ReserveExtras, @splat(null)), .storage = combat.progress.storage, .save_name = state.save_name, .elapsed_ticks = state.elapsed_ticks, .room = state.package.rooms[world.room].id, .x = world.x, .y = world.y, .facing = world.facing, .field_music = world.music, .money = combat.progress.money, .story = combat.progress.story, .levels = active.levels, .experience = active.experience, .stats = active.base_stats, .formation = active.formation, .weapon_levels = active.weapon_levels, .equipment = combat.headEquipment(), .loadouts = active.loadouts, .runes = active.runes, .random = combat.random, .opening_event = state.opening_event, .route = state.route.checkpoint(), .campaign = state.campaign, .hq = state.hq, .world_battle_ticks = state.world_battle_ticks, .world_battle_started = state.world_battle_started };
         for (state.roster.reserves, 0..) |entry, i| if (entry) |slot| {
             const record = combat.reserveMember(slot);
             snapshot.reserves.?[i] = record.owned;
@@ -168,6 +191,20 @@ pub const Snapshot = struct {
 
     const RestoredRoster = struct { members: [6]character.OwnedMember, reserves: roster.ReserveRecords };
 
+    fn restoreVisitedActors(self: *const Snapshot, state: anytype, actors: ordinary.State) !ordinary.State {
+        const rooms = state.room_battles orelse return error.InvalidSave;
+        var binding = rooms.bindingFor(self.room) orelse return error.InvalidSave;
+        const packet = binding.ordinary orelse return error.InvalidSave;
+        var party: [6]u8 = undefined;
+        if (actors.construction_party == null and !std.mem.eql(u8, packet.content_sha256, actors.content_sha256)) {
+            const host = state.combat.integrationHost() orelse return error.InvalidSave;
+            if (self.party_count == 0 or self.party_count > party.len) return error.InvalidSave;
+            for (self.party[0..self.party_count], party[0..self.party_count]) |member, *id| id.* = host.characterId(member.id) orelse return error.InvalidSave;
+            binding.party = party[0..self.party_count];
+        }
+        return binding.restoreVisitedActors(actors);
+    }
+
     fn validatedMembers(self: *const Snapshot, state: anytype) !RestoredRoster {
         const version = try saveVersion(self.schema);
         if (self.optional_games != null and version < 43) return error.InvalidSave;
@@ -176,9 +213,9 @@ pub const Snapshot = struct {
             const rooms = state.room_battles orelse return error.InvalidSave;
             const binding = rooms.bindingFor(self.room) orelse return error.InvalidSave;
             const packet = binding.ordinary orelse return error.InvalidSave;
-            try actors.validate(packet, binding.animations);
-            const quiet = try actors.settle(packet, binding.animations);
-            if (!std.meta.eql(quiet.settled_positions, actors.settled_positions) or !std.meta.eql(quiet.slots, actors.slots)) return error.InvalidSave;
+            const restored = try self.restoreVisitedActors(state, actors);
+            const quiet = try restored.settle(packet, binding.animations);
+            if (!std.meta.eql(quiet.settled_positions, restored.settled_positions) or !std.meta.eql(quiet.slots, restored.slots)) return error.InvalidSave;
         }
         if (self.world_context) |context| {
             if (version < 40) return error.InvalidSave;
@@ -231,9 +268,11 @@ pub const Snapshot = struct {
             if (version < 23) return error.InvalidSave;
             _ = try state.bindSharedItems(slots);
         }
-        const expected_scene_hash: ?[32]u8 = if (state.combat.spell_scenes) |packet| try packet.digest() else null;
+        var local_hashes: ContentHashes = .{};
+        const hashes = state.save_content_hashes orelse &local_hashes;
+        const expected_scene_hash = try hashes.spells.get(state.combat.spell_scenes);
         if (!std.meta.eql(self.spell_scene_hash, expected_scene_hash) or (version == 19 and self.spell_scene_hash == null)) return error.SpellSceneContentMismatch;
-        const expected_actor_hash: ?[32]u8 = if (state.combat.unite_actors) |packet| try packet.digest() else null;
+        const expected_actor_hash = try hashes.unites.get(state.combat.unite_actors);
         if (version == 20 and self.unite_actor_hash == null) return error.UniteActorContentMismatch;
         if (!std.meta.eql(self.unite_actor_hash, expected_actor_hash)) {
             const packet = state.combat.unite_actors orelse return error.UniteActorContentMismatch;
@@ -330,7 +369,7 @@ pub const Snapshot = struct {
         const restored_actors = if (self.room_actors) |actors| blk: {
             const binding = state.room_battles.?.bindingFor(self.room).?;
             if (binding.needsFreshRoomActors(actors.construction_story, self.story.scenario)) break :blk null;
-            break :blk try actors.rebind(binding.ordinary.?, binding.animations);
+            break :blk try self.restoreVisitedActors(state, actors);
         } else null;
         const shared = if (self.shared_items) |slots| try state.bindSharedItems(slots) else @as(roster.SharedItems, @splat(null));
         try roster.restoreParty(state, restored_party.members[0..self.party_count], self.extras, self.formation, &restored_party.reserves);
@@ -345,7 +384,15 @@ pub const Snapshot = struct {
         state.shared_items = shared;
         state.combat.progress.money = self.money;
         state.combat.progress.story = self.story;
-        if (state.combat.progress.story.scenario) |*story| story.schema = "suikoden-event-story/1";
+        if (state.combat.progress.story.scenario) |*story| {
+            story.schema = "suikoden-event-story/1";
+            // The former banquet recap could be saved in the hall after it set
+            // the night flag but before the missing transfer. Replay the original
+            // banquet on the next field tick so it can dismiss the party and warp.
+            if (std.mem.eql(u8, self.room, "vb5a1_room_0") and story.scenario[19] & 0xF0 == 0x10 and
+                story.scenario[15] & 2 == 0 and state.package.roomIndex("vb5a2_room_4") != null)
+                story.scenario[19] &= ~@as(u8, 0x10);
+        }
         const destination = state.package.roomIndex(self.room).?;
         if (self.riverBoat(state.package.rooms[destination])) state.combat.progress.story.scenario.?.world_mode = 1;
         state.combat.random = self.random;
@@ -356,7 +403,7 @@ pub const Snapshot = struct {
         state.combat.unbalanced = @splat(0);
         state.combat.active = null;
         state.combat.source_camera_hold = null;
-        state.combat.source_camera_return = null;
+        state.combat.actor_camera = null;
         state.combat.actions = @splat(null);
         state.combat.quit_requested = false;
         const inn = state.field_state.inn_rules;
@@ -415,7 +462,10 @@ pub const Snapshot = struct {
         state.item_overload_sound = null;
         state.auto_travel = null;
         state.boat_travel = self.boat_travel;
-        if (self.boat_travel != null) state.field_state.step_duration = 16;
+        if (state.boat_travel) |*boat| {
+            boat.session.schema = travel.Boat.session_schema;
+            state.field_state.step_duration = 16;
+        }
         state.field_state.auto_route_id = null;
         if (state.dice_host) |host| {
             host.session = null;
@@ -429,24 +479,15 @@ pub const Snapshot = struct {
     }
 };
 
-pub const filename = "journey-slot.json";
-pub const backup_filename = "journey-slot.json.bak";
+pub const filename = "journey-slot.zon";
+pub const backup_filename = "journey-slot.zon.bak";
+const max_slot_bytes = 256 * 1024;
 pub const RestoreSource = enum { primary, backup };
+pub fn encodeSnapshot(allocator: std.mem.Allocator, snapshot: *const Snapshot) ![]u8 {
+    return zon.stringifyAlloc(allocator, snapshot.*);
+}
 fn atomicWrite(io: std.Io, directory: std.Io.Dir, name: []const u8, bytes: []const u8) !void {
     try @import("save_file").atomicWrite(io, directory, name, bytes);
-}
-fn validateSnapshotFields(allocator: std.mem.Allocator, bytes: []const u8) !void {
-    const version = try std.json.parseFromSlice(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true });
-    defer version.deinit();
-    const number = try saveVersion(version.value.schema);
-    if (number == 8 or number >= 17) {
-        // Defaults migrate old saves; a current save must carry every new story field.
-        const Required = struct { story: struct { recruitment_tier: u8, maas_recruited: bool, maas_recruitment_blocked: bool, castle_name: [8]u8 } };
-        const required = std.json.parseFromSlice(Required, allocator, bytes, .{ .ignore_unknown_fields = true }) catch |err| {
-            return if (err == error.MissingField) error.MissingRecruitmentState else err;
-        };
-        required.deinit();
-    }
 }
 const HeapSnapshot = struct {
     allocator: std.mem.Allocator,
@@ -460,26 +501,19 @@ const HeapSnapshot = struct {
 };
 
 pub fn decodeSnapshot(allocator: std.mem.Allocator, bytes: []const u8, state: anytype) !HeapSnapshot {
-    try validateSnapshotFields(allocator, bytes);
+    if ((zon.wireFormat(bytes) catch return error.InvalidSave) != .zon) return error.InvalidSave;
+    const version = try zon.parseFromSlice(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false });
+    defer version.deinit();
+    if (try saveVersion(version.value.schema) != current_save_version) return error.UnsupportedSaveVersion;
     const arena = try allocator.create(std.heap.ArenaAllocator);
     errdefer allocator.destroy(arena);
     arena.* = std.heap.ArenaAllocator.init(allocator);
     errdefer arena.deinit();
-    var value_arena = std.heap.ArenaAllocator.init(allocator);
-    defer value_arena.deinit();
-    const doc_parsed = try std.json.parseFromSlice(std.json.Value, value_arena.allocator(), bytes, .{});
-    if (doc_parsed.value != .object) return error.InvalidSave;
-    const snap = try arena.allocator().create(Snapshot);
-    const info = @typeInfo(Snapshot).@"struct";
-    inline for (info.field_names, info.field_types, info.field_attrs) |fname, ftype, fattrs| {
-        if (doc_parsed.value.object.get(fname)) |raw| {
-            @field(snap, fname) = try std.json.parseFromValueLeaky(ftype, arena.allocator(), raw, .{ .allocate = .alloc_always });
-        } else if (fattrs.defaultValue(ftype)) |default_val| {
-            @field(snap, fname) = default_val;
-        } else {
-            return error.MissingField;
-        }
-    }
+    const required = struct { story: struct { recruitment_tier: u8, maas_recruited: bool, maas_recruitment_blocked: bool, castle_name: [8]u8 } };
+    _ = zon.parseFromSliceLeaky(required, arena.allocator(), bytes, .{ .ignore_unknown_fields = true, .log_errors = false }) catch |err| {
+        return if (err == error.ParseZon) error.MissingRecruitmentState else err;
+    };
+    const snap = try zon.parseFromSliceLeaky(*Snapshot, arena.allocator(), bytes, .{ .log_errors = false });
     try snap.validate(state);
     return .{ .allocator = allocator, .arena = arena, .value = snap };
 }
@@ -487,8 +521,8 @@ pub fn decodeSnapshot(allocator: std.mem.Allocator, bytes: []const u8, state: an
 pub fn slotFilename(index: usize, backup: bool) ![]const u8 {
     return switch (index) {
         0 => if (backup) backup_filename else filename,
-        1 => if (backup) "journey-slot2.json.bak" else "journey-slot2.json",
-        2 => if (backup) "journey-slot3.json.bak" else "journey-slot3.json",
+        1 => if (backup) "journey-slot2.zon.bak" else "journey-slot2.zon",
+        2 => if (backup) "journey-slot3.zon.bak" else "journey-slot3.zon",
         else => error.InvalidSaveSlot,
     };
 }
@@ -500,7 +534,6 @@ fn canRotateSnapshot(allocator: std.mem.Allocator, bytes: []const u8, state: any
     const parsed = decodeSnapshot(allocator, bytes, state) catch |err| switch (err) {
         error.OutOfMemory,
         error.UnsupportedSaveVersion,
-        error.UnknownField,
         error.UnknownRoom,
         error.SpellSceneContentMismatch,
         error.UniteActorContentMismatch,
@@ -522,25 +555,32 @@ pub fn saveSlot(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir,
     snapshot.* = try Snapshot.capture(state);
     snapshot.save_name = name;
     try snapshot.validate(state);
-    const bytes = try std.json.Stringify.valueAlloc(allocator, snapshot.*, .{});
+    const bytes = try encodeSnapshot(allocator, snapshot);
     defer allocator.free(bytes);
-    const previous = directory.readFileAlloc(io, primary, allocator, .limited(256 * 1024)) catch |err| switch (err) {
+    if (bytes.len > max_slot_bytes) return error.StreamTooLong;
+    var oversized_primary = false;
+    const previous = directory.readFileAlloc(io, primary, allocator, .limited(max_slot_bytes)) catch |err| switch (err) {
         error.FileNotFound => null,
+        error.StreamTooLong => blk: {
+            oversized_primary = true;
+            break :blk null;
+        },
         else => return err,
     };
     defer if (previous) |old| allocator.free(old);
     const keep_previous = if (previous) |old| try canRotateSnapshot(allocator, old, state) else false;
-    const prior_backup = directory.readFileAlloc(io, backup, allocator, .limited(256 * 1024)) catch |err| switch (err) {
+    const prior_backup = directory.readFileAlloc(io, backup, allocator, .limited(max_slot_bytes)) catch |err| switch (err) {
         error.FileNotFound => null,
         else => return err,
     };
     defer if (prior_backup) |old| allocator.free(old);
-    if (prior_backup) |old| _ = try canRotateSnapshot(allocator, old, state);
+    const valid_backup = if (prior_backup) |old| try canRotateSnapshot(allocator, old, state) else false;
+    if (oversized_primary and !valid_backup) return error.StreamTooLong;
     if (keep_previous) try atomicWrite(io, directory, backup, previous.?);
     try atomicWrite(io, directory, primary, bytes);
 }
 fn readSnapshot(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir, name: []const u8, state: anytype) !HeapSnapshot {
-    const bytes = try directory.readFileAlloc(io, name, allocator, .limited(256 * 1024));
+    const bytes = try directory.readFileAlloc(io, name, allocator, .limited(max_slot_bytes));
     defer allocator.free(bytes);
     const parsed = try decodeSnapshot(allocator, bytes, state);
     errdefer parsed.deinit();
@@ -573,7 +613,11 @@ fn applyReadSnapshot(parsed: HeapSnapshot, state: anytype, index: usize) !void {
     try parsed.value.apply(state);
     state.checkpoint = null;
     state.releaseRestoredSave();
-    if (parsed.value.opening_event != null or parsed.value.campaign != null or parsed.value.hq != null) {
+    const owns_name = for (state.combat.progress.party.backing()[0 .. state.combat.partyCount() + state.roster.reserveCount()]) |member| {
+        const profile = state.combat.content.partyProfile(member.id) orelse continue;
+        if (std.mem.eql(u8, member.id, "hero") and !std.mem.eql(u8, member.name, profile.name)) break true;
+    } else false;
+    if (owns_name or parsed.value.opening_event != null or parsed.value.campaign != null or parsed.value.hq != null) {
         state.restored_save_arena = parsed.arena;
     } else parsed.deinit();
     state.menu.save_slot = index;
@@ -606,5 +650,14 @@ pub fn summaries(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir
 }
 fn summarize(snapshot: *const Snapshot, state: anytype) pause.save_slots.Summary {
     const leader = snapshot.formation[0];
-    return .{ .status = .ready, .name = snapshot.save_name orelse pause.save_slots.defaultLabel(0), .scene = state.package.rooms[state.package.roomIndex(snapshot.room).?].title, .leader = state.combat.content.partyProfile(snapshot.party[leader].id).?.name, .level = snapshot.levels[leader], .seconds = (snapshot.elapsed_ticks orelse 0) / 60 };
+    var summary: pause.save_slots.Summary = .{
+        .status = .ready,
+        .name = snapshot.save_name orelse pause.save_slots.defaultLabel(0),
+        .scene = state.package.rooms[state.package.roomIndex(snapshot.room).?].title,
+        .level = snapshot.levels[leader],
+        .seconds = (snapshot.elapsed_ticks orelse 0) / 60,
+    };
+    const name = snapshot.party[leader].name;
+    @memcpy(summary.leader_bytes[0..name.len], name);
+    return summary;
 }

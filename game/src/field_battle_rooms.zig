@@ -4,7 +4,7 @@ const field = @import("field");
 const events = @import("field_events.zig");
 const runtime = @import("event_runtime");
 const population = @import("scene_population");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 const ordinary = @import("field_actors");
 const loader = @import("field_battle_rooms/loader.zig");
 
@@ -75,11 +75,24 @@ pub const BattleRooms = struct {
         queues: ?events.QueueData = null,
         party_actors: []const events.PartyActor = &.{},
         field_effect_blend: ?events.FieldEffectBlend = null,
+        resident_collision: ?events.ResidentCollision = null,
+        // Entity ordinals absent from the preceding package's saved slot layout.
+        previous_actor_omissions: []const u8 = &.{},
 
         pub fn jsonStringify(self: Room, writer: anytype) !void {
             try writer.beginObject();
             inline for (@typeInfo(Room).@"struct".field_names) |name| {
-                if (comptime !std.mem.eql(u8, name, "field_effect_blend")) {
+                if (comptime std.mem.eql(u8, name, "previous_actor_omissions")) {
+                    if (self.previous_actor_omissions.len != 0) {
+                        try writer.objectField(name);
+                        try writer.write(self.previous_actor_omissions);
+                    }
+                } else if (comptime std.mem.eql(u8, name, "resident_collision")) {
+                    if (self.resident_collision) |collision| {
+                        try writer.objectField(name);
+                        try writer.write(collision);
+                    }
+                } else if (comptime !std.mem.eql(u8, name, "field_effect_blend")) {
                     try writer.objectField(name);
                     try writer.write(@field(self, name));
                 } else if (self.field_effect_blend) |blend| {
@@ -115,6 +128,7 @@ pub const BattleRooms = struct {
     };
 
     bindings: []const events.Binding,
+    binding_indices: std.StringHashMapUnmanaged(usize),
     initial_story: runtime.StoryState,
     opening_route: ?OpeningRoute = null,
     opening_world_exits: []const ProgramRef = &.{},
@@ -135,7 +149,7 @@ pub const BattleRooms = struct {
     };
 
     pub fn retainSettledActors(self: *BattleRooms, binding: events.Binding, session: *const events.Session, visit: u32, story: ?runtime.StoryState) !void {
-        if (!binding.content.hasCharacters()) return;
+        if (!binding.content.hasCharacters() and !binding.hasFieldResidents()) return;
         const packet = binding.ordinary orelse return;
         const actors = session.ordinary_actors orelse return error.MissingFieldActorConstruction;
         if (session.busy() or session.activeTracks() != 0 or session.party_queue != null or
@@ -159,21 +173,24 @@ pub const BattleRooms = struct {
         return try retained.state.rebind(binding.ordinary.?, binding.animations);
     }
 
+    pub const tickWanderers = @import("field_battle_rooms/wandering.zig").tick;
+    pub const blocksHero = @import("field_battle_rooms/wandering.zig").blocksHero;
+    pub const eventProximityMovement = @import("field_battle_rooms/wandering.zig").eventDecisions;
+
     pub fn drawSettledActors(binding: events.Binding, retained: *const SettledActors, camera: field.CameraOffset, out: *[64]ActorDraw) []const ActorDraw {
         var count: usize = 0;
         for (binding.room_actors, 0..) |art, index| {
             const slot = retained.state.slots[index] orelse continue;
             if (slot.phase != .active) continue;
             const avatar = slot.avatar orelse continue;
-            out[count] = actorDraw(art, avatar.drawPose(), camera);
+            out[count] = actorDraw(art, avatar.drawPose(), camera, slot.resting);
             count += 1;
         }
         return out[0..count];
     }
 
     pub fn bindingFor(self: *const BattleRooms, room: []const u8) ?events.Binding {
-        for (self.bindings) |binding| if (std.mem.eql(u8, binding.room, room)) return binding;
-        return null;
+        return self.bindings[self.binding_indices.get(room) orelse return null];
     }
 
     fn ordinaryProgramAt(self: *const BattleRooms, room: []const u8, story: *const runtime.StoryState, active_party_count: u8, room_flags: *const [20]u8, money: u32, cell_x: i32, cell_y: i32, direction: ?field.Direction) ?runtime.Program {
@@ -295,7 +312,7 @@ pub const BattleRooms = struct {
     }
 
     pub fn initializeStory(self: *BattleRooms, binding: events.Binding, world: *field.State, story: *runtime.StoryState) !bool {
-        const with_actors = for (binding.content.programs) |program| {
+        const with_actors = binding.hasFieldResidents() or for (binding.content.programs) |program| {
             if (binding.content.actorInitialization(program)) break true;
         } else false;
         var construction = if (with_actors) try binding.constructRoomActors(story.*) else null;
@@ -332,30 +349,38 @@ pub const BattleRooms = struct {
                 var effects = try batch.operations(binding.content.program(instance.program_id).?);
                 while (effects.next()) |effect| switch (effect.operation) {
                     .area_action => |action| if (action == .room_flag) try local_flags.orByte(action.room_flag.index, action.room_flag.bits),
+                    .scenery => |mutation| if (mutation != .restore) {
+                        const room = field_room orelse return error.MissingFieldEventRoomPackage;
+                        try room.mutateScenery(&scenery_state, mutation);
+                    },
                     .set_camera => |point| view.camera = .{ .x = point.x, .y = point.y },
-                    .set_hero_display => |point| view.hero = .{ .x = point.x, .y = point.y },
                     .field_music => |track| music = track,
+                    .set_hero_display => |point| view.hero = .{ .x = point.x, .y = point.y },
                     .place_actor, .actor_motion, .actor_transition => {
                         if (effect.operation == .actor_transition and std.mem.eql(u8, effect.operation.actor_transition.actor, "hero")) {
-                            hero_facing = events.fieldDirection(effect.operation.actor_transition.variant.direction());
+                            hero_facing = ([_]field.Direction{ .down, .up, .left, .right })[effect.operation.actor_transition.transition];
                             continue;
                         }
                         const actors = if (construction) |*value| value else return error.MissingFieldActorConstruction;
                         const packet = binding.ordinary.?;
-                        const change: struct { result: anyerror!void, if_constructed: bool } = switch (effect.operation) {
-                            .place_actor => |placement| .{ .result = actors.place(packet, placement.actor, placement.x, placement.y), .if_constructed = placement.if_constructed },
-                            .actor_motion => |restore| .{ .result = actors.restoreMotion(packet, restore.actor, restore.speed), .if_constructed = restore.if_constructed },
-                            .actor_transition => |turn| .{ .result = actors.transition(packet, binding.animations, turn.actor, @backingInt(turn.variant)), .if_constructed = turn.if_constructed },
+                        const result = switch (effect.operation) {
+                            .place_actor => |place| actors.place(packet, place.actor, place.x, place.y),
+                            .actor_motion => |motion_value| actors.restoreMotion(packet, motion_value.actor, motion_value.value),
+                            .actor_transition => |transition_value| actors.transition(packet, binding.animations, transition_value.actor, transition_value.transition),
                             else => unreachable,
                         };
-                        change.result catch |err| {
-                            if (err != error.FieldActorNotConstructed or !change.if_constructed) return err;
+                        result catch |err| {
+                            const guarded = switch (effect.operation) {
+                                inline .place_actor, .actor_motion, .actor_transition => |edit| edit.if_actor_constructed == true,
+                                else => unreachable,
+                            };
+                            if (err != error.FieldActorNotConstructed or !guarded) return err;
                         };
                     },
-                    .place_hero => |position| {
+                    .place_hero => |point| {
                         const room = field_room orelse return error.MissingFieldEventRoomPackage;
-                        const x = position.x;
-                        const y = position.y;
+                        const x = point.x;
+                        const y = point.y;
                         if (x < 0 or x > 2040 or y < 0 or y > 2040 or
                             @mod(x, 8) != 0 or @mod(y, 8) != 0) return error.InvalidFieldEventTransition;
                         // Room initializers can stage the hero offscreen before a scene.
@@ -369,10 +394,6 @@ pub const BattleRooms = struct {
                         hero_position = .{ .x = x, .y = y };
                         hero_placed = true;
                         cell = population.Cell.fromPixels(hero_position.x, hero_position.y);
-                    },
-                    .scenery => |operation| if (operation != .restore_instance) {
-                        const room = field_room orelse return error.MissingFieldEventRoomPackage;
-                        try room.mutateScenery(&scenery_state, operation);
                     },
                     else => {},
                 };
@@ -390,6 +411,7 @@ pub const BattleRooms = struct {
         world.scene_view = view;
         world.music = music;
         if (hero_placed) {
+            world.ground_layer = null;
             world.x = hero_position.x;
             world.y = hero_position.y;
             world.destination = hero_position;
@@ -469,7 +491,10 @@ pub const BattleRooms = struct {
     pub fn validateActorAtlas(self: *const BattleRooms, width: i32, height: i32) !void {
         for (self.bindings) |binding| for (binding.room_actors) |actor| {
             for (actor.poses) |pose| if (!inAtlas(pose.rect, width, height)) return error.InvalidFieldActorAtlas;
-            if (actor.clips) |clips| for (clips) |clip| for (clip.frames) |frame| {
+            if (actor.wandering) |resident| if (resident.resting) |poses| for (poses) |pose| {
+                if (!inAtlas(pose.rect, width, height)) return error.InvalidFieldActorAtlas;
+            };
+            if (actor.walkClips()) |clips| for (clips) |clip| for (clip.frames) |frame| {
                 if (!inAtlas(frame.rect, width, height)) return error.InvalidFieldActorAtlas;
             };
         };
@@ -507,19 +532,20 @@ pub const BattleRooms = struct {
             const pose: motion.Pose = if (live) |state| active_pose: {
                 const slot = state.slots[i].?;
                 if (slot.phase != .active) continue;
-                break :active_pose slot.avatar.?.drawPose();
+                const avatar = slot.avatar orelse continue;
+                break :active_pose avatar.drawPose();
             } else initial_pose: {
                 if (definition.scene_owned or !definition.selected(story, binding.party)) continue;
-                if (!definition.partyGraphicAvailable(binding.party)) continue;
+                if (!definition.hasGraphics(binding.party)) continue;
                 const initial = definition.initialPosition(story.*);
-                break :initial_pose .{ .x = initial.x, .y = initial.y, .variant = definition.variant, .frame = if (art.clips != null) 1 else 0 };
+                break :initial_pose .{ .x = initial.x, .y = initial.y, .variant = definition.variant, .frame = if (art.walkClips()) |clips| @intCast(clips[definition.variant].idle_frame) else 0 };
             };
             const actor_camera: field.CameraOffset = if (session) |active| blk: {
                 if (active.wheel_graphics) |graphics| if (graphics.actor == i)
                     break :blk .{ .x = @floatFromInt(graphics.primary.x - pose.x), .y = @floatFromInt(graphics.primary.y - pose.y) };
                 break :blk camera;
             } else camera;
-            out[count] = actorDraw(art, pose, actor_camera);
+            out[count] = actorDraw(art, pose, actor_camera, live != null and live.?.slots[i].?.resting);
             if (session) |active| if (active.wheel_graphics) |graphics| if (graphics.actor == i) {
                 const frame = art.clips.?[field.wheel.shadow_variant].frames[field.wheel.shadow_frame];
                 var rect = frame.rect;
@@ -534,8 +560,10 @@ pub const BattleRooms = struct {
 
     // The package arena owns the parsed content and the session workspace.
     pub fn open(allocator: std.mem.Allocator, bytes: []const u8, package: field.Package) !*BattleRooms {
-        return loader.open(allocator, bytes, package);
+        return openWithScratch(allocator, allocator, bytes, package);
     }
+    pub const openWithScratch = loader.open;
+    pub const fromPacket = loader.fromPacket;
 };
 
 pub fn inAtlas(rect: field.Rect, width: i32, height: i32) bool {
@@ -543,7 +571,7 @@ pub fn inAtlas(rect: field.Rect, width: i32, height: i32) bool {
         rect.w <= width and rect.h <= height and rect.x <= width - rect.w and rect.y <= height - rect.h;
 }
 
-fn actorDraw(art: events.RoomActor, pose: motion.Pose, camera: field.CameraOffset) BattleRooms.ActorDraw {
-    const frame = if (art.clips) |clips| clips[pose.variant].frames[pose.frame] else art.poses[pose.variant];
+fn actorDraw(art: events.RoomActor, pose: motion.Pose, camera: field.CameraOffset, resting: bool) BattleRooms.ActorDraw {
+    const frame = if (resting) art.wandering.?.resting.?[pose.variant] else if (art.walkClips()) |clips| clips[pose.variant].frames[pose.frame] else art.poses[pose.variant];
     return .{ .rect = frame.rect, .x = camera.x + @as(f32, @floatFromInt(pose.x - frame.anchor_x)), .y = camera.y + @as(f32, @floatFromInt(pose.y - frame.anchor_y)), .depth = @as(f32, @floatFromInt(pose.y)) / 8 };
 }

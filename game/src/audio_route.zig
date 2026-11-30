@@ -88,8 +88,32 @@ pub fn loadBattle(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Par
     return parsed;
 }
 
+pub const battle_manifest_path = "audio/battle.zon";
+pub const defeat_manifest_path = "audio/defeat.zon";
+
+pub fn readNativeManifest(dir: std.Io.Dir, io: std.Io, allocator: std.mem.Allocator, path: []const u8, limit: usize) ![]u8 {
+    const bytes = try dir.readFileAlloc(io, path, allocator, .limited(limit));
+    errdefer allocator.free(bytes);
+    if ((zon_load.wireFormat(bytes) catch return error.ParseZon) != .zon) return error.ParseZon;
+    return bytes;
+}
+
+/// Canonical packages use ZON names. Keep historical packages and reference
+/// fixtures readable, but never fall back after an invalid native artifact.
+pub fn readManifest(dir: std.Io.Dir, io: std.Io, allocator: std.mem.Allocator, path: []const u8, limit: usize) ![]u8 {
+    return dir.readFileAlloc(io, path, allocator, .limited(limit)) catch |err| switch (err) {
+        error.FileNotFound => blk: {
+            std.debug.assert(std.mem.endsWith(u8, path, ".zon"));
+            const legacy = try std.fmt.allocPrint(allocator, "{s}.json", .{path[0 .. path.len - ".zon".len]});
+            defer allocator.free(legacy);
+            break :blk try dir.readFileAlloc(io, legacy, allocator, .limited(limit));
+        },
+        else => return err,
+    };
+}
+
 pub const DiceContent = struct {
-    pub const manifest_path = "audio/dice.json";
+    pub const manifest_path = "audio/dice.zon";
     schema: []const u8,
     tracks: [2]StreamTrack,
 
@@ -111,7 +135,7 @@ pub fn loadDice(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parse
 }
 
 pub const FieldContent = struct {
-    pub const manifest_path = "audio/field.json";
+    pub const manifest_path = "audio/field.zon";
     schema: []const u8,
     tracks: []const StreamTrack,
 
@@ -234,7 +258,7 @@ pub const SoundCue = struct {
 };
 
 pub const SoundContent = struct {
-    pub const manifest_path = "audio/sfx/battle_sfx.json";
+    pub const manifest_path = "audio/sfx/battle_sfx.zon";
     pub const max_bytes = 256 * 1024;
     pub const dice_landing: u16 = 0x5a1;
     pub const dwarf_trail_wings: u16 = 0x572;
@@ -399,7 +423,7 @@ pub const RegionBgmRoom = struct {
 };
 
 pub const RegionBgmContent = struct {
-    pub const manifest_path = "audio/region_bgm.json";
+    pub const manifest_path = "audio/region_bgm.zon";
     pub const max_bytes = 1024 * 1024;
     pub const jukebox_size = 16;
 

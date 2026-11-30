@@ -16,7 +16,7 @@ pub const schema = model.schema;
 pub const pack = model.pack;
 
 pub fn load(allocator: std.mem.Allocator) !zon_load.Parsed(model.Pipeline) {
-    return model.load(allocator, asset.json);
+    return model.load(allocator, asset.zon);
 }
 
 pub fn loadBytes(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(model.Pipeline) {

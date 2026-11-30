@@ -3,42 +3,13 @@ const zon_load = @import("zon_load");
 const field = @import("field");
 const events = @import("opening_events");
 pub const audience = @import("opening_audience");
-pub const audio = @import("opening_audio.zig");
+pub const audio = @import("field_audio");
 pub const art = @import("opening_art.zig");
 pub const presentation = @import("opening_presentation.zig");
 pub const json = @import("opening_data").json;
-pub const BaseStats = struct { power: u8, skill: u8, defense: u8, speed: u8, magic: u8, luck: u8 };
-pub const Equipment = struct { head: ?field.items.Id = null, body: ?field.items.Id = null, shield: ?field.items.Id = null, accessory_one: ?field.items.Id = null, accessory_two: ?field.items.Id = null };
-pub const Hero = struct {
-    member: field.game_state.Member,
-    level: u8,
-    experience: u16,
-    base_stats: BaseStats,
-    weapon_level: u8,
-    rune: ?[]const u8,
-    equipped: Equipment,
-
-    fn validate(self: Hero) !void {
-        var members = [_]field.game_state.Member{self.member};
-        try (field.game_state.Progress{ .party = .init(&members), .money = 0 }).validate();
-        if (!std.mem.eql(u8, self.member.id, "hero") or self.level == 0 or self.level > 99 or self.weapon_level == 0 or self.weapon_level > 16) return error.InvalidOpeningHero;
-        // Only the rune-free opening seed is integrated; later attachment needs shared rune rules.
-        if (self.rune != null) return error.UnsupportedOpeningRune;
-        var worn: [5]?usize = @splat(null);
-        inline for (.{ "head", "body", "shield", "accessory_one", "accessory_two" }, 0..) |slot, i| {
-            if (@field(self.equipped, slot)) |id| {
-                for (self.member.inventory.slots, 0..) |item, index| {
-                    if (item != null and item.?.id == id) {
-                        worn[i] = index;
-                        break;
-                    }
-                }
-                if (worn[i] == null) return error.UnownedOpeningEquipment;
-                for (worn[0..i]) |other| if (other != null and other == worn[i]) return error.DuplicateOpeningEquipment;
-            }
-        }
-    }
-};
+pub const BaseStats = @import("new_game").BaseStats;
+pub const Equipment = @import("new_game").Equipment;
+pub const Hero = @import("new_game").Hero;
 pub const Size = struct { width: i32, height: i32 };
 pub const Content = struct {
     schema: []const u8,

@@ -221,7 +221,7 @@ pub fn draw(menu: pause.State, game: field.State, room: field.Room, shared_items
                 context.numberText("{s}{d}: {s}", .{ if (menu.save_slot == i) "> " else "  ", i + 1, entry.name.text() }, 170, y, 15, if (entry.status == .future) .gray else .ray_white);
                 if (entry.status == .ready or entry.status == .backup) {
                     context.text(entry.scene, 190, y + 21, 13, .sky_blue);
-                    context.numberText("{s} Lv{d}  {d}:{d:0>2}", .{ entry.leader, entry.level, @min(9999, entry.seconds / 3600), entry.seconds / 60 % 60 }, 190, y + 39, 12, .ray_white);
+                    context.numberText("{s} Lv{d}  {d}:{d:0>2}", .{ entry.leaderName(), entry.level, @min(9999, entry.seconds / 3600), entry.seconds / 60 % 60 }, 190, y + 39, 12, .ray_white);
                     if (entry.status == .backup) context.text("Recovery copy", 190, y + 55, 11, .gold);
                 } else context.text(switch (entry.status) {
                     .empty => "Empty",

@@ -1,7 +1,7 @@
 //! Opcode12 owns a name-prefix wait and optional synchronous image selection.
 //! It requires an allocated text object, independently of body-box visibility.
 const std = @import("std");
-const source_data = @import("opening_assets").native_slots;
+const source_data = @import("field_text_data").native_slots;
 
 pub const SlotId = enum(u1) { first, second };
 pub const CommandKey = struct { instance: u64, batch: u64, origin: u16 };

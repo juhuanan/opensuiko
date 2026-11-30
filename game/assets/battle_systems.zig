@@ -19,6 +19,7 @@ pub const enemy_effects = struct {
 };
 
 pub const spell_rules = struct {
+    pub const zon = @embedFile("battle_systems/spell_rules.zon");
     pub const json = @embedFile("battle_systems/spell_rules.json");
 };
 
@@ -28,6 +29,7 @@ pub const runes = struct {
 };
 
 pub const unite = struct {
+    pub const unite_catalogue_zon = @embedFile("battle_systems/unite_catalogue.zon");
     pub const unite_catalogue_json = @embedFile("battle_systems/unite_catalogue.json");
     pub const unite_catalogue_file_sha256 = "7ca4c09cb7f2c9edc96d6d1e24080a577409681da5d2cc1ab21384c1c1be8bb3";
     pub const unite_catalogue_canonical_sha256 = "c66c91278aa47a761d47f1434e069daaefab258ce0e919b338d7a146d4e5d62e";
@@ -35,6 +37,7 @@ pub const unite = struct {
 };
 
 pub const outcomes = struct {
+    pub const zon = @embedFile("battle_systems/outcomes.zon");
     pub const json = @embedFile("battle_systems/outcomes.json");
 };
 

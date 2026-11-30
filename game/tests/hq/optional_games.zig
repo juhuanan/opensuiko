@@ -107,7 +107,7 @@ fn draws() game_contracts.Draws {
 }
 
 fn newHost() !host.Host {
-    return host.Host.init(allocator, @import("hq_data").optional_games.json, draws(), contracts());
+    return host.Host.init(allocator, @import("hq_data").optional_games.zon, draws(), contracts());
 }
 
 fn coinEntry(receipt: u64, money: u32, net: i32, flags: u32) game_contracts.CoinEntry {
@@ -138,7 +138,7 @@ fn diceEntry(receipt: u64, money: u32, variant: game_contracts.DiceVariant, base
 // ---------------------------------------------------------------------------
 
 test "ledger: the module table, request path and game selectors are pinned" {
-    var ledger = try ledger_mod.Ledger.load(allocator, @import("hq_data").optional_games.json);
+    var ledger = try ledger_mod.Ledger.load(allocator, @import("hq_data").optional_games.zon);
     defer ledger.deinit();
 
     try std.testing.expectEqual(@as(u8, 0x47), ledger.entry.event_opcode);

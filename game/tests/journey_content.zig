@@ -503,7 +503,7 @@ fn expectHeroTrackResume(compact: bool) !void {
         .members = &members,
         .state = undefined,
     };
-    var state = try boot.newState();
+    var state = try boot.newFixtureState(.episode);
     for (0..state.package.step_ticks) |_| {
         _ = try state.tickWithFieldEvents(.{ .field = .{ .direction = .right } }, .{});
     }
@@ -591,7 +591,7 @@ test "room scenery interaction and constructor guards share room entry state" {
         .members = &members,
         .state = undefined,
     };
-    var state = try boot.newState();
+    var state = try boot.newFixtureState(.episode);
     try state.initializeRoomVisit();
     const world = &state.field_state;
     const battle_rooms = state.room_battles.?;
@@ -662,7 +662,7 @@ test "field facilities open a save point and storage from interaction" {
         .members = &members,
         .state = undefined,
     };
-    var state = try boot.newState();
+    var state = try boot.newFixtureState(.episode);
     const action: pause.Input = .{ .field = .{ .action = true } };
     const cancel: pause.Input = .{ .field = .{ .cancel = true } };
     for (0..2) |attempt| {
@@ -730,6 +730,52 @@ test "field facilities open a save point and storage from interaction" {
     try std.testing.expectEqual(.closed, state.menu.phase);
 }
 
+test "native field event packet uses the shared party queue unless a room overrides it" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    try temp.dir.createDir(io, "battle", .default_dir);
+    try writeFieldBattle(io, temp.dir, "area_a_1", .silent);
+    const bytes = try temp.dir.readFileAlloc(io, content.BattleRooms.path, a, .limited(65536));
+    defer a.free(bytes);
+    const fixture = try std.json.parseFromSlice(content.BattleRooms.Packet, a, bytes, .{});
+    defer fixture.deinit();
+    const package = try field.load(a, @embedFile("fixtures/journey_room.json"));
+    defer package.deinit();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    var encoded: std.Io.Writer.Allocating = .init(a);
+    defer encoded.deinit();
+    @setEvalBranchQuota(1_000_000);
+    try std.zon.stringify.serializeArbitraryDepth(fixture.value, .{}, &encoded.writer);
+    const fallback = try content.BattleRooms.open(arena.allocator(), encoded.written(), package.value);
+    const default = fallback.bindings[0];
+    try std.testing.expect(!default.context.party_queue and !default.queues.isRoom());
+    try std.testing.expectEqual(field.Point{ .x = 216, .y = 200 }, default.queues.anchor);
+
+    const Queue = @TypeOf(default.queues);
+    const Track = @TypeOf(default.queues.tracks[0]);
+    const tracks: [40]Track = @splat(.{ .id = "test_room_track", .actor = "party_follower", .commands = &.{.{ .kind = .finish }} });
+    const override: Queue = .{
+        .schema = Queue.room_schema,
+        .anchor = .{ .x = 264, .y = 200 },
+        .content_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        .tracks = &tracks,
+    };
+    var rooms = [1]content.BattleRooms.Room{fixture.value.rooms[0]};
+    rooms[0].queues = override;
+    var doc = fixture.value;
+    doc.schema = content.BattleRooms.party_queue_schema;
+    doc.rooms = &rooms;
+    encoded.clearRetainingCapacity();
+    try std.zon.stringify.serializeArbitraryDepth(doc, .{}, &encoded.writer);
+    const replaced = try content.BattleRooms.open(arena.allocator(), encoded.written(), package.value);
+    const binding = replaced.bindings[0];
+    try std.testing.expect(binding.context.party_queue and binding.queues.isRoom());
+    try std.testing.expectEqualDeep(override, binding.queues);
+}
+
 test "package field battle admits a room event after a real step and resumes it after escape" {
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
@@ -752,7 +798,7 @@ test "package field battle admits a room event after a real step and resumes it 
         .members = &members,
         .state = undefined,
     };
-    var state = try boot.newState();
+    var state = try boot.newFixtureState(.episode);
     const world = &state.field_state;
     const rooms = try std.testing.allocator.dupe(field.Room, state.package.rooms);
     defer std.testing.allocator.free(rooms);
@@ -858,7 +904,7 @@ test "package field battle admits a room event after a real step and resumes it 
     var terminal = try content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic);
     defer terminal.deinit();
     boot.bundle = terminal;
-    state = try boot.newState();
+    state = try boot.newFixtureState(.episode);
     for (0..state.package.step_ticks + 8) |_| {
         _ = try state.tickWithFieldEvents(.{ .field = .{ .direction = .right } }, .{});
         if (state.mode == .battle) break;
@@ -899,7 +945,7 @@ test "scripted duel outcomes and war completion resume field branches and persis
             .members = &members,
             .state = undefined,
         };
-        var state = try boot.newState();
+        var state = try boot.newFixtureState(.episode);
         defer state.releaseRestoredSave();
         defer state.deinitActiveModes();
         if (case.duel_result_mask == 1) {
@@ -953,7 +999,7 @@ test "scripted duel outcomes and war completion resume field branches and persis
         try journey.save(io, allocator, temp.dir, state);
         var fresh_members: [battle.Party.roster_capacity]battle.Member = undefined;
         boot.members = &fresh_members;
-        var restored = try boot.newState();
+        var restored = try boot.newFixtureState(.episode);
         defer restored.releaseRestoredSave();
         try journey.restore(io, allocator, temp.dir, &restored);
         try std.testing.expectEqualDeep(story, restored.field_state.progress.story.scenario.?);
@@ -1011,7 +1057,7 @@ test "package field battle stages movement, shared camera, portraits, and visibl
     try std.testing.expectError(error.InvalidFieldPortraitAtlas, loaded.room_battles.?.validatePortraitAtlas(271, 80));
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var boot: @import("journey_boot").Boot = .{ .allocator = std.testing.allocator, .path = @constCast(""), .save_path = null, .bundle = loaded, .party = null, .members = &members, .state = undefined };
-    var state = try boot.newState();
+    var state = try boot.newFixtureState(.episode);
     for (0..state.package.step_ticks) |_| _ = try state.tickWithFieldEvents(.{ .field = .{ .direction = .right } }, .{});
     _ = try state.tickWithFieldEvents(.{}, .{});
     try std.testing.expectEqual(@as(i32, 264), state.field_state.x);
@@ -1218,7 +1264,7 @@ test "package field battle choices wait for confirmation and select battle or fi
             try temp.dir.createDirPath(io, "audio/sfx");
             try temp.dir.writeFile(io, .{ .sub_path = sound_path, .data = "{\"schema\":\"suikoden-battle-sfx/1\",\"sample_rate\":44100,\"cues\":[]}" });
             try std.testing.expectError(error.MissingFieldSoundCue, content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
-            try std.testing.expectEqualStrings(sound_path, diagnostic.path);
+            try std.testing.expectEqualStrings("audio/sfx/battle_sfx.zon", diagnostic.path);
             try temp.dir.writeFile(io, .{ .sub_path = sound_path, .data =
                 \\{"schema":"suikoden-battle-sfx/1","sample_rate":44100,"cues":[{"id":1281,"path":"0501.wav","frames":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","bank":0,"program":0,"note":60,"retrigger":false}]}
             });
@@ -1230,19 +1276,23 @@ test "package field battle choices wait for confirmation and select battle or fi
         const boot = try std.testing.allocator.create(@import("journey_boot").Boot);
         defer std.testing.allocator.destroy(boot);
         boot.* = .{ .allocator = std.testing.allocator, .path = @constCast(""), .save_path = null, .bundle = loaded, .party = null, .members = &members, .state = undefined };
-        defer if (boot.opening_seed) |seed| seed.deinit();
+        const opening = @import("opening");
+        const witness = if (outcome == .join) try opening.load(std.testing.allocator, opening.json) else null;
+        defer if (witness) |seed| seed.deinit();
+        const start: journey.State.Start = if (witness) |seed| .{ .opening = .{ .hero = seed.value.hero, .money = seed.value.money } } else .episode;
         defer if (boot.party) |*party| party.deinit();
         if (outcome == .join) {
-            boot.opening_seed = try journey.opening.load(std.testing.allocator, journey.opening.json);
-            const catalogue = @import("party_session").catalogue;
+            const party_content = @import("party_content");
             const roster_data = @import("party_data").json;
-            const catalog = try catalogue.decode(std.testing.allocator, roster_data);
-            errdefer catalog.deinit();
-            boot.party = .{ .catalog = catalog, .bindings = try catalogue.decodeBindings(std.testing.allocator, @embedFile("party_session/ownership_bindings.json"), roster_data) };
+            var party_dir = try temp.dir.createDirPathOpen(io, "party", .{});
+            defer party_dir.close(io);
+            try party_content.emit(std.testing.allocator, io, party_dir, roster_data, @embedFile("party_session/ownership_bindings.json"));
+            var party_diagnostic: party_content.Diagnostic = .{};
+            boot.party = try party_content.load(std.testing.allocator, io, temp.dir, true, &party_diagnostic);
         }
         const state = try std.testing.allocator.create(journey.State);
         defer std.testing.allocator.destroy(state);
-        state.* = try boot.newState();
+        state.* = try boot.newFixtureState(start);
         const initial_rng = state.combat.random;
         var room_actors: [64]journey.RoomActorDraw = undefined;
         if (outcome == .scene) {
@@ -1532,7 +1582,7 @@ test "package field battle choices wait for confirmation and select battle or fi
             _ = try state.tickWithFieldEvents(.{}, .{});
             try std.testing.expect(state.field_event == null);
             const saved = try journey.Snapshot.capture(state.*);
-            state.* = try boot.newState();
+            state.* = try boot.newFixtureState(start);
             try saved.apply(state);
             _ = try state.tickWithFieldEvents(.{}, .{});
             try std.testing.expect(state.field_event == null);
@@ -1559,7 +1609,7 @@ test "package field battle choices wait for confirmation and select battle or fi
             try std.testing.expect(state.shared_items[1] == null);
             try std.testing.expectEqualDeep(initial_rng, state.combat.random);
             try journey.save(io, std.testing.allocator, temp.dir, state.*);
-            state.* = try boot.newState();
+            state.* = try boot.newFixtureState(start);
             try journey.restore(io, std.testing.allocator, temp.dir, state);
             try std.testing.expectEqual(.world, state.route.stage);
             try std.testing.expectEqual(.left, state.field_state.facing);
@@ -1627,7 +1677,7 @@ test "journey bundle keeps borrowed content and retained allocator valid after m
         .members = &members,
         .state = undefined,
     };
-    var fresh = try boot.newState();
+    var fresh = try boot.newFixtureState(.episode);
     try std.testing.expect(moved.battle_host != null);
     try std.testing.expect(fresh.combat.integrationHost() == moved.battle_host);
     try std.testing.expect(fresh.combat.spell_scenes == moved.spell_scenes);
@@ -1636,7 +1686,7 @@ test "journey bundle keeps borrowed content and retained allocator valid after m
     try std.testing.expectEqualStrings("suikoden-journey-save/43", snapshot.schema);
     try snapshot.apply(&fresh);
     try journey.save(io, std.testing.allocator, temp.dir, fresh);
-    const saved = try temp.dir.readFileAlloc(io, "journey-slot.json", std.testing.allocator, .limited(256 * 1024));
+    const saved = try temp.dir.readFileAlloc(io, journey.filename, std.testing.allocator, .limited(256 * 1024));
     defer std.testing.allocator.free(saved);
     const decoded = try journey.decodeSnapshot(std.testing.allocator, saved, fresh);
     defer decoded.deinit();
@@ -1648,7 +1698,7 @@ test "journey bundle keeps borrowed content and retained allocator valid after m
     fresh.combat.spell_scenes = null;
     try std.testing.expectError(error.SpellSceneContentMismatch, snapshot.apply(&fresh));
     try std.testing.expectError(error.SpellSceneContentMismatch, journey.save(io, std.testing.allocator, temp.dir, fresh));
-    const retained = try temp.dir.readFileAlloc(io, "journey-slot.json", std.testing.allocator, .limited(256 * 1024));
+    const retained = try temp.dir.readFileAlloc(io, journey.filename, std.testing.allocator, .limited(256 * 1024));
     defer std.testing.allocator.free(retained);
     try std.testing.expectEqualStrings(saved, retained);
     fresh.combat.spell_scenes = moved.spell_scenes;
@@ -1675,6 +1725,21 @@ test "journey bundle preserves filename and original read and parse errors" {
     try std.testing.expectError(error.MissingField, content.Bundle.load(std.testing.allocator, io, missing.dir, &diagnostic));
     try std.testing.expectEqualStrings("journey.json", diagnostic.path);
     try std.testing.expectEqual(error.MissingField, diagnostic.cause.?);
+}
+
+test "native journey loader neither falls back to JSON nor accepts JSON named ZON" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var dir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    var diagnostic: content.Diagnostic = .{};
+    const json = @embedFile("fixtures/journey_room.json");
+    try dir.dir.writeFile(io, .{ .sub_path = "room.json", .data = json });
+    try std.testing.expectError(error.FileNotFound, content.Bundle.loadNative(a, io, dir.dir, &diagnostic));
+    try std.testing.expectEqualStrings("room.zon", diagnostic.path);
+    try dir.dir.writeFile(io, .{ .sub_path = "room.zon", .data = json });
+    try std.testing.expectError(error.ParseZon, content.Bundle.loadNative(a, io, dir.dir, &diagnostic));
+    try std.testing.expectEqualStrings("room.zon", diagnostic.path);
 }
 
 test "journey content check finds missing knockout bindings for encounter targets" {
@@ -1801,13 +1866,16 @@ test "party content distinguishes missing and malformed files" {
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
     var diagnostic: @import("party_content").Diagnostic = .{};
-    try std.testing.expectError(error.MissingPartyCatalogue, @import("party_content").load(std.testing.allocator, io, temp.dir, true, &diagnostic));
-    try std.testing.expectEqualStrings("party/catalogue.json", diagnostic.path);
-    try temp.dir.createDir(io, "party", .default_dir);
-    try temp.dir.writeFile(io, .{ .sub_path = "party/catalogue.json", .data = "{}" });
-    try std.testing.expectError(error.MissingPartyBindings, @import("party_content").load(std.testing.allocator, io, temp.dir, true, &diagnostic));
-    try std.testing.expectEqualStrings("party/ownership_bindings.json", diagnostic.path);
     try std.testing.expect((try @import("party_content").load(std.testing.allocator, io, temp.dir, false, &diagnostic)) == null);
+    try std.testing.expectError(error.MissingPartyCatalogue, @import("party_content").load(std.testing.allocator, io, temp.dir, true, &diagnostic));
+    try std.testing.expectEqualStrings("party/catalogue.zon", diagnostic.path);
+    try temp.dir.createDir(io, "party", .default_dir);
+    try temp.dir.writeFile(io, .{ .sub_path = "party/catalogue.zon", .data = ".{ .schema = \"unknown\", .characters = .{} }" });
+    try std.testing.expectError(error.MissingPartyBindings, @import("party_content").load(std.testing.allocator, io, temp.dir, true, &diagnostic));
+    try std.testing.expectEqualStrings("party/ownership_bindings.zon", diagnostic.path);
+    try temp.dir.writeFile(io, .{ .sub_path = "party/ownership_bindings.zon", .data = ".{}" });
+    try std.testing.expectError(error.InvalidCatalogue, @import("party_content").load(std.testing.allocator, io, temp.dir, false, &diagnostic));
+    try std.testing.expectEqualStrings("party/catalogue.zon", diagnostic.path);
 }
 
 test "ZON nested string slices survive parsing and copying" {
@@ -1853,14 +1921,14 @@ test "journey Unite bundle reaches new battle state and saves refuse changed con
     defer bundle.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var boot = @import("journey_boot").Boot{ .allocator = std.testing.allocator, .path = @constCast(""), .save_path = null, .bundle = bundle, .party = null, .members = &members, .state = undefined };
-    var fresh = try boot.newState();
+    var fresh = try boot.newFixtureState(.episode);
     try std.testing.expect(fresh.combat.unite_actors == bundle.unite_actors);
     try std.testing.expectEqual(@as(usize, 32), fresh.combat.unite_actors.?.unites.len);
     const snapshot = try journey.Snapshot.capture(fresh);
     try std.testing.expectEqualStrings("suikoden-journey-save/43", snapshot.schema);
     try std.testing.expect(snapshot.spell_scene_hash == null and snapshot.unite_actor_hash != null);
     try journey.save(io, std.testing.allocator, temp.dir, fresh);
-    const saved = try temp.dir.readFileAlloc(io, "journey-slot.json", std.testing.allocator, .limited(256 * 1024));
+    const saved = try temp.dir.readFileAlloc(io, journey.filename, std.testing.allocator, .limited(256 * 1024));
     defer std.testing.allocator.free(saved);
     const decoded = try journey.decodeSnapshot(std.testing.allocator, saved, fresh);
     defer decoded.deinit();
@@ -1872,7 +1940,7 @@ test "journey Unite bundle reaches new battle state and saves refuse changed con
     fresh.combat.unite_actors = null;
     try std.testing.expectError(error.UniteActorContentMismatch, snapshot.apply(&fresh));
     try std.testing.expectError(error.UniteActorContentMismatch, journey.save(io, std.testing.allocator, temp.dir, fresh));
-    const retained = try temp.dir.readFileAlloc(io, "journey-slot.json", std.testing.allocator, .limited(256 * 1024));
+    const retained = try temp.dir.readFileAlloc(io, journey.filename, std.testing.allocator, .limited(256 * 1024));
     defer std.testing.allocator.free(retained);
     try std.testing.expectEqualStrings(saved, retained);
     try std.testing.expect(diagnostic.cause == null);
@@ -1980,7 +2048,7 @@ test "journey duel mode lifecycle returns cleanly to field" {
         .members = &members,
         .state = undefined,
     };
-    var state = try boot.newState();
+    var state = try boot.newFixtureState(.episode);
     defer state.releaseRestoredSave();
 
     const profiles = [2]journey.duel.FighterState{
@@ -2008,7 +2076,7 @@ test "journey war mode lifecycle initializes and resolves" {
     defer temp.cleanup();
     const io = std.testing.io;
     try fixtures(io, temp.dir);
-    const war_bytes = try std.Io.Dir.cwd().readFileAlloc(io, "assets/war/scenarios.json", std.testing.allocator, .limited(4 * 1024 * 1024));
+    const war_bytes = try std.Io.Dir.cwd().readFileAlloc(io, "assets/war/scenarios.zon", std.testing.allocator, .limited(4 * 1024 * 1024));
     defer std.testing.allocator.free(war_bytes);
     const war_packet = try journey.war.load(std.testing.allocator, war_bytes);
     defer war_packet.deinit();
@@ -2025,7 +2093,7 @@ test "journey war mode lifecycle initializes and resolves" {
         .members = &members,
         .state = undefined,
     };
-    var state = try boot.newState();
+    var state = try boot.newFixtureState(.episode);
     defer state.releaseRestoredSave();
 
     const scenario = war_packet.value.scenarios[2];
@@ -2064,7 +2132,7 @@ test "journey startWarById resolves embedded war scenario cleanly" {
         .members = &members,
         .state = undefined,
     };
-    var state = try boot.newState();
+    var state = try boot.newFixtureState(.episode);
     defer state.releaseRestoredSave();
 
     try state.startWarById(std.testing.allocator, "scarleticia_pollen", 1);
@@ -2104,7 +2172,7 @@ test "journey startDuelById dispatches all three canonical duels" {
         .members = &members,
         .state = undefined,
     };
-    var state = try boot.newState();
+    var state = try boot.newFixtureState(.episode);
     defer state.releaseRestoredSave();
 
     const cases = .{
@@ -2145,7 +2213,7 @@ test "journey ending mode initializes and advances through epilogue cleanly" {
         .members = &members,
         .state = undefined,
     };
-    var state = try boot.newState();
+    var state = try boot.newFixtureState(.episode);
     defer state.releaseRestoredSave();
 
     try state.startEnding(std.testing.allocator);

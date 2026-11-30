@@ -12,6 +12,7 @@ pub const battle = @import("battle.zig");
 
 const data = @import("data.zig");
 pub const camera_json = data.camera_model_json;
+pub const camera_zon = data.camera_model_zon;
 pub const vectors_json = data.vectors_json;
 
 pub const Packet = model.Packet;
@@ -106,7 +107,7 @@ pub const Bounds = struct {
 pub const ScreenRect = field.ScreenRect;
 
 pub fn load(allocator: std.mem.Allocator) !@import("zon_load").Parsed(Packet) {
-    return model.load(allocator, camera_json);
+    return model.load(allocator, camera_zon);
 }
 
 pub fn familyId(family: Family) []const u8 {

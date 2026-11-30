@@ -4,7 +4,7 @@ const std = @import("std");
 const runtime = @import("event_runtime");
 const room = @import("room2_text.zig");
 const source = @import("room2_text_binding.zig");
-const destination_data = @import("opening_assets").destination;
+const destination_data = @import("field_text_data").destination;
 
 const Packet = struct { constructor: struct { va1_room2: struct { events: runtime.Content } } };
 pub const Pad = struct {

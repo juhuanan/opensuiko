@@ -1,7 +1,7 @@
 const std = @import("std");
 const events = @import("../field_events.zig");
 const native = @import("event_runtime").native;
-const motion = @import("opening_audience");
+const dialogue = @import("field_dialogue");
 const audio_route = @import("audio_route");
 
 const Session = events.Session;
@@ -81,7 +81,7 @@ pub fn applyDialoguePrefix(self: *Session, binding: Binding, origin: u16) !bool 
     }
     if (prefix.text) |text| {
         box.speaker = text;
-        self.text_job = .{ .box = prefix.box, .text = text, .state = motion.TextState.start(binding.dialogue.texts[text], 0) };
+        self.text_job = .{ .box = prefix.box, .text = text, .state = dialogue.TextState.start(binding.dialogue.texts[text], 0) };
     }
     return true;
 }
@@ -97,7 +97,7 @@ pub fn show(self: *Session, binding: Binding, command: native.ShowText) !bool {
     };
     if (self.text_job != null and !self.text_job.?.state.done) return error.FieldDialogueBusy;
     const pace = binding.dialogue.configuration[@backingInt(self.text_speed)].normal_pace;
-    self.text_job = .{ .box = command.box, .text = @intCast(index), .state = motion.TextState.start(binding.dialogue.texts[index], pace), .kind = .body_staged, .current_pace = pace };
+    self.text_job = .{ .box = command.box, .text = @intCast(index), .state = dialogue.TextState.start(binding.dialogue.texts[index], pace), .kind = .body_staged, .current_pace = pace };
     return true;
 }
 

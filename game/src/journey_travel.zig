@@ -16,7 +16,7 @@ pub fn boatDirection(direction: ?field.Direction) ?BoatDirection {
     } else null;
 }
 
-pub const boat_json = @import("travel_data").navigation.boat_zon;
+pub const boat_zon = @import("travel_data").navigation.boat_zon;
 pub const loadBoatData = boat_core.load;
 pub const source = travel.first_crossing;
 pub const teleport = @import("travel").teleport;
@@ -128,6 +128,7 @@ pub fn commitTeleport(session: *teleport.Session, package: field.Package, state:
 }
 
 pub const Boat = struct {
+    pub const session_schema = boat_core.boat.session_schema;
     session: boat_core.Session,
     saved_field_facing: field.Direction,
 

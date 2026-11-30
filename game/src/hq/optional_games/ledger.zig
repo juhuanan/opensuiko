@@ -3,6 +3,7 @@
 const std = @import("std");
 const data = @import("hq_data").optional_games;
 const types = @import("types.zig");
+const zon = @import("zon_load");
 
 pub const Game = types.Game;
 pub const EntryKind = types.EntryKind;
@@ -103,15 +104,12 @@ pub const Ledger = struct {
     pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !Ledger {
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-        const expected = comptimeHex(data.sha256_hex);
+        const expected = comptimeHex(data.zon_sha256_hex);
         if (!std.mem.eql(u8, &digest, &expected)) return error.AssetIdentityMismatch;
 
         var arena = std.heap.ArenaAllocator.init(allocator);
         errdefer arena.deinit();
-        const parsed = try std.json.parseFromSliceLeaky(Wire, arena.allocator(), bytes, .{
-            .ignore_unknown_fields = true,
-            .allocate = .alloc_always,
-        });
+        const parsed = try zon.parseFromSliceLeaky(Wire, arena.allocator(), bytes, .{ .ignore_unknown_fields = true });
 
         if (!std.mem.eql(u8, parsed.schema, schema)) return error.UnsupportedSchema;
         if (!std.mem.eql(u8, parsed.rules_contract.schema, rules_schema)) return error.UnsupportedRulesSchema;
@@ -273,7 +271,7 @@ fn comptimeNibble(c: u8) u8 {
 }
 
 // ---------------------------------------------------------------------------
-// JSON wire types (only the fields this consumer needs; the digest pins the rest)
+// Wire projection (only the fields this consumer needs; the digest pins the rest)
 // ---------------------------------------------------------------------------
 
 const Wire = struct {
@@ -330,8 +328,6 @@ const Wire = struct {
             dialogue: []const u8,
             animation: []const u8,
         },
-        field_callers: std.json.Value,
-        overlay_hashes: std.json.Value,
         gs_fields: struct {
             mode_word: []const u8,
             selector: []const u8,
@@ -371,8 +367,6 @@ const Wire = struct {
             guard: []const u8,
             dice_variant: ?u8 = null,
         },
-        candidate_sites: ?[]const std.json.Value = null,
-        publication: std.json.Value,
     },
     blockers: []const struct {
         id: []const u8,
@@ -383,8 +377,14 @@ const Wire = struct {
     host_integration: []const u8,
 };
 
-test "ledger: the pinned asset parses its proven caller sites" {
-    var ledger = try Ledger.load(std.testing.allocator, data.json);
+test "ledger: the pinned ZON matches the source and parses its proven caller sites" {
+    const allocator = std.testing.allocator;
+    const native = try zon.parseFromSlice(Wire, allocator, data.zon, .{ .ignore_unknown_fields = true });
+    defer native.deinit();
+    const reference = try std.json.parseFromSlice(Wire, allocator, data.json, .{ .ignore_unknown_fields = true });
+    defer reference.deinit();
+    try std.testing.expectEqualDeep(reference.value, native.value);
+    var ledger = try Ledger.load(allocator, data.zon);
     defer ledger.deinit();
     try std.testing.expectEqualStrings(schema, ledger.schema);
     try std.testing.expectEqual(@as(u8, 0x47), ledger.entry.event_opcode);
@@ -400,7 +400,7 @@ test "ledger: the pinned asset parses its proven caller sites" {
 }
 
 test "ledger: a mutated asset fails the identity check before parsing" {
-    const bytes = try std.testing.allocator.dupe(u8, data.json);
+    const bytes = try std.testing.allocator.dupe(u8, data.zon);
     defer std.testing.allocator.free(bytes);
     bytes[bytes.len - 2] ^= 0x01;
     try std.testing.expectError(error.AssetIdentityMismatch, Ledger.load(std.testing.allocator, bytes));

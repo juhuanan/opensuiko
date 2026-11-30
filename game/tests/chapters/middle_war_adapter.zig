@@ -74,7 +74,7 @@ test "mid-phase restore produces the same result and future RNG" {
     defer original.deinit();
     for (0..10) |_| try original.session.update(.{ .confirm = true });
     const snapshot = try original.capture(allocator);
-    defer allocator.free(snapshot.session_json);
+    defer allocator.free(snapshot.session_bytes);
     var restored = try campaign.Adapter.restore(allocator, scenario.id, scenario, facts, facts, snapshot);
     defer restored.deinit();
     try finish(&original);
@@ -93,7 +93,7 @@ test "restored final host cannot apply consequences twice" {
     const receipt = adapter.session.engine.result.?.receipt;
     _ = try adapter.applyResult(receipt);
     const snapshot = try adapter.capture(allocator);
-    defer allocator.free(snapshot.session_json);
+    defer allocator.free(snapshot.session_bytes);
     var restored = try campaign.Adapter.restore(allocator, scenario.id, scenario, facts, facts, snapshot);
     defer restored.deinit();
     try std.testing.expectError(error.WarResultAlreadyConsumed, restored.applyResult(receipt));
@@ -103,7 +103,7 @@ test "malformed snapshots fail without host mutation" {
     const packet = try load();
     defer packet.deinit();
     const scenario = packet.value.scenarios[0];
-    const snapshot = campaign.Snapshot{ .entry_id = scenario.id, .host = .{}, .session_json = "{}" };
+    const snapshot = campaign.Snapshot{ .entry_id = scenario.id, .host = .{}, .session_bytes = "{}" };
     try std.testing.expectError(error.MissingField, campaign.Adapter.restore(allocator, scenario.id, scenario, facts, facts, snapshot));
 }
 
@@ -114,7 +114,7 @@ test "restore revalidates before-state" {
     var adapter = try campaign.Adapter.begin(allocator, scenario.id, scenario, facts, facts, .{ .state = 19 });
     defer adapter.deinit();
     const snapshot = try adapter.capture(allocator);
-    defer allocator.free(snapshot.session_json);
+    defer allocator.free(snapshot.session_bytes);
     const stale = campaign.Facts{ .story_revision = 12, .roster_digest = facts.roster_digest };
     try std.testing.expectError(error.StaleBeforeState, campaign.Adapter.restore(allocator, scenario.id, scenario, facts, stale, snapshot));
 }

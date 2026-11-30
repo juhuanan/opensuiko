@@ -1,3 +1,5 @@
 //! Static camera model and verification vectors.
-pub const camera_model_json = @embedFile("camera_model.json");
-pub const vectors_json = @embedFile("camera_vectors.json");
+const camera = @import("combat_systems_data").camera;
+pub const camera_model_json = camera.model_json;
+pub const camera_model_zon = camera.model_zon;
+pub const vectors_json = camera.vectors_json;

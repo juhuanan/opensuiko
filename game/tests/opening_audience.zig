@@ -1,5 +1,5 @@
 const std = @import("std");
-const audience = @import("journey").opening.audience;
+const audience = @import("opening").audience;
 const allocator = std.testing.allocator;
 
 fn normalizedText(bytes: []const u8, output: []u8) []const u8 {
@@ -185,7 +185,7 @@ test "follower position history, signed offsets and orientation match196 origina
 }
 
 test "window opening and closing match336 original outline updates with signed coordinate truncation" {
-    const Line = @import("journey").opening.presentation.Line;
+    const Line = @import("opening").presentation.Line;
     const Update = struct { remaining: u8, open: bool, lines: []const Line };
     const Case = struct { actor_x: i32, actor_y: i32, camera_x: i32, camera_y: i32, origin: audience.Point, states: []const struct { closing: bool, updates: []const Update } };
     const cases = try std.json.parseFromSlice([]const Case, allocator, @embedFile("fixtures/opening_windows.json"), .{});
@@ -217,7 +217,7 @@ test "window opening and closing match336 original outline updates with signed c
 }
 
 test "selection highlight matches63 original updates including interrupted motion, additive fill and beveled border" {
-    const presentation = @import("journey").opening.presentation;
+    const presentation = @import("opening").presentation;
     const Update = struct { select: ?u1, remaining: u8, moving: bool, y: i32, commands: []const presentation.Piece };
     const cases = try std.json.parseFromSlice([]const Update, allocator, @embedFile("fixtures/opening_selection.json"), .{});
     defer cases.deinit();

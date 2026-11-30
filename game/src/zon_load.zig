@@ -1,5 +1,6 @@
 //! Shared ZON serialization and runtime loading helpers.
 const std = @import("std");
+const root = @import("root");
 
 pub fn Parsed(comptime T: type) type {
     return struct {
@@ -16,6 +17,7 @@ pub fn Parsed(comptime T: type) type {
 
 pub const ParseOptions = struct {
     ignore_unknown_fields: bool = false,
+    log_errors: bool = true,
 };
 
 pub fn parseFromSlice(comptime T: type, allocator: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !Parsed(T) {
@@ -68,7 +70,8 @@ fn canParseWireTypeInner(comptime T: type, comptime visited: []const type, compt
 fn parseFromSliceLeakyWithGpa(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !T {
     if (!comptime canParseWireType(T)) return error.UnsupportedZonType;
     @setEvalBranchQuota(1_000_000);
-    const source = try arena.dupeSentinel(u8, bytes, 0);
+    const source = try gpa.dupeSentinel(u8, bytes, 0);
+    defer gpa.free(source);
     var diagnostics: std.zon.parse.Diagnostics = undefined;
     return std.zon.parse.fromSlice(T, .{
         .gpa = gpa,
@@ -77,12 +80,13 @@ fn parseFromSliceLeakyWithGpa(comptime T: type, gpa: std.mem.Allocator, arena: s
         .diagnostics = &diagnostics,
         .ignore_unknown_fields = options.ignore_unknown_fields,
     }) catch |err| {
-        if (err == error.ParseZon) diagnostics.log("ZON document");
+        if (err == error.ParseZon and options.log_errors) diagnostics.log("ZON document");
         return err;
     };
 }
 
 pub fn stringifyAlloc(allocator: std.mem.Allocator, value: anytype) ![]u8 {
+    @setEvalBranchQuota(1_000_000);
     var aw: std.Io.Writer.Allocating = .init(allocator);
     errdefer aw.deinit();
     try std.zon.stringify.serializeArbitraryDepth(value, .{}, &aw.writer);
@@ -111,18 +115,23 @@ pub fn wireFormat(bytes: []const u8) !WireFormat {
     };
 }
 
-/// Parses either a native ZON document or a legacy JSON document into `T`.
-/// The returned `Parsed(T)` owns one arena regardless of the input format, so
-/// callers keep the same `deinit()` contract while the tracked assets migrate.
+/// The player selects ZON at compile time. Tool and fixture roots can also
+/// read historical JSON documents using the same typed validators.
 pub fn parseWire(comptime T: type, allocator: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !Parsed(T) {
+    return parseWireWithScratch(T, allocator, allocator, bytes, options);
+}
+
+pub fn parseWireWithScratch(comptime T: type, allocator: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !Parsed(T) {
     const arena = try allocator.create(std.heap.ArenaAllocator);
     arena.* = .init(allocator);
     errdefer {
         arena.deinit();
         allocator.destroy(arena);
     }
-    const value = switch (try wireFormat(bytes)) {
-        .zon => try parseFromSliceLeakyWithGpa(T, allocator, arena.allocator(), bytes, options),
+    const native_only = @hasDecl(root, "native_content_only") and root.native_content_only;
+    const format: WireFormat = if (native_only) .zon else try wireFormat(bytes);
+    const value = switch (format) {
+        .zon => try parseFromSliceLeakyWithGpa(T, scratch, arena.allocator(), bytes, options),
         .json => try std.json.parseFromSliceLeaky(T, arena.allocator(), bytes, .{
             .allocate = .alloc_always,
             .ignore_unknown_fields = options.ignore_unknown_fields,

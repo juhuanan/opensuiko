@@ -13,6 +13,7 @@ pub const Track = struct {
     }
 };
 pub const Content = struct {
+    pub const manifest_path = "audio/audio.zon";
     schema: []const u8,
     tracks: []const Track,
     pub fn get(self: Content, id: Id) Track {
@@ -31,7 +32,7 @@ pub const Content = struct {
 };
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Content) {
     if (bytes.len > 4096) return error.InvalidOpeningAudio;
-    const parsed = try zon_load.parseWire(Content, allocator, bytes, .{});
+    const parsed = try zon_load.parseWire(Content, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

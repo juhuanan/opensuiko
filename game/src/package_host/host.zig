@@ -8,7 +8,7 @@
 //! * `resolveContent`   -- standalone resource discovery (no source-tree path).
 //! * `verifyPackage`    -- closed manifest/hash/schema validation, used only
 //!                         when the root carries its package manifest.
-//! * `stateDirectory`   -- per-user layout from a candidate manifest.
+//! * `stateDirectory`   -- validated per-user override for canonical startup.
 //! * `slotInfos`        -- slot snapshot adapter over `save_slots.Summary`.
 //! * `tabletPortrait`   -- FACE resource join over the tablet view.
 //! * `warehouseEntry`   -- AZUKARI admission, deliberately unreachable from
@@ -55,11 +55,30 @@ pub fn resolveContent(
 
 pub const PackageKind = enum { absent, journey_manifest, validated_package };
 
-/// Inspect the content root's manifest.  A package manifest is fully
-/// validated (closed file set, byte counts, SHA-256, resource schemas, notice
-/// and provenance) before any consumer reads it. Explicit content checks also
-/// verify the file hashes and closed directory of a Journey export manifest.
+/// Inspect the optional native manifest. Explicit content checks verify all
+/// file hashes and require the directory to match the manifest.
 pub fn verifyPackage(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    root: []const u8,
+    check_journey_files: bool,
+    diagnostic: *discovery_mod.Diagnostic,
+) !PackageKind {
+    var directory = try std.Io.Dir.cwd().openDir(io, root, .{});
+    defer directory.close(io);
+    const native_name = @import("journey_manifest").filename;
+    const file = directory.openFile(io, native_name, .{ .follow_symlinks = false, .allow_directory = false }) catch |err| switch (err) {
+        error.FileNotFound => return .absent,
+        error.SymLinkLoop => return diagnostic.fail(.manifest_symlink, native_name, "manifest must be a regular file", .{}, "restore the package manifest"),
+        else => return err,
+    };
+    file.close(io);
+    try discovery_mod.package.verifyNativeJourney(allocator, io, root, check_journey_files, diagnostic);
+    return .journey_manifest;
+}
+
+/// Historical manifest probe; not consulted by canonical startup.
+pub fn verifyLegacyPackage(
     allocator: std.mem.Allocator,
     io: std.Io,
     root: []const u8,
@@ -91,9 +110,7 @@ pub fn verifyPackage(
     return .validated_package;
 }
 
-/// Resolve the explicit user-data override or the candidate's manifest layout.
-/// Returns null when neither applies, so development builds use their existing
-/// save directory.
+/// Resolve an explicit user-data override; otherwise the platform default applies.
 pub fn stateDirectory(
     allocator: std.mem.Allocator,
     io: std.Io,
@@ -113,6 +130,16 @@ pub fn stateDirectory(
         }
         return user.path;
     }
+    return null;
+}
+
+/// Historical bundle layout probe; not consulted by canonical startup.
+pub fn legacyStateDirectory(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    content_root: []const u8,
+    environ: *const std.process.Environ.Map,
+) !?[]u8 {
     const parent = std.fs.path.dirname(content_root) orelse return null;
     const path = try std.fs.path.join(allocator, &.{ parent, "manifest.json" });
     defer allocator.free(path);

@@ -21,6 +21,7 @@ pub const enemy_policy = struct {
 
 pub const item_ledger = struct {
     pub const json = @embedFile("campaign_policies/item_shared_ledger.json");
+    pub const zon = @embedFile("campaign_policies/item_shared_ledger.zon");
 };
 
 pub const encounter_domains = struct {

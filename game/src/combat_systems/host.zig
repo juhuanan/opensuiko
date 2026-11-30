@@ -101,7 +101,7 @@ pub const Host = struct {
         self.allocator = allocator;
         self.audio_trace = .{};
         self.audio_sink = .{};
-        self.poses = try poses_mod.Catalogue.load(allocator, @import("combat_systems_data").pose_families.json);
+        self.poses = try poses_mod.Catalogue.load(allocator, @import("combat_systems_data").pose_families.zon);
         errdefer self.poses.deinit();
         self.effects = try effects_mod.loadAsset(allocator);
         errdefer self.effects.deinit();
@@ -109,11 +109,11 @@ pub const Host = struct {
         errdefer self.camera.deinit();
         self.dialogue = try dialogue_mod.load(allocator);
         errdefer self.dialogue.deinit();
-        self.menus = try menu_mod.vocabulary.load(allocator, menu_mod.json);
+        self.menus = try menu_mod.loadAsset(allocator);
         errdefer self.menus.deinit();
-        self.audio_content = try audio_mod.plan.open(allocator, @import("combat_systems_data").audio_integration.json);
+        self.audio_content = try audio_mod.plan.open(allocator, @import("combat_systems_data").audio_integration.zon);
         errdefer self.audio_content.deinit();
-        self.streams = try streams_mod.open(allocator, @import("combat_systems_data").streams.json);
+        self.streams = try streams_mod.open(allocator, @import("combat_systems_data").streams.zon);
         errdefer self.streams.deinit();
         return self;
     }
@@ -189,7 +189,7 @@ pub const Host = struct {
 
     pub fn beginDialogue(self: *const Host, scene_index: u8) !dialogue_mod.host.Host {
         var sha: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(dialogue_mod.asset.json, &sha, .{});
+        _ = try std.fmt.hexToBytes(&sha, dialogue_mod.asset.source_sha256);
         return dialogue_mod.host.Host.init(&self.dialogue.value, scene_index, sha);
     }
 

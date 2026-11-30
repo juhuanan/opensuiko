@@ -350,7 +350,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, raw_ima
     const wav_hex = identity.sha256Hex(wav_bytes);
     const packet = try zon.stringifyAlloc(allocator, .{
         .schema = "suikoden-defeat-audio/1",
-        .id = "defeat",
+        .id = @as(enum { defeat }, .defeat),
         .path = "defeat.wav",
         .sample_rate = 37800,
         .frames = decoded.pcm.len / 4,

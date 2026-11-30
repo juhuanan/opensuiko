@@ -1,5 +1,6 @@
 const std = @import("std");
 const war = @import("war");
+const zon = @import("zon_load");
 
 pub const snapshot_schema = "suikoden-war-session/6";
 pub const max_snapshot_bytes = 1024 * 1024;
@@ -90,11 +91,10 @@ pub const Session = struct {
     pub fn init(allocator: std.mem.Allocator, entry: Entry) !Session {
         if (entry.snapshot) |bytes| {
             if (entry.initial != null) return error.MismatchedWarEntry;
-            var session: Session = .{ .engine = try restore(allocator, entry.scenario, bytes), .initial_rng = entry.rng };
-            errdefer session.deinit();
-            const parsed = try std.json.parseFromSlice(Snapshot, allocator, bytes, .{ .allocate = .alloc_always });
+            const parsed = try parseSnapshot(allocator, bytes);
             defer parsed.deinit();
-            session.initial_rng = parsed.value.initial_rng;
+            var session: Session = .{ .engine = try restoreEngine(allocator, entry.scenario, parsed.value), .initial_rng = parsed.value.initial_rng };
+            errdefer session.deinit();
             if (entry.attempt_id) |attempt_id| {
                 if (attempt_id != session.engine.attempt_id) return error.MismatchedWarEntry;
             }
@@ -218,7 +218,7 @@ pub const Session = struct {
             .result = self.engine.result,
             .consumed_receipt = self.consumed_receipt,
         };
-        return std.json.Stringify.valueAlloc(allocator, value, .{});
+        return zon.stringifyAlloc(allocator, value);
     }
 
     pub fn consumeResult(self: *Session, receipt: u64) !war.Result {
@@ -352,33 +352,41 @@ fn validateSnapshot(scenario: war.Scenario, snapshot: Snapshot) !void {
     }
 }
 
-pub fn restore(allocator: std.mem.Allocator, scenario: war.Scenario, bytes: []const u8) !war.Engine {
+fn parseSnapshot(allocator: std.mem.Allocator, bytes: []const u8) !zon.Parsed(Snapshot) {
     if (bytes.len > max_snapshot_bytes) return error.WarSnapshotTooLarge;
-    const parsed = try std.json.parseFromSlice(Snapshot, allocator, bytes, .{ .allocate = .alloc_always });
+    return zon.parseWire(Snapshot, allocator, bytes, .{});
+}
+
+pub fn restore(allocator: std.mem.Allocator, scenario: war.Scenario, bytes: []const u8) !war.Engine {
+    const parsed = try parseSnapshot(allocator, bytes);
     defer parsed.deinit();
-    try validateSnapshot(scenario, parsed.value);
-    var engine = try war.Engine.init(allocator, scenario, parsed.value.rng);
+    return restoreEngine(allocator, scenario, parsed.value);
+}
+
+fn restoreEngine(allocator: std.mem.Allocator, scenario: war.Scenario, snapshot: Snapshot) !war.Engine {
+    try validateSnapshot(scenario, snapshot);
+    var engine = try war.Engine.init(allocator, scenario, snapshot.rng);
     errdefer engine.deinit();
-    for (&engine.sides, parsed.value.sides) |*destination, source| {
+    for (&engine.sides, snapshot.sides) |*destination, source| {
         destination.remaining = source.remaining;
         @memcpy(destination.units, source.units);
     }
-    engine.troops = parsed.value.troops;
-    engine.enemy = parsed.value.enemy;
-    engine.scouted_attack = parsed.value.scouted_attack;
-    engine.ninja_scouts_used = parsed.value.ninja_scouts_used;
-    engine.recruited = parsed.value.recruited;
-    engine.team_alive = parsed.value.team_alive;
-    engine.charge_boost = parsed.value.charge_boost;
-    engine.bits = parsed.value.bits;
-    engine.bits_earned = parsed.value.bits_earned;
-    engine.attempt_id = parsed.value.attempt_id;
-    engine.phase = parsed.value.phase;
-    engine.script = parsed.value.script;
-    engine.selected_side = parsed.value.selected_side;
-    engine.selected_index = parsed.value.selected_index;
-    engine.updates = parsed.value.updates;
-    engine.result = parsed.value.result;
+    engine.troops = snapshot.troops;
+    engine.enemy = snapshot.enemy;
+    engine.scouted_attack = snapshot.scouted_attack;
+    engine.ninja_scouts_used = snapshot.ninja_scouts_used;
+    engine.recruited = snapshot.recruited;
+    engine.team_alive = snapshot.team_alive;
+    engine.charge_boost = snapshot.charge_boost;
+    engine.bits = snapshot.bits;
+    engine.bits_earned = snapshot.bits_earned;
+    engine.attempt_id = snapshot.attempt_id;
+    engine.phase = snapshot.phase;
+    engine.script = snapshot.script;
+    engine.selected_side = snapshot.selected_side;
+    engine.selected_index = snapshot.selected_index;
+    engine.updates = snapshot.updates;
+    engine.result = snapshot.result;
     if (engine.result) |*result| for (&result.consequences) |*request| {
         request.scenario_id = scenario.id;
     };

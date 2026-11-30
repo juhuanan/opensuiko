@@ -1,5 +1,6 @@
 //! Event IR data model, schema version gates, and modular re-exports for story/validation/VM.
 const std = @import("std");
+const zon_load = @import("zon_load");
 pub const camera_push = @import("field_camera_push.zig");
 pub const schema_versions = @import("event_runtime/schema.zig");
 const story_mod = @import("event_runtime/story.zig");
@@ -218,78 +219,6 @@ pub const InventoryEdit = struct {
     failure_target: u16,
 };
 
-pub const FieldEffectOperation = struct {
-    origin: u16,
-    x: i32,
-    y: i32,
-    effect: FieldEffect,
-};
-
-pub const SceneryOperation = union(enum) {
-    stage_instance: u16,
-    restore_instance: u16,
-    append_template: u16,
-};
-
-pub const RoomTransition = struct {
-    origin: u16,
-    destination: []const u8,
-    x: i32,
-    y: i32,
-    facing: ?Direction,
-    source_arrival: bool,
-    world_entry: union(enum) { reconcile, point: u8, named: []const u8 },
-};
-
-pub const WorldTransition = union(enum) {
-    pub const Cell = struct { x: u8, y: u8 };
-
-    destination: struct { room: []const u8, cell: Cell },
-    retained_region: Cell,
-    return_to_entry,
-};
-
-pub const ActorPlacement = struct {
-    actor: []const u8,
-    x: ?i32,
-    y: ?i32,
-    if_constructed: bool,
-};
-
-pub const ActorAxisMove = struct {
-    actor: []const u8,
-    axis: enum { x, y },
-    cell: u8,
-    origin: u16,
-};
-
-pub const ActorFacing = struct {
-    pub const Variant = enum(u2) {
-        down,
-        up,
-        left,
-        right,
-
-        pub fn direction(self: Variant) Direction {
-            return switch (self) {
-                .down => .down,
-                .up => .up,
-                .left => .left,
-                .right => .right,
-            };
-        }
-    };
-    actor: []const u8,
-    variant: Variant,
-    if_constructed: bool,
-};
-
-pub const ActorMotionRestore = struct {
-    actor: []const u8,
-    speed: u8,
-    if_constructed: bool,
-};
-
 pub const Command = struct {
     pub const Category = enum {
         control_flow,
@@ -417,6 +346,7 @@ pub const Command = struct {
         warehouse_deposit,
         branch_castle_tier,
         branch_party,
+        branch_party_full,
     },
     prop: ?u6 = null,
     actor: ?[]const u8 = null,
@@ -490,101 +420,9 @@ pub const Command = struct {
     if_actor_constructed: ?bool = null,
     origin: u16 = 0,
 
-    pub fn fieldEffectOperation(self: Command) ?FieldEffectOperation {
-        if (self.kind != .field_effect or self.wait != null or self.requires != null) return null;
-        const x = self.x orelse return null;
-        const y = self.y orelse return null;
-        if (x < 0 or x > 2040 or @mod(x, 8) != 0 or y < 0 or y > 2040 or @mod(y, 8) != 0) return null;
-        return .{ .origin = self.origin, .x = x, .y = y, .effect = self.effect orelse return null };
-    }
-
-    pub fn sceneryOperation(self: Command) ?SceneryOperation {
-        const object = self.scenery_object orelse return null;
-        return switch (self.kind) {
-            .scenery_stage => .{ .stage_instance = object },
-            .scenery_restore => .{ .restore_instance = object },
-            .scenery_append => .{ .append_template = object },
-            else => null,
-        };
-    }
-
-    pub fn roomTransition(self: Command) ?RoomTransition {
-        if (self.kind != .room_transition or self.return_to_entry or self.retain_world_region) return null;
-        if (self.world_entry != null and self.world_point != null) return null;
-        const x = self.x orelse return null;
-        const y = self.y orelse return null;
-        if (x < 0 or x > 2040 or @mod(x, 8) != 0 or y < 0 or y > 2040 or @mod(y, 8) != 0) return null;
-        return .{
-            .origin = self.origin,
-            .destination = self.destination orelse return null,
-            .x = x,
-            .y = y,
-            .facing = self.arrival_facing,
-            .source_arrival = self.source_arrival,
-            .world_entry = if (self.world_entry) |entry| .{ .named = entry } else if (self.world_point) |point| .{ .point = point } else .reconcile,
-        };
-    }
-
-    pub fn worldTransition(self: Command) ?WorldTransition {
-        if (self.kind != .world_transition or self.arrival_facing != null or self.source_arrival or self.world_entry != null or self.world_point != null) return null;
-        if (self.return_to_entry) {
-            if (self.destination != null or self.retain_world_region or self.x != null or self.y != null) return null;
-            return .return_to_entry;
-        }
-        const cell: WorldTransition.Cell = .{
-            .x = std.math.cast(u8, self.x orelse return null) orelse return null,
-            .y = std.math.cast(u8, self.y orelse return null) orelse return null,
-        };
-        if (self.retain_world_region) {
-            if (self.destination != null) return null;
-            return .{ .retained_region = cell };
-        }
-        return .{ .destination = .{ .room = self.destination orelse return null, .cell = cell } };
-    }
-
-    pub fn actorPlacement(self: Command) ?ActorPlacement {
-        if (self.kind != .place_actor or (self.x == null and self.y == null) or self.wait != null or self.requires != null) return null;
-        for ([_]?i32{ self.x, self.y }) |coordinate| if (coordinate) |value| {
-            if (value < 0 or value > 2040 or @mod(value, 8) != 0) return null;
-        };
-        return .{ .actor = self.actor orelse return null, .x = self.x, .y = self.y, .if_constructed = self.if_actor_constructed == true };
-    }
-
-    pub fn actorAxisMove(self: Command) ?ActorAxisMove {
-        if (self.kind != .actor_x and self.kind != .actor_y) return null;
-        return .{
-            .actor = self.actor orelse return null,
-            .axis = if (self.kind == .actor_x) .x else .y,
-            .cell = self.value orelse return null,
-            .origin = self.origin,
-        };
-    }
-
-    pub fn actorFacing(self: Command) ?ActorFacing {
-        const variant = self.transition orelse return null;
-        return switch (self.kind) {
-            .actor_transition => .{
-                .actor = self.actor orelse return null,
-                .variant = @fromBackingInt(@intCast(variant)),
-                .if_constructed = self.if_actor_constructed == true,
-            },
-            .source_hero_transition => .{
-                .actor = "hero",
-                .variant = ([_]ActorFacing.Variant{ .up, .right, .down, .left })[variant],
-                .if_constructed = false,
-            },
-            else => null,
-        };
-    }
-
-    pub fn actorMotionRestore(self: Command) ?ActorMotionRestore {
-        if (self.kind != .actor_motion) return null;
-        return .{ .actor = self.actor orelse return null, .speed = self.value orelse return null, .if_constructed = self.if_actor_constructed == true };
-    }
-
     pub fn category(self: Command) Category {
         return switch (self.kind) {
-            .choice, .jump, .branch_choice, .label, .dialogue_cleanup, .area_action, .wait_boxes, .continue_tick, .yield_tick, .end_stream, .branch_wheel, .branch_castle_tier, .branch_party => .control_flow,
+            .choice, .jump, .branch_choice, .label, .dialogue_cleanup, .area_action, .wait_boxes, .continue_tick, .yield_tick, .end_stream, .branch_wheel, .branch_castle_tier, .branch_party, .branch_party_full => .control_flow,
             .wait_for_accept, .wait_tracks, .wait_field_effect, .wait_text_queue_empty, .wait_text_queue_drain_and_release, .wait_event_flags_low2 => .wait,
             .open_box, .open_fixed_box, .speaker, .text, .close_box, .start_or_wait_dialogue, .queue_glyphs_a, .queue_glyphs_b => .dialogue,
             .camera_push, .set_camera, .set_hero_display, .cue, .play_sound, .field_music, .field_effect, .pan, .fade_out, .fade_in, .show_prop, .tile_variant, .scenery_stage, .scenery_restore, .scenery_append => .camera_visual,
@@ -708,6 +546,15 @@ pub const Content = struct {
     programs: []const Program,
     forward_branches: ?bool = null,
 
+    pub const ParsedContent = zon_load.Parsed(Content);
+
+    pub fn loadWire(allocator: std.mem.Allocator, bytes: []const u8, options: zon_load.ParseOptions) !ParsedContent {
+        var parsed = try zon_load.parseWire(Content, allocator, bytes, options);
+        errdefer parsed.deinit();
+        parsed.value = try parsed.value.prepare(parsed.arena.allocator());
+        return parsed;
+    }
+
     pub fn load(allocator: std.mem.Allocator, bytes: []const u8, options: std.json.ParseOptions) !std.json.Parsed(Content) {
         var parsed = try std.json.parseFromSlice(Content, allocator, bytes, options);
         errdefer parsed.deinit();
@@ -726,11 +573,7 @@ pub const Content = struct {
         }
         for (programs) |*entry| {
             const instructions = try allocator.alloc(native.Instruction, entry.commands.len);
-            for (instructions, entry.commands, 0..) |*instruction, command, index| {
-                var source = command;
-                source.origin = @intCast(index);
-                instruction.* = native.Instruction.lower(source);
-            }
+            for (instructions, entry.commands) |*instruction, command| instruction.* = native.Instruction.lower(command);
             entry.compiled = .{ .instructions = instructions, .tracks_branches = self.tracksBranchHistory(entry.*) };
             prepared += 1;
         }
@@ -857,7 +700,7 @@ pub const Content = struct {
     pub fn tracksBranchHistory(self: Content, entry: Program) bool {
         if (self.hasBranchHistory()) return true;
         if (self.hasActorOwners()) for (entry.commands) |command| {
-            if (command.kind == .branch_castle_tier or command.kind == .branch_party) return true;
+            if (command.kind == .branch_castle_tier or command.kind == .branch_party or command.kind == .branch_party_full) return true;
         };
         return false;
     }

@@ -4,6 +4,7 @@ pub const navigation = struct {
     pub const scripted_routes = @import("travel/scripted_routes.zig");
     pub const route_json = @embedFile("travel/route_edges.json");
     pub const boat_json = @embedFile("travel/water.json");
+    pub const boat_zon = @embedFile("travel/water.zon");
     pub const layers_json = @embedFile("travel/field_layers.json");
     pub const route_sha256 = "07fe67e076e0d2488cc973b2381b5c945b2dfcd15caeda3ea084d75a12062e3e";
     pub const boat_sha256 = "fcb68f493bd7d4c205a3ca1294751081d10aba37578ab9453872bf7899544c72";
@@ -12,6 +13,8 @@ pub const navigation = struct {
 pub const teleport = struct {
     pub const viki_json = @embedFile("travel/viki.json");
     pub const mirror_json = @embedFile("travel/mirror.json");
+    pub const viki_zon = @embedFile("travel/viki.zon");
+    pub const mirror_zon = @embedFile("travel/mirror.zon");
 };
 
 pub const ground_geometry = struct {

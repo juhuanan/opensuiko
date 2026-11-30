@@ -54,7 +54,7 @@ test "scripted crossing owns Journey input and arrives before its final movement
     try equal(@as(u8, 0), state.combat.progress.story.scenario.?.world_mode);
     try equal(@as(u8, 0), state.combat.progress.story.scenario.?.scenario[38] & 8);
 
-    const water = try journey.travel.loadBoatData(allocator, journey.travel.boat_json);
+    const water = try journey.travel.loadBoatData(allocator, journey.travel.boat_zon);
     defer water.deinit();
     const shore: [19200]u8 = @splat('1');
     rooms[1].id = "vb2_room_0";
@@ -91,9 +91,9 @@ test "scripted crossing owns Journey input and arrives before its final movement
     invalid_boat = boat_save;
     invalid_boat.schema = "suikoden-journey-save/32";
     try std.testing.expectError(error.InvalidSave, invalid_boat.validate(state));
-    const encoded_boat = try std.json.Stringify.valueAlloc(allocator, boat_save, .{});
+    const encoded_boat = try journey.encodeSnapshot(allocator, &boat_save);
     defer allocator.free(encoded_boat);
-    const decoded_boat = try std.json.parseFromSlice(journey.Snapshot, allocator, encoded_boat, .{});
+    const decoded_boat = try journey.decodeSnapshot(allocator, encoded_boat, state);
     defer decoded_boat.deinit();
     state.boat_travel = null;
     try decoded_boat.value.apply(&state);
@@ -399,9 +399,9 @@ test "Maas recruitment gates and commits membership ownership and RNG atomically
     invalid.reserves = @splat(null);
     try std.testing.expectError(error.MissingRecruitedMember, invalid.apply(&state));
     try std.testing.expectEqualDeep(joined, try journey.Snapshot.capture(state));
-    const bytes = try std.json.Stringify.valueAlloc(allocator, joined, .{});
+    const bytes = try journey.encodeSnapshot(allocator, &joined);
     defer allocator.free(bytes);
-    const saved = try std.json.parseFromSlice(journey.Snapshot, allocator, bytes, .{});
+    const saved = try journey.decodeSnapshot(allocator, bytes, state);
     defer saved.deinit();
     try original.apply(&state);
     try saved.value.apply(&state);
@@ -474,43 +474,29 @@ test "Maas source-gated conversation supports decline service cancel and one per
     try std.testing.expectEqualDeep(saved.random, state.combat.random);
 }
 
-test "version5 saves without recruitment fields migrate locked and reject invalid tier or castle names" {
+test "Journey ignores legacy JSON slots and rejects invalid recruitment state" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
     const before = try journey.Snapshot.capture(state);
-    var legacy = before;
-    legacy.schema = "suikoden-journey-save/5";
-    legacy.auxiliary_party = null;
-    const bytes = try std.json.Stringify.valueAlloc(allocator, legacy, .{});
-    defer allocator.free(bytes);
-    const document = try std.json.parseFromSlice(std.json.Value, allocator, bytes, .{});
-    defer document.deinit();
-    const story = &document.value.object.getPtr("story").?.object;
-    for ([_][]const u8{ "recruitment_tier", "maas_recruited", "maas_recruitment_blocked", "castle_name" }) |key| _ = story.swapRemove(key);
-    const old_bytes = try std.json.Stringify.valueAlloc(allocator, document.value, .{});
-    defer allocator.free(old_bytes);
     var directory = std.testing.tmpDir(.{});
     defer directory.cleanup();
-    try directory.dir.writeFile(std.testing.io, .{ .sub_path = journey.filename, .data = old_bytes });
-    try journey.restore(std.testing.io, allocator, directory.dir, &state);
-    var migrated = before;
-    migrated.auxiliary_party = null;
-    try std.testing.expectEqualDeep(migrated, try journey.Snapshot.capture(state));
-    try expect(!state.canRecruitMaas());
-    document.value.object.getPtr("schema").?.* = .{ .string = "suikoden-journey-save/17" };
-    const missing = try std.json.Stringify.valueAlloc(allocator, document.value, .{});
-    defer allocator.free(missing);
-    try directory.dir.writeFile(std.testing.io, .{ .sub_path = journey.filename, .data = missing });
-    try std.testing.expectError(error.MissingRecruitmentState, journey.restore(std.testing.io, allocator, directory.dir, &state));
+    const legacy = "{\"schema\":\"suikoden-journey-save/43\"}";
+    try directory.dir.writeFile(std.testing.io, .{ .sub_path = "journey-slot.json", .data = legacy });
+    try std.testing.expectError(error.FileNotFound, journey.restore(std.testing.io, allocator, directory.dir, &state));
+    try std.testing.expectError(error.InvalidSave, journey.decodeSnapshot(allocator, legacy, state));
+    try journey.save(std.testing.io, allocator, directory.dir, state);
+    const retained = try directory.dir.readFileAlloc(std.testing.io, "journey-slot.json", allocator, .limited(1024));
+    defer allocator.free(retained);
+    try std.testing.expectEqualStrings(legacy, retained);
     var invalid = before;
     invalid.story.recruitment_tier = 5;
     try std.testing.expectError(error.InvalidRecruitmentTier, invalid.apply(&state));
     invalid = before;
     invalid.story.castle_name = .{ 'A', 0, 'B', 0, 0, 0, 0, 0 };
     try std.testing.expectError(error.InvalidCastleName, invalid.apply(&state));
-    try std.testing.expectEqualDeep(migrated, try journey.Snapshot.capture(state));
+    try std.testing.expectEqualDeep(before, try journey.Snapshot.capture(state));
 }
 
 test "authored episode initialization is explicit and repeatable without canonical-start claims" {
@@ -572,7 +558,7 @@ test "party metadata and save validation follow identity across all catalogue pe
         try saved.validate(state);
     }
     try expect(state.combat.content.partyProfile("unknown") == null);
-    var restarted_members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var restarted_members: [battle.Party.capacity]battle.Member = undefined;
     const restarted = try battle.State.init(state.combat.content, state.combat.rules, &restarted_members, battle.trial_seed);
     for (restarted.progress.party.items(), 0..) |member, i| try std.testing.expectEqualStrings(original[i].id, member.id);
     var bad = state.combat.content;
@@ -604,10 +590,10 @@ test "journey saves restore reordered members and owned preparation atomically b
         saved.loadouts.?[i] = original.loadouts.?[old];
         saved.runes[i] = original.runes[old];
     }
-    const bytes = try std.json.Stringify.valueAlloc(allocator, saved, .{});
+    const bytes = try journey.encodeSnapshot(allocator, &saved);
     defer allocator.free(bytes);
     {
-        const parsed = try std.json.parseFromSlice(journey.Snapshot, allocator, bytes, .{ .allocate = .alloc_always });
+        const parsed = try journey.decodeSnapshot(allocator, bytes, state);
         defer parsed.deinit();
         try parsed.value.apply(&state);
     }
@@ -796,11 +782,7 @@ test "reserve failures and malformed snapshots are atomic and old saves clear ab
         legacy.schema = version;
         legacy.auxiliary_party = null;
         legacy.reserves = null;
-        const bytes = try std.json.Stringify.valueAlloc(allocator, legacy, .{ .emit_null_optional_fields = false });
-        defer allocator.free(bytes);
-        const parsed = try std.json.parseFromSlice(journey.Snapshot, allocator, bytes, .{ .allocate = .alloc_always });
-        defer parsed.deinit();
-        try parsed.value.apply(&state);
+        try legacy.apply(&state);
         for (state.roster.reserves) |entry| try expect(entry == null);
         try state.retainReserve(owned);
     }
@@ -2217,7 +2199,7 @@ test "journey saves restore all slots and migrate legacy headgear while rejectin
     try equal(@as(?usize, null), state.combat.characterAt(0).loadout.accessory_one);
 }
 
-test "journey saves retire unused prototype fields and rotate existing slots" {
+test "Journey writes native ZON slots and rotates the previous valid save" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
@@ -2230,12 +2212,7 @@ test "journey saves retire unused prototype fields and rotate existing slots" {
     try journey.save(io, allocator, temp.dir, state);
     const current = try temp.dir.readFileAlloc(io, journey.filename, allocator, .limited(65536));
     defer allocator.free(current);
-    const legacy = try std.fmt.allocPrint(allocator, "{{\"party_backing\":null,\"party_catalog\":null,\"party_bindings\":null," ++
-        "\"town_home_ticks\":0,\"town_room_ticks\":0,\"town_world_ticks\":0,\"join_failure_room\":null," ++
-        "\"world_battle_enabled\":{}," ++ "{s}", .{ !patrol_enabled, current[1..] });
-    defer allocator.free(legacy);
-
-    try temp.dir.writeFile(io, .{ .sub_path = journey.filename, .data = legacy });
+    try expect(std.mem.startsWith(u8, current, ".{"));
     try equal(.ready, journey.summaries(io, allocator, temp.dir, state)[0].status);
     const snapshot = try journey.Snapshot.capture(state);
     try equal(.primary, try journey.restoreWithSource(io, allocator, temp.dir, &state));
@@ -2248,7 +2225,7 @@ test "journey saves retire unused prototype fields and rotate existing slots" {
     try std.testing.expectEqualStrings(current, primary);
     const backup = try temp.dir.readFileAlloc(io, journey.backup_filename, allocator, .limited(65536));
     defer allocator.free(backup);
-    try std.testing.expectEqualStrings(legacy, backup);
+    try std.testing.expectEqualStrings(current, backup);
 }
 
 test "visit source blacksmith, cancel, reject insufficient funds, sharpen and save the result" {
@@ -2992,7 +2969,7 @@ test "journey backup recovers damaged or missing primary and never replaces a go
     var malformed = try journey.Snapshot.capture(state);
     malformed.party_count = 1;
     std.mem.swap(u8, &malformed.formation[0], &malformed.formation[5]);
-    const bytes = try std.json.Stringify.valueAlloc(allocator, malformed, .{});
+    const bytes = try journey.encodeSnapshot(allocator, &malformed);
     defer allocator.free(bytes);
     try temp.dir.writeFile(io, .{ .sub_path = journey.filename, .data = bytes });
     try equal(.backup, journey.summaries(io, allocator, temp.dir, state)[0].status);
@@ -3006,7 +2983,7 @@ test "journey backup recovers damaged or missing primary and never replaces a go
     try temp.dir.writeFile(io, .{ .sub_path = journey.backup_filename, .data = "invalid" });
     const before = try journey.Snapshot.capture(state);
     try equal(.damaged, journey.summaries(io, allocator, temp.dir, state)[0].status);
-    try std.testing.expectError(error.SyntaxError, journey.restore(io, allocator, temp.dir, &state));
+    try std.testing.expectError(error.InvalidSave, journey.restore(io, allocator, temp.dir, &state));
     try std.testing.expectEqualDeep(before, try journey.Snapshot.capture(state));
 }
 
@@ -3028,12 +3005,12 @@ test "journey backup replacement failure preserves primary and future schemas ca
     try std.testing.expectEqualStrings(old, kept);
     var future = try journey.Snapshot.capture(state);
     future.schema = "suikoden-journey-save/179";
-    const bytes = try std.json.Stringify.valueAlloc(allocator, future, .{});
+    const bytes = try journey.encodeSnapshot(allocator, &future);
     defer allocator.free(bytes);
     try temp.dir.writeFile(io, .{ .sub_path = journey.filename, .data = bytes });
     try std.testing.expectError(error.UnsupportedSaveVersion, journey.save(io, allocator, temp.dir, state));
     try std.testing.expectError(error.UnsupportedSaveVersion, journey.restore(io, allocator, temp.dir, &state));
-    try temp.dir.writeFile(io, .{ .sub_path = journey.filename, .data = "{\"schema\":\"suikoden-journey-save/179\",\"future_state\":true}" });
+    try temp.dir.writeFile(io, .{ .sub_path = journey.filename, .data = ".{ .schema = \"suikoden-journey-save/179\", .future_state = true }" });
     try std.testing.expectError(error.UnsupportedSaveVersion, journey.save(io, allocator, temp.dir, state));
     try std.testing.expectError(error.UnsupportedSaveVersion, journey.restore(io, allocator, temp.dir, &state));
 
@@ -3041,7 +3018,7 @@ test "journey backup replacement failure preserves primary and future schemas ca
     var shared = try journey.Snapshot.capture(state);
     shared.shared_items = @splat(null);
     shared.shared_items.?[0] = "fire_crystal";
-    const keyed = try std.json.Stringify.valueAlloc(allocator, shared, .{});
+    const keyed = try journey.encodeSnapshot(allocator, &shared);
     defer allocator.free(keyed);
     const names = [_][]const u8{ journey.filename, journey.backup_filename };
     for (0..names.len) |protected| {
@@ -3794,7 +3771,7 @@ test "three named slots have independent backups and scene party playtime summar
     try std.testing.expectError(error.InvalidSaveName, journey.saveSlot(io, allocator, temp.dir, state, 0, invalid));
 }
 
-test "legacy journey versions migrate metadata while future backups and missing version3 fields are protected" {
+test "typed legacy checkpoints restore metadata defaults and future ZON backups are protected" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
@@ -3812,12 +3789,9 @@ test "legacy journey versions migrate metadata while future backups and missing 
             legacy.loadouts = null;
             legacy.weapon_levels = null;
         }
-        const bytes = try std.json.Stringify.valueAlloc(allocator, legacy, .{ .emit_null_optional_fields = false });
-        defer allocator.free(bytes);
-        try temp.dir.writeFile(io, .{ .sub_path = journey.filename, .data = bytes });
         state.elapsed_ticks = 999;
         state.save_name = try pause.save_slots.Label.init("Discard this metadata");
-        try journey.restore(io, allocator, temp.dir, &state);
+        try legacy.apply(&state);
         try equal(@as(u64, 0), state.elapsed_ticks);
         try std.testing.expectEqualStrings("Adventure 1", state.save_name.text());
         try equal(@as(?usize, 0), state.combat.characterAt(0).loadout.head);
@@ -3825,7 +3799,8 @@ test "legacy journey versions migrate metadata while future backups and missing 
     var missing = try journey.Snapshot.capture(state);
     missing.save_name = null;
     try std.testing.expectError(error.MissingSaveMetadata, missing.apply(&state));
-    try temp.dir.writeFile(io, .{ .sub_path = journey.backup_filename, .data = "{\"schema\":\"suikoden-journey-save/179\",\"new_fields\":true}" });
+    try journey.save(io, allocator, temp.dir, state);
+    try temp.dir.writeFile(io, .{ .sub_path = journey.backup_filename, .data = ".{ .schema = \"suikoden-journey-save/179\", .new_fields = true }" });
     const before = try temp.dir.readFileAlloc(io, journey.filename, allocator, .limited(65536));
     defer allocator.free(before);
     try std.testing.expectError(error.UnsupportedSaveVersion, journey.save(io, allocator, temp.dir, state));
@@ -4022,9 +3997,9 @@ test "auxiliary party preserves holes and duplicates across rooms and saves" {
     state.field_state.auxiliary_party = list;
     state.field_state.enterRoom(state.field_state.room, .{ .x = state.field_state.x, .y = state.field_state.y });
     const saved = try journey.Snapshot.capture(state);
-    const bytes = try std.json.Stringify.valueAlloc(allocator, saved, .{});
+    const bytes = try journey.encodeSnapshot(allocator, &saved);
     defer allocator.free(bytes);
-    const parsed = try std.json.parseFromSlice(journey.Snapshot, allocator, bytes, .{});
+    const parsed = try journey.decodeSnapshot(allocator, bytes, state);
     defer parsed.deinit();
     state.field_state.auxiliary_party = null;
     try parsed.value.apply(&state);
@@ -4047,9 +4022,9 @@ test "save counter persists with wrapping and rejects a forged older save" {
     state.combat.progress.story.scenario.?.advanceSaveCounter(4);
     var snapshot = try journey.Snapshot.capture(state);
     try equal(@as(u32, 2), snapshot.story.scenario.?.save_counter);
-    const encoded = try std.json.Stringify.valueAlloc(allocator, snapshot, .{});
+    const encoded = try journey.encodeSnapshot(allocator, &snapshot);
     defer allocator.free(encoded);
-    const decoded = try std.json.parseFromSlice(journey.Snapshot, allocator, encoded, .{});
+    const decoded = try journey.decodeSnapshot(allocator, encoded, state);
     defer decoded.deinit();
     try decoded.value.validate(state);
     try equal(@as(u32, 2), decoded.value.story.scenario.?.save_counter);

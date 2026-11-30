@@ -56,6 +56,7 @@ const App = struct {
             .title = pause.title.State.bootWithMovies(),
         };
         app.title.opening_context = true;
+        app.title.setNamingDefault(boot_state.namingDefault());
         app.title.awaiting_start = true;
         _ = app.input.recovery.begin(.title);
         inspectTitleSaves(init_ctx, boot_state.save_path, &app.state, &app.title);
@@ -187,6 +188,7 @@ const App = struct {
         self.input.dice_input.pressed = .{};
         if (self.state.mode == .game_over) {
             self.title = .{ .opening_context = true };
+            self.title.setNamingDefault(self.boot_state.namingDefault());
             inspectTitleSaves(self.init_ctx, self.boot_state.save_path, &self.state, &self.title);
             try self.resources.audio_player.update(package.rooms[self.state.field_state.room].id, self.state.audioScene(), null);
             _ = self.input.recovery.begin(.title);

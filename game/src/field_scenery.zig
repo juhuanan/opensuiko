@@ -63,14 +63,23 @@ pub const Model = struct {
         return .{ .object = @intCast(index), .x = object.x, .y = object.y };
     }
 
+    fn instanceLayer(self: Model, state: ?*const State, index: usize) u8 {
+        const instance = if (state) |value| value.instances[index] else self.initial(index);
+        return self.objects[instance.object].layer;
+    }
+
+    pub fn startingLayer(self: Model, state: ?*const State, x: i32, y: i32) u8 {
+        const surface = self.query(state, @divFloor(x, 8), @divFloor(y, 8), 0).support orelse return 0;
+        return self.instanceLayer(state, surface);
+    }
+
     pub fn supportAfter(self: Model, state: ?*const State, current: Support, query_result: Query) Support {
         var next = current;
         if (query_result.support) |index| {
             if (query_result.bits & 0xf0 != 0) {
                 // The support index is byte-sized; wrapping precedes the level lookup.
                 const selected: u8 = @truncate(index);
-                const instance = if (state) |value| value.instances[selected] else self.initial(selected);
-                next = .{ .layer = self.objects[instance.object].layer, .instance = selected };
+                next = .{ .layer = self.instanceLayer(state, selected), .instance = selected };
             }
         } else if (query_result.bits == 0) next.layer = 0;
         return next;
@@ -121,13 +130,18 @@ pub const Model = struct {
     }
 
     pub fn canStand(self: Model, state: ?*const State, x: i32, y: i32, layer: u8) bool {
-        if (x < 0 or y < 0 or @mod(x, 8) != 0 or @mod(y, 8) != 0) return false;
+        return self.stepQuery(state, x, y, layer) != null;
+    }
+
+    pub fn stepQuery(self: Model, state: ?*const State, x: i32, y: i32, layer: u8) ?Query {
+        if (x < 0 or y < 0 or @mod(x, 8) != 0 or @mod(y, 8) != 0) return null;
         const cx = @divExact(x, 8);
         const cy = @divExact(y, 8);
-        if (cx >= self.columns - 1 or cy >= self.rows - 1) return false;
+        if (cx >= self.columns - 1 or cy >= self.rows - 1) return null;
         const cell = self.terrain[@as(usize, @intCast(cy)) * self.columns + @as(usize, @intCast(cx))];
         const terrain: u4 = @intCast(if (cell <= '9') cell - '0' else cell - 'a' + 10);
-        return self.query(state, cx, cy, layer).solid(terrain, layer) == 0;
+        const result = self.query(state, cx, cy, layer);
+        return if (result.solid(terrain, layer) == 0) result else null;
     }
 };
 

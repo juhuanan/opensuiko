@@ -198,9 +198,7 @@ pub const Packet = struct {
     families: []const FamilyDef,
     field: FieldDef,
     battle: BattleDef,
-    ownership: ?std.json.Value = null,
     blockers: []const BlockerDef,
-    coverage: ?std.json.Value = null,
     consumer_contract: []const []const u8,
 };
 

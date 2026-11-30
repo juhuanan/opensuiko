@@ -1,9 +1,10 @@
 const std = @import("std");
 const war = @import("war");
 const session = @import("war_session");
+const zon = @import("zon_load");
 
 fn load() !war.ParsedPacket {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/scenarios.json", std.testing.allocator, .limited(war.max_json_bytes));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/scenarios.zon", std.testing.allocator, .limited(war.max_json_bytes));
     defer std.testing.allocator.free(bytes);
     return war.load(std.testing.allocator, bytes);
 }
@@ -31,6 +32,7 @@ test "midwar snapshots continue deterministically" {
     try original.engine.tick();
     const bytes = try original.snapshot(std.testing.allocator);
     defer std.testing.allocator.free(bytes);
+    try std.testing.expectEqual(.zon, try zon.wireFormat(bytes));
     var restored = try session.Session.init(std.testing.allocator, .{ .scenario = scenario, .rng = .{ .state = 19 }, .snapshot = bytes });
     defer restored.deinit();
     for (0..500) |_| {
@@ -91,6 +93,26 @@ test "war scouting reveals the next attack and preserves it across save and load
     try std.testing.expectEqual(expected.action_code, restored.engine.eventSlice()[0].amount);
 }
 
+test "historical war checkpoint imports into the same ZON state" {
+    const allocator = std.testing.allocator;
+    const packet = try load();
+    defer packet.deinit();
+    const entry = session.Entry{ .scenario = packet.value.scenarios[0], .rng = .{ .state = 19 } };
+    var original = try session.Session.init(allocator, entry);
+    defer original.deinit();
+    const bytes = try original.snapshot(allocator);
+    defer allocator.free(bytes);
+    const parsed = try zon.parseFromSlice(session.Snapshot, allocator, bytes, .{});
+    defer parsed.deinit();
+    const historical = try std.json.Stringify.valueAlloc(allocator, parsed.value, .{});
+    defer allocator.free(historical);
+    var restored = try session.Session.init(allocator, .{ .scenario = entry.scenario, .rng = .{ .state = 0 }, .snapshot = historical });
+    defer restored.deinit();
+    const migrated = try restored.snapshot(allocator);
+    defer allocator.free(migrated);
+    try std.testing.expectEqualStrings(bytes, migrated);
+}
+
 test "stale snapshots and invalid input are rejected" {
     const packet = try load();
     defer packet.deinit();
@@ -137,10 +159,10 @@ test "scripted confirmation and mid-phase restore complete deterministically" {
     defer final.deinit();
     try std.testing.expect(final.engine.result.?.consequences[0].scenario_id.ptr == scenario.id.ptr);
     try std.testing.expectError(error.WarResultAlreadyConsumed, final.consumeResult(result.receipt));
-    var parsed = try std.json.parseFromSlice(session.Snapshot, std.testing.allocator, consumed, .{ .allocate = .alloc_always });
+    var parsed = try zon.parseFromSlice(session.Snapshot, std.testing.allocator, consumed, .{});
     defer parsed.deinit();
     parsed.value.result.?.consequences[3].amount += 1;
-    const forged = try std.json.Stringify.valueAlloc(std.testing.allocator, parsed.value, .{});
+    const forged = try zon.stringifyAlloc(std.testing.allocator, parsed.value);
     defer std.testing.allocator.free(forged);
     try std.testing.expectError(error.InvalidWarSnapshot, session.Session.init(std.testing.allocator, .{ .scenario = scenario, .rng = .{ .state = 1 }, .snapshot = forged }));
 }
@@ -157,7 +179,10 @@ test "generated session RNG fixtures match the caller boundary" {
         packet_content_sha256: []const u8,
         cases: []const Case,
     };
-    const packet = try load();
+    // The RNG witness identifies the exact historical packet it was generated from.
+    const historical = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/scenarios.json", std.testing.allocator, .limited(war.max_json_bytes));
+    defer std.testing.allocator.free(historical);
+    const packet = try war.load(std.testing.allocator, historical);
     defer packet.deinit();
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/war_sessions.json", std.testing.allocator, .limited(session.max_snapshot_bytes));
     defer std.testing.allocator.free(bytes);
@@ -182,10 +207,10 @@ test "impossible and mismatched snapshots fail before mutation" {
     defer original.deinit();
     const bytes = try original.snapshot(std.testing.allocator);
     defer std.testing.allocator.free(bytes);
-    var parsed = try std.json.parseFromSlice(session.Snapshot, std.testing.allocator, bytes, .{ .allocate = .alloc_always });
+    var parsed = try zon.parseFromSlice(session.Snapshot, std.testing.allocator, bytes, .{});
     defer parsed.deinit();
     parsed.value.selected_index = parsed.value.sides[0].total;
-    const invalid = try std.json.Stringify.valueAlloc(std.testing.allocator, parsed.value, .{});
+    const invalid = try zon.stringifyAlloc(std.testing.allocator, parsed.value);
     defer std.testing.allocator.free(invalid);
     try std.testing.expectError(error.InvalidWarSnapshot, session.Session.init(std.testing.allocator, .{ .scenario = scenario, .rng = .{ .state = 3 }, .snapshot = invalid }));
     try std.testing.expectError(error.WarResultNotReady, original.consumeResult(0));

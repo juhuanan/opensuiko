@@ -1,16 +1,15 @@
 const std = @import("std");
 const field = @import("field");
 const runtime = @import("event_runtime");
-const records = @import("opening_records");
-const ted_party_add = records.ted_party_add;
-const field_records = records.field_records;
+const field_party = @import("field_party");
+const ted_party_add = field_party.ted_party_add;
+const field_records = field_party.records;
 const room2_descriptor = @import("descriptor_release");
 const room2_movement = @import("movement_batch");
-const room2_text_host = @import("room2_text").host;
 const fade = @import("fade");
 const population = @import("scene_population");
 const dispatch = @import("scene_dispatch");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 const hero_descriptor = @import("hero_descriptor");
 const data = @import("field_events_data");
 const ordinary = @import("field_actors");
@@ -42,9 +41,7 @@ pub const FieldPredicates = struct {
         terms: []const struct { kind: enum { x_range, y_range, up_input }, source_kind: []const u8, min_pixel: ?i32 = null, max_pixel: ?i32 = null },
     },
     pub fn validate(self: FieldPredicates, packet: population.Packet) !void {
-        const trusted = std.json.parseFromSlice(FieldPredicates, std.heap.page_allocator, data.vb6_predicates, .{}) catch return error.InvalidFieldPredicates;
-        defer trusted.deinit();
-        if (!semanticEqual(self, trusted.value)) return error.InvalidFieldPredicates;
+        if (!semanticEqual(self, data.vb6Predicates(FieldPredicates))) return error.InvalidFieldPredicates;
         if (!std.mem.eql(u8, self.schema, "suikoden-field-predicates/1") or !std.mem.eql(u8, self.id, "vb6_room6_predicates") or !std.mem.eql(u8, self.population_sha256, packet.content_sha256) or self.content_sha256.len != 64 or self.records.len != 5) return error.InvalidFieldPredicates;
         for (self.records, 0..) |record, i| {
             if (record.entity != i or i >= packet.entities.len) return error.InvalidFieldPredicates;
@@ -106,20 +103,20 @@ pub const vaa_sources: Sources = .{ .context = data.vaa_context, .events = data.
 
 // The base supplies the shared Hero and queue resources; this binding owns the village data.
 pub const VillageDialogue = struct {
-    content: std.json.Parsed(runtime.Content),
-    exit_content: std.json.Parsed(runtime.Content),
+    content: runtime.Content.ParsedContent,
+    exit_content: runtime.Content.ParsedContent,
     exit_context: std.json.Parsed(Context),
     exit_dialogue: std.json.Parsed(DialogueData),
     context: std.json.Parsed(Context),
     dialogue: std.json.Parsed(DialogueData),
     actors: std.json.Parsed(ordinary.Packet),
     animations: std.json.Parsed(HeroAnimations),
-    population: std.json.Parsed(population.Packet),
+    population: population.ParsedPacket,
 
     pub fn load(allocator: std.mem.Allocator) !VillageDialogue {
-        const content = try runtime.Content.load(allocator, data.village_dialogue_events, .{ .allocate = .alloc_always });
+        const content = try runtime.Content.loadWire(allocator, data.village_dialogue_events, .{});
         errdefer content.deinit();
-        const exit_content = try runtime.Content.load(allocator, data.village_exit_events, .{ .allocate = .alloc_always });
+        const exit_content = try runtime.Content.loadWire(allocator, data.village_exit_events, .{});
         errdefer exit_content.deinit();
         const exit_context = try std.json.parseFromSlice(Context, allocator, data.village_exit_context, .{ .allocate = .alloc_always });
         errdefer exit_context.deinit();
@@ -178,16 +175,15 @@ pub const VillageDialogue = struct {
 
 pub const Owned = struct {
     context: std.json.Parsed(Context),
-    events: std.json.Parsed(runtime.Content),
-    population: std.json.Parsed(population.Packet),
-    queues: std.json.Parsed(QueueData),
+    events: runtime.Content.ParsedContent,
+    population: population.ParsedPacket,
+    queues: @import("zon_load").Parsed(QueueData),
     dialogue: std.json.Parsed(DialogueData),
     graphics: std.json.Parsed(GraphicsData),
     hero: std.json.Parsed(HeroAnimations),
     ordinary_actors: ?std.json.Parsed(ordinary.Packet) = null,
-    dispatch_packet: ?std.json.Parsed(dispatch.Packet) = null,
+    dispatch_packet: ?dispatch.ParsedPacket = null,
     dispatch_bundle: ?std.json.Parsed(DispatchBundle) = null,
-    dispatch_predicates: ?std.json.Parsed(FieldPredicates) = null,
     dispatch_contents: [8]runtime.Content = undefined,
     dispatch_count: usize = 0,
     hero_sha256: [64]u8,
@@ -214,19 +210,19 @@ pub const Owned = struct {
         }
         const context = try std.json.parseFromSlice(Context, allocator, files.context, .{ .allocate = .alloc_always });
         errdefer context.deinit();
-        const events = try runtime.Content.load(allocator, files.events, .{ .allocate = .alloc_always });
+        const events = try runtime.Content.loadWire(allocator, files.events, .{});
         errdefer events.deinit();
         const graphics = try std.json.parseFromSlice(GraphicsData, allocator, data.graphics, .{ .allocate = .alloc_always });
         errdefer graphics.deinit();
         try graphics.value.validate();
-        var queues = try std.json.parseFromSlice(QueueData, allocator, data.queues, .{ .allocate = .alloc_always });
+        var queues = try @import("zon_load").parseFromSlice(QueueData, allocator, data.queues_zon, .{});
         errdefer queues.deinit();
         queues.value.graphics = if (context.value.party_queue) graphics.value else null;
         try queues.value.validate();
         const dialogue = try std.json.parseFromSlice(DialogueData, allocator, files.dialogue, .{ .allocate = .alloc_always });
         errdefer dialogue.deinit();
         try dialogue.value.validate(events.value);
-        const hero = try std.json.parseFromSlice(HeroAnimations, allocator, motion.json, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+        const hero = try std.json.parseFromSlice(HeroAnimations, allocator, @import("audience_data").json, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
         errdefer hero.deinit();
         var selected: ?motion.Animation = null;
         if (hero.value.animations.len > 64) return error.InvalidFieldHeroAnimation;
@@ -234,10 +230,7 @@ pub const Owned = struct {
             if (selected != null) return error.InvalidFieldHeroAnimation;
             selected = animation;
         };
-        const bytes = try std.json.Stringify.valueAlloc(allocator, selected orelse return error.InvalidFieldHeroAnimation, .{});
-        defer allocator.free(bytes);
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        const digest = try @import("content_identity").digest(selected orelse return error.InvalidFieldHeroAnimation);
         const actors = if (context.value.ordinary_sha256 != null) try std.json.parseFromSlice(ordinary.Packet, allocator, data.ordinary, .{ .allocate = .alloc_always }) else null;
         errdefer if (actors) |value| value.deinit();
         if (actors) |value| try value.value.validate(hero.value.animations);
@@ -245,9 +238,7 @@ pub const Owned = struct {
         errdefer if (policy) |value| value.deinit();
         const bundle = if (policy != null) try std.json.parseFromSlice(DispatchBundle, allocator, data.vb6_bundle, .{ .allocate = .alloc_always, .ignore_unknown_fields = true }) else null;
         errdefer if (bundle) |value| value.deinit();
-        const predicates = if (policy != null) try std.json.parseFromSlice(FieldPredicates, allocator, data.vb6_predicates, .{ .allocate = .alloc_always }) else null;
-        errdefer if (predicates) |value| value.deinit();
-        var result: Owned = .{ .context = context, .ordinary_actors = actors, .dispatch_packet = policy, .dispatch_bundle = bundle, .dispatch_predicates = predicates, .events = events, .population = try population.load(allocator, files.population), .queues = queues, .dialogue = dialogue, .graphics = graphics, .hero = hero, .hero_sha256 = std.fmt.bytesToHex(digest, .lower), .party = party, .count = @intCast(members.len) };
+        var result: Owned = .{ .context = context, .ordinary_actors = actors, .dispatch_packet = policy, .dispatch_bundle = bundle, .events = events, .population = try population.load(allocator, files.population), .queues = queues, .dialogue = dialogue, .graphics = graphics, .hero = hero, .hero_sha256 = std.fmt.bytesToHex(digest, .lower), .party = party, .count = @intCast(members.len) };
         errdefer result.population.deinit();
         if (bundle) |value| {
             for (value.value.contents) |entry| if (entry.content) |content| {
@@ -265,12 +256,11 @@ pub const Owned = struct {
         const hero = for (self.hero.value.animations) |animation| {
             if (std.mem.eql(u8, animation.graphic, "hero")) break animation;
         } else unreachable;
-        return .{ .ordinary = if (self.ordinary_actors) |value| value.value else null, .dispatch = if (self.dispatch_packet) |value| .{ .packet = value.value, .bundle = self.dispatch_bundle.?.value, .predicates = self.dispatch_predicates.?.value, .contents = self.dispatch_contents[0..self.dispatch_count] } else null, .animations = self.hero.value.animations, .room = self.context.value.room, .context = self.context.value, .content = self.events.value, .population = self.population.value, .queues = self.queues.value, .dialogue = self.dialogue.value, .hero_animation = hero, .hero_sha256 = &self.hero_sha256, .party = self.party[0..self.count] };
+        return .{ .ordinary = if (self.ordinary_actors) |value| value.value else null, .dispatch = if (self.dispatch_packet) |value| .{ .packet = value.value, .bundle = self.dispatch_bundle.?.value, .predicates = data.vb6Predicates(FieldPredicates), .contents = self.dispatch_contents[0..self.dispatch_count] } else null, .animations = self.hero.value.animations, .room = self.context.value.room, .context = self.context.value, .content = self.events.value, .population = self.population.value, .queues = self.queues.value, .dialogue = self.dialogue.value, .hero_animation = hero, .hero_sha256 = &self.hero_sha256, .party = self.party[0..self.count] };
     }
     pub fn deinit(self: Owned) void {
         if (self.ordinary_actors) |value| value.deinit();
         if (self.dispatch_bundle) |value| value.deinit();
-        if (self.dispatch_predicates) |value| value.deinit();
         if (self.dispatch_packet) |value| value.deinit();
         self.context.deinit();
         self.population.deinit();
@@ -290,7 +280,7 @@ pub fn candidateJson(comptime T: type, init: std.process.Init, path: []const u8,
 
 // Private source candidate; the caller owns the original binding and all parsed packets.
 pub const FollowonCandidate = struct {
-    content: std.json.Parsed(runtime.Content),
+    content: runtime.Content.ParsedContent,
     context: std.json.Parsed(Context),
     dialogue: ?std.json.Parsed(DialogueData),
     actors: std.json.Parsed(ordinary.Packet),
@@ -301,7 +291,7 @@ pub const FollowonCandidate = struct {
     count: u8 = 0,
 
     pub fn load(init: std.process.Init, base: *const Owned, with_dialogue: bool) !FollowonCandidate {
-        if (base.dispatch_packet == null or base.dispatch_bundle == null or base.dispatch_predicates == null) return error.MissingFieldDispatch;
+        if (base.dispatch_packet == null or base.dispatch_bundle == null) return error.MissingFieldDispatch;
         var content = try candidateJson(runtime.Content, init, "game/assets/events/vb6_room6_followons.json", false);
         errdefer content.deinit();
         const context = try candidateJson(Context, init, if (with_dialogue) "game/assets/vb6_field_context_dialogue.json" else "game/assets/vb6_field_context_followons.json", false);

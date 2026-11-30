@@ -1,5 +1,6 @@
 //! Validated event operations. Serialized commands retain their original shape for asset and save compatibility.
 const std = @import("std");
+const coordinates = @import("route_coordinates");
 const runtime = @import("../event_runtime.zig");
 const vm = @import("vm.zig");
 const Id = []const u8;
@@ -31,7 +32,7 @@ pub const Instruction = struct {
 
     pub fn hostEffect(self: Instruction) bool {
         return switch (self.operation) {
-            .wait, .jump, .branch_choice, .branch_wheel, .branch_party, .branch_castle_tier, .label, .continue_tick, .yield_tick => false,
+            .wait, .jump, .branch_choice, .branch_wheel, .branch_party, .branch_party_full, .branch_castle_tier, .label, .continue_tick, .yield_tick => false,
             else => true,
         };
     }
@@ -46,7 +47,7 @@ pub const Instruction = struct {
 
     pub fn branches(self: Instruction) bool {
         return switch (self.operation) {
-            .jump, .branch_wheel, .branch_choice, .branch_party, .branch_castle_tier => true,
+            .jump, .branch_wheel, .branch_choice, .branch_party, .branch_party_full, .branch_castle_tier => true,
             else => false,
         };
     }
@@ -60,7 +61,8 @@ pub const Instruction = struct {
                 .options => |targets| std.mem.indexOfScalar(u16, targets, target) != null,
             },
             .branch_party => |branch| branch.absent == target or branch.present == target,
-            .branch_castle_tier => |targets| std.mem.indexOfScalar(u16, &targets, target) != null,
+            .branch_party_full => |targets| std.mem.indexOfScalar(u16, &targets, target) != null,
+            .branch_castle_tier => |tiers| std.mem.indexOfScalar(u16, &tiers.targets, target) != null,
             .start_battle => |battle| battle.escape == target or (battle.defeat == .branch and battle.defeat.branch == target),
             .grant_item => |grant| grant.failure_target == target,
             .inventory_edit => |edit| edit.inventory.failure_target == target,
@@ -79,16 +81,17 @@ pub const Operation = union(enum) {
     align_hero: Point,
     place_hero: Point,
     set_hero_display: Point,
-    actor_transition: runtime.ActorFacing,
+    actor_transition: ActorTransition,
     move_actor: Id,
     queue_draw_record: DrawRecord,
     next_variant: Id,
     previous_variant: Id,
     wait_variant: Id,
     set_variant: ActorVariant,
-    actor_motion: runtime.ActorMotionRestore,
-    move_actor_axis: runtime.ActorAxisMove,
-    place_actor: runtime.ActorPlacement,
+    actor_motion: ActorMotion,
+    actor_x: ActorValue,
+    actor_y: ActorValue,
+    place_actor: ActorPlacement,
     release_actor: Id,
     create_double: CreateDouble,
     spawn_actor: Id,
@@ -99,6 +102,7 @@ pub const Operation = union(enum) {
     spatial_object_probe,
     source_move_batch: MovementGroup,
     source_release_descriptor,
+    source_hero_transition: u2,
     source_hero_alignment: Point,
     hide_hero,
     open_box: OpenBox,
@@ -137,8 +141,8 @@ pub const Operation = union(enum) {
     recruit_toggle: Recruitment,
     recruit_mark_loaded: u8,
     party_select: SelectParty,
-    enter_room: runtime.RoomTransition,
-    enter_world: runtime.WorldTransition,
+    enter_room: RoomEntry,
+    enter_world: WorldEntry,
     auto_route: ?u8,
     start_battle: Battle,
     story_or: runtime.Flag,
@@ -147,8 +151,9 @@ pub const Operation = union(enum) {
     world_mode: WorldMode,
     soul_eater_advance,
     sequence_input: SequenceInput,
-    branch_castle_tier: [3]u16,
+    branch_castle_tier: struct { first_tier: u8, targets: [3]u16 },
     branch_party: PartyBranch,
+    branch_party_full: [2]u16,
     cue: u16,
     play_sound: u16,
     field_music: runtime.FieldMusic,
@@ -163,12 +168,12 @@ pub const Operation = union(enum) {
     continue_tick,
     yield_tick,
     end_stream,
-    field_effect: runtime.FieldEffectOperation,
+    field_effect: FieldEffect,
     fade_out,
     fade_in,
     show_prop: u6,
     tile_variant: TileVariant,
-    scenery: runtime.SceneryOperation,
+    scenery: SceneryMutation,
     area_action: AreaAction,
     inn_stay: u16,
     open_service: OpenService,
@@ -181,8 +186,12 @@ pub const Operation = union(enum) {
 pub const WaitFor = struct { condition: runtime.Wait, release_party_queue: bool = false };
 
 pub const Point = struct { x: i32, y: i32 };
+pub const ActorTransition = struct { actor: Id, transition: u2, if_actor_constructed: ?bool };
 pub const DrawRecord = struct { selector: u8, glyph_bytes: Id, countdown: u8, flags: u8 };
 pub const ActorVariant = struct { actor: Id, variant: u8 };
+pub const ActorValue = struct { actor: Id, value: u8 };
+pub const ActorMotion = struct { actor: Id, value: u8, if_actor_constructed: ?bool };
+pub const ActorPlacement = struct { actor: Id, x: ?i32, y: ?i32, if_actor_constructed: ?bool };
 pub const CreateDouble = struct { actor: Id, character: Id, x: i32, y: i32 };
 pub const DescriptorFlags = struct { selector: u8, parameter: u8, mask: u8 };
 pub const DescriptorDisplay = struct {
@@ -203,6 +212,7 @@ pub const ChestGrant = struct { item_name: Id, failure_target: u16, flag: ?runti
 pub const JoinParty = struct { character: Id, level_advances: ?u8 };
 pub const AdvanceCharacter = struct { character: Id, level_advances: u8, add_hero_level: ?bool };
 pub const Recruitment = struct { index: u8, mask: ?u8 };
+pub const RoomEntry = struct { destination: Id, x: i32, y: i32, arrival_facing: ?runtime.Direction, source_arrival: bool, world_point: ?u8, world_entry: ?Id };
 pub const AreaAction = union(enum) {
     room_flag: struct { index: u8, bits: u8 },
     auxiliary_party: struct { add: bool, character: u8 },
@@ -210,8 +220,10 @@ pub const AreaAction = union(enum) {
 };
 pub const RoomFlagClear = struct { index: u8, mask: u8 };
 pub const SequenceInput = struct { flag: runtime.Flag, parameter: u8, value: u8 };
+pub const FieldEffect = struct { effect: runtime.FieldEffect, x: i32, y: i32 };
 
 pub const WheelAction = union(enum) { restore, turn: u8, align_center };
+pub const SceneryMutation = union(enum) { stage: u16, restore: u16, append: u16 };
 pub const MovementGroup = enum { approach, depart, finish };
 pub const ChoiceTargets = union(enum) { confirmed: u16, options: []const u16 };
 pub const PartyBranch = struct { member: u8, absent: u16, present: u16 };
@@ -221,6 +233,11 @@ pub const Battle = struct {
     launch: CombatLaunch,
     escape: ?u16,
     defeat: union(enum) { stay, branch: u16, end_run },
+};
+pub const WorldEntry = union(enum) {
+    return_to_entry,
+    current_region: coordinates.FieldPixel,
+    destination: struct { room: Id, spawn: coordinates.FieldPixel },
 };
 pub const MoneyEdit = union(enum) { add: u32, subtract: u32, heal_party, unsupported };
 pub const TileVariant = struct {
@@ -251,16 +268,17 @@ fn lowerOperation(command: runtime.Command) Operation {
         .align_hero => .{ .align_hero = .{ .x = command.x.?, .y = command.y.? } },
         .place_hero => .{ .place_hero = .{ .x = command.x.?, .y = command.y.? } },
         .set_hero_display => .{ .set_hero_display = .{ .x = command.x.?, .y = command.y.? } },
-        .actor_transition, .source_hero_transition => .{ .actor_transition = command.actorFacing().? },
+        .actor_transition => .{ .actor_transition = .{ .actor = command.actor.?, .transition = command.transition.?, .if_actor_constructed = command.if_actor_constructed } },
         .queue_track => .{ .move_actor = command.track.? },
         .queue_draw_record => .{ .queue_draw_record = .{ .selector = command.selector.?, .glyph_bytes = command.glyph_bytes.?, .countdown = command.countdown.?, .flags = command.flags.? } },
         .next_variant => .{ .next_variant = command.actor.? },
         .previous_variant => .{ .previous_variant = command.actor.? },
         .wait_variant => .{ .wait_variant = command.actor.? },
         .set_variant => .{ .set_variant = .{ .actor = command.actor.?, .variant = command.variant.? } },
-        .actor_motion => .{ .actor_motion = command.actorMotionRestore().? },
-        .actor_x, .actor_y => .{ .move_actor_axis = command.actorAxisMove().? },
-        .place_actor => .{ .place_actor = command.actorPlacement().? },
+        .actor_motion => .{ .actor_motion = .{ .actor = command.actor.?, .value = command.value.?, .if_actor_constructed = command.if_actor_constructed } },
+        .actor_x => .{ .actor_x = .{ .actor = command.actor.?, .value = command.value.? } },
+        .actor_y => .{ .actor_y = .{ .actor = command.actor.?, .value = command.value.? } },
+        .place_actor => .{ .place_actor = .{ .actor = command.actor.?, .x = command.x, .y = command.y, .if_actor_constructed = command.if_actor_constructed } },
         .release_actor => .{ .release_actor = command.actor.? },
         .create_double => .{ .create_double = .{ .actor = command.actor.?, .character = command.character.?, .x = command.x.?, .y = command.y.? } },
         .spawn_actor => .{ .spawn_actor = command.actor.? },
@@ -286,6 +304,7 @@ fn lowerOperation(command: runtime.Command) Operation {
             else => unreachable,
         } },
         .source_release_descriptor => .source_release_descriptor,
+        .source_hero_transition => .{ .source_hero_transition = ([_]u2{ 1, 3, 0, 2 })[command.transition.?] },
         .source_hero_alignment => .{ .source_hero_alignment = .{ .x = command.x.?, .y = command.y.? } },
         .hide_hero => .hide_hero,
         .open_box => .{ .open_box = .{ .box = command.box.?, .actor = command.actor, .layout = command.layout } },
@@ -329,8 +348,16 @@ fn lowerOperation(command: runtime.Command) Operation {
         .recruit_toggle => .{ .recruit_toggle = .{ .index = command.index.?, .mask = command.mask } },
         .recruit_mark_loaded => .{ .recruit_mark_loaded = command.index.? },
         .party_select => .{ .party_select = .{ .reserve_slot = command.parameter == 5, .required_party = command.required_party, .required_member = command.index } },
-        .room_transition => .{ .enter_room = command.roomTransition().? },
-        .world_transition => .{ .enter_world = command.worldTransition().? },
+        .room_transition => .{ .enter_room = .{ .destination = command.destination.?, .x = command.x.?, .y = command.y.?, .arrival_facing = command.arrival_facing, .source_arrival = command.source_arrival, .world_point = command.world_point, .world_entry = command.world_entry } },
+        .world_transition => blk: {
+            if (command.return_to_entry) break :blk .{ .enter_world = .return_to_entry };
+            const source: coordinates.HalfCell = .{ .x = command.x.?, .y = command.y.? };
+            const spawn = source.toPixels();
+            break :blk .{ .enter_world = if (command.retain_world_region)
+                .{ .current_region = spawn }
+            else
+                .{ .destination = .{ .room = command.destination.?, .spawn = spawn } } };
+        },
         .auto_route => .{ .auto_route = if (command.value.? == 255) null else command.value.? },
         .battle => .{ .start_battle = .{ .id = command.battle.?, .launch = lowerCombatLaunch(command.battle.?), .escape = command.escape_target, .defeat = if (command.defeat_target) |target| .{ .branch = target } else if (command.defeat_ends_run) .end_run else .stay } },
         .story_or => .{ .story_or = command.flag.? },
@@ -346,7 +373,8 @@ fn lowerOperation(command: runtime.Command) Operation {
         } },
         .soul_eater_advance => .soul_eater_advance,
         .sequence_input => .{ .sequence_input = .{ .flag = command.flag.?, .parameter = command.parameter.?, .value = command.value.? } },
-        .branch_castle_tier => .{ .branch_castle_tier = command.targets.?[0..3].* },
+        .branch_party_full => .{ .branch_party_full = command.targets.?[0..2].* },
+        .branch_castle_tier => .{ .branch_castle_tier = .{ .first_tier = command.parameter orelse 2, .targets = command.targets.?[0..3].* } },
         .branch_party => .{ .branch_party = .{ .member = command.index.?, .absent = command.targets.?[0], .present = command.targets.?[1] } },
         .cue => .{ .cue = command.cue.? },
         .play_sound => .{ .play_sound = command.cue.? },
@@ -367,7 +395,7 @@ fn lowerOperation(command: runtime.Command) Operation {
         .continue_tick => .continue_tick,
         .yield_tick => .yield_tick,
         .end_stream => .end_stream,
-        .field_effect => .{ .field_effect = command.fieldEffectOperation().? },
+        .field_effect => .{ .field_effect = .{ .effect = command.effect.?, .x = command.x.?, .y = command.y.? } },
         .fade_out => .fade_out,
         .fade_in => .fade_in,
         .show_prop => .{ .show_prop = command.prop.? },
@@ -378,7 +406,9 @@ fn lowerOperation(command: runtime.Command) Operation {
             3 => .{ .set = command.value orelse 0 },
             else => unreachable,
         } } },
-        .scenery_stage, .scenery_restore, .scenery_append => .{ .scenery = command.sceneryOperation().? },
+        .scenery_stage => .{ .scenery = .{ .stage = command.scenery_object.? } },
+        .scenery_restore => .{ .scenery = .{ .restore = command.scenery_object.? } },
+        .scenery_append => .{ .scenery = .{ .append = command.scenery_object.? } },
         .area_action => .{ .area_action = switch (command.area.?.kind) {
             .room_flag => .{ .room_flag = .{ .index = command.area.?.id, .bits = command.area.?.bits } },
             .auxiliary_party_add, .auxiliary_party_remove => .{ .auxiliary_party = .{

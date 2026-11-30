@@ -2,32 +2,6 @@ const std = @import("std");
 const contracts = @import("optional_game_contracts");
 const allocator = std.testing.allocator;
 
-const Fixture = struct {
-    schema: []const u8,
-    dice: struct {
-        balance_cap: u32,
-        wager_increments: [2]u32,
-        specials: [5]struct { score: u16, roller_wins: bool, multiplier: u32 },
-        modes: [3]struct { id: []const u8, wager: []const u8, fixed_wager: ?u32, profit_goal: ?u32 },
-    },
-    coin: struct {
-        stakes: [3]u32,
-        difficulty: [3]struct { base: u8, range: u8 },
-        profit: struct { threshold: i32, flag_mask: u32, flag_value: u32, result_bit: u8 },
-        shuffle_steps: u8,
-    },
-    karuta: struct {
-        rounds: [4]struct { index: u8, identities: u8, record_moves: u32 },
-        quit_round: u8,
-        board: struct { rows: u8, columns: u8, cells: u8, pairs: u8, faces: u8, empty_face: u8, back_face: u8 },
-        cell_state_codes: [11]u8,
-        cell_state_ids: [11][]const u8,
-        index_examples: [4]struct { index: u8, row: u8, column: u8 },
-        pair_faces: u8,
-        moves_cap: u32,
-    },
-};
-
 fn readAsset() ![]u8 {
     const paths = [_][]const u8{
         "game/assets/optional_game_contracts.json",
@@ -41,13 +15,13 @@ fn readAsset() ![]u8 {
 }
 
 fn loadContracts() !contracts.Contracts {
-    const bytes = try readAsset();
-    defer allocator.free(bytes);
-    return contracts.Contracts.parse(allocator, bytes);
+    return contracts.Contracts.native;
 }
 
-fn fixture() !std.json.Parsed(Fixture) {
-    return std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/optional_game_contracts.json"), .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+test "native optional game rules match the pinned source export" {
+    const bytes = try readAsset();
+    defer allocator.free(bytes);
+    try std.testing.expectEqualDeep(try contracts.Contracts.parse(allocator, bytes), contracts.Contracts.native);
 }
 
 fn coinStream() [60]u15 {
@@ -131,50 +105,25 @@ fn playBoard(session: *contracts.KarutaSession) !void {
     }
 }
 
-test "asset identity, schema and fixture agreement" {
-    const rules = try loadContracts();
-    const fix = try fixture();
-    defer fix.deinit();
-    try std.testing.expectEqualStrings("suikoden.optional-games.fixture.v1", fix.value.schema);
-    try std.testing.expectEqual(rules.dice.balance_cap, fix.value.dice.balance_cap);
-    try std.testing.expectEqual(rules.dice.increments, fix.value.dice.wager_increments);
-    for (rules.dice.specials, fix.value.dice.specials) |actual, expected| {
-        try std.testing.expectEqual(expected.score, actual.score);
-        try std.testing.expectEqual(expected.roller_wins, actual.roller_wins);
-        try std.testing.expectEqual(expected.multiplier, actual.multiplier);
-    }
-    try std.testing.expectEqualStrings("ordinary", fix.value.dice.modes[0].id);
-    try std.testing.expectEqualStrings("fixed", fix.value.dice.modes[1].id);
-    try std.testing.expectEqualStrings("profit", fix.value.dice.modes[2].id);
-    try std.testing.expectEqual(rules.dice.fixedWager(), fix.value.dice.modes[1].fixed_wager.?);
-    try std.testing.expectEqual(rules.dice.profitGoal(), fix.value.dice.modes[2].profit_goal.?);
-    try std.testing.expectEqual(rules.coin.stakes, fix.value.coin.stakes);
-    for (0..3) |i| {
-        try std.testing.expectEqual(rules.coin.bases[i], fix.value.coin.difficulty[i].base);
-        try std.testing.expectEqual(rules.coin.ranges[i], fix.value.coin.difficulty[i].range);
-    }
-    try std.testing.expectEqual(rules.coin.profit_threshold, fix.value.coin.profit.threshold);
-    try std.testing.expectEqual(rules.coin.shuffle_steps, fix.value.coin.shuffle_steps);
-    try std.testing.expectEqual(rules.karuta.quit_round, fix.value.karuta.quit_round);
-    for (0..4) |i| {
-        try std.testing.expectEqual(rules.karuta.rounds[i].identities, fix.value.karuta.rounds[i].identities);
-        try std.testing.expectEqual(rules.karuta.rounds[i].record_moves, fix.value.karuta.rounds[i].record_moves);
-    }
-    try std.testing.expectEqual(rules.karuta.cells, fix.value.karuta.board.cells);
-    try std.testing.expectEqual(rules.karuta.pairs, fix.value.karuta.board.pairs);
-    for (0..11) |i| {
-        try std.testing.expectEqual(@as(u8, @intCast(i)), fix.value.karuta.cell_state_codes[i]);
-    }
-    try std.testing.expectEqualStrings("face_up", fix.value.karuta.cell_state_ids[0]);
-    try std.testing.expectEqualStrings("empty", fix.value.karuta.cell_state_ids[10]);
-    for (fix.value.karuta.index_examples) |example| {
+test "native card cell codes and column-major indices match source vectors" {
+    const states = [_]contracts.KarutaCellState{
+        .face_up,          .face_down,         .flip_face_out, .flip_back_in, .flip_back_out, .flip_face_in,
+        .matched_scale_in, .matched_scale_out, .matched_fade,  .resolving,    .empty,
+    };
+    for (states, 0..) |state, i| try std.testing.expectEqual(@as(u8, @intCast(i)), @backingInt(state));
+    const examples = [_]struct { index: u8, row: u8, column: u8 }{
+        .{ .index = 0, .row = 0, .column = 0 },
+        .{ .index = 7, .row = 7, .column = 0 },
+        .{ .index = 8, .row = 0, .column = 1 },
+        .{ .index = 47, .row = 7, .column = 5 },
+    };
+    for (examples) |example| {
         const row = example.index % 8;
         const column = example.index / 8;
         try std.testing.expectEqual(example.row, row);
         try std.testing.expectEqual(example.column, column);
         try std.testing.expectEqual(example.index, contracts.KarutaSession.linearIndex(row, column));
     }
-    try std.testing.expectEqual(rules.karuta.moves_cap, fix.value.karuta.moves_cap);
 }
 
 test "rejecting a tampered asset" {

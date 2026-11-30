@@ -29,7 +29,7 @@ test "save and restart restore semantic party state, scene, facing and usable ex
     try saves.write(allocator, io, directory.dir, package.value, game);
     const bytes = try directory.dir.readFileAlloc(io, saves.filename, allocator, .limited(saves.max_bytes));
     defer allocator.free(bytes);
-    try std.testing.expect(std.mem.indexOf(u8, bytes, "\"rune_charges\": [") != null);
+    try std.testing.expect(std.mem.startsWith(u8, bytes, ".{"));
     var fresh_members = [_]field.game_state.Member{hero()};
     var restarted = field.State.init(package.value, .{ .money = 350, .party = .init(&fresh_members) });
     const loaded = try saves.restore(allocator, io, directory.dir, package.value, &restarted);
@@ -86,8 +86,8 @@ test "missing, corrupt, oversized and unsupported saves cannot mutate the game" 
     defer directory.cleanup();
     try std.testing.expectError(error.FileNotFound, saves.restore(allocator, io, directory.dir, package.value, &game));
     try directory.dir.writeFile(io, .{ .sub_path = saves.filename, .data = "{" });
-    try std.testing.expectError(error.UnexpectedEndOfInput, saves.restore(allocator, io, directory.dir, package.value, &game));
-    try std.testing.expectError(error.MissingField, saves.decode(allocator, "{}", package.value));
+    try std.testing.expectError(error.InvalidSave, saves.restore(allocator, io, directory.dir, package.value, &game));
+    try std.testing.expectError(error.InvalidSave, saves.decode(allocator, "{}", package.value));
     const large = try allocator.alloc(u8, saves.max_bytes + 1);
     defer allocator.free(large);
     @memset(large, ' ');
@@ -97,7 +97,7 @@ test "missing, corrupt, oversized and unsupported saves cannot mutate the game" 
     var snapshot_members: [6]field.game_state.Member = undefined;
     var snapshot = try saves.Snapshot.capture(game, package.value, &snapshot_members);
     snapshot.schema = "suikoden-save/999";
-    const future = try std.json.Stringify.valueAlloc(allocator, snapshot, .{});
+    const future = try std.fmt.allocPrint(allocator, "{f}", .{std.zon.fmt(snapshot, .{})});
     defer allocator.free(future);
     try directory.dir.writeFile(io, .{ .sub_path = saves.filename, .data = future });
     try std.testing.expectError(error.UnsupportedSaveVersion, saves.restore(allocator, io, directory.dir, package.value, &game));
@@ -243,7 +243,7 @@ test "six-member saves round-trip and Strength cycles through that party" {
     var game = field.State.init(package.value, .{ .money = 12345, .party = .init(&members) });
     var snapshot_members: [6]field.game_state.Member = undefined;
     const snapshot = try saves.Snapshot.capture(game, package.value, &snapshot_members);
-    const bytes = try std.json.Stringify.valueAlloc(allocator, snapshot, .{});
+    const bytes = try std.fmt.allocPrint(allocator, "{f}", .{std.zon.fmt(snapshot, .{})});
     defer allocator.free(bytes);
     const parsed = try saves.decode(allocator, bytes, package.value);
     defer parsed.deinit();
@@ -349,7 +349,7 @@ test "event contracts reject bad regions, duplicate effects and invalid text" {
     try std.testing.expectError(error.DuplicateEvent, package.validate());
 }
 
-test "existing version-one saves retain progress and acquire clear story state on upgrade" {
+test "typed version-one field checkpoints retain progress and acquire clear story state" {
     const parsed = try content();
     defer parsed.deinit();
     var members = [_]field.game_state.Member{hero()};
@@ -358,13 +358,8 @@ test "existing version-one saves retain progress and acquire clear story state o
     var legacy = try saves.Snapshot.capture(game, parsed.value, &snapshot_members);
     legacy.schema = "suikoden-save/1";
     legacy.story = null;
-    const bytes = try std.json.Stringify.valueAlloc(allocator, legacy, .{ .emit_null_optional_fields = false });
-    defer allocator.free(bytes);
-    try std.testing.expect(std.mem.indexOf(u8, bytes, "story") == null);
-    const loaded = try saves.decode(allocator, bytes, parsed.value);
-    defer loaded.deinit();
     game.progress.story.village_south_exit_reached = true;
-    try loaded.value.apply(parsed.value, &game);
+    try legacy.apply(parsed.value, &game);
     try std.testing.expectEqual(@as(u32, 250), game.progress.money);
     try std.testing.expect(!game.progress.story.village_south_exit_reached);
     const upgraded = try saves.Snapshot.capture(game, parsed.value, &snapshot_members);

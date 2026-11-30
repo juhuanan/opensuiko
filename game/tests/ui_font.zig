@@ -26,7 +26,7 @@ test "selector fixed prompts use their own window and selection width" {
     window.open();
     window.tick();
     windows.slots[@backingInt(selector.Kind.main)] = window;
-    var list: journey.opening.presentation.List = .{};
+    var list: journey.field_dialogue_view.presentation.List = .{};
     try journey.party_selector_view.compose(.{ .phase = .main_opening }, windows, roster, names, Art{}, &list);
     try std.testing.expectEqual(@as(usize, 4), list.length);
     try std.testing.expectEqual(@as(i32, 152), list.pieces[0].line.x1);
@@ -79,8 +79,8 @@ test "selector fixed prompts use their own window and selection width" {
     try std.testing.expectEqual(@as(i32, '5'), list.pieces[8].sprite.rect.x);
 }
 
-test "canonical ui.json covers the source glyphs and nine window roles" {
-    const bytes = std.Io.Dir.cwd().readFileAlloc(std.testing.io, "../kit/work/build/canonical/ui.json", std.testing.allocator, .limited(256 * 1024)) catch |err| switch (err) {
+test "canonical ui.zon covers the source glyphs and nine window roles" {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(std.testing.io, "../kit/work/build/canonical/ui.zon", std.testing.allocator, .limited(256 * 1024)) catch |err| switch (err) {
         error.FileNotFound => return error.SkipZigTest,
         else => return err,
     };

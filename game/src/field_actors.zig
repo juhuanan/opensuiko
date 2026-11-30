@@ -9,6 +9,53 @@ pub const GroundAccess = struct {
     ground_fn: *const fn (*const anyopaque, []const u8, motion.ActorMotion) ?bool,
 };
 pub const EntryPlacement = struct { conditions: []const runtime.Condition, x: i32, y: i32 };
+pub const WanderMode = enum { near_home, room, proximity };
+
+pub fn occupiesPoint(actor_x: i32, actor_y: i32, x: i32, y: i32) bool {
+    return @abs(actor_x - x) <= 8 and (actor_y == y or actor_y == y + 8);
+}
+
+/// A source field direction is ordered down, up, left, right. RNG is sampled
+/// only when a resident is free to choose a step.
+pub fn wanderDirection(random: anytype, current: u2) ?u2 {
+    if (random.int(u15) >= 203) return null;
+    if (random.int(u15) < 8191) return current;
+    return @truncate(random.int(u15) / 6553);
+}
+
+pub fn wanderDelta(direction: u2) motion.Point {
+    return ([_]motion.Point{
+        .{ .x = 0, .y = 16 },  .{ .x = 0, .y = -16 },
+        .{ .x = -16, .y = 0 }, .{ .x = 16, .y = 0 },
+    })[direction];
+}
+
+pub fn boundedDirection(direction: u2, body: motion.ActorMotion, home: Definition, width: i32, height: i32) u2 {
+    if (home.wandering != .near_home) return direction;
+    const delta = wanderDelta(direction);
+    const x = body.x + delta.x;
+    const y = body.y + delta.y;
+    if (x < (if (home.x < 48) @as(i32, 16) else home.x - 48)) return 3;
+    if (x > @min(width - 16, home.x + 48)) return 2;
+    if (y < (if (home.y < 48) @as(i32, 16) else home.y - 48)) return 0;
+    if (y > @min(height - 16, home.y + 48)) return 1;
+    return direction;
+}
+
+fn validWanderOffset(body: motion.ActorMotion) bool {
+    return @abs(body.offset_x) <= 16 and @abs(body.offset_y) <= 16 and (body.offset_x == 0 or body.offset_y == 0);
+}
+
+fn validWanderPose(body: motion.ActorMotion, pose: motion.Pose) bool {
+    // NPC drawing precedes the one-pixel interpolation tick.
+    const dx = @as(i64, pose.x) - (body.x + body.offset_x);
+    const dy = @as(i64, pose.y) - (body.y + body.offset_y);
+    return @abs(dx) + @abs(dy) <= body.speed and (body.offset_x == 0 or dy == 0) and (body.offset_y == 0 or dx == 0);
+}
+
+fn residentSpeed(definition: Definition, speed: u8) bool {
+    return speed == definition.speed or (definition.wandering == .proximity and speed == 2);
+}
 pub const Definition = struct {
     id: []const u8,
     entity: u8,
@@ -21,15 +68,20 @@ pub const Definition = struct {
     variant: u2,
     auto_animate: bool,
     conditions: []const runtime.Condition,
-    source_graphics: enum { child_present, child_null } = .child_present,
+    source_graphics: enum { child_present, child_null, active_party } = .child_present,
     presence: []const population.Term = &.{},
     entry_placement: ?EntryPlacement = null,
     required_party_graphic: ?u8 = null,
     scene_owned: bool = false,
+    wandering: ?WanderMode = null,
 
     pub fn partyGraphicAvailable(self: Definition, party: []const u8) bool {
         const character = self.required_party_graphic orelse return true;
         return std.mem.indexOfScalar(u8, party, character) != null;
+    }
+
+    pub fn hasGraphics(self: Definition, party: []const u8) bool {
+        return self.source_graphics != .child_null and self.partyGraphicAvailable(party);
     }
 
     pub fn initialPosition(self: Definition, story: runtime.StoryState) Position {
@@ -49,7 +101,7 @@ pub const Definition = struct {
         try writer.beginObject();
         inline for (std.meta.fieldNames(Definition)) |name| {
             const include = if (comptime std.mem.eql(u8, name, "presence")) self.presence.len != 0 else if (comptime std.mem.eql(u8, name, "entry_placement")) self.entry_placement != null else if (comptime std.mem.eql(u8, name, "required_party_graphic")) self.required_party_graphic != null else if (comptime std.mem.eql(u8, name, "scene_owned")) self.scene_owned else true;
-            if (include) {
+            if (include and (!std.mem.eql(u8, name, "wandering") or self.wandering != null)) {
                 try writer.objectField(name);
                 try writer.write(@field(self, name));
             }
@@ -73,11 +125,13 @@ pub const Packet = struct {
     pub fn validate(self: Packet, animations: []const motion.Animation) !void {
         if ((!std.mem.eql(u8, self.schema, "suikoden-field-ordinary-actors/1") and !std.mem.eql(u8, self.schema, "suikoden-field-ordinary-actors/2")) or self.actors.len == 0 or self.actors.len > 64 or self.binding_sha256.len != 64 or self.content_sha256.len != 64 or self.population_sha256.len != 64 or self.event_sha256.len != 64) return error.InvalidFieldActorResource;
         for (self.actors, 0..) |actor, i| {
+            if (actor.wandering != null and (actor.scene_owned or actor.speed != 1 or actor.source_graphics == .child_null)) return error.InvalidFieldActorResource;
             if (actor.scene_owned and (!std.mem.eql(u8, self.schema, "suikoden-field-ordinary-actors/2") or actor.source_graphics != .child_present or actor.entry_placement != null or actor.required_party_graphic != null or actor.conditions.len != 0 or actor.presence.len != 0)) return error.InvalidFieldActorResource;
-            if (actor.required_party_graphic) |character| if (character == 0 or character == 255 or actor.source_graphics != .child_present) return error.InvalidFieldActorResource;
+            if (actor.source_graphics == .active_party and actor.required_party_graphic == null) return error.InvalidFieldActorResource;
+            if (actor.required_party_graphic) |character| if (character == 0 or character == 255 or actor.source_graphics == .child_null) return error.InvalidFieldActorResource;
             if (actor.slot != i or actor.id.len == 0 or actor.resource.len == 0 or actor.x < 0 or actor.x > 2040 or actor.y < 0 or actor.y > 2040 or @mod(actor.x, 8) != 0 or @mod(actor.y, 8) != 0 or actor.speed > (if (actor.scene_owned) @as(u8, 2) else 1)) return error.InvalidFieldActorResource;
             for (self.actors[0..i]) |prior| if (std.mem.eql(u8, prior.id, actor.id) or (prior.entity == actor.entity and !prior.scene_owned and !actor.scene_owned)) return error.InvalidFieldActorResource;
-            if (actor.source_graphics == .child_present) {
+            if (actor.source_graphics != .child_null) {
                 const animation = try self.findAnimation(animations, actor);
                 for (animation.clips) |clip| {
                     if (clip.ticks.len == 0 or clip.ticks.len > 255 or clip.ticks.len != clip.bounds.len or clip.flags & ~@as(u8, 3) != 0) return error.InvalidFieldActorResource;
@@ -87,10 +141,10 @@ pub const Packet = struct {
             for (actor.conditions) |condition| if (condition.kind != .story_mask_set and condition.kind != .story_mask_clear) return error.InvalidFieldActorResource;
             if (actor.presence.len > population.max_predicate_terms) return error.InvalidFieldActorResource;
             for (actor.presence) |term| switch (term.kind) {
-                .recruit_present, .recruit_absent => if (term.slot == null or term.slot.? >= population.hq_flag_slots or
+                .recruit_present, .recruit_absent, .recruit_ever => if (term.slot == null or term.slot.? >= population.hq_flag_slots or
                     !std.meta.eql(term, population.Term{ .kind = term.kind, .slot = term.slot })) return error.InvalidFieldActorResource,
-                .party_excludes => if (term.character_id == null or term.character_id == 255 or
-                    !std.meta.eql(term, population.Term{ .kind = .party_excludes, .character_id = term.character_id })) return error.InvalidFieldActorResource,
+                .party_contains, .party_excludes => if (term.character_id == null or term.character_id == 255 or
+                    !std.meta.eql(term, population.Term{ .kind = term.kind, .character_id = term.character_id })) return error.InvalidFieldActorResource,
                 .stage_at_least => if (term.stage == null or term.stage.? >= 5 or
                     !std.meta.eql(term, population.Term{ .kind = .stage_at_least, .stage = term.stage })) return error.InvalidFieldActorResource,
                 else => return error.UnsupportedFieldActorPresence,
@@ -104,9 +158,38 @@ pub const Packet = struct {
         }
     }
 };
-pub const Slot = struct { phase: enum { absent, active, released }, avatar: ?motion.Avatar = null };
+pub const Slot = struct {
+    phase: enum { absent, active, released },
+    avatar: ?motion.Avatar = null,
+    resting: bool = false,
+    ground_layer: ?u8 = null,
+
+    pub fn occupies(self: *const Slot, x: i32, y: i32) bool {
+        if (self.phase != .active) return false;
+        const body = (self.avatar orelse return false).motion;
+        return occupiesPoint(body.x, body.y, x, y);
+    }
+
+    pub fn jsonStringify(self: Slot, writer: anytype) !void {
+        try writer.beginObject();
+        try writer.objectField("phase");
+        try writer.write(self.phase);
+        try writer.objectField("avatar");
+        try writer.write(self.avatar);
+        if (self.resting) {
+            try writer.objectField("resting");
+            try writer.write(true);
+        }
+        if (self.ground_layer) |layer| {
+            try writer.objectField("ground_layer");
+            try writer.write(layer);
+        }
+        try writer.endObject();
+    }
+};
 
 fn sameDefinition(a: Definition, b: Definition) bool {
+    if (a.wandering != b.wandering) return false;
     if (!std.mem.eql(u8, a.id, b.id) or a.entity != b.entity or a.slot != b.slot or !std.mem.eql(u8, a.resource, b.resource) or !std.mem.eql(u8, a.graphic, b.graphic) or a.x != b.x or a.y != b.y or a.speed != b.speed or a.variant != b.variant or a.auto_animate != b.auto_animate or a.source_graphics != b.source_graphics or a.required_party_graphic != b.required_party_graphic or a.scene_owned != b.scene_owned or a.conditions.len != b.conditions.len or a.presence.len != b.presence.len) return false;
     for (a.conditions, b.conditions) |left, right| {
         if (left.kind != right.kind or left.flag.mask != right.flag.mask or !std.mem.eql(u8, left.flag.id, right.flag.id)) return false;
@@ -156,7 +239,7 @@ pub const PositionHistory = struct {
 };
 pub const PositionOwnership = struct { history: PositionHistory, instance: *const runtime.Instance, serial: u64, committed_batch: u64 };
 
-fn selectAvatar(avatar: *motion.Avatar, animation: motion.Animation, variant: u2, stationary: bool, trace: ?*HeroTickTrace) void {
+pub fn selectAvatar(avatar: *motion.Avatar, animation: motion.Animation, variant: u2, stationary: bool, trace: ?*HeroTickTrace) void {
     avatar.orientation_flags = switch (variant) {
         0 => avatar.orientation_flags & 2,
         1 => avatar.orientation_flags | 1,
@@ -326,11 +409,12 @@ pub const Stored = struct {
     slots: []const ?Slot,
     construction_party: ?[6]u8 = null,
     settled_positions: ?[64]?Position = null,
+    proximity_pause: u8 = 0,
 
     pub fn jsonStringify(self: Stored, writer: anytype) !void {
         try writer.beginObject();
         inline for (comptime std.meta.fieldNames(Stored)) |name| {
-            if ((!std.mem.eql(u8, name, "construction_party") or self.construction_party != null) and (!std.mem.eql(u8, name, "settled_positions") or self.settled_positions != null)) {
+            if ((!std.mem.eql(u8, name, "construction_party") or self.construction_party != null) and (!std.mem.eql(u8, name, "settled_positions") or self.settled_positions != null) and (!std.mem.eql(u8, name, "proximity_pause") or self.proximity_pause != 0)) {
                 try writer.objectField(name);
                 try writer.write(@field(self, name));
             }
@@ -339,7 +423,7 @@ pub const Stored = struct {
     }
     pub fn restore(self: Stored) !State {
         if (self.count == 0 or self.count > 64 or self.slots.len != self.count) return error.InvalidFieldActorState;
-        var result: State = .{ .content_sha256 = self.content_sha256, .construction_story = self.construction_story, .count = self.count, .construction_party = self.construction_party, .settled_positions = self.settled_positions };
+        var result: State = .{ .content_sha256 = self.content_sha256, .construction_story = self.construction_story, .count = self.count, .construction_party = self.construction_party, .settled_positions = self.settled_positions, .proximity_pause = self.proximity_pause };
         _ = try result.constructionParty();
         @memcpy(result.slots[0..self.count], self.slots);
         return result;
@@ -352,9 +436,10 @@ pub const State = struct {
     slots: [64]?Slot = @splat(null),
     construction_party: ?[6]u8 = null,
     settled_positions: ?[64]?Position = null,
+    proximity_pause: u8 = 0,
     pub fn stored(self: *const State) Stored {
         std.debug.assert(self.count > 0 and self.count <= 64);
-        return .{ .content_sha256 = self.content_sha256, .construction_story = self.construction_story, .count = self.count, .slots = self.slots[0..self.count], .construction_party = self.construction_party, .settled_positions = self.settled_positions };
+        return .{ .content_sha256 = self.content_sha256, .construction_story = self.construction_story, .count = self.count, .slots = self.slots[0..self.count], .construction_party = self.construction_party, .settled_positions = self.settled_positions, .proximity_pause = self.proximity_pause };
     }
     pub fn jsonStringify(self: *const State, writer: anytype) !void {
         try writer.write(self.stored());
@@ -385,8 +470,8 @@ pub const State = struct {
                 result.slots[i] = .{ .phase = .absent };
                 continue;
             }
-            if (!try result.hasPartyGraphic(definition)) return error.FieldActorGraphicsUnavailable;
-            if (definition.source_graphics == .child_null) {
+            if (!definition.partyGraphicAvailable(party) and definition.source_graphics != .active_party) return error.FieldActorGraphicsUnavailable;
+            if (!definition.hasGraphics(party)) {
                 result.slots[i] = .{ .phase = .active };
                 continue;
             }
@@ -422,7 +507,7 @@ pub const State = struct {
         };
     }
 
-    fn constructionParty(self: *const State) ![]const u8 {
+    pub fn constructionParty(self: *const State) ![]const u8 {
         const party = if (self.construction_party) |*value| value else return &.{};
         const count = std.mem.indexOfScalar(u8, party, 255) orelse party.len;
         if (count == 0 or !std.mem.allEqual(u8, party[count..], 255)) return error.InvalidFieldActorState;
@@ -434,9 +519,6 @@ pub const State = struct {
         const party = try self.constructionParty();
         if (definition.presence.len != 0 and party.len == 0) return error.MissingFieldActorParty;
         return definition.selected(&self.construction_story, party);
-    }
-    fn hasPartyGraphic(self: *const State, definition: Definition) !bool {
-        return definition.partyGraphicAvailable(try self.constructionParty());
     }
     pub fn actor(self: *State, packet: Packet, id: []const u8) !*motion.Avatar {
         for (packet.actors, 0..) |definition, i| if (std.mem.eql(u8, id, definition.id)) {
@@ -501,6 +583,15 @@ pub const State = struct {
         return definition.initialPosition(self.construction_story);
     }
 
+    pub fn occupiedByResident(self: *const State, packet: Packet, x: i32, y: i32, except: ?usize, wanderers_only: bool) bool {
+        for (packet.actors, self.slots[0..self.count], 0..) |resident, entry, i| {
+            if (except == i or (wanderers_only and resident.wandering == null)) continue;
+            const slot = entry orelse continue;
+            if (slot.occupies(x, y)) return true;
+        }
+        return false;
+    }
+
     /// Call only after validating the completed event and its motion/placement history.
     pub fn settle(self: State, packet: Packet, animations: []const motion.Animation) !State {
         var result = self;
@@ -514,11 +605,12 @@ pub const State = struct {
                 continue;
             }
             const avatar = slot.avatar orelse continue;
-            // shortcut: continuous actor jobs need a room-owned clock before they can settle.
-            if (avatar.auto_animate or avatar.support != null or avatar.motion.moving() or avatar.motion.speed != definition.speed)
+            if (avatar.auto_animate != definition.auto_animate or avatar.support != null or !residentSpeed(definition, avatar.motion.speed))
                 return error.UnsupportedSettledFieldActor;
             const pose = avatar.drawPose();
-            if (pose.x != avatar.motion.x or pose.y != avatar.motion.y) return error.UnsupportedSettledFieldActor;
+            if (definition.wandering != null) {
+                if (!validWanderOffset(avatar.motion) or !validWanderPose(avatar.motion, pose)) return error.UnsupportedSettledFieldActor;
+            } else if (avatar.motion.moving() or pose.x != avatar.motion.x or pose.y != avatar.motion.y) return error.UnsupportedSettledFieldActor;
             result.settled_positions.?[i] = .{ .actor = @intCast(i), .x = avatar.motion.x, .y = avatar.motion.y, .released = slot.phase == .released };
         }
         try result.validate(packet, animations);
@@ -558,7 +650,7 @@ pub const State = struct {
         for (initialized_positions) |position| {
             if (position.actor >= packet.actors.len or position.actor >= overrides.len or position.x < 0 or position.x > 2040 or position.y < 0 or position.y > 2040 or @mod(position.x, 8) != 0 or @mod(position.y, 8) != 0 or overrides[position.actor] != null) return error.InvalidFieldActorPositionHistory;
             if (position.released and (content == null or !content.?.hasActorPositions())) return error.InvalidFieldActorPositionHistory;
-            if (packet.actors[position.actor].source_graphics == .child_null) return error.InvalidFieldActorPositionHistory;
+            if (!packet.actors[position.actor].hasGraphics(try self.constructionParty())) return error.InvalidFieldActorPositionHistory;
             for (jobs) |job| if (job != null and job.?.actor == position.actor) return error.InvalidFieldActorPositionHistory;
             overrides[position.actor] = position;
         }
@@ -566,24 +658,28 @@ pub const State = struct {
         return self.validateTracksCore(packet, animations, content, jobs, owned_position, null, &overrides);
     }
     fn validateTracksCore(self: State, packet: Packet, animations: []const motion.Animation, content: ?runtime.Content, jobs: []const ?TrackJob, owned_position: ?Position, initialized_position: ?Position, overrides: []const ?Position) !void {
+        const party = try self.constructionParty();
+        if (self.proximity_pause > 120) return error.InvalidFieldActorState;
+        if (self.proximity_pause != 0) for (packet.actors) |actor_def| {
+            if (actor_def.wandering == .proximity) break;
+        } else return error.InvalidFieldActorState;
         if (!std.mem.eql(u8, self.content_sha256, packet.content_sha256) or self.count != packet.actors.len or !std.mem.eql(u8, self.construction_story.schema, "suikoden-event-story/1")) return error.InvalidFieldActorState;
         if (self.settled_positions) |positions| for (positions, 0..) |entry, i| if (entry) |position| {
             if (i >= self.count or position.actor != i or position.motion != null or
                 position.x < 0 or position.x > 2040 or position.y < 0 or position.y > 2040 or
                 @mod(position.x, 8) != 0 or @mod(position.y, 8) != 0 or
-                packet.actors[i].scene_owned or packet.actors[i].source_graphics == .child_null or
+                packet.actors[i].scene_owned or !packet.actors[i].hasGraphics(party) or
                 self.slots[i] == null or self.slots[i].?.phase == .absent or
                 (position.released and self.slots[i].?.phase != .released)) return error.InvalidFieldActorPositionHistory;
         };
         var uses_party = false;
         for (packet.actors) |definition| uses_party = uses_party or definition.presence.len != 0 or definition.required_party_graphic != null;
         if (uses_party != (self.construction_party != null)) return error.InvalidFieldActorState;
-        _ = try self.constructionParty();
         for (jobs, 0..) |entry, index| if (entry) |track_job| {
             const source = content orelse return error.InvalidFieldActorState;
             if (track_job.actor != 255 and track_job.actor >= packet.actors.len) return error.InvalidFieldActorState;
             const id = if (track_job.actor == 255) "hero" else packet.actors[track_job.actor].id;
-            if (track_job.actor != 255 and packet.actors[track_job.actor].source_graphics == .child_null) return error.InvalidFieldActorState;
+            if (track_job.actor != 255 and !packet.actors[track_job.actor].hasGraphics(party)) return error.InvalidFieldActorState;
             try track_job.validate(source, id);
             for (jobs[0..index]) |prior| if (prior != null and prior.?.actor == track_job.actor) return error.InvalidFieldActorState;
         };
@@ -593,15 +689,17 @@ pub const State = struct {
                 continue;
             }
             const slot = entry orelse return error.InvalidFieldActorState;
+            if (slot.ground_layer != null and (packet.actors[i].wandering == null or slot.avatar == null)) return error.InvalidFieldActorState;
             const definition = packet.actors[i];
+            if (slot.resting and (definition.wandering != .proximity or slot.avatar == null or slot.avatar.?.motion.moving())) return error.InvalidFieldActorState;
             const present = if (definition.scene_owned) slot.phase != .absent else try self.matchesPresence(definition);
-            if (present and !try self.hasPartyGraphic(definition)) return error.InvalidFieldActorState;
+            if (present and !definition.partyGraphicAvailable(party) and definition.source_graphics != .active_party) return error.InvalidFieldActorState;
             if ((slot.phase == .absent) == present or (slot.phase != .absent and slot.phase != .active and slot.phase != .released)) return error.InvalidFieldActorState;
             if (i < overrides.len) if (overrides[i]) |position| {
                 if (!present or (if (position.released) slot.phase != .released else slot.phase != .active)) return error.InvalidFieldActorPositionHistory;
             };
             if (slot.phase == .absent and slot.avatar != null) return error.InvalidFieldActorState;
-            if (definition.source_graphics == .child_null) {
+            if (!definition.hasGraphics(party)) {
                 if (slot.avatar != null) return error.InvalidFieldActorState;
                 continue;
             }
@@ -617,6 +715,7 @@ pub const State = struct {
                 } else null;
                 const owned = owner != null;
                 var source_moving = false;
+                var wandering = false;
                 if (owner) |job| {
                     const released = slot.phase == .released and !job.state.active and content != null and content.?.hasActorPositions();
                     if ((slot.phase != .active and !released) or avatar.motion.speed != job.state.motion or avatar.motion.x < 0 or avatar.motion.x > 2040 or avatar.motion.y < 0 or avatar.motion.y > 2040 or @mod(avatar.motion.x, 8) != 0 or @mod(avatar.motion.y, 8) != 0 or avatar.motion.offset_x < -8 or avatar.motion.offset_x > 8 or avatar.motion.offset_y < -8 or avatar.motion.offset_y > 8 or (avatar.motion.offset_x != 0 and avatar.motion.offset_y != 0)) return error.InvalidFieldActorState;
@@ -628,10 +727,17 @@ pub const State = struct {
                             @abs(@as(i32, source_motion.offset_x)) > 8 or @abs(@as(i32, source_motion.offset_y)) > 8 or
                             (source_motion.offset_x != 0 and source_motion.offset_y != 0)) return error.InvalidFieldActorState;
                         source_moving = true;
-                    } else if (avatar.motion.x != expected.x or avatar.motion.y != expected.y or avatar.motion.speed != definition.speed or avatar.motion.moving()) return error.InvalidFieldActorState;
+                    } else {
+                        wandering = definition.wandering != null;
+                        if (avatar.motion.x != expected.x or avatar.motion.y != expected.y or !residentSpeed(definition, avatar.motion.speed) or
+                            (if (wandering) !validWanderOffset(avatar.motion) else avatar.motion.moving())) return error.InvalidFieldActorState;
+                    }
                 }
                 if (avatar.pose) |pose| {
-                    if (pose.variant != avatar.variant or pose.frame >= clip.ticks.len or @abs(@as(i64, pose.x) - avatar.motion.x) > (if (owned or source_moving) @as(u64, 8) else 0) or @abs(@as(i64, pose.y) - avatar.motion.y) > (if (owned or source_moving) @as(u64, 8) else 0)) return error.InvalidFieldActorState;
+                    if (pose.variant != avatar.variant or pose.frame >= clip.ticks.len) return error.InvalidFieldActorState;
+                    if (wandering) {
+                        if (!validWanderPose(avatar.motion, pose)) return error.InvalidFieldActorState;
+                    } else if (@abs(@as(i64, pose.x) - avatar.motion.x) > (if (owned or source_moving) @as(u64, 8) else 0) or @abs(@as(i64, pose.y) - avatar.motion.y) > (if (owned or source_moving) @as(u64, 8) else 0)) return error.InvalidFieldActorState;
                 }
             }
         }

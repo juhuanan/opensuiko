@@ -1,5 +1,5 @@
 const std = @import("std");
-const events = @import("journey").opening_events;
+const events = @import("opening_events");
 const allocator = std.testing.allocator;
 
 test "room initialization matches 260 complete original driver cases and preserves its disabled frame pump" {

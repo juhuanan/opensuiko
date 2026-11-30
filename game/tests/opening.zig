@@ -1,6 +1,6 @@
 const std = @import("std");
-const opening = @import("journey").opening;
-const events = @import("journey").opening_events;
+const opening = @import("opening");
+const events = @import("opening_events");
 const allocator = std.testing.allocator;
 
 test "canonical opening bootstrap binds one source Hero, ground and ordered initialization" {

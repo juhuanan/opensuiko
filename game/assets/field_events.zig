@@ -1,7 +1,8 @@
 pub const events = @embedFile("events/vb6_room6_field_host.json");
 pub const population = @embedFile("scenes/population/vb6_room6.json");
 pub const party = @embedFile("field_event_party.json");
-pub const queues = @embedFile("field_party_queue.json");
+pub const queues_json = @embedFile("field_party_queue.json");
+pub const queues_zon = @embedFile("field_party_queue.zon");
 pub const dialogue = @embedFile("field_dialogue.json");
 pub const graphics = @embedFile("field_party_graphics.json");
 pub const context = @embedFile("vb6_field_context.json");
@@ -12,7 +13,9 @@ pub const vaa_dialogue = @embedFile("vaa_field_dialogue.json");
 pub const ordinary = @embedFile("field_ordinary_actors.json");
 pub const dispatch = @embedFile("scenes/dispatch/vaa_vb6.json");
 pub const vb6_bundle = @embedFile("scenes/events/vb6_room6.json");
-pub const vb6_predicates = @embedFile("field_predicates.json");
+pub fn vb6Predicates(comptime T: type) T {
+    return @import("field_predicates.zon");
+}
 pub const village_initializer = @embedFile("events/vb6_room0_initializer.json");
 pub const village_actors = @embedFile("field_ordinary_actors_vb6_room0.json");
 pub const village_animations = @embedFile("field_ordinary_animations_vb6_room0.json");

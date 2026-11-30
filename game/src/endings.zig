@@ -67,6 +67,13 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(As
     return parsed;
 }
 
+pub fn openZon(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Asset) {
+    const parsed = try zon_load.parseFromSlice(Asset, allocator, bytes, .{});
+    errdefer parsed.deinit();
+    try validate(parsed.value);
+    return parsed;
+}
+
 fn expectedDependency(character_id: u8) ?u8 {
     return switch (character_id) {
         2, 6 => character_id,

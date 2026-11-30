@@ -7,6 +7,8 @@ pub fn cycleUpDown(value: *usize, count: usize, dir: ?field.Direction) void {
     cycle(value, count, dir == .up, dir == .down);
 }
 
+pub const cycleLeftRight = cycle;
+
 pub fn cycle(value: *usize, count: usize, previous: bool, next: bool) void {
     if (count == 0) return;
     if (previous) value.* = (value.* + count - 1) % count;

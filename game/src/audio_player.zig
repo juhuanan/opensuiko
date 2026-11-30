@@ -65,9 +65,9 @@ pub const Player = struct {
         if (!self.ready) return self;
         self.allocator = allocator;
         self.root_dir = try allocator.dupe(u8, root);
-        const manifest_path = try std.fs.path.join(allocator, &.{ root, "audio/battle.json" });
-        defer allocator.free(manifest_path);
-        const bytes: ?[]u8 = std.Io.Dir.cwd().readFileAlloc(init_context.io, manifest_path, allocator, .limited(4096)) catch |err| switch (err) {
+        var directory = try std.Io.Dir.cwd().openDir(init_context.io, root, .{});
+        defer directory.close(init_context.io);
+        const bytes: ?[]u8 = route.readNativeManifest(directory, init_context.io, allocator, route.battle_manifest_path, 4096) catch |err| switch (err) {
             error.FileNotFound => null,
             else => return err,
         };
@@ -84,9 +84,7 @@ pub const Player = struct {
                 }
             }
         }
-        const dice_path = try std.fs.path.join(allocator, &.{ root, route.DiceContent.manifest_path });
-        defer allocator.free(dice_path);
-        const dice_bytes = std.Io.Dir.cwd().readFileAlloc(init_context.io, dice_path, allocator, .limited(4096)) catch |err| switch (err) {
+        const dice_bytes = route.readNativeManifest(directory, init_context.io, allocator, route.DiceContent.manifest_path, 4096) catch |err| switch (err) {
             error.FileNotFound => null,
             else => return err,
         };
@@ -98,9 +96,7 @@ pub const Player = struct {
                 if (track.id == .area_b) self.area_b = stream else self.dice = stream;
             }
         }
-        const field_path = try std.fs.path.join(allocator, &.{ root, route.FieldContent.manifest_path });
-        defer allocator.free(field_path);
-        const field_bytes = std.Io.Dir.cwd().readFileAlloc(init_context.io, field_path, allocator, .limited(4096)) catch |err| switch (err) {
+        const field_bytes = route.readNativeManifest(directory, init_context.io, allocator, route.FieldContent.manifest_path, 4096) catch |err| switch (err) {
             error.FileNotFound => null,
             else => return err,
         };
@@ -127,9 +123,7 @@ pub const Player = struct {
                 }
             }
         }
-        const defeat_path = try std.fs.path.join(allocator, &.{ root, "audio/defeat.json" });
-        defer allocator.free(defeat_path);
-        const defeat_bytes: ?[]u8 = std.Io.Dir.cwd().readFileAlloc(init_context.io, defeat_path, allocator, .limited(4096)) catch |err| switch (err) {
+        const defeat_bytes: ?[]u8 = route.readNativeManifest(directory, init_context.io, allocator, route.defeat_manifest_path, 4096) catch |err| switch (err) {
             error.FileNotFound => null,
             else => return err,
         };
@@ -138,9 +132,7 @@ pub const Player = struct {
             self.defeat_content = try route.loadDefeat(allocator, raw);
             self.defeat = try loadChecked(init_context, root, self.defeat_content.?.value.track());
         }
-        const sound_manifest = try std.fs.path.join(allocator, &.{ root, route.SoundContent.manifest_path });
-        defer allocator.free(sound_manifest);
-        const sound_bytes: ?[]u8 = std.Io.Dir.cwd().readFileAlloc(init_context.io, sound_manifest, allocator, .limited(route.SoundContent.max_bytes)) catch |err| switch (err) {
+        const sound_bytes: ?[]u8 = route.readNativeManifest(directory, init_context.io, allocator, route.SoundContent.manifest_path, route.SoundContent.max_bytes) catch |err| switch (err) {
             error.FileNotFound => null,
             else => return err,
         };

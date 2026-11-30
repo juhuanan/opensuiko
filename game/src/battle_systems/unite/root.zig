@@ -54,7 +54,7 @@ pub const rules = lifecycle.rules;
 
 /// Parse and validate the catalogue embedded in the generated packet.
 pub fn load(allocator: std.mem.Allocator) !Catalogue {
-    return Catalogue.init(allocator, data.unite_catalogue_json);
+    return Catalogue.initZon(allocator, data.unite_catalogue_zon);
 }
 
 pub const plan = lifecycle.plan;

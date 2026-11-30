@@ -67,7 +67,8 @@ pub const tablet = struct {
 };
 
 pub const optional_games = struct {
+    pub const zon = @embedFile("hq/optional_games.zon");
+    pub const zon_sha256_hex = "2a3ad66f75bbe530ac8c7b49fd9c836c1f3430841718c9c9e91f930ce056d123";
     pub const json = @embedFile("hq/optional_games.json");
-    pub const rules_json = @embedFile("optional_game_contracts.json");
     pub const sha256_hex = "48e3b6775f4c93741451c78b467cd28984c243c0384bdab6e081ef4028fcb4f3";
 };

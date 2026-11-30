@@ -6,7 +6,6 @@ const ted_party_add = field_party.ted_party_add;
 const field_records = field_party.records;
 const room2_descriptor = @import("descriptor_release");
 const room2_movement = @import("movement_batch");
-const room2_text_host = @import("room2_text").host;
 const fade = @import("fade");
 const population = @import("scene_population");
 const dispatch = @import("scene_dispatch");

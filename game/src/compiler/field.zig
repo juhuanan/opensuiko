@@ -14204,7 +14204,7 @@ fn loadGraphFacilities(io: std.Io, allocator: std.mem.Allocator, image: anytype,
     return available;
 }
 
-pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog_bytes: []const u8, art: field_art.Index, ledger_bytes: []const u8, wheel: ?WheelMedia, report_blockers: bool) ![]const u8 {
+pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog_bytes: []const u8, art: field_art.Index, ledger_bytes: []const u8, wheel: ?WheelMedia, report_blockers: bool) !std.json.Value {
     const catalog_parsed = try std.json.parseFromSlice(std.json.Value, allocator, catalog_bytes, .{});
     const catalog = switch (catalog_parsed.value) {
         .array => |values| values.items,
@@ -14771,11 +14771,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
     var packet = object(allocator);
     try put(allocator, &packet, "schema", try str(allocator, if (admitted[9] != 0) "suikoden-battle-field-events" else if (inherited_recruit_rooms or admitted[10] != 0) "suikoden-battle-field-events/50" else if (admitted[4] != 0) "suikoden-battle-field-events/49" else "suikoden-battle-field-events/21"));
     try put(allocator, &packet, "rooms", .{ .array = rooms });
-    const bytes = try identity.emitCompact(allocator, .{ .object = packet });
-    const result = try allocator.alloc(u8, bytes.len + 1);
-    @memcpy(result[0..bytes.len], bytes);
-    result[bytes.len] = '\n';
-    return result;
+    return .{ .object = packet };
 }
 
 test "shared local transitions converge only when their destinations agree" {

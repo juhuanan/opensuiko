@@ -21,7 +21,7 @@ test {
     _ = @import("battle_enemy_regional.zig");
     _ = @import("battle_rabbit.zig");
 }
-fn content() !std.json.Parsed(world.Content) {
+fn content() !world.ParsedContent {
     return world.load(allocator, world.json);
 }
 
@@ -721,7 +721,7 @@ test "C actor world transactions retain source archers mages and Strong Arm thro
 }
 
 const CombatFixture = struct {
-    map: std.json.Parsed(world.Content),
+    map: world.ParsedContent,
     overlay: world_battle.ParsedData,
     base: battle.ParsedContent,
     rooms: field.ParsedPackage,
@@ -770,36 +770,26 @@ test "world battle entry carries live roster rune pieces with identity and rollb
     const values: [256]u15 = @splat(255);
     var draws: world.Draws = .{ .values = &values };
 
-    const party = @import("party_session");
-    var roster: party.Snapshot = .{ .entry_id = "world", .content_id = "world", .receipt = "1", .baseline_revision = 0 };
-    for (0..combat.partyCount()) |i| {
-        roster.members[i] = @import("character").OwnedCharacter.fromOwned(combat.ownedMember(i));
-        roster.members[i].?.extra = .{ .member_id = members[i].id };
-        roster.active[i] = members[i].id;
-        roster.eligible[i] = true;
-    }
-    std.mem.swap(@TypeOf(roster.members[0]), &roster.members[0], &roster.members[5]);
-    std.mem.swap(party.CharacterExtra, &roster.members[0].?.extra, &roster.members[5].?.extra);
-    roster.members[5].?.extra.weapon_element = .fire;
-    roster.members[5].?.extra.weapon_fragments[0] = 3;
-    const saved_id = roster.members[5].?.extra.member_id;
-    roster.members[5].?.extra.member_id = "wrong_member";
-    try std.testing.expectError(error.InvalidCharacterExtra, party.weaponAugments(combat, roster));
-    roster.members[5].?.extra.member_id = saved_id;
-    std.mem.swap(?[]const u8, &roster.active[0], &roster.active[1]);
-    try std.testing.expectError(error.WorldPartyMismatch, party.weaponAugments(combat, roster));
-    try std.testing.expectEqual(.battle_pending, session.travel.mode);
-    try std.testing.expectEqual(@as(usize, 0), draws.cursor);
-    try std.testing.expect(adapter.transaction == null);
-    std.mem.swap(?[]const u8, &roster.active[0], &roster.active[1]);
-    roster.members[5].?.extra.weapon_fragments[0] = 4;
-    combat.weapon_augments = try party.weaponAugments(combat, roster);
+    var leader = @import("character").OwnedCharacter.fromOwned(combat.ownedMember(0));
+    leader.extra = .{ .member_id = "wrong_member", .weapon_element = .fire, .weapon_fragments = .{ 4, 0, 0, 0, 0 } };
+    try std.testing.expectError(error.InvalidCharacterExtra, leader.validateLocks());
+    leader.extra.member_id = leader.owned.member.id;
+    try leader.validateLocks();
+    combat.characterMut(0).extra = leader.extra;
     try std.testing.expect((try session.tickWorld(.{}, &draws, 30, false, false)) == .battle);
+    const field_party = session.field_state.progress.party;
+    session.field_state.progress.party = .init(members[0..5]);
+    const cursor = draws.cursor;
+    try std.testing.expectError(error.WorldPartyMismatch, adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt));
+    try std.testing.expectEqual(.battle, session.travel.mode);
+    try std.testing.expectEqual(cursor, draws.cursor);
+    try std.testing.expect(adapter.transaction == null);
+    session.field_state.progress.party = field_party;
     try adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt);
-    try std.testing.expectEqual(battle.systems.WeaponRune.fire, combat.weapon_augments[0].rune);
-    try std.testing.expectEqual(@as(u8, 4), combat.weapon_augments[0].fragments);
+    try std.testing.expectEqual(battle.systems.WeaponRune.fire, combat.weaponAugment(0).rune);
+    try std.testing.expectEqual(@as(u8, 4), combat.weaponAugment(0).fragments);
     var neutral = combat;
-    neutral.weapon_augments[0] = .{};
+    neutral.characterMut(0).extra = .{ .member_id = "" };
     try std.testing.expect(combat.resolvePhysicalDamage(0, combat.partyCount(), 0, false) > neutral.resolvePhysicalDamage(0, neutral.partyCount(), 0, false));
     try std.testing.expectError(error.WorldBattleNotReady, adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt));
     _ = try adapter.tickTransactional(&session, &combat, .{ .down = true }, &draws, &receipt);
@@ -811,15 +801,14 @@ test "world battle entry carries live roster rune pieces with identity and rollb
     try std.testing.expectEqual(battle.Phase.escaped, combat.phase);
     try std.testing.expectEqual(.returned, try adapter.tickTransactional(&session, &combat, .{ .confirm = true }, &draws, &receipt));
     try std.testing.expectEqual(@as(u64, 1), receipt);
-    roster.members[5].?.extra.weapon_element = .wind;
-    roster.members[5].?.extra.weapon_fragments = .{ 0, 0, 5, 0, 0 };
-    combat.weapon_augments = try party.weaponAugments(combat, roster);
+    combat.characterMut(0).extra.weapon_element = .wind;
+    combat.characterMut(0).extra.weapon_fragments = .{ 0, 0, 5, 0, 0 };
     session.travel.mode = .battle_pending;
     session.travel.selected = fixture.map.value.encounters[1].id;
     try std.testing.expect((try session.tickWorld(.{}, &draws, 30, false, false)) == .battle);
     try adapter.beginTransactional(&session, &combat, fixture.overlay.value, draws, receipt);
-    try std.testing.expectEqual(battle.systems.WeaponRune.wind, combat.weapon_augments[0].rune);
-    try std.testing.expectEqual(@as(u8, 5), combat.weapon_augments[0].fragments);
+    try std.testing.expectEqual(battle.systems.WeaponRune.wind, combat.weaponAugment(0).rune);
+    try std.testing.expectEqual(@as(u8, 5), combat.weaponAugment(0).fragments);
 }
 
 test "Dodge world schema requires owner signals and defender motion while legacy content remains readable" {

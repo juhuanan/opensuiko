@@ -326,7 +326,7 @@ pub fn endsEvent(kind: @FieldType(Command, "kind")) bool {
 }
 
 pub fn isBranch(kind: @FieldType(Command, "kind")) bool {
-    return kind == .jump or kind == .branch_choice or kind == .branch_wheel or kind == .branch_castle_tier or kind == .branch_party;
+    return kind == .jump or kind == .branch_choice or kind == .branch_wheel or kind == .branch_castle_tier or kind == .branch_party or kind == .branch_party_full;
 }
 
 pub fn step(content: Content, instance: *Instance, story: *StoryState, input: Input) !StepResult {
@@ -421,7 +421,11 @@ pub fn step(content: Content, instance: *Instance, story: *StoryState, input: In
                 next.execution.pc += 1;
                 break;
             },
-            .branch_castle_tier => |targets| try next.redirect(content, command_index, targets[@min(story.castle_tier -| 2, 2)]),
+            .branch_castle_tier => |tiers| try next.redirect(content, command_index, tiers.targets[@min(story.castle_tier -| tiers.first_tier, 2)]),
+            .branch_party_full => |targets| {
+                const party = input.active_party orelse return error.EventPartyNotAvailable;
+                try next.redirect(content, command_index, targets[@intFromBool(party.len == 6)]);
+            },
             .branch_party => |branch| {
                 const party = input.active_party orelse return error.EventPartyNotAvailable;
                 const present = std.mem.indexOfScalar(u8, party, branch.member) != null;

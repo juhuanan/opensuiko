@@ -6,16 +6,21 @@ const data = @import("ending_data");
 const allocator = std.testing.allocator;
 
 fn load() !zon_load.Parsed(endings.Asset) {
-    return endings.open(allocator, data.json);
+    return endings.openZon(allocator, data.zon);
 }
 
 test "asset pins all 108 source entries and the real exit/media contracts" {
+    const source = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/campaign/final/endings.json", allocator, .limited(128 * 1024));
+    defer allocator.free(source);
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(source, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &actual);
+    try std.testing.expectEqualStrings("0887785672ddabf6902bac2c9abaef163fcc46b15e2642593de8eb1de9930d31", &actual);
     var parsed = try load();
     defer parsed.deinit();
+    const reference = try endings.open(allocator, source);
+    defer reference.deinit();
+    try std.testing.expectEqualDeep(reference.value, parsed.value);
     try std.testing.expectEqual(@as(usize, 108), parsed.value.entries.len);
     try std.testing.expectEqual(@as(u16, 5), parsed.value.coverage.special_dependencies);
     try std.testing.expectEqual(@as(u16, 1), parsed.value.coverage.production_endings);

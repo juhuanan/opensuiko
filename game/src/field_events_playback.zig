@@ -3,11 +3,27 @@ const field = @import("field");
 const events = @import("field_events.zig");
 const runtime = @import("event_runtime");
 const native = runtime.native;
+const handoffs = @import("field_events_playback/handoffs.zig");
 const world_commands = @import("field_events_playback/world_commands.zig");
 
 const Session = events.Session;
 const Binding = events.Binding;
 
+pub const queuedGameplayRequest = handoffs.queuedGameplayRequest;
+pub const queuedBattle = handoffs.queuedBattle;
+pub const takeBattle = handoffs.takeBattle;
+pub const queuedFixedDice = handoffs.queuedFixedDice;
+pub const queuedItemOverload = handoffs.queuedItemOverload;
+pub const resumeItemOverload = handoffs.resumeItemOverload;
+pub const queuedPartySelect = handoffs.queuedPartySelect;
+pub const partySelectReservesSlot = handoffs.partySelectReservesSlot;
+pub const resumePartySelect = handoffs.resumePartySelect;
+pub const updateSelectorParty = handoffs.updateSelectorParty;
+pub const pendingFieldMusic = handoffs.pendingFieldMusic;
+pub const resumeFieldMusic = handoffs.resumeFieldMusic;
+pub const resumeFixedDice = handoffs.resumeFixedDice;
+pub const resumeBattle = handoffs.resumeBattle;
+pub const acknowledgeAudio = handoffs.acknowledgeAudio;
 pub const apply = world_commands.apply;
 
 const ItemGrant = struct { member: usize, inventory: field.items.Inventory };
@@ -95,8 +111,7 @@ pub noinline fn pump(self: *Session, binding: Binding, state: *field.State, stor
             return true;
         }
         effects = try batch.operations(program);
-        var staged_state_progress: field.game_state.Progress = undefined;
-        var staged_state = state.stageProgress(&staged_state_progress);
+        var staged_state = state.*;
         var staged_story = story.*;
         var chest_failed_target: ?u16 = null;
         var item_grant: ?ItemGrant = null;
@@ -121,10 +136,10 @@ pub noinline fn pump(self: *Session, binding: Binding, state: *field.State, stor
             };
             if (!staged.inn_payment_refused) staged_state.rest_ticks = 60;
         }
-        if (chest_failed_target) |target| try staged.instance.?.redirect(binding.content, batch.slice()[0].origin, target);
+        if (chest_failed_target) |target| try staged.instance.?.redirect(binding.content, first.origin, target);
         if (item_grant) |grant| staged_state.progress.party.at(grant.member).inventory = grant.inventory;
         self.* = staged;
-        state.commitProgress(staged_state);
+        state.* = staged_state;
         story.* = staged_story;
     } else self.* = staged;
     return true;

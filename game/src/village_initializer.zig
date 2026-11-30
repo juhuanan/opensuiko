@@ -1,7 +1,7 @@
 //! Source-qualified village construction; caller owns entry, drawing and lifetime.
 const std = @import("std");
 const runtime = @import("event_runtime");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 const ordinary = @import("field_actors");
 const data = @import("field_events_data");
 
@@ -14,7 +14,7 @@ const InitialGround = struct {
     actors: []const struct { actor: []const u8, x: i32, y: i32, query: u16 },
 };
 pub const Source = struct {
-    content: std.json.Parsed(runtime.Content),
+    content: runtime.Content.ParsedContent,
     packet: std.json.Parsed(ordinary.Packet),
     animations: std.json.Parsed(Animations),
     initial_ground: std.json.Parsed(InitialGround),
@@ -23,7 +23,7 @@ pub const Source = struct {
         var ground_hash: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(data.village_initial_ground, &ground_hash, .{});
         if (!std.mem.eql(u8, &std.fmt.bytesToHex(ground_hash, .lower), "58973ba301a26c89621335ddf5b69f83d72eb13370e14d5241cd8953fcb4e324")) return error.InvalidVillageSource;
-        const content = try runtime.Content.load(allocator, data.village_initializer, .{ .allocate = .alloc_always });
+        const content = try runtime.Content.loadWire(allocator, data.village_initializer, .{});
         errdefer content.deinit();
         const packet = try std.json.parseFromSlice(ordinary.Packet, allocator, data.village_actors, .{ .allocate = .alloc_always });
         errdefer packet.deinit();

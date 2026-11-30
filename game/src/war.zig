@@ -796,14 +796,22 @@ pub const Engine = struct {
                             if (unit.counter == 28) {
                                 if (self.sides[1 - side].remaining != 0 and self.rng.next() % 16384 == 1) {
                                     const other = 1 - side;
-                                    var target: u8 = @intCast(self.rng.next() % self.sides[other].remaining);
-                                    while (self.sides[other].units[target].state == .retreat) {
-                                        target = @intCast(self.rng.next() % self.sides[other].remaining);
+                                    // The visual re-roll cannot terminate if every candidate
+                                    // is retreating. Skip only that impossible effect.
+                                    const opponents = self.sides[other].units[0..self.sides[other].remaining];
+                                    const eligible = for (opponents) |candidate| {
+                                        if (candidate.state != .retreat) break true;
+                                    } else false;
+                                    if (eligible) {
+                                        var target: u8 = @intCast(self.rng.next() % self.sides[other].remaining);
+                                        while (opponents[target].state == .retreat) {
+                                            target = @intCast(self.rng.next() % self.sides[other].remaining);
+                                        }
+                                        if (opponents[target].state == .retiring) {
+                                            target = @intCast(self.rng.next() % self.sides[other].remaining);
+                                        }
+                                        self.emit(.{ .kind = .effect, .side = other, .index = target, .x = opponents[target].x + 6, .y = opponents[target].y + 16 });
                                     }
-                                    if (self.sides[other].units[target].state == .retiring) {
-                                        target = @intCast(self.rng.next() % self.sides[other].remaining);
-                                    }
-                                    self.emit(.{ .kind = .effect, .side = other, .index = target, .x = self.sides[other].units[target].x + 6, .y = self.sides[other].units[target].y + 16 });
                                 } else if (self.sides[1 - side].remaining == 0) {
                                     self.emit(.{ .kind = .message, .side = side, .index = index, .amount = 0x5A0 });
                                 }

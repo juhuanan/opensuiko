@@ -26,8 +26,7 @@ pub const Checkpoint = struct {
         const next = try rebind(self.session, allocator, binding);
         try next.validateStory(&self.story);
         if (!std.mem.eql(u8, self.story.schema, "suikoden-event-story/1") or self.position.x != next.hero.x or self.position.y != next.hero.y or self.position.x < 0 or self.position.y < 0 or self.position.x > 2040 or self.position.y > 2040 or @mod(self.position.x, 8) != 0 or @mod(self.position.y, 8) != 0) return error.InvalidFieldEventCheckpoint;
-        var next_state_progress: field.game_state.Progress = undefined;
-        var next_state = state.stageProgress(&next_state_progress);
+        var next_state = state.*;
         next_state.progress.story.scenario = self.story;
         next_state.progress.story.scenario.?.schema = "suikoden-event-story/1";
         try next_state.progress.validate();
@@ -37,7 +36,7 @@ pub const Checkpoint = struct {
         next_state.walking = next.hero.moving();
         next_state.facing = next.facing;
         target.* = next;
-        state.commitProgress(next_state);
+        state.* = next_state;
     }
 };
 
@@ -60,7 +59,7 @@ fn rebindWait(binding: Binding, pending: ?runtime.Wait) !?runtime.Wait {
     return error.InvalidFieldEventWait;
 }
 
-pub fn rebind(self: Session, allocator: std.mem.Allocator, binding: Binding) !Session {
+pub fn rebind(self: Session, _: std.mem.Allocator, binding: Binding) !Session {
     try self.validate(binding);
     var next = self;
     const multiple = for (next.other_tracks) |job| {
@@ -136,11 +135,8 @@ pub fn rebind(self: Session, allocator: std.mem.Allocator, binding: Binding) !Se
                 if (effect.origin >= program.commands.len) return error.InvalidEventCommand;
                 var canonical = program.commands[effect.origin];
                 canonical.origin = effect.origin;
-                const expected = try std.json.Stringify.valueAlloc(allocator, canonical, .{});
-                defer allocator.free(expected);
-                const actual = try std.json.Stringify.valueAlloc(allocator, effect.*, .{});
-                defer allocator.free(actual);
-                if (!std.mem.eql(u8, expected, actual)) return error.FieldEventIdentityMismatch;
+                const identity = @import("content_identity");
+                if (!try identity.eql(canonical, effect.*)) return error.FieldEventIdentityMismatch;
                 effect.* = canonical;
             }
             for (pending.story_writes[0..pending.story_write_count]) |*write| write.flag.id = binding.content.storyValue(write.flag.id).?.id;

@@ -304,7 +304,7 @@ test "inventory save validates uses, gaps, version and restores independently" {
     game.progress.party.at(0).inventory.slots[1] = .{ .id = .medicine, .uses = 1 };
     try std.testing.expectError(error.InvalidInventory, saves.Snapshot.capture(game, parsed.value, &snapshot_members));
     try std.testing.expectError(error.MissingInventory, saves.decode(allocator,
-        \\{"schema":"suikoden-save/3","room":"inn","x":16,"y":16,"facing":"down","money":350,"story":{"village_south_exit_reached":false},"party":[{"id":"hero"}]}
+        \\.{ .schema = "suikoden-save/3", .room = "inn", .x = 16, .y = 16, .facing = .down, .money = 350, .story = .{ .village_south_exit_reached = false }, .party = .{.{ .id = "hero" }} }
     , parsed.value));
 }
 
@@ -312,21 +312,26 @@ test "version-three missing inventory slots cannot silently discard items" {
     const package = try field.load(allocator, @embedFile("fixtures/room.json"));
     defer package.deinit();
     try std.testing.expectError(error.MissingInventory, saves.decode(allocator,
-        \\{"schema":"suikoden-save/3","room":"inn","x":8,"y":16,"facing":"up","money":173,"story":{"village_south_exit_reached":true},"party":[{"id":"hero","name":"Hero","hp":35,"max_hp":100,"status":"poisoned","rune_charges":[1,0,0,0],"max_rune_charges":[3,0,0,0],"inventory":{}}]}
+        \\.{ .schema = "suikoden-save/3", .room = "inn", .x = 8, .y = 16, .facing = .up, .money = 173, .story = .{ .village_south_exit_reached = true }, .party = .{.{ .id = "hero", .inventory = .{} }} }
     , package.value));
 }
 
-test "version-two saves load empty inventories and upgrade without losing story" {
+test "version-two typed checkpoints retain empty inventories and story" {
     const package = try field.load(allocator, @embedFile("fixtures/room.json"));
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
-    const bytes =
-        \\{"schema":"suikoden-save/2","room":"inn","x":8,"y":16,"facing":"up","money":173,"story":{"village_south_exit_reached":true},"party":[{"id":"hero","name":"Hero","hp":35,"max_hp":100,"status":"poisoned","rune_charges":[1,0,0,0],"max_rune_charges":[3,0,0,0]}]}
-    ;
-    const decoded = try saves.decode(allocator, bytes, package.value);
-    defer decoded.deinit();
+    const checkpoint: saves.Snapshot = .{
+        .schema = "suikoden-save/2",
+        .room = "inn",
+        .x = 8,
+        .y = 16,
+        .facing = .up,
+        .money = 173,
+        .story = .{ .village_south_exit_reached = true },
+        .party = &members,
+    };
     var game = field.State.init(package.value, .{ .money = 350, .party = .init(&members) });
-    try decoded.value.apply(package.value, &game);
+    try checkpoint.apply(package.value, &game);
     try std.testing.expectEqual(@as(usize, 0), game.progress.party.at(0).inventory.count());
     try std.testing.expectEqual(@as(u32, 173), game.progress.money);
     try std.testing.expect(game.progress.story.village_south_exit_reached);

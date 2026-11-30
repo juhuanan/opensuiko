@@ -114,7 +114,7 @@ const RawSummary = struct {
     distinct_handlers: u8 = 0,
 };
 
-const RawPacket = struct {
+pub const RawPacket = struct {
     schema: []const u8,
     version: []const u8,
     records: []const RawRecord,
@@ -122,14 +122,18 @@ const RawPacket = struct {
 };
 
 pub const Catalogue = struct {
-    parsed: std.json.Parsed(RawPacket),
+    parsed: @import("zon_load").Parsed(RawPacket),
     records: []Record,
 
-    pub fn init(allocator: std.mem.Allocator, json: []const u8) !Catalogue {
-        const parsed = try std.json.parseFromSlice(RawPacket, allocator, json, .{
-            .allocate = .alloc_always,
-            .ignore_unknown_fields = true,
-        });
+    pub fn init(allocator: std.mem.Allocator, bytes: []const u8) !Catalogue {
+        return fromParsed(allocator, try @import("zon_load").parseWire(RawPacket, allocator, bytes, .{ .ignore_unknown_fields = true }));
+    }
+
+    pub fn initZon(allocator: std.mem.Allocator, bytes: []const u8) !Catalogue {
+        return fromParsed(allocator, try @import("zon_load").parseFromSlice(RawPacket, allocator, bytes, .{}));
+    }
+
+    fn fromParsed(allocator: std.mem.Allocator, parsed: @import("zon_load").Parsed(RawPacket)) !Catalogue {
         errdefer parsed.deinit();
         if (!std.mem.eql(u8, parsed.value.schema, schema)) return error.InvalidCatalogueSchema;
         if (parsed.value.records.len != max_records) return error.InvalidCatalogueCount;

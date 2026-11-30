@@ -1,10 +1,11 @@
 //! Loader and static validator for package-owned ordinary field event bundles.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const field = @import("field");
 const events = @import("../field_events.zig");
 const runtime = @import("event_runtime");
 const population = @import("scene_population");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 const ordinary = @import("field_actors");
 const data = @import("field_events_data");
 const rooms_mod = @import("../field_battle_rooms.zig");
@@ -12,9 +13,13 @@ const schema = @import("schema.zig");
 
 const BattleRooms = rooms_mod.BattleRooms;
 
-pub fn open(allocator: std.mem.Allocator, bytes: []const u8, package: field.Package) !*BattleRooms {
-    const parsed = try std.json.parseFromSlice(BattleRooms.Packet, allocator, bytes, .{ .allocate = .alloc_always });
-    const packet = parsed.value;
+pub fn open(allocator: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, package: field.Package) !*BattleRooms {
+    const parsed = try zon_load.parseWireWithScratch(BattleRooms.Packet, allocator, scratch, bytes, .{});
+    return fromPacket(allocator, parsed.arena.allocator(), parsed.value, package);
+}
+
+/// The packet and its prepared command slices must outlive the resulting room bindings.
+pub fn fromPacket(allocator: std.mem.Allocator, packet_allocator: std.mem.Allocator, packet: BattleRooms.Packet, package: field.Package) !*BattleRooms {
     const version = schema.parseVersion(packet.schema) orelse return error.InvalidBattleFieldEvents;
     const current_format = version >= 53;
     const with_scenery_mutations = version >= 52;
@@ -80,8 +85,10 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, package: field.Pack
     }
     const exits = if (packet.opening_world_exit) |exit| try allocator.dupe(BattleRooms.ProgramRef, &.{exit}) else packet.opening_world_exits;
     const bindings = try allocator.alloc(events.Binding, packet.rooms.len);
+    var binding_indices: std.StringHashMapUnmanaged(usize) = .empty;
+    try binding_indices.ensureTotalCapacity(allocator, @intCast(bindings.len));
     const contents = try allocator.alloc(runtime.Content, packet.rooms.len);
-    const queues = (try std.json.parseFromSlice(events.QueueData, allocator, data.queues, .{})).value;
+    const queues = try zon_load.parseFromSliceLeaky(events.QueueData, allocator, data.queues_zon, .{});
     try queues.validate();
     const hero = try fieldAnimation(allocator, "hero", package.player_clips);
     const hero_hash = try digest(allocator, hero);
@@ -107,9 +114,11 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, package: field.Pack
         }
         const field_room = &package.rooms[package.roomIndex(room.room) orelse return error.UnknownEventRoom];
         if (room.queues) |room_queues| if (!field_room.canStand(room_queues.anchor.x, room_queues.anchor.y)) return error.InvalidFieldPartyAnchor;
-        for (packet.rooms[0..index]) |prior| if (std.mem.eql(u8, prior.room, room.room)) return error.DuplicateEventRoom;
+        const room_index = binding_indices.getOrPutAssumeCapacity(room.room);
+        if (room_index.found_existing) return error.DuplicateEventRoom;
+        room_index.value_ptr.* = index;
         try population.validate(room.population);
-        const prepared = try room.content.prepare(parsed.arena.allocator());
+        const prepared = try room.content.prepare(packet_allocator);
         if (room.content.hasSceneryMutations() and !with_scenery_mutations) return error.UnsupportedBattleFieldCommand;
         if (room.content.hasCameraPush() and !with_camera_push) return error.UnsupportedBattleFieldCommand;
         if (room.content.hasActorOwners() and !with_actor_owners) return error.UnsupportedBattleFieldCommand;
@@ -132,7 +141,40 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, package: field.Pack
             if (!with_scene_actors or !room.content.hasSceneActors()) return error.UnsupportedBattleFieldCommand;
             if (!field_room.canStand(scene_actor.x, scene_actor.y)) return error.InvalidFieldActorResource;
         };
+        if (room.resident_collision) |rules| try rules.validate();
         const compiled = try compileRoomActors(allocator, room);
+        var legacy = room;
+        const former_residents: ?events.PreviousResidents = for (room.actors) |actor| {
+            if (actor.resident == null) continue;
+            if (!current_format) return error.UnsupportedFieldActors;
+            const residents = try packet_allocator.alloc(events.RoomActor, room.actors.len);
+            var count: usize = 0;
+            for (room.actors) |resident| {
+                if (std.mem.indexOfScalar(u8, room.previous_actor_omissions, resident.entity) != null) continue;
+                residents[count] = resident;
+                residents[count].resident = null;
+                count += 1;
+            }
+            if (count + room.previous_actor_omissions.len != room.actors.len) return error.InvalidFieldActorResource;
+            legacy.actors = residents[0..count];
+            const prior = try compileRoomActors(allocator, legacy);
+            break if (prior.packet) |previous_packet| .{ .packet = previous_packet, .animations = prior.animations } else null;
+        } else null;
+        const previous = for (legacy.actors) |actor| {
+            if (actor.wandering == null) continue;
+            if (!current_format) return error.UnsupportedFieldActorClips;
+            const actors = try packet_allocator.alloc(events.RoomActor, legacy.actors.len);
+            var count: usize = 0;
+            for (legacy.actors) |resident| {
+                // The idle-only compiler omitted wandering character-zero bindings.
+                if (resident.wandering != null and room.population.entities[resident.entity].source_character_id == 0) continue;
+                actors[count] = resident;
+                actors[count].wandering = null;
+                count += 1;
+            }
+            legacy.actors = actors[0..count];
+            break try compileRoomActors(allocator, legacy);
+        } else null;
         const with_tracks = room.content.tracks.len != 0;
         const guarded_init = guarded: {
             for (room.content.programs) |program| for (program.commands) |command| {
@@ -211,7 +253,7 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, package: field.Pack
         for (room.content.programs) |program| {
             for (program.commands) |command| {
                 if (command.facility != null and !current_format) return error.UnsupportedBattleFieldCommand;
-                if (command.kind == .branch_party and !current_format) return error.UnsupportedBattleFieldCommand;
+                if ((command.kind == .branch_party or command.kind == .branch_party_full) and !current_format) return error.UnsupportedBattleFieldCommand;
                 if (!with_hero_visibility and command.kind == .hide_hero) return error.UnsupportedBattleFieldCommand;
                 if (!with_item_overload and command.kind == .item_overload) return error.UnsupportedBattleFieldCommand;
                 if (command.kind == .item_overload and std.meta.stringToEnum(field.items.Id, command.item_name.?) == null) return error.UnknownFieldEventItem;
@@ -255,11 +297,14 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, package: field.Pack
             try validateProgram(room.content, program, room.dialogue, if (with_motion) field_room.* else null, with_choice, if (allows_scenes) package else null, with_room_flags, with_tracks, with_campaign, room.queues != null);
         }
         binding.* = .{
+            .resident_collision = room.resident_collision,
             .scripted_motion = with_motion,
             .room_package = if (allows_scenes) package else null,
             .room_actors = room.actors,
             .party_actors = room.party_actors,
             .ordinary = compiled.packet,
+            .wandering_predecessor = former_residents,
+            .stationary_predecessor = if (previous != null and previous.?.packet != null) .{ .packet = previous.?.packet.?, .animations = previous.?.animations } else null,
             .movement = if (with_tracks) .{
                 .identity = room.room,
                 .camera = .{ .x = 0, .y = 0 },
@@ -295,7 +340,7 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, package: field.Pack
         content.* = prepared;
     }
     const result = try allocator.create(BattleRooms);
-    result.* = .{ .bindings = bindings, .initial_story = try runtime.StoryState.init(contents), .opening_route = packet.opening_route, .opening_world_exits = exits, .opening_battles = packet.opening_battles };
+    result.* = .{ .bindings = bindings, .binding_indices = binding_indices, .initial_story = try runtime.StoryState.init(contents), .opening_route = packet.opening_route, .opening_world_exits = exits, .opening_battles = packet.opening_battles };
     for (exits, 0..) |exit, i| {
         for (exits[0..i]) |other| if (other.matches(exit.room, exit.program)) return error.InvalidOpeningWorldExit;
         const program = result.ordinaryProgram(exit) orelse return error.InvalidOpeningWorldExit;
@@ -350,18 +395,22 @@ fn compileRoomActors(allocator: std.mem.Allocator, room: BattleRooms.Room) !stru
         }
         const resource = if (actor.scene_actor) |scene_actor| try std.fmt.allocPrint(allocator, "scene_character_{d}", .{scene_actor.character}) else entity.resource_id orelse return error.InvalidFieldActorResource;
         var cond_count: usize = 0;
-        for (entity.classification.terms) |term| {
+        const selection = actor.constructorTerms(entity);
+        if (selection.len > population.max_predicate_terms) return error.InvalidFieldActorResource;
+        for (selection) |term| {
             if (term.kind == .story_mask_set or term.kind == .story_mask_clear) {
+                const flag = term.flag orelse return error.InvalidFieldActorResource;
+                if (flag.scenarioIndex() == null or flag.mask == 0 or !std.meta.eql(term, population.Term{ .kind = term.kind, .flag = flag })) return error.InvalidFieldActorResource;
                 cond_count += 1;
-            } else if (!std.mem.eql(u8, room.population.schema, population.extended_schema) and !std.mem.eql(u8, room.population.schema, population.prop_schema)) {
+            } else if (actor.wandering == null and actor.resident == null and !std.mem.eql(u8, room.population.schema, population.extended_schema) and !std.mem.eql(u8, room.population.schema, population.prop_schema)) {
                 return error.InvalidFieldActorResource;
             }
         }
         const conditions = try allocator.alloc(runtime.Condition, cond_count);
-        const presence = try allocator.alloc(population.Term, entity.classification.terms.len - cond_count);
+        const presence = try allocator.alloc(population.Term, selection.len - cond_count);
         var ci: usize = 0;
         var pi: usize = 0;
-        for (entity.classification.terms) |term| {
+        for (selection) |term| {
             if (term.kind == .story_mask_set or term.kind == .story_mask_clear) {
                 conditions[ci] = .{ .kind = if (term.kind == .story_mask_set) .story_mask_set else .story_mask_clear, .flag = term.flag.? };
                 ci += 1;
@@ -371,6 +420,30 @@ fn compileRoomActors(allocator: std.mem.Allocator, room: BattleRooms.Room) !stru
             }
         }
         definition.* = .{ .id = actor.id, .entity = actor.entity, .slot = @intCast(index), .resource = resource, .graphic = actor.id, .x = entity.position.x, .y = entity.position.y, .speed = actor.speed orelse 0, .variant = @intCast(@backingInt(actor.facing)), .auto_animate = false, .conditions = conditions, .presence = presence, .entry_placement = actor.entry_placement, .required_party_graphic = actor.required_party_graphic };
+        if (actor.wandering) |wanderer| {
+            if (actor.scene_actor != null or actor.clips != null or actor.speed != null or entity.position.placement != .placed) return error.InvalidFieldActorResource;
+            if ((wanderer.mode == .proximity) != (wanderer.resting != null)) return error.InvalidFieldActorResource;
+            if (wanderer.resting) |poses| for (poses) |frame| {
+                if (!rooms_mod.inAtlas(frame.rect, 4096, 4096) or frame.rect.w > 128 or frame.rect.h > 128 or
+                    frame.anchor_x < 0 or frame.anchor_x > frame.rect.w or frame.anchor_y < 0 or frame.anchor_y > frame.rect.h or
+                    frame.ticks == 0 or frame.ticks > 256) return error.InvalidFieldActorAtlas;
+            };
+            definition.speed = 1;
+            definition.variant = @intCast(@backingInt(wanderer.facing));
+            definition.wandering = wanderer.mode;
+        }
+        if (actor.resident) |resident| {
+            if (resident.direction_count > 4 or @backingInt(resident.facing) >= resident.direction_count) return error.InvalidFieldActorResource;
+            if (actor.scene_actor != null or (resident.clips != null and (!resident.animate_at_rest or actor.clips != null or actor.wandering != null)) or
+                (resident.animate_at_rest and actor.walkClips() == null)) return error.InvalidFieldActorResource;
+            if (actor.wandering) |walker| if (walker.facing != resident.facing) return error.InvalidFieldActorResource;
+            definition.variant = @intCast(@backingInt(resident.facing));
+            definition.auto_animate = resident.animate_at_rest;
+            if (resident.party_graphic) {
+                definition.source_graphics = .active_party;
+                definition.required_party_graphic = std.math.cast(u8, entity.source_character_id orelse return error.InvalidFieldActorResource) orelse return error.InvalidFieldActorResource;
+            }
+        }
         if (actor.scene_actor) |scene_actor| {
             definition.x = scene_actor.x;
             definition.y = scene_actor.y;
@@ -380,9 +453,10 @@ fn compileRoomActors(allocator: std.mem.Allocator, room: BattleRooms.Room) !stru
             definition.presence = &.{};
         }
         animation.graphic = actor.id;
-        if (actor.clips) |clips| {
+        if (actor.walkClips()) |clips| {
             for (clips, 0..) |clip, direction| {
-                if (@backingInt(clip.direction) != direction or clip.frames.len != 4 or clip.idle_frame != 1) return error.InvalidFieldActorResource;
+                if (@backingInt(clip.direction) != direction or clip.frames.len == 0 or clip.frames.len > 64 or
+                    clip.idle_frame != @intFromBool(clip.frames.len > 1) or (actor.clips != null and clip.frames.len != 4)) return error.InvalidFieldActorResource;
                 for (clip.frames) |frame| {
                     if (!rooms_mod.inAtlas(frame.rect, 4096, 4096) or frame.rect.w > 128 or frame.rect.h > 128 or frame.anchor_x < 0 or frame.anchor_x > frame.rect.w or frame.anchor_y < 0 or frame.anchor_y > frame.rect.h) return error.InvalidFieldActorAtlas;
                 }
@@ -465,6 +539,7 @@ fn validateProgram(content: runtime.Content, program: runtime.Program, dialogue:
         .recruit_present, .recruit_absent, .recruit_ever, .recruit_count_at_least, .stage_at_least, .money_at_least, .level_at_least, .has_item, .party_count_equals => if (!with_campaign) return error.UnsupportedFieldEventPredicate,
         .room_mask_set, .room_mask_clear => if (!with_room_flags) return error.UnsupportedFieldEventPredicate,
         .hero_x_inclusive, .hero_y_inclusive, .hero_x_strict, .hero_y_strict => if (!with_campaign) return error.UnsupportedFieldEventPredicate,
+        .random_chance => {},
         else => return error.UnsupportedFieldEventPredicate,
     };
     for (program.selection) |term| switch (term.kind) {
@@ -477,18 +552,16 @@ fn validateProgram(content: runtime.Content, program: runtime.Program, dialogue:
     var has_battle = false;
     for (program.commands, 0..) |command, index| {
         if (command.kind == .scenery_stage or command.kind == .scenery_restore or command.kind == .scenery_append) {
-            const operation = command.sceneryOperation() orelse return error.UnsupportedBattleFieldCommand;
             if (!content.hasSceneryMutations() or
-                (operation == .restore_instance and program.entry != .ordinary) or
+                (command.kind == .scenery_restore and program.entry != .ordinary) or
                 (program.entry == .initialization and !content.actorInitialization(program))) return error.UnsupportedBattleFieldCommand;
             const room = motion_room orelse return error.UnsupportedBattleFieldCommand;
             const model = room.scenery_model orelse return error.InvalidFieldSceneryState;
-            switch (operation) {
-                .append_template => |template| if (template < model.initial_count or template >= model.objects.len)
-                    return error.UnknownFieldSceneryTemplate,
-                .stage_instance, .restore_instance => |instance| if (instance >= field.scenery.max_instances or
-                    (model.objects.len == model.initial_count and instance >= model.initial_count))
-                    return error.UnknownFieldSceneryInstance,
+            const object = command.scenery_object.?;
+            if (command.kind == .scenery_append) {
+                if (object < model.initial_count or object >= model.objects.len) return error.UnknownFieldSceneryTemplate;
+            } else if (object >= field.scenery.max_instances or (model.objects.len == model.initial_count and object >= model.initial_count)) {
+                return error.UnknownFieldSceneryInstance;
             }
             continue;
         }
@@ -605,50 +678,43 @@ fn validateProgram(content: runtime.Content, program: runtime.Program, dialogue:
             .inn_stay => if (room_package == null or !with_choice) return error.UnsupportedBattleFieldCommand,
             .close_box, .wait_for_accept, .wait_boxes, .wait_event_flags_low2 => if (dialogue == null) return error.UnsupportedBattleFieldDialogue,
             .battle => has_battle = true,
-            .party_join, .party_load, .advance_character, .party_gain_experience, .party_lose_experience, .party_leave, .rune_grant, .inventory_edit, .warehouse_deposit, .shared_inventory_edit, .field_music, .play_sound, .fade_out, .branch_castle_tier, .branch_party => if (room_package == null) return error.UnsupportedBattleFieldCommand,
+            .party_join, .party_load, .advance_character, .party_gain_experience, .party_lose_experience, .party_leave, .rune_grant, .inventory_edit, .warehouse_deposit, .shared_inventory_edit, .field_music, .play_sound, .fade_out, .branch_castle_tier, .branch_party, .branch_party_full => if (room_package == null) return error.UnsupportedBattleFieldCommand,
             .party_restore, .party_dismiss => if (room_package == null or !with_campaign) return error.UnsupportedBattleFieldCommand,
             .room_transition => {
                 const package = room_package orelse return error.UnsupportedBattleFieldCommand;
-                const transition = command.roomTransition() orelse return error.UnsupportedBattleFieldCommand;
-                const room = package.roomIndex(transition.destination) orelse return error.UnknownEventRoom;
-                const area = package.rooms[room].source_area orelse "";
-                switch (transition.world_entry) {
-                    .named => |id| {
-                        const entry = package.world_entries[package.worldEntryIndex(id) orelse return error.MissingWorldEntry];
-                        if (!std.mem.eql(u8, entry.area, area)) return error.InvalidFieldEventTransition;
-                    },
-                    .point => |point| {
-                        for (package.world_entries) |entry| {
-                            if (entry.point == point and std.mem.eql(u8, entry.area, area)) break;
-                        } else return error.MissingWorldEntry;
-                    },
-                    .reconcile => {},
+                const room = package.roomIndex(command.destination.?) orelse return error.UnknownEventRoom;
+                if (command.world_entry) |entry_id| {
+                    const entry = package.world_entries[package.worldEntryIndex(entry_id) orelse return error.MissingWorldEntry];
+                    if (!std.mem.eql(u8, entry.area, package.rooms[room].source_area orelse "")) return error.InvalidFieldEventTransition;
+                } else if (command.world_point) |point| {
+                    for (package.world_entries) |entry| {
+                        if (entry.point == point and std.mem.eql(u8, entry.area, package.rooms[room].source_area orelse "")) break;
+                    } else return error.MissingWorldEntry;
                 }
-                if (!package.rooms[room].contains(transition.x, transition.y) or
-                    (!transition.source_arrival and !package.rooms[room].canStand(transition.x, transition.y))) return error.InvalidFieldEventTransition;
+                if (!package.rooms[room].contains(command.x.?, command.y.?) or
+                    (!command.source_arrival and !package.rooms[room].canStand(command.x.?, command.y.?))) return error.InvalidFieldEventTransition;
             },
             .world_transition => {
                 if (!with_campaign) return error.UnsupportedBattleFieldCommand;
                 const package = room_package orelse return error.UnsupportedBattleFieldCommand;
-                const transition = command.worldTransition() orelse return error.UnsupportedBattleFieldCommand;
-                switch (transition) {
-                    .return_to_entry => if (package.world_entries.len == 0) return error.MissingWorldEntry,
-                    .retained_region => |cell| {
+                if (command.return_to_entry) {
+                    if (package.world_entries.len == 0) return error.MissingWorldEntry;
+                } else {
+                    const source: field.HalfCell = .{ .x = command.x.?, .y = command.y.? };
+                    const spawn = source.toPixels();
+                    if (command.retain_world_region) {
                         var matched = false;
                         for (package.world_entries) |entry| {
                             if (!std.mem.eql(u8, entry.area, (motion_room orelse return error.UnsupportedBattleFieldCommand).source_area orelse "")) continue;
                             const room = package.roomIndex(entry.world_room) orelse return error.UnknownEventRoom;
-                            const spawn = (field.HalfCell{ .x = cell.x, .y = cell.y }).toPixels();
                             if (!package.rooms[room].contains(spawn.x, spawn.y)) return error.InvalidFieldEventTransition;
                             matched = true;
                         }
                         if (!matched) return error.MissingWorldEntry;
-                    },
-                    .destination => |target| {
-                        const room = package.roomIndex(target.room) orelse return error.UnknownEventRoom;
-                        const spawn = (field.HalfCell{ .x = target.cell.x, .y = target.cell.y }).toPixels();
+                    } else {
+                        const room = package.roomIndex(command.destination.?) orelse return error.UnknownEventRoom;
                         if (!package.rooms[room].contains(spawn.x, spawn.y)) return error.InvalidFieldEventTransition;
-                    },
+                    }
                 }
             },
             .party_select => if (!with_campaign or room_package == null or program.entry != .ordinary) return error.UnsupportedBattleFieldCommand,
@@ -693,7 +759,8 @@ fn fieldAnimation(allocator: std.mem.Allocator, graphic: []const u8, clips: []co
     if (clips.len != 4) return error.InvalidFieldHeroAnimation;
     var result: motion.Animation = .{ .graphic = graphic, .clips = undefined };
     for (clips) |clip| {
-        if (clip.idle_frame != 1 or clip.frames.len < 2) return error.InvalidFieldHeroAnimation;
+        if (clip.frames.len == 0 or clip.idle_frame != @intFromBool(clip.frames.len > 1) or
+            (std.mem.eql(u8, graphic, "hero") and clip.frames.len < 2)) return error.InvalidFieldHeroAnimation;
         const ticks = try allocator.alloc(u16, clip.frames.len);
         const bounds = try allocator.alloc(motion.Bounds, clip.frames.len);
         for (clip.frames, ticks, bounds) |frame, *duration, *extent| {
@@ -707,9 +774,6 @@ fn fieldAnimation(allocator: std.mem.Allocator, graphic: []const u8, clips: []co
 }
 
 fn digest(allocator: std.mem.Allocator, value: anytype) ![]const u8 {
-    const bytes = try std.json.Stringify.valueAlloc(allocator, value, .{});
-    defer allocator.free(bytes);
-    var hash: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(bytes, &hash, .{});
+    const hash = try @import("content_identity").digest(value);
     return allocator.dupe(u8, &std.fmt.bytesToHex(hash, .lower));
 }

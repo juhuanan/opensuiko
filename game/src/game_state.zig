@@ -58,6 +58,7 @@ pub const Story = struct {
     }
 };
 pub const Member = struct {
+    pub const max_name_bytes = 64;
     id: []const u8,
     name: []const u8,
     hp: u16,
@@ -356,7 +357,7 @@ pub const Progress = struct {
     }
 };
 fn validName(value: []const u8) bool {
-    if (value.len == 0 or value.len > 64 or !std.unicode.utf8ValidateSlice(value)) return false;
+    if (value.len == 0 or value.len > Member.max_name_bytes or !std.unicode.utf8ValidateSlice(value)) return false;
     for (value) |byte| if (byte < 32 or byte == 127) return false;
     return true;
 }

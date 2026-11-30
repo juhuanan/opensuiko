@@ -229,7 +229,7 @@ fn drawPS1Composition(state: title.State, episode_name: []const u8, context: *co
                 const y = 166 + @as(i32, @intCast(i)) * 46;
                 context.numberText("{s} {d}: {s}", .{ if (state.slot == i) ">" else " ", i + 1, entry.name.text() }, 64, y, 17, if (state.slot == i) .gold else .ray_white);
                 if (entry.status == .ready or entry.status == .backup) {
-                    context.numberText("{s} Lv{d} | {s} | {d}:{d:0>2}{s}", .{ entry.leader, entry.level, entry.scene, entry.seconds / 3600, entry.seconds / 60 % 60, if (entry.status == .backup) " | Backup" else "" }, 84, y + 20, 12, .light_gray);
+                    context.numberText("{s} Lv{d} | {s} | {d}:{d:0>2}{s}", .{ entry.leaderName(), entry.level, entry.scene, entry.seconds / 3600, entry.seconds / 60 % 60, if (entry.status == .backup) " | Backup" else "" }, 84, y + 20, 12, .light_gray);
                 } else {
                     context.text(switch (entry.status) {
                         .empty => "Empty",
@@ -297,7 +297,7 @@ fn drawFallback(state: title.State, episode_name: []const u8, context: *const ui
                 const y = 186 + @as(i32, @intCast(i)) * 64;
                 context.numberText("{s} {d}: {s}", .{ if (state.slot == i) ">" else " ", i + 1, entry.name.text() }, 70, y, 19, if (state.slot == i) .gold else .ray_white);
                 if (entry.status == .ready or entry.status == .backup) {
-                    context.numberText("{s} Lv{d} | {s} | {d}:{d:0>2}{s}", .{ entry.leader, entry.level, entry.scene, entry.seconds / 3600, entry.seconds / 60 % 60, if (entry.status == .backup) " | Backup" else "" }, 88, y + 24, 13, .light_gray);
+                    context.numberText("{s} Lv{d} | {s} | {d}:{d:0>2}{s}", .{ entry.leaderName(), entry.level, entry.scene, entry.seconds / 3600, entry.seconds / 60 % 60, if (entry.status == .backup) " | Backup" else "" }, 88, y + 24, 13, .light_gray);
                 } else context.text(switch (entry.status) {
                     .empty => "Empty",
                     .future => "Newer version required",

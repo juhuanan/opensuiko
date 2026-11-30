@@ -240,7 +240,7 @@ pub const Asset = struct {
 };
 
 pub const Opened = struct {
-    parsed: std.json.Parsed(Asset),
+    parsed: @import("zon_load").Parsed(Asset),
 
     pub fn deinit(self: *Opened) void {
         self.parsed.deinit();
@@ -253,10 +253,15 @@ pub const Opened = struct {
 
 /// Parse and validate one packet.  A packet that has lost its disclosures, its
 /// blocked rows or a branch rule is refused rather than trusted.
-pub fn open(allocator: std.mem.Allocator, json: []const u8) !Opened {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, json, .{
-        .ignore_unknown_fields = true,
-    });
+pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !Opened {
+    return fromParsed(try @import("zon_load").parseWire(Asset, allocator, bytes, .{ .ignore_unknown_fields = true }));
+}
+
+pub fn openZon(allocator: std.mem.Allocator, bytes: []const u8) !Opened {
+    return fromParsed(try @import("zon_load").parseFromSlice(Asset, allocator, bytes, .{}));
+}
+
+fn fromParsed(parsed: @import("zon_load").Parsed(Asset)) !Opened {
     var opened = Opened{ .parsed = parsed };
     errdefer opened.deinit();
     try validate(opened.asset());

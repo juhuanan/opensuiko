@@ -311,7 +311,7 @@ fn applyFieldInteractions(state: *journey.State, closed_dialogue: ?field.Dialogu
 }
 
 pub fn episodeObjective(state: *const journey.State) ?[]const u8 {
-    if (journey.usesOpeningSeed(state.package.start_room) or state.packagedOpeningRoute() != null) return null;
+    if (!state.episode_objectives or state.packagedOpeningRoute() != null) return null;
     const story = state.combat.progress.story;
     if (story.forest_returned) return "Episode complete. Rest, shop, explore or save your party.";
     if (!story.heard_forest_warning) return "Speak to the villager northeast of the inn about the Great Forest.";

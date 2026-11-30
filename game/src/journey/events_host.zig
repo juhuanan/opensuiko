@@ -1,8 +1,8 @@
 //! Room-event binding, scripted battle/party/inventory mutations, and active event ticking.
 const std = @import("std");
 const item_ledger = @import("item_ledger");
-const roster = @import("../journey_roster.zig");
-const battle_flow = @import("../journey_battle.zig");
+const roster = @import("journey_roster");
+const battle_flow = @import("journey_battle");
 const party_session = @import("party_session");
 const field = @import("field");
 const field_events = @import("field_events");
@@ -13,8 +13,9 @@ const exploration = @import("exploration.zig");
 const modes = @import("modes.zig");
 
 pub fn roomEventBinding(state: *journey.State, rooms: *field_events.BattleRooms, binding: field_events.Binding) !field_events.Binding {
+    const host = (state.combat.integration orelse return error.MissingBattleIntegration).host;
     for (state.field_state.progress.party.items(), rooms.party[0..state.field_state.progress.party.len]) |member, *id| {
-        id.* = battle.IntegrationHost.characterIdByName(member.id) orelse return error.UnknownFieldEventPartyMember;
+        id.* = host.characterId(member.id) orelse return error.UnknownFieldEventPartyMember;
     }
     @memset(&rooms.character_levels, 0);
     if (state.party_catalog) |catalog| for (catalog.characters) |character| {
@@ -22,10 +23,10 @@ pub fn roomEventBinding(state: *journey.State, rooms: *field_events.BattleRooms,
         rooms.character_levels[character.source_character_id] = character.seed.level;
     };
     for (rooms.party[0..state.field_state.progress.party.len], 0..) |id, index|
-        rooms.character_levels[id] = state.combat.progress.party.at(index).level;
-    for (state.reserve_slots) |entry| if (entry) |slot| {
-        const owned = state.combat.progress.party.backing()[slot];
-        const id = battle.IntegrationHost.characterIdByName(owned.id) orelse return error.UnknownFieldEventPartyMember;
+        rooms.character_levels[id] = state.combat.characterAt(index).level;
+    for (state.roster.reserves) |entry| if (entry) |slot| {
+        const owned = state.combat.reserveMember(slot).owned;
+        const id = host.characterId(owned.member.id) orelse return error.UnknownFieldEventPartyMember;
         rooms.character_levels[id] = owned.level;
     };
     var carried_count: usize = 0;
@@ -35,8 +36,8 @@ pub fn roomEventBinding(state: *journey.State, rooms: *field_events.BattleRooms,
             rooms.carried_items[carried_count] = item.id.sourceId();
             carried_count += 1;
         };
-        inline for (comptime std.meta.fieldNames(@TypeOf(state.combat.progress.party.at(0).loadout))) |slot| {
-            if (@field(state.combat.progress.party.at(index).loadout, slot)) |gear| {
+        inline for (comptime std.meta.fieldNames(@TypeOf(state.combat.characterAt(0).loadout))) |slot| {
+            if (@field(state.combat.characterAt(index).loadout, slot)) |gear| {
                 const rules = state.combat.content.systems orelse return error.InvalidEquipment;
                 if (gear >= rules.equipment.len) return error.InvalidEquipment;
                 const id = std.meta.stringToEnum(field.items.Id, rules.equipment[gear].id) orelse return error.UnknownFieldEventItem;
@@ -90,7 +91,7 @@ pub fn attachFieldEvent(state: *journey.State, session: *field_events.Session, b
     try session.validate(binding.*);
     if (!session.busy()) return error.InactiveFieldEvent;
     if (session.instance) |*instance| {
-        if (instance.pendingBattle() != null and session.queuedBattle() == null) return error.InvalidFieldBattleReceipt;
+        if (instance.pendingBattle() != null and session.queuedBattle(binding.*) == null) return error.InvalidFieldBattleReceipt;
     }
     try checkScriptedBattleField(state, session, binding.*);
     state.field_event = .{ .session = session, .binding = binding };
@@ -104,12 +105,11 @@ fn checkScriptedBattleField(state: *const journey.State, event: *const field_eve
 pub fn beginScriptedBattle(state: *journey.State, event: *field_events.Session, binding: field_events.Binding) !void {
     if (state.field_event) |owner| if (owner.session != event) return error.ScriptedBattleFieldMismatch;
     try event.validate(binding);
-    const request = event.queuedBattle() orelse return error.MissingScriptedBattleRequest;
+    const request = event.queuedBattle(binding) orelse return error.MissingScriptedBattleRequest;
     try checkScriptedBattleField(state, event, binding);
-    const effect = event.instance.?.pendingEffect(binding.content) orelse return error.MissingScriptedBattleRequest;
-    if (effect.operation != .start_battle) return error.MissingScriptedBattleRequest;
+    const operation = event.pendingCombat(binding) orelse return error.MissingScriptedBattleRequest;
     var opening_battle = false;
-    switch (effect.operation.start_battle.launch) {
+    switch (operation.launch) {
         .war => |id| {
             const seed: u32 = @truncate(state.elapsed_ticks +% 1);
             try modes.startWarById(state, std.heap.page_allocator, id, if (seed == 0) 1 else seed);
@@ -125,16 +125,15 @@ pub fn beginScriptedBattle(state: *journey.State, event: *field_events.Session, 
             try battle_flow.beginCombat(state, encounter);
         },
     }
-    state.scripted_battle = .{ .owner = event, .request = event.takeBattle().?, .opening = opening_battle };
+    state.scripted_battle = .{ .owner = event, .request = event.takeBattle(binding).?, .opening = opening_battle };
 }
 
 pub fn resumeScriptedBattle(state: *journey.State, event: *field_events.Session, binding: field_events.Binding) !void {
     const active = state.scripted_battle orelse return error.MissingScriptedBattleRequest;
-    const result = active.confirmed orelse return error.ScriptedBattleNotReady;
     if (active.owner != event) return error.ScriptedBattleFieldMismatch;
-    const effect = (event.instance orelse return error.MissingScriptedBattleRequest).pendingEffect(binding.content) orelse return error.MissingScriptedBattleRequest;
-    if (effect.operation != .start_battle) return error.MissingScriptedBattleRequest;
-    const special_mode: ?journey.Mode = switch (effect.operation.start_battle.launch) {
+    const result = active.confirmed orelse return error.ScriptedBattleNotReady;
+    const operation = event.pendingCombat(binding) orelse return error.MissingScriptedBattleRequest;
+    const special_mode: ?journey.Mode = switch (operation.launch) {
         .war => .war,
         .duel => .duel,
         .ending => .ending,
@@ -149,9 +148,10 @@ pub fn resumeScriptedBattle(state: *journey.State, event: *field_events.Session,
         };
         if (state.mode != mode or !has_active) return error.ScriptedBattleNotReady;
         try checkScriptedBattleField(state, event, binding);
-        const story = try event.resumeBattleStory(binding, state.progress().story.scenario, active.request, result);
+        var next_field = state.stageField();
+        try event.resumeBattle(binding, &next_field, active.request, result);
         modes.deinitActiveModes(state);
-        state.setScenarioStory(story);
+        state.commitProgress(next_field.progress);
         state.scripted_battle = null;
         state.mode = .field;
         return;
@@ -163,8 +163,9 @@ pub fn resumeScriptedBattle(state: *journey.State, event: *field_events.Session,
     };
     if (state.mode != (if (result == .defeat) journey.Mode.defeat else journey.Mode.battle) or state.combat.phase != phase) return error.ScriptedBattleNotReady;
     try checkScriptedBattleField(state, event, binding);
-    const story = try event.resumeBattleStory(binding, state.progress().story.scenario, active.request, result);
-    state.setScenarioStory(story);
+    var next_field = state.stageField();
+    try event.resumeBattle(binding, &next_field, active.request, result);
+    state.commitProgress(next_field.progress);
     if (result == .victory and active.opening) state.route.noteOpeningBattle(.victory_returned);
     state.scripted_battle = null;
     battle_flow.returnFromBattle(state, result == .victory);
@@ -195,7 +196,7 @@ pub noinline fn admitRoomEvent(state: *journey.State, input: field.Input, select
         for (binding.population.entities) |entity| {
             if (entity.trigger != .interaction or entity.event.status != .resolved) continue;
             const point = binding.interactionPosition(entity.source_order, actors) orelse continue;
-            if (!field.interactionReaches(&entry, state.package, point.x, point.y)) continue;
+            if (!field.interactionReaches(entry, state.package, point.x, point.y)) continue;
             rooms.session = field_events.Session.beginInteraction(rooms.active_binding, entry, serial, entity.source_order, construction) catch |err| switch (err) {
                 error.IneligibleFieldInteraction, error.UnavailableFieldInteraction, error.EventConditionFalse => continue,
                 else => return err,
@@ -222,7 +223,6 @@ pub fn validateScenePartyChanges(state: *const journey.State) !void {
         for (program.commands) |command| {
             if (command.kind == .party_select) {
                 if (state.party_catalog == null or state.party_bindings == null) return error.MissingPartyCatalogue;
-                if (state.party_backing == null or state.party_backing.?.len < 6) return error.MissingPartyBacking;
                 if (state.combat.integrationHost() == null) return error.MissingBattleIntegration;
                 continue;
             }
@@ -238,12 +238,12 @@ pub fn validateScenePartyChanges(state: *const journey.State) !void {
     };
 }
 
-fn prepareSceneInventory(combat: *const battle.State, member: usize, edit: field.game_state.event_runtime.InventoryEdit) !?field.items.Inventory {
-    var inventory = combat.progress.party.at(member).inventory;
+fn prepareSceneInventory(state: *const journey.State, member: usize, edit: field.game_state.event_runtime.InventoryEdit) !?field.items.Inventory {
+    var inventory = state.combat.progress.party.at(member).inventory;
     if (edit.take) |name| {
         const id = std.meta.stringToEnum(field.items.Id, name) orelse return error.InvalidItem;
         const slot = for (inventory.slots[0..inventory.count()], 0..) |item, index| {
-            if (item.?.id == id and !combat.itemEquipped(member, index)) break index;
+            if (item.?.id == id and !state.combat.itemEquipped(member, index)) break index;
         } else return null;
         inventory.remove(slot);
     }
@@ -331,45 +331,46 @@ noinline fn commitScenePartyEffect(state: *journey.State, owner: journey.ActiveF
     const rooms = state.room_battles orelse return error.FieldEventBlocked;
     if (owner.session != &rooms.session or owner.binding != &rooms.active_binding) return error.FieldEventBlocked;
     const binding = owner.binding.*;
-    if (try owner.session.pendingPartyEdit(binding)) |effect| {
+    if (try owner.session.pendingPartyEdit(binding)) |pending| {
+        const effect = pending.operation;
         var story = state.field_state.progress.story.scenario orelse return error.MissingSourceStoryState;
-        if (effect.kind == .party_gain_experience or effect.kind == .party_lose_experience) {
+        if (effect == .party_gain_experience or effect == .party_lose_experience) {
             if (state.combat.replay_draws != null) return error.InvalidCharacterGrowth;
-            var members: [6]battle.Member = undefined;
+            var members: [battle.Party.roster_capacity]battle.Member = undefined;
             const count = state.combat.partyCount();
-            state.combat.progress.party.copyTo(members[0..count]);
-            var next = state.combat.*;
-            next.progress.party = .init(members[0..count]);
-            next.setFormation(state.combat.formationOrder());
-            try next.sceneExperience(effect.kind == .party_gain_experience);
+            var next = state.combat;
+            next.progress.party = state.combat.progress.party.stage(&members);
+            try next.sceneExperience(effect == .party_gain_experience);
             try owner.session.acknowledgePartyEdit(binding, true, &story);
             for (0..count) |index| state.combat.setOwnedMember(index, next.ownedMember(index));
             state.combat.random = next.random;
-        } else if (effect.kind == .advance_character) {
-            var advances = effect.level_advances.?;
-            if (effect.add_hero_level == true) {
+            state.syncProgressToField();
+        } else if (effect == .advance_character) {
+            const advance = effect.advance_character;
+            var advances = advance.level_advances;
+            if (advance.add_hero_level == true) {
                 const hero_level = for (state.combat.progress.party.items(), 0..) |member, index| {
-                    if (std.mem.eql(u8, member.id, "hero")) break state.combat.progress.party.at(index).level;
+                    if (std.mem.eql(u8, member.id, "hero")) break state.combat.characterAt(index).level;
                 } else return error.InvalidCharacterGrowth;
                 advances = @min(advances +| hero_level, 99);
             }
-            const growth = try roster.prepareGrowth(state, effect.character.?, advances);
+            const growth = try roster.prepareGrowth(state, advance.character, advances);
             try owner.session.acknowledgePartyEdit(binding, true, &story);
             roster.commitGrowth(state, growth);
-        } else if (effect.kind == .warehouse_deposit) {
-            const id = effect.character.?;
+        } else if (effect == .warehouse_deposit) {
+            const id = effect.warehouse_deposit;
             const equipment = (state.combat.content.systems orelse return error.InvalidSystems).equipment;
             const catalogue = state.shared_item_catalogue orelse return error.MissingSharedItemCatalogue;
             const active = for (state.combat.progress.party.items(), 0..) |member, index| {
                 if (std.mem.eql(u8, member.id, id)) break @as(?usize, index);
             } else null;
-            const reserve = if (active == null) for (state.reserve_slots[0..state.reserveCount()]) |entry| {
-                const member = &state.combat.progress.party.backing()[entry.?];
-                if (std.mem.eql(u8, member.id, id)) break member;
+            const reserve = if (active == null) for (state.roster.reserves) |entry| {
+                const slot = entry orelse break null;
+                if (std.mem.eql(u8, state.combat.progress.party.backing()[slot].id, id)) break slot;
             } else null else null;
             if (active != null or reserve != null) {
-                const owned = if (active) |index| state.combat.ownedMember(index) else reserve.?.*;
-                var inventory = owned.inventory;
+                const owned = if (active) |index| state.combat.ownedMember(index) else state.combat.reserveMember(reserve.?).owned;
+                var inventory = owned.member.inventory;
                 var storage = state.combat.progress.storage;
                 var slot = inventory.count();
                 while (slot > 0) {
@@ -389,31 +390,54 @@ noinline fn commitScenePartyEffect(state: *journey.State, owner: journey.ActiveF
                 if (active) |index| {
                     state.combat.progress.party.at(index).inventory = inventory;
                 } else {
-                    reserve.?.inventory = inventory;
+                    state.combat.progress.party.backing()[reserve.?].inventory = inventory;
                 }
                 state.combat.progress.storage = storage;
+                state.syncProgressToField();
             } else try owner.session.acknowledgePartyEdit(binding, true, &story);
-        } else if (effect.kind == .shared_inventory_edit) {
-            const inventory = try prepareSharedInventory(state, effect.inventory.?);
-            try owner.session.acknowledgePartyEdit(binding, inventory != null, &story);
-            if (inventory) |next| state.shared_items = next;
+        } else if (effect == .shared_inventory) {
+            const edit = effect.shared_inventory;
+            if (try prepareSharedInventory(state, edit)) |next| {
+                try owner.session.acknowledgePartyEdit(binding, true, &story);
+                state.shared_items = next;
+            } else if (edit.take != null and edit.give == null and
+                std.meta.stringToEnum(field.items.Id, edit.take.?) != null)
+            {
+                const hand_in: ?struct { member: usize, inventory: field.items.Inventory } =
+                    for (0..state.combat.partyCount()) |member| {
+                        if (try prepareSceneInventory(state, member, edit)) |inventory| {
+                            break .{ .member = member, .inventory = inventory };
+                        }
+                    } else null;
+                try owner.session.acknowledgePartyEdit(binding, hand_in != null, &story);
+                if (hand_in) |next| state.combat.progress.party.at(next.member).inventory = next.inventory;
+            } else {
+                try owner.session.acknowledgePartyEdit(binding, false, &story);
+            }
         } else {
+            const character_id = switch (effect) {
+                .member_inventory => |edit| edit.character,
+                .rune_grant => |grant| grant.character,
+                else => unreachable,
+            };
             const member = for (state.combat.progress.party.items(), 0..) |character, index| {
-                if (std.mem.eql(u8, character.id, effect.character.?)) break @as(?usize, index);
+                if (std.mem.eql(u8, character.id, character_id)) break @as(?usize, index);
             } else null;
-            if (effect.inventory) |edit| {
-                const inventory = if (member) |index| try prepareSceneInventory(state.combat, index, edit) else null;
+            if (effect == .member_inventory) {
+                const edit = effect.member_inventory.inventory;
+                const inventory = if (member) |index| try prepareSceneInventory(state, index, edit) else null;
                 try owner.session.acknowledgePartyEdit(binding, inventory != null, &story);
                 if (inventory) |next| state.combat.progress.party.at(member.?).inventory = next;
             } else {
                 const rules = state.combat.content.systems orelse return error.InvalidRune;
-                const rune = rules.runeIndex(effect.rune.?) orelse return error.InvalidRune;
+                const rune = rules.runeIndex(effect.rune_grant.rune) orelse return error.InvalidRune;
                 const slot: *?usize, var owned: battle.OwnedMember = if (member) |index|
-                    .{ &state.combat.progress.party.at(index).rune, state.combat.ownedMember(index) }
+                    .{ &state.combat.characterMut(index).rune, state.combat.ownedMember(index) }
                 else reserve: {
-                    for (state.reserve_slots[0..state.reserveCount()]) |entry| {
-                        const record = &state.combat.progress.party.backing()[entry.?];
-                        if (std.mem.eql(u8, record.id, effect.character.?)) break :reserve .{ &record.rune, record.* };
+                    for (state.roster.reserves) |entry| {
+                        const reserve_slot = entry orelse break;
+                        const record = state.combat.reserveMember(reserve_slot).owned;
+                        if (std.mem.eql(u8, record.member.id, character_id)) break :reserve .{ &state.combat.characters[reserve_slot].rune, record };
                     }
                     return error.InvalidMember;
                 };
@@ -434,7 +458,7 @@ noinline fn commitScenePartyEffect(state: *journey.State, owner: journey.ActiveF
         return;
     }
     const change = (try owner.session.pendingPartyChange(binding)) orelse return error.FieldEventBlocked;
-    if (change.kind == .party_dismiss) {
+    if (change == .party_dismiss) {
         if (binding.party.len != state.combat.partyCount()) return error.FieldEventPartyMismatch;
         const dismissal = try roster.preparePartyDismiss(state);
         const keep = binding.party[dismissal.keep];
@@ -450,26 +474,32 @@ noinline fn commitScenePartyEffect(state: *journey.State, owner: journey.ActiveF
         rooms.party = party_ids;
         rooms.active_binding.party = rooms.party[0..1];
         state.setScenarioStory(story);
+        state.syncProgressToField();
         return;
     }
-    const id = change.character.?;
+    const id = switch (change) {
+        .party_load => |id| id,
+        .party_join => |join| join.character,
+        .party_leave => |leave| leave.character,
+        else => unreachable,
+    };
     const host = state.combat.integrationHost() orelse return error.MissingBattleIntegration;
     const source_id = host.characterId(id) orelse return error.UnknownFieldEventPartyMember;
     var party_ids = rooms.party;
     var count = binding.party.len;
     var story = state.field_state.progress.story.scenario orelse return error.MissingSourceStoryState;
-    if (change.kind == .party_load and (count == 6 or std.mem.indexOfScalar(u8, binding.party, source_id) != null)) {
+    if (change == .party_load and (count == 6 or std.mem.indexOfScalar(u8, binding.party, source_id) != null)) {
         try owner.session.acknowledgePartyLoad(binding, source_id, party_ids[0..count], &story);
-    } else if (change.kind == .party_join or change.kind == .party_load) {
+    } else if (change == .party_join or change == .party_load) {
         const catalog = state.party_catalog orelse return error.MissingPartyCatalogue;
-        const backing = state.party_backing orelse return error.InvalidParty;
-        const join = try roster.preparePartyJoin(state, backing, catalog, state.party_bindings, id);
+        const join = try roster.preparePartyJoin(state, catalog, state.party_bindings, id);
         party_ids[count] = source_id;
-        if (change.kind == .party_load) {
+        if (change == .party_load) {
             try owner.session.acknowledgePartyLoad(binding, source_id, party_ids[0 .. count + 1], &story);
         } else try owner.session.acknowledgePartyChange(binding, count, party_ids[0 .. count + 1], &story);
-        roster.commitPartyJoin(state, backing, join);
-        if (change.level_advances) |advances| {
+        roster.commitPartyJoin(state, join);
+        const level_advances = if (change == .party_join) change.party_join.level_advances else null;
+        if (level_advances) |advances| {
             for (0..advances) |_| {
                 var rolls: [7]u15 = undefined;
                 for (&rolls) |*roll| roll.* = state.combat.roll();
@@ -477,7 +507,7 @@ noinline fn commitScenePartyEffect(state: *journey.State, owner: journey.ActiveF
             }
         }
         count += 1;
-    } else if (change.value == 1 and std.mem.indexOfScalar(u8, binding.party, source_id) == null) {
+    } else if (change.party_leave.allow_absent and std.mem.indexOfScalar(u8, binding.party, source_id) == null) {
         try owner.session.acknowledgePartyChange(binding, count, party_ids[0..count], &story);
     } else {
         const leave = try roster.preparePartyLeave(state, id);
@@ -496,18 +526,20 @@ noinline fn commitScenePartyEffect(state: *journey.State, owner: journey.ActiveF
     if (story.castle_tier != state.combat.progress.story.scenario.?.castle_tier)
         state.combat.progress.story.recruitment_tier = story.castle_tier;
     state.setScenarioStory(story);
+    state.syncProgressToField();
 }
 
 pub fn tickActiveFieldEvent(state: *journey.State, owner: journey.ActiveFieldEvent, input: pause.Input, consumed_action: bool) !pause.Effect {
     const binding = owner.binding.*;
     state.elapsed_ticks +|= 1;
     const before_entry = state.field_state.room_entries;
-    if (owner.session.queuedBattle() == null) {
+    if (owner.session.queuedBattle(binding) == null) {
         const old_entry = state.field_state.room_entries;
         const saved_field_facing = state.field_state.facing;
         var field_input = input.field;
         if (consumed_action) field_input.action = false;
         const result = try owner.session.tickField(binding, &state.field_state, field_input);
+        state.syncProgressFromField();
         if (owner.session.inn_payment_refused) {
             owner.session.inn_payment_refused = false;
             const message = if (state.field_state.inn_rules) |rules| rules.insufficient_funds else "Not enough bits to stay.";
@@ -523,6 +555,7 @@ pub fn tickActiveFieldEvent(state: *journey.State, owner: journey.ActiveFieldEve
                 if (wheel.startDraws() == 2) _ = random.random().int(u15);
                 try owner.session.acknowledgeWheelSpin(binding, &state.field_state, roll);
                 state.combat.random = random;
+                state.syncProgressFromField();
             } else try commitScenePartyEffect(state, owner);
         }
         if (old_entry == state.field_state.room_entries) {
@@ -535,7 +568,7 @@ pub fn tickActiveFieldEvent(state: *journey.State, owner: journey.ActiveFieldEve
                 if (owner.session.busy()) return error.PendingCrossingDeparture;
                 const receipt = owner.session.receipt orelse return error.MissingCrossingReceipt;
                 const program = binding.content.program(receipt.program) orelse return error.UnknownEventProgram;
-                state.auto_travel = try journey.travel.Active.begin(state.package, state.field_state, binding.population.source, program);
+                state.auto_travel = try journey.travel.Active.begin(state.package, state.field_state, binding, program);
             } else if (std.mem.eql(u8, state.package.rooms[state.field_state.room].id, journey.travel.source.world_room) and
                 state.field_state.progress.story.scenario.?.world_mode == 1)
             {
@@ -553,7 +586,7 @@ pub fn tickActiveFieldEvent(state: *journey.State, owner: journey.ActiveFieldEve
             try exploration.onRoomChange(state, scripted_world_exit);
         }
     }
-    if (owner.session.queuedGameplayRequest()) |request| switch (request) {
+    if (owner.session.queuedGameplayRequest(binding)) |request| switch (request) {
         .battle => try beginScriptedBattle(state, owner.session, binding),
         .dice => try journey.dice.begin(state),
         .party_selection => try journey.party_selection.begin(state),
@@ -593,6 +626,7 @@ pub fn tickActiveFieldEvent(state: *journey.State, owner: journey.ActiveFieldEve
             }
         }
         const effect = state.menu.tickWithArrival(state.package, &state.field_state, .{}, .immediate);
+        state.syncProgressFromField();
         return effect;
     }
     return .none;

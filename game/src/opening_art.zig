@@ -3,8 +3,8 @@ const field = @import("field");
 const audience = @import("opening_audience");
 pub const Character = struct { id: []const u8, clips: [4]struct { variant: u8, idle_frame: u8, flags: u8, frames: []const field.Frame } };
 pub const Portrait = struct { image: u8, rect: ?field.Rect };
-pub const Glyph = struct { character: []const u8, rect: ?field.Rect, advance: i16 };
-pub const WindowPiece = struct { role: enum { center, top_left, top_right, bottom_left, bottom_right, top, bottom, left, right }, rect: field.Rect };
+pub const Glyph = @import("ui_font").Glyph;
+pub const WindowPiece = @import("ui_font").WindowPiece;
 pub const SurfaceCell = struct { x: i32, y: i32, height: u8, walkable: bool, support: ?audience.Support };
 pub const Room = struct {
     id: []const u8,

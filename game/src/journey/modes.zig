@@ -113,7 +113,7 @@ pub fn tickDuel(state: *journey.State, up: bool, down: bool, confirm: bool) !voi
 
 pub fn startEnding(state: *journey.State, allocator: std.mem.Allocator) !void {
     if (state.mode != .field or state.active_duel != null or state.active_war != null or state.active_ending != null) return error.GameBusy;
-    var parsed = try endings.open(allocator, ending_data.json);
+    var parsed = try endings.openZon(allocator, ending_data.zon);
     errdefer parsed.deinit();
     var recruit_flags: [108]u8 = @splat(0);
     if (state.field_state.progress.story.scenario) |story| recruit_flags = roster.recruitFlags(story);

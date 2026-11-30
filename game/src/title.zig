@@ -66,14 +66,21 @@ pub const State = struct {
     yes: bool = false,
     hero_name_buf: [max_hero_name]u8 = .{ 'T', 'i', 'r', 0, 0, 0, 0, 0 },
     hero_name_len: usize = 3,
+    default_hero_name: []const u8 = "Tir",
     name_cursor_row: usize = 6,
     name_cursor_col: usize = 6,
     message: []const u8 = "",
     summaries: [slots.count]slots.Summary = slots.emptySummaries(),
 
     pub fn heroName(self: *const State) []const u8 {
-        if (self.hero_name_len == 0) return "Tir";
+        if (self.hero_name_len == 0) return self.default_hero_name;
         return self.hero_name_buf[0..self.hero_name_len];
+    }
+
+    pub fn setNamingDefault(self: *State, name: []const u8) void {
+        self.default_hero_name = name;
+        @memcpy(self.hero_name_buf[0..name.len], name);
+        self.hero_name_len = name.len;
     }
 
     pub fn bootWithMovies() State {
@@ -227,12 +234,7 @@ pub const State = struct {
                 if (self.hero_name_len > 0) self.hero_name_len -= 1;
                 return .none;
             }
-            if (self.hero_name_len == 0) {
-                self.hero_name_buf[0] = 'T';
-                self.hero_name_buf[1] = 'i';
-                self.hero_name_buf[2] = 'r';
-                self.hero_name_len = 3;
-            }
+            if (self.hero_name_len == 0) self.setNamingDefault(self.default_hero_name);
             self.phase = .playing;
             return .start_opening;
         }

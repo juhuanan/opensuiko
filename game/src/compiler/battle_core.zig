@@ -737,24 +737,24 @@ fn compileBattleToDir(
     var files = DiscFileCache.init(io, gpa, image, entries);
     defer files.deinit();
 
-    // Parse pose_families.json (attack bindings for late 25 characters)
+    // Read the attack binding projection of the shared native pose catalogue.
     var pf_attack_map = std.StringHashMap([]const usize).init(arena);
     {
-        const pf_parsed = try std.json.parseFromSlice(std.json.Value, arena, pose_families_bytes, .{});
-        const actors_arr = pf_parsed.value.object.get("actors").?.array.items;
-        for (actors_arr) |actor_val| {
-            const actor_obj = actor_val.object;
-            const id = actor_obj.get("id").?.string;
-            const bindings = actor_obj.get("bindings").?.array.items;
-            for (bindings) |b_val| {
-                const b_obj = b_val.object;
-                if (std.mem.eql(u8, b_obj.get("family").?.string, "attack") and
-                    std.mem.eql(u8, b_obj.get("state").?.string, "supported"))
-                {
-                    const anims_arr = b_obj.get("animations").?.array.items;
-                    const anims = try arena.alloc(usize, anims_arr.len);
-                    for (anims_arr, anims) |av, *dst| dst.* = @intCast(av.integer);
-                    try pf_attack_map.put(id, anims);
+        const PoseBindings = struct {
+            actors: []const struct {
+                id: []const u8,
+                bindings: []const struct {
+                    family: enum { idle, attack, hurt, miss, down, status_low_hp, critical, victory },
+                    state: enum { supported, blocked },
+                    animations: []const usize,
+                },
+            },
+        };
+        const poses = try zon.parseFromSliceLeaky(PoseBindings, arena, pose_families_bytes, .{ .ignore_unknown_fields = true });
+        for (poses.actors) |actor| {
+            for (actor.bindings) |binding| {
+                if (binding.family == .attack and binding.state == .supported) {
+                    try pf_attack_map.put(actor.id, binding.animations);
                     break;
                 }
             }

@@ -616,8 +616,12 @@ fn validRect(rect: Rect, width: i32, height: i32) !void {
 pub const ParsedPackage = zon_load.Parsed(Package);
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPackage {
+    return loadWithScratch(allocator, allocator, bytes);
+}
+
+pub fn loadWithScratch(allocator: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8) !ParsedPackage {
     if (bytes.len > Package.max_file_size) return error.PackageTooLarge;
-    const parsed = try zon_load.parseWire(Package, allocator, bytes, .{});
+    const parsed = try zon_load.parseWireWithScratch(Package, allocator, scratch, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;
@@ -674,6 +678,7 @@ pub const State = struct {
     local_flags: room_flags.State = .{},
     shown_props: u64 = 0,
     room_scenery: ?scenery.State = null,
+    ground_layer: ?u8 = null,
     wheel_state: ?wheel.Room = null,
     crossed_world_exit: bool = false,
     scene_ticks: u32 = 0,
@@ -734,6 +739,7 @@ pub const State = struct {
         self.local_flags.clear();
         self.shown_props = 0;
         self.room_scenery = null;
+        self.ground_layer = null;
         self.wheel_state = null;
         self.tile_variants = @splat(0);
         self.crossed_world_exit = false;
@@ -777,6 +783,18 @@ pub const State = struct {
         const dialogue = self.dialogue.?;
         self.dialogue = null;
         return .{ .room = self.room, .source = dialogue.source, .phase = dialogue.phase, .reason = reason };
+    }
+
+    pub fn updateGroundLayer(self: *State, scenery_model: ?scenery.Model, next: Point) void {
+        if (self.x == next.x and self.y == next.y) return;
+        self.ground_layer = if (scenery_model) |model| layer: {
+            const visit = if (self.room_scenery) |*value| value else null;
+            if (@abs(next.x - self.x) + @abs(next.y - self.y) != 8)
+                break :layer model.startingLayer(visit, next.x, next.y);
+            const current = self.ground_layer orelse model.startingLayer(visit, self.x, self.y);
+            const target = model.query(visit, @divFloor(next.x, 8), @divFloor(next.y, 8), current);
+            break :layer model.supportAfter(visit, .{ .layer = current }, target).layer;
+        } else null;
     }
 
     pub fn tickWithArrival(self: *State, package: Package, input: Input, ground: ?Ground, arrival: StepArrival) Update {
@@ -833,6 +851,7 @@ pub const State = struct {
         else
             canStand(room, scenery_state, next.x, next.y, ground);
         if (can_walk) {
+            self.updateGroundLayer(room.scenery_model, next);
             self.destination = next;
             self.remaining = package.step_ticks;
             self.walking = true;

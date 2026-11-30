@@ -4,7 +4,7 @@ const field = @import("field");
 const party = @import("party_session");
 const battle = @import("battle");
 const selector = party.selector;
-const presentation = @import("opening").presentation;
+const presentation = @import("field_presentation");
 
 pub const Characters = struct {
     characters: []const party.catalogue.Character,

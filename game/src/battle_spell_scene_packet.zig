@@ -68,11 +68,7 @@ pub const Packet = struct {
     }
 
     pub fn digest(self: Packet) ![32]u8 {
-        const bytes = try std.json.Stringify.valueAlloc(std.heap.page_allocator, self, .{});
-        defer std.heap.page_allocator.free(bytes);
-        var result: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(bytes, &result, .{});
-        return result;
+        return @import("content_identity").digest(self);
     }
 
     pub fn indexOf(self: Packet, id: []const u8) ?usize {

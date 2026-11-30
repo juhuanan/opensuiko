@@ -113,62 +113,38 @@ journey-assets: prepare
 	$(PYTHON) kit/tools/export_journey.py
 	$(PYTHON) kit/tools/export_world_battle.py --region c-actors
 
-run-journey: canonical-assets
-	cd game && ./zig-out/bin/suikoden-journey "$(CURDIR)/kit/work/build/canonical"
+CANONICAL_CONTENT ?= kit/work/build/canonical
+run-journey:
+	$(MAKE) build ZIG_BUILD_ARGS=build-journey
+	game/zig-out/bin/suikoden-journey "$(abspath $(CANONICAL_CONTENT))"
 
 opening-audio:
 	$(PYTHON) kit/tools/export_opening_audio.py
 
 canonical-assets:
-	cd game && $(ZIG) build build-journey --cache-dir "$(ZIG_LOCAL_CACHE_DIR)"
-	rm -rf kit/work/build/canonical
-	mkdir -p kit/work/build/canonical/battle kit/work/build/canonical/party
-	cp game/assets/party_session/catalogue.json kit/work/build/canonical/party/
-	cp game/assets/magic_actions/ownership_bindings.json kit/work/build/canonical/party/
-	mkdir -p kit/work/build/canonical/audio
-	rm -rf kit/work/build/audio-native
-	$(ZIG_BUILD) compile-audio -- --audio ../kit/work/build/audio-native/all ../kit/data/catalogs/extracted/iso_files.json
-	cp kit/work/build/audio-native/all/opening/audio.zon kit/work/build/canonical/audio/audio.json
-	cp kit/work/build/audio-native/all/opening/*.wav kit/work/build/canonical/audio/
-	cp kit/work/build/audio-native/all/battle/battle.zon kit/work/build/canonical/audio/battle.json
-	cp kit/work/build/audio-native/all/battle/battle.wav kit/work/build/canonical/audio/
-	cp kit/work/build/audio-native/all/battle/boss.wav kit/work/build/canonical/audio/
-	cp kit/work/build/audio-native/all/battle/victory.wav kit/work/build/canonical/audio/
-	cp kit/work/build/audio-native/all/battle/battle_provenance.zon kit/work/build/canonical/audio/battle_provenance.json
-	$(ZIG_BUILD) compile-defeat -- --defeat ../kit/work/build/audio-native/defeat ../kit/data/catalogs/extracted/iso_files.json
-	cp kit/work/build/audio-native/defeat/defeat.wav kit/work/build/canonical/audio/defeat.wav
-	cp kit/work/build/audio-native/defeat/defeat.zon kit/work/build/canonical/audio/defeat.json
-	cp kit/work/build/audio-native/defeat/defeat_provenance.zon kit/work/build/canonical/audio/defeat_provenance.json
-	$(ZIG_BUILD) compile-region -- --region ../kit/work/build/audio-native/region ../kit/data/catalogs/extracted/iso_files.json
-	cp kit/work/build/audio-native/region/region_bgm.zon kit/work/build/canonical/audio/region_bgm.json
-	rm -rf kit/work/build/canonical/audio/bgm
-	cp -R kit/work/build/audio-native/region/bgm kit/work/build/canonical/audio/bgm
-	$(ZIG_BUILD) assemble-package -- ../kit/work/build/opening/scene.json ../kit/work/build/canonical
-	$(PYTHON) kit/tools/compose_canonical_art.py --skip-title-movies
-	$(ZIG_BUILD) compile-ui-media -- title ../kit/work/build/canonical/.title-native
-	mv kit/work/build/canonical/.title-native/title kit/work/build/canonical/title
-	mv kit/work/build/canonical/.title-native/title-source.zon kit/work/build/canonical/title/
-	rmdir kit/work/build/canonical/.title-native
-	$(ZIG_BUILD) compile-ui-media -- movies ../kit/work/build/canonical/.movies-native
-	mv kit/work/build/canonical/.movies-native/video kit/work/build/canonical/video
-	mv kit/work/build/canonical/.movies-native/movies-source.zon kit/work/build/canonical/video/
-	rmdir kit/work/build/canonical/.movies-native
-	$(ZIG_BUILD) compile-duel-presentation -- ../kit/work/build/canonical/duel
-	cp kit/work/build/canonical/duel/duel/* kit/work/build/canonical/duel/
-	rm -rf kit/work/build/canonical/duel/duel
-	cp kit/work/build/journey/battle/* kit/work/build/canonical/battle/
-	$(PYTHON) kit/tools/export_opening_profiles.py
-	$(PYTHON) kit/tools/export_opening_field_package.py
-	$(PYTHON) kit/tools/room_battle_package.py kit/work/build/canonical \
-		game/assets/campaign/opening/field_events.json $(wildcard game/assets/campaign/opening/field_rooms/field_events.json)
-	$(ZIG_BUILD) compile-inn -- --field-zon ../kit/work/build/canonical/battle/field_events.json ../kit/work/build/canonical/battle/field_events.zon
-	rm kit/work/build/canonical/battle/field_events.json
-	if [ -d game/assets/campaign/opening/field_rooms ] || [ -f game/assets/campaign/opening/field_events.json ]; then game/zig-out/bin/suikoden-journey --check-content "$(CURDIR)/kit/work/build/canonical"; fi
+	@set -eu; \
+		mkdir -p kit/work/build kit/work/scratch; \
+		stage=$$(mktemp -d kit/work/build/canonical-build.XXXXXX); \
+		$(MAKE) canonical-native-candidate CANONICAL_NATIVE_OUT="$$stage/package"; \
+		mkdir kit/work/build/.canonical-publish-lock; \
+		trap 'rmdir kit/work/build/.canonical-publish-lock' EXIT; \
+		if [ -e kit/work/build/canonical ] || [ -L kit/work/build/canonical ]; then \
+			mv kit/work/build/canonical "$$stage/previous"; \
+		fi; \
+		if ! mv "$$stage/package" kit/work/build/canonical; then \
+			if [ -e "$$stage/previous" ] || [ -L "$$stage/previous" ]; then \
+				mv "$$stage/previous" kit/work/build/canonical; \
+			fi; \
+			exit 1; \
+		fi; \
+		if [ -e "$$stage/previous" ] || [ -L "$$stage/previous" ]; then \
+			echo "Previous generated package retained at $$stage/previous"; \
+		else rmdir "$$stage"; fi
 
 run-canonical: run-journey
 
 # Fresh headless package qualification; no Python tools or prebuilt journey
-# assets participate. Keep separate from the existing package until parity.
+# assets participate. Used directly for probes and by canonical-assets.
 CANONICAL_NATIVE_OUT ?= kit/work/scratch/canonical-native
 NATIVE_OUT := $(abspath $(CANONICAL_NATIVE_OUT))
 NATIVE_BUILD = $(ZIG_BUILD) -Doptimize=ReleaseSafe
@@ -179,26 +155,24 @@ canonical-native-candidate:
 		*) echo "Native output must be a new directory under kit/work/scratch or kit/work/build" >&2; exit 1;; \
 	esac
 	mkdir "$(NATIVE_OUT)"
+	cp game/assets/campaign/new_game.zon "$(NATIVE_OUT)/new_game.zon"
 	mkdir "$(NATIVE_OUT)/party"
-	cp game/assets/party_session/catalogue.json game/assets/magic_actions/ownership_bindings.json "$(NATIVE_OUT)/party/"
+	$(NATIVE_BUILD) compile-party-package -- assets/party_session/catalogue.json assets/magic_actions/ownership_bindings.json "$(NATIVE_OUT)/party"
 	$(NATIVE_BUILD) compile-room-art -- --room-art "$(NATIVE_OUT)"
 	$(NATIVE_BUILD) compile-battle-full -- --battle-full "$(NATIVE_OUT)/battle"
 	$(NATIVE_BUILD) compile-journey-encounters -- --journey-encounters "$(NATIVE_OUT)/room.zon" assets/campaign/journey_base.zon "$(NATIVE_OUT)/battle/trial.zon" "$(NATIVE_OUT)/battle/provenance.zon" "$(NATIVE_OUT)/journey.zon"
 	$(NATIVE_BUILD) compile-canonical-audio -- --canonical-audio "$(NATIVE_OUT)/audio"
-	mv "$(NATIVE_OUT)/audio/audio.zon" "$(NATIVE_OUT)/audio/audio.json"
-	mv "$(NATIVE_OUT)/audio/battle.zon" "$(NATIVE_OUT)/audio/battle.json"
-	mv "$(NATIVE_OUT)/audio/defeat.zon" "$(NATIVE_OUT)/audio/defeat.json"
-	mv "$(NATIVE_OUT)/audio/region_bgm.zon" "$(NATIVE_OUT)/audio/region_bgm.json"
 	$(NATIVE_BUILD) compile-dice-audio -- --dice-audio "$(NATIVE_OUT)/.dice-audio"
 	$(NATIVE_BUILD) compile-battle-sfx -- --battle-sfx "$(NATIVE_OUT)/.battle-sfx" --cues 0501,050c,0518,051a,051b,0570,0571,0572,1000
-	$(NATIVE_BUILD) merge-sfx -- --merge-sfx "$(NATIVE_OUT)/.dice-audio/sfx/battle_sfx.zon" "$(NATIVE_OUT)/.battle-sfx/battle_sfx.zon" "$(NATIVE_OUT)/audio/sfx/battle_sfx.json"
-	mv "$(NATIVE_OUT)/.dice-audio/dice.zon" "$(NATIVE_OUT)/audio/dice.json"
+	$(NATIVE_BUILD) merge-sfx -- --merge-sfx "$(NATIVE_OUT)/.dice-audio/sfx/battle_sfx.zon" "$(NATIVE_OUT)/.battle-sfx/battle_sfx.zon" "$(NATIVE_OUT)/.merged-sfx.zon"
+	mv "$(NATIVE_OUT)/.dice-audio/dice.zon" "$(NATIVE_OUT)/audio/"
 	mv "$(NATIVE_OUT)/.dice-audio/"*.wav "$(NATIVE_OUT)/audio/"
 	cp "$(NATIVE_OUT)/.dice-audio/sfx/"*.wav "$(NATIVE_OUT)/.battle-sfx/"*.wav "$(NATIVE_OUT)/audio/sfx/"
 	mv "$(NATIVE_OUT)/.dice-audio/dice_provenance.zon" "$(NATIVE_OUT)/audio/"
 	mv "$(NATIVE_OUT)/.dice-audio/sfx/battle_sfx.zon" "$(NATIVE_OUT)/audio/sfx/dice-source.zon"
 	mv "$(NATIVE_OUT)/.battle-sfx/battle_sfx.zon" "$(NATIVE_OUT)/audio/sfx/battle-source.zon"
-	rm "$(NATIVE_OUT)/.dice-audio/sfx/"*.wav "$(NATIVE_OUT)/.battle-sfx/"*.wav "$(NATIVE_OUT)/audio/sfx/battle_sfx.zon"
+	rm "$(NATIVE_OUT)/.dice-audio/sfx/"*.wav "$(NATIVE_OUT)/.battle-sfx/"*.wav
+	mv -f "$(NATIVE_OUT)/.merged-sfx.zon" "$(NATIVE_OUT)/audio/sfx/battle_sfx.zon"
 	rmdir "$(NATIVE_OUT)/.dice-audio/sfx" "$(NATIVE_OUT)/.dice-audio" "$(NATIVE_OUT)/.battle-sfx"
 	$(NATIVE_BUILD) compile-dice-art -- --dice-art "$(NATIVE_OUT)/dice"
 	$(NATIVE_BUILD) compile-field -- --field "$(NATIVE_OUT)/battle/field_events.zon" "$(NATIVE_OUT)/canonical_field_art.zon" assets/campaign/field_policy.zon
@@ -214,6 +188,7 @@ canonical-native-candidate:
 	mv "$(NATIVE_OUT)/.movies-native/video" "$(NATIVE_OUT)/video"
 	mv "$(NATIVE_OUT)/.movies-native/movies-source.zon" "$(NATIVE_OUT)/video/"
 	rmdir "$(NATIVE_OUT)/.movies-native"
+	@test -z "$$(find "$(NATIVE_OUT)" -type f -name '*.json' -print)" || { echo "Canonical content must not ship JSON artifacts" >&2; exit 1; }
 	$(ZIG_BUILD) build-journey
 	game/zig-out/bin/suikoden-journey --check-content "$(NATIVE_OUT)"
 
@@ -743,7 +718,13 @@ test-room: room-assets
 test: test-game test-kit test-world
 
 .PHONY: check
-check: canonical-assets
+.PHONY: check-research
+check:
+	$(MAKE) build ZIG_BUILD_ARGS=build-journey
+	game/zig-out/bin/suikoden-journey --check-content "$(abspath $(CANONICAL_CONTENT))"
+	game/zig-out/bin/suikoden-journey --war-check
+
+check-research: canonical-assets
 	git diff --check
 	$(MAKE) test-ledger-compiler
 	$(PYTHON) -m py_compile kit/tools/check_journey_package.py kit/tools/compose_canonical_art.py kit/tools/export_opening_profiles.py kit/tools/export_opening_field_package.py kit/tools/export_va2_battle.py kit/tests/test_campaign_docs.py kit/tests/test_runtime_boundaries.py kit/tests/test_startup_diagnostics.py kit/tools/event_vm_semantics.py kit/tools/event_vm_effects.py kit/tools/event_vm_evidence.py

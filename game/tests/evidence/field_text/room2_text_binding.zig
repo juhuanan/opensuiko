@@ -4,7 +4,7 @@ const std = @import("std");
 const slots = @import("native_slots.zig");
 const dialogue = @import("field_dialogue");
 const room = @import("room2_text.zig");
-const destination_data = @import("opening_assets").destination;
+const destination_data = @import("field_text_data").destination;
 
 const Packet = struct {
     va1_source: struct { sha256: []const u8 },

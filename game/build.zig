@@ -137,9 +137,11 @@ pub fn build(b: *std.Build) !void {
         .{ "world_graph_data", "assets/world_graph.zig" },
         .{ "package_host_data", "assets/package_host.zig" },
         .{ "opening_assets", "assets/campaign/opening.zig" },
+        .{ "field_text_data", "assets/campaign/field_text_data.zig" },
         .{ "middle_assets", "assets/campaign/middle.zig" },
         .{ "final_assets", "assets/campaign/final.zig" },
         .{ "ending_data", "assets/ending_data.zig" },
+        .{ "new_game_data", "assets/campaign/new_game_data.zig" },
         .{ "party_data", "assets/party_session/catalogue.zig" },
         .{ "route_data", "assets/routes/region_b_vb6_c.zig" },
         .{ "opening_data", "assets/opening.zig" },
@@ -163,6 +165,7 @@ pub fn build(b: *std.Build) !void {
         .{ "inn_zon", "assets/inn_zon.zig", &.{"inn_content"} },
         .{ "campaign_content_zon", "assets/campaign/content_zon.zig", &.{} },
         .{ "audio_route", "src/audio_route.zig", &.{"zon_load"} },
+        .{ "content_identity", "src/content_identity.zig", &.{} },
         .{ "menu_layout", "src/menu_layout.zig", &.{} },
         .{ "settings", "src/settings.zig", &.{} },
         .{ "journey_clock", "src/journey_frame/clock.zig", &.{} },
@@ -173,7 +176,7 @@ pub fn build(b: *std.Build) !void {
         .{ "opening_audio", "src/opening_audio/root.zig", &.{"zon_load"} },
         .{ "movement_batch", "src/movement_batch.zig", &.{} },
         .{ "area_host", "src/area_host/root.zig", &.{ "field_effect_data", "wheel_data", "event_runtime" } },
-        .{ "fade", "src/opening/fade.zig", &.{} },
+        .{ "fade", "src/field_fade.zig", &.{} },
         .{ "opening_save_policy", "src/opening/save_policy.zig", &.{} },
         .{ "fixed_q12", "src/fixed_q12.zig", &.{} },
         .{ "battle_camera", "src/battle_camera.zig", &.{ "battle_sin_cos_data", "fixed_q12" } },
@@ -189,23 +192,23 @@ pub fn build(b: *std.Build) !void {
         .{ "combat_systems", "src/combat_systems/root.zig", &.{ "validation", "combat_systems_data", "fixed_q12", "zon_load" } },
         .{ "game", "src/battle_menu.zig", &.{"combat_systems"} },
         .{ "campaign_policies", "src/campaign_policies/root.zig", &.{ "battle_rules", "campaign_policies_data" } },
-        .{ "battle_systems", "src/battle_systems/root.zig", &.{ "battle_rules", "validation", "campaign_policies", "battle_systems_data" } },
+        .{ "battle_systems", "src/battle_systems/root.zig", &.{ "battle_rules", "validation", "campaign_policies", "battle_systems_data", "zon_load" } },
         .{ "field", "src/field.zig", &.{ "game_state", "field_movement", "field_services", "field_interaction", "field_dialogue", "inn_zon", "inn_content", "validation", "event_runtime", "area_host", "route_coordinates", "zon_load" } },
         .{ "ui_font", "src/ui_font.zig", &.{ "field", "zon_load" } },
         .{ "ui", "src/ui.zig", &.{ "raylib", "ui_font", "field" } },
-        .{ "world", "src/world.zig", &.{ "battle_rules", "world_data", "field" } },
-        .{ "save_file", "src/save_file.zig", &.{"field"} },
+        .{ "world", "src/world.zig", &.{ "battle_rules", "world_data", "field", "zon_load" } },
+        .{ "save_file", "src/save_file.zig", &.{ "field", "zon_load" } },
         .{ "battle_rewards", "src/battle_rewards.zig", &.{"field"} },
         .{ "battle_status", "src/battle_status.zig", &.{ "battle_rules", "battle_systems" } },
         .{ "battle_damage", "src/battle_damage.zig", &.{ "battle_rules", "zon_load" } },
         .{ "battle_presentation_flow", "src/battle_presentation_flow.zig", &.{"combat_systems"} },
         .{ "battle_turn", "src/battle_turn.zig", &.{ "battle_rules", "field", "battle_damage" } },
-        .{ "battle", "src/battle.zig", &.{ "character", "field", "game", "validation", "battle_rules", "battle_rewards", "battle_status", "battle_damage", "battle_presentation_flow", "battle_turn", "battle_camera", "combat_systems", "battle_systems", "zon_load" } },
-        .{ "combat_session", "src/combat_session/session.zig", &.{ "battle", "battle_rules", "battle_systems" } },
+        .{ "battle", "src/battle.zig", &.{ "character", "field", "game", "validation", "battle_rules", "battle_rewards", "battle_status", "battle_damage", "battle_presentation_flow", "battle_turn", "battle_camera", "combat_systems", "battle_systems", "zon_load", "content_identity" } },
+        .{ "combat_session", "src/combat_session/session.zig", &.{ "battle", "battle_rules", "battle_systems", "content_identity" } },
         .{ "combat_world_gate", "src/combat_session/world_gate.zig", &.{ "combat_session", "battle", "world" } },
         .{ "pause_menu", "src/pause_menu.zig", &.{ "field", "battle", "audio_route" } },
         .{ "world_field", "src/world_field.zig", &.{ "world", "field" } },
-        .{ "world_battle", "src/world_battle.zig", &.{ "world", "world_field", "battle", "combat_session", "combat_world_gate", "world_battle_data", "battle_systems", "zon_load" } },
+        .{ "world_battle", "src/world_battle.zig", &.{ "world", "world_field", "battle", "combat_session", "combat_world_gate", "world_battle_data", "battle_systems", "zon_load", "content_identity" } },
         .{ "world_view", "src/world_view.zig", &.{ "world", "field", "world_art_data", "zon_load" } },
         .{ "demo_batch", "src/demo_batch.zig", &.{ "battle", "field" } },
         .{ "opening_events", "src/opening_events.zig", &.{ "opening_event_data", "zon_load" } },
@@ -216,23 +219,26 @@ pub fn build(b: *std.Build) !void {
         .{ "field_ast", "src/compiler/field_ast.zig", &.{ "event_runtime", "route_coordinates", "scene_population" } },
         .{ "scene_dispatch", "src/scene_dispatch.zig", &.{ "scene_population", "event_runtime", "validation", "zon_load" } },
         .{ "field_actors", "src/field_actors.zig", &.{ "event_runtime", "field_motion", "scene_population" } },
-        .{ "room2_text", "src/opening/room2_text/root.zig", &.{ "opening_assets", "field_dialogue", "event_runtime" } },
-        .{ "descriptor_release", "src/opening/descriptor_release.zig", &.{"movement_batch"} },
-        .{ "hero_descriptor", "src/opening/hero_descriptor.zig", &.{"field_motion"} },
+        .{ "room2_text", "tests/evidence/field_text/root.zig", &.{ "field_text_data", "field_dialogue", "event_runtime" } },
+        .{ "descriptor_release", "src/field_actor/descriptor_release.zig", &.{"movement_batch"} },
+        .{ "hero_descriptor", "src/field_actor/hero_descriptor.zig", &.{"field_motion"} },
         .{ "opening_routes", "src/opening/routes.zig", &.{"event_runtime"} },
         .{ "draw_record_queue", "src/draw_record_queue.zig", &.{"event_runtime"} },
         .{ "opening_town", "src/opening/town.zig", &.{"event_runtime"} },
         .{ "opening_dungeon", "src/opening/dungeon.zig", &.{ "event_runtime", "opening_assets" } },
         .{ "opening_battle", "src/opening/battle.zig", &.{ "event_runtime", "battle", "combat_session" } },
         .{ "field_party", "src/field_party/root.zig", &.{"field"} },
-        .{ "opening_records", "src/opening/records/root.zig", &.{ "field", "field_party", "opening_assets" } },
-        .{ "field_events", "src/field_events.zig", &.{ "field", "event_runtime", "scene_population", "field_motion", "field_actors", "field_dialogue", "room2_text", "movement_batch", "descriptor_release", "hero_descriptor", "scene_dispatch", "field_events_data", "audience_data", "fade", "field_party", "audio_route", "zon_load" } },
-        .{ "opening", "src/opening.zig", &.{ "field", "opening_events", "opening_audience", "opening_data", "zon_load" } },
+        .{ "opening_records", "tests/evidence/opening_records/root.zig", &.{ "field", "field_party", "opening_assets" } },
+        .{ "field_events", "src/field_events.zig", &.{ "field", "event_runtime", "scene_population", "field_motion", "field_actors", "field_dialogue", "movement_batch", "descriptor_release", "hero_descriptor", "scene_dispatch", "field_events_data", "audience_data", "fade", "field_party", "audio_route", "zon_load", "content_identity" } },
+        .{ "new_game", "src/new_game.zig", &.{ "field", "zon_load" } },
+        .{ "field_audio", "src/field_audio.zig", &.{"zon_load"} },
+        .{ "field_presentation", "src/field_presentation.zig", &.{ "field", "field_dialogue" } },
+        .{ "opening", "src/opening.zig", &.{ "field", "new_game", "opening_events", "opening_audience", "opening_data", "field_audio", "field_presentation", "ui_font", "zon_load" } },
         .{ "opening_start", "src/opening/start.zig", &.{ "battle_rules", "zon_load" } },
         .{ "opening_ledger", "src/campaign/opening_ledger.zig", &.{"opening_assets"} },
         .{ "recruitment", "src/recruitment.zig", &.{"character"} },
         .{ "party_session", "src/party_session/session.zig", &.{ "character", "game_state", "field", "recruitment", "combat_systems", "party_data" } },
-        .{ "party_content", "src/party_content.zig", &.{"party_session"} },
+        .{ "party_content", "src/party_content.zig", &.{ "party_session", "zon_load" } },
         .{ "opening_party", "src/opening/party/root.zig", &.{ "party_session", "character", "opening_records" } },
         .{ "item_ledger", "src/item_ledger/root.zig", &.{ "character", "field", "party_session", "zon_load" } },
         .{ "route_transitions", "src/route_transitions.zig", &.{ "event_runtime", "validation", "route_coordinates", "zon_load" } },
@@ -251,26 +257,27 @@ pub fn build(b: *std.Build) !void {
 
     const top_modules = [_]ModSpec{
         .{ "hq", "src/hq/root.zig", &.{ "owner_state_hq", "battle", "field", "party_session", "event_runtime", "scene_population", "validation", "campaign_policies", "optional_game_contracts", "hq_data", "zon_load" } },
-        .{ "platform_recovery", "src/platform_recovery/root.zig", &.{ "pause_menu", "opening", "field", "zon_load" } },
-        .{ "package_host", "src/package_host/root.zig", &.{ "validation", "package_host_data", "hq", "pause_menu" } },
+        .{ "platform_recovery", "src/platform_recovery/root.zig", &.{ "pause_menu", "field_audio", "field", "zon_load" } },
+        .{ "journey_manifest", "src/journey_manifest.zig", &.{} },
+        .{ "package_host", "src/package_host/root.zig", &.{ "validation", "package_host_data", "hq", "pause_menu", "zon_load", "journey_manifest" } },
         .{ "route", "src/campaign/route.zig", &.{"field"} },
         .{ "journey_travel", "src/journey_travel.zig", &.{ "field", "world", "travel_modes", "travel", "travel_data" } },
         .{ "journey_roster", "src/journey_roster.zig", &.{ "character", "field", "party_session" } },
-        .{ "journey_save", "src/journey_save.zig", &.{ "character", "field", "campaign_policies", "pause_menu", "route", "campaign_state", "hq_state", "save_file", "journey_travel", "field_actors", "journey_roster" } },
+        .{ "journey_save", "src/journey_save.zig", &.{ "character", "field", "campaign_policies", "pause_menu", "route", "campaign_state", "hq_state", "save_file", "journey_travel", "field_actors", "journey_roster", "zon_load", "battle" } },
         .{ "journey_battle", "src/journey_battle.zig", &.{ "character", "battle", "campaign_policies", "field" } },
-        .{ "war_session", "src/war_session.zig", &.{"war"} },
+        .{ "war_session", "src/war_session.zig", &.{ "war", "zon_load" } },
         .{ "war_content", "src/war_content.zig", &.{ "war_data", "zon_load" } },
         .{ "war_view", "src/war_view.zig", &.{ "war", "war_content", "war_data" } },
         .{ "war_view_platform", "src/war_view_platform.zig", &.{ "raylib", "war", "war_view", "ui" } },
         .{ "war_audio_platform", "src/war_audio_platform.zig", &.{ "raylib", "war_content" } },
-        .{ "war_mode", "src/war_mode.zig", &.{ "raylib", "raylib_app", "war", "war_session", "war_content", "war_view", "war_view_platform", "war_audio_platform", "war_scenarios_data", "war_manifest_data" } },
+        .{ "war_mode", "src/war_mode.zig", &.{ "raylib", "raylib_app", "war", "war_session", "war_content", "war_view", "war_view_platform", "war_scenarios_data", "war_manifest_data", "zon_load" } },
         .{ "endings", "src/endings.zig", &.{"zon_load"} },
-        .{ "chapters", "src/chapters/root.zig", &.{ "event_runtime", "duel", "war", "war_session", "item_ledger", "party_session", "hq", "battle", "field", "endings", "zon_load" } },
-        .{ "journey", "src/journey.zig", &.{ "character", "campaign_state", "hq_state", "hq", "opening", "opening_events", "field", "field_events", "field_dialogue", "battle", "pause_menu", "recruitment", "party_session", "route", "journey_save", "journey_roster", "journey_battle", "audio_route", "item_ledger", "dice_presentation", "travel_modes", "journey_travel", "item_overload_data", "duel", "war", "war_session", "war_scenarios_data", "endings", "ending_data", "zon_load" } },
+        .{ "chapters", "tests/evidence/chapters/root.zig", &.{ "event_runtime", "duel", "war", "war_session", "item_ledger", "party_session", "hq", "battle", "field", "endings", "zon_load" } },
+        .{ "journey", "src/journey.zig", &.{ "character", "campaign_state", "hq_state", "hq", "new_game", "field", "field_events", "field_dialogue", "field_presentation", "ui_font", "battle", "pause_menu", "recruitment", "party_session", "route", "journey_save", "journey_roster", "journey_battle", "audio_route", "item_ledger", "dice_presentation", "travel_modes", "journey_travel", "item_overload_data", "duel", "war", "war_session", "war_scenarios_data", "endings", "ending_data", "zon_load" } },
         .{ "party_host", "src/party_session/host.zig", &.{ "character", "game_state", "party_session" } },
-        .{ "journey_content", "src/journey_content.zig", &.{ "field", "field_events", "battle", "journey", "journey_battle", "ui_font", "item_ledger", "campaign_policies_data", "hq_data", "audio_route", "dice_presentation", "world_view", "zon_load" } },
+        .{ "journey_content", "src/journey_content.zig", &.{ "field", "field_events", "battle", "journey", "journey_battle", "ui_font", "item_ledger", "campaign_policies_data", "hq_data", "audio_route", "dice_presentation", "world_view", "zon_load", "journey_manifest", "pause_menu" } },
         .{ "engine", "src/engine.zig", &.{"journey"} },
-        .{ "journey_boot", "src/journey_boot.zig", &.{ "field", "battle", "engine", "journey", "journey_content", "opening", "opening_data", "party_content", "package_host", "save_file" } },
+        .{ "journey_boot", "src/journey_boot.zig", &.{ "field", "battle", "engine", "journey", "journey_content", "new_game", "party_content", "package_host", "save_file", "audio_route", "field_audio" } },
         .{ "journey_persistence", "src/journey_persistence.zig", &.{ "engine", "pause_menu" } },
         .{ "journey_frame", "src/journey_frame.zig", &.{ "journey_clock", "journey_content", "field", "battle", "pause_menu", "raylib", "raylib_app", "platform_recovery", "journey_persistence", "journey", "journey_boot", "game", "audio_route", "ui", "menu_layout", "battle_camera", "world_view", "world", "war_content", "war_view", "war_view_platform", "war_manifest_data", "endings", "zon_load" } },
         .{ "opening_launch", "src/campaign/opening_launch.zig", &.{ "opening_start", "opening_assets", "opening", "opening_events", "opening_audience", "field", "field_events", "opening_destination", "opening_save_policy", "opening_dungeon", "opening_battle", "opening_party" } },
@@ -293,6 +300,18 @@ pub fn build(b: *std.Build) !void {
     // Compile the native runtime and views during headless checks without executing a window loop.
     test_step.dependOn(&journey_exe.step);
 
+    const party_packager = b.addRunArtifact(b.addExecutable(.{
+        .name = "suikoden-party-package",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/compiler/party_package_main.zig"),
+            .target = b.graph.host,
+            .optimize = optimize,
+            .imports = r.imports(&.{"party_content"}),
+        }),
+    }));
+    party_packager.addPassthruArgs();
+    b.step("compile-party-package", "Lower source-pinned party witnesses to package ZON").dependOn(&party_packager.step);
+
     const package_assembler = b.addExecutable(.{
         .name = "suikoden-package-assembler",
         .root_module = b.createModule(.{
@@ -304,7 +323,7 @@ pub fn build(b: *std.Build) !void {
     });
     const run_package_assembler = b.addRunArtifact(package_assembler);
     run_package_assembler.addPassthruArgs();
-    b.step("assemble-package", "Assemble the canonical base content package without the game launcher").dependOn(&run_package_assembler.step);
+    b.step("assemble-package", "Rebuild the historical scene-based reference package").dependOn(&run_package_assembler.step);
 
     const bundle_tool = b.addExecutable(.{
         .name = "suikoden-bundle-macos",
@@ -312,12 +331,13 @@ pub fn build(b: *std.Build) !void {
             .root_source_file = b.path("src/bundle_macos.zig"),
             .target = b.graph.host,
             .optimize = optimize,
+            .imports = r.imports(&.{ "journey_manifest", "zon_load" }),
         }),
     });
     const run_bundle_tool = b.addRunArtifact(bundle_tool);
     run_bundle_tool.addPassthruArgs();
     b.step("bundle-macos", "Assemble, sign and verify a private macOS candidate").dependOn(&run_bundle_tool.step);
-    _ = r.addTest(test_step, "src/bundle_macos.zig", &.{}, false);
+    _ = r.addTest(test_step, "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" }, false);
 
     const replay = b.addExecutable(.{
         .name = "simulation-replay",
@@ -352,7 +372,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(test_step, "tests/scene_population.zig", &.{ "scene_population", "event_runtime", "pause_menu" }, true);
     _ = r.addTest(test_step, "tests/duel.zig", &.{"duel"}, false);
     _ = r.addTest(test_step, "tests/room_package.zig", &.{ "field", "save_file", "pause_menu" }, false);
-    _ = r.addTest(test_step, "tests/journey_content.zig", &.{ "journey_content", "journey", "battle", "field", "party_content", "party_session", "party_data", "journey_boot", "event_runtime", "ui_font", "pause_menu" }, false);
+    _ = r.addTest(test_step, "tests/journey_content.zig", &.{ "journey_content", "journey", "battle", "field", "party_content", "party_session", "party_data", "journey_boot", "event_runtime", "ui_font", "pause_menu", "opening" }, false);
     _ = r.addTest(test_step, "tests/root.zig", &.{ "game", "field", "battle", "save_file", "pause_menu", "journey", "journey_clock", "party_session", "party_data", "opening", "opening_events", "opening_audience", "demo_batch", "audio_route", "ui_font", "battle_camera", "dice_presentation", "campaign", "campaign_policies_data" }, false);
     _ = r.addTest(test_step, "tests/route_transitions.zig", &.{ "route_transitions", "event_runtime" }, true);
     _ = r.addTest(test_step, "tests/scene_dispatch.zig", &.{ "scene_dispatch", "scene_population", "event_runtime" }, true);
@@ -360,12 +380,25 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(test_step, "tests/war_content.zig", &.{"war_content"}, true);
     const embedded_war_tests = b.step("test-embedded-war", "Validate the rules, manifest and resource pool selected for runtime embedding");
     _ = r.addTest(embedded_war_tests, "tests/war_embedded.zig", &.{ "war", "war_content", "war_scenarios_data", "war_manifest_data" }, false);
-    _ = r.addTest(test_step, "tests/war_session.zig", &.{ "war", "war_session" }, true);
+    _ = r.addTest(test_step, "tests/war_session.zig", &.{ "war", "war_session", "zon_load" }, true);
     _ = r.addTest(test_step, "tests/war_view.zig", &.{ "war", "war_content", "war_view" }, true);
 
-    _ = r.addTest(b.step("test-settings", "Check ZON settings persistence and legacy JSON fallback"), "tests/settings.zig", &.{"settings"}, false);
+    _ = r.addTest(b.step("test-settings", "Check ZON settings persistence"), "tests/settings.zig", &.{"settings"}, false);
     const zon_tests = b.step("test-zon-data", "Check ZON data and the native inn extractor");
-    _ = r.addTest(zon_tests, "tests/zon_data.zig", &.{"field"}, false);
+    _ = r.addTest(zon_tests, "tests/zon_data.zig", &.{ "field", "new_game", "new_game_data", "world" }, false);
+    const setup_zon_deps = &.{ "combat_systems", "field_events", "combat_systems_data", "field_events_data", "zon_load", "battle_systems", "battle_systems_data", "package_host", "journey_manifest" };
+    _ = r.addTest(zon_tests, "tests/setup_zon.zig", setup_zon_deps, false);
+    const emit_setup_zon = b.addRunArtifact(b.addExecutable(.{
+        .name = "emit-setup-zon",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/setup_zon.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = r.imports(setup_zon_deps),
+        }),
+    }));
+    emit_setup_zon.addPassthruArgs();
+    b.step("emit-setup-zon", "Convert pinned reference data into typed setup ZON for review").dependOn(&emit_setup_zon.step);
     _ = r.addTest(zon_tests, "src/compiler/inn.zig", &.{"inn_content"}, false);
 
     const compiler_tests = b.step("test-compiler", "Check the native disc reader, LZSS decoder, JSON writer, text decoder and duel compiler");
@@ -564,7 +597,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(b.step("test-hq-launch", "Check the production HQ context entry point"), "tests/hq/launch.zig", &.{"hq"}, false);
     _ = r.addTest(b.step("test-hq-session", "Check the production HQ constructor"), "tests/hq/session.zig", &.{"hq_session"}, false);
 
-    _ = r.addTest(campaign_test, "tests/opening_suite.zig", &.{ "field", "battle", "pause_menu", "event_runtime", "opening_audience", "room2_text", "opening_assets", "opening_audio", "movement_batch", "descriptor_release", "hero_descriptor", "opening_routes", "palace_fade", "opening_town", "draw_record_queue", "opening_dungeon", "opening_battle", "combat_session", "opening_records", "area_host", "opening_party", "party_session", "party_data", "party_content", "opening_destination", "travel", "opening_collision", "field_actors", "field_events", "opening_ledger", "route", "opening_package", "journey", "journey_content", "journey_boot", "field_dialogue" }, false);
+    _ = r.addTest(campaign_test, "tests/opening_suite.zig", &.{ "field", "battle", "pause_menu", "event_runtime", "opening", "opening_audience", "room2_text", "opening_assets", "opening_audio", "movement_batch", "descriptor_release", "hero_descriptor", "opening_routes", "palace_fade", "opening_town", "draw_record_queue", "opening_dungeon", "opening_battle", "combat_session", "opening_records", "area_host", "opening_party", "party_session", "party_data", "party_content", "opening_destination", "travel", "opening_collision", "field_actors", "field_events", "opening_ledger", "route", "opening_package", "journey", "journey_content", "journey_boot", "field_dialogue" }, false);
     _ = r.addTest(campaign_test, "tests/campaign_policies_suite.zig", &.{ "campaign_policies", "campaign_policies_data", "battle_rules", "battle", "field", "party_session", "item_ledger", "world", "world_view", "zon_load" }, true);
     _ = r.addTest(campaign_test, "tests/travel_suite.zig", &.{ "travel", "travel_data", "event_runtime", "pause_menu", "campaign_policies", "world", "field_actors", "opening_audience", "scene_dispatch", "scene_population", "zon_load" }, true);
     _ = r.addTest(campaign_test, "tests/battle_systems_suite.zig", &.{ "battle_systems", "battle_systems_data", "battle_rules", "battle_status", "campaign_policies", "battle", "world_battle", "world", "field", "combat_session" }, true);

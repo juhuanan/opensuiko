@@ -2,7 +2,7 @@
 //!
 //! The layout mirrors the owner the runtime already uses: the save directory is
 //! `save_file.defaultDirectory` (`$HOME/Library/Application Support/Suikoden
-//! Zig` on macOS) and `journey_main` reads `settings.json` from the same
+//! Zig` on macOS) and `journey_main` reads `settings.zon` from the same
 //! directory.  This module declares that layout, validates it, and proves the
 //! candidate can create it without touching anything outside it.
 const std = @import("std");

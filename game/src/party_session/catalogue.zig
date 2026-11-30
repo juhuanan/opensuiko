@@ -37,6 +37,15 @@ pub const OwnershipBindings = struct {
     ted: struct { character_id: []const u8, source_character_id: u32, source_rune_id: u8, rune_id: []const u8, display_name: []const u8, locked: bool },
 };
 const binding_digest = "f969285b96ba396adb3f1cc9b0f2a2c2001662c5433b7b3c441db8847fbb7eb2";
+const source_roster_digest = "32c43243829886c69de039789bb76cf3be1a630cfdb50fed5c19967bebeb948a";
+
+pub fn validateBindings(value: OwnershipBindings) !void {
+    if (!std.mem.eql(u8, value.roster_content_sha256, source_roster_digest) or
+        !std.mem.eql(u8, value.schema, "suikoden-magic-ownership-bindings/1") or
+        !std.mem.eql(u8, value.ted.character_id, "ted") or value.ted.source_character_id != 108 or
+        value.ted.source_rune_id != 32 or !std.mem.eql(u8, value.ted.rune_id, "masked_rune_32") or
+        !std.mem.eql(u8, value.ted.display_name, "??????") or !value.ted.locked) return error.InvalidBindings;
+}
 
 /// The binding digest covers the exact D file bytes; its roster hash covers the
 /// exact B file bytes. C's canonical-JSON hashes are a separate host check.
@@ -48,11 +57,8 @@ pub fn decodeBindings(allocator: std.mem.Allocator, bytes: []const u8, roster_by
     const parsed = try std.json.parseFromSlice(OwnershipBindings, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     std.crypto.hash.sha2.Sha256.hash(roster_bytes, &hash, .{});
-    if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), parsed.value.roster_content_sha256) or
-        !std.mem.eql(u8, parsed.value.schema, "suikoden-magic-ownership-bindings/1") or
-        !std.mem.eql(u8, parsed.value.ted.character_id, "ted") or parsed.value.ted.source_character_id != 108 or
-        parsed.value.ted.source_rune_id != 32 or !std.mem.eql(u8, parsed.value.ted.rune_id, "masked_rune_32") or
-        !std.mem.eql(u8, parsed.value.ted.display_name, "??????") or !parsed.value.ted.locked) return error.InvalidBindings;
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), parsed.value.roster_content_sha256)) return error.InvalidBindings;
+    try validateBindings(parsed.value);
     return parsed;
 }
 pub const Materialized = character_domain.OwnedCharacter;
@@ -61,12 +67,16 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(
     if (bytes.len > 1024 * 1024) return error.CatalogueTooLarge;
     const parsed = try std.json.parseFromSlice(Catalogue, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer parsed.deinit();
-    if (!std.mem.eql(u8, parsed.value.schema, "suikoden-party-source-facts/1") or parsed.value.characters.len != character_domain.max_owned) return error.InvalidCatalogue;
-    for (parsed.value.characters, 0..) |character, i| {
-        if (character.id.len == 0 or character.name.len == 0) return error.InvalidCatalogue;
-        for (parsed.value.characters[0..i]) |other| if (std.mem.eql(u8, character.id, other.id)) return error.InvalidCatalogue;
-    }
+    try validateCatalogue(parsed.value);
     return parsed;
+}
+
+pub fn validateCatalogue(value: Catalogue) !void {
+    if (!std.mem.eql(u8, value.schema, "suikoden-party-source-facts/1") or value.characters.len != character_domain.max_owned) return error.InvalidCatalogue;
+    for (value.characters, 0..) |character, i| {
+        if (character.id.len == 0 or character.name.len == 0) return error.InvalidCatalogue;
+        for (value.characters[0..i]) |other| if (std.mem.eql(u8, character.id, other.id)) return error.InvalidCatalogue;
+    }
 }
 
 pub fn materialize(rules: character_domain.Rules, catalog: Catalogue, id: []const u8) !Materialized {

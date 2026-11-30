@@ -18,6 +18,7 @@ const battle_unites = @import("battle_unites.zig");
 const field = @import("field.zig");
 const field_art_input = @import("field_art_input.zig");
 const field_ast = @import("field_ast.zig");
+const field_identity = @import("identity.zig");
 const field_events = @import("field_events");
 const zon_fmt = @import("zon_fmt.zig");
 const zon_load = @import("zon_load");
@@ -471,10 +472,8 @@ const FieldPackagePolicy = struct {
     opening_world_exits: []const field_events.BattleRooms.ProgramRef,
 };
 
-fn fieldPacketZon(arena: std.mem.Allocator, bytes: []const u8, policy: ?FieldPackagePolicy) ![]const u8 {
-    var parsed = try std.json.parseFromSlice(std.json.Value, arena, bytes, .{});
-    defer parsed.deinit();
-    var packet = try field_ast.lower(field_events.BattleRooms.Packet, arena, parsed.value);
+fn fieldPacketZon(arena: std.mem.Allocator, source: std.json.Value, policy: ?FieldPackagePolicy) ![]const u8 {
+    var packet = try field_ast.lower(field_events.BattleRooms.Packet, arena, source);
     if (policy) |rules| {
         for ([_][]const field_events.BattleRooms.ProgramRef{ rules.opening_battles, rules.opening_world_exits }) |refs| {
             for (refs) |ref| {
@@ -501,7 +500,9 @@ fn fieldPacketZon(arena: std.mem.Allocator, bytes: []const u8, policy: ?FieldPac
 fn lowerFieldPacket(init: std.process.Init, arena: std.mem.Allocator, input: []const u8, output: []const u8) !void {
     const ctx = compilerContext(init, arena);
     const bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, input, arena, .limited(64 * 1024 * 1024));
-    const zon = try fieldPacketZon(arena, bytes, null);
+    const parsed = try std.json.parseFromSlice(std.json.Value, arena, bytes, .{});
+    defer parsed.deinit();
+    const zon = try fieldPacketZon(arena, parsed.value, null);
     var file = try std.Io.Dir.cwd().createFile(ctx.io, output, .{});
     defer file.close(ctx.io);
     try file.writeStreamingAll(ctx.io, zon);
@@ -523,7 +524,7 @@ fn compileFieldFromDisc(init: std.process.Init, arena: std.mem.Allocator, output
     const wheel_root = if (art_path != null) std.fs.path.dirname(art) orelse "../kit/work/build/canonical" else "../kit/work/build/canonical";
     const wheel = try field.loadWheelMedia(ctx.io, arena, wheel_root);
     const art_index = try field_art_input.load(arena, art_bytes, std.mem.endsWith(u8, art, ".zon"));
-    const bytes = try field.compile(ctx.io, arena, &image, catalog_bytes, art_index, ledger_bytes, wheel, report_blockers);
+    const source = try field.compile(ctx.io, arena, &image, catalog_bytes, art_index, ledger_bytes, wheel, report_blockers);
     const zon_only = std.mem.endsWith(u8, output_path, ".zon");
     if (policy_path != null and !zon_only) return error.FieldPolicyRequiresZonOutput;
     const policy = if (policy_path) |path| try zon_load.parseFromSliceLeaky(
@@ -532,12 +533,13 @@ fn compileFieldFromDisc(init: std.process.Init, arena: std.mem.Allocator, output
         try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, arena, .limited(64 * 1024)),
         .{},
     ) else null;
-    const payload = if (zon_only) try fieldPacketZon(arena, bytes, policy) else bytes;
+    const payload = if (zon_only) try fieldPacketZon(arena, source, policy) else try field_identity.emitCompact(arena, source);
     var file = try std.Io.Dir.cwd().createFile(ctx.io, output_path, .{});
     defer file.close(ctx.io);
     try file.writeStreamingAll(ctx.io, payload);
+    if (!zon_only) try file.writeStreamingAll(ctx.io, "\n");
     if (std.mem.endsWith(u8, output_path, ".json")) {
-        const zon = try fieldPacketZon(arena, bytes, null);
+        const zon = try fieldPacketZon(arena, source, null);
         const zon_path = try std.fmt.allocPrint(arena, "{s}.zon", .{output_path[0 .. output_path.len - 5]});
         var zon_file = try std.Io.Dir.cwd().createFile(ctx.io, zon_path, .{});
         defer zon_file.close(ctx.io);
@@ -636,7 +638,7 @@ fn compileBattleFromDisc(init: std.process.Init, arena: std.mem.Allocator, tail:
     const disc_path: ?[]const u8 = if (tail.len == 2) tail[1] else null;
     const ctx = compilerContext(init, arena);
     const catalog_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "../kit/data/catalogs/extracted/iso_files.json", arena, .limited(64 * 1024 * 1024));
-    const pose_families_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/combat_systems/pose_families.json", arena, .limited(64 * 1024 * 1024));
+    const pose_families_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/combat_systems/pose_families.zon", arena, .limited(64 * 1024 * 1024));
     const catalogue_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/party_session/catalogue.json", arena, .limited(16 * 1024 * 1024));
     const magic_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/magic_actions/catalogue.json", arena, .limited(16 * 1024 * 1024));
     var image = try disc.resolve(ctx, disc_path);

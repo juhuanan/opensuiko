@@ -4,9 +4,9 @@ const content = @import("war_content");
 
 test "embedded war rules and presentation validate and agree on scenario ordering" {
     const allocator = std.testing.allocator;
-    const rules = try war.load(allocator, @import("war_scenarios_data").json);
+    const rules = try war.load(allocator, @import("war_scenarios_data").zon);
     defer rules.deinit();
-    const manifest = try content.load(allocator, @import("war_manifest_data").json);
+    const manifest = try content.load(allocator, @import("war_manifest_data").zon);
     defer manifest.deinit();
 
     try std.testing.expectEqual(@as(usize, 9), rules.value.scenarios.len);

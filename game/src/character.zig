@@ -290,7 +290,7 @@ pub const Rules = struct {
         try member.validate();
         const template = self.profile(member.id) orelse return error.InvalidMember;
         if (member.max_hp > 9999 or (member.hp == 0) != (member.status == .unconscious) or
-            !std.mem.eql(u8, member.name, template.name) or owned_member.level == 0 or
+            (!std.mem.eql(u8, member.id, "hero") and !std.mem.eql(u8, member.name, template.name)) or owned_member.level == 0 or
             owned_member.level > 99 or owned_member.experience >= 1000) return error.InvalidMember;
         const stats = owned_member.stats;
         for ([_]u16{ stats.attack, stats.defense, stats.skill, stats.speed, stats.magic, stats.luck }) |value| {

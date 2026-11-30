@@ -475,8 +475,10 @@ fn soundsZonPayload(
     };
 }
 
+const DiceTrackId = enum { area_b, dice };
+
 const ZonDot8Track = struct {
-    id: []const u8,
+    id: DiceTrackId,
     path: []const u8,
     sample_rate: u32,
     frames: u64,
@@ -485,9 +487,9 @@ const ZonDot8Track = struct {
     sha256: ?[]const u8 = null,
 };
 
-fn dot8TrackZon(track: audio.Track) ZonDot8Track {
+fn dot8TrackZon(track: audio.Track) !ZonDot8Track {
     return .{
-        .id = track.id,
+        .id = std.meta.stringToEnum(DiceTrackId, track.id) orelse return error.InvalidDiceTrackId,
         .path = track.path,
         .sample_rate = track.sample_rate,
         .frames = track.frames,
@@ -858,7 +860,7 @@ pub fn compileDice(
 
     // Emit dice.zon (`suikoden-dice-audio/1`).
     var tracks_out: [exported_tracks.len]ZonDot8Track = undefined;
-    for (exported_tracks, &tracks_out) |exp, *dst| dst.* = dot8TrackZon(exp.track);
+    for (exported_tracks, &tracks_out) |exp, *dst| dst.* = try dot8TrackZon(exp.track);
     const dice_zon = try zon.stringifyAlloc(allocator, .{
         .schema = "suikoden-dice-audio/1",
         .tracks = &tracks_out,
@@ -988,8 +990,9 @@ pub fn compileFieldAudio(
         wavs.deinit(allocator);
     }
 
+    const FieldTrackId = enum { area_b, ruins, lakeshore, headquarters, founding, infiltration, mansion, wheel };
     const FieldTrackOut = struct {
-        id: []const u8,
+        id: FieldTrackId,
         path: []const u8,
         sample_rate: u32,
         frames: u64,
@@ -1006,7 +1009,7 @@ pub fn compileFieldAudio(
         const exp = try audio.exportResource(io, scratch, image, spec.name, row);
         const wav_hex = identity.sha256Hex(exp.wav_bytes);
         try field_tracks.append(scratch, .{
-            .id = exp.track.id,
+            .id = std.meta.stringToEnum(FieldTrackId, exp.track.id) orelse return error.InvalidFieldTrackId,
             .path = exp.track.path,
             .sample_rate = exp.track.sample_rate,
             .frames = exp.track.frames,
@@ -1027,7 +1030,7 @@ pub fn compileFieldAudio(
         errdefer xa.deinit(allocator);
 
         try field_tracks.append(scratch, .{
-            .id = "founding",
+            .id = .founding,
             .path = "founding.wav",
             .sample_rate = founding_xa_rate,
             .frames = xa.frames,
@@ -1051,7 +1054,7 @@ pub fn compileFieldAudio(
         const exp = try audio.exportResource(io, scratch, image, spec.name, row);
         const wav_hex = identity.sha256Hex(exp.wav_bytes);
         try field_tracks.append(scratch, .{
-            .id = exp.track.id,
+            .id = std.meta.stringToEnum(FieldTrackId, exp.track.id) orelse return error.InvalidFieldTrackId,
             .path = exp.track.path,
             .sample_rate = exp.track.sample_rate,
             .frames = exp.track.frames,
@@ -1217,6 +1220,8 @@ test "compileDice matches export_dice_audio.py byte-for-byte on live disc" {
     defer out.deinit(allocator);
 
     try std.testing.expect(std.mem.indexOf(u8, out.dice_zon, ".schema = \"suikoden-dice-audio/1\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.dice_zon, ".id = .area_b") != null);
+    try std.testing.expect(std.mem.indexOf(u8, out.dice_zon, ".id = .dice") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.sfx_zon, ".schema = \"suikoden-battle-sfx/4\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, out.provenance_zon, ".schema = \"suikoden-dice-audio-proof/1\"") != null);
 

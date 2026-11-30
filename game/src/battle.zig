@@ -315,7 +315,7 @@ pub const State = struct {
         const member = &self.progress.party.backing()[slot];
         member.* = record.owned.member;
         member.id = profile.id;
-        member.name = profile.name;
+        if (!std.mem.eql(u8, profile.id, "hero") or std.mem.eql(u8, profile.name, member.name)) member.name = profile.name;
         const data = &self.characters[slot];
         data.update(record.owned);
         data.extra = record.extra;
@@ -343,7 +343,7 @@ pub const State = struct {
         if (!std.mem.eql(u8, self.progress.party.at(index).id, owned.member.id)) member_state.extra = .{ .member_id = "" };
         self.progress.party.at(index).* = owned.member;
         self.progress.party.at(index).id = profile.id;
-        self.progress.party.at(index).name = profile.name;
+        if (!std.mem.eql(u8, profile.id, "hero") or std.mem.eql(u8, profile.name, owned.member.name)) self.progress.party.at(index).name = profile.name;
         member_state.update(owned);
     }
     pub fn weaponAugment(self: *const State, index: usize) systems.WeaponAugment {

@@ -132,19 +132,19 @@ pub const Data = struct {
         }
         return true;
     }
-    pub fn bindPresentation(self: Data, allocator: std.mem.Allocator, base: battle.Content, index: usize, members: battle.Party, formation: [6]u8) !struct { content: battle.Content, encounter: usize } {
+    pub fn bindPresentation(self: Data, _: std.mem.Allocator, base: battle.Content, index: usize, members: battle.Party, formation: [6]u8) !struct { content: battle.Content, encounter: usize } {
         const encounter = base.encounters[index];
         if (self.actor_content) |content| if (for (content.encounters, 0..) |entry, source_index| {
             if (std.mem.eql(u8, entry.id, encounter.id)) break @as(?usize, source_index);
         } else @as(?usize, null)) |source_index| {
             if ((!std.mem.eql(u8, self.schema, "suikoden-world-battle/28") and !std.mem.eql(u8, self.schema, "suikoden-world-battle/29") and !std.mem.eql(u8, self.schema, "suikoden-world-battle/30") and !std.mem.eql(u8, self.schema, "suikoden-world-battle/31")) or content.world_art != null or !content.presentation_ready) return error.InvalidWorldBattleData;
             try content.validate();
-            if (!try sameValue(allocator, encounter, content.encounters[source_index])) return error.InvalidWorldBattleData;
+            if (!try @import("content_identity").eql(encounter, content.encounters[source_index])) return error.InvalidWorldBattleData;
             // Appended source scenery preserves the base atlas and every party profile's coordinates.
             for (members.items()) |member| {
                 const original = base.partyProfile(member.id) orelse return error.InvalidWorldBattleData;
                 const supplied = content.partyProfile(member.id) orelse return error.InvalidWorldBattleData;
-                if (!try sameValue(allocator, original, supplied)) return error.WorldPartyArtMismatch;
+                if (!try @import("content_identity").eql(original, supplied)) return error.WorldPartyArtMismatch;
             }
             for (content.enemies) |enemy| {
                 var original = base.enemies[base.enemyIndex(enemy.id) orelse return error.InvalidWorldBattleData];
@@ -154,7 +154,7 @@ pub const Data = struct {
                     original.action_policy = .source_projectile;
                     original.front_projectile = null;
                 }
-                if ((enemy.action_policy != .source_melee and enemy.action_policy != .source_magic and enemy.action_policy != .source_projectile) or !try sameValue(allocator, original, enemy)) return error.InvalidWorldBattleData;
+                if ((enemy.action_policy != .source_melee and enemy.action_policy != .source_magic and enemy.action_policy != .source_projectile) or !try @import("content_identity").eql(original, enemy)) return error.InvalidWorldBattleData;
             }
             var result = content;
             result.party = base.party;
@@ -178,13 +178,6 @@ pub const Data = struct {
         return .{ .content = base, .encounter = index };
     }
 };
-fn sameValue(allocator: std.mem.Allocator, left: anytype, right: @TypeOf(left)) !bool {
-    const a = try std.json.Stringify.valueAlloc(allocator, left, .{});
-    defer allocator.free(a);
-    const b = try std.json.Stringify.valueAlloc(allocator, right, .{});
-    defer allocator.free(b);
-    return std.mem.eql(u8, a, b);
-}
 fn checkActorBindings(state: battle.State, content: battle.Content, encounter: usize) !void {
     var checked = state;
     checked.content = content;

@@ -1,11 +1,27 @@
 //! Assemble and verify a private canonical macOS candidate without Python.
 const std = @import("std");
+const zon = @import("zon_load");
+const manifest = @import("journey_manifest");
 const Allocator = std.mem.Allocator;
 const Dir = std.Io.Dir;
 const Io = std.Io;
 const Digest = [64]u8;
-const Hashes = std.StringArrayHashMapUnmanaged(Digest);
-const version = "suikoden-journey-manifest/1";
+const BundleManifest = struct {
+    schema: []const u8,
+    status: []const u8,
+    executable: []const u8,
+    files: []const manifest.File,
+};
+const Receipt = struct {
+    schema: []const u8,
+    status: []const u8,
+    signature: []const u8,
+    executable_sha256: Digest,
+    manifest_sha256: Digest,
+    outside_repository_content_check: bool,
+    headless_content_check: bool,
+    persistence_check: []const u8,
+};
 
 const plist =
     \\<?xml version="1.0" encoding="UTF-8"?>
@@ -66,43 +82,17 @@ fn files(a: Allocator, io: Io, dir: Dir) ![][]const u8 {
     return paths.toOwnedSlice(a);
 }
 
-fn hashes(a: Allocator, io: Io, dir: Dir, paths: []const []const u8) !Hashes {
-    var result: Hashes = .{};
-    for (paths) |path| try result.put(a, path, try hash(dir, io, path));
+fn hashes(a: Allocator, io: Io, dir: Dir, paths: []const []const u8) ![]const manifest.File {
+    const result = try a.alloc(manifest.File, paths.len);
+    for (paths, result) |path, *entry| entry.* = .{ .path = path, .sha256 = try hash(dir, io, path) };
     return result;
 }
 
-fn json(a: Allocator, io: Io, dir: Dir, path: []const u8, value: anytype) !void {
-    try dir.writeFile(io, .{ .sub_path = path, .data = try std.json.Stringify.valueAlloc(a, value, .{ .whitespace = .indent_2 }) });
+fn writeZon(a: Allocator, io: Io, dir: Dir, path: []const u8, value: anytype) !void {
+    const bytes = try zon.stringifyAlloc(a, value);
+    if (@TypeOf(value) == manifest.Document and bytes.len > manifest.max_bytes) return error.NativeManifestTooLarge;
+    try dir.writeFile(io, .{ .sub_path = path, .data = bytes });
 }
-
-const Manifest = struct {
-    files: Hashes,
-
-    pub fn jsonStringify(self: Manifest, writer: anytype) !void {
-        try writer.beginObject();
-        try writer.objectField("schema");
-        try writer.write(version);
-        try writer.objectField("status");
-        try writer.write("candidate");
-        try writer.objectField("files");
-        try writer.write(FileDigests{ .files = self.files });
-        try writer.endObject();
-    }
-};
-
-const FileDigests = struct {
-    files: Hashes,
-
-    pub fn jsonStringify(self: FileDigests, writer: anytype) !void {
-        try writer.beginObject();
-        for (self.files.keys(), self.files.values()) |path, *digest| {
-            try writer.objectField(path);
-            try writer.write(digest);
-        }
-        try writer.endObject();
-    }
-};
 
 fn run(init: std.process.Init, cwd: Dir, args: []const []const u8, expected: ?[]const u8, log: *std.ArrayList(u8)) !void {
     const a = init.arena.allocator();
@@ -124,11 +114,12 @@ fn run(init: std.process.Init, cwd: Dir, args: []const []const u8, expected: ?[]
     }
 }
 
-fn expectUnchanged(before: Hashes, after: Hashes) !void {
-    if (before.count() != after.count()) return error.PersistenceCheckChangedFiles;
-    for (before.keys(), before.values()) |path, digest| {
-        const later = after.get(path) orelse return error.PersistenceCheckChangedFiles;
-        if (!std.mem.eql(u8, &digest, &later)) return error.PersistenceCheckChangedFiles;
+fn expectUnchanged(before: []const manifest.File, after: []const manifest.File) !void {
+    // Both digest lists inherit the same sorted traversal order from files().
+    if (before.len != after.len) return error.PersistenceCheckChangedFiles;
+    for (before, after) |earlier, later| {
+        if (!std.mem.eql(u8, earlier.path, later.path) or !std.mem.eql(u8, &earlier.sha256, &later.sha256))
+            return error.PersistenceCheckChangedFiles;
     }
 }
 
@@ -145,16 +136,18 @@ fn checkPersistence(init: std.process.Init, stage: Dir, stage_path: []const u8, 
     const before = try hashes(a, init.io, saves, paths);
     var slots: usize = 0;
     for (paths) |path| {
-        if (!std.mem.endsWith(u8, path, ".json")) continue;
+        if (!std.mem.endsWith(u8, path, ".zon")) continue;
         const backup = try std.fmt.allocPrint(a, "{s}.bak", .{path});
-        if (!before.contains(backup)) return error.PersistenceCheckMissingBackup;
+        for (paths) |candidate| {
+            if (std.mem.eql(u8, candidate, backup)) break;
+        } else return error.PersistenceCheckMissingBackup;
         slots += 1;
     }
     if (slots != 3) return error.PersistenceCheckMissingSlot;
     try run(init, outside, &.{ executable, "--check-persistence", "load", payload }, "OK: isolated persistence load across all three save slots", log);
     try expectUnchanged(before, try hashes(a, init.io, saves, try files(a, init.io, saves)));
     for (paths) |path| {
-        if (std.mem.endsWith(u8, path, ".json")) try saves.writeFile(init.io, .{ .sub_path = path, .data = "incomplete save\n" });
+        if (std.mem.endsWith(u8, path, ".zon")) try saves.writeFile(init.io, .{ .sub_path = path, .data = "incomplete save\n" });
     }
     const damaged = try hashes(a, init.io, saves, paths);
     try run(init, outside, &.{ executable, "--check-persistence", "recover", payload }, "OK: isolated persistence recover across all three save slots", log);
@@ -198,19 +191,24 @@ pub fn main(init: std.process.Init) !void {
     const paths = try files(a, io, source);
     var has_manifest = false;
     for (paths) |path| {
+        if (std.mem.endsWith(u8, path, ".json")) return error.JsonArtifactInNativeBundle;
         try source.copyFile(path, payload, path, io, .{ .make_path = true });
-        has_manifest = has_manifest or std.mem.eql(u8, path, "manifest.json");
+        has_manifest = has_manifest or std.mem.eql(u8, path, manifest.filename);
     }
-    if (!has_manifest) try json(a, io, payload, "manifest.json", Manifest{ .files = try hashes(a, io, payload, paths) });
+    if (!has_manifest) try writeZon(a, io, payload, manifest.filename, manifest.Document{
+        .schema = manifest.Document.version,
+        .status = "candidate",
+        .files = try hashes(a, io, payload, paths),
+    });
     try cwd.copyFile(args[3], app, "Contents/MacOS/Suikoden", io, .{ .make_path = true });
     try app.writeFile(io, .{ .sub_path = "Contents/Info.plist", .data = plist });
     try resources.writeFile(io, .{ .sub_path = "NOTICE.txt", .data = notice });
     try copyNotices(init, resources);
-    try json(a, io, resources, "bundle-manifest.json", .{
-        .schema = "suikoden-local-app/1",
+    try writeZon(a, io, resources, "bundle-manifest.zon", BundleManifest{
+        .schema = "suikoden-local-app/2",
         .status = "candidate",
         .executable = "Contents/MacOS/Suikoden",
-        .files = FileDigests{ .files = try hashes(a, io, resources, try files(a, io, resources)) },
+        .files = try hashes(a, io, resources, try files(a, io, resources)),
     });
     var log: std.ArrayList(u8) = .empty;
     try run(init, stage, &.{ "codesign", "--force", "--sign", "-", "--timestamp=none", app_path }, null, &log);
@@ -223,12 +221,12 @@ pub fn main(init: std.process.Init) !void {
     try stage.renamePreserve(name, parent, name, io);
     const stem = name[0 .. name.len - ".app".len];
     try parent.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}-content-check.log", .{stem}), .data = log.items });
-    try json(a, io, parent, try std.fmt.allocPrint(a, "{s}-receipt.json", .{stem}), .{
-        .schema = "suikoden-local-app-receipt/1",
+    try writeZon(a, io, parent, try std.fmt.allocPrint(a, "{s}-receipt.zon", .{stem}), Receipt{
+        .schema = "suikoden-local-app-receipt/2",
         .status = "candidate",
         .signature = "ad-hoc; codesign --verify --deep --strict passed",
         .executable_sha256 = try hash(app, io, "Contents/MacOS/Suikoden"),
-        .manifest_sha256 = try hash(resources, io, "bundle-manifest.json"),
+        .manifest_sha256 = try hash(resources, io, "bundle-manifest.zon"),
         .outside_repository_content_check = true,
         .headless_content_check = true,
         .persistence_check = "passed for all three primary and backup slots in separate processes",
@@ -261,17 +259,18 @@ fn copyNotices(init: std.process.Init, resources: Dir) !void {
     }
 }
 
-test "candidate manifest writes a flat map of hexadecimal digests" {
+test "candidate manifest round-trips typed file hashes" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var entries: Hashes = .{};
-    try entries.put(a, "field/room.png", @splat('a'));
-    const encoded = try std.json.Stringify.valueAlloc(a, Manifest{ .files = entries }, .{});
-    const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, encoded, .{});
-    try std.testing.expectEqualStrings(version, parsed.object.get("schema").?.string);
-    const expected: Digest = @splat('a');
-    try std.testing.expectEqualStrings(&expected, parsed.object.get("files").?.object.get("field/room.png").?.string);
+    const expected: manifest.Document = .{
+        .schema = manifest.Document.version,
+        .status = "candidate",
+        .files = &.{.{ .path = "field/room.png", .sha256 = @splat('a') }},
+    };
+    const encoded = try zon.stringifyAlloc(a, expected);
+    const parsed = try zon.parseFromSliceLeaky(manifest.Document, a, encoded, .{});
+    try std.testing.expectEqualDeep(expected, parsed);
     try std.testing.expect(!under("/candidate-other", "/candidate"));
     try std.testing.expect(under("/candidate/app", "/candidate"));
 }
