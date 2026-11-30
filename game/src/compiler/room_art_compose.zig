@@ -359,7 +359,54 @@ pub const FieldArtClip = struct {
 pub const CharacterClips = struct {
     id: []const u8,
     clips: [4]FieldArtClip,
+    walking: ?[4]CharacterClip = null,
+    resting: ?[4]FieldArtClip = null,
+    direction_count: u3 = 4,
+    party_graphic: bool = false,
 };
+
+fn restingPoses(scratch: std.mem.Allocator, data: []const u8, bind: area_art.NpcBinding, vram: *const area_art.PsxVram, packer: *area_art.RectPacker) !?[4]FieldArtClip {
+    const idle = area_art.descriptorSheet(data, bind.context, 0, 1) orelse return error.MissingWalkingFrame;
+    if (data[idle.sheet + 3] >= 48) return null;
+    var result: [4]FieldArtClip = undefined;
+    for (&result, 4..) |*frame, variant| {
+        const d: u8 = @intCast(variant);
+        const clip = area_art.descriptorSheet(data, bind.context, d, 0) orelse return error.MissingWalkingFrame;
+        if (data[clip.descriptor] != 1) return error.InvalidWalkingClip;
+        var pose = try area_art.renderNpcFrame(scratch, data, bind, vram, d, 0) orelse return error.MissingWalkingFrame;
+        defer pose.image.deinit(scratch);
+        frame.* = .{ .rect = try packer.add(pose.image, true), .anchor_x = pose.anchor_x, .anchor_y = pose.anchor_y, .ticks = pose.ticks };
+    }
+    return result;
+}
+
+fn walkingClips(allocator: std.mem.Allocator, scratch: std.mem.Allocator, data: []const u8, bind: area_art.NpcBinding, vram: *const area_art.PsxVram, packer: *area_art.RectPacker, poses: [4]FieldArtClip, direction_count: u3) ![4]CharacterClip {
+    var result: [4]CharacterClip = undefined;
+    for (&result, poses, 0..) |*clip, idle, variant| {
+        const d: u8 = @intCast(variant);
+        if (variant >= direction_count) {
+            clip.* = result[0];
+            clip.direction = @fromBackingInt(@intCast(variant));
+            continue;
+        }
+        const first = area_art.descriptorSheet(data, bind.context, d, 0) orelse return error.MissingWalkingFrame;
+        const count = data[first.descriptor];
+        if (count == 0 or count > 64) return error.InvalidWalkingClip;
+        const idle_frame: usize = @intFromBool(count > 1);
+        const frames = try allocator.alloc(area_art.ClipFrame, count);
+        for (frames, 0..) |*frame, i| {
+            if (i == idle_frame) {
+                frame.* = .{ .rect = idle.rect, .anchor_x = idle.anchor_x, .anchor_y = idle.anchor_y, .ticks = idle.ticks };
+            } else {
+                var pose = try area_art.renderNpcFrame(scratch, data, bind, vram, d, i) orelse return error.MissingWalkingFrame;
+                defer pose.image.deinit(scratch);
+                frame.* = .{ .rect = try packer.add(pose.image, true), .anchor_x = pose.anchor_x, .anchor_y = pose.anchor_y, .ticks = pose.ticks };
+            }
+        }
+        clip.* = .{ .direction = @fromBackingInt(@intCast(variant)), .idle_frame = idle_frame, .flags = data[first.descriptor + 1], .frames = frames };
+    }
+    return result;
+}
 
 /// Top-level `room.zon`. Required fields have no defaults: a default would
 /// make `stringifyCompactAlloc` drop the field, and it would also let an
@@ -442,10 +489,14 @@ pub fn compileToDir(
     // 1. Opening base atlas (4096-wide shelf) matching fresh export_opening_scene.py
     var opening_atlas = try area_art.ShelfAtlas.init(gpa, 4096, 4096);
     defer opening_atlas.deinit(gpa);
+    // The first opening shelf contains a tall map beside short sprites.
+    // Check every allocation against the space beneath those sprites.
+    const idle_region: area_art.PackRegion = .{ .x0 = 2048, .y0 = 128, .x1 = 4096, .y1 = 800 };
+    opening_atlas.reserved = idle_region;
 
     const shu_entry = try catalog.findEntry(entries, "DATA/04_PLAY/SHU.BIN");
     const shu_data = try image.extract(io, arena, shu_entry.lba, shu_entry.size);
-    const raw_player_clips = try area_art.heroClips(arena, shu_data, &opening_atlas);
+    const raw_player_clips = try area_art.playFieldClips(arena, shu_data, &opening_atlas);
     var player_clips: [4]CharacterClip = undefined;
     for (raw_player_clips, &player_clips) |c, *dst| {
         dst.* = .{
@@ -530,8 +581,8 @@ pub fn compileToDir(
     const ui_bytes = try zon_fmt.stringifyCompactAlloc(arena, placed_ui);
     try out_dir.writeFile(io, .{ .sub_path = "ui.zon", .data = ui_bytes });
 
-    // 2. Canonical shared atlas (4096x3572) + World A crop at (2816, 1908)
-    var canonical_atlas = try area_art.RgbaImage.init(gpa, 4096, 3572, .{ 0, 0, 0, 0 });
+    // Retain the original shared rectangles. Walking frames occupy the bottom band.
+    var canonical_atlas = try area_art.RgbaImage.init(gpa, 4096, 4096, .{ 0, 0, 0, 0 });
     defer canonical_atlas.deinit(gpa);
     canonical_atlas.paste(.{
         .width = cropped_open.width,
@@ -675,12 +726,17 @@ pub fn compileToDir(
         }
     }
 
-    // 5. Pack portraits (36) + idle NPC clips across all 585 rooms into canonical_atlas
+    // 5. Pack portraits (36) + idle NPC clips across the discovered rooms into canonical_atlas
     var packer = area_art.RectPacker.init(gpa, &canonical_atlas, &.{
         .{ .x0 = 1664, .y0 = 2869, .x1 = 4096, .y1 = 3572 },
         .{ .x0 = 2240, .y0 = 1940, .x1 = 2816, .y1 = 2804 },
     });
     defer packer.deinit();
+    var walk_packer = area_art.RectPacker.init(gpa, &canonical_atlas, &.{.{ .x0 = 0, .y0 = 3572, .x1 = 4096, .y1 = 4096 }});
+    defer walk_packer.deinit();
+    // Keep walking frame rectangles stable for resident snapshots from older packages.
+    var idle_packer = area_art.RectPacker.init(gpa, &canonical_atlas, &.{idle_region});
+    defer idle_packer.deinit();
 
     var portraits_list: std.ArrayList(Portrait) = .empty;
     var clips_list: std.ArrayList(CharacterClips) = .empty;
@@ -705,6 +761,9 @@ pub fn compileToDir(
 
     var packed_portraits: [256]bool = @splat(false);
     packed_portraits[8] = true;
+    var play_sources: [256]?catalog.PlayResource = @splat(null);
+    for (try catalog.loadPlayResources(io, arena, image, entries)) |resource| play_sources[resource.character_id] = resource;
+    var play_art: [256]?CharacterClips = @splat(null);
 
     for (discovered) |ref| {
         var scratch = std.heap.ArenaAllocator.init(gpa);
@@ -717,6 +776,22 @@ pub fn compileToDir(
         var mat = try area_art.loadSceneMaterials(ac.data, sec, &ac.lzss);
         defer mat.vram.deinit(ac.lzss.allocator);
         const binds = try area_art.loadNpcContexts(sa, ac.data, sec, &mat.vram, mat.slot_start, &ac.lzss);
+        const room_record = (try region.roomRecord(ac.data, ref.room)) orelse return error.MissingRoomRecord;
+        const width = try catalog.readU16(ac.data, sec) * 2;
+        const height = try catalog.readU16(ac.data, sec + 2) * 2;
+        var placed: std.StaticBitSet(256) = .empty;
+        var walkers: std.StaticBitSet(256) = .empty;
+        var animated: std.StaticBitSet(256) = .empty;
+        var proximity_walkers: std.StaticBitSet(256) = .empty;
+        for (try region.roomEntities(sa, ac.data, room_record)) |entity| {
+            if (entity.id >= 256) continue;
+            if (entity.constructsActor() and entity.x_half > 0 and entity.x_half < width and
+                entity.y_half > 0 and entity.y_half < height) placed.set(entity.id);
+            if (entity.animatesAtRest()) animated.set(entity.id);
+            if (!entity.wanderingResident()) continue;
+            walkers.set(entity.id);
+            if (entity.flags & 0x100 != 0) proximity_walkers.set(entity.id);
+        }
         const SortCid = struct {
             fn less(_: void, a: area_art.NpcBinding, b: area_art.NpcBinding) bool {
                 return a.cid < b.cid;
@@ -724,7 +799,10 @@ pub fn compileToDir(
         };
         std.mem.sort(area_art.NpcBinding, binds, {}, SortCid.less);
 
-        for (binds) |bind| {
+        var missing = placed;
+        for (binds) |original_bind| {
+            var bind = original_bind;
+            missing.unset(bind.cid);
             if (!packed_portraits[bind.cid]) {
                 if (portraitName(bind.cid)) |_| {
                     const ioff_opt = area_art.ptrAt(ac.data, bind.record + 4);
@@ -766,12 +844,53 @@ pub fn compileToDir(
                     break;
                 }
             }
+            const directions: u3 = @intCast(@min(4, try catalog.readU16(ac.data, bind.context + 2)));
+            // Some stationary banks only define the poses their actors use.
+            // Keep the older atlas allocations stable, including any poses
+            // packed before an incomplete four-direction lookup stopped.
+            if (!ok and placed.isSet(bind.cid) and directions > 0 and directions < 4) {
+                bind.preserve_anchor = true;
+                for (0..directions) |d| {
+                    var pose = try area_art.renderIdlePose(sa, ac.data, bind, &mat.vram, @intCast(d)) orelse return error.MissingResidentPose;
+                    defer pose.image.deinit(sa);
+                    poses[d] = .{ .rect = try idle_packer.add(pose.image, true), .anchor_x = pose.anchor_x, .anchor_y = pose.anchor_y, .ticks = pose.ticks };
+                }
+                @memset(poses[directions..], poses[0]);
+                ok = true;
+            }
             if (ok) {
                 try clips_list.append(arena, .{
                     .id = try std.fmt.allocPrint(arena, "{s}_character_{d:0>3}", .{ ref.id, bind.cid }),
                     .clips = poses,
+                    .walking = if (walkers.isSet(bind.cid) or animated.isSet(bind.cid))
+                        try walkingClips(arena, sa, ac.data, bind, &mat.vram, if (walkers.isSet(bind.cid)) &walk_packer else &idle_packer, poses, directions)
+                    else
+                        null,
+                    .resting = if (proximity_walkers.isSet(bind.cid)) try restingPoses(sa, ac.data, bind, &mat.vram, &walk_packer) else null,
+                    .direction_count = directions,
                 });
             }
+        }
+        // The source searches the loaded party only after the area lookup misses.
+        var omitted = missing.iterator(.{});
+        while (omitted.next()) |cid| {
+            const resource = play_sources[cid] orelse continue;
+            if (play_art[cid] == null) {
+                const bytes = try image.extract(io, sa, resource.lba, resource.size);
+                const clips = try area_art.playFieldClips(arena, bytes, &idle_packer);
+                var art: CharacterClips = .{ .id = "", .clips = undefined, .party_graphic = true };
+                var walking: [4]CharacterClip = undefined;
+                for (clips, 0..) |clip, d| {
+                    const idle = clip.frames[clip.idle_frame];
+                    art.clips[d] = .{ .rect = idle.rect, .anchor_x = idle.anchor_x, .anchor_y = idle.anchor_y, .ticks = idle.ticks };
+                    walking[d] = .{ .direction = @fromBackingInt(@intCast(d)), .idle_frame = clip.idle_frame, .flags = clip.flags orelse 3, .frames = clip.frames };
+                }
+                art.walking = walking;
+                play_art[cid] = art;
+            }
+            var art = play_art[cid].?;
+            art.id = try std.fmt.allocPrint(arena, "{s}_character_{d:0>3}", .{ ref.id, cid });
+            try clips_list.append(arena, art);
         }
     }
 
@@ -781,7 +900,7 @@ pub fn compileToDir(
     const portraits = try portraits_list.toOwnedSlice(arena);
     const character_clips = try clips_list.toOwnedSlice(arena);
 
-    // Write 4096x3572 shared atlas.png
+    // Write the shared atlas.
     {
         const atlas_png = try png.encode(gpa, canonical_atlas.width, canonical_atlas.height, canonical_atlas.pixels);
         defer gpa.free(atlas_png);
@@ -835,8 +954,8 @@ pub fn compileToDir(
 
     // 7. Write canonical_field_art.zon
     const art_doc: FieldArtDocument = .{
-        .schema = "suikoden-canonical-field-art/1",
-        .decoder = "room_art_compose.zig/1; area_art.zig",
+        .schema = "suikoden-canonical-field-art/3",
+        .decoder = "room_art_compose.zig/2; area_art.zig",
         .portraits = portraits,
         .character_clips = character_clips,
     };

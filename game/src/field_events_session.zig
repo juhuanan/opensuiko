@@ -333,6 +333,7 @@ pub noinline fn tickPad(self: *Session, binding: Binding, state: *field.State, p
                 try actors.tickCamera(binding.ordinary.?, binding.animations, access.camera);
             } else try actors.tick(binding.ordinary.?, binding.animations);
         }
+        if (binding.room_package) |package| next_state.updateGroundLayer(package.rooms[next_state.room].scenery_model, .{ .x = next.hero.x, .y = next.hero.y });
         next_state.x = next.hero.x;
         next_state.y = next.hero.y;
         next_state.destination = .{ .x = next.hero.x, .y = next.hero.y };

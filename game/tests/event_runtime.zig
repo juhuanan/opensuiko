@@ -5,6 +5,33 @@ const audience = @import("opening_audience");
 
 const allocator = std.testing.allocator;
 
+test "wandering residents use the field roll thresholds and turn inside their home range" {
+    const actors = @import("field_actors");
+    const Rolls = struct {
+        values: []const u15,
+        cursor: usize = 0,
+
+        pub fn int(self: *@This(), comptime T: type) T {
+            defer self.cursor += 1;
+            return self.values[self.cursor];
+        }
+    };
+    var rolls: Rolls = .{ .values = &.{ 203, 202, 8190, 0, 8191, 6552, 0, 8191, 6553, 0, 8191, 32767 } };
+    try std.testing.expectEqual(@as(?u2, null), actors.wanderDirection(&rolls, 2));
+    try std.testing.expectEqual(@as(?u2, 2), actors.wanderDirection(&rolls, 2));
+    try std.testing.expectEqual(@as(?u2, 0), actors.wanderDirection(&rolls, 2));
+    try std.testing.expectEqual(@as(?u2, 1), actors.wanderDirection(&rolls, 2));
+    try std.testing.expectEqual(@as(?u2, 1), actors.wanderDirection(&rolls, 2));
+    try std.testing.expectEqual(rolls.values.len, rolls.cursor);
+    var resident: actors.Definition = .{ .id = "resident", .resource = "local", .graphic = "local", .entity = 0, .slot = 0, .x = 80, .y = 80, .speed = 1, .variant = 0, .auto_animate = false, .conditions = &.{}, .wandering = .near_home };
+    try std.testing.expectEqual(@as(u2, 3), actors.boundedDirection(2, .{ .x = 32, .y = 80, .speed = 1 }, resident, 160, 160));
+    try std.testing.expectEqual(@as(u2, 1), actors.boundedDirection(0, .{ .x = 80, .y = 128, .speed = 1 }, resident, 160, 160));
+    resident.x = 24;
+    try std.testing.expectEqual(@as(u2, 3), actors.boundedDirection(2, .{ .x = 24, .y = 80, .speed = 1 }, resident, 160, 160));
+    resident.wandering = .room;
+    try std.testing.expectEqual(@as(u2, 2), actors.boundedDirection(2, .{ .x = 24, .y = 80, .speed = 1 }, resident, 160, 160));
+}
+
 test "recruitment registration refreshes the castle tier" {
     var story: runtime.StoryState = .{ .castle_tier = 1 };
     @memset(story.recruit_flags[0..24], 1);

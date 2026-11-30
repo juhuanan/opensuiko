@@ -29,7 +29,6 @@ pub fn main(init: std.process.Init) !void {
     var image = try disc.resolve(.{ .io = io, .allocator = arena, .environ = init.environ_map }, if (args.len == 6) args[5] else null);
     defer image.close(io);
     const rgba = try read(io, arena, cwd, args[3]);
-    if (rgba.len % 4 != 0) return error.InvalidWorldAtlasBytes;
     const result = try world.compile(io, arena, &image, entries, .{
         .rooms = try readArtifact(io, arena, upstream, "room"),
         .journey = try readArtifact(io, arena, upstream, "journey"),
@@ -38,7 +37,7 @@ pub fn main(init: std.process.Init) !void {
         .viki_qualification = try read(io, arena, repo, "kit/data/curated/world_teleport/viki.json"),
         .mirror_qualification = try read(io, arena, repo, "kit/data/curated/world_teleport/mirror.json"),
         .water_qualification = try read(io, arena, repo, "kit/data/curated/world_travel/water.json"),
-        .atlas = .{ .width = 4096, .height = 3572, .pixels = std.mem.bytesAsSlice([4]u8, rgba) },
+        .atlas = try world.AtlasInput.fromRgba(rgba),
     });
     try cwd.createDir(io, path, .default_dir);
     const dir = try cwd.openDir(io, path, .{});

@@ -668,6 +668,7 @@ pub const Session = struct {
             const packet = binding.ordinary orelse return error.MissingFieldActorConstruction;
             try actors.tickCamera(packet, binding.animations, access.camera);
         }
+        if (binding.room_package) |package| next_state.updateGroundLayer(package.rooms[next_state.room].scenery_model, .{ .x = next.hero.x, .y = next.hero.y });
         next_state.x = next.hero.x;
         next_state.y = next.hero.y;
         next_state.destination = .{ .x = next.hero.x, .y = next.hero.y };

@@ -69,8 +69,17 @@ pub fn roomEventBinding(state: *journey.State, rooms: *field_events.BattleRooms,
 pub fn initializeRoomVisit(state: *journey.State) !void {
     const rooms = state.room_battles orelse return;
     const world = &state.field_state;
-    if (state.mode != .field or state.initialized_room_visit == world.room_entries) return;
+    if (state.mode != .field) return;
     if (rooms.bindingFor(journey.roomId(state.package, world.room))) |binding| {
+        if (state.initialized_room_visit == world.room_entries) {
+            // Earlier saves can resume a visit without a resident snapshot.
+            if (binding.hasFieldResidents() and rooms.settledForVisit(binding, world.room_entries) == null) {
+                const contextual = try roomEventBinding(state, rooms, binding);
+                const actors = (try contextual.constructRoomActors(world.progress.story.scenario orelse rooms.initial_story)).?;
+                rooms.settled_actors = .{ .room = binding.room, .visit = world.room_entries, .state = try actors.settle(binding.ordinary.?, binding.animations) };
+            }
+            return;
+        }
         var story = world.progress.story.scenario orelse rooms.initial_story;
         if (try rooms.initializeStory(try roomEventBinding(state, rooms, binding), world, &story)) {
             state.setScenarioStory(story);
@@ -84,6 +93,16 @@ fn canStartFieldEvent(state: *const journey.State) bool {
     const world = &state.field_state;
     return state.mode == .field and state.field_event == null and state.menu.phase == .closed and
         world.remaining == 0 and world.dialogue == null and world.rest_ticks == 0;
+}
+
+pub fn tickFieldResidents(state: *journey.State) !void {
+    const rooms = state.room_battles orelse return;
+    const world = &state.field_state;
+    const room = state.package.rooms[world.room];
+    var binding = rooms.bindingFor(room.id) orelse return;
+    if (rooms.settledForVisit(binding, world.room_entries) == null) return;
+    binding.party = rooms.party[0..world.progress.party.len];
+    field_events.BattleRooms.tickWanderers(&rooms.settled_actors.?.state, binding, room, world, state.fieldCamera(), state.combat.random.random());
 }
 
 pub fn attachFieldEvent(state: *journey.State, session: *field_events.Session, binding: *const field_events.Binding) !void {

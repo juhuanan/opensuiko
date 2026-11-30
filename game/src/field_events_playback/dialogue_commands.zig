@@ -29,7 +29,17 @@ pub fn applyOpenBox(self: *Session, binding: Binding, command: native.OpenBox, o
         if (binding.content.hasFixedBoxes()) self.sound_effect = audio_route.SoundContent.window_open;
         return true;
     }
-    if (definition.point) |point| {
+    if (definition.point) |anchor| {
+        var point = anchor;
+        const program = binding.content.program(definition.program).?;
+        if (program.trigger == .interaction and self.ordinary_actors != null) {
+            for (binding.ordinary.?.actors) |resident| {
+                if (resident.wandering == null or resident.x != anchor.x or resident.y != anchor.y or !binding.actorOwnsEntity(resident, program.entity)) continue;
+                const speaker = binding.interactionPosition(program.entity, &self.ordinary_actors.?) orelse return error.IneligibleFieldInteraction;
+                point = .{ .x = speaker.x, .y = speaker.y };
+                break;
+            }
+        }
         self.boxes[definition.box] = .{ .phase = .opening, .transition = 20, .anchor = .{ .x = point.x + 8, .y = point.y - 24 } };
         if (binding.content.hasFixedBoxes()) self.sound_effect = audio_route.SoundContent.window_open;
         return true;

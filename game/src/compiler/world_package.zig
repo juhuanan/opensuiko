@@ -30,7 +30,18 @@ const Atlas = struct {
     /// Existing P5 atlas placements. The stage writes only A's reserved crop.
     pixels: []png.Pixel,
 };
-pub const AtlasInput = struct { width: u32, height: u32, pixels: []const png.Pixel };
+pub const AtlasInput = struct {
+    width: u32,
+    height: u32,
+    pixels: []const png.Pixel,
+
+    pub fn fromRgba(bytes: []const u8) !AtlasInput {
+        const width = 4096;
+        const stride = width * @sizeOf(png.Pixel);
+        if (bytes.len == 0 or bytes.len % stride != 0) return error.InvalidWorldAtlasBytes;
+        return .{ .width = width, .height = @intCast(bytes.len / stride), .pixels = std.mem.bytesAsSlice(png.Pixel, bytes) };
+    }
+};
 pub const Inputs = struct {
     /// Field package (`room.zon`, or the legacy `room.json` during the cutover).
     rooms: []const u8,

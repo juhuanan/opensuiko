@@ -37,7 +37,12 @@ pub fn beginInteraction(binding: Binding, state: field.State, serial: u64, entit
     if (entity >= binding.population.entities.len) return error.IneligibleFieldInteraction;
     const source_program = if (binding.population.entities[entity].event.program_id) |id| binding.content.program(id) else null;
     const inherited = source_program != null and (source_program.?.owner_actor != null or source_program.?.owner_actors != null);
-    if (!inherited) switch (population.interactionEligibility(binding.population.entities[entity], .{ .story = &story, .active_party_count = @intCast(binding.party.len), .party = binding.party, .levels = binding.character_levels })) {
+    var source = binding.population.entities[entity];
+    for (binding.room_actors) |actor| if (actor.entity == entity) {
+        source.classification.terms = actor.constructorTerms(source);
+        break;
+    };
+    if (!inherited) switch (population.interactionEligibility(source, .{ .story = &story, .active_party_count = @intCast(binding.party.len), .party = binding.party, .levels = binding.character_levels })) {
         .eligible => {},
         .ineligible => return error.IneligibleFieldInteraction,
         .unsupported => return error.UnsupportedPopulationPredicate,
@@ -63,6 +68,18 @@ pub fn beginInteraction(binding: Binding, state: field.State, serial: u64, entit
     result.next_initialization = @intCast(binding.population.entities.len);
     try selectInWorld(&result, binding, state, .interaction, entity, null);
     if (result.instance == null or result.blocker != null) return error.UnavailableFieldInteraction;
+    if (result.ordinary_actors) |*actors| for (binding.ordinary.?.actors) |definition| {
+        if (definition.wandering == null or !binding.actorOwnsEntity(definition, entity)) continue;
+        const facing: u2 = switch (state.facing) {
+            .up => 0,
+            .down => 1,
+            .left => 3,
+            .right => 2,
+        };
+        try actors.transition(binding.ordinary.?, binding.animations, definition.id, facing);
+        actors.slots[definition.slot].?.resting = false;
+        actors.slots[definition.slot].?.avatar.?.pose = null;
+    };
     return result;
 }
 

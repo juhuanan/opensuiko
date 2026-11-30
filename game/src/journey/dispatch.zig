@@ -110,7 +110,12 @@ fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: bat
     const consumed_action = try events_host.admitRoomEvent(state, input.field, .all);
     const owner = state.field_event orelse {
         if (exploration.handleReadyFieldEncounter(state)) return .none;
+        const visit = state.field_state.room_entries;
+        const exploring = state.mode == .field and state.field_state.dialogue == null and state.field_state.rest_ticks == 0;
         const effect = try tickCore(state, input, combat_input);
+        if (exploring and state.mode == .field and state.menu.phase == .closed and state.field_event == null and
+            state.field_state.room_entries == visit and state.field_state.dialogue == null and state.field_state.rest_ticks == 0)
+            try events_host.tickFieldResidents(state);
         if (state.mode == .field and state.menu.phase == .closed) if (state.field_state.wheel_state) |*wheel| wheel.advance();
         return effect;
     };
@@ -120,6 +125,10 @@ fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: bat
             try events_host.resumeScriptedBattle(state, owner.session, owner.binding.*);
         };
         return effect;
+    }
+    if (owner.session.ordinary_actors) |*actors| {
+        const hero = owner.session.hero;
+        @import("field_events").BattleRooms.eventProximityMovement(actors, owner.binding.*, state.package.rooms[state.field_state.room], &state.field_state, .{ .x = hero.x, .y = hero.y }, state.combat.random.random());
     }
     return events_host.tickActiveFieldEvent(state, owner, input, consumed_action);
 }

@@ -127,6 +127,7 @@ pub const Snapshot = struct {
     room_flags: ?field.room_flags.State = null,
     shown_props: ?u64 = null,
     room_scenery: ?field.scenery.State = null,
+    ground_layer: ?u8 = null,
     wheel_state: ?field.wheel.Room = null,
     storage: ?field.game_state.storage.Storage = null,
     shared_items: ?roster.SharedItems = null,
@@ -178,6 +179,7 @@ pub const Snapshot = struct {
         if (!std.mem.allEqual(u8, &world.local_flags.values, 0)) snapshot.room_flags = world.local_flags;
         if (world.shown_props != 0) snapshot.shown_props = world.shown_props;
         snapshot.room_scenery = world.room_scenery;
+        snapshot.ground_layer = world.ground_layer;
         for (state.shared_items) |item| if (item != null) {
             snapshot.shared_items = state.shared_items;
             break;
@@ -290,6 +292,14 @@ pub const Snapshot = struct {
         const room = state.package.roomIndex(self.room) orelse return error.UnknownRoom;
         const destination = state.package.rooms[room];
         const scenery = if (self.room_scenery) |*value| value else null;
+        if (self.ground_layer) |layer| {
+            const model = destination.scenery_model orelse return error.InvalidSave;
+            if (layer != 0) {
+                for (model.objects) |object| {
+                    if (object.layer == layer) break;
+                } else return error.InvalidSave;
+            }
+        }
         if (scenery) |visit| {
             if (version < 42) return error.InvalidSave;
             try visit.validate(destination.scenery_model orelse return error.InvalidSave);
@@ -421,6 +431,7 @@ pub const Snapshot = struct {
         state.field_state.local_flags = self.room_flags orelse .{};
         state.field_state.shown_props = self.shown_props orelse 0;
         state.field_state.room_scenery = self.room_scenery;
+        state.field_state.ground_layer = self.ground_layer;
         state.field_state.wheel_state = self.wheel_state;
         state.field_state.world_context = if (self.world_context) |context| .{
             .room = state.package.roomIndex(context.room).?,

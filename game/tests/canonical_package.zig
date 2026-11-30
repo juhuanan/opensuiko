@@ -10,6 +10,7 @@ const pause_menu = @import("pause_menu");
 const journey_content = @import("journey_content");
 const journey_boot = @import("journey_boot");
 const party_content = @import("party_content");
+const FieldRooms = journey_content.BattleRooms;
 
 test "canonical Area C Dwarf, Eagle Man and Death Boar use actor programs in every route formation" {
     var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
@@ -1886,6 +1887,465 @@ const CanonicalHarness = struct {
         };
     }
 };
+
+test "field residents use room collision, constructor facing and idle clocks across the campaign" {
+    const ordinary = @import("field_actors");
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try harness.newState(&members);
+    const rooms = state.room_battles.?;
+    var live_rooms: usize = 0;
+    var fixed_positions: usize = 0;
+    var animated: usize = 0;
+    var collision_fingerprint: [32]u8 = @splat(0);
+    const Constructor = struct {
+        id: []const u8,
+        facing: u8,
+        animate_at_rest: bool,
+
+        fn byId(_: void, a: @This(), b: @This()) bool {
+            return std.mem.lessThan(u8, a.id, b.id);
+        }
+    };
+    var constructors: std.ArrayList(Constructor) = .empty;
+    defer constructors.deinit(std.testing.allocator);
+    // The scripted Toran night visit adds one room to the base release.
+    // Both sets of room and actor records were checked against the disc.
+    const census: struct { rooms: usize, live: usize, actors: usize, collision_hash: []const u8, actor_hash: []const u8 } = if (rooms.bindingFor("vb5a2_room_4") != null) .{
+        .rooms = 586,
+        .live = 296,
+        .actors = 1161,
+        .collision_hash = "359e46459347c925418edad23f529b20b86bbaff4a95f33566039f0640877773",
+        .actor_hash = "5bc2d4f291cf880cd6aa06a6d9b046cd7c36eca4551d21c1dcaf309c36bf7af0",
+    } else .{
+        .rooms = 585,
+        .live = 295,
+        .actors = 1150,
+        .collision_hash = "e0523bc2c7c8ec5f3adf1a3266770d96b365198ba645f3b47bb4554cdc506151",
+        .actor_hash = "11eb2aa49eb2a51284570e9380f24ed3ef6b21bf231b48f4ff7e063668790439",
+    };
+    try std.testing.expectEqual(census.rooms, rooms.bindings.len);
+    for (rooms.bindings) |binding| {
+        const rules = binding.resident_collision orelse return error.MissingRoomCollision;
+        live_rooms += @intFromBool(rules.live_actors);
+        fixed_positions += rules.fixed.len;
+        var hash = std.crypto.hash.sha2.Sha256.init(.{});
+        hash.update(binding.room);
+        hash.update(&.{ @intFromBool(rules.live_actors), @intCast(rules.fixed.len) });
+        for (rules.fixed) |tile| {
+            hash.update(&.{ @intCast(@divExact(tile.x, 8)), @intCast(@divExact(tile.y, 8)), @intCast(tile.when.len) });
+            for (tile.when) |term| {
+                hash.update(@tagName(term.kind));
+                if (term.flag) |flag| hash.update(&.{ @intCast(flag.scenarioIndex().?), flag.mask });
+                if (term.slot) |slot| hash.update(&.{slot});
+                if (term.character_id) |id| hash.update(&.{id});
+            }
+        }
+        for (&collision_fingerprint, hash.finalResult()) |*byte, digest_byte| byte.* ^= digest_byte;
+        if (binding.ordinary) |packet| for (packet.actors, binding.room_actors) |resident, art| {
+            if (art.resident == null) continue;
+            try constructors.append(std.testing.allocator, .{ .id = resident.id, .facing = resident.variant, .animate_at_rest = resident.auto_animate });
+            animated += @intFromBool(resident.auto_animate);
+        };
+    }
+    // Independent counts from the room records on the US v1.1 disc.
+    try std.testing.expectEqual(census.live, live_rooms);
+    try std.testing.expectEqual(@as(usize, 283), fixed_positions);
+    try std.testing.expectEqualStrings(census.collision_hash, &std.fmt.bytesToHex(collision_fingerprint, .lower));
+    try std.testing.expectEqual(@as(usize, 19), animated);
+    std.mem.sort(Constructor, constructors.items, {}, Constructor.byId);
+    var fingerprint = std.crypto.hash.sha2.Sha256.init(.{});
+    for (constructors.items) |resident| {
+        fingerprint.update(resident.id);
+        fingerprint.update(&.{ resident.facing, @intFromBool(resident.animate_at_rest) });
+    }
+    try std.testing.expectEqual(census.actors, constructors.items.len);
+    try std.testing.expectEqualStrings(census.actor_hash, &std.fmt.bytesToHex(fingerprint.finalResult(), .lower));
+
+    const village = rooms.bindingFor("vc2_room_11").?;
+    const room = state.package.roomIndex(village.room).?;
+    const villager = village.ordinary.?.actors[0];
+    try std.testing.expectEqual(@backingInt(field.Direction.left), villager.variant);
+    try std.testing.expect(!villager.auto_animate);
+    state.field_state.enterRoom(room, .{ .x = 248, .y = 112 });
+    for (0..12) |_| _ = try state.tickWithFieldEvents(.{ .field = .{ .direction = .up } }, .{});
+    try std.testing.expectEqual(@as(i32, 104), state.field_state.y);
+    try std.testing.expectEqual(@as(u16, 0), state.field_state.remaining);
+    const visit = rooms.settledForVisit(village, state.field_state.room_entries).?;
+    var draws: [64]FieldRooms.ActorDraw = undefined;
+    try std.testing.expectEqualDeep(village.room_actors[0].poses[2].rect, state.roomActorDraws(.{ .x = 0, .y = 0 }, &draws)[0].rect);
+    var absent = visit.state;
+    absent.slots[0] = .{ .phase = .absent };
+    try std.testing.expect(!FieldRooms.blocksHero(village, &absent, state.package.rooms[room], &state.field_state, 248, 96));
+    _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true } }, .{});
+    try std.testing.expect(state.field_event != null);
+    state.field_event = null;
+
+    const gate = rooms.bindingFor("ve2_room_0").?.resident_collision.?;
+    var story = state.field_state.progress.story.scenario.?;
+    story.recruit_flags[90] = 0;
+    try std.testing.expect(gate.fixedAt(688, 120, .{ .story = &story, .active_party_count = 1 }));
+    story.toggleRecruit(90, false);
+    try std.testing.expect(!gate.fixedAt(688, 120, .{ .story = &story, .active_party_count = 1 }));
+
+    const inn = rooms.bindingFor("va1_room_5").?;
+    var at_inn = state.field_state;
+    at_inn.enterRoom(state.package.roomIndex(inn.room).?, .{ .x = 208, .y = 104 });
+    story.scenario[5] |= 64;
+    story.scenario[6] &= ~@as(u8, 2);
+    for ([_][]const u8{ &.{8}, &.{ 8, 2 } }) |party| {
+        const guests = try ordinary.State.constructWithParty(inn.ordinary.?, inn.animations, story, party);
+        try std.testing.expectEqual(party.len == 2, FieldRooms.blocksHero(inn, &guests, state.package.rooms[at_inn.room], &at_inn, 208, 96));
+        for (inn.ordinary.?.actors) |guest| {
+            if (guest.entity != 3) continue;
+            const slot = guests.slots[guest.slot].?;
+            try std.testing.expect(slot.phase == .active);
+            try std.testing.expectEqual(party.len == 2, slot.avatar != null);
+            if (slot.avatar) |guest_avatar| try std.testing.expectEqual(@backingInt(field.Direction.left), guest_avatar.variant);
+        }
+    }
+
+    const courtyard = rooms.bindingFor("vaad_room_0").?;
+    for ([_]u8{ 0, 16 }) |story_bit| {
+        story.scenario[33] = story_bit;
+        const cast = try ordinary.State.constructWithParty(courtyard.ordinary.?, courtyard.animations, story, &.{8});
+        var crowd: usize = 0;
+        for (courtyard.room_actors, 0..) |actor, slot| {
+            if (actor.entity < 6) continue;
+            try std.testing.expectEqual(@as(u3, 1), actor.resident.?.direction_count);
+            crowd += @intFromBool(cast.slots[slot].?.avatar != null);
+        }
+        try std.testing.expectEqual(@as(usize, if (story_bit == 0) 32 else 0), crowd);
+    }
+
+    const shop = rooms.bindingFor("vd1_room_2").?;
+    const staff = shop.ordinary.?.actors;
+    try std.testing.expectEqual(@as(usize, 2), staff.len);
+    try std.testing.expectEqual(staff[0].x, staff[1].x);
+    try std.testing.expectEqual(staff[0].y, staff[1].y);
+    story.recruit_flags[104] = 0;
+    for ([_]bool{ false, true }) |recruited| {
+        if (recruited) story.toggleRecruit(104, false);
+        const on_duty = try ordinary.State.constructWithParty(shop.ordinary.?, shop.animations, story, &.{8});
+        try std.testing.expectEqual(!recruited, on_duty.slots[0].?.avatar != null);
+        try std.testing.expectEqual(recruited, on_duty.slots[1].?.avatar != null);
+    }
+
+    // These three independently placed Antei sprites use the same two-frame clip.
+    const antei = rooms.bindingFor("vd1_room_6").?;
+    state.field_state.enterRoom(state.package.roomIndex(antei.room).?, .{ .x = 336, .y = 136 });
+    var slots: [3]u8 = undefined;
+    for ([_]u8{ 5, 8, 11 }, &slots) |entity, *slot| {
+        for (antei.ordinary.?.actors) |actor| {
+            if (actor.entity != entity) continue;
+            slot.* = actor.slot;
+            try std.testing.expect(actor.auto_animate and actor.wandering == null);
+            try std.testing.expectEqualSlices(u16, &.{ 16, 11 }, antei.animations[actor.slot].clips[actor.variant].ticks);
+            break;
+        } else return error.MissingAnteiResident;
+    }
+    for (0..28) |tick| {
+        _ = try state.tickWithFieldEvents(.{}, .{});
+        const cast = &rooms.settledForVisit(antei, state.field_state.room_entries).?.state;
+        for (slots) |slot| {
+            const actor = cast.slots[slot].?.avatar.?;
+            try std.testing.expectEqual(@as(u8, @intFromBool(tick < 11 or tick >= 27)), actor.drawPose().frame);
+            try std.testing.expect(!actor.motion.moving());
+        }
+    }
+    var directory = std.testing.tmpDir(.{});
+    defer directory.cleanup();
+    try journey.saveSlot(std.testing.io, std.testing.allocator, directory.dir, state, 0, try pause_menu.save_slots.Label.init("Idle"));
+    _ = try state.tickWithFieldEvents(.{}, .{});
+    const expected = rooms.settled_actors.?.state.slots[slots[0]].?.avatar.?;
+    _ = try journey.restoreSlotWithSource(std.testing.io, std.testing.allocator, directory.dir, &state, 0);
+    defer state.releaseRestoredSave();
+    _ = try state.tickWithFieldEvents(.{}, .{});
+    try std.testing.expectEqualDeep(expected, rooms.settled_actors.?.state.slots[slots[0]].?.avatar.?);
+
+    var contextual = antei;
+    contextual.party = &.{8};
+    const previous = antei.wandering_predecessor.?;
+    const prior = try ordinary.State.constructWithParty(previous.packet, previous.animations, story, contextual.party);
+    const restored = try contextual.restoreVisitedActors(try prior.settle(previous.packet, previous.animations));
+    try std.testing.expect(restored.slots[slots[0]].?.avatar.?.auto_animate);
+}
+
+test "wandering residents follow source placement across the campaign and keep their live conversation and save position" {
+    const ordinary = @import("field_actors");
+    const Placement = struct {
+        id: []const u8,
+        mode: ordinary.WanderMode,
+        facing: field.Direction,
+
+        fn byId(_: void, a: @This(), b: @This()) bool {
+            return std.mem.lessThan(u8, a.id, b.id);
+        }
+    };
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try harness.newState(&members);
+    const rooms = state.room_battles.?;
+    var placements: std.ArrayList(Placement) = .empty;
+    defer placements.deinit(std.testing.allocator);
+    var populated_rooms: usize = 0;
+    for (rooms.bindings) |binding| {
+        if (!binding.hasWanderers()) continue;
+        populated_rooms += 1;
+        for (binding.ordinary.?.actors, binding.room_actors) |definition, art| {
+            const mode = definition.wandering orelse continue;
+            try placements.append(std.testing.allocator, .{ .id = definition.id, .mode = mode, .facing = @fromBackingInt(definition.variant) });
+            try std.testing.expectEqual(@as(u8, 1), definition.speed);
+            for (art.wandering.?.clips, art.poses) |clip, idle| {
+                try std.testing.expectEqual(@as(usize, 4), clip.frames.len);
+                try std.testing.expectEqualDeep(idle, clip.frames[clip.idle_frame]);
+            }
+        }
+    }
+    // From the original area files, independently resolving the room, entity,
+    // character bank, constructor direction and short-sprite proximity check.
+    try std.testing.expectEqual(@as(usize, 257), placements.items.len);
+    try std.testing.expectEqual(@as(usize, 99), populated_rooms);
+    std.mem.sort(Placement, placements.items, {}, Placement.byId);
+    var census = std.crypto.hash.sha2.Sha256.init(.{});
+    for (placements.items) |p| {
+        census.update(p.id);
+        census.update(" ");
+        census.update(@tagName(p.mode));
+        census.update(" ");
+        census.update(@tagName(p.facing));
+        census.update("\n");
+    }
+    try std.testing.expectEqualStrings("42c13d24e379135bb58bc1030842a1254131d0812cd9ab9c729ae88cd5b6bec6", &std.fmt.bytesToHex(census.finalResult(), .lower));
+    try std.testing.expect(!rooms.bindingFor("vaa_room_2").?.hasWanderers());
+    const town = rooms.bindingFor("va1_room_0").?;
+    const rockland = rooms.bindingFor("va2_room_0").?;
+    for ([_]@TypeOf(town){ town, rockland }, [_]usize{ 7, 4 }) |binding, expected| {
+        var enabled: usize = 0;
+        for (binding.ordinary.?.actors) |resident| enabled += @intFromBool(resident.wandering != null);
+        try std.testing.expectEqual(expected, enabled);
+    }
+
+    // A single resident makes it possible to observe both movement and talking
+    // through normal field input without competing talk targets.
+    const binding = rooms.bindingFor("va3_room_3").?;
+    const packet = binding.ordinary.?;
+    const resident = packet.actors[0];
+    state.field_state.enterRoom(state.package.roomIndex(binding.room).?, .{ .x = 416, .y = 152 });
+    state.combat.random = .init(73);
+    const slot = resident.slot;
+    for (0..1800) |_| {
+        _ = try state.tickWithFieldEvents(.{}, .{});
+        if (rooms.settled_actors.?.state.slots[slot].?.avatar.?.motion.moving()) break;
+    } else return error.ResidentNeverMoved;
+    const initial = rooms.settled_actors.?.state.slots[slot].?.avatar.?;
+    try std.testing.expectEqual(@as(u32, 16), @abs(initial.motion.x - resident.x) + @abs(initial.motion.y - resident.y));
+    try std.testing.expectEqual(@as(u16, 15), @abs(initial.motion.offset_x) + @abs(initial.motion.offset_y));
+    try std.testing.expectEqual(resident.x, initial.drawPose().x);
+    try std.testing.expectEqual(resident.y, initial.drawPose().y);
+    const construction_story = state.field_state.progress.story.scenario.?;
+    var save_dir = std.testing.tmpDir(.{});
+    defer save_dir.cleanup();
+    try journey.saveSlot(std.testing.io, std.testing.allocator, save_dir.dir, state, 0, try pause_menu.save_slots.Label.init("Mid-step"));
+    _ = try state.tickWithFieldEvents(.{}, .{});
+    const next = rooms.settled_actors.?.state.slots[slot].?.avatar.?;
+    _ = try journey.restoreSlotWithSource(std.testing.io, std.testing.allocator, save_dir.dir, &state, 0);
+    defer state.releaseRestoredSave();
+    try std.testing.expectEqualDeep(initial, rooms.settled_actors.?.state.slots[slot].?.avatar.?);
+    _ = try state.tickWithFieldEvents(.{}, .{});
+    try std.testing.expectEqualDeep(next, rooms.settled_actors.?.state.slots[slot].?.avatar.?);
+
+    const pose = next.drawPose();
+    const frame = binding.room_actors[slot].wandering.?.clips[pose.variant].frames[pose.frame];
+    var draw_buffer: [64]FieldRooms.ActorDraw = undefined;
+    const draws = state.roomActorDraws(.{ .x = 0, .y = 0 }, &draw_buffer);
+    try std.testing.expectEqual(@as(usize, 1), draws.len);
+    try std.testing.expectEqualDeep(frame.rect, draws[0].rect);
+    try std.testing.expectEqual(@as(f32, @floatFromInt(pose.x - frame.anchor_x)), draws[0].x);
+    try std.testing.expectEqual(@as(f32, @floatFromInt(pose.y - frame.anchor_y)), draws[0].y);
+    try std.testing.expectEqual(@as(u32, 1), @abs(pose.x - resident.x) + @abs(pose.y - resident.y));
+
+    _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
+    try std.testing.expectEqual(pause_menu.Phase.root, state.menu.phase);
+    const held = rooms.settled_actors.?.state;
+    const rng = state.combat.random;
+    for (0..8) |_| _ = try state.tickWithFieldEvents(.{}, .{});
+    try std.testing.expectEqualDeep(held.slots, rooms.settled_actors.?.state.slots);
+    try std.testing.expectEqualDeep(rng, state.combat.random);
+    _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
+    try std.testing.expectEqual(pause_menu.Phase.closed, state.menu.phase);
+
+    // Start the conversation beside the reserved destination while the sprite
+    // is still walking. The original spawn is outside the interaction probe.
+    const target = binding.interactionPosition(resident.entity, &rooms.settled_actors.?.state).?;
+    state.field_state.x = target.x;
+    state.field_state.y = target.y - state.package.interaction_offsets[@backingInt(field.Direction.up)].y;
+    state.field_state.destination = .{ .x = target.x, .y = state.field_state.y };
+    state.field_state.facing = .up;
+    try std.testing.expect(!field.interactionReaches(state.field_state, state.package, resident.x, resident.y));
+    _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true } }, .{});
+    const session = state.field_event.?.session;
+    try std.testing.expectEqual(@as(u8, 0), session.ordinary_actors.?.slots[slot].?.avatar.?.variant);
+    for (0..64) |_| {
+        if (session.boxes[0].anchor != null) break;
+        _ = try state.tickWithFieldEvents(.{}, .{});
+    } else return error.ResidentBoxNeverOpened;
+    const anchor = session.boxes[0].anchor.?;
+    try std.testing.expectEqual(target.x + 8, anchor.x);
+    try std.testing.expectEqual(target.y - 24, anchor.y);
+    try std.testing.expectEqualDeep(rng, state.combat.random);
+
+    const previous = binding.stationary_predecessor.?;
+    const old = try ordinary.State.construct(previous.packet, previous.animations, construction_story);
+    const migrated = try binding.restoreVisitedActors(try old.settle(previous.packet, previous.animations));
+    try std.testing.expectEqualStrings(packet.content_sha256, migrated.content_sha256);
+    try std.testing.expectEqual(@as(u8, 1), migrated.slots[slot].?.avatar.?.motion.speed);
+    try std.testing.expectEqual(resident.x, migrated.slots[slot].?.avatar.?.motion.x);
+}
+
+test "wandering residents respect occupancy and recruitment, and Kaku's cat reacts to the hero" {
+    const ordinary = @import("field_actors");
+    const Rolls = struct {
+        values: []const u15,
+        used: usize = 0,
+
+        pub fn int(self: *@This(), comptime T: type) T {
+            defer self.used += 1;
+            return self.values[self.used];
+        }
+    };
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try harness.newState(&members);
+    const rooms = state.room_battles.?;
+    var story = state.field_state.progress.story.scenario.?;
+    const castle = rooms.bindingFor("vb5ab_room_1").?;
+    const krin = for (castle.ordinary.?.actors) |actor| {
+        if (actor.entity == 2) break actor;
+    } else return error.MissingResident;
+    story.recruit_flags[0] = 0;
+    try std.testing.expect(!krin.selected(&story, &.{8}));
+    story.toggleRecruit(0, false);
+    try std.testing.expect(krin.selected(&story, &.{8}));
+    try std.testing.expect(!krin.selected(&story, &.{ 8, 0 }));
+
+    // Older saves omit Krin and number the following residents one slot earlier.
+    var visited = castle;
+    visited.party = &.{8};
+    const previous = visited.stationary_predecessor.?;
+    const prior_cast = try ordinary.State.constructWithParty(previous.packet, previous.animations, story, visited.party);
+    const saved = try prior_cast.settle(previous.packet, previous.animations);
+    const restored = try visited.restoreVisitedActors(saved);
+    const current_cast = (try visited.constructRoomActors(story)).?;
+    try std.testing.expect(restored.slots[krin.slot].?.phase == .active);
+    try std.testing.expectEqual(@as(u8, 1), restored.slots[krin.slot].?.avatar.?.motion.speed);
+    for (previous.packet.actors) |before| {
+        const avatar = saved.slots[before.slot].?.avatar orelse continue;
+        const index = for (visited.ordinary.?.actors) |current| {
+            if (std.mem.eql(u8, before.id, current.id)) break current.slot;
+        } else return error.MissingResident;
+        try std.testing.expectEqual(current_cast.slots[index].?.phase, restored.slots[index].?.phase);
+        const after = restored.slots[index].?.avatar orelse continue;
+        try std.testing.expectEqualStrings(avatar.id, after.id);
+        try std.testing.expectEqual(avatar.motion.x, after.motion.x);
+        try std.testing.expectEqual(avatar.motion.y, after.motion.y);
+    }
+
+    const binding = rooms.bindingFor("va3_room_3").?;
+    const packet = binding.ordinary.?;
+    const npc = packet.actors[0];
+    const room = state.package.rooms[state.package.roomIndex(binding.room).?];
+    const start = try ordinary.State.construct(packet, binding.animations, story);
+    var actors = try start.settle(packet, binding.animations);
+    state.field_state.enterRoom(state.package.roomIndex(binding.room).?, .{ .x = npc.x, .y = npc.y + 16 });
+    var rolls: Rolls = .{ .values = &.{ 0, 8191, 0 } };
+    FieldRooms.tickWanderers(&actors, binding, room, &state.field_state, .{ .x = 0, .y = 0 }, &rolls);
+    try std.testing.expect(!actors.slots[npc.slot].?.avatar.?.motion.moving());
+    try std.testing.expect(actors.occupiedByResident(packet, npc.x, npc.y - 8, null, true));
+    try std.testing.expect(!actors.occupiedByResident(packet, npc.x, npc.y - 16, null, true));
+    var wall = room;
+    const blocked = try std.testing.allocator.alloc(u8, room.walkable.len);
+    defer std.testing.allocator.free(blocked);
+    @memset(blocked, '0');
+    wall.walkable = blocked;
+    wall.scenery_model = null;
+    state.field_state.y += 64;
+    rolls.used = 0;
+    FieldRooms.tickWanderers(&actors, binding, wall, &state.field_state, .{ .x = 0, .y = 0 }, &rolls);
+    try std.testing.expect(!actors.slots[npc.slot].?.avatar.?.motion.moving());
+
+    const kaku = rooms.bindingFor("vb2_room_0").?;
+    const cat = for (kaku.ordinary.?.actors) |actor| {
+        if (actor.wandering == .proximity) break actor;
+    } else return error.MissingProximityResident;
+    const map = state.package.rooms[state.package.roomIndex(kaku.room).?];
+    const cast = try ordinary.State.constructWithParty(kaku.ordinary.?, kaku.animations, story, &.{8});
+    var residents = try cast.settle(kaku.ordinary.?, kaku.animations);
+    // Isolate the cat’s random decisions from the other Kaku residents.
+    const definitions = try std.testing.allocator.dupe(ordinary.Definition, kaku.ordinary.?.actors);
+    defer std.testing.allocator.free(definitions);
+    for (definitions) |*other| if (other.slot != cat.slot) {
+        other.wandering = null;
+    };
+    var local = kaku;
+    local.ordinary.?.actors = definitions;
+    state.field_state.enterRoom(state.package.roomIndex(local.room).?, .{ .x = cat.x + 64, .y = cat.y });
+    var rest: Rolls = .{ .values = &.{ 127, 0, 0 } };
+    FieldRooms.tickWanderers(&residents, local, map, &state.field_state, .{ .x = 0, .y = 0 }, &rest);
+    try std.testing.expect(residents.slots[cat.slot].?.resting);
+    const facing = for (0..4) |index| {
+        const delta = ordinary.wanderDelta(@intCast(index));
+        if (map.canStand(cat.x + delta.x, cat.y + delta.y) and
+            !residents.occupiedByResident(local.ordinary.?, cat.x + delta.x, cat.y + delta.y, cat.slot, false)) break index;
+    } else return error.NoOpenStep;
+    try residents.transition(local.ordinary.?, local.animations, cat.id, @intCast(facing));
+    state.field_state.x = cat.x + 24;
+    state.field_state.y = cat.y + 24;
+    var none: Rolls = .{ .values = &.{} };
+    FieldRooms.tickWanderers(&residents, local, map, &state.field_state, .{ .x = 0, .y = 0 }, &none);
+    const running = residents.slots[cat.slot].?.avatar.?.motion;
+    try std.testing.expect(!residents.slots[cat.slot].?.resting);
+    try std.testing.expectEqual(@as(u8, 2), running.speed);
+    try std.testing.expectEqual(@as(u16, 14), @abs(running.offset_x) + @abs(running.offset_y));
+    try residents.validate(kaku.ordinary.?, kaku.animations);
+
+    var during_event = try cast.settle(kaku.ordinary.?, kaku.animations);
+    try during_event.transition(kaku.ordinary.?, kaku.animations, cat.id, @intCast(facing));
+    FieldRooms.eventProximityMovement(&during_event, kaku, map, &state.field_state, .{ .x = cat.x + 24, .y = cat.y + 24 }, &none);
+    const half_step = during_event.slots[cat.slot].?.avatar.?.motion;
+    try std.testing.expectEqual(@as(u32, 8), @abs(half_step.x - cat.x) + @abs(half_step.y - cat.y));
+
+    // This resident starts on raised scenery. Three eastward steps reach a
+    // tile blocked at ground level. The original area masks allow it above.
+    const upper = rooms.bindingFor("vd3_room_0").?;
+    const raised = for (upper.ordinary.?.actors) |actor| {
+        if (actor.entity == 12) break actor;
+    } else return error.MissingResident;
+    const upper_index = state.package.roomIndex(upper.room).?;
+    const upper_map = state.package.rooms[upper_index];
+    const upper_cast = try ordinary.State.constructWithParty(upper.ordinary.?, upper.animations, story, &.{8});
+    var walkers = try upper_cast.settle(upper.ordinary.?, upper.animations);
+    state.field_state.enterRoom(upper_index, .{ .x = 0, .y = 0 });
+    const East = struct {
+        index: usize = 0,
+        pub fn int(self: *@This(), comptime T: type) T {
+            const value = ([_]u15{ 0, 8191, 19659 })[self.index];
+            self.index = (self.index + 1) % 3;
+            return value;
+        }
+    };
+    var east: East = .{};
+    for (0..48) |_| FieldRooms.tickWanderers(&walkers, upper, upper_map, &state.field_state, .{ .x = 0, .y = 0 }, &east);
+    const above = walkers.slots[raised.slot].?;
+    try std.testing.expectEqual(@as(?u8, 1), above.ground_layer);
+    try std.testing.expectEqual(raised.x + 48, above.avatar.?.motion.x);
+    try std.testing.expectEqual(raised.y, above.avatar.?.motion.y);
+    try std.testing.expect(!upper_map.canStand(raised.x + 48, raised.y));
+    try walkers.validate(upper.ordinary.?, upper.animations);
+}
 
 test "canonical package seed matches source and named New Game saves and restores" {
     const allocator = std.testing.allocator;

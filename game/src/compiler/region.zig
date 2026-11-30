@@ -856,6 +856,18 @@ pub const Entity = struct {
     y_half: u16,
     /// Stream pointers as overlay offsets (null when outside).
     stream_offsets: [3]?usize,
+
+    pub fn constructsActor(self: Entity) bool {
+        return self.flags & 0x101 != 0 and self.stream_offsets[0] != null;
+    }
+
+    pub fn wanderingResident(self: Entity) bool {
+        return self.constructsActor() and self.flags & 4 != 0;
+    }
+
+    pub fn animatesAtRest(self: Entity) bool {
+        return self.constructsActor() and self.flags & 0x200 != 0;
+    }
 };
 
 /// `area_scene.entities`: the room's 24-byte records.

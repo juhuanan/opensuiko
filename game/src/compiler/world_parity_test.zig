@@ -53,7 +53,7 @@ test "assemble isolated P5 world layer" {
         .viki_qualification = try cwd.readFileAlloc(io, "kit/data/curated/world_teleport/viki.json", arena, .limited(64 * 1024)),
         .mirror_qualification = try cwd.readFileAlloc(io, "kit/data/curated/world_teleport/mirror.json", arena, .limited(64 * 1024)),
         .water_qualification = try cwd.readFileAlloc(io, "kit/data/curated/world_travel/water.json", arena, .limited(64 * 1024)),
-        .atlas = .{ .width = 4096, .height = 3572, .pixels = std.mem.bytesAsSlice([4]u8, atlas_bytes) },
+        .atlas = try world_package.AtlasInput.fromRgba(atlas_bytes),
     });
     try std.testing.expectEqual(14, result.package.len);
     try std.testing.expectEqual(4, result.embedded.len);

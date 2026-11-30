@@ -700,7 +700,7 @@ test-world-layer-compiler: prepare
 	@set -eu; \
 		mkdir -p kit/work/scratch/world-layer-parity; \
 		trap 'rm -rf kit/work/scratch/world-layer-parity' EXIT; \
-		$(PYTHON) -c 'from PIL import Image; im = Image.open("kit/work/build/canonical/atlas.png").convert("RGBA"); assert im.size == (4096, 3572), im.size; open("kit/work/scratch/world-layer-parity/atlas.rgba", "wb").write(im.tobytes())'; \
+		$(PYTHON) -c 'from PIL import Image; im = Image.open("kit/work/build/canonical/atlas.png").convert("RGBA"); assert im.width == 4096, im.size; open("kit/work/scratch/world-layer-parity/atlas.rgba", "wb").write(im.tobytes())'; \
 		( $(ZIG_BUILD) compile-world-layer -- .. ../kit/work/build/canonical ../kit/work/scratch/world-layer-parity/atlas.rgba ../kit/work/scratch/world-layer-parity/native ); \
 		( $(ZIG_BUILD) compile-world-layer -- .. ../kit/work/build/canonical ../kit/work/scratch/world-layer-parity/atlas.rgba ../kit/work/scratch/world-layer-parity/repeat ); \
 		diff -r kit/work/scratch/world-layer-parity/native kit/work/scratch/world-layer-parity/repeat; \

@@ -73,6 +73,7 @@ const extendedPopulation = pred_mod.extendedPopulation;
 const world_maps = @import("world_maps.zig");
 const runtime_field = @import("field");
 const runtime_events = @import("field_events");
+const RoomActor = runtime_events.RoomActor;
 
 const overlay_base: u32 = 0x80010000;
 comptime {
@@ -11235,7 +11236,36 @@ fn wheelOverload(a: std.mem.Allocator, item: std.json.Value) !CommandBuilder {
     return overload;
 }
 
-fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const u8, clips: std.json.ObjectMap, portraits: std.json.ObjectMap, bindings: *const ItemBindings, main_body: []const u8, spec: RoomSpec) !std.json.Value {
+fn residentCollision(allocator: std.mem.Allocator, data: []const u8, entities: []const region.Entity) !runtime_events.ResidentCollision {
+    const Blocker = std.meta.Child(@FieldType(runtime_events.ResidentCollision, "fixed"));
+    var fixed: std.ArrayList(Blocker) = .empty;
+    var live_actors = false;
+    for (entities) |entity| {
+        switch (entity.flags & 3) {
+            3 => live_actors = true,
+            2 => {
+                const when = if (entity.flags & 0x800 != 0) conditional: {
+                    const classifier = try decodePredicate(allocator, data, entity.stream_offsets[0]);
+                    if (!classifier.present) continue;
+                    break :conditional classifier.terms;
+                } else &.{};
+                try fixed.append(allocator, .{ .x = @as(i32, entity.x_half) * 8, .y = @as(i32, entity.y_half) * 8, .when = when });
+            },
+            else => {},
+        }
+    }
+    return .{ .live_actors = live_actors, .fixed = try fixed.toOwnedSlice(allocator) };
+}
+
+fn packetValue(allocator: std.mem.Allocator, value: anytype) !std.json.Value {
+    const bytes = try std.json.Stringify.valueAlloc(allocator, value, .{ .emit_null_optional_fields = false });
+    defer allocator.free(bytes);
+    return std.json.parseFromSliceLeaky(std.json.Value, allocator, bytes, .{ .allocate = .alloc_always });
+}
+
+fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const u8, art: field_art.Index, bindings: *const ItemBindings, main_body: []const u8, spec: RoomSpec) !std.json.Value {
+    const clips = art.clips;
+    const portraits = art.portraits;
     const record = (try region.roomRecord(data, spec.number)) orelse return error.UnsupportedRoom;
     const section = (try region.sectionOffset(data, record.section)) orelse return error.UnsupportedRoom;
     const half_width = try readU16(data, section) * 2;
@@ -11293,6 +11323,7 @@ fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const
     var population_entities = array(allocator);
     var population_programs = array(allocator);
     var actors = array(allocator);
+    var previous_actor_omissions = array(allocator);
     var content_actors = array(allocator);
     var content_texts = array(allocator);
     var prefix_texts = array(allocator);
@@ -11409,10 +11440,17 @@ fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const
         }
         try applyDirectWarpApproach(spec, index, event);
         const interaction = hasInteraction(event.terms);
-        const raw_character = entity.id != 0;
-        const inherited_actor = raw_character and entity.flags & 0x101 != 0 and entity.stream_offsets[0] == null and (!spec.graph_motion or interaction);
-        const is_character = if (spec.graph_motion and !interaction) raw_character else isCharacterRecord(entity, interaction);
         const placed = entity.x_half > 0 and entity.x_half < half_width and entity.y_half > 0 and entity.y_half < half_height;
+        // Character zero is a valid room-bank binding as well as a common
+        // value on event-only records. Require the constructor and its art.
+        const zero_resident = entity.id == 0 and entity.constructsActor() and blk: {
+            const key = try std.fmt.allocPrint(allocator, "{s}_character_000", .{spec.id});
+            const bank = clips.get(key) orelse break :blk false;
+            break :blk (placed and bank.resident_animations) or (!bank.legacy_idle_only and entity.wanderingResident());
+        };
+        const raw_character = entity.id != 0 or zero_resident;
+        const inherited_actor = raw_character and entity.flags & 0x101 != 0 and entity.stream_offsets[0] == null and (!spec.graph_motion or interaction);
+        const is_character = if (spec.graph_motion and !interaction) raw_character else zero_resident or isCharacterRecord(entity, interaction);
         const scene_init: []const InitEffect = if (spec.scene_initializers.len == 0) &.{} else spec.scene_initializers[index];
         const camera_transfer = spec.camera_transfer != null and spec.camera_transfer.?.entity == index;
         const init_graph = (spec.graph_scenery or spec.graph_gate_reset or scene_init.len != 0) and entity.flags & 0x10 != 0;
@@ -12053,8 +12091,9 @@ fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const
         const lorimar_cast = qualified and entity.flags == 3 and entity.id == 35 and entity.x_half == 254 and entity.y_half == 254 and
             callbackScene(sourceTail(data, entity.stream_offsets[2])) == .lorimar_reply;
         const entrance_cast = spec.graph_seifu and spec.number == 0 and seifuSequence(data, entity, 0) == .entrance;
-        if (is_character and (placed or (spec.wheel != null and index == 6) or staged_owner or initializer_actor or seek_cast or dragon_cast or castle_cast or rescue_cast or qlon_cast or lorimar_cast or entrance_cast or castleDockUnboundReply(data, entity)) and !duplicate_shop_actor) {
+        if (is_character and (placed or (spec.wheel != null and index == 6) or staged_owner or initializer_actor or seek_cast or dragon_cast or castle_cast or rescue_cast or qlon_cast or lorimar_cast or entrance_cast or castleDockUnboundReply(data, entity))) {
             const clip_key = try std.fmt.allocPrint(allocator, "{s}_character_{d:0>3}", .{ spec.id, entity.id });
+            if (duplicate_shop_actor and !art.resident_rules) continue;
             const clip = clips.get(clip_key) orelse {
                 // The two opening actors keep their marked population
                 // records, but neither has a room clip in the reference.
@@ -12097,12 +12136,38 @@ fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const
                 return error.ArtClipMissing;
             };
             const actor_id = try std.fmt.allocPrint(allocator, "{s}_actor_{d:0>2}_{d:0>3}", .{ spec.id, index, entity.id });
-            var actor = object(allocator);
-            try put(allocator, &actor, "id", try str(allocator, actor_id));
-            try put(allocator, &actor, "entity", integer(@intCast(index)));
-            try put(allocator, &actor, "facing", try str(allocator, "down"));
-            try put(allocator, &actor, "poses", clip);
-            try add(allocator, &actors, .{ .object = actor });
+            const extra_bank = clip.party_graphic or clip.direction_count < 4;
+            if (extra_bank and (!placed or !source_entity.constructsActor())) continue;
+            if (extra_bank or duplicate_shop_actor or (zero_resident and !entity.wanderingResident()))
+                try add(allocator, &previous_actor_omissions, integer(@intCast(index)));
+            const facing: @FieldType(RoomActor, "facing") = if (source_entity.constructsActor()) blk: {
+                if (!classification.present or classification.end + 2 > data.len) return error.SourceShort;
+                break :blk @fromBackingInt(@intCast(data[classification.end + 1] & 3));
+            } else .down;
+            if (@backingInt(facing) >= clip.direction_count) return error.MissingResidentPose;
+            const actor: RoomActor = .{
+                .id = actor_id,
+                .entity = @intCast(index),
+                .poses = clip.poses,
+                .resident = if (clip.resident_animations and source_entity.constructsActor()) .{
+                    .facing = facing,
+                    .animate_at_rest = source_entity.animatesAtRest(),
+                    .selection = if (entity.wanderingResident()) &.{} else classification.terms,
+                    .direction_count = clip.direction_count,
+                    .party_graphic = clip.party_graphic,
+                    .clips = if (source_entity.animatesAtRest() and !entity.wanderingResident()) clip.walking orelse return error.ArtClipMissing else null,
+                } else null,
+                .wandering = if (entity.wanderingResident() and placed and !clip.legacy_idle_only) blk: {
+                    break :blk .{
+                        .mode = if (entity.flags & 0x100 != 0 and clip.resting != null) .proximity else if (entity.flags & 1 != 0) .near_home else .room,
+                        .facing = facing,
+                        .clips = clip.walking orelse return error.ArtClipMissing,
+                        .selection = classification.terms,
+                        .resting = if (entity.flags & 0x100 != 0) clip.resting else null,
+                    };
+                } else null,
+            };
+            try add(allocator, &actors, try packetValue(allocator, actor));
             var actor_ref = object(allocator);
             try put(allocator, &actor_ref, "id", try str(allocator, actor_id));
             try add(allocator, &content_actors, .{ .object = actor_ref });
@@ -12185,6 +12250,8 @@ fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const
     try put(allocator, &binding, "content", .{ .object = content });
     try put(allocator, &binding, "dialogue", .{ .object = dialogue });
     try put(allocator, &binding, "actors", .{ .array = actors });
+    if (art.resident_rules) try put(allocator, &binding, "resident_collision", try packetValue(allocator, try residentCollision(allocator, data, entities)));
+    if (previous_actor_omissions.items.len != 0) try put(allocator, &binding, "previous_actor_omissions", .{ .array = previous_actor_omissions });
     return .{ .object = binding };
 }
 
@@ -12214,7 +12281,7 @@ fn qualifySeikaSchool(data: []const u8, main_body: []const u8, record: region.Ro
     return true;
 }
 
-fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_body: []const u8, record: region.RoomRecord, entities: []const region.Entity, present: *const [256]bool, spec: *RoomSpec, warps: []?DirectWarp, owners: []?usize, programs: []u8, clips: std.json.ObjectMap, directories: world_points.Directories, io: std.Io, image: anytype, rooms: []const region.RoomRef, entries: []const catalog_reader.CatalogEntry) !bool {
+fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_body: []const u8, record: region.RoomRecord, entities: []const region.Entity, present: *const [256]bool, spec: *RoomSpec, warps: []?DirectWarp, owners: []?usize, programs: []u8, clips: field_art.ClipIndex, directories: world_points.Directories, io: std.Io, image: anytype, rooms: []const region.RoomRef, entries: []const catalog_reader.CatalogEntry) !bool {
     if (std.mem.eql(u8, spec.id, "va1_room_0")) {
         // The complete source block includes constructors, guards, actions
         // (including e41's 24 actor writes), and the entity table.
@@ -14211,7 +14278,6 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
         else => return error.CatalogRowMissing,
     };
     const clips = art.clips;
-    const portraits = art.portraits;
     const bindings = try loadItemBindings(allocator, ledger_bytes);
     const main_body = try items.mainBody(io, allocator, image);
     const facilities = try loadGraphFacilities(io, allocator, image, catalog);
@@ -14303,7 +14369,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
             }
             spec.companion_warps = companion_warps[0..entities.len];
         }
-        try add(allocator, &rooms, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec));
+        try add(allocator, &rooms, try compileRoom(allocator, source, data, art, &bindings, main_body, spec));
     }
     const graph_party_ids = party_ids[0..108];
     var first: usize = 0;
@@ -14365,7 +14431,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
                     const point = grid.nearestWalkable(warp.x, warp.y) orelse return error.UnsupportedRoom;
                     if (point.x != @as(i64, warp.x) * 8 or point.y != @as(i64, warp.y) * 8) return error.UnsupportedRoom;
                 }
-                try add(allocator, &rooms, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, .{
+                try add(allocator, &rooms, try compileRoom(allocator, source, data, art, &bindings, main_body, .{
                     .file = file,
                     .number = ref.room,
                     .id = ref.id,
@@ -14377,7 +14443,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
                 continue :next_room;
             };
             if (entities.len == 0) {
-                try add(allocator, &rooms, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, .{
+                try add(allocator, &rooms, try compileRoom(allocator, source, data, art, &bindings, main_body, .{
                     .file = file,
                     .number = ref.room,
                     .id = ref.id,
@@ -14402,12 +14468,12 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
                 };
                 if (!admitted_graph) break :graph_room;
                 graph_trace.locate("lower_room", null, null, null);
-                _ = compileRoom(scratch.allocator(), source, data, clips, portraits, &bindings, main_body, spec) catch |err| {
+                _ = compileRoom(scratch.allocator(), source, data, art, &bindings, main_body, spec) catch |err| {
                     if (err == error.OutOfMemory) return err;
                     graph_trace.result = @errorName(err);
                     break :graph_room;
                 };
-                try add(allocator, &rooms, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec));
+                try add(allocator, &rooms, try compileRoom(allocator, source, data, art, &bindings, main_body, spec));
                 admitted[10] += 1;
                 continue :next_room;
             }
@@ -14442,7 +14508,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
                     .kind = .floor_menu,
                     .floor_menus = menus[0..entities.len],
                 };
-                try add(allocator, &rooms, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec));
+                try add(allocator, &rooms, try compileRoom(allocator, source, data, art, &bindings, main_body, spec));
                 admitted[5] += 1;
                 continue :next_room;
             }
@@ -14494,7 +14560,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
                     .direct_warps = local_warps[0..entities.len],
                     .boat = .{ .index = choice.index, .menu = choice.menu, .target = target, .alignment = alignment },
                 };
-                try add(allocator, &rooms, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec));
+                try add(allocator, &rooms, try compileRoom(allocator, source, data, art, &bindings, main_body, spec));
                 admitted[9] += 1;
                 continue :next_room;
             }
@@ -14761,7 +14827,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog
                 spec.qualified_entities = talkers[0..talker_count];
                 break :blk 1;
             } else 0;
-            try add(allocator, &rooms, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec));
+            try add(allocator, &rooms, try compileRoom(allocator, source, data, art, &bindings, main_body, spec));
             admitted[family] += 1;
         }
         first = last;

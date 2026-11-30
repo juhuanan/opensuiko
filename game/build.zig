@@ -447,7 +447,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(audio_compiler_tests, "src/compiler/canonical_audio.zig", &.{}, false);
     compiler_tests.dependOn(audio_compiler_tests);
     _ = r.addTest(compiler_tests, "src/compiler/field.zig", &.{ "field", "field_events", "scene_population", "event_runtime", "route_coordinates", "zon_load" }, false);
-    _ = r.addTest(compiler_tests, "src/compiler/field_art_input.zig", &.{"zon_load"}, false);
+    _ = r.addTest(compiler_tests, "src/compiler/field_art_input.zig", &.{ "field", "zon_load" }, false);
     _ = r.addTest(compiler_tests, "src/compiler/field_collision.zig", &.{}, false);
     _ = r.addTest(compiler_tests, "src/compiler/psx_vram.zig", &.{}, false);
     _ = r.addTest(compiler_tests, "src/compiler/area_art.zig", &.{}, false);

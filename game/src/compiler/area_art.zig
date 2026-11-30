@@ -94,6 +94,7 @@ pub const RgbaImage = struct {
 
 pub const ShelfAtlas = struct {
     image: RgbaImage,
+    reserved: ?PackRegion = null,
     x: u32 = 0,
     y: u32 = 0,
     row_height: u32 = 0,
@@ -116,6 +117,10 @@ pub const ShelfAtlas = struct {
             return error.AtlasCapacityExceeded;
         }
         const rect: Rect = .{ .x = self.x, .y = self.y, .w = src.width, .h = src.height };
+        if (self.reserved) |r| {
+            if (rect.x < r.x1 and rect.x + rect.w > r.x0 and rect.y < r.y1 and rect.y + rect.h > r.y0)
+                return error.OverlappingAtlasRegion;
+        }
         self.image.paste(src, self.x, self.y);
         self.x += src.width + 1;
         self.row_height = @max(self.row_height, src.height + 1);
@@ -1056,6 +1061,7 @@ pub fn bindExistingTemplateDraws(
 // --- NPCs, Portraits & Hero Clips ----------------------------------------
 
 pub const NpcBinding = struct {
+    preserve_anchor: bool = false,
     index: usize,
     cid: u8,
     record: usize,
@@ -1195,12 +1201,21 @@ pub fn renderIdlePose(
     const count = data[desc];
     if (count == 0 or count > 64) return null;
     const idle: usize = if (count > 1) 1 else 0;
-    const info = descriptorSheet(data, bind.context, variant, idle) orelse return null;
+    return renderNpcFrame(allocator, data, bind, vram, variant, idle);
+}
+
+pub fn renderNpcFrame(allocator: std.mem.Allocator, data: []const u8, bind: NpcBinding, vram: *const PsxVram, variant: u8, frame: usize) !?IdlePose {
+    const info = descriptorSheet(data, bind.context, variant, frame) orelse return null;
+    if (frame >= data[info.descriptor]) return null;
     const sheet = info.sheet;
     var width: usize = data[sheet + 2];
     var height: usize = data[sheet + 3];
     const ax = data[sheet + 4];
     const ay = data[sheet + 5];
+    if (bind.preserve_anchor) {
+        width = @max(width, ax);
+        height = @max(height, ay);
+    }
     for (0..info.vertices) |i| {
         const o = sheet + 8 + 8 * i;
         if (o + 8 > data.len) return null;
@@ -1331,25 +1346,25 @@ pub fn characterClips(
     return clips;
 }
 
-pub fn heroClips(allocator: std.mem.Allocator, shu_data: []const u8, atlas: *ShelfAtlas) ![4]Clip {
-    const sec = try readU32(shu_data, 0x28);
-    const e_count = try readU16(shu_data, sec);
-    const f_count = try readU16(shu_data, sec + 2);
-    const c_count = shu_data[sec + 4];
-    const d_flags = shu_data[sec + 5];
+pub fn playFieldClips(allocator: std.mem.Allocator, data: []const u8, atlas: anytype) ![4]Clip {
+    const sec = try readU32(data, 0x28);
+    const e_count = try readU16(data, sec);
+    const f_count = try readU16(data, sec + 2);
+    const c_count = data[sec + 4];
+    const d_flags = data[sec + 5];
     if ((d_flags & 0x3F) != 1) return error.HeroS2RequiresOnePalette;
     if (f_count != 4) return error.HeroS2RequiresFourClips;
 
-    const c_tab = try readU32(shu_data, sec + 8);
-    const d_tab = try readU32(shu_data, sec + 12);
-    const e_tab = try readU32(shu_data, sec + 16);
-    const f_tab = try readU32(shu_data, sec + 20);
+    const c_tab = try readU32(data, sec + 8);
+    const d_tab = try readU32(data, sec + 12);
+    const e_tab = try readU32(data, sec + 16);
+    const f_tab = try readU32(data, sec + 20);
 
-    const pal_off = try readU32(shu_data, d_tab);
-    if (pal_off + 64 > shu_data.len) return error.SourceShort;
+    const pal_off = try readU32(data, d_tab);
+    if (pal_off + 64 > data.len) return error.SourceShort;
     var palette: [32]u16 = undefined;
     for (&palette, 0..) |*word, i| {
-        word.* = std.mem.readInt(u16, shu_data[pal_off + i * 2 ..][0..2], .little);
+        word.* = std.mem.readInt(u16, data[pal_off + i * 2 ..][0..2], .little);
     }
 
     const planes = try allocator.alloc([]u8, c_count);
@@ -1359,8 +1374,8 @@ pub fn heroClips(allocator: std.mem.Allocator, shu_data: []const u8, atlas: *She
         allocator.free(planes);
     }
     for (planes, 0..) |*plane, i| {
-        const blob_off = try readU32(shu_data, c_tab + i * 4);
-        const container = try lzss.decodeContainer(allocator, shu_data, blob_off);
+        const blob_off = try readU32(data, c_tab + i * 4);
+        const container = try lzss.decodeContainer(allocator, data, blob_off);
         const decoded = container.output;
         if (decoded.len != 16384) {
             allocator.free(decoded);
@@ -1373,26 +1388,26 @@ pub fn heroClips(allocator: std.mem.Allocator, shu_data: []const u8, atlas: *She
     const poses = try allocator.alloc(Pose, e_count);
     defer allocator.free(poses);
     for (poses, 0..) |*pose, i| {
-        const off = try readU32(shu_data, e_tab + i * 4);
-        if (off + 8 > shu_data.len) return error.SourceShort;
-        const nv = shu_data[off];
-        const w = shu_data[off + 2];
-        const h = shu_data[off + 3];
-        const ax = shu_data[off + 4];
-        const ay = shu_data[off + 5];
+        const off = try readU32(data, e_tab + i * 4);
+        if (off + 8 > data.len) return error.SourceShort;
+        const nv = data[off];
+        const w = data[off + 2];
+        const h = data[off + 3];
+        const ax = data[off + 4];
+        const ay = data[off + 5];
         var img = try RgbaImage.init(allocator, w, h, .{ 0, 0, 0, 0 });
         defer img.deinit(allocator);
         for (0..nv) |j| {
             const po = off + 8 + j * 8;
-            if (po + 8 > shu_data.len) return error.SourceShort;
-            const x_off = shu_data[po];
-            const y_off = shu_data[po + 1];
-            const slot_delta = shu_data[po + 2];
-            const tile = shu_data[po + 3];
-            const pw = shu_data[po + 4];
-            const ph = shu_data[po + 5];
-            const pal_delta = shu_data[po + 6];
-            const flags = shu_data[po + 7];
+            if (po + 8 > data.len) return error.SourceShort;
+            const x_off = data[po];
+            const y_off = data[po + 1];
+            const slot_delta = data[po + 2];
+            const tile = data[po + 3];
+            const pw = data[po + 4];
+            const ph = data[po + 5];
+            const pal_delta = data[po + 6];
+            const flags = data[po + 7];
             if (pal_delta != 0 or flags & ~@as(u8, 3) != 0) return error.UnsupportedHeroSprite;
             const ox = @as(usize, tile & 15) * 8;
             const oy = @as(usize, tile >> 4) * 8;
@@ -1412,22 +1427,24 @@ pub fn heroClips(allocator: std.mem.Allocator, shu_data: []const u8, atlas: *She
             }
             try img.alphaComposite(part, x_off, y_off);
         }
-        pose.* = .{ .rect = try atlas.add(img), .anchor_x = ax, .anchor_y = ay };
+        const rect = if (@TypeOf(atlas) == *ShelfAtlas) try atlas.add(img) else try atlas.add(img, true);
+        pose.* = .{ .rect = rect, .anchor_x = ax, .anchor_y = ay };
     }
 
     const directions = [4][]const u8{ "down", "up", "left", "right" };
     var clips: [4]Clip = undefined;
     for (0..4) |dir_idx| {
-        const off = try readU32(shu_data, f_tab + dir_idx * 4);
-        if (off + 4 > shu_data.len) return error.SourceShort;
-        const count = shu_data[off];
-        const flags = shu_data[off + 1];
+        const off = try readU32(data, f_tab + dir_idx * 4);
+        if (off + 4 > data.len) return error.SourceShort;
+        const count = data[off];
+        const flags = data[off + 1];
         if (flags & ~@as(u8, 3) != 0) return error.UnsupportedFieldClipFlags;
-        if (off + 4 + @as(usize, count) * 2 > shu_data.len) return error.SourceShort;
+        if (off + 4 + @as(usize, count) * 2 > data.len) return error.SourceShort;
         const frames = try allocator.alloc(ClipFrame, count);
         for (0..count) |k| {
-            const pose_idx = shu_data[off + 4 + k * 2];
-            const duration = shu_data[off + 5 + k * 2];
+            const pose_idx = data[off + 4 + k * 2];
+            const duration = data[off + 5 + k * 2];
+            if (pose_idx >= poses.len) return error.InvalidFieldPose;
             const p = poses[pose_idx];
             frames[k] = .{
                 .rect = p.rect,

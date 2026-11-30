@@ -3,6 +3,7 @@ const std = @import("std");
 const roster = @import("journey_roster");
 const battle_flow = @import("journey_battle");
 const field = @import("field");
+const field_events = @import("field_events");
 const pause = @import("pause_menu");
 const journey = @import("../journey.zig");
 const events_host = @import("events_host.zig");
@@ -331,6 +332,12 @@ fn roomBoundaryGroundQuery(context: *const anyopaque, room_id: []const u8, x: i3
     const info: *const BoundaryGroundContext = @ptrCast(@alignCast(context));
     const room_index = info.state.package.roomIndex(room_id) orelse return false;
     const room = info.state.package.rooms[room_index];
+    if (info.state.room_battles) |rooms| if (rooms.bindingFor(room_id)) |binding| {
+        var contextual = binding;
+        contextual.party = rooms.party[0..info.state.field_state.progress.party.len];
+        const retained = rooms.settledForVisit(binding, info.state.field_state.room_entries);
+        if (field_events.BattleRooms.blocksHero(contextual, if (retained) |visit| &visit.state else null, room, &info.state.field_state, x, y)) return false;
+    };
     const scenery = if (info.state.field_state.room_scenery) |*visit| visit else null;
     if (room.canStandWithScenery(scenery, x, y)) return true;
     if (!room.contains(x, y)) return false;

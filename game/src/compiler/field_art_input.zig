@@ -4,10 +4,33 @@ const zon_load = @import("zon_load");
 const schema = @import("room_art_compose.zig");
 const wire = @import("field_wire.zig");
 
+const field = @import("field");
+
+const ActorArt = struct {
+    poses: [4]field.Frame,
+    walking: ?[4]field.Clip = null,
+    resting: ?[4]field.Frame = null,
+    legacy_idle_only: bool = false,
+    resident_animations: bool = false,
+    direction_count: u3 = 4,
+    party_graphic: bool = false,
+};
+pub const ClipIndex = std.StringHashMapUnmanaged(ActorArt);
+
 pub const Index = struct {
-    clips: std.json.ObjectMap,
+    clips: ClipIndex,
+    resident_rules: bool = false,
     portraits: std.json.ObjectMap,
 };
+
+fn atlasFrame(src: anytype) !field.Frame {
+    return .{ .rect = .{
+        .x = std.math.cast(i32, src.rect.x) orelse return error.ArtClipMissing,
+        .y = std.math.cast(i32, src.rect.y) orelse return error.ArtClipMissing,
+        .w = std.math.cast(i32, src.rect.w) orelse return error.ArtClipMissing,
+        .h = std.math.cast(i32, src.rect.h) orelse return error.ArtClipMissing,
+    }, .anchor_x = src.anchor_x, .anchor_y = src.anchor_y, .ticks = src.ticks };
+}
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8, native: bool) !Index {
     if (!native) {
@@ -17,23 +40,45 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8, native: bool) !Inde
         }, allocator, bytes, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
         if (art.character_clips != .object) return error.ArtClipMissing;
         if (art.portraits != .object) return error.PortraitMissing;
-        return .{ .clips = art.character_clips.object, .portraits = art.portraits.object };
+        var clips: ClipIndex = .empty;
+        for (art.character_clips.object.keys(), art.character_clips.object.values()) |id, value| {
+            try clips.put(allocator, id, .{ .poses = try std.json.innerParseFromValue([4]field.Frame, allocator, value, .{}), .legacy_idle_only = true });
+        }
+        return .{ .clips = clips, .portraits = art.portraits.object };
     }
     const art = try zon_load.parseFromSliceLeaky(schema.FieldArtDocument, allocator, bytes, .{});
-    if (!std.mem.eql(u8, art.schema, "suikoden-canonical-field-art/1")) return error.UnsupportedFieldArt;
-    var result: Index = .{ .clips = .empty, .portraits = .empty };
+    const resident_animations = std.mem.eql(u8, art.schema, "suikoden-canonical-field-art/3");
+    const walking_art = resident_animations or std.mem.eql(u8, art.schema, "suikoden-canonical-field-art/2");
+    if (!walking_art and !std.mem.eql(u8, art.schema, "suikoden-canonical-field-art/1")) return error.UnsupportedFieldArt;
+    var result: Index = .{ .clips = .empty, .portraits = .empty, .resident_rules = resident_animations };
     for (art.character_clips) |entry| {
         if (result.clips.contains(entry.id)) return error.DuplicateFieldArtClip;
-        var poses = wire.array(allocator);
-        for (entry.clips) |clip| {
-            var value = wire.object(allocator);
-            try wire.put(allocator, &value, "rect", try rectangle(allocator, clip.rect));
-            try wire.put(allocator, &value, "anchor_x", wire.integer(clip.anchor_x));
-            try wire.put(allocator, &value, "anchor_y", wire.integer(clip.anchor_y));
-            try wire.put(allocator, &value, "ticks", wire.integer(clip.ticks));
-            try poses.append(.{ .object = value });
+        var poses: [4]field.Frame = undefined;
+        for (entry.clips, &poses) |clip, *pose| pose.* = try atlasFrame(clip);
+        if (entry.direction_count == 0 or entry.direction_count > 4 or
+            (!resident_animations and (entry.direction_count != 4 or entry.party_graphic))) return error.InvalidFieldArt;
+        var actor: ActorArt = .{ .poses = poses, .legacy_idle_only = !walking_art, .resident_animations = resident_animations, .direction_count = entry.direction_count, .party_graphic = entry.party_graphic };
+        if (entry.walking) |directions| {
+            if (!walking_art) return error.UnsupportedFieldArt;
+            var walking: [4]field.Clip = undefined;
+            for (directions, &walking, poses, 0..) |direction, *clip, idle, index| {
+                if (@backingInt(direction.direction) != index or direction.frames.len == 0 or direction.frames.len > 64 or
+                    direction.idle_frame >= direction.frames.len) return error.ArtClipMissing;
+                const flags = std.math.cast(u2, direction.flags orelse return error.ArtClipMissing) orelse return error.ArtClipMissing;
+                const frames = try allocator.alloc(field.Frame, direction.frames.len);
+                for (direction.frames, frames) |src, *dst| dst.* = try atlasFrame(src);
+                if (!std.meta.eql(frames[direction.idle_frame], idle)) return error.ArtClipMissing;
+                clip.* = .{ .direction = @fromBackingInt(@intCast(index)), .flags = flags, .idle_frame = direction.idle_frame, .frames = frames };
+            }
+            actor.walking = walking;
         }
-        try result.clips.put(allocator, entry.id, .{ .array = poses });
+        if (entry.resting) |directions| {
+            if (actor.walking == null) return error.InvalidWalkingClip;
+            var resting: [4]field.Frame = undefined;
+            for (directions, &resting) |src, *dst| dst.* = try atlasFrame(src);
+            actor.resting = resting;
+        }
+        try result.clips.put(allocator, entry.id, actor);
     }
     for (art.portraits) |entry| {
         const key = try std.fmt.allocPrint(allocator, "{d}", .{entry.character});
@@ -89,8 +134,8 @@ test "field art ZON preserves portrait identity and ordered actor poses" {
     const portrait = index.portraits.get("8").?.object;
     try std.testing.expectEqualStrings("portrait_008_hero", portrait.get("id").?.string);
     try std.testing.expectEqualStrings(&portraits[0].plane_sha256, portrait.get("plane_sha256").?.string);
-    const poses = index.clips.get("room_character_008").?.array.items;
+    const poses = index.clips.get("room_character_008").?.poses;
     try std.testing.expectEqual(@as(usize, 4), poses.len);
-    try std.testing.expectEqual(@as(i64, 12), poses[0].object.get("ticks").?.integer);
-    try std.testing.expectEqual(@as(i64, 13), poses[1].object.get("ticks").?.integer);
+    try std.testing.expectEqual(@as(u16, 12), poses[0].ticks);
+    try std.testing.expectEqual(@as(u16, 13), poses[1].ticks);
 }

@@ -18,6 +18,7 @@ pub const CoordinateAxis = @FieldType(TermCoordinate, "axis");
 pub const Predicate = struct {
     present: bool,
     terms: []Term,
+    end: usize = 0,
 };
 
 pub fn storyFlagTyped(allocator: std.mem.Allocator, index: u8, mask: u8) !field_ast.Flag {
@@ -38,7 +39,7 @@ pub fn decodePredicateProjected(allocator: std.mem.Allocator, data: []const u8, 
         if (cursor >= data.len) return error.SourceShort;
         const opcode = data[cursor];
         cursor += 1;
-        if (opcode == 0x06) return .{ .present = true, .terms = try terms.toOwnedSlice(allocator) };
+        if (opcode == 0x06) return .{ .present = true, .terms = try terms.toOwnedSlice(allocator), .end = cursor };
         if (opcode == 0x00) continue;
         const count: usize = switch (opcode) {
             0x03 => 0,
