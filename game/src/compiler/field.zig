@@ -2201,7 +2201,10 @@ fn callbackSceneSourceOnly(scene: CallbackScene, instruction: region.FieldInstru
         else => false,
     };
     if (warriorsProjection(scene)) return switch (instruction.row.op) {
-        0, 7, 8, 0x11, 0x1F, 0x30, 0x31, 0x32, 0x33, 0x36, 0x37, 0x38, 0x3B, 0x41, 0x42, 0x4A => true,
+        0, 7, 8, 0x30, 0x31, 0x33, 0x36, 0x37, 0x38, 0x3B, 0x41 => true,
+        0x11, 0x32 => scene != .warriors_hix or instruction.row.operands[0] != 0x80,
+        0x1F, 0x4A => scene != .warriors_hix,
+        0x42 => scene != .warriors_hix or (instruction.row.operands[0] != 5 and instruction.row.operands[0] != 6),
         0x45 => scene == .warriors_tengaar and std.mem.eql(u8, instruction.row.operands, &.{ 0xFF, 35 }),
         0x3D => scene == .warriors_hix and (instruction.callback == .cursor_only or instruction.callback == .party_count),
         else => false,
@@ -2215,7 +2218,7 @@ fn callbackSceneSourceOnly(scene: CallbackScene, instruction: region.FieldInstru
         else => false,
     };
     if (lorimarProjection(scene)) return switch (instruction.row.op) {
-        0, 7, 8, 0x11, 0x1F, 0x30, 0x31, 0x32, 0x33, 0x3A, 0x41, 0x42, 0x4A, 0x4D => true,
+        0, 7, 8, 0x11, 0x30, 0x31, 0x32, 0x33, 0x3A, 0x41, 0x4D => true,
         0x3D => instruction.callback == .cursor_only or instruction.callback == .story_mask,
         else => false,
     };
@@ -2254,8 +2257,7 @@ fn callbackSceneSourceOnly(scene: CallbackScene, instruction: region.FieldInstru
         else => false,
     };
     if (moraviaRecruit(scene)) return switch (instruction.row.op) {
-        0, 7, 0x32, 0x33, 0x41 => true,
-        0x3D => instruction.callback == .cursor_only,
+        0, 0x41 => true,
         else => false,
     };
     if (scene == .moravia_gate) return switch (instruction.row.op) {
@@ -6209,7 +6211,13 @@ fn appendHeroTrack(allocator: std.mem.Allocator, tracks: *std.json.Array, cmds: 
 }
 
 fn appendNamedHeroTrack(allocator: std.mem.Allocator, tracks: *std.json.Array, cmds: *std.json.Array, track_id: []const u8, data: []const u8) !void {
-    if (data.len < 2 or data.len % 2 != 0 or data[0] != 0x80 or data[data.len - 1] != 5) return error.UnsupportedScript;
+    if (data.len == 0 or data[0] != 0x80) return error.UnsupportedScript;
+    try queueActorTrack(allocator, tracks, cmds, track_id, "hero", data);
+    try add(allocator, cmds, .{ .object = try command(allocator, "wait_tracks") });
+}
+
+fn queueActorTrack(allocator: std.mem.Allocator, tracks: *std.json.Array, cmds: *std.json.Array, track_id: []const u8, actor: []const u8, data: []const u8) !void {
+    if (data.len < 2 or data.len % 2 != 0 or data[data.len - 1] != 5) return error.UnsupportedScript;
     var commands = array(allocator);
     var i: usize = 1;
     while (i + 1 < data.len) : (i += 2) {
@@ -6237,13 +6245,12 @@ fn appendNamedHeroTrack(allocator: std.mem.Allocator, tracks: *std.json.Array, c
     const id = try str(allocator, track_id);
     var track = object(allocator);
     try put(allocator, &track, "id", id);
-    try put(allocator, &track, "actor", try str(allocator, "hero"));
+    try put(allocator, &track, "actor", try str(allocator, actor));
     try put(allocator, &track, "commands", .{ .array = commands });
     try add(allocator, tracks, .{ .object = track });
     var queue = try command(allocator, "queue_track");
     try put(allocator, &queue, "track", id);
     try add(allocator, cmds, .{ .object = queue });
-    try add(allocator, cmds, .{ .object = try command(allocator, "wait_tracks") });
 }
 
 const SceneryScene = enum {
@@ -7362,6 +7369,15 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
     });
     const scene_raw = data[graph.instructions[0].row.pc..];
     const callback_scene = if (motion != null) callbackScene(scene_raw) else null;
+    // In each of these programs the same character is tested, loaded by
+    // 1F, and made mandatory by the sole 4A add. Use that roster operand
+    // for both arms of the vacancy check and for its dismissal menu.
+    const required_member: ?u8 = if (callback_scene == .warriors_hix or lorimarProjection(callback_scene)) member: {
+        for (graph.instructions) |ins| {
+            if (ins.row.op == 0x4A and ins.row.operands[0] == 0) break :member ins.row.operands[1];
+        }
+        return error.UnsupportedScript;
+    } else null;
     const castle_war = callback_scene == .palace_war or if (motion != null and motion.?.later_castle) for (graph.instructions) |inst| {
         if (inst.row.op == 0x47) break true;
     } else false else false;
@@ -7976,6 +7992,43 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
             try appendGraphAlignment(allocator, &cmds, target);
             continue;
         }
+        if (callback_scene == .warriors_hix and (row.op == 0x11 or row.op == 0x32) and args[0] == 0x80) {
+            if (row.op == 0x32) {
+                try appendHeroTrack(allocator, motion.?.tracks orelse return error.UnsupportedScript, &cmds, program_id, row);
+            } else {
+                if (args[1] > 3) return error.UnsupportedScript;
+                const facing = try catalog_reader.vword(motion.?.main_body, items.main_base, 0x80171B98 + 4 * @as(u32, args[1]));
+                var turn = try command(allocator, "actor_transition");
+                try put(allocator, &turn, "actor", try str(allocator, "hero"));
+                try put(allocator, &turn, "transition", integer(std.math.cast(u2, facing) orelse return error.UnsupportedScript));
+                try add(allocator, &cmds, .{ .object = turn });
+            }
+            continue;
+        }
+        if (moraviaRecruit(callback_scene) and (row.op == 0x32 or row.op == 0x33 or row.op == 7)) {
+            if (row.op == 0x33) {
+                try add(allocator, &cmds, .{ .object = try command(allocator, "wait_tracks") });
+                continue;
+            }
+            const ctx = motion.?;
+            if (initializerActor(ctx.entities, args[0]) != index) return error.UnsupportedScript;
+            const actor = try std.fmt.allocPrint(allocator, "{s}_actor_{d:0>2}_{d:0>3}", .{ room, index, ctx.entities[index].id });
+            if (row.op == 0x32) {
+                const track_id = try std.fmt.allocPrint(allocator, "{s}_exit_{x}", .{ program_id, row.pc });
+                try queueActorTrack(allocator, ctx.tracks orelse return error.UnsupportedScript, &cmds, track_id, actor, args);
+            } else {
+                if (args[2] != 0xFE or (args[1] != 1 and args[1] != 2)) return error.UnsupportedScript;
+                if (args[1] == 1) {
+                    if (!std.mem.startsWith(u8, data[instruction.end..], &.{ 7, args[0], 2, 0xFE })) return error.UnsupportedScript;
+                    var park = try command(allocator, "place_actor");
+                    try put(allocator, &park, "actor", try str(allocator, actor));
+                    try put(allocator, &park, "x", integer(@as(i32, args[2]) * 8));
+                    try put(allocator, &park, "y", integer(@as(i32, args[2]) * 8));
+                    try add(allocator, &cmds, .{ .object = park });
+                }
+            }
+            continue;
+        }
         if (callback_scene != null and callbackSceneSourceOnly(callback_scene.?, instruction) and
             (!targets.contains(row.pc) or moraviaRecruit(callback_scene) or callback_scene == .moravia_gate or siegeProjection(callback_scene) or
                 callback_scene == .scouting_order or callback_scene == .scouting_growth or callback_scene == .dragon_grass or callback_scene == .palace_debrief or fortressProjection(callback_scene) or qlonProjection(callback_scene) or lorimarProjection(callback_scene) or callback_scene == .lorimar_followup or callback_scene == .lorimar_recruit or warriorsProjection(callback_scene) or kirovProjection(callback_scene) or earlyManorProjection(callback_scene))) continue;
@@ -8154,14 +8207,18 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
                 if (alternate_dice and i < 2) continue;
                 if (dragon_return and instruction.callback == .castle_tier and
                     std.mem.startsWith(u8, data[instruction.end..], &.{ 0x2F, 4, 0xFB, 0xFC, 0xF9 })) continue;
-                if (instruction.callback == .toran_cast or instruction.callback == .party_member) continue;
+                if (instruction.callback == .actor_side) {
+                    if (!ctx.interaction or !moraviaRecruit(callback_scene) or initializerActor(ctx.entities, args[1]) != index) return error.UnsupportedScript;
+                    continue;
+                }
+                if (instruction.callback == .toran_cast or instruction.callback == .party_member or instruction.callback == .party_full or instruction.callback == .recruit_dead) continue;
                 if (instruction.callback == .toran_count_boundary or instruction.callback == .founding_cast_boundary) {
                     if (ctx.escape) |escape| try appendGraphAlignment(allocator, &cmds, escape);
                     try add(allocator, &cmds, .{ .object = try command(allocator, "end_stream") });
                     continue;
                 }
                 if (ctx.hydra_return != null and !ctx.interaction and instruction.callback == .cursor_only and !targets.contains(row.pc)) continue;
-                // The verified callback result is not evaluated in Python.
+                // The following switch reads the result of this party-count callback.
                 if (ctx.count_join) |join| if (row.pc == join.callback and !targets.contains(row.pc)) continue;
                 if (!(ctx.currency_choice and graphCurrencySwitch(graph, i + 1)) and
                     !(ctx.story_choice and graphStorySwitch(graph, i + 1))) return error.UnsupportedScript;
@@ -8599,7 +8656,9 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
                 if ((motion != null and motion.?.staged_chest == .juppo and index == 8 and std.mem.eql(u8, args, &.{ 0, 39, 9 })) or
                     (callback_scene == .kimberly_letter and std.mem.eql(u8, args, &.{ 0, 45, 16 })) or
                     (callback_scene == .qlon_release and std.mem.eql(u8, args, &.{ 0, 28, 31 })) or
-                    (callback_scene == .castle_founding and std.mem.eql(u8, args, &.{ 0, 26, 11 })))
+                    (callback_scene == .castle_founding and std.mem.eql(u8, args, &.{ 0, 26, 11 })) or
+                    (callback_scene == .warriors_hix and std.mem.eql(u8, args, &.{ 0, 63, 37 })) or
+                    (callback_scene == .moravia_kessler and std.mem.eql(u8, args, &.{ 0, 40, 15 })))
                 {
                     var advance = try command(allocator, "advance_character");
                     try put(allocator, &advance, "character", try str(allocator, motion.?.party_ids[args[1]] orelse return error.UnsupportedScript));
@@ -8608,7 +8667,6 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
                     continue;
                 }
                 if ((callback_scene == .fortress_recruit and std.mem.eql(u8, args, &.{ 0, 19, 18 })) or
-                    (callback_scene == .warriors_hix and std.mem.eql(u8, args, &.{ 0, 63, 37 })) or
                     (callback_scene == .warriors_tengaar and std.mem.eql(u8, args, &.{ 0, 33, 41 })))
                 {
                     const member = motion.?.party_ids[args[1]] orelse return error.UnsupportedScript;
@@ -8626,13 +8684,6 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
                     var join = try command(allocator, if (callback_scene == .scouting_growth) "advance_character" else "party_join");
                     try put(allocator, &join, "character", try str(allocator, motion.?.party_ids[args[1]] orelse return error.UnsupportedScript));
                     try put(allocator, &join, "level_advances", integer(args[2]));
-                    try add(allocator, &cmds, .{ .object = join });
-                    continue;
-                }
-                if (callback_scene == .moravia_kessler and std.mem.eql(u8, args, &.{ 0, 40, 15 })) {
-                    var join = try command(allocator, "party_join");
-                    try put(allocator, &join, "character", try str(allocator, motion.?.party_ids[40] orelse return error.UnsupportedScript));
-                    try put(allocator, &join, "level_advances", integer(15));
                     try add(allocator, &cmds, .{ .object = join });
                     continue;
                 }
@@ -8773,13 +8824,6 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
                 }
                 if (ctx.count_join) |join| {
                     if (row.pc == join.join and !targets.contains(row.pc)) {
-                        var select = try command(allocator, "party_select");
-                        try put(allocator, &select, "parameter", integer(5));
-                        try put(allocator, &select, "index", integer(join.member));
-                        var required = array(allocator);
-                        for (required_recruit_party) |member| try add(allocator, &required, integer(member));
-                        try put(allocator, &select, "required_party", .{ .array = required });
-                        try add(allocator, &cmds, .{ .object = select });
                         var recruit = try command(allocator, "party_join");
                         try put(allocator, &recruit, "character", try str(allocator, ctx.party_ids[join.member].?));
                         try put(allocator, &recruit, "level_advances", integer(args[2]));
@@ -8829,6 +8873,11 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
                 try add(allocator, &cmds, .{ .object = join });
             },
             0x1F => {
+                if (required_member) |member| {
+                    if (args.len != 1 or args[0] != @intFromBool(callback_scene == .lorimar_reply)) return error.UnsupportedScript;
+                    try appendPartyChange(allocator, &cmds, "party_load", motion.?.party_ids[member] orelse return error.UnsupportedScript);
+                    continue;
+                }
                 if (founding_council and (index == 3 or index == 6 or index == 13) and args.len == 2 and args[0] == 0xFF) {
                     try appendPartyChange(allocator, &cmds, "party_load", motion.?.party_ids[args[1]] orelse return error.UnsupportedScript);
                     continue;
@@ -8885,7 +8934,8 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
             },
             0x4A => {
                 const ctx = motion orelse return error.UnsupportedScript;
-                if ((callback_scene == .gregminster_muster and args.len == 2 and args[0] == 0 and (args[1] == 35 or args[1] == 17)) or
+                if ((required_member != null and std.mem.eql(u8, args, &.{ 0, required_member.? })) or
+                    (callback_scene == .gregminster_muster and args.len == 2 and args[0] == 0 and (args[1] == 35 or args[1] == 17)) or
                     (founding_council and (index == 3 or index == 13) and args[0] == 0))
                 {
                     var payload = try command(allocator, "auxiliary_party_add");
@@ -8935,6 +8985,11 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
                 if (ctx.harbor_briefing and !ctx.interaction and (std.mem.eql(u8, args, &.{ 0, 23 }) or std.mem.eql(u8, args, &.{ 0, 15 }))) continue;
                 const join = ctx.count_join orelse return error.UnsupportedScript;
                 if (row.pc != join.join - 3) return error.UnsupportedScript;
+                var payload = try command(allocator, "auxiliary_party_add");
+                try put(allocator, &payload, "character", integer(join.member));
+                var action = try command(allocator, "area_action");
+                try put(allocator, &action, "area", .{ .object = payload });
+                try add(allocator, &cmds, .{ .object = action });
             },
             0x4C => {
                 const ctx = motion orelse return error.UnsupportedScript;
@@ -8957,7 +9012,13 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
                 if (ctx.dock_upgrade and !ctx.interaction and std.mem.eql(u8, args, &.{ 2, 0 }) and
                     std.mem.startsWith(u8, data[instruction.end..], &.{ 0x45, 0xFF, 1, 0x45, 0xFF, 20, 0x45, 0xFF, 17, 0x20, 0xFF, 3, 0xFC })) continue;
                 if (ctx.town_recruit_scene and !ctx.interaction and i == 1 and std.mem.eql(u8, args, &.{ 2, 0 })) continue;
-                if (ctx.currency_choice and graphCurrencyCharge(graph, i)) continue;
+                if (ctx.currency_choice and graphCurrencyCharge(graph, i)) {
+                    var charge = try command(allocator, "money_edit");
+                    try put(allocator, &charge, "parameter", integer(args[0]));
+                    try put(allocator, &charge, "amount", integer(@as(u32, args[1]) * 100));
+                    try add(allocator, &cmds, .{ .object = charge });
+                    continue;
+                }
                 if (i == 0 or targets.contains(row.pc) or !graphReserveTail(graph, i - 1, ctx.party_ids)) return error.UnsupportedScript;
             },
             0x10 => {
@@ -9239,35 +9300,52 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
                     pending_grant = null;
                     continue;
                 }
-                if (i != 0 and graph.instructions[i - 1].callback == .party_member and graph.instructions[i - 1].end == row.pc) {
-                    const label: u8 = if (fortressProjection(callback_scene)) 0xF8 else 0xFC;
-                    if (!std.mem.eql(u8, args, &.{ 2, label }) or instruction.successors.len != 2 or pending_len != 0 or last_choice != null) return error.UnsupportedScript;
-                    var branch = try command(allocator, "branch_party");
-                    try put(allocator, &branch, "index", integer(graph.instructions[i - 1].row.operands[1]));
-                    var slots = array(allocator);
-                    for ([_]usize{ instruction.successors[1], instruction.successors[0] }, 0..) |target, slot| {
-                        try add(allocator, &slots, integer(0));
-                        try fixups.append(allocator, .{ .command_index = cmds.items.len, .source_pc = target, .slot = slot });
+                if (i != 0 and graph.instructions[i - 1].end == row.pc) {
+                    const query = graph.instructions[i - 1];
+                    const operands = query.row.operands;
+                    const kind: ?field_ast.CommandKind = switch (query.callback orelse .cursor_only) {
+                        .party_member => .branch_party,
+                        .party_full => if (operands[1] == 5) .branch_party_full else return error.UnsupportedScript,
+                        .actor_side => .branch_actor_side,
+                        .recruit_dead => .branch_recruit_dead,
+                        .currency => if (motion != null and motion.?.currency_choice and graphCurrencySwitch(graph, i)) .branch_funds else return error.UnsupportedScript,
+                        .story_mask => if (motion != null and motion.?.story_choice and graphStorySwitch(graph, i)) .branch_story_mask else return error.UnsupportedScript,
+                        .party_count => if (callback_scene == .warriors_hix or (motion != null and motion.?.count_join != null and motion.?.count_join.?.callback == query.row.pc)) switch (operands[1]) {
+                            2 => .branch_party_size,
+                            5 => .branch_party_full,
+                            else => return error.UnsupportedScript,
+                        } else return error.UnsupportedScript,
+                        else => null,
+                    };
+                    if (kind) |op| {
+                        const arms: usize = if (op == .branch_party_size) 4 else 2;
+                        if (pending_len != 0 or last_choice != null or args[0] != arms or instruction.successors.len != arms or instruction.successors[0] != instruction.end) return error.UnsupportedScript;
+                        var branch = try command(allocator, @tagName(op));
+                        switch (op) {
+                            .branch_funds => try put(allocator, &branch, "amount", integer(@as(u32, operands[1]) * 100)),
+                            .branch_story_mask => {
+                                try put(allocator, &branch, "flag", try storyFlag(allocator, operands[1], operands[2]));
+                            },
+                            .branch_party, .branch_recruit_dead => try put(allocator, &branch, "index", integer(operands[1])),
+                            .branch_actor_side => try put(allocator, &branch, "side", try str(allocator, switch (operands[2]) {
+                                2 => "left",
+                                3 => "right",
+                                else => return error.UnsupportedScript,
+                            })),
+                            else => {},
+                        }
+                        var slots = array(allocator);
+                        for (0..arms) |slot| {
+                            const destination = instruction.successors[if (arms == 2) 1 - slot else slot];
+                            try add(allocator, &slots, integer(0));
+                            try fixups.append(allocator, .{ .command_index = cmds.items.len, .source_pc = destination, .slot = slot });
+                        }
+                        try put(allocator, &branch, "targets", .{ .array = slots });
+                        try add(allocator, &cmds, .{ .object = branch });
+                        continue;
                     }
-                    try put(allocator, &branch, "targets", .{ .array = slots });
-                    try add(allocator, &cmds, .{ .object = branch });
-                    continue;
                 }
-                // Legacy projection only: the source callback compares
-                // actor coordinates, not dialogue choice state.
-                const moravia_switch = moraviaRecruit(callback_scene) and i != 0 and
-                    graph.instructions[i - 1].callback == .cursor_only and graph.instructions[i - 1].end == row.pc and
-                    std.mem.eql(u8, args, &.{ 2, 0xFA });
-                // Keep the reference's legacy projection of callback results.
-                const lorimar_switch = lorimarProjection(callback_scene) and i != 0 and
-                    graph.instructions[i - 1].callback != null and graph.instructions[i - 1].end == row.pc;
-                const warriors_switch = callback_scene == .warriors_hix and i != 0 and
-                    graph.instructions[i - 1].callback == .party_count and graph.instructions[i - 1].end == row.pc;
-                const callback_switch = moravia_switch or lorimar_switch or warriors_switch or motion != null and
-                    ((motion.?.currency_choice and graphCurrencySwitch(graph, i)) or (motion.?.story_choice and graphStorySwitch(graph, i)) or
-                        (motion.?.count_join != null and motion.?.count_join.?.switch_pc == row.pc));
-                const count = if (warriors_switch) @as(usize, args[0]) else if (callback_switch) @as(usize, 2) else last_choice orelse return error.UnsupportedScript;
-                if (callback_switch and (last_choice != null or pending_len != 0)) return error.UnsupportedScript;
+                const count = last_choice orelse return error.UnsupportedScript;
                 const inn_arms = if (keyaki_night and std.mem.eql(u8, args, &.{ 0x82, 0xFC })) @as(usize, 2) else 3;
                 if ((!inn and instruction.successors.len != count) or (inn and (count != 2 or instruction.successors.len != inn_arms))) return error.UnsupportedScript;
                 last_choice = null;
@@ -9789,6 +9867,18 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
                 try add(allocator, &cmds, .{ .object = action });
             },
             0x42 => {
+                if (required_member) |member| {
+                    if (args[0] == 5 and std.mem.startsWith(u8, data[instruction.end..], &.{ 0x42, 6 })) continue;
+                    if (args[0] != 6 or i == 0 or !std.mem.eql(u8, data[graph.instructions[i - 1].row.pc..row.pc], &.{ 0x42, 5 })) return error.UnsupportedScript;
+                    var select = try command(allocator, "party_select");
+                    try put(allocator, &select, "parameter", integer(5));
+                    try put(allocator, &select, "index", integer(member));
+                    var required = array(allocator);
+                    try add(allocator, &required, integer(member));
+                    try put(allocator, &select, "required_party", .{ .array = required });
+                    try add(allocator, &cmds, .{ .object = select });
+                    continue;
+                }
                 if (rematch and row.pc == 0xC728 and std.mem.eql(u8, args, &.{0x0F})) {
                     try add(allocator, &cmds, .{ .object = try command(allocator, "soul_eater_advance") });
                     continue;
@@ -9883,7 +9973,17 @@ fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, record: 
                 if (ctx.party_reunion and ctx.interaction and i == 0 and args[0] == 0x12) continue;
                 if (scripted != null and scripted.?.cast != null and args[0] == 0x12 and i == 1 and !targets.contains(row.pc)) continue;
                 if (ctx.count_join) |join| {
-                    if ((row.pc == join.control or row.pc == join.control + 2) and !targets.contains(row.pc)) continue;
+                    if (row.pc == join.control and !targets.contains(row.pc)) {
+                        var select = try command(allocator, "party_select");
+                        try put(allocator, &select, "parameter", integer(5));
+                        try put(allocator, &select, "index", integer(join.member));
+                        var required = array(allocator);
+                        for (required_recruit_party) |member| try add(allocator, &required, integer(member));
+                        try put(allocator, &select, "required_party", .{ .array = required });
+                        try add(allocator, &cmds, .{ .object = select });
+                        continue;
+                    }
+                    if (row.pc == join.control + 2 and !targets.contains(row.pc)) continue;
                 }
                 if (args[0] == 0x11) {
                     for (ctx.handoffs) |handoff| {
@@ -12169,6 +12269,22 @@ fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const
     if (spec.toran_intruder_landing) |landing| try appendToranIntruder(allocator, &recruit_dialogue, spec.id, packet_schema, landing, &anchors, &population_entities, &population_programs, &content_programs, &story_indices);
     if (spec.graph_founding_council) try addFoundingAuthored(allocator, data, section, spec, packet_schema, initialization_order, &recruit_dialogue, &anchors, &population_entities, &population_programs, &content_programs, &story_indices);
     if (spec.graph_later_castle or spec.founding_prison_grants) try addCastleRescue(allocator, data, spec.id, packet_schema, &content_texts, &anchors, &actors, &content_actors, &population_entities, &population_programs, &content_programs, &story_indices);
+    const versions = @import("event_runtime").schema_versions;
+    var emitted_schema: []const u8 = packet_schema;
+    for (content_programs.items) |program| {
+        for (program.object.get("commands").?.array.items) |cmd| {
+            const kind = std.meta.stringToEnum(field_ast.CommandKind, cmd.object.get("kind").?.string) orelse return error.UnsupportedScript;
+            const required_schema: []const u8 = switch (kind) {
+                .branch_story_mask => versions.story_query_schema,
+                .branch_party_size, .branch_recruit_dead, .branch_actor_side => versions.field_query_schema,
+                .branch_party_full => versions.actor_owners_schema,
+                .branch_funds => versions.campaign_schema,
+                else => continue,
+            };
+            if (!versions.atLeast(emitted_schema, versions.parseVersion(required_schema).?)) emitted_schema = required_schema;
+        }
+    }
+    for (population_programs.items) |*ref| try put(allocator, &ref.object, "namespace", try str(allocator, emitted_schema));
     var all_texts = array(allocator);
     for (prefix_texts.items) |text_value| try add(allocator, &all_texts, text_value);
     for (content_texts.items) |text_value| try add(allocator, &all_texts, text_value);
@@ -12196,14 +12312,14 @@ fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const
     try identify(allocator, &population);
 
     var content = object(allocator);
-    try put(allocator, &content, "schema", try str(allocator, packet_schema));
+    try put(allocator, &content, "schema", try str(allocator, emitted_schema));
     try put(allocator, &content, "id", try str(allocator, try std.fmt.allocPrint(allocator, "{s}_field_events", .{spec.id})));
     try put(allocator, &content, "story_values", try storyValues(allocator, &story_indices, true));
     try put(allocator, &content, "actors", .{ .array = content_actors });
     try put(allocator, &content, "texts", .{ .array = all_texts });
     try put(allocator, &content, "tracks", .{ .array = content_tracks });
     try put(allocator, &content, "programs", .{ .array = content_programs });
-    if (std.mem.eql(u8, packet_schema, "suikoden-event-ir/27") or std.mem.eql(u8, packet_schema, "suikoden-event-ir/28") or std.mem.eql(u8, packet_schema, "suikoden-event-ir/29")) {
+    if (versions.atLeast(emitted_schema, 27)) {
         try put(allocator, &content, "forward_branches", boolean(graphBranchesForward(content_programs.items)));
     }
     try identify(allocator, &content);

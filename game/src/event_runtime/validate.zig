@@ -129,18 +129,20 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         } else if (command.target == null or command.target.? >= count) return error.InvalidEventBranch;
     }
     if (!vm.isBranch(command.kind) and (command.target != null or command.targets != null)) return error.InvalidEventCommand;
-    if (command.kind == .branch_wheel or command.kind == .branch_castle_tier or command.kind == .branch_party or command.kind == .branch_party_full) {
+    if (command.kind == .branch_wheel or command.kind == .branch_castle_tier or vm.isFieldQuery(command.kind)) {
         const targets = command.targets orelse return error.InvalidEventBranch;
         const count_required: usize = switch (command.kind) {
             .branch_wheel => 7,
             .branch_castle_tier => 3,
-            .branch_party, .branch_party_full => 2,
+            .branch_party_size => 4,
+            .branch_party, .branch_party_full, .branch_story_mask, .branch_recruit_dead, .branch_actor_side, .branch_funds => 2,
             else => unreachable,
         };
         if (command.target != null or targets.len != count_required) return error.InvalidEventBranch;
         for (targets) |target| if (target >= count) return error.InvalidEventBranch;
     }
     if (command.kind == .item_overload) try validId(command.item_name orelse return error.InvalidEventCommand);
+    if (command.side != null and command.kind != .branch_actor_side) return error.InvalidEventCommand;
     if (command.kind != .room_transition and command.arrival_facing != null) return error.InvalidEventCommand;
     if (command.source_arrival and (command.kind != .room_transition or !self.hasQueuedMusic())) return error.InvalidEventCommand;
     if (command.kind != .field_music and command.music != null) return error.InvalidEventCommand;
@@ -204,8 +206,17 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         .branch_castle_tier => (self.hasBranchHistory() or self.hasActorOwners()) and command.targets != null and
             (command.parameter == null or command.parameter == 1) and
             semanticEqual(command, Command{ .kind = .branch_castle_tier, .targets = command.targets, .parameter = command.parameter, .origin = command.origin }),
+        .branch_funds => self.isCampaign() and command.amount != null and command.amount.? > 0 and command.targets != null and
+            semanticEqual(command, Command{ .kind = .branch_funds, .amount = command.amount, .targets = command.targets, .origin = command.origin }),
         .branch_party_full => self.hasActorOwners() and command.targets != null and
             semanticEqual(command, Command{ .kind = .branch_party_full, .targets = command.targets, .origin = command.origin }),
+        .branch_party_size => version >= 30 and semanticEqual(command, Command{ .kind = command.kind, .targets = command.targets, .origin = command.origin }),
+        .branch_story_mask => version >= 31 and command.flag != null and command.flag.?.scenarioIndex() != null and
+            semanticEqual(command, Command{ .kind = command.kind, .flag = command.flag, .targets = command.targets, .origin = command.origin }),
+        .branch_recruit_dead => version >= 30 and command.index != null and command.index.? < 108 and
+            semanticEqual(command, Command{ .kind = command.kind, .index = command.index, .targets = command.targets, .origin = command.origin }),
+        .branch_actor_side => version >= 30 and command.side != null and
+            semanticEqual(command, Command{ .kind = command.kind, .side = command.side, .targets = command.targets, .origin = command.origin }),
         .branch_party => self.hasActorOwners() and command.index != null and command.index.? < 108 and command.targets != null and
             semanticEqual(command, Command{ .kind = .branch_party, .index = command.index, .targets = command.targets, .origin = command.origin }),
         .field_effect => self.hasFieldEffects() and command.effect != null and command.x != null and command.y != null and
@@ -359,7 +370,12 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
 }
 
 pub fn forwardGraph(self: Content) bool {
-    for (self.programs) |entry| for (entry.commands, 0..) |command, index| {
+    for (self.programs) |entry| if (!forwardProgram(entry)) return false;
+    return true;
+}
+
+pub fn forwardProgram(entry: runtime.Program) bool {
+    for (entry.commands, 0..) |command, index| {
         if (command.target) |target| if (target <= index) return false;
         if (command.targets) |targets| for (targets) |target| {
             if (target <= index) return false;
@@ -367,7 +383,7 @@ pub fn forwardGraph(self: Content) bool {
         for ([_]?u16{ command.escape_target, command.defeat_target, command.failure_target, if (command.inventory) |edit| edit.failure_target else null }) |target| {
             if (target != null and target.? <= index) return false;
         }
-    };
+    }
     return true;
 }
 
@@ -471,11 +487,12 @@ pub fn validateContent(self: Content) !void {
             if ((command.kind == .set_camera or command.kind == .set_hero_display) and
                 ((!self.isScene()) or (entry.entry != .initialization and !(self.hasFadeIn() and entry.entry == .ordinary and command.kind == .set_camera)))) return error.InvalidEventCommand;
             try validateCommand(self, command, entry.commands.len, command_index);
-            if ((command.kind == .branch_party or command.kind == .branch_party_full) and (entry.entry != .ordinary or (entry.trigger != .none and entry.trigger != .interaction))) return error.InvalidEventCommand;
+            if (vm.isFieldQuery(command.kind) and (entry.entry != .ordinary or (entry.trigger != .none and entry.trigger != .interaction))) return error.InvalidEventCommand;
+            if (command.kind == .branch_actor_side and entry.trigger != .interaction) return error.InvalidEventCommand;
             if (command.kind == .room_transition and command_index + 1 != entry.commands.len) {
                 if (entry.commands[command_index + 1].kind != .end_stream) return error.InvalidEventEnd;
                 for (entry.commands[0..command_index]) |prior| {
-                    if (prior.kind == .branch_choice or prior.kind == .branch_castle_tier) break;
+                    if (prior.kind == .branch_choice or prior.kind == .branch_castle_tier or prior.kind == .branch_funds) break;
                 } else return error.InvalidEventEnd;
             }
             if (command.facility) |service| {

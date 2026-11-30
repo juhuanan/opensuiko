@@ -1310,10 +1310,10 @@ test "item overload holds its isolated receipt until the modal closes" {
     try std.testing.expectError(error.NoPendingEventBatch, runtime.acknowledge(content, &instance, &story, request.id));
 }
 
-test "event_runtime schema_versions parses all 29 versions and classifies commands" {
+test "event_runtime schema_versions parses all supported versions and classifies commands" {
     const schema_mod = runtime.schema_versions;
     var version_buffer: [32]u8 = undefined;
-    for (1..30) |version| {
+    for (1..schema_mod.current_version + 1) |version| {
         const name = try std.fmt.bufPrint(&version_buffer, "suikoden-event-ir/{d}", .{version});
         try std.testing.expectEqual(@as(?u8, @intCast(version)), schema_mod.parseVersion(name));
     }
@@ -1323,7 +1323,10 @@ test "event_runtime schema_versions parses all 29 versions and classifies comman
     try std.testing.expectEqual(@as(?u8, 29), schema_mod.parseVersion(runtime.scenery_mutation_schema));
     try std.testing.expectEqual(@as(?u8, null), schema_mod.parseVersion("suikoden-event-ir/0"));
     try std.testing.expectEqual(@as(?u8, null), schema_mod.parseVersion("suikoden-event-ir/01"));
-    try std.testing.expectEqual(@as(?u8, null), schema_mod.parseVersion("suikoden-event-ir/30"));
+    try std.testing.expectEqual(@as(?u8, 30), schema_mod.parseVersion(schema_mod.field_query_schema));
+    try std.testing.expectEqual(@as(?u8, 31), schema_mod.parseVersion(schema_mod.story_query_schema));
+    const future = try std.fmt.bufPrint(&version_buffer, "suikoden-event-ir/{d}", .{schema_mod.current_version + 1});
+    try std.testing.expectEqual(@as(?u8, null), schema_mod.parseVersion(future));
     try std.testing.expectEqual(@as(?u8, null), schema_mod.parseVersion("other/2"));
     try std.testing.expect(!schema_mod.isCampaignNamespace(runtime.schema));
     try std.testing.expect(schema_mod.isCampaignNamespace(runtime.campaign_schema));

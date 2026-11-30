@@ -10,7 +10,343 @@ const pause_menu = @import("pause_menu");
 const journey_content = @import("journey_content");
 const journey_boot = @import("journey_boot");
 const party_content = @import("party_content");
+const zon = @import("zon_load");
 const FieldRooms = journey_content.BattleRooms;
+
+fn canonicalFieldPacket(arena: std.mem.Allocator) !FieldRooms.Packet {
+    const io = std.testing.io;
+    const root = std.testing.environ.getAlloc(arena, "SUIKODEN_TEST_CANONICAL_PACKAGE") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => "../kit/work/build/canonical",
+        else => return err,
+    };
+    var dir = try std.Io.Dir.cwd().openDir(io, root, .{});
+    defer dir.close(io);
+    const wire = try dir.readFileAlloc(io, "battle/field_events.zon", arena, .limited(FieldRooms.max_bytes));
+    return zon.parseFromSliceLeaky(FieldRooms.Packet, arena, wire, .{});
+}
+
+test "canonical dialogue choice branches have a fresh prompt on every incoming path" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const packet = try canonicalFieldPacket(allocator);
+    const Visit = struct { pc: usize, prompt: bool };
+    var work: std.ArrayList(Visit) = .empty;
+    var branches: usize = 0;
+    var programs: usize = 0;
+    var failures: usize = 0;
+    for (packet.rooms) |room| for (room.content.programs) |program| {
+        for (program.commands) |cmd| {
+            if (cmd.kind == .branch_choice) break;
+        } else continue;
+        programs += 1;
+        const seen = try allocator.alloc([2]bool, program.commands.len);
+        @memset(seen, .{ false, false });
+        try work.append(allocator, .{ .pc = 0, .prompt = false });
+        while (work.pop()) |visit| {
+            const prior = &seen[visit.pc];
+            if (prior[@intFromBool(visit.prompt)]) continue;
+            const cmd = program.commands[visit.pc];
+            if (cmd.kind == .branch_choice) {
+                if (!prior[0] and !prior[1]) branches += 1;
+                if (!visit.prompt) {
+                    std.debug.print("Missing fresh dialogue choice in {s} at command {d}\n", .{ program.id, visit.pc });
+                    failures += 1;
+                }
+            }
+            prior[@intFromBool(visit.prompt)] = true;
+            const prompt = cmd.kind == .choice or (visit.prompt and cmd.kind != .branch_choice);
+            if (cmd.targets) |targets| for (targets) |pc| try work.append(allocator, .{ .pc = pc, .prompt = prompt });
+            for ([_]?u16{ cmd.target, cmd.escape_target, cmd.defeat_target, cmd.failure_target, if (cmd.inventory) |edit| edit.failure_target else null }) |target| {
+                if (target) |pc| try work.append(allocator, .{ .pc = pc, .prompt = prompt });
+            }
+            if ((cmd.targets == null or cmd.kind == .branch_choice) and cmd.kind != .jump and cmd.kind != .end_stream and cmd.kind != .room_transition and cmd.kind != .world_transition)
+                try work.append(allocator, .{ .pc = visit.pc + 1, .prompt = prompt });
+        }
+    };
+    std.debug.print("Checked {d} reachable dialogue branches in {d} programs across {d} rooms\n", .{ branches, programs, packet.rooms.len });
+    try std.testing.expect(branches > 0);
+    try std.testing.expectEqual(@as(usize, 0), failures);
+}
+
+fn expectReserveLevel(state: *const journey.State, id: []const u8, level: u8) !void {
+    for (state.roster.reserves) |entry| {
+        const owned = state.combat.reserveMember(entry orelse break).owned;
+        if (std.mem.eql(u8, owned.member.id, id)) return std.testing.expectEqual(level, owned.level);
+    }
+    return error.MissingRecruitedReserve;
+}
+
+fn enterCallbackRoom(state: *journey.State, room: []const u8, point: field.Point) !void {
+    state.field_state.progress = state.combat.progress;
+    state.field_state.enterRoom(state.package.roomIndex(room).?, point);
+    state.enterEncounterRoom();
+    try state.initializeRoomVisit();
+}
+
+test "canonical state query lets Hix join and enter Neclord's castle across party sizes" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    const companions = [_][]const u8{ "viktor", "cleo", "flik", "pahn", "camille" };
+    // Earlier packages could leave both mandatory companions behind at Lorimar.
+    for ([_]usize{ 6, 3, 4, 5, 1, 2 }) |count| {
+        var members: [battle.Party.roster_capacity]battle.Member = undefined;
+        var state = try harness.newState(&members);
+        defer state.deinitActiveModes();
+        for (companions[0 .. count - 1]) |id| try state.joinPartyMember(state.party_catalog.?, state.party_bindings, id);
+        setScenarioBit(&state, 204, 1);
+        try enterCallbackRoom(&state, "ve6_room_0", .{ .x = 440, .y = 136 });
+        _ = try state.tickWithFieldEvents(.{}, .{});
+        const owner = state.field_event orelse return error.MissingHix;
+        const program = owner.binding.content.program(owner.session.instance.?.program_id).?;
+        try std.testing.expectEqualStrings("ve6_room_0_e00_ordinary", program.id);
+        const approach = for (program.commands) |cmd| {
+            if (cmd.kind != .branch_party_size) continue;
+            const arm = program.commands[cmd.targets.?[count -| 3]..];
+            const first = for (arm) |step| {
+                if (step.kind != .label) break step;
+            } else return error.MissingHixApproach;
+            try std.testing.expectEqual(.queue_track, first.kind);
+            break first.track.?;
+        } else return error.MissingHixApproach;
+        for (0..3500) |tick| {
+            if (owner.session.ordinary_track) |job| {
+                try std.testing.expectEqualStrings(approach, owner.binding.content.tracks[job.track].id);
+                if (!job.state.active) {
+                    try std.testing.expectEqual(@as(i32, 136), owner.session.hero.y);
+                    break;
+                }
+            }
+            _ = try state.tickWithFieldEvents(.{ .field = .{ .action = tick % 2 == 0 } }, .{});
+        } else return error.MissingHixApproach;
+        const replies: []const u8 = if (count == 3) &.{ 0, 1 } else &.{1};
+        var lines = [_]ExpectedLine{.{ .id = "ve6_room_0_txt_33" }};
+        var cursor: usize = 0;
+        _ = try drainFieldEventObserving(&state, replies, &cursor, &lines);
+        try std.testing.expectEqual(replies.len, cursor);
+        try std.testing.expectEqual(count == 6, state.party_selection != null);
+        try std.testing.expectEqual(count == 6, lines[0].seen);
+        if (count == 6) try makeRoomForRecruit(&state, "camille");
+        try drainStoryAndEvents(&state, "ve3_room_1", &.{});
+        try std.testing.expect(scenarioBitSet(&state, 206, 1));
+        try std.testing.expect(scenarioBitSet(&state, 221, 128));
+        try std.testing.expectEqual(@min(count + 1, 6), state.combat.partyCount());
+        try std.testing.expectEqualStrings("hix", state.combat.progress.party.at(state.combat.partyCount() - 1).id);
+        try std.testing.expect(std.mem.indexOfScalar(u8, &state.field_state.auxiliary_party.?, 63) != null);
+    }
+}
+
+test "canonical state query at Lorimar admits the missing companion and remembers Pahn" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    for ([_]bool{ false, true }) |followup| {
+        const member: []const u8 = if (followup) "cleo" else "viktor";
+        const member_id: u8 = if (followup) 1 else 35;
+        const pahn_outcomes: []const bool = if (followup) &.{ false, true } else &.{false};
+        for (pahn_outcomes) |pahn_dead| for ([_]bool{ false, true }) |present| for ([_]bool{ true, false }) |full| {
+            var members: [battle.Party.roster_capacity]battle.Member = undefined;
+            var state = try harness.newState(&members);
+            defer state.deinitActiveModes();
+            for ([_][]const u8{ if (followup) "viktor" else "flik", "camille", "kirkis" }) |id| try state.joinPartyMember(state.party_catalog.?, state.party_bindings, id);
+            try state.joinPartyMember(state.party_catalog.?, state.party_bindings, if (present) member else "gremio");
+            if (full) try state.joinPartyMember(state.party_catalog.?, state.party_bindings, "tai_ho");
+            setScenarioBit(&state, 232, 16);
+            if (followup) setScenarioBit(&state, 202, 1);
+            if (pahn_dead) state.combat.progress.story.scenario.?.recruit_flags[6] |= 2;
+            try enterCallbackRoom(&state, "ve4_room_0", .{ .x = 368, .y = if (followup) 232 else 56 });
+            _ = try state.tickWithFieldEvents(.{}, .{});
+            const program = (state.field_event orelse return error.MissingLorimarGate).session.instance.?.program_id;
+            try std.testing.expectEqualStrings(if (followup) "ve4_room_0_e05_ordinary" else "ve4_room_0_e00_ordinary", program);
+            var lines = [_]ExpectedLine{ .{ .id = if (followup) "ve4_room_0_txt_12" else "ve4_room_0_txt_6" }, .{ .id = "ve4_room_0_txt_10" }, .{ .id = "ve4_room_0_txt_11" } };
+            var cursor: usize = 0;
+            _ = try drainFieldEventObserving(&state, &.{}, &cursor, &lines);
+            try std.testing.expectEqual(full and !present, state.party_selection != null);
+            try std.testing.expectEqual(full and !present, lines[0].seen);
+            if (followup) {
+                try std.testing.expectEqual(pahn_dead, lines[1].seen);
+                try std.testing.expectEqual(!pahn_dead, lines[2].seen);
+            }
+            if (state.party_selection != null) try makeRoomForRecruit(&state, "tai_ho");
+            try std.testing.expect(state.field_event == null);
+            try std.testing.expect(scenarioBitSet(&state, 202, if (followup) 3 else 1));
+            try std.testing.expectEqual(@as(usize, if (full or !present) 6 else 5), state.combat.partyCount());
+            var copies: usize = 0;
+            for (state.combat.progress.party.items()) |active| if (std.mem.eql(u8, active.id, member)) {
+                copies += 1;
+            };
+            try std.testing.expectEqual(@as(usize, 1), copies);
+            try std.testing.expect(std.mem.indexOfScalar(u8, &state.field_state.auxiliary_party.?, member_id) != null);
+            if (followup and full and !present and pahn_dead) {
+                const snapshot = try journey.Snapshot.capture(state);
+                const bytes = try journey.encodeSnapshot(harness.allocator, &snapshot);
+                defer harness.allocator.free(bytes);
+                var restored_members: [battle.Party.roster_capacity]battle.Member = undefined;
+                var restored = try harness.newState(&restored_members);
+                defer restored.deinitActiveModes();
+                const decoded = try journey.decodeSnapshot(harness.allocator, bytes, restored);
+                defer decoded.deinit();
+                try decoded.value.apply(&restored);
+                try std.testing.expectEqualStrings("cleo", restored.combat.progress.party.at(5).id);
+                try drainStoryAndEvents(&restored, null, &.{ 1, 1 });
+                try walkContinuousHop(harness.allocator, &restored, "world_e", 368, 696, &.{});
+                try std.testing.expect(scenarioBitSet(&restored, 202, 31));
+            }
+        };
+    }
+}
+
+test "canonical state query in Moravia sends Kessler and Ledon past the hero without an active slot" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    const Case = struct { entity: u8, character: u8, x: i32, side: i32, flag: u8 };
+    for ([_]Case{ .{ .entity = 0, .character = 40, .x = 240, .side = -1, .flag = 4 }, .{ .entity = 1, .character = 78, .x = 272, .side = 1, .flag = 8 } }) |case| {
+        for ([_]i32{ 0, 8, 16 }) |distance_x| {
+            var members: [battle.Party.roster_capacity]battle.Member = undefined;
+            var state = try harness.newState(&members);
+            defer state.deinitActiveModes();
+            const party = [_][]const u8{ "hero", "viktor", "cleo", "flik", "pahn", "camille" };
+            const count: usize = if (distance_x == 16) 5 else 6;
+            for (party[1..count]) |id| try state.joinPartyMember(state.party_catalog.?, state.party_bindings, id);
+            setScenarioBit(&state, 199, 1);
+            const pos = field.Point{ .x = case.x + case.side * distance_x, .y = if (distance_x == 0) 248 else 240 };
+            try enterCallbackRoom(&state, "vg3_room_0", pos);
+            const facing: field.Direction = if (distance_x == 0) .up else if (case.side < 0) .right else .left;
+            _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true, .direction = facing } }, .{});
+            try std.testing.expect(state.field_event != null);
+            var last_y: i32 = 240;
+            for (0..2000) |tick| {
+                const owner = state.field_event orelse break;
+                if (owner.binding.interactionPosition(case.entity, &owner.session.ordinary_actors.?)) |point| {
+                    if (point.y > 240 and point.y < 1000) {
+                        try std.testing.expectEqual(if (distance_x == 16) case.x else case.x + case.side * 32, point.x);
+                        last_y = point.y;
+                    }
+                }
+                _ = try state.tickWithFieldEvents(.{ .field = .{ .action = tick % 2 == 0 } }, .{});
+            }
+            try std.testing.expect(state.field_event == null);
+            try std.testing.expect(scenarioBitSet(&state, 199, case.flag));
+            try std.testing.expectEqual(@as(u8, 1), state.combat.progress.story.scenario.?.recruit_flags[case.character] & 3);
+            try expectPartyOrder(&state, party[0..count]);
+            if (case.entity == 0) try expectReserveLevel(&state, "kessler", 16);
+            try std.testing.expectEqual(@as(i32, 440), last_y);
+            _ = try state.tickWithFieldEvents(.{}, .{});
+            _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true, .direction = facing } }, .{});
+            try std.testing.expect(state.field_event == null);
+            if (case.entity == 0 and distance_x == 0) {
+                try talkToRecruit(harness.allocator, &state, 272, 248, .up, &.{}, 78);
+                try std.testing.expect(scenarioBitSet(&state, 199, 12));
+                try expectPartyOrder(&state, &party);
+                try walkContinuousHop(harness.allocator, &state, "vg3_room_1", 328, 120, &.{});
+            }
+        }
+    }
+}
+
+test "canonical state query uses party size for Gen and Kamandol" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    const Case = struct { id: []const u8, room: []const u8, program: []const u8, y: i32, flag: u8, mask: u8, replies: []const u8 };
+    for ([_]Case{
+        .{ .id = "gen", .room = "vd2_room_1", .program = "vd2_room_1_e02_interaction", .y = 120, .flag = 193, .mask = 16, .replies = &.{1} },
+        .{ .id = "gen", .room = "vd2_room_1", .program = "vd2_room_1_e03_interaction", .y = 120, .flag = 193, .mask = 16, .replies = &.{1} },
+        .{ .id = "kamandol", .room = "vd2_room_2", .program = "vd2_room_2_e00_interaction", .y = 152, .flag = 192, .mask = 8, .replies = &.{} },
+    }) |case| {
+        for ([_]bool{ false, true }) |full| {
+            var members: [battle.Party.roster_capacity]battle.Member = undefined;
+            var state = try harness.newState(&members);
+            defer state.deinitActiveModes();
+            for ([_][]const u8{ "gremio", "cleo", "viktor", "pahn" }) |id|
+                try state.joinPartyMember(state.party_catalog.?, state.party_bindings, id);
+            if (full) try state.joinPartyMember(state.party_catalog.?, state.party_bindings, "camille");
+            state.field_state.progress = state.combat.progress;
+            setScenarioBit(&state, case.flag, case.mask);
+            if (std.mem.eql(u8, case.program, "vd2_room_1_e03_interaction")) setScenarioBit(&state, 192, 2);
+            state.field_state.enterRoom(state.package.roomIndex(case.room).?, .{ .x = 184, .y = case.y });
+            state.enterEncounterRoom();
+            try state.initializeRoomVisit();
+            _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true, .direction = .up } }, .{});
+            const owner = state.field_event orelse return error.MissingTeienRecruit;
+            try std.testing.expectEqualStrings(case.program, owner.session.instance.?.program_id);
+            const gen = std.mem.eql(u8, case.id, "gen");
+            var lines = [_]ExpectedLine{.{ .id = if (gen) "vd2_room_1_txt_7" else "vd2_room_2_txt_14" }};
+            var cursor: usize = 0;
+            _ = try drainFieldEventObserving(&state, case.replies, &cursor, &lines);
+            try std.testing.expectEqual(full, lines[0].seen);
+            try std.testing.expectEqual(full, state.party_selection != null);
+            if (full) try makeRoomForRecruit(&state, "camille");
+            try std.testing.expect(state.field_event == null);
+            try std.testing.expectEqual(@as(usize, 6), state.combat.partyCount());
+            try std.testing.expectEqualStrings(case.id, state.combat.progress.party.at(5).id);
+            const member: u8 = if (gen) 20 else 67;
+            try std.testing.expect(std.mem.indexOfScalar(u8, &state.field_state.auxiliary_party.?, member) != null);
+        }
+    }
+}
+
+fn inspectNeclordPainting(allocator: std.mem.Allocator, state: *journey.State, x: i32) !void {
+    try walkContinuousHop(allocator, state, null, state.field_state.x, 144, &.{});
+    try walkContinuousHop(allocator, state, null, x, 144, &.{});
+    try walkContinuousHop(allocator, state, null, x, 120, &.{});
+    var cursor: usize = 0;
+    _ = try walkStep(state, .up, &.{0}, &cursor);
+    _ = try state.tickWithFieldEvents(.{}, .{});
+    _ = try drainFieldEventCursor(state, &.{0}, &cursor);
+    try std.testing.expectEqual(@as(usize, 1), cursor);
+}
+
+fn solveNeclordPaintings(allocator: std.mem.Allocator, state: *journey.State) !void {
+    for ([_]i32{ 344, 272, 408, 192 }, [_]usize{ 206, 221, 206, 206 }, [_]u8{ 128, 1, 64, 8 }) |x, flag, mask| {
+        try inspectNeclordPainting(allocator, state, x);
+        try std.testing.expect(scenarioBitSet(state, flag, mask));
+        try std.testing.expect(!scenarioBitSet(state, 221, 4));
+    }
+}
+
+test "canonical state query for Neclord paintings requires the original sequence to open the passage" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    for ([_]i32{ 272, 408, 192, 344 }) |first| {
+        var members: [battle.Party.roster_capacity]battle.Member = undefined;
+        var state = try harness.newState(&members);
+        defer state.deinitActiveModes();
+        try enterCallbackRoom(&state, "ve3_room_5", .{ .x = first, .y = 144 });
+        if (first == 344) {
+            try solveNeclordPaintings(harness.allocator, &state);
+            try walkContinuousHop(harness.allocator, &state, "ve3_room_9", 192, 80, &.{});
+        } else {
+            try inspectNeclordPainting(harness.allocator, &state, first);
+            try std.testing.expect(scenarioBitSet(&state, 221, 4));
+            try std.testing.expect(!scenarioBitSet(&state, 206, 8));
+        }
+    }
+}
+
+test "canonical state query checks the informant fee before charging" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+
+    // The informant returns the largest offer. The script tests that balance
+    // and deliberately omits the deduction found on the three smaller offers.
+    for ([_]u32{ 100, 300, 10000, 25000 }, 0..) |fee, option| for ([_]u32{ fee - 1, fee }) |balance| {
+        var state = try harness.newState(&members);
+        defer state.deinitActiveModes();
+        state.combat.progress.money = balance;
+        state.field_state.progress.money = balance;
+        state.field_state.enterRoom(state.package.roomIndex("ve3_room_24").?, .{ .x = 256, .y = 176 });
+        state.enterEncounterRoom();
+        _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true, .direction = .up } }, .{});
+        const encounter = state.field_event orelse return error.MissingInformant;
+        try std.testing.expectEqualStrings("ve3_room_24_e00_interaction", encounter.session.instance.?.program_id);
+        var lines = [_]ExpectedLine{ .{ .id = "ve3_room_24_txt_11" }, .{ .id = "ve3_room_24_txt_9" } };
+        var cursor: usize = 0;
+        try std.testing.expectEqual(@as(usize, 2), try drainFieldEventObserving(&state, &.{ 0, @intCast(option) }, &cursor, &lines));
+        try std.testing.expectEqual(balance < fee, lines[0].seen);
+        try std.testing.expectEqual(balance == 25000, lines[1].seen);
+        try std.testing.expectEqual(if (balance < fee or option == 3) balance else 0, state.combat.progress.money);
+    };
+}
 
 test "canonical Area C Dwarf, Eagle Man and Death Boar use actor programs in every route formation" {
     var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
@@ -2673,11 +3009,23 @@ fn scenarioBitSet(state: *const journey.State, byte_index: usize, mask: u8) bool
 }
 
 fn drainFieldEventCursor(state: *journey.State, choices: []const u8, choice_cursor: *usize) !usize {
+    return drainFieldEventObserving(state, choices, choice_cursor, &.{});
+}
+
+const ExpectedLine = struct { id: []const u8, seen: bool = false };
+
+fn drainFieldEventObserving(state: *journey.State, choices: []const u8, choice_cursor: *usize, lines: []ExpectedLine) !usize {
     const start_cursor = choice_cursor.*;
     var ticks: usize = 0;
     while (state.field_event != null and state.mode == .field and state.party_selection == null) : (ticks += 1) {
         if (ticks >= 15000) return error.FieldEventTimeout;
         const owner = state.field_event.?;
+        if (lines.len != 0) if (owner.session.text_job) |job| {
+            const id = owner.binding.dialogue.texts[job.text].id;
+            for (lines) |*line| if (std.mem.eql(u8, id, line.id)) {
+                line.seen = true;
+            };
+        };
         if (owner.session.instance) |instance| {
             if (instance.execution.wait) |wait| if (wait.kind == .choice) {
                 const slot = instance.choiceBox(owner.binding.content) orelse return error.InvalidFieldChoices;

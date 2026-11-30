@@ -5,6 +5,7 @@ const movement = @import("field_movement");
 const services = @import("field_services");
 const interaction = @import("field_interaction");
 const coordinates = @import("route_coordinates");
+pub const pixelsToHalfCells = coordinates.pixelsToHalfCells;
 pub const game_state = @import("game_state");
 pub const inn = @import("inn.zig");
 pub const items = game_state.items;

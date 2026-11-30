@@ -418,7 +418,7 @@ pub const FieldInstruction = struct {
     successors: []const usize,
 };
 
-pub const FieldCallback = enum { currency, story_mask, party_count, dice_setup, dice_wait, alternate_dice_setup, alternate_dice_wait, cursor_only, castle_tier, toran_cast, party_member, toran_count_boundary, founding_cast_boundary };
+pub const FieldCallback = enum { currency, story_mask, party_count, dice_setup, dice_wait, alternate_dice_setup, alternate_dice_wait, cursor_only, castle_tier, toran_cast, party_member, party_full, recruit_dead, actor_side, toran_count_boundary, founding_cast_boundary };
 
 pub const FieldGraph = struct {
     instructions: []FieldInstruction,
@@ -445,7 +445,7 @@ fn resolveFieldCallback(data: []const u8, pc: usize) ?struct { kind: FieldCallba
         0x2A8 => .{ .party_count, 2, 0x34C, "804517bd716e0b754f156cb1ff2cbd2fc1b09bce8150cd60566cc7372152133e" },
         0x2E8 => .{ .party_count, 2, 0x38C, "781486f6b5466d4eaaeca5d0de1c30650c44c6e27e2b248befaf826935814f7b" },
         0x314 => .{ .currency, 2, 0x394, "905b24769c3165d92eecb2a38ff4a12e818ecf0e292a8a90113fa438f3897bda" },
-        0x31C => .{ .cursor_only, 2, 0x3C0, "c5bc6995c47d9d573251dc42849561972cc8567ff45e846f4e4d3f79d7abc307" },
+        0x31C => .{ .party_full, 2, 0x3C0, "c5bc6995c47d9d573251dc42849561972cc8567ff45e846f4e4d3f79d7abc307" },
         0x394 => .{ .party_member, 2, 0x520, "2e1b56943a0fe02668343287b21fd4597fa9ec1eea511b4fefb54a1bf60983a3" },
         0x40C => .{ .cursor_only, 2, 0x598, "9b0a3e9c3e6ff392d04601824d1e9bf76c2464c96a91d6db7c73c60bb7d59d68" },
         0x3A0 => .{ .currency, 2, 0x420, "16e6c355db0da16c0d6c9fe77313a83f58e641a3810ceb6ba41dc2c39e775afa" },
@@ -455,7 +455,7 @@ fn resolveFieldCallback(data: []const u8, pc: usize) ?struct { kind: FieldCallba
         0x49FC => .{ .cursor_only, 5, 0x50AC, "f44035a563d7baeffeaf40d19a7f4d6fa4a0b376d3feeb83b1c2f6377c8d88c2" },
         0x6BC4 => .{ .cursor_only, 4, 0x7570, "c5270731f5f6fced35271b2d3dcf6728e945fbd40ab4176bf6364f652f525984" },
         0x58BC => .{ .cursor_only, 4, 0x5CB0, "1dd6af99350b3f4b456f786f2f0dd46c291e3c4bd4f8d675b111ed4a2ef7329e" },
-        0x440 => .{ .cursor_only, 2, 0x5CC, "34afd93c05d447e9678e7195032850c88d065811f906f84d2b7e507b277d053a" },
+        0x440 => .{ .party_member, 2, 0x5CC, "34afd93c05d447e9678e7195032850c88d065811f906f84d2b7e507b277d053a" },
         0xD08 => .{ .cursor_only, 5, 0x13B8, "77af2fdadf7b09f77fa40af8be5e9f84b52597fa7a00d4caa29c685ab282ceb9" },
         0xD54 => .{ .cursor_only, 5, 0x1404, "840131d690322aee14453f0e4d395ae73903793607815b98b2b1ba9d0c55382a" },
         0x1420 => .{ .cursor_only, 3, 0x169C, "7d6408bd64d1226f230d6541ef39ae4be72187e742ab8ebc9f2f1607991d3583" },
@@ -468,7 +468,7 @@ fn resolveFieldCallback(data: []const u8, pc: usize) ?struct { kind: FieldCallba
         0x1C08 => .{ .cursor_only, 4, 0x1FFC, "0843d28bf5ab440c972b9059e8029829034757790bd73927dac05e3c65a0c49a" },
         0x1B7C => .{ .cursor_only, 4, 0x1F70, "563e2ede1ad3736f852737a1dd6052389d9294b92bfcf2d8e895650a47deb0cb" },
         0x1BD8 => .{ .cursor_only, 4, 0x1FCC, "d663f71540dd55049a962c2f38de7d4f1c28d874caa542d3596a53cc5ac40ae8" },
-        0xA4 => .{ .cursor_only, 3, 0x270, "58f7056802e88a7f40a47f8d76a7a808ad678fdf6d85111ec0907a0279f73970" },
+        0xA4 => .{ .actor_side, 3, 0x270, "58f7056802e88a7f40a47f8d76a7a808ad678fdf6d85111ec0907a0279f73970" },
         0x19B4 => .{ .cursor_only, 4, 0x1AB4, "e8f5642125cf248d188c97e52c955f06b3b7bf4c809b8e434df4d27e1528b322" },
         0x1AB4 => .{ .cursor_only, 3, 0x1B9C, "5c69d2dac8f7394393b171ed6fbd74a0813e4938d11a429aba5ef64e85ff42e4" },
         0x1B9C => .{ .cursor_only, 4, 0x1F90, "847631c05ab12003818c00026f28a6cc4550e935a390cbad8ff2053d108553ac" },
@@ -478,7 +478,7 @@ fn resolveFieldCallback(data: []const u8, pc: usize) ?struct { kind: FieldCallba
         0x1C30 => .{ .cursor_only, 4, 0x2024, "28a57117d935ef06b067352b4e493006d01b544420c3a7c8b1b92a124ec89d2e" },
         0x1FFC => .{ .story_mask, 3, 0x2094, "0c6e7abdf01d641deccb6c21c9ea9009d6f78655d14504f9a34044fe30d9011e" },
         0x21E4 => .{ .cursor_only, 3, 0x227C, "43ba5dcae8b7137048b4c2b73b95186e7bc6d0ae0c716000e7d80086505d1612" },
-        0x2190 => .{ .cursor_only, 2, 0x2204, "168ad8130830962727032e81683012495e472859013bcbd2675c1e0df7ba44a1" },
+        0x2190 => .{ .recruit_dead, 2, 0x2204, "168ad8130830962727032e81683012495e472859013bcbd2675c1e0df7ba44a1" },
         0x2008 => .{ .castle_tier, 1, 0x20A4, "4a58b88b966105ab8d6208a19423ce2a2e01a5afd710616d5caeb89eee700ed6" },
         0x2040 => .{ .castle_tier, 1, 0x20DC, "22103253fc7714e31401cfe951c2250f9255b1c731ef690fe29b57625f3fab71" },
         0x20C0 => .{ .castle_tier, 1, 0x215C, "cb94c8d902871b41386517a73db261027cada9693831d8f2bbe6505effa1c050" },

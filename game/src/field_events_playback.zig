@@ -81,11 +81,18 @@ fn applyStoryEffect(
 pub noinline fn pump(self: *Session, binding: Binding, state: *field.State, story: *runtime.StoryState, input: runtime.Input) !bool {
     const before_pc = self.instance.?.execution.pc;
     var event_input = input;
+    event_input.money = state.progress.money;
     event_input.active_party = self.source_party[0..self.active_party_count];
+    const program = binding.content.program(self.instance.?.program_id).?;
+    if (program.compiled.?.checks_actor_side) {
+        const actors = if (self.ordinary_actors) |*live| live else null;
+        if (binding.interactionPosition(program.entity, actors)) |actor| {
+            event_input.hero_offset_cells_x = field.pixelsToHalfCells(state.x) - field.pixelsToHalfCells(actor.x);
+        }
+    }
     const stepped = try runtime.step(binding.content, &self.instance.?, story, event_input);
     var staged = self.*;
     const after_pc = if (self.instance.?.pending) |pending| pending.next.pc else self.instance.?.execution.pc;
-    const program = binding.content.program(self.instance.?.program_id).?;
     const instructions = try program.instructions();
     if (after_pc >= before_pc) for (instructions[before_pc..after_pc]) |instruction| {
         if (instruction.operation == .wait and instruction.operation.wait.release_party_queue) {

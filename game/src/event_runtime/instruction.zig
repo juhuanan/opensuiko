@@ -32,7 +32,7 @@ pub const Instruction = struct {
 
     pub fn hostEffect(self: Instruction) bool {
         return switch (self.operation) {
-            .wait, .jump, .branch_choice, .branch_wheel, .branch_party, .branch_party_full, .branch_castle_tier, .label, .continue_tick, .yield_tick => false,
+            .wait, .jump, .branch_choice, .branch_wheel, .branch_party, .branch_party_full, .branch_party_size, .branch_story_mask, .branch_recruit_dead, .branch_actor_side, .branch_funds, .branch_castle_tier, .label, .continue_tick, .yield_tick => false,
             else => true,
         };
     }
@@ -47,7 +47,7 @@ pub const Instruction = struct {
 
     pub fn branches(self: Instruction) bool {
         return switch (self.operation) {
-            .jump, .branch_wheel, .branch_choice, .branch_party, .branch_party_full, .branch_castle_tier => true,
+            .jump, .branch_wheel, .branch_choice, .branch_party, .branch_party_full, .branch_party_size, .branch_story_mask, .branch_recruit_dead, .branch_actor_side, .branch_funds, .branch_castle_tier => true,
             else => false,
         };
     }
@@ -60,8 +60,12 @@ pub const Instruction = struct {
                 .confirmed => |destination| destination == target,
                 .options => |targets| std.mem.indexOfScalar(u16, targets, target) != null,
             },
+            .branch_funds => |branch| branch.insufficient == target or branch.sufficient == target,
             .branch_party => |branch| branch.absent == target or branch.present == target,
-            .branch_party_full => |targets| std.mem.indexOfScalar(u16, &targets, target) != null,
+            inline .branch_party_full, .branch_party_size => |targets| std.mem.indexOfScalar(u16, &targets, target) != null,
+            .branch_story_mask => |branch| std.mem.indexOfScalar(u16, &branch.targets, target) != null,
+            .branch_recruit_dead => |branch| branch.living == target or branch.dead == target,
+            .branch_actor_side => |branch| std.mem.indexOfScalar(u16, &branch.targets, target) != null,
             .branch_castle_tier => |tiers| std.mem.indexOfScalar(u16, &tiers.targets, target) != null,
             .start_battle => |battle| battle.escape == target or (battle.defeat == .branch and battle.defeat.branch == target),
             .grant_item => |grant| grant.failure_target == target,
@@ -152,8 +156,13 @@ pub const Operation = union(enum) {
     soul_eater_advance,
     sequence_input: SequenceInput,
     branch_castle_tier: struct { first_tier: u8, targets: [3]u16 },
+    branch_funds: struct { amount: u32, insufficient: u16, sufficient: u16 },
     branch_party: PartyBranch,
     branch_party_full: [2]u16,
+    branch_party_size: [4]u16,
+    branch_story_mask: struct { index: u8, mask: u8, targets: [2]u16 },
+    branch_recruit_dead: struct { member: u8, living: u16, dead: u16 },
+    branch_actor_side: struct { side: runtime.HorizontalSide, targets: [2]u16 },
     cue: u16,
     play_sound: u16,
     field_music: runtime.FieldMusic,
@@ -373,7 +382,12 @@ fn lowerOperation(command: runtime.Command) Operation {
         } },
         .soul_eater_advance => .soul_eater_advance,
         .sequence_input => .{ .sequence_input = .{ .flag = command.flag.?, .parameter = command.parameter.?, .value = command.value.? } },
+        .branch_funds => .{ .branch_funds = .{ .amount = command.amount.?, .insufficient = command.targets.?[0], .sufficient = command.targets.?[1] } },
         .branch_party_full => .{ .branch_party_full = command.targets.?[0..2].* },
+        .branch_party_size => .{ .branch_party_size = command.targets.?[0..4].* },
+        .branch_story_mask => .{ .branch_story_mask = .{ .index = command.flag.?.scenarioIndex().?, .mask = command.flag.?.mask, .targets = command.targets.?[0..2].* } },
+        .branch_recruit_dead => .{ .branch_recruit_dead = .{ .member = command.index.?, .living = command.targets.?[0], .dead = command.targets.?[1] } },
+        .branch_actor_side => .{ .branch_actor_side = .{ .side = command.side.?, .targets = command.targets.?[0..2].* } },
         .branch_castle_tier => .{ .branch_castle_tier = .{ .first_tier = command.parameter orelse 2, .targets = command.targets.?[0..3].* } },
         .branch_party => .{ .branch_party = .{ .member = command.index.?, .absent = command.targets.?[0], .present = command.targets.?[1] } },
         .cue => .{ .cue = command.cue.? },

@@ -63,6 +63,7 @@ pub const campaign_max_programs = 255;
 pub const max_commands_per_step = 256;
 pub const max_batch_effects = 64;
 
+pub const HorizontalSide = enum { left, right };
 pub const Direction = enum {
     up,
     right,
@@ -347,6 +348,11 @@ pub const Command = struct {
         branch_castle_tier,
         branch_party,
         branch_party_full,
+        branch_party_size,
+        branch_story_mask,
+        branch_recruit_dead,
+        branch_actor_side,
+        branch_funds,
     },
     prop: ?u6 = null,
     actor: ?[]const u8 = null,
@@ -373,6 +379,7 @@ pub const Command = struct {
     options: ?u8 = null,
     target: ?u16 = null,
     targets: ?[]const u16 = null,
+    side: ?HorizontalSide = null,
     level_advances: ?u8 = null,
     add_hero_level: ?bool = null,
     flag: ?Flag = null,
@@ -422,7 +429,7 @@ pub const Command = struct {
 
     pub fn category(self: Command) Category {
         return switch (self.kind) {
-            .choice, .jump, .branch_choice, .label, .dialogue_cleanup, .area_action, .wait_boxes, .continue_tick, .yield_tick, .end_stream, .branch_wheel, .branch_castle_tier, .branch_party, .branch_party_full => .control_flow,
+            .choice, .jump, .branch_choice, .label, .dialogue_cleanup, .area_action, .wait_boxes, .continue_tick, .yield_tick, .end_stream, .branch_wheel, .branch_castle_tier, .branch_party, .branch_party_full, .branch_party_size, .branch_story_mask, .branch_recruit_dead, .branch_actor_side, .branch_funds => .control_flow,
             .wait_for_accept, .wait_tracks, .wait_field_effect, .wait_text_queue_empty, .wait_text_queue_drain_and_release, .wait_event_flags_low2 => .wait,
             .open_box, .open_fixed_box, .speaker, .text, .close_box, .start_or_wait_dialogue, .queue_glyphs_a, .queue_glyphs_b => .dialogue,
             .camera_push, .set_camera, .set_hero_display, .cue, .play_sound, .field_music, .field_effect, .pan, .fade_out, .fade_in, .show_prop, .tile_variant, .scenery_stage, .scenery_restore, .scenery_append => .camera_visual,
@@ -483,6 +490,7 @@ pub const Command = struct {
 pub const CompiledProgram = struct {
     instructions: []const native.Instruction,
     tracks_branches: bool,
+    checks_actor_side: bool = false,
 
     pub fn jsonParse(_: std.mem.Allocator, _: anytype, _: std.json.ParseOptions) !CompiledProgram {
         return error.UnexpectedToken;
@@ -573,8 +581,12 @@ pub const Content = struct {
         }
         for (programs) |*entry| {
             const instructions = try allocator.alloc(native.Instruction, entry.commands.len);
-            for (instructions, entry.commands) |*instruction, command| instruction.* = native.Instruction.lower(command);
-            entry.compiled = .{ .instructions = instructions, .tracks_branches = self.tracksBranchHistory(entry.*) };
+            var checks_actor_side = false;
+            for (instructions, entry.commands) |*instruction, command| {
+                instruction.* = native.Instruction.lower(command);
+                checks_actor_side = checks_actor_side or command.kind == .branch_actor_side;
+            }
+            entry.compiled = .{ .instructions = instructions, .tracks_branches = self.tracksBranchHistory(entry.*), .checks_actor_side = checks_actor_side };
             prepared += 1;
         }
         var result = self;
@@ -700,7 +712,11 @@ pub const Content = struct {
     pub fn tracksBranchHistory(self: Content, entry: Program) bool {
         if (self.hasBranchHistory()) return true;
         if (self.hasActorOwners()) for (entry.commands) |command| {
-            if (command.kind == .branch_castle_tier or command.kind == .branch_party or command.kind == .branch_party_full) return true;
+            if (command.kind == .branch_castle_tier or vm.isFieldQuery(command.kind)) {
+                // A dialogue may loop before the field query. Its resume point is
+                // the program counter; a forward-only path cannot represent it.
+                return !schema_versions.atLeast(self.schema, 30) or validate_mod.forwardProgram(entry);
+            }
         };
         return false;
     }
@@ -744,6 +760,7 @@ pub const PendingBatch = vm.PendingBatch;
 pub const Instance = vm.Instance;
 pub const StepResult = vm.StepResult;
 pub const isWheelControl = vm.isWheelControl;
+pub const isFieldQuery = vm.isFieldQuery;
 pub const start = vm.start;
 pub const step = vm.step;
 pub const acknowledge = vm.acknowledge;

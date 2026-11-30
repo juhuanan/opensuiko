@@ -2,7 +2,7 @@
 const std = @import("std");
 
 pub const prefix = "suikoden-event-ir/";
-pub const current_version: u8 = 29;
+pub const current_version: u8 = 31;
 
 pub const schema = prefix ++ "1";
 pub const campaign_schema = prefix ++ "2";
@@ -33,6 +33,8 @@ pub const world_entry_schema = prefix ++ "26";
 pub const actor_owners_schema = prefix ++ "27";
 pub const camera_push_schema = prefix ++ "28";
 pub const scenery_mutation_schema = prefix ++ "29";
+pub const story_query_schema = prefix ++ "31";
+pub const field_query_schema = prefix ++ "30";
 
 pub const state_schema = "suikoden-event-state/1";
 pub const branch_state_schema = "suikoden-event-state/2";

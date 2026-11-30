@@ -16,6 +16,8 @@ const Actor = runtime.Actor;
 pub const Input = struct {
     completions: []const []const u8 = &.{},
     active_party: ?[]const u8 = null,
+    hero_offset_cells_x: ?i32 = null,
+    money: ?u32 = null,
     confirm: bool = false,
     choice: u8 = 0,
     choice_confirmed: bool = false,
@@ -326,7 +328,14 @@ pub fn endsEvent(kind: @FieldType(Command, "kind")) bool {
 }
 
 pub fn isBranch(kind: @FieldType(Command, "kind")) bool {
-    return kind == .jump or kind == .branch_choice or kind == .branch_wheel or kind == .branch_castle_tier or kind == .branch_party or kind == .branch_party_full;
+    return kind == .jump or kind == .branch_choice or kind == .branch_wheel or kind == .branch_castle_tier or isFieldQuery(kind);
+}
+
+pub fn isFieldQuery(kind: @FieldType(Command, "kind")) bool {
+    return switch (kind) {
+        .branch_party, .branch_party_full, .branch_party_size, .branch_story_mask, .branch_recruit_dead, .branch_actor_side, .branch_funds => true,
+        else => false,
+    };
 }
 
 pub fn step(content: Content, instance: *Instance, story: *StoryState, input: Input) !StepResult {
@@ -422,9 +431,34 @@ pub fn step(content: Content, instance: *Instance, story: *StoryState, input: In
                 break;
             },
             .branch_castle_tier => |tiers| try next.redirect(content, command_index, tiers.targets[@min(story.castle_tier -| tiers.first_tier, 2)]),
+            .branch_funds => |branch| {
+                const money = input.money orelse return error.EventBalanceNotAvailable;
+                try next.redirect(content, command_index, if (money >= branch.amount) branch.sufficient else branch.insufficient);
+            },
             .branch_party_full => |targets| {
                 const party = input.active_party orelse return error.EventPartyNotAvailable;
                 try next.redirect(content, command_index, targets[@intFromBool(party.len == 6)]);
+            },
+            .branch_party_size => |targets| {
+                const party = input.active_party orelse return error.EventPartyNotAvailable;
+                if (party.len == 0 or party.len > 6) return error.InvalidEventParty;
+                // The original stages three through six actors. A smaller
+                // prototype party follows the smallest staging route.
+                try next.redirect(content, command_index, targets[party.len -| 3]);
+            },
+            .branch_story_mask => |branch| {
+                // Earlier effects in this batch have not committed their story writes yet.
+                if (batch.effect_count != 0) break;
+                try next.redirect(content, command_index, branch.targets[@intFromBool(story.scenario[branch.index] & branch.mask != 0)]);
+            },
+            .branch_recruit_dead => |branch| try next.redirect(content, command_index, if (story.recruit_flags[branch.member] & 2 != 0) branch.dead else branch.living),
+            .branch_actor_side => |branch| {
+                const dx = input.hero_offset_cells_x orelse return error.EventActorPositionNotAvailable;
+                const beside = switch (branch.side) {
+                    .left => dx <= -2,
+                    .right => dx >= 2,
+                };
+                try next.redirect(content, command_index, branch.targets[@intFromBool(beside)]);
             },
             .branch_party => |branch| {
                 const party = input.active_party orelse return error.EventPartyNotAvailable;

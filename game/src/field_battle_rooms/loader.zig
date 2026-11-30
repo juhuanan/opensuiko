@@ -253,7 +253,7 @@ pub fn fromPacket(allocator: std.mem.Allocator, packet_allocator: std.mem.Alloca
         for (room.content.programs) |program| {
             for (program.commands) |command| {
                 if (command.facility != null and !current_format) return error.UnsupportedBattleFieldCommand;
-                if ((command.kind == .branch_party or command.kind == .branch_party_full) and !current_format) return error.UnsupportedBattleFieldCommand;
+                if (runtime.isFieldQuery(command.kind) and !current_format) return error.UnsupportedBattleFieldCommand;
                 if (!with_hero_visibility and command.kind == .hide_hero) return error.UnsupportedBattleFieldCommand;
                 if (!with_item_overload and command.kind == .item_overload) return error.UnsupportedBattleFieldCommand;
                 if (command.kind == .item_overload and std.meta.stringToEnum(field.items.Id, command.item_name.?) == null) return error.UnknownFieldEventItem;
@@ -678,7 +678,7 @@ fn validateProgram(content: runtime.Content, program: runtime.Program, dialogue:
             .inn_stay => if (room_package == null or !with_choice) return error.UnsupportedBattleFieldCommand,
             .close_box, .wait_for_accept, .wait_boxes, .wait_event_flags_low2 => if (dialogue == null) return error.UnsupportedBattleFieldDialogue,
             .battle => has_battle = true,
-            .party_join, .party_load, .advance_character, .party_gain_experience, .party_lose_experience, .party_leave, .rune_grant, .inventory_edit, .warehouse_deposit, .shared_inventory_edit, .field_music, .play_sound, .fade_out, .branch_castle_tier, .branch_party, .branch_party_full => if (room_package == null) return error.UnsupportedBattleFieldCommand,
+            .party_join, .party_load, .advance_character, .party_gain_experience, .party_lose_experience, .party_leave, .rune_grant, .inventory_edit, .warehouse_deposit, .shared_inventory_edit, .field_music, .play_sound, .fade_out, .branch_castle_tier, .branch_party, .branch_party_full, .branch_party_size, .branch_story_mask, .branch_recruit_dead, .branch_actor_side, .branch_funds => if (room_package == null) return error.UnsupportedBattleFieldCommand,
             .party_restore, .party_dismiss => if (room_package == null or !with_campaign) return error.UnsupportedBattleFieldCommand,
             .room_transition => {
                 const package = room_package orelse return error.UnsupportedBattleFieldCommand;
