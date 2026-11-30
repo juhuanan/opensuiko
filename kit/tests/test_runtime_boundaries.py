@@ -39,13 +39,17 @@ def imports(source: Path) -> Iterator[str]:
 
 def registered_modules() -> dict[str, Path]:
     registry = (GAME / 'build.zig').read_text()
-    entries = re.findall(r'^\s*\.\{\s*"([^"]+)",\s*"((?:src|assets)/[^"]+\.zig)"', registry, re.MULTILINE)
+    entries = re.findall(r'^\s*\.\{\s*"([^"]+)",\s*"((?:src|assets|tests)/[^"]+\.zig)"', registry, re.MULTILINE)
     modules = {name: GAME / path for name, path in entries}
     for alias, module in re.findall(r'\br\.bind\("([^"]+)",\s*"([^"]+)"\)', registry):
         modules[alias] = modules[module]
     # `addData` modules are generated asset wrappers, not source modules.
     for name, path in re.findall(r'\.\{\s*"([^"]+)",\s*"(assets/[^"]+\.zig)"\s*\}', registry):
         modules.setdefault(name, GAME / path)
+    for name, path in re.findall(r'\br\.addData\("([^"]+)",\s*b\.path\("((?:src|assets)/[^"]+\.zig)"\)\)', registry):
+        modules.setdefault(name, GAME / path)
+    for name, filename in re.findall(r'\br\.addData\("([^"]+)",\s*rules_dir\.path\(b,\s*"([^"]+\.zig)"\)\)', registry):
+        modules.setdefault(name, GAME / 'assets' / filename)
     modules.setdefault('war_data', GAME / 'assets/war/resources.zig')
     modules.setdefault('war_scenarios_data', GAME / 'assets/war/scenarios.zig')
     modules.setdefault('war_manifest_data', GAME / 'assets/war/content_manifest.zig')
@@ -59,7 +63,7 @@ def dependency_paths(entry: Path, modules: dict[str, Path]) -> Iterator[tuple[Pa
     while pending:
         chain = pending.pop()
         for name in imports(chain[-1]):
-            if name in {'std', 'builtin'} or name.endswith('.zon'):
+            if name in {'std', 'builtin', 'root', 'compiled_disc'} or name.endswith('.zon'):
                 continue
             if name == 'raylib':
                 target = GAME / 'raylib'
@@ -117,12 +121,45 @@ def test_launcher_cannot_reach_chapter_evidence() -> None:
     evidence = {modules[name] for name in ('middle_assets', 'final_assets')}
     for chain in dependency_paths(RUNTIME / 'journey_main.zig', modules):
         target = chain[-1]
-        assert target not in evidence and not target.is_relative_to(RUNTIME / 'chapters'), show_chain(chain)
+        assert target not in evidence and not target.is_relative_to(GAME / 'tests/evidence'), show_chain(chain)
+
+
+def test_campaign_runtime_cannot_reach_legacy_opening_scene() -> None:
+    modules = registered_modules()
+    forbidden = {modules[name] for name in ('opening', 'opening_assets', 'opening_audience', 'opening_events', 'opening_data', 'opening_records', 'opening_launch', 'opening_package')}
+    for entry in (RUNTIME / 'journey_main.zig', modules['engine'], modules['journey_boot']):
+        for chain in dependency_paths(entry, modules):
+            assert chain[-1] not in forbidden and not chain[-1].is_relative_to(RUNTIME / 'opening'), show_chain(chain)
+
+
+def test_runtime_cannot_reach_room2_json_witness_loaders() -> None:
+    modules = registered_modules()
+    forbidden = {modules[name] for name in ('room2_text', 'field_text_data')}
+    for entry in (RUNTIME / 'journey_main.zig', modules['engine'], modules['journey_boot'], modules['field_events']):
+        for chain in dependency_paths(entry, modules):
+            assert chain[-1] not in forbidden, show_chain(chain)
+
+
+def test_canonical_setup_does_not_use_legacy_json_inputs() -> None:
+    owners = {
+        'journey_boot.zig': ('Bundle.load(', 'verifyLegacyPackage(', 'legacyStateDirectory('),
+        'audio_player.zig': ('route.readManifest(',),
+        'combat_systems/host.zig': ('.json',),
+        'battle_systems/host.zig': ('spells_mod.asset.json', 'outcomes_data.json'),
+        'battle_systems/unite/root.zig': ('data.unite_catalogue_json)',),
+        'field_battle_rooms/loader.zig': ('data.queues_json',),
+        'compiler/main.zig': ('combat_systems/pose_families.json',),
+        'settings.zig': ('std.json',),
+    }
+    for path, disallowed in owners.items():
+        text = (RUNTIME / path).read_text()
+        for reference in disallowed:
+            assert reference not in text, f'{path}: canonical setup references {reference}'
 
 
 def test_shared_dialogue_and_dice_do_not_depend_on_audience_scene() -> None:
     modules = registered_modules()
-    forbidden = {modules[name] for name in ('opening', 'opening_audience', 'audience_data')}
+    forbidden = {modules[name] for name in ('opening', 'opening_assets', 'opening_audience', 'audience_data')}
     entries = (modules['field_dialogue'], modules['dice_presentation'], RUNTIME / 'dice_entry.zig', RUNTIME / 'dice_result.zig', modules['room2_text'])
     for entry in entries:
         for chain in dependency_paths(entry, modules):

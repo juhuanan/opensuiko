@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -33,19 +34,38 @@ def main() -> int:
 
     expect("canonical package loads", CANONICAL, 0, "is a loadable content package")
 
-    with tempfile.TemporaryDirectory(prefix="suikoden-diag-") as temp:
+    scratch = ROOT / "kit/work/scratch"
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="suikoden-diag-", dir=scratch) as temp:
         work = Path(temp) / "package"
-        shutil.copytree(CANONICAL, work)
-        (work / "room.json").unlink()
-        expect("missing room.json", work, 1, "room.json: FileNotFound")
-        shutil.copy2(CANONICAL / "room.json", work / "room.json")
-        (work / "journey.json").write_text("{bad", encoding="utf-8")
-        expect("corrupt journey.json", work, 1, "journey.json: SyntaxError")
-        shutil.copy2(CANONICAL / "journey.json", work / "journey.json")
-        (work / "party/catalogue.json").unlink()
-        expect("missing party catalogue", work, 1, "party/catalogue.json: MissingPartyCatalogue")
+        def link_or_copy(src: str, dst: str) -> None:
+            try:
+                os.link(src, dst)
+            except OSError:
+                shutil.copy2(src, dst)
 
-    print(f"{4 - failures} passed, {failures} failed")
+        shutil.copytree(CANONICAL, work, copy_function=link_or_copy)
+        (work / "room.zon").unlink()
+        expect("missing room.zon", work, 1, "room.zon: FileNotFound")
+        link_or_copy(CANONICAL / "room.zon", work / "room.zon")
+
+        (work / "journey.zon").unlink()
+        (work / "journey.zon").write_text(".{ .schema = ", encoding="utf-8")
+        expect("corrupt journey.zon", work, 1, "journey.zon: ParseZon")
+        (work / "journey.zon").unlink()
+        link_or_copy(CANONICAL / "journey.zon", work / "journey.zon")
+
+        (work / "new_game.zon").unlink()
+        expect("missing New Game seed", work, 1, "new_game.zon: FileNotFound")
+        link_or_copy(CANONICAL / "new_game.zon", work / "new_game.zon")
+
+        catalogue = work / "party/catalogue.zon"
+        catalogue.unlink()
+        expect("missing party catalogue", work, 1, "party/catalogue.zon: MissingPartyCatalogue")
+        catalogue.write_bytes((CANONICAL / "party/catalogue.zon").read_bytes() + b"\n")
+        expect("unbound party catalogue", work, 1, "party/ownership_bindings.zon: PartyCatalogueDigestMismatch")
+
+    print(f"{6 - failures} passed, {failures} failed")
     return 1 if failures else 0
 
 
