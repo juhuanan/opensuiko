@@ -12,8 +12,6 @@ const ps1 = @import("ps1_release.zig");
 const main_base = catalog.main_base;
 
 pub const atlas_path = "travel/crossing.png";
-/// Legacy JSON path still consumed by the world package owner.
-pub const packet_path = "travel/crossing.json";
 /// Canonical ZON doc emitted by the room-art composer.
 pub const zon_path = "travel/crossing.zon";
 const lake_sha = "cc9a5fa6d406cc611986572ba78c665626f9620b65bdc1202e6f8f06b85c2ba1";
@@ -100,13 +98,6 @@ pub const Contribution = struct {
     png_bytes: []const u8,
     rgba: []const png.Pixel,
     proof: Proof,
-
-    /// Legacy JSON emission, retained until the world package owner cuts over
-    /// to `zon`. Room-art composition already writes only `travel/crossing.zon`.
-    pub fn json(self: Contribution, arena: std.mem.Allocator) ![]u8 {
-        const body = try std.json.Stringify.valueAlloc(arena, self.packet, .{});
-        return std.fmt.allocPrint(arena, "{s}\n", .{body});
-    }
 
     /// Canonical ZON emission for `travel/crossing.zon`.
     pub fn zon(self: Contribution, arena: std.mem.Allocator) ![]u8 {

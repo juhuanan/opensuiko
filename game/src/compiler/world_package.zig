@@ -444,26 +444,6 @@ fn paste(atlas: Atlas, tile: terrain.Image, origin: struct { x: u32, y: u32 }) !
     }
 }
 
-/// The sibling crossing compiler owns the packet document. Publish its ZON
-/// serializer under a `.zon` name as soon as it exists, and refuse to write a
-/// ZON document under the legacy `.json` name.
-fn crossingPacketPath(arena: Allocator, declared: []const u8) ![]const u8 {
-    if (comptime !@hasDecl(crossing.Contribution, "zon")) return declared;
-    if (!std.mem.endsWith(u8, declared, ".json")) return declared;
-    return std.fmt.allocPrint(arena, "{s}.zon", .{declared[0 .. declared.len - ".json".len]});
-}
-
-fn crossingPacket(arena: Allocator, boat: crossing.Contribution, path: []const u8) ![]const u8 {
-    if (comptime @hasDecl(crossing.Contribution, "zon")) {
-        if (!std.mem.endsWith(u8, path, ".zon")) return error.MismatchedCrossingPacketEncoding;
-        return boat.zon(arena);
-    }
-    const bytes = try boat.json(arena);
-    const trimmed = std.mem.trimStart(u8, bytes, " \t\r\n");
-    if (trimmed.len == 0 or trimmed[0] == '.') return error.MismatchedCrossingPacketEncoding;
-    return bytes;
-}
-
 pub fn compile(io: std.Io, arena: Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry, inputs: Inputs) !Output {
     const package = try nav.parseWire(Package, arena, inputs.rooms);
     if (inputs.atlas.pixels.len != @as(u64, inputs.atlas.width) * inputs.atlas.height)
@@ -523,8 +503,7 @@ pub fn compile(io: std.Io, arena: Allocator, image: *disc.Image, entries: []cons
     });
     const boat = try crossing.compile(io, arena, image, entries);
     try output.append(arena, .{ .path = crossing.atlas_path, .bytes = boat.png_bytes });
-    const crossing_path = try crossingPacketPath(arena, crossing.packet_path);
-    try output.append(arena, .{ .path = crossing_path, .bytes = try crossingPacket(arena, boat, crossing_path) });
+    try output.append(arena, .{ .path = crossing.zon_path, .bytes = try boat.zon(arena) });
 
     const services = try ports.compile(io, arena, image, entries, inputs.viki_qualification, inputs.mirror_qualification);
     const auto = try routes.compile(io, arena, image, entries);

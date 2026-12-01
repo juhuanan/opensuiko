@@ -399,7 +399,7 @@ fn verifyWorldAdmission(arena: std.mem.Allocator, ref: std.json.Value) !void {
 
 fn verifyCrossing(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry, ref: std.json.Value) !void {
     const compiled = try crossing.compile(io, arena, image, entries);
-    const json = try compiled.json(arena);
+    const json = try std.json.Stringify.valueAlloc(arena, compiled.packet, .{});
     const parsed = try std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{});
     var packet = parsed;
     const atlas_hash = packet.object.fetchOrderedRemove("atlas_sha256").?.value.string;
