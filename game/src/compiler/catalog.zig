@@ -272,12 +272,7 @@ pub const readU16 = ps1_reader.readU16;
 pub const readI16 = ps1_reader.readI16;
 pub const readU32 = ps1_reader.readU32;
 
-pub fn toOffset(base: u32, address: u32, size: usize) !usize {
-    if (address < base) return error.PointerOutsideSource;
-    const offset: usize = @intCast(address - base);
-    if (offset >= size) return error.PointerOutsideSource;
-    return offset;
-}
+pub const toOffset = ps1_reader.toOffset;
 
 pub fn vword(body: []const u8, base: u32, va: u32) !u32 {
     return readU32(body, try toOffset(base, va, body.len));

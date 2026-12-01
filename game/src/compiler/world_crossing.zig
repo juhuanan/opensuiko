@@ -7,6 +7,7 @@ const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const lzss = @import("lzss.zig");
 const png = @import("rgba_png.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const zon_fmt = @import("zon_fmt.zig");
 const ps1 = @import("ps1_release.zig");
 const main_base = catalog.main_base;
@@ -132,7 +133,7 @@ const main_anchors = [_]Anchor{
 };
 
 fn ptr(raw: []const u8, offset: usize) !usize {
-    return catalog.toOffset(base, try catalog.readU32(raw, offset), raw.len);
+    return ps1_reader.pointer(raw, offset, base);
 }
 
 fn decodePose(raw: []const u8, offset: usize) !Pose {

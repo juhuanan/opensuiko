@@ -12,6 +12,7 @@ const inn = @import("inn.zig");
 const inn_content = @import("inn_content");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const text = @import("text.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -32,19 +33,11 @@ pub const Output = struct {
 };
 
 fn pointerAt(data: []const u8, offset: usize) ?usize {
-    if (offset + 4 > data.len) return null;
-    const va = std.mem.readInt(u32, data[offset..][0..4], .little);
-    if (va < overlay_base) return null;
-    const rel: usize = @intCast(va - overlay_base);
-    if (rel >= data.len) return null;
-    return rel;
+    return ps1_reader.tryPointer(data, offset, overlay_base);
 }
 
 fn pointerFromAddr(data: []const u8, va: u32) ?usize {
-    if (va < overlay_base) return null;
-    const rel: usize = @intCast(va - overlay_base);
-    if (rel >= data.len) return null;
-    return rel;
+    return ps1_reader.toOffset(overlay_base, va, data.len) catch null;
 }
 
 fn fixedOperand(op: u8) ?u32 {

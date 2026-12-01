@@ -84,11 +84,7 @@ const readU16 = ps1_reader.readU16;
 const readU32 = ps1_reader.readU32;
 
 fn pointerAt(data: []const u8, offset: usize) !?usize {
-    const address = try readU32(data, offset);
-    if (address < overlay_base) return null;
-    const target: usize = @intCast(address - overlay_base);
-    if (target >= data.len) return null;
-    return target;
+    return ps1_reader.pointerOpt(data, offset, overlay_base);
 }
 
 pub fn sceneryRecord(data: []const u8, offset: usize, index: usize) !SceneryRecord {

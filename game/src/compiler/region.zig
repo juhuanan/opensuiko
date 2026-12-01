@@ -735,10 +735,7 @@ fn hydraCallbackSpan(data: []const u8, pc: usize, target: usize) ?usize {
 }
 
 fn callbackPointer(data: []const u8, offset: usize) ?usize {
-    if (offset > data.len or data.len - offset < 4) return null;
-    const address = std.mem.readInt(u32, data[offset..][0..4], .little);
-    if (address < 0x80010000 or address - 0x80010000 >= data.len) return null;
-    return address - 0x80010000;
+    return ps1_reader.tryPointer(data, offset, 0x80010000);
 }
 
 /// Reachability phase of Python `compile_program`. Command projection is a

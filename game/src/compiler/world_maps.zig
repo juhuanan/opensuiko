@@ -5,6 +5,7 @@ const std = @import("std");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const lzss = @import("lzss.zig");
+const ps1_reader = @import("ps1_reader.zig");
 
 pub const decoder = "suikoden-world-map-resources/1";
 const overlay_base = 0x80080000;
@@ -158,7 +159,7 @@ pub fn load(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entrie
 }
 
 fn ptr(source: []const u8, field_offset: usize) !usize {
-    return catalog.toOffset(overlay_base, try catalog.readU32(source, field_offset), source.len);
+    return ps1_reader.pointer(source, field_offset, overlay_base);
 }
 
 fn ptrSpan(source: []const u8, field_offset: usize, bytes: usize) !Span {

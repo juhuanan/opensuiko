@@ -4,6 +4,7 @@ const std = @import("std");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const lzss = @import("lzss.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const region = @import("region.zig");
 const war = @import("war_visual.zig");
 const rgba = @import("ui_pixels.zig").rgba;
@@ -111,8 +112,7 @@ pub const RoomContribution = struct {
 };
 
 fn pointer(raw: []const u8, at: usize) !?usize {
-    const address = try catalog.readU32(raw, at);
-    return catalog.toOffset(overlay_base, address, raw.len) catch null;
+    return ps1_reader.pointerOpt(raw, at, overlay_base);
 }
 
 fn roomOffsets(raw: []const u8, room: u8, code: u8) !struct { usize, usize } {

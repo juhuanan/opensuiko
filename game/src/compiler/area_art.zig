@@ -222,12 +222,7 @@ const readU16 = ps1_reader.readU16;
 const readU32 = ps1_reader.readU32;
 
 pub fn ptrAt(data: []const u8, off: usize) ?usize {
-    if (off + 4 > data.len) return null;
-    const addr = std.mem.readInt(u32, data[off..][0..4], .little);
-    if (addr < ram_base) return null;
-    const target: usize = @intCast(addr - ram_base);
-    if (target >= data.len) return null;
-    return target;
+    return ps1_reader.tryPointer(data, off, ram_base);
 }
 
 pub fn sectionOffset(data: []const u8, index: u8) ?usize {

@@ -38,3 +38,22 @@ pub fn u32Le(data: []const u8, offset: usize) u32 {
 pub fn i32Le(data: []const u8, offset: usize) i32 {
     return std.mem.readInt(i32, data[offset..][0..4], .little);
 }
+
+pub fn toOffset(base: u32, address: u32, size: usize) error{PointerOutsideSource}!usize {
+    if (address < base) return error.PointerOutsideSource;
+    const offset: usize = @intCast(address - base);
+    if (offset >= size) return error.PointerOutsideSource;
+    return offset;
+}
+
+pub fn pointer(data: []const u8, offset: usize, base: u32) error{ SourceShort, PointerOutsideSource }!usize {
+    return toOffset(base, try readU32(data, offset), data.len);
+}
+
+pub fn pointerOpt(data: []const u8, offset: usize, base: u32) error{SourceShort}!?usize {
+    return toOffset(base, try readU32(data, offset), data.len) catch null;
+}
+
+pub fn tryPointer(data: []const u8, offset: usize, base: u32) ?usize {
+    return pointerOpt(data, offset, base) catch null;
+}

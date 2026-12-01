@@ -231,12 +231,7 @@ pub const Error = error{
 const readU16 = ps1_reader.readU16;
 const readU32 = ps1_reader.readU32;
 
-fn toOffset(base: u32, address: u32, size: usize) !usize {
-    if (address < base) return error.PointerOutsideSource;
-    const offset: usize = @intCast(address - base);
-    if (offset >= size) return error.PointerOutsideSource;
-    return offset;
-}
+const toOffset = ps1_reader.toOffset;
 
 /// MAIN.EXE body access (maindec.mword semantics).
 fn mword(body: []const u8, va: u32) !u32 {
@@ -666,11 +661,7 @@ fn shopSite(vb6: []const u8) !ShopSite {
 }
 
 fn pointerAt(data: []const u8, offset: usize) !usize {
-    const address = try readU32(data, offset);
-    if (address < 0x80010000) return error.PointerOutsideSource;
-    const target: usize = @intCast(address - 0x80010000);
-    if (target >= data.len) return error.PointerOutsideSource;
-    return target;
+    return ps1_reader.pointer(data, offset, 0x80010000);
 }
 
 fn compileFromSources(allocator: std.mem.Allocator, input: DiscShop, battle: ps1.SourceFile, layout: Layout) !Output {
