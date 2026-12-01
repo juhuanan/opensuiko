@@ -2,6 +2,7 @@
 const std = @import("std");
 const disc = @import("disc.zig");
 const ps1 = @import("ps1_release.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const text = @import("text.zig");
 
 pub const slus_path = "SLUS_002.92";
@@ -270,20 +271,9 @@ pub fn loadPlayResourcesForRelease(io: std.Io, allocator: std.mem.Allocator, ima
     return out.toOwnedSlice(allocator);
 }
 
-pub fn readU16(data: []const u8, offset: usize) !u16 {
-    if (offset > data.len or 2 > data.len - offset) return error.SourceShort;
-    return std.mem.readInt(u16, data[offset..][0..2], .little);
-}
-
-pub fn readI16(data: []const u8, offset: usize) !i16 {
-    if (offset > data.len or 2 > data.len - offset) return error.SourceShort;
-    return std.mem.readInt(i16, data[offset..][0..2], .little);
-}
-
-pub fn readU32(data: []const u8, offset: usize) !u32 {
-    if (offset > data.len or 4 > data.len - offset) return error.SourceShort;
-    return std.mem.readInt(u32, data[offset..][0..4], .little);
-}
+pub const readU16 = ps1_reader.readU16;
+pub const readI16 = ps1_reader.readI16;
+pub const readU32 = ps1_reader.readU32;
 
 pub fn toOffset(base: u32, address: u32, size: usize) !usize {
     if (address < base) return error.PointerOutsideSource;

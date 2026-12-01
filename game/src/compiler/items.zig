@@ -17,6 +17,7 @@ const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const item_ids = @import("item_ids.zig");
 const ps1 = @import("ps1_release.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const shop_layout = @import("shop_layout.zig");
 const Layout = shop_layout.Layout;
 const japanese_text = @import("japanese_text.zig");
@@ -227,15 +228,8 @@ pub const Error = error{
     DyadicOverflow,
 };
 
-fn readU16(data: []const u8, offset: usize) !u16 {
-    if (offset + 2 > data.len) return error.SourceShort;
-    return std.mem.readInt(u16, data[offset..][0..2], .little);
-}
-
-fn readU32(data: []const u8, offset: usize) !u32 {
-    if (offset + 4 > data.len) return error.SourceShort;
-    return std.mem.readInt(u32, data[offset..][0..4], .little);
-}
+const readU16 = ps1_reader.readU16;
+const readU32 = ps1_reader.readU32;
 
 fn toOffset(base: u32, address: u32, size: usize) !usize {
     if (address < base) return error.PointerOutsideSource;

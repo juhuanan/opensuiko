@@ -12,6 +12,7 @@ const disc = @import("disc.zig");
 const ir = @import("battle_actor_ir.zig");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const zon = @import("zon_fmt.zig");
 const preparation = @import("preparation.zig");
 
@@ -268,17 +269,9 @@ pub const DiscFileCache = struct {
     }
 };
 
-fn readU16(data: []const u8, off: usize) u16 {
-    return std.mem.readInt(u16, data[off..][0..2], .little);
-}
-
-fn readU32(data: []const u8, off: usize) u32 {
-    return std.mem.readInt(u32, data[off..][0..4], .little);
-}
-
-fn readI32(data: []const u8, off: usize) i32 {
-    return std.mem.readInt(i32, data[off..][0..4], .little);
-}
+const readU16 = ps1_reader.u16Le;
+const readU32 = ps1_reader.u32Le;
+const readI32 = ps1_reader.i32Le;
 
 const later_enemies_meta = [_]struct { reg: u8, native: u8, id: []const u8 }{
     .{ .reg = 'b', .native = 2, .id = "flying_squirrel" },

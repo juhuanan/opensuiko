@@ -18,6 +18,7 @@
 
 const std = @import("std");
 const audio = @import("audio.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const catalog_reader = @import("catalog.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
@@ -861,15 +862,8 @@ pub fn fieldGraphLocated(allocator: std.mem.Allocator, data: []const u8, start_p
 
 // --- area overlay walking (area_scene.py) ---------------------------------
 
-fn readU16At(data: []const u8, offset: usize) !u16 {
-    if (offset + 2 > data.len) return error.SourceShort;
-    return std.mem.readInt(u16, data[offset..][0..2], .little);
-}
-
-fn readU32At(data: []const u8, offset: usize) !u32 {
-    if (offset + 4 > data.len) return error.SourceShort;
-    return std.mem.readInt(u32, data[offset..][0..4], .little);
-}
+const readU16At = ps1_reader.readU16;
+const readU32At = ps1_reader.readU32;
 
 fn overlayPointer(data: []const u8, offset: usize) !?usize {
     if (offset + 4 > data.len) return error.SourceShort;

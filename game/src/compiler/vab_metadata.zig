@@ -2,6 +2,7 @@
 //! Kept separate from `vab.zig` so package compilers can bind VAB resources
 //! without depending on the audio renderer.
 const std = @import("std");
+const ps1_reader = @import("ps1_reader.zig");
 
 pub const prog_off = 0x20;
 pub const prog_size = 16;
@@ -42,10 +43,7 @@ pub const ToneAttr = struct {
     program_pan: u8,
 };
 
-fn readU16(data: []const u8, offset: usize) !u16 {
-    if (offset + 2 > data.len) return error.SourceShort;
-    return std.mem.readInt(u16, data[offset..][0..2], .little);
-}
+const readU16 = ps1_reader.readU16;
 
 /// `vag_extract.split_vb`: v6 size-table extents, exact VB consumption.
 pub fn splitVabWithOptions(allocator: std.mem.Allocator, va: []const u8, vb: []const u8, opts: SplitOptions) ![]Vag {

@@ -20,6 +20,7 @@ const characters = @import("characters.zig");
 const char_content = @import("character_content");
 const disc = @import("disc.zig");
 const items = @import("items.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const item_tables = @import("item_tables.zig");
 const item_ids = @import("item_ids.zig");
 const magic = @import("magic.zig");
@@ -284,17 +285,9 @@ const TrialDocument = struct {
 
 const DiscFileCache = battle_combat.DiscFileCache;
 
-fn readU16(data: []const u8, off: usize) u16 {
-    return std.mem.readInt(u16, data[off..][0..2], .little);
-}
-
-fn readI16(data: []const u8, off: usize) i16 {
-    return std.mem.readInt(i16, data[off..][0..2], .little);
-}
-
-fn readU32(data: []const u8, off: usize) u32 {
-    return std.mem.readInt(u32, data[off..][0..4], .little);
-}
+const readU16 = ps1_reader.u16Le;
+const readI16 = ps1_reader.i16Le;
+const readU32 = ps1_reader.u32Le;
 
 fn containsStr(slice: []const []const u8, needle: []const u8) bool {
     for (slice) |s| if (std.mem.eql(u8, s, needle)) return true;

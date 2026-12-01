@@ -5,6 +5,7 @@ const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
 const identity = @import("../identity.zig");
 const items = @import("../items.zig");
+const ps1_reader = @import("../ps1_reader.zig");
 const region = @import("../region.zig");
 const text = @import("../text.zig");
 const field_ast = @import("../field_ast.zig");
@@ -118,15 +119,8 @@ pub fn isCharacterRecord(entity: region.Entity, interaction: bool) bool {
     return true;
 }
 
-pub fn readU16(data: []const u8, offset: usize) !u16 {
-    if (offset + 2 > data.len) return error.SourceShort;
-    return std.mem.readInt(u16, data[offset..][0..2], .little);
-}
-
-pub fn readU32(data: []const u8, offset: usize) !u32 {
-    if (offset + 4 > data.len) return error.SourceShort;
-    return std.mem.readInt(u32, data[offset..][0..4], .little);
-}
+pub const readU16 = ps1_reader.readU16;
+pub const readU32 = ps1_reader.readU32;
 
 pub fn pointerAt(data: []const u8, offset: usize) !?usize {
     const address = try readU32(data, offset);

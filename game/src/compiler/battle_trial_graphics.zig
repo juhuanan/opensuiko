@@ -18,6 +18,7 @@ const battle_unites = @import("battle_unites.zig");
 const char_content = @import("character_content");
 const items = @import("items.zig");
 const preparation = @import("preparation.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const zon = @import("zon_fmt.zig");
 
 pub const main_base: u32 = battle_unites.main_base;
@@ -142,13 +143,8 @@ pub fn repackAtlas(
     return dst;
 }
 
-fn readU16(data: []const u8, off: usize) u16 {
-    return std.mem.readInt(u16, data[off..][0..2], .little);
-}
-
-fn readU32(data: []const u8, off: usize) u32 {
-    return std.mem.readInt(u32, data[off..][0..4], .little);
-}
+const readU16 = ps1_reader.u16Le;
+const readU32 = ps1_reader.u32Le;
 
 fn decodeActorSection(
     a: std.mem.Allocator,

@@ -7,6 +7,7 @@
 //! deliberately not guessed here.
 
 const std = @import("std");
+const ps1_reader = @import("ps1_reader.zig");
 
 const overlay_base: u32 = 0x80010000;
 
@@ -79,15 +80,8 @@ pub const Object = struct {
     mask: []const u8,
 };
 
-fn readU16(data: []const u8, offset: usize) !u16 {
-    if (offset + 2 > data.len) return error.SourceShort;
-    return std.mem.readInt(u16, data[offset..][0..2], .little);
-}
-
-fn readU32(data: []const u8, offset: usize) !u32 {
-    if (offset + 4 > data.len) return error.SourceShort;
-    return std.mem.readInt(u32, data[offset..][0..4], .little);
-}
+const readU16 = ps1_reader.readU16;
+const readU32 = ps1_reader.readU32;
 
 fn pointerAt(data: []const u8, offset: usize) !?usize {
     const address = try readU32(data, offset);

@@ -8,6 +8,7 @@ const std = @import("std");
 const collision = @import("field_collision.zig");
 const lzss = @import("lzss.zig");
 const png = @import("rgba_png.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const region = @import("region.zig");
 const vram_mod = @import("psx_vram.zig");
 
@@ -217,15 +218,8 @@ pub fn rgb555Pixel(word: u16, semi_transparent: bool) Pixel {
     return .{ r, g, b, a };
 }
 
-fn readU16(data: []const u8, off: usize) !u16 {
-    if (off + 2 > data.len) return error.SourceShort;
-    return std.mem.readInt(u16, data[off..][0..2], .little);
-}
-
-fn readU32(data: []const u8, off: usize) !u32 {
-    if (off + 4 > data.len) return error.SourceShort;
-    return std.mem.readInt(u32, data[off..][0..4], .little);
-}
+const readU16 = ps1_reader.readU16;
+const readU32 = ps1_reader.readU32;
 
 pub fn ptrAt(data: []const u8, off: usize) ?usize {
     if (off + 4 > data.len) return null;

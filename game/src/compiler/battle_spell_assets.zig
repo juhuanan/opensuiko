@@ -22,6 +22,7 @@ const char_content = @import("character_content");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
 const png = @import("rgba_png.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const banks = @import("battle_spells/banks.zig");
 const atlas = @import("battle_spells/atlas.zig");
 const SpellAtlasPacker = atlas.SpellAtlasPacker;
@@ -46,13 +47,8 @@ pub const HurtEnemySource = struct {
     va2_single_frame: bool = false,
 };
 
-fn readU16(data: []const u8, off: usize) u16 {
-    return std.mem.readInt(u16, data[off..][0..2], .little);
-}
-
-fn readU32(data: []const u8, off: usize) u32 {
-    return std.mem.readInt(u32, data[off..][0..4], .little);
-}
+const readU16 = ps1_reader.u16Le;
+const readU32 = ps1_reader.u32Le;
 
 pub fn reactionPalettes(main_body: []const u8, rows: [3]usize) [3][32]u16 {
     var out: [3][32]u16 = undefined;

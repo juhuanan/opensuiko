@@ -16,6 +16,7 @@ const defeat = @import("defeat.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const items = @import("items.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const zon = @import("zon_fmt.zig");
 
 pub const vb2_sha256 = "cff3f996221e90b6b2571570e8ecda957ed24f4153e438bd255dcf879db0d442";
@@ -217,15 +218,8 @@ const ExtractedSource = struct {
     origin: SourceOrigin,
 };
 
-fn readU16(data: []const u8, offset: usize) !u16 {
-    if (offset + 2 > data.len) return error.SourceShort;
-    return std.mem.readInt(u16, data[offset..][0..2], .little);
-}
-
-fn readU32(data: []const u8, offset: usize) !u32 {
-    if (offset + 4 > data.len) return error.SourceShort;
-    return std.mem.readInt(u32, data[offset..][0..4], .little);
-}
+const readU16 = ps1_reader.readU16;
+const readU32 = ps1_reader.readU32;
 
 fn mainOffset(main_bytes: []const u8, base: u32, va: u32, size: usize) !usize {
     if (va < base) return error.PointerOutsideSource;

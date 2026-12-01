@@ -8,6 +8,7 @@
 const std = @import("std");
 const actor_script = @import("actor_script.zig");
 const battle_art = @import("battle_art.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const zon = @import("zon_fmt.zig");
 
 pub const main_base: u32 = 0x800C0800;
@@ -180,20 +181,9 @@ pub const CompiledProgram = struct {
     effects: []const []const u8,
 };
 
-fn readU16(data: []const u8, off: usize) !u16 {
-    if (off + 2 > data.len) return error.SourceShort;
-    return std.mem.readInt(u16, data[off..][0..2], .little);
-}
-
-fn readI16(data: []const u8, off: usize) !i16 {
-    if (off + 2 > data.len) return error.SourceShort;
-    return std.mem.readInt(i16, data[off..][0..2], .little);
-}
-
-fn readU32(data: []const u8, off: usize) !u32 {
-    if (off + 4 > data.len) return error.SourceShort;
-    return std.mem.readInt(u32, data[off..][0..4], .little);
-}
+const readU16 = ps1_reader.readU16;
+const readI16 = ps1_reader.readI16;
+const readU32 = ps1_reader.readU32;
 
 /// Port of `journey_battle.script_at`: decode until terminal op 0/1/2/36.
 pub fn scriptAt(allocator: std.mem.Allocator, data: []const u8, cursor_in: usize) ![]RawOp {

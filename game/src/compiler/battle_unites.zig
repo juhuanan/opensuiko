@@ -17,6 +17,7 @@ const catalog = @import("catalog.zig");
 const char_content = @import("character_content");
 const characters = @import("characters.zig");
 const disc = @import("disc.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const ir = @import("battle_actor_ir.zig");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
@@ -226,21 +227,10 @@ const unite_record_specs = [32]UniteSpec{
     .{ .members = &.{ .{ .member_id = 8, .scripts = &.{ 10, 11 } }, .{ .member_id = 91, .scripts = &.{ 10, 11 } } }, .return_kind = .unite },
 };
 
-fn readU16(data: []const u8, off: usize) u16 {
-    return std.mem.readInt(u16, data[off..][0..2], .little);
-}
-
-fn readU32(data: []const u8, off: usize) u32 {
-    return std.mem.readInt(u32, data[off..][0..4], .little);
-}
-
-fn readI16(data: []const u8, off: usize) i16 {
-    return std.mem.readInt(i16, data[off..][0..2], .little);
-}
-
-fn readI32(data: []const u8, off: usize) i32 {
-    return std.mem.readInt(i32, data[off..][0..4], .little);
-}
+const readU16 = ps1_reader.u16Le;
+const readU32 = ps1_reader.u32Le;
+const readI16 = ps1_reader.i16Le;
+const readI32 = ps1_reader.i32Le;
 
 /// Port of `export_spell_scenes.effect_sine`.
 pub fn effectSine(main_body: []const u8, angle_in: i32) i32 {

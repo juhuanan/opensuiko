@@ -9,6 +9,7 @@
 const std = @import("std");
 const area_art = @import("area_art.zig");
 const lzss = @import("lzss.zig");
+const ps1_reader = @import("ps1_reader.zig");
 
 pub const main_base: u32 = 0x800C0800;
 pub const area_base: u32 = 0x80080000;
@@ -62,25 +63,10 @@ pub const Camera = struct {
     center_y: u16,
 };
 
-fn readU16(data: []const u8, off: usize) !u16 {
-    if (off + 2 > data.len) return error.SourceShort;
-    return std.mem.readInt(u16, data[off..][0..2], .little);
-}
-
-fn readI16(data: []const u8, off: usize) !i16 {
-    if (off + 2 > data.len) return error.SourceShort;
-    return std.mem.readInt(i16, data[off..][0..2], .little);
-}
-
-fn readU32(data: []const u8, off: usize) !u32 {
-    if (off + 4 > data.len) return error.SourceShort;
-    return std.mem.readInt(u32, data[off..][0..4], .little);
-}
-
-fn readI32(data: []const u8, off: usize) !i32 {
-    if (off + 4 > data.len) return error.SourceShort;
-    return std.mem.readInt(i32, data[off..][0..4], .little);
-}
+const readU16 = ps1_reader.readU16;
+const readI16 = ps1_reader.readI16;
+const readU32 = ps1_reader.readU32;
+const readI32 = ps1_reader.readI32;
 
 pub fn ptr(data: []const u8, off: usize, base: u32) !usize {
     const val = try readU32(data, off);
