@@ -1,5 +1,6 @@
 //! Standalone duel and war candidate entry point; no runtime staging dependency.
 const std = @import("std");
+const cli_paths = @import("cli_paths.zig");
 const disc = @import("disc.zig");
 const presentation = @import("duel_presentation.zig");
 const war_rules = @import("war_rules.zig");
@@ -58,8 +59,4 @@ pub fn main(init: std.process.Init) !void {
     } else return error.UnknownSpecialBattleCandidateMode;
 }
 
-fn createCandidate(cwd: std.Io.Dir, io: std.Io, path: []const u8) !std.Io.Dir {
-    // Never overwrite a previous candidate or a production directory.
-    try cwd.createDir(io, path, .default_dir);
-    return cwd.openDir(io, path, .{});
-}
+const createCandidate = cli_paths.createCandidateDir;

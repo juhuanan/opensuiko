@@ -1,6 +1,7 @@
 //! Standalone candidate driver for title, UI and cinematic contributions.
 const std = @import("std");
 const ps1 = @import("ps1_release.zig");
+const cli_paths = @import("cli_paths.zig");
 const audio = @import("audio.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
@@ -14,41 +15,13 @@ const portraits = @import("portrait_art.zig");
 const characters = @import("characters.zig");
 const zon = @import("zon_fmt.zig");
 
-fn sameOrChild(path: []const u8, dir: []const u8) bool {
-    return std.mem.eql(u8, path, dir) or
-        (std.mem.startsWith(u8, path, dir) and path[dir.len] == std.fs.path.sep);
-}
-
-fn candidatePath(io: std.Io, allocator: std.mem.Allocator, requested: []const u8) ![]const u8 {
-    const cwd = std.Io.Dir.cwd();
-    const parent = try cwd.realPathFileAlloc(io, std.fs.path.dirname(requested) orelse ".", allocator);
-    const leaf = std.fs.path.basename(requested);
-    if (leaf.len == 0 or std.mem.eql(u8, leaf, ".") or std.mem.eql(u8, leaf, "..")) return error.InvalidCandidatePath;
-    const path = try std.fs.path.join(allocator, &.{ parent, leaf });
-    for ([_][]const u8{ "../kit/work/accepted", "../kit/work/build/canonical" }) |protected| {
-        const resolved = cwd.realPathFileAlloc(io, protected, allocator) catch |err| switch (err) {
-            error.FileNotFound => blk: {
-                // Still prevent creating the protected directory itself if its parent exists.
-                const ancestor = cwd.realPathFileAlloc(io, std.fs.path.dirname(protected).?, allocator) catch |parent_err| switch (parent_err) {
-                    error.FileNotFound => continue,
-                    else => return parent_err,
-                };
-                break :blk try std.fs.path.join(allocator, &.{ ancestor, std.fs.path.basename(protected) });
-            },
-            else => return err,
-        };
-        if (sameOrChild(path, resolved)) return error.ProtectedCandidatePath;
-    }
-    return path;
-}
-
 pub fn main(init: std.process.Init) !void {
     const allocator = init.arena.allocator();
     const args = try init.minimal.args.toSlice(allocator);
     if (args.len < 3 or args.len > 4) return error.ExpectedModeNewCandidateDirectoryAndOptionalDisc;
     const io = init.io;
     const cwd = std.Io.Dir.cwd();
-    const output = try candidatePath(io, allocator, args[2]);
+    const output = try cli_paths.resolveCandidate(io, allocator, args[2], &.{ "../kit/work/accepted", "../kit/work/build/canonical" });
     const ctx: disc.Context = .{ .io = io, .allocator = allocator, .environ = init.environ_map };
     const source = if (args.len == 4) args[3] else null;
     const mode = std.meta.stringToEnum(enum { title, str, str_attract, movies, ui, portraits, faces, ending }, args[1]) orelse return error.UnknownUiMediaMode;
@@ -56,8 +29,7 @@ pub fn main(init: std.process.Init) !void {
     defer image.close(io);
     const entries = try catalog.readCatalog(io, allocator, &image);
     if (mode == .movies) {
-        try cwd.createDir(io, output, .default_dir);
-        var root = try cwd.openDir(io, output, .{});
+        var root = try cli_paths.createCandidateDir(cwd, io, output);
         defer root.close(io);
         return str_package.compile(io, allocator, root, &image, entries);
     }
@@ -65,8 +37,7 @@ pub fn main(init: std.process.Init) !void {
     if (mode == .portraits or mode == .faces) return writePortraits(io, allocator, output, &image, entries, mode == .faces);
     if (mode == .ending) {
         const result = try ending_source.compile(io, allocator, &image, entries);
-        try cwd.createDir(io, output, .default_dir);
-        var root = try cwd.openDir(io, output, .{});
+        var root = try cli_paths.createCandidateDir(cwd, io, output);
         defer root.close(io);
         const bytes = try zon.stringifyAlloc(allocator, result);
         return root.writeFile(io, .{ .sub_path = "ending-source.zon", .data = bytes });
@@ -81,8 +52,7 @@ pub fn main(init: std.process.Init) !void {
     const music = try audio.exportResource(io, allocator, &image, "title", track);
     const manifest = try title.manifest(allocator, art, music);
 
-    try cwd.createDir(io, output, .default_dir);
-    var root = try cwd.openDir(io, output, .{});
+    var root = try cli_paths.createCandidateDir(cwd, io, output);
     defer root.close(io);
     try root.createDir(io, "title", .default_dir);
     try root.writeFile(io, .{ .sub_path = "title/water.png", .data = art.water });
@@ -133,9 +103,7 @@ fn writeRoomPortraits(io: std.Io, allocator: std.mem.Allocator, root: std.Io.Dir
 }
 
 fn writePortraits(io: std.Io, allocator: std.mem.Allocator, output: []const u8, image: *disc.Image, entries: []const catalog.CatalogEntry, faces_only: bool) !void {
-    const cwd = std.Io.Dir.cwd();
-    try cwd.createDir(io, output, .default_dir);
-    var root = try cwd.openDir(io, output, .{});
+    var root = try cli_paths.createCandidateDir(std.Io.Dir.cwd(), io, output);
     defer root.close(io);
     if (faces_only) {
         const body = (try catalog.loadMain(io, allocator, image, entries)).body;
@@ -198,9 +166,7 @@ fn writePortraits(io: std.Io, allocator: std.mem.Allocator, output: []const u8, 
 fn writeUi(io: std.Io, allocator: std.mem.Allocator, output: []const u8, image: *disc.Image, entries: []const catalog.CatalogEntry) !void {
     const exe = try ps1.executables(io, allocator, image, entries);
     const art = try ui.compile(allocator, exe, try ps1.RoomLayout.forRelease(exe.profile.id));
-    const cwd = std.Io.Dir.cwd();
-    try cwd.createDir(io, output, .default_dir);
-    var root = try cwd.openDir(io, output, .{});
+    var root = try cli_paths.createCandidateDir(std.Io.Dir.cwd(), io, output);
     defer root.close(io);
     try root.createDir(io, "glyph", .default_dir);
     try root.createDir(io, "window", .default_dir);
@@ -235,9 +201,7 @@ fn writeUi(io: std.Io, allocator: std.mem.Allocator, output: []const u8, image: 
 }
 
 fn writeStreams(io: std.Io, allocator: std.mem.Allocator, output: []const u8, image: *disc.Image, entries: []const catalog.CatalogEntry, attract_only: bool) !void {
-    const cwd = std.Io.Dir.cwd();
-    try cwd.createDir(io, output, .default_dir);
-    var root = try cwd.openDir(io, output, .{});
+    var root = try cli_paths.createCandidateDir(std.Io.Dir.cwd(), io, output);
     defer root.close(io);
     for (str.movies((try ps1.identify(io, allocator, image, entries)).id)) |spec| {
         if (attract_only and spec.id != .attract) continue;

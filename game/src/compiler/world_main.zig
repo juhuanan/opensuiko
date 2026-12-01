@@ -8,6 +8,7 @@
 //! `builtins/travel/{viki,mirror,water}.zon`, `transport-handoffs.zon`,
 //! `crossing-provenance.zon`); binary paths (`.png`, `.rgba`) are unchanged.
 const std = @import("std");
+const cli_paths = @import("cli_paths.zig");
 const world = @import("world_package.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
@@ -46,8 +47,7 @@ pub fn main(init: std.process.Init) !void {
         .water_qualification = try read(io, arena, repo, "kit/data/curated/world_travel/water.zon"),
         .atlas = .{ .width = 4096, .height = height, .pixels = pixels },
     });
-    try cwd.createDir(io, path, .default_dir);
-    const dir = try cwd.openDir(io, path, .{});
+    var dir = try cli_paths.createCandidateDir(cwd, io, path);
     defer dir.close(io);
     try writeLayer(io, dir, "package", result.package);
     try writeLayer(io, dir, "builtins", result.embedded);
@@ -80,28 +80,19 @@ fn writeLayer(io: std.Io, dir: std.Io.Dir, subdir: []const u8, rows: []const wor
     for (rows) |row| try root.writeFile(io, .{ .sub_path = row.path, .data = row.bytes });
 }
 
-fn sameOrChild(path: []const u8, parent: []const u8) bool {
-    return std.mem.eql(u8, path, parent) or
-        (std.mem.startsWith(u8, path, parent) and path[parent.len] == std.fs.path.sep);
-}
-
 fn candidatePath(io: std.Io, arena: std.mem.Allocator, repo: []const u8, upstream: []const u8, request: []const u8) ![]const u8 {
     const cwd = std.Io.Dir.cwd();
-    const parent = try cwd.realPathFileAlloc(io, std.fs.path.dirname(request) orelse ".", arena);
-    const leaf = std.fs.path.basename(request);
-    if (leaf.len == 0 or std.mem.eql(u8, leaf, ".") or std.mem.eql(u8, leaf, "..")) return error.InvalidWorldLayerPath;
-    const path = try std.fs.path.join(arena, &.{ parent, leaf });
-    const input = try cwd.realPathFileAlloc(io, upstream, arena);
-    if (sameOrChild(path, input) or sameOrChild(input, path)) return error.ProtectedWorldLayerPath;
     const project = try cwd.realPathFileAlloc(io, repo, arena);
-    for ([_][]const u8{ "kit/work/accepted", "kit/work/build/canonical" }) |relative| {
-        const candidate = try std.fs.path.join(arena, &.{ project, relative });
-        if (sameOrChild(path, candidate)) return error.ProtectedWorldLayerPath;
-        const resolved = cwd.realPathFileAlloc(io, candidate, arena) catch |err| switch (err) {
-            error.FileNotFound => continue,
-            else => return err,
-        };
-        if (sameOrChild(path, resolved)) return error.ProtectedWorldLayerPath;
-    }
+    const protected = [_][]const u8{
+        try std.fs.path.join(arena, &.{ project, "kit/work/accepted" }),
+        try std.fs.path.join(arena, &.{ project, "kit/work/build/canonical" }),
+    };
+    const path = cli_paths.resolveCandidate(io, arena, request, &protected) catch |err| switch (err) {
+        error.InvalidCandidatePath => return error.InvalidWorldLayerPath,
+        error.ProtectedCandidatePath => return error.ProtectedWorldLayerPath,
+        else => return err,
+    };
+    const input = try cwd.realPathFileAlloc(io, upstream, arena);
+    if (cli_paths.sameOrChild(path, input) or cli_paths.sameOrChild(input, path)) return error.ProtectedWorldLayerPath;
     return path;
 }
