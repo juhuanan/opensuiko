@@ -18,8 +18,8 @@ class AppraisalCatalogueTests(unittest.TestCase):
     def test_every_appraisal_class_record_is_exported_with_original_identity(self):
         main,_=source('MAIN.EXE');base=struct.unpack_from('<I',main,24)[0]
         word=lambda address:struct.unpack_from('<I',main,2048+address-base)[0]
-        items=json.loads((ROOT/'game/assets/items.json').read_text())
-        proof=json.loads((ROOT/'game/assets/items.provenance.json').read_text())
+        items=json.loads((ROOT/'kit/data/reports/game_reference/items.json').read_text())
+        proof=json.loads((ROOT/'kit/data/reports/game_reference/items.provenance.json').read_text())
         actual={a['id']:a for a in items['appraisals']}
         witnesses={a['native_id']:a for a in proof['appraisal_items']}
         found=[]
@@ -45,12 +45,12 @@ class AppraisalCatalogueTests(unittest.TestCase):
                          'a5aa5abd5d4e620828eab620c6432e06b9dcf780280c162b5cc5fc753dfac7d7')
 
     def test_retained_semantic_export_and_identity_ledger_agree(self):
-        export_shop.write(ROOT/'game/assets',verify=True)
-        packet=json.loads((ROOT/'game/assets/campaign_policies/item_shared_ledger.json').read_text())
+        export_shop.write(ROOT/'kit/data/reports/game_reference',verify=True)
+        packet=json.loads((ROOT/'kit/data/reports/game_reference/campaign_policies/item_shared_ledger.json').read_text())
         for item in packet['items']:
             if 114<=item['source_item_id']<=134 or item['source_item_id']==170:self.assertEqual(item['controller'],dict(kind='items_enum',tag=item['id']))
         self.assertEqual(packet['bindings']['degraded_runtime_tags'],[])
-        proof=json.loads((ROOT/'game/assets/items.provenance.json').read_text())
+        proof=json.loads((ROOT/'kit/data/reports/game_reference/items.provenance.json').read_text())
         expected={'appraisal_items':[dict(id=r['id'],unidentified_name=r['unidentified_name']) for r in proof['appraisal_items']]}
         self.assertEqual(expected,json.loads((ROOT/'game/tests/fixtures/appraisal_names.json').read_text()))
 

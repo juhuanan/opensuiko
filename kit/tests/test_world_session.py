@@ -10,10 +10,11 @@ import tempfile
 import shutil
 from collections import deque
 
-from test_world_replay import supplied_packet, primary_save, service_walk
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'kit/tools'))
+sys.path.insert(0, str(ROOT / 'archive/oracles'))
+
+from test_world_replay import supplied_packet, primary_save, service_walk
 
 
 def verify_village_exit(executable, field, art, temporary_root=None):

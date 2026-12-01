@@ -44,7 +44,7 @@ FILES = {
     'karuta': 'DATA/03_SHIRO/KARUTA.BIN',
 }
 
-RUNTIME_PATH = Path('game/assets/optional_game_contracts.json')
+RUNTIME_PATH = Path('kit/data/reports/game_reference/optional_game_contracts.json')
 FIXTURE_PATH = Path('game/tests/fixtures/optional_game_contracts.json')
 REPORT_PATH = Path('kit/data/reports/optional_game_contracts.json')
 REGISTRY_PATH = Path('kit/data/registry/extract_optional_game_contracts.jsonl')

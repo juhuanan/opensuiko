@@ -90,7 +90,7 @@ class WarContentTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
             self.assertEqual(content.main(["--check", "--output-root", str(root)]), 0)
-            for rel in ("game/assets/war/content_manifest.json", "game/assets/war/resources.bin", "game/assets/war/resources.zig"):
+            for rel in ("kit/data/reports/war/content_manifest.json", "game/assets/war/resources.bin", "game/assets/war/resources.zig"):
                 stale = root / rel
                 original = stale.read_bytes()
                 stale.write_bytes(original + b" ")

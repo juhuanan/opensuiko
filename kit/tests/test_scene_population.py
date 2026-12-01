@@ -99,8 +99,8 @@ class ScenePopulationSources(unittest.TestCase):
             mirror = Path(tmpdir) / "repro"
             compiler.write_tree(mirror)
             for relative in (
-                "game/assets/scenes/population/vaa_room2.json",
-                "game/assets/scenes/population/vb6_room6.json",
+                "kit/data/reports/game_reference/scenes/population/vaa_room2.json",
+                "kit/data/reports/game_reference/scenes/population/vb6_room6.json",
                 "kit/data/reports/scene_population.json",
                 "kit/data/registry/extract_scene_population.jsonl",
             ):
@@ -216,7 +216,7 @@ class ScenePopulationSources(unittest.TestCase):
                 cursor, = struct.unpack_from('<I', data, source_entry['offset'] + stream_offset)
                 self.assertEqual(cursor, BASE + source_entry['stream_offsets'][2])
                 if entity["event"]["status"] == "resolved":
-                    event_content = json.loads((ROOT / f"game/assets/events/{packet['programs'][0]['content_id']}.json").read_text())
+                    event_content = json.loads((ROOT / f"kit/data/reports/game_reference/events/{packet['programs'][0]['content_id']}.json").read_text())
                     self.assertIn(entity["event"]["program_id"], {program["id"] for program in event_content["programs"]})
         initializers = [entity for entity in self.packets["vaa_room2"]["entities"] if entity["record_role"] == "initialization"]
         self.assertEqual([(entity["source_order"], entity["initialization_order"]) for entity in initializers], [(23, 0), (24, 1)])

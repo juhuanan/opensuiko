@@ -12,8 +12,10 @@ import json
 from pathlib import Path
 import re
 
+from field_reference import read_packet
+
 ROOT = Path(__file__).resolve().parents[2]
-PACKET = ROOT / "game/assets/campaign/opening/field_events.json"
+
 FIELD = ROOT / "game/src/compiler/field.zig"
 
 TRANSITION = ("room_transition",)
@@ -133,7 +135,7 @@ def main() -> int:
     if args.limit < 1:
         parser.error("--limit must be positive")
 
-    packet = json.loads(PACKET.read_text(encoding="utf-8"))
+    packet = json.loads(read_packet())
     native = native_room_ids()
     rows = []
     for binding in packet["rooms"]:

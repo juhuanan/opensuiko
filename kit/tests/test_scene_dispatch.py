@@ -31,7 +31,7 @@ ROUTE_REPAIR_PATHS = (
     "kit/data/registry/extract_route_transitions.jsonl",
     "game/src/route_transitions.zig",
     "game/tests/route_transitions.zig",
-    "game/assets/routes/region_b_vb6_c.json",
+    "kit/data/reports/game_reference/routes/region_b_vb6_c.json",
     "game/tests/fixtures/route_transitions.json",
 )
 
@@ -43,7 +43,7 @@ class SceneDispatch(unittest.TestCase):
         cls.packet = cls.exported["packet"]
         cls.scenes = {scene["id"]: scene for scene in cls.packet["scenes"]}
         cls.inputs = cls.exported["inputs"]
-        cls.frozen_paths = [ROOT / name for name in exporter.FROZEN]
+        cls.frozen_paths = [exporter.witness_path(ROOT, name) for name in exporter.FROZEN]
         cls.frozen_paths += [ROOT / "kit/tools" / name for name in exporter.HELPERS]
         cls.frozen_paths += [ROOT / name for name in exporter.ZIG_DEPENDENCIES + ROUTE_REPAIR_PATHS]
         cls.before_hashes = {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -194,7 +194,7 @@ class SceneDispatch(unittest.TestCase):
         self.assertEqual(len(fixture["cases"]), 23)
         self.assertEqual(fixture["packet_content_sha256"], self.packet["content_sha256"])
         self.assertEqual(json.loads((ROOT / "game/tests/fixtures/scene_dispatch.json").read_text()), fixture)
-        self.assertEqual(json.loads((ROOT / "game/assets/scenes/dispatch/vaa_vb6.json").read_text()), self.packet)
+        self.assertEqual(json.loads((ROOT / "kit/data/reports/game_reference/scenes/dispatch/vaa_vb6.json").read_text()), self.packet)
         expected = exporter.output_bytes(self.exported)
         self.assertEqual(set(expected), set(exporter.OUTPUTS))
         for relative, data in expected.items():
@@ -233,7 +233,7 @@ class SceneDispatch(unittest.TestCase):
             for relative in list(exporter.FROZEN) + list(exporter.ZIG_DEPENDENCIES):
                 path = inputs / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / relative, path)
+                shutil.copyfile(exporter.witness_path(ROOT, relative), path)
             changed = inputs / "game/assets/scenes/events/vb6_room6.json"
             changed.write_bytes(changed.read_bytes() + b"\n")
             rejected = self.run_cli(root / "mutated-output", input_root=inputs)

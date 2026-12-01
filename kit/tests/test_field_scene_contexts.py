@@ -30,7 +30,7 @@ class Contexts(unittest.TestCase):
 
     def test_current_context_exports(self):
         for name,row in zip(('vb6_field_context.json','vaa_field_context.json'),export.export()):
-            self.assertEqual(row,json.loads((ROOT/'game/assets'/name).read_text()))
+            self.assertEqual(row,json.loads((ROOT/'kit/data/reports/game_reference'/name).read_text()))
 
     def test_actual_audience_prefix_and_alignment(self):
         check_source_paths()

@@ -99,5 +99,5 @@ if __name__=='__main__':
     args=parser.parse_args()
     output=args.out or ROOT/('kit/work/build/world-travel-art' if args.region=='b' else 'kit/work/build/world-travel-art-c')
     data=export(output,args.region)
-    if args.metadata:(ROOT/f'game/assets/world_art_{args.region}.json').write_text(json.dumps(data,separators=(',',':'))+'\n')
+    if args.metadata:(ROOT/f'kit/data/reports/game_reference/world_art_{args.region}.json').write_text(json.dumps(data,separators=(',',':'))+'\n')
     print(f'Exported320 terrain tiles,36 foot poses and4 clips to {output}; candidate only')

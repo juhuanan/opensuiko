@@ -11,7 +11,7 @@ import character_table
 
 
 def check():
-    catalog = json.loads((ROOT / 'game/assets/party_session/catalogue.json').read_text())
+    catalog = json.loads((ROOT / 'kit/data/reports/game_reference/party_session/catalogue.json').read_text())
     image = character_table.image()
     rows = catalog['characters']
     assert len(rows) == 78
@@ -37,7 +37,7 @@ def check():
 
     known = {row['id']: row['source_character_id'] for row in rows}
     assert known['hero'] == 8 and known['viktor'] == 35 and known['gremio'] == 2
-    event = json.loads((ROOT / 'game/assets/events/vb6_room6_arrival.json').read_text())
+    event = json.loads((ROOT / 'kit/data/reports/game_reference/events/vb6_room6_arrival.json').read_text())
     def walk(node):
         if isinstance(node, dict):
             if node.get('kind') == 'request_area_party_prefix':

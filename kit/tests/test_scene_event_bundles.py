@@ -34,7 +34,7 @@ class SceneEventBundles(unittest.TestCase):
         cls.bundles = cls.exported["bundles"]
         cls.e9 = cls.exported["e9"]
         cls.external = [cls.exported["inputs"]["game/assets/events/vb6_room6_field_host.json"]]
-        cls.frozen_paths = [ROOT / name for name in linker.FROZEN]
+        cls.frozen_paths = [linker.witness_path(ROOT, name) for name in linker.FROZEN]
         cls.frozen_paths += [ROOT / "kit/tools" / name for name in linker.HELPER_HASHES]
         cls.frozen_paths += [ROOT / name for name in (
             "kit/tools/compile_event_programs.py", "kit/tests/test_event_program_compiler.py",
@@ -270,7 +270,7 @@ class SceneEventBundles(unittest.TestCase):
             for relative in linker.FROZEN:
                 path = inputs / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / relative, path)
+                shutil.copyfile(linker.witness_path(ROOT, relative), path)
             host = inputs / "game/assets/events/vb6_room6_field_host.json"
             host.write_bytes(host.read_bytes() + b"\n")
             rejected = self.run_cli(root / "mutated-output", input_root=inputs)

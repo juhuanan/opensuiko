@@ -11,7 +11,7 @@ from export_field_scene_contexts import identified
 from export_vb6_room0_actors import identity
 
 ROOT = Path(__file__).resolve().parents[2]
-ASSETS = ROOT / 'game/assets'
+ASSETS = ROOT / 'kit/data/reports/game_reference'
 
 
 def export():
@@ -21,7 +21,7 @@ def export():
     table = area_scene.ptr_at(raw, room['record_off'] + 12)
     base = json.loads((ASSETS / 'events/vb6_room0_initializer.json').read_text())
     population = json.loads((ASSETS / 'scenes/population/vb6_room0.json').read_text())
-    actors = json.loads((ASSETS / 'field_ordinary_actors_vb6_room0.json').read_text())
+    actors = json.loads(((ROOT / 'kit/data/reports/game_reference/field_ordinary_actors_vb6_room0.json')).read_text())
     programs, texts, anchors, evidence = [], [], [], []
     for entity, layout, index in ((8, 1, 0), (9, 2, 1)):
         entry = entities[entity]
@@ -57,7 +57,7 @@ def export():
     actors['event_sha256'] = content['content_sha256']
     actors.pop('content_sha256')
     actors['content_sha256'] = identity(actors)
-    original_dialogue = json.loads((ASSETS / 'field_dialogue.json').read_text())
+    original_dialogue = json.loads(((ROOT / "kit/data/reports/game_reference") / 'field_dialogue.json').read_text())
     dialogue = identified(dict(schema='suikoden-field-dialogue/6', anchors=anchors, texts=texts,
         prefixes=[], images=[], descriptor_changes=[], configuration=original_dialogue['configuration'],
         default_speed=original_dialogue['default_speed']))
@@ -77,11 +77,11 @@ def export():
         scope='Two ordinary source scripts and text; interaction admission, presentation and live scene ownership remain separate.')
     return {ASSETS / 'events/vb6_room0_dialogue.json': content,
             ASSETS / 'events/vb6_room0_world_exit.json': exit_program,
-            ASSETS / 'field_dialogue_vb6_room0_world_exit.json': exit_dialogue,
-            ASSETS / 'vb6_room0_world_exit_context.json': exit_context,
-            ASSETS / 'field_dialogue_vb6_room0.json': dialogue,
-            ASSETS / 'field_ordinary_actors_vb6_room0_dialogue.json': actors,
-            ASSETS / 'vb6_room0_dialogue_context.json': context,
+            (ROOT / "kit/data/reports/game_reference") / 'field_dialogue_vb6_room0_world_exit.json': exit_dialogue,
+            (ROOT / "kit/data/reports/game_reference") / 'vb6_room0_world_exit_context.json': exit_context,
+            (ROOT / "kit/data/reports/game_reference") / 'field_dialogue_vb6_room0.json': dialogue,
+            (ROOT / 'kit/data/reports/game_reference/field_ordinary_actors_vb6_room0_dialogue.json'): actors,
+            (ROOT / "kit/data/reports/game_reference") / 'vb6_room0_dialogue_context.json': context,
             ROOT / 'kit/data/reports/vb6_room0_dialogue.json': proof}
 
 

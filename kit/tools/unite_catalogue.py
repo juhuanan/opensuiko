@@ -31,7 +31,7 @@ VERSION = "unite-catalogue.7"
 TASK = "battle-unite-catalogue"
 
 ASSET_DIR = "game/assets/battle_systems"
-CATALOGUE_PATH = f"{ASSET_DIR}/unite_catalogue.json"
+CATALOGUE_PATH = "kit/data/reports/game_reference/battle_systems/unite_catalogue.json"
 DATA_PATH = "game/assets/battle_systems.zig"
 
 # --- source constants (MAIN.EXE, PS-X EXE body base 0x800C0800) -------------
@@ -1052,7 +1052,7 @@ def check_outputs() -> None:
         raise SystemExit("catalogue content identity mismatch")
     data_zig = (ROOT / DATA_PATH).read_text()
     for expected in (
-        'pub const unite_catalogue_json = @embedFile("battle_systems/unite_catalogue.json");',
+        'pub const unite_catalogue_zon = @embedFile("battle_systems/unite_catalogue.zon");',
         f'pub const unite_catalogue_file_sha256 = "{file_hash(ROOT / CATALOGUE_PATH)}"',
         f'pub const unite_catalogue_canonical_sha256 = "{sha256(canonical(packet))}"',
     ):

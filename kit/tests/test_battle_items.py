@@ -60,7 +60,7 @@ class BattleItems(unittest.TestCase):
         self.assertEqual(self.word(0x800C11B4+8*4),0x800E05DC)
         self.assertEqual(self.word(0x800EF29C),0x30420061)
     def test_generated_items_are_current(self):
-        self.assertEqual(json.loads((ROOT/'game/assets/items.json').read_text()),export_shop.export()['items.json'])
+        self.assertEqual(json.loads((ROOT/'kit/data/reports/game_reference/items.json').read_text()),export_shop.export()['items.json'])
     def test_script_before_callback_order_derives_cure_and_release_boundaries(self):
         for key,kind in (('medicine','heal'),('mega_medicine','heal'),('antitoxin','poison'),('needle','balloon')):
             phase='start' if kind=='balloon' else 'timer';timer=30;colour=255

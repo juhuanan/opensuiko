@@ -93,7 +93,7 @@ def check():
         if has_pending_literal(container[4:]):
             pending.add(letter)
         if letter in 'BC':
-            retained = json.loads((KIT.parent / 'game/assets' / f'world_{letter.lower()}.json').read_text())
+            retained = json.loads((KIT.parent / 'kit/data/reports/game_reference' / f'world_{letter.lower()}.json').read_text())
             assert retained['walkable'] == ''.join('1' if code >= threshold else '0' for code in codes)
     assert pending == set('ACEFJKZ')
     print('PASS: 11 complete planes and thresholds, four direction offsets, seven pending literal cases, B/C walkability grids')

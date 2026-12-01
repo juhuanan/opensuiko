@@ -68,7 +68,7 @@ def export():
 
 if __name__ == '__main__':
     runtime, evidence = export()
-    for path, value in ((ROOT/'game/assets/opening_events.json', runtime),
+    for path, value in ((ROOT/'kit/data/reports/game_reference/opening_events.json', runtime),
                         (ROOT/'kit/data/reports/opening_events.json', evidence)):
         path.write_text(json.dumps(value, indent=2)+'\n')
     print('Exported two canonical-room initialization programs; other paths unsupported.')

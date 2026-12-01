@@ -30,7 +30,7 @@ def test_candidate():
         assert not errors, errors
         atlas = Image.open(output / 'atlas.png')
         pages, _ = normal_page_images()
-        match_rules = json.loads((ROOT / 'game/assets/duels.json').read_bytes())['duels']
+        match_rules = json.loads((ROOT / 'kit/data/reports/game_reference/duels.json').read_bytes())['duels']
         band_rows = ((64, 32), (96, 0), (96, 32))
         for scene, rules, overlay, rows in zip(packet['scenes'], match_rules, extract()['overlays'], band_rows, strict=True):
             assert scene['id'] == rules['id']

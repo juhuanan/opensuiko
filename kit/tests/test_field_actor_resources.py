@@ -81,7 +81,7 @@ def original():
 class Resources(unittest.TestCase):
     def test_export_current(self):
         packet,proof=export.export()
-        self.assertEqual(packet,json.loads((ROOT/'game/assets/field_ordinary_actors.json').read_text()))
+        self.assertEqual(packet,json.loads((ROOT/'kit/data/reports/game_reference/field_ordinary_actors.json').read_text()))
         self.assertEqual(proof,json.loads((ROOT/'kit/data/reports/field_ordinary_actors.json').read_text()))
 
     def test_actual_constructor_lookup_and_retained_identity(self):

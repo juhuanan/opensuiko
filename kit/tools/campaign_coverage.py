@@ -45,7 +45,7 @@ def next_world_connection():
         exit=dict(region='region_c',camera_cells=dict(x=data[stream+3],y=data[stream+4])),
         return_entrance=dict(id='region_c_kobold_village',source_point=index,source_table=hex(table),source_descriptor=hex(descriptor),camera_cells=dict(x=x,y=y),field_room='vb6_kobold_village',spawn_pixels=dict(x=entry[6]*8,y=entry[7]*8)),
         next_required=['C formation1 ordinary fight and its candidate presentation are checked; direct Gremio KO/formation promotion/XP/persistence is checked; shared five-member ordinary commands are checked; finish other layouts and party rune/item/unite/critical/miss commands, Sacrificial Buddha/protection/low-HP interception','extend the other seven C formations with their own source policies/presentation; preserve unsupported selection boundaries','conditional Kobold population and forest event/battle orchestration','consolidated native visual/input review when requested'],
-        evidence=['kit/tests/test_worldmap_points.py kobold_connection_cases','kit/tests/test_world_region_c.py','game/tests/world_session_save.zig B forest C route','kit/tests/test_world_session.py connected_c_restart','game/assets/world_c.json','game/assets/world_art_c.json','kit/tests/test_journey_export.py','game/tests/fixtures/journey_room.json'])
+        evidence=['kit/tests/test_worldmap_points.py kobold_connection_cases','kit/tests/test_world_region_c.py','game/tests/world_session_save.zig B forest C route','kit/tests/test_world_session.py connected_c_restart','kit/data/reports/game_reference/world_c.json','kit/data/reports/game_reference/world_art_c.json','kit/tests/test_journey_export.py','game/tests/fixtures/journey_room.json'])
 
 
 
@@ -715,8 +715,8 @@ def battle_field_owners(entries):
 
 def battle_report(journey, combat, room_requests=()):
     assets = ROOT / 'game/assets'
-    outcomes = json.loads((assets / 'battle_systems/outcomes.json').read_text())
-    graph = json.loads((assets / 'campaign/middle/battle_graph.json').read_text())
+    outcomes = json.loads((ROOT / 'kit/data/reports/game_reference/battle_systems/outcomes.json').read_text())
+    graph = json.loads((ROOT / 'kit/data/reports/game_reference/campaign/middle/battle_graph.json').read_text())
     opening = json.loads((assets / 'campaign/opening/opening_battles.json').read_text())
     opening_ids = {(row['source_file'], row['room'], row['stream'], row['trigger_offset']): row['id']
                    for row in opening['entries']}

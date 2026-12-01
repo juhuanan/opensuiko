@@ -131,11 +131,11 @@ class FieldInitializers(unittest.TestCase):
 
     def test_scoped_lowering_preserves_frozen_arrival(self):
         content, proof = export.export()
-        base = json.loads((ROOT / 'game/assets/events/vb6_room6_arrival.json').read_text())
+        base = json.loads((ROOT / 'kit/data/reports/game_reference/events/vb6_room6_arrival.json').read_text())
         self.assertEqual(content['programs'][0], base['programs'][0])
         for name in ('actors', 'texts', 'tracks'):
             self.assertEqual(content[name], base[name])
-        self.assertEqual(content, json.loads((ROOT / 'game/assets/events/vb6_room6_field_host.json').read_text()))
+        self.assertEqual(content, json.loads((ROOT / 'kit/data/reports/game_reference/events/vb6_room6_field_host.json').read_text()))
         self.assertEqual(proof, json.loads((ROOT / 'kit/data/reports/field_initialization.json').read_text()))
         self.assertEqual(proof['lowering'], dict(selector=17, bank='scenario', byte_index=38, mask=2))
 

@@ -27,7 +27,7 @@ class FollowOnSource(unittest.TestCase):
         self.assertEqual([(term['kind'], term['flag']['id'], term['flag']['mask']) for term in initializer8],
                          [('story_mask_clear', 'scenario_0016', 1), ('story_mask_set', 'scenario_0015', 64)])
         self.assertIn('not admitted', report['limitations'][0])
-        candidate = json.loads(outputs[ROOT / 'game/assets/events/vb6_room6_e7.json'])
+        candidate = json.loads(outputs[ROOT / 'kit/data/reports/game_reference/events/vb6_room6_e7.json'])
         program = candidate['programs'][0]
         self.assertEqual(program['commands'][-1], {'kind': 'room_transition',
                          'destination': 'vb6_kobold_village', 'x': 216, 'y': 200})
@@ -68,8 +68,8 @@ class FollowOnSource(unittest.TestCase):
         data, _ = source('/VB6.BIN')
         room = area_scene.room_record(data, 6)
         entries = area_scene.entities(data, room)
-        packet = json.loads((ROOT / 'game/assets/field_ordinary_actors_vb6.json').read_text())
-        animation = json.loads((ROOT / 'game/assets/field_ordinary_animations_vb6.json').read_text())
+        packet = json.loads((ROOT / 'kit/data/reports/game_reference/field_ordinary_actors_vb6.json').read_text())
+        animation = json.loads((ROOT / 'kit/data/reports/game_reference/field_ordinary_animations_vb6.json').read_text())
         self.assertEqual(len(packet['actors']), 26)
         for actor in packet['actors']:
             entry = entries[actor['entity']]
@@ -91,7 +91,7 @@ class FollowOnSource(unittest.TestCase):
         self.assertEqual(sum(actor['resource'] == 'party_character_008' for actor in packet['actors']), 2)
 
     def test_arrival_actor_context_preserves_source_identity(self):
-        load = lambda name: json.loads((ROOT / 'game/assets' / name).read_text())
+        load = lambda name: json.loads((ROOT / 'kit/data/reports/game_reference' / name).read_text())
         arrival = load('field_ordinary_actors_vb6_arrival.json')
         followon = load('field_ordinary_actors_vb6.json')
         context = load('vb6_field_context_actors.json')
@@ -112,7 +112,7 @@ class FollowOnSource(unittest.TestCase):
             self.assertEqual(hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest(), expected)
 
     def test_followon_candidate_references_source_program_without_rewriting_baseline(self):
-        load = lambda name: json.loads((ROOT / 'game/assets' / name).read_text())
+        load = lambda name: json.loads((ROOT / 'kit/data/reports/game_reference' / name).read_text())
         composite = load('events/vb6_room6_followons.json')
         arrival = load('events/vb6_room6_field_host.json')
         followon = load('events/vb6_room6_e7.json')
@@ -211,7 +211,7 @@ class FollowOnSource(unittest.TestCase):
                 selected = 0 if result & 15 else n + 1
             return result, selected
 
-        packet = json.loads((ROOT / 'game/assets/field_surfaces_vb6.json').read_text())
+        packet = json.loads((ROOT / 'kit/data/reports/game_reference/field_surfaces_vb6.json').read_text())
         self.assertEqual((packet['schema'], packet['scene']), ('suikoden-field-surfaces/1', 'vb6_room6'))
         self.assertEqual(len(packet['cells']), 2666)
         cells = {}
@@ -248,7 +248,7 @@ class FollowOnSource(unittest.TestCase):
                     self.assertEqual(cell['support'], expected)
         self.assertEqual(source_count, len(packet['cells']))
         self.assertEqual(sum(cell['support'] is not None for cell in packet['cells']), 6)
-        actors = json.loads((ROOT / 'game/assets/field_ordinary_actors_vb6.json').read_text())['actors']
+        actors = json.loads((ROOT / 'kit/data/reports/game_reference/field_ordinary_actors_vb6.json').read_text())['actors']
         for actor in actors:
             self.assertEqual(source_scenery(actor['x'] // 8, actor['y'] // 8, 0)[1], 0)
         for x in range(2, 25):

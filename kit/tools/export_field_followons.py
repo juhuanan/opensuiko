@@ -32,7 +32,7 @@ def outputs():
     expected_guard = [('story_mask_clear', 'scenario_0015', 64), ('story_mask_set', 'scenario_0015', 32)]
     if [(term['kind'], term['flag']['id'], term['flag']['mask']) for term in guard['terms']] != expected_guard:
         raise ValueError('VB6 room6 entity7 guard changed')
-    bindings = json.loads((ROOT / 'game/assets/scenes/bindings/field_actor_bindings.json').read_text())
+    bindings = json.loads((ROOT / 'kit/data/reports/game_reference/scenes/bindings/field_actor_bindings.json').read_text())
     fixtures = json.loads((ROOT / 'game/tests/fixtures/field_actor_bindings.json').read_text())
     results = []
     for name in ('vb6_count3_entity7', 'vb6_count6_entity7'):
@@ -120,7 +120,7 @@ def outputs():
         'content_sha256': '',
     }
     content['content_sha256'] = hashlib.sha256((json.dumps(content, sort_keys=True, separators=(',', ':')) + '\n').encode()).hexdigest()
-    arrival_content = json.loads((ROOT / 'game/assets/events/vb6_room6_field_host.json').read_text())
+    arrival_content = json.loads((ROOT / 'kit/data/reports/game_reference/events/vb6_room6_field_host.json').read_text())
     composite = copy.deepcopy(arrival_content)
     by_story = {entry['id']: entry for entry in composite['story_values']}
     for entry in content['story_values']:
@@ -138,7 +138,7 @@ def outputs():
     composite['programs'].extend(content['programs'])
     composite['content_sha256'] = ''
     composite['content_sha256'] = hashlib.sha256((json.dumps(composite, sort_keys=True, separators=(',', ':')) + '\n').encode()).hexdigest()
-    bundle = json.loads((ROOT / 'game/assets/scenes/events/vb6_room6.json').read_text())
+    bundle = json.loads((ROOT / 'kit/data/reports/game_reference/scenes/events/vb6_room6.json').read_text())
     if bundle['entries'][7]['status'] != 'blocked_unsupported' or bundle['entries'][7]['gap']['unsupported']['kind'] != 'room_coordinate_transition':
         raise ValueError('accepted E7 source frontier changed')
     e7_ref = {'namespace': 'suikoden-event-ir/1', 'content_id': content['id'],
@@ -152,7 +152,7 @@ def outputs():
     bundle['coverage']['blocked_entries'] -= 1
     bundle['content_sha256'] = ''
     bundle['content_sha256'] = hashlib.sha256((json.dumps(bundle, sort_keys=True, separators=(',', ':')) + '\n').encode()).hexdigest()
-    policy = json.loads((ROOT / 'game/assets/scenes/dispatch/vaa_vb6.json').read_text())
+    policy = json.loads((ROOT / 'kit/data/reports/game_reference/scenes/dispatch/vaa_vb6.json').read_text())
     vb6_policy = next(scene for scene in policy['scenes'] if scene['id'] == 'vb6_room6')
     e7_entry = next(entry for entry in vb6_policy['entries'] if entry['source_order'] == 7)
     if e7_entry['status'] != 'blocked_unsupported' or e7_entry['blocker']['reason'] != 'room_coordinate_transition':
@@ -202,7 +202,7 @@ def outputs():
                     'binding_sha256': bindings['content_sha256'], 'population_sha256': source_scene['population_content_id'],
                     'event_sha256': content['content_sha256'], 'actors': actor_rows}
     actor_packet['content_sha256'] = hashlib.sha256(json.dumps(actor_packet, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    arrival_context = json.loads((ROOT / 'game/assets/vb6_field_context.json').read_text())
+    arrival_context = json.loads((ROOT / 'kit/data/reports/game_reference/vb6_field_context.json').read_text())
     arrival_actors = dict(actor_packet)
     arrival_actors.pop('content_sha256')
     arrival_actors['event_sha256'] = arrival_context['event_sha256']
@@ -263,17 +263,17 @@ def outputs():
     return {
         ROOT / 'kit/data/reports/field_followons.json': json.dumps(report, indent=2) + '\n',
         ROOT / 'game/tests/fixtures/field_followons.json': json.dumps(fixture, indent=2) + '\n',
-        ROOT / 'game/assets/events/vb6_room6_e7.json': json.dumps(content, indent=2) + '\n',
-        ROOT / 'game/assets/events/vb6_room6_followons.json': json.dumps(composite, indent=2) + '\n',
-        ROOT / 'game/assets/scenes/events/vb6_room6_followons.json': json.dumps(bundle, indent=2) + '\n',
-        ROOT / 'game/assets/scenes/dispatch/vb6_room6_followons.json': json.dumps(policy, indent=2) + '\n',
-        ROOT / 'game/assets/field_ordinary_actors_vb6.json': json.dumps(actor_packet, indent=2) + '\n',
-        ROOT / 'game/assets/field_ordinary_actors_vb6_arrival.json': json.dumps(arrival_actors, indent=2) + '\n',
-        ROOT / 'game/assets/vb6_field_context_actors.json': json.dumps(arrival_context, indent=2) + '\n',
-        ROOT / 'game/assets/field_ordinary_actors_vb6_followons.json': json.dumps(followon_actors, indent=2) + '\n',
-        ROOT / 'game/assets/vb6_field_context_followons.json': json.dumps(followon_context, indent=2) + '\n',
-        ROOT / 'game/assets/field_ordinary_animations_vb6.json': json.dumps(animation_packet, indent=2) + '\n',
-        ROOT / 'game/assets/field_surfaces_vb6.json': json.dumps(surfaces, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/events/vb6_room6_e7.json': json.dumps(content, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/events/vb6_room6_followons.json': json.dumps(composite, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/scenes/events/vb6_room6_followons.json': json.dumps(bundle, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/scenes/dispatch/vb6_room6_followons.json': json.dumps(policy, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/field_ordinary_actors_vb6.json': json.dumps(actor_packet, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/field_ordinary_actors_vb6_arrival.json': json.dumps(arrival_actors, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/vb6_field_context_actors.json': json.dumps(arrival_context, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/field_ordinary_actors_vb6_followons.json': json.dumps(followon_actors, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/vb6_field_context_followons.json': json.dumps(followon_context, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/field_ordinary_animations_vb6.json': json.dumps(animation_packet, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/field_surfaces_vb6.json': json.dumps(surfaces, indent=2) + '\n',
         ROOT / 'game/tests/fixtures/field_ordinary_actors_vb6.json': json.dumps(actor_fixture, indent=2) + '\n',
     }
 

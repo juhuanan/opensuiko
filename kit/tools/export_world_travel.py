@@ -487,11 +487,11 @@ def battle_export(region='b'):
 
 if __name__=='__main__':
     content,proof=export()
-    (ROOT/'game/assets/world_b.json').write_text(json.dumps(content,indent=2)+'\n')
+    (ROOT/'kit/data/reports/game_reference/world_b.json').write_text(json.dumps(content,indent=2)+'\n')
     (ROOT/'kit/data/reports/world_travel.json').write_text(json.dumps(proof,indent=2)+'\n')
-    (ROOT/'game/assets/world_b_battle.json').write_text(json.dumps(battle_export(),indent=2)+'\n')
+    (ROOT/'kit/data/reports/game_reference/world_b_battle.json').write_text(json.dumps(battle_export(),indent=2)+'\n')
     region_c,proof_c=export('c')
-    (ROOT/'game/assets/world_c_battle.json').write_text(json.dumps(battle_export('c'),indent=2)+'\n')
-    (ROOT/'game/assets/world_c.json').write_text(json.dumps(region_c,indent=2)+'\n')
+    (ROOT/'kit/data/reports/game_reference/world_c_battle.json').write_text(json.dumps(battle_export('c'),indent=2)+'\n')
+    (ROOT/'kit/data/reports/game_reference/world_c.json').write_text(json.dumps(region_c,indent=2)+'\n')
     (ROOT/'kit/data/reports/world_travel_c.json').write_text(json.dumps(proof_c,indent=2)+'\n')
     print(f"Exported {len(content['walkable'])} world cells, {len(content['points'])} point bounds and {len(content['encounters'])} encounter candidates; metadata only")

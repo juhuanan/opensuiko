@@ -548,7 +548,7 @@ class Audience(unittest.TestCase):
         runtime,evidence=audience.export()
         self.assertEqual(len(runtime['commands']),201)
         self.assertEqual(len(runtime['tracks']),19)
-        self.assertEqual(runtime,json.loads((ROOT/'game/assets/opening_audience.json').read_text()))
+        self.assertEqual(runtime,json.loads((ROOT/'kit/data/reports/game_reference/opening_audience.json').read_text()))
         self.assertEqual(evidence,json.loads((ROOT/'kit/data/reports/opening_audience.json').read_text()))
         self.assertNotIn('close_boxes',[row['kind'] for row in runtime['commands']])
         text=next(row for row in runtime['texts'] if row['id']=='room_text_0')

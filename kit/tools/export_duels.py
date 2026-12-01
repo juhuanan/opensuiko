@@ -124,7 +124,7 @@ def damage(target_hp, attacker_attack, target_defense, kind, roll):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--out', type=Path, default=ROOT / 'game' / 'assets' / 'duels.json')
+    parser.add_argument('--out', type=Path, default=ROOT / 'kit/data/reports/game_reference/duels.json')
     args = parser.parse_args()
     report = extract()
     args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -22,7 +22,7 @@ from PIL import Image
 class FieldEventBindingTests(unittest.TestCase):
     def test_source_party_id_mapping_is_current_and_separate_from_portraits(self):
         actual=export.field_event_bindings()
-        self.assertEqual(actual,json.loads((ROOT/'game/assets/field_event_party.json').read_text()))
+        self.assertEqual(actual,json.loads((ROOT/'kit/data/reports/game_reference/field_event_party.json').read_text()))
         records={row['id']:row['source_character'] for row in actual['records']}
         self.assertEqual(records,dict(hero=8,gremio=2,pahn=6,viktor=35,yam_koo=38,tai_ho=32,maas=70))
         self.assertNotEqual(records['viktor'],4)

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def export():
     raw, origin = source('/VB6.BIN')
-    population = json.loads((ROOT / 'game/assets/scenes/population/vb6_room0.json').read_text())
+    population = json.loads((ROOT / 'kit/data/reports/game_reference/scenes/population/vb6_room0.json').read_text())
     entries = area_scene.entities(raw, area_scene.room_record(raw, 0))
     entry = entries[6]
     assert entry['flags'] & 0x10 and entry['stream_offsets'][2] == 0x34944
@@ -57,7 +57,7 @@ def export():
 
 def write():
     content, proof = export()
-    for path, value in ((ROOT / 'game/assets/events/vb6_room0_initializer.json', content),
+    for path, value in ((ROOT / 'kit/data/reports/game_reference/events/vb6_room0_initializer.json', content),
                         (ROOT / 'kit/data/reports/vb6_room0_initializer.json', proof)):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(value, indent=2) + '\n')

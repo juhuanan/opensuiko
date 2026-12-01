@@ -29,7 +29,7 @@ class ParryCapabilities(unittest.TestCase):
             self.assertEqual(maindec.mword(pc), word, hex(pc))
 
     def test_all_78_weapon_ranges_independently_agree_on_the_58_melee_and_20_long_guards(self):
-        catalogue = json.loads((ROOT / 'game/assets/profiles/character_weapons.json').read_text())['characters']
+        catalogue = json.loads((ROOT / 'kit/data/reports/game_reference/profiles/character_weapons.json').read_text())['characters']
         by_id = {row['id']: row for row in catalogue}
         counts = {True: 0, False: 0}
         for record in character_table.records():
@@ -42,7 +42,7 @@ class ParryCapabilities(unittest.TestCase):
         self.assertEqual(counts, {True: 58, False: 20})
 
     def test_curated_interaction_contract_names_the_attacker_and_has_a_checked_identity(self):
-        packet = json.loads((ROOT / 'game/assets/battle_systems/interactions.json').read_text())
+        packet = json.loads((ROOT / 'kit/data/reports/game_reference/battle_systems/interactions.json').read_text())
         self.assertEqual(packet['schema'], 'suikoden-battle-interactions/2')
         self.assertNotIn('motion_branch', packet['features'])
         self.assertEqual(packet['features']['parry_weapon_guard']['runtime_field'], 'attacker.can_be_parried')

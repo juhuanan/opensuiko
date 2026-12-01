@@ -96,7 +96,7 @@ class InnExportTests(unittest.TestCase):
             export_inn.write(ROOT / 'kit/work/accepted/first_room')
 
     def test_semantic_metadata_is_current(self):
-        export_inn.write(ROOT / 'game/assets', verify=True)
+        export_inn.write(ROOT / 'kit/data/reports/game_reference', verify=True)
         values = export_inn.export()
         self.assertEqual(values['inn.json']['price_per_member'], inn_rate())
         self.assertEqual(values['inn.json']['choices'], ['Stay', "Don't stay"])

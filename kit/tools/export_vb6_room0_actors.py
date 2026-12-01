@@ -16,8 +16,8 @@ def identity(value):
 
 def export():
     raw, origin = source('/VB6.BIN')
-    population = json.loads((ROOT / 'game/assets/scenes/population/vb6_room0.json').read_text())
-    event = json.loads((ROOT / 'game/assets/events/vb6_room0_initializer.json').read_text())
+    population = json.loads((ROOT / 'kit/data/reports/game_reference/scenes/population/vb6_room0.json').read_text())
+    event = json.loads((ROOT / 'kit/data/reports/game_reference/events/vb6_room0_initializer.json').read_text())
     candidates = [e for e in population['entities'] if e['population_candidate'] and e['classification']['pointer_state'] == 'present']
     actors, source_actors = opening_audience.actor_bindings(raw, 0, bytearray(240))
     assert [e['source_order'] for e in candidates] == [7, 8, 9]
@@ -77,11 +77,11 @@ def export():
 
 def write():
     outputs = export()
-    for path, value in zip((ROOT / 'game/assets/scenes/bindings/vb6_room0.json',
-                            ROOT / 'game/assets/field_ordinary_actors_vb6_room0.json',
-                            ROOT / 'game/assets/field_ordinary_animations_vb6_room0.json',
+    for path, value in zip((ROOT / 'kit/data/reports/game_reference/scenes/bindings/vb6_room0.json',
+                            ROOT / 'kit/data/reports/game_reference/field_ordinary_actors_vb6_room0.json',
+                            ROOT / 'kit/data/reports/game_reference/field_ordinary_animations_vb6_room0.json',
                             ROOT / 'kit/data/reports/vb6_room0_actors.json',
-                            ROOT / 'game/assets/field_vb6_room0_initial_ground.json'), outputs, strict=True):
+                            ROOT / 'kit/data/reports/game_reference/field_vb6_room0_initial_ground.json'), outputs, strict=True):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(value, indent=2) + '\n')
 

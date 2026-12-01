@@ -26,6 +26,7 @@ from export_common import (
     serialize,
     sha256,
 )
+from field_reference import witness_path
 from export_first_room import source
 
 SCHEMA = "suikoden-scene-dispatch/1"
@@ -34,7 +35,7 @@ REPORT_SCHEMA = "suikoden-scene-dispatch-report/1"
 OUTPUTS = (
     "kit/data/reports/scene_dispatch.json",
     "kit/data/registry/extract_scene_dispatch.jsonl",
-    "game/assets/scenes/dispatch/vaa_vb6.json",
+    "kit/data/reports/game_reference/scenes/dispatch/vaa_vb6.json",
     "game/tests/fixtures/scene_dispatch.json",
 )
 SCENES = (("vaa_room2", "/VAA.BIN", 2), ("vb6_room6", "/VB6.BIN", 6))
@@ -91,7 +92,7 @@ def identity(content: dict) -> dict:
 
 
 def read_json(root: Path, relative: str) -> dict:
-    path = root / relative
+    path = witness_path(root, relative)
     actual = file_hash(path)
     if actual != FROZEN[relative]:
         raise DispatchError(f"frozen input changed: {relative}: {actual}")
@@ -405,7 +406,7 @@ def output_bytes(exported: dict) -> dict[str, bytes]:
     return {
         "kit/data/reports/scene_dispatch.json": serialize(exported["report"]),
         "kit/data/registry/extract_scene_dispatch.jsonl": jsonl_bytes(exported["registry"]),
-        "game/assets/scenes/dispatch/vaa_vb6.json": serialize(exported["packet"]),
+        "kit/data/reports/game_reference/scenes/dispatch/vaa_vb6.json": serialize(exported["packet"]),
         "game/tests/fixtures/scene_dispatch.json": serialize(exported["fixtures"]),
     }
 

@@ -264,15 +264,15 @@ def export() -> tuple[dict, dict, dict]:
 def write_tree(root: Path = ROOT) -> None:
     vaa, vb6, report = export()
     outputs = {
-        root / "game/assets/events/vaa_audience_choice.json": vaa,
-        root / "game/assets/events/vb6_room6_arrival.json": vb6,
+        root / "kit/data/reports/game_reference/events/vaa_audience_choice.json": vaa,
+        root / "kit/data/reports/game_reference/events/vb6_room6_arrival.json": vb6,
         root / "kit/data/reports/event_runtime.json": report,
     }
     catalog = {"schema": "suikoden-event-catalog/1", "programs": [
         {"id": value["id"], "path": f"events/{value['id']}.json", "content_sha256": value["content_sha256"]}
         for value in (vaa, vb6)
     ]}
-    outputs[root / "game/assets/events/catalog.json"] = catalog
+    outputs[root / "kit/data/reports/game_reference/events/catalog.json"] = catalog
     for path, value in outputs.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(value, indent=2) + "\n")

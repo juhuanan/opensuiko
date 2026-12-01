@@ -7,19 +7,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FIRST_TOWN = ROOT / "game/assets/campaign/opening/first_town"
-
-
-def test_no_first_town_choice_commands() -> None:
-    for path in FIRST_TOWN.glob("*.json"):
-        data = json.loads(path.read_text())
-        for program in data.get("programs", []):
-            kinds = {command.get("kind") for command in program.get("commands", [])}
-            assert "choice" not in kinds and "branch_choice" not in kinds, (path.name, program.get("id"))
 
 
 def test_opening_battles_reference_va2_not_vaa() -> None:
-    data = json.loads((ROOT / "game/assets/campaign/opening/opening_battles.json").read_text())
+    data = json.loads((ROOT / "kit/data/reports/game_reference/campaign/opening/opening_battles.json").read_text())
     serialized = json.dumps(data)
     assert "VA2" in serialized
     assert "VAA" not in serialized

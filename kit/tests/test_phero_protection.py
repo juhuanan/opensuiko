@@ -43,7 +43,7 @@ class PheroProtection(unittest.TestCase):
             expected[preparation.stable_id(row['name'])] = raw[10]
         self.assertEqual({r['id']:r['character_type'] for r in exported['characters']},expected)
         for asset in ('world_b_battle.json','world_c_battle.json'):
-            self.assertEqual(json.loads((ROOT/'game/assets'/asset).read_text())['protection'], exported)
+            self.assertEqual(json.loads((ROOT/'kit/data/reports/game_reference'/asset).read_text())['protection'], exported)
 
     def test_retained_oracle_identity_and_source_relationship_table(self):
         # This existing artifact is read only; no PS1 instructions or emulator run.

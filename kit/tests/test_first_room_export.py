@@ -311,7 +311,7 @@ class FirstRoomTests(unittest.TestCase):
             content = {name: name.encode() for name in ("room.json", "atlas.png", "provenance.json")}
             for name, value in content.items():
                 (candidate / name).write_bytes(value)
-            receipt = root / "game/assets/first_room_review.json"
+            receipt = root / "kit/data/reports/port_reviews/first_room_review.json"
             receipt.parent.mkdir(parents=True)
             receipt.write_text(json.dumps({"runtime_files": {n: hashlib.sha256(v).hexdigest() for n, v in content.items()}}))
             with patch.object(export, "ROOT", root):

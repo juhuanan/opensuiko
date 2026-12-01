@@ -22,12 +22,12 @@ from preparation import stable_id
 ROOT = Path(__file__).resolve().parents[2]
 ADMISSION = 'kit/data/curated/item_runtime_admission.json'
 ITEMS = 'game/src/items.zig'
-LEDGER = 'game/assets/campaign_policies/item_shared_ledger.json'
+LEDGER = 'kit/data/reports/game_reference/campaign_policies/item_shared_ledger.json'
 CATALOGUE = 'game/src/item_ledger/catalogue.zig'
 REPORT = 'kit/data/reports/item_identity_generation.json'
-MENU = 'game/assets/combat_systems/menu_lists.json'
+MENU = 'kit/data/reports/game_reference/combat_systems/menu_lists.json'
 VOCABULARY = 'game/src/combat_systems/menu/vocabulary.zig'
-PROGRESSION = 'game/assets/campaign/middle/item_progression.json'
+PROGRESSION = 'kit/data/reports/game_reference/campaign/middle/item_progression.json'
 MIDDLE_ASSETS = 'game/assets/campaign/middle.zig'
 BEGIN = '// BEGIN GENERATED ITEM IDENTITIES\n'
 END = '// END GENERATED ITEM IDENTITIES\n'
@@ -260,7 +260,7 @@ def build_outputs(admission_bytes, items_source, catalogue_source):
     if changed != 1:
         raise ValueError('cannot update native menu identity count')
     progression = json.loads((ROOT / PROGRESSION).read_bytes())
-    if progression['item_source']['path'] != LEDGER:
+    if progression['item_source']['path'] != 'game/assets/campaign_policies/item_shared_ledger.json':
         raise ValueError('unexpected chapter item source')
     progression['item_source']['sha256'] = sha256(payload)
     progression['content_sha256'] = ''

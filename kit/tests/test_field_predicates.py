@@ -41,7 +41,7 @@ class FieldPredicates(unittest.TestCase):
     def test_all_room_coordinates_and_up_states_against_raw_source(self):
         raw, _ = source('/VB6.BIN')
         entities = area_scene.entities(raw, area_scene.room_record(raw, 6))
-        document = json.loads((ROOT / 'game/assets/field_predicates.json').read_text())
+        document = json.loads((ROOT / 'kit/data/reports/game_reference/field_predicates.json').read_text())
         for entity, record in zip(entities[:5], document['records'], strict=True):
             for x in range(48):
                 for y in range(48):

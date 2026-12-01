@@ -40,8 +40,8 @@ class EventRuntimeSources(unittest.TestCase):
             content["content_sha256"] = ""
             self.assertEqual(recorded, hashlib.sha256(export_events.canonical(content)).hexdigest())
             content["content_sha256"] = recorded
-            self.assertEqual(content, json.loads((ROOT / f"game/assets/events/{content['id']}.json").read_text()))
-        catalog = json.loads((ROOT / "game/assets/events/catalog.json").read_text())
+            self.assertEqual(content, json.loads((ROOT / f"kit/data/reports/game_reference/events/{content['id']}.json").read_text()))
+        catalog = json.loads((ROOT / "kit/data/reports/game_reference/events/catalog.json").read_text())
         self.assertEqual(catalog["schema"], "suikoden-event-catalog/1")
         self.assertEqual([row["id"] for row in catalog["programs"]], ["vaa_audience_choice", "vb6_room6_arrival"])
         self.assertEqual(json.loads((ROOT / "kit/data/reports/event_runtime.json").read_text()), self.report)

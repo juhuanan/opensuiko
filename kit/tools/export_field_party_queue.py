@@ -76,8 +76,8 @@ def export():
 
 if __name__ == '__main__':
     packet, proof = export()
-    (ROOT/'game/assets/field_party_queue.json').write_text(json.dumps(packet, indent=2)+'\n')
+    (ROOT/'kit/data/reports/game_reference/field_party_queue.json').write_text(json.dumps(packet, indent=2)+'\n')
     (ROOT/'kit/data/reports/field_party_queue.json').write_text(json.dumps(proof, indent=2)+'\n')
     packet, proof = graphics()
-    (ROOT/'game/assets/field_party_graphics.json').write_text(json.dumps(packet, indent=2)+'\n')
+    (ROOT/'kit/data/reports/game_reference/field_party_graphics.json').write_text(json.dumps(packet, indent=2)+'\n')
     (ROOT/'kit/data/reports/field_party_graphics.json').write_text(json.dumps(proof, indent=2)+'\n')

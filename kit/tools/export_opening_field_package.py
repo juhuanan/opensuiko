@@ -18,6 +18,7 @@ TOOLS = ROOT / "kit/tools"
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
+from field_reference import PACKET, write_packet
 import area_scene as scene
 import opening_audience
 from event_script_decode import decode_stream, switch_2f_targets
@@ -200,7 +201,7 @@ for _fn, _rn, _rid in OPENING_ROOMS:
 
 ROOM_TO_SRC = {rid: (fn, rn) for fn, rn, rid in OPENING_ROOMS}
 
-_SHARED_LEDGER = json.loads((ROOT / "game/assets/campaign_policies/item_shared_ledger.json").read_text(encoding="utf-8"))
+_SHARED_LEDGER = json.loads((ROOT / "kit/data/reports/game_reference/campaign_policies/item_shared_ledger.json").read_text(encoding="utf-8"))
 RUNTIME_ITEM_BINDINGS = {
     row['source_item_id']: row['controller']['tag'] for row in _SHARED_LEDGER['items']
     if row['controller']['kind'] == 'items_enum'
@@ -208,8 +209,8 @@ RUNTIME_ITEM_BINDINGS = {
 SHARED_KEY_ITEM_IDS = frozenset(
     row['source_item_id'] for row in _SHARED_LEDGER['items'] if row['ownership'] == 'shared_key'
 )
-_MENU_ROSTER = json.loads((ROOT / "game/assets/combat_systems/menu_lists.json").read_text(encoding="utf-8"))["roster"]
-_PARTY_CATALOGUE = json.loads((ROOT / "game/assets/party_session/catalogue.json").read_text(encoding="utf-8"))["characters"]
+_MENU_ROSTER = json.loads((ROOT / "kit/data/reports/game_reference/combat_systems/menu_lists.json").read_text(encoding="utf-8"))["roster"]
+_PARTY_CATALOGUE = json.loads((ROOT / "kit/data/reports/game_reference/party_session/catalogue.json").read_text(encoding="utf-8"))["characters"]
 
 
 def _load_sound_manifest(path):
@@ -4850,18 +4851,18 @@ def main() -> int:
     parser.add_argument("--package-root", type=Path, default=ROOT / "kit/work/build/canonical",
                         help="candidate package containing battle and audio inputs")
     parser.add_argument("--room-package", type=Path, help="override the candidate's reference JSON room metadata")
-    parser.add_argument("--out", type=Path, default=ROOT / "game/assets/campaign/opening/field_events.json")
+    parser.add_argument("--out", type=Path, default=PACKET)
     parser.add_argument("--include-crossing", action="store_true", help="include the boat departure and initial island in a separate candidate export")
     args = parser.parse_args()
 
-    if args.include_crossing and args.out.resolve() == (ROOT / "game/assets/campaign/opening/field_events.json").resolve():
+    if args.include_crossing and args.out.resolve() == PACKET.resolve():
         parser.error("--include-crossing requires a separate candidate --out")
     packet = build_package(args.art, with_crossing=args.include_crossing, package_root=args.package_root,
                            room_package=args.room_package)
     payload = (json.dumps(packet, separators=(",", ":")) + "\n").encode("utf-8")
     assert len(payload) <= 64 * 1024 * 1024, f"Packet exceeds 64 MiB: {len(payload)}"
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_bytes(payload)
+    write_packet(args.out, payload)
 
     prog_count = sum(len(r["content"]["programs"]) for r in packet["rooms"])
     text_count = sum(len(r["content"]["texts"]) for r in packet["rooms"])

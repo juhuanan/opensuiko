@@ -87,13 +87,13 @@ class Incense(unittest.TestCase):
 
     def test_export_and_curated_runtime_projection_match_source_identity(self):
         packet=export_shop.export()['items.json']
-        self.assertEqual(packet,json.loads((ROOT/'game/assets/items.json').read_text()))
+        self.assertEqual(packet,json.loads((ROOT/'kit/data/reports/game_reference/items.json').read_text()))
         self.assertEqual(len(packet['consumables']),4)
-        ledger=json.loads((ROOT/'game/assets/campaign_policies/item_shared_ledger.json').read_text())
+        ledger=json.loads((ROOT/'kit/data/reports/game_reference/campaign_policies/item_shared_ledger.json').read_text())
         row=next(i for i in ledger['items'] if i['source_item_id']==80)
         self.assertEqual((row['label'],row['max_uses'],row['price']),(self.item['name'],0,0))
         self.assertEqual(row['controller'],dict(kind='items_enum',tag=self.item['id']))
-        menu=json.loads((ROOT/'game/assets/combat_systems/menu_lists.json').read_text())
+        menu=json.loads((ROOT/'kit/data/reports/game_reference/combat_systems/menu_lists.json').read_text())
         entry=next(i for i in menu['items'] if i['id']==self.item['id'])
         self.assertEqual((entry['label'],entry['uses'],entry['source_records']),(self.item['name'],0,[80]))
         self.assertEqual(menu['capacities']['admitted_items'],len(menu['items']))

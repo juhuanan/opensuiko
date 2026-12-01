@@ -10,7 +10,7 @@ Two provenances are recorded per spell:
 
 * ``spell_rules.static`` -- derived from descriptor bytes or asserted instruction words.
 * ``d.catalogue`` -- reuses the reviewed effect contract in
-  ``game/assets/magic_actions/catalogue.json``, cross-checked against MAIN.EXE.
+  ``kit/data/reports/game_reference/magic_actions/catalogue.json``, cross-checked against MAIN.EXE.
 
 Usage
 -----
@@ -90,9 +90,9 @@ D_PINS = {
     'game/src/magic_actions/targeting.zig': 'edafa69f48cfe0c2b68e9f0d987a322d1812e61fb62cf000b98dcb03a3da1e86',
 }
 
-TRACKED_CATALOGUE = ROOT / 'game' / 'assets' / 'magic_actions' / 'catalogue.json'
+TRACKED_CATALOGUE = ROOT / 'kit/data/reports/game_reference/magic_actions/catalogue.json'
 ASSET_DIR = ROOT / 'game' / 'assets' / 'battle_systems'
-ASSET = ASSET_DIR / 'spell_rules.json'
+ASSET = ROOT / 'kit/data/reports/game_reference/battle_systems/spell_rules.json'
 
 # The D catalogue's own spell kinds map onto ordered effect steps. Field names
 # differ from this pack's step ops only where the source distinguishes a case the
@@ -723,7 +723,7 @@ def build() -> tuple[dict, dict]:
             },
         ],
         'outputs': {
-            'asset': 'game/assets/battle_systems/spell_rules.json',
+            'asset': 'kit/data/reports/game_reference/battle_systems/spell_rules.json',
         },
         'commands': {
             'produce': '.venv/bin/python kit/tools/spell_rules.py',

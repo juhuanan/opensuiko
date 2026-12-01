@@ -26,6 +26,7 @@ import event_script_decode
 import event_vm_semantics
 import export_field_party_queue as party_queue
 import maindec
+from field_reference import witness_path
 from export_first_room import source
 from export_journey import field_event_bindings
 
@@ -62,7 +63,7 @@ HELPERS = (
 OUTPUTS = (
     "kit/data/reports/field_actor_bindings.json",
     "kit/data/registry/extract_field_actor_bindings.jsonl",
-    "game/assets/scenes/bindings/field_actor_bindings.json",
+    "kit/data/reports/game_reference/scenes/bindings/field_actor_bindings.json",
     "game/tests/fixtures/field_actor_bindings.json",
 )
 
@@ -95,7 +96,7 @@ def identified(value: dict) -> dict:
 
 
 def read_json(root: Path, relative: str) -> dict:
-    path = root / relative
+    path = witness_path(root, relative)
     actual = file_hash(path)
     if actual != FROZEN[relative]:
         raise BindingError(f"accepted input changed: {relative}: {actual}")
@@ -670,7 +671,7 @@ def output_bytes(exported: dict) -> dict[str, bytes]:
     return {
         "kit/data/reports/field_actor_bindings.json": serialize(exported["report"]),
         "kit/data/registry/extract_field_actor_bindings.jsonl": "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in exported["registry"]).encode(),
-        "game/assets/scenes/bindings/field_actor_bindings.json": serialize(exported["packet"]),
+        "kit/data/reports/game_reference/scenes/bindings/field_actor_bindings.json": serialize(exported["packet"]),
         "game/tests/fixtures/field_actor_bindings.json": serialize(exported["fixtures"]),
     }
 

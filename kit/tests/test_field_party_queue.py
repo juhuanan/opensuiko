@@ -278,7 +278,7 @@ class PartyQueue(unittest.TestCase):
 
     def test_loaded_party_graphics_consumer(self):
         packet, proof = export.graphics()
-        self.assertEqual(packet, read_json('game/assets/field_party_graphics.json'))
+        self.assertEqual(packet, read_json('kit/data/reports/game_reference/field_party_graphics.json'))
         self.assertEqual(proof, read_json('kit/data/reports/field_party_graphics.json'))
         for resource, file in zip(packet['resources'], ('GRE', 'PAN', 'VIC', 'YAM'), strict=True):
             self.assertEqual(source_clips(file, resource['character']), [clip['ticks'] for clip in resource['clips']])
@@ -287,7 +287,7 @@ class PartyQueue(unittest.TestCase):
 
     def test_export_is_current(self):
         self.assertEqual(self.packet['anchor'], self.anchor)
-        self.assertEqual(self.packet, read_json('game/assets/field_party_queue.json'))
+        self.assertEqual(self.packet, read_json('kit/data/reports/game_reference/field_party_queue.json'))
         self.assertEqual(self.proof, read_json('kit/data/reports/field_party_queue.json'))
 
 

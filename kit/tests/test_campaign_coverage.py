@@ -644,7 +644,7 @@ class CampaignCoverage(unittest.TestCase):
         import character_table
 
         assets = campaign_coverage.ROOT / 'game/assets'
-        outcomes = json.loads((assets / 'battle_systems/outcomes.json').read_text())
+        outcomes = json.loads((campaign_coverage.ROOT / 'kit/data/reports/game_reference/battle_systems/outcomes.json').read_text())
         _, knockouts, finishes = campaign_coverage.boss_sources(outcomes)
         expected = {
             'E087cabb581': ('VB8', 0x8002D424, 0x80029100),
@@ -696,8 +696,8 @@ class CampaignCoverage(unittest.TestCase):
         from export_first_room import source
 
         assets = campaign_coverage.ROOT / 'game/assets'
-        graph = json.loads((assets / 'campaign/middle/battle_graph.json').read_text())
-        outcomes = json.loads((assets / 'battle_systems/outcomes.json').read_text())
+        graph = json.loads((campaign_coverage.ROOT / 'kit/data/reports/game_reference/campaign/middle/battle_graph.json').read_text())
+        outcomes = json.loads((campaign_coverage.ROOT / 'kit/data/reports/game_reference/battle_systems/outcomes.json').read_text())
         bindings, fields = campaign_coverage.script_encounters(graph['entries'], outcomes)
         by_id = {row['id']: row for row in fields}
         opening = by_id[bindings['battle_0000']['battlefield']]
@@ -740,8 +740,8 @@ class CampaignCoverage(unittest.TestCase):
         from export_first_room import source
 
         assets = campaign_coverage.ROOT / 'game/assets'
-        graph = json.loads((assets / 'campaign/middle/battle_graph.json').read_text())
-        outcomes = json.loads((assets / 'battle_systems/outcomes.json').read_text())
+        graph = json.loads((campaign_coverage.ROOT / 'kit/data/reports/game_reference/campaign/middle/battle_graph.json').read_text())
+        outcomes = json.loads((campaign_coverage.ROOT / 'kit/data/reports/game_reference/battle_systems/outcomes.json').read_text())
         bindings, _ = campaign_coverage.script_encounters(graph['entries'], outcomes)
         can_escape = {id: row for id, row in bindings.items() if any(enc['escape_allowed'] for enc in row['encounters'])}
         self.assertEqual(set(can_escape), {'battle_0013', 'battle_0024'})

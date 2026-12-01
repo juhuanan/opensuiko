@@ -210,7 +210,7 @@ def check():
     check_text_box(data)
     assert word(data, 0x80018230) == 0x80012EEC
     import json
-    ledger = json.loads((KIT.parent / 'game/assets/hq/optional_games.json').read_text())
+    ledger = json.loads((KIT.parent / 'kit/data/reports/game_reference/hq/optional_games.json').read_text())
     dice = next(family for family in ledger['families'] if family['game'] == 'dice')
     assert dice['entry_status'] == 'proven'
     callers = [(0x2D0BC, 1), (0x2D0CC, 2)]

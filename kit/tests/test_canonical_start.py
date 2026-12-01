@@ -156,7 +156,7 @@ class CanonicalStart(unittest.TestCase):
 
     def test_semantic_startup_inventory_and_room_boundary(self):
         value = canonical_start.runtime()
-        self.assertEqual(value, json.loads((canonical_start.ROOT / 'game/assets/opening.json').read_text()))
+        self.assertEqual(value, json.loads((canonical_start.ROOT / 'kit/data/reports/game_reference/opening.json').read_text()))
         record = self.seed[0x294:0x294 + 80]
         hero = value['hero']
         member = hero['member']

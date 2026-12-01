@@ -68,7 +68,7 @@ DEFAULT_CHARACTERS = (
     "lester", "sonya", "cleo", "juppo", "sydonia", "hero",
 )
 C_REPORT_SHA256 = "6accfeb5be8ede1a0d2c1abe1eb4fa9c8bf35cae00ac983bbc43bcb25f15d71f"
-DEFAULT_CATALOGUE = ROOT / "game/assets/party_session/catalogue.json"
+DEFAULT_CATALOGUE = ROOT / "kit/data/reports/game_reference/party_session/catalogue.json"
 PAGE_SIZE = 128
 PAGE_BYTES = PAGE_SIZE * PAGE_SIZE
 ATLAS_WIDTH = 4096

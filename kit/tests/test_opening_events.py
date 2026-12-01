@@ -76,7 +76,7 @@ class OpeningEvents(unittest.TestCase):
 
     def test_exports_and_reference_vectors_are_current(self):
         runtime, evidence = opening_events.export()
-        self.assertEqual(runtime, json.loads((ROOT / 'game/assets/opening_events.json').read_text()))
+        self.assertEqual(runtime, json.loads((ROOT / 'kit/data/reports/game_reference/opening_events.json').read_text()))
         self.assertEqual(evidence, json.loads((ROOT / 'kit/data/reports/opening_events.json').read_text()))
         self.assertEqual([(row['predicate'], row['stream']) for row in evidence['programs']],
                          [(guard, stream) for guard, stream, _ in source_programs()])

@@ -457,7 +457,7 @@ def write_tree(root: Path = ROOT) -> None:
         root / "game/tests/fixtures/scene_population/bounds_invalid.json": exported["bounds_invalid"],
     }
     for packet_id, packet in exported["packets"].items():
-        outputs[root / f"game/assets/scenes/population/{packet_id}.json"] = packet
+        outputs[root / f"kit/data/reports/game_reference/scenes/population/{packet_id}.json"] = packet
         outputs[root / f"game/tests/fixtures/scene_population/{packet_id}.json"] = packet
     for path, value in outputs.items():
         path.parent.mkdir(parents=True, exist_ok=True)

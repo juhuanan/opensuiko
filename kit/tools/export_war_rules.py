@@ -36,7 +36,7 @@ REPORT_SCHEMA = "suikoden-war-rule-report/1"
 OUTPUTS = (
     "kit/data/reports/war_rules.json",
     "kit/data/registry/extract_war_rules.jsonl",
-    "game/assets/war/scenarios.json",
+    "kit/data/reports/war/scenarios.json",
     "game/tests/fixtures/war_rules.json",
     "game/tests/fixtures/war_sessions.json",
 )
@@ -430,7 +430,7 @@ def output_bytes(exported: dict) -> dict[str, bytes]:
     return {
         "kit/data/reports/war_rules.json": serialize(exported["report"]),
         "kit/data/registry/extract_war_rules.jsonl": jsonl_bytes(exported["registry"]),
-        "game/assets/war/scenarios.json": serialize(exported["packet"]),
+        "kit/data/reports/war/scenarios.json": serialize(exported["packet"]),
         "game/tests/fixtures/war_rules.json": serialize(exported["fixtures"]),
         "game/tests/fixtures/war_sessions.json": serialize(exported["session_fixtures"]),
     }

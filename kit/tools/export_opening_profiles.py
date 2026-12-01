@@ -52,7 +52,7 @@ def bind_reaction_poses(trial: dict, section: dict, atlas_y: int, animations: se
 
 
 def write_trial(trial_path: Path, trial: dict) -> None:
-    catalogue = json.loads((ROOT / "game/assets/party_session/catalogue.json").read_text())
+    catalogue = json.loads((ROOT / "kit/data/reports/game_reference/party_session/catalogue.json").read_text())
     for character in catalogue["characters"]:
         profile = next((p for p in trial["party"] if p["id"] == character["id"]), None)
         if profile is None:
@@ -96,7 +96,7 @@ def export(canonical: Path, work: Path, *, room_package: Path | None = None) -> 
         print("ERROR: canonical battle atlas is missing", file=sys.stderr)
         return 1
     trial = json.loads(trial_path.read_text())
-    catalogue = json.loads((ROOT / "game/assets/party_session/catalogue.json").read_text())
+    catalogue = json.loads((ROOT / "kit/data/reports/game_reference/party_session/catalogue.json").read_text())
     existing = {profile["id"] for profile in trial["party"]}
     to_add = [entry for entry in catalogue["characters"] if entry["id"] not in existing]
     if not to_add:
@@ -116,10 +116,10 @@ def export(canonical: Path, work: Path, *, room_package: Path | None = None) -> 
         "--axis-aligned-fallback",
     ], check=True)
     manifest = json.loads((work / "battle_sprite_sections.json").read_text())
-    weapons = json.loads((ROOT / "game/assets/profiles/character_weapons.json").read_text())
+    weapons = json.loads((ROOT / "kit/data/reports/game_reference/profiles/character_weapons.json").read_text())
     weapon_costs = {entry["id"]: entry["upgrade_costs"] for entry in weapons["characters"]}
     weapon_ranges = {entry["id"]: entry["range_name"] for entry in weapons["characters"]}
-    families = json.loads((ROOT / "game/assets/combat_systems/pose_families.json").read_text())
+    families = json.loads((ROOT / "kit/data/reports/game_reference/combat_systems/pose_families.json").read_text())
     attack_scripts = {}
     for actor in families["actors"]:
         binding = next((b for b in actor["bindings"] if b["family"] == "attack" and b["state"] == "supported"), None)

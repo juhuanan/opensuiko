@@ -13,7 +13,7 @@ from test_worldmap_points import check as check_world_points
 
 def verify_battle_export(travel):
     document=export.battle_export()
-    assert document==json.loads((ROOT/'game/assets/world_b_battle.json').read_text())
+    assert document==json.loads((ROOT/'kit/data/reports/game_reference/world_b_battle.json').read_text())
     # Independent byte arithmetic, not the producer's struct/pointer helpers.
     import item_tables
     import preparation
@@ -67,7 +67,7 @@ def verify_battle_export(travel):
 
 def check():
     travel, proof = export.export()
-    assert travel == json.loads((ROOT / 'game/assets/world_b.json').read_text())
+    assert travel == json.loads((ROOT / 'kit/data/reports/game_reference/world_b.json').read_text())
     assert proof == json.loads((ROOT / 'kit/data/reports/world_travel.json').read_text())
     verify_battle_export(travel)
     check_world_points()

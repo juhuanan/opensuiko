@@ -14,7 +14,7 @@ import ikki_palettes as source
 from war_text import decode as decode_text
 
 FIXTURE = ROOT / 'game' / 'tests' / 'fixtures' / 'duel_vectors.json'
-DATA = ROOT / 'game' / 'assets' / 'duels.json'
+DATA = ROOT / 'kit/data/reports/game_reference/duels.json'
 KIND = {1: 'normal', 2: 'defended', 4: 'desperate_success', 8: 'desperate_failure'}
 COMMAND = ('attack', 'defend', 'desperate_attack')
 

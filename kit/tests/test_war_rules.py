@@ -121,7 +121,7 @@ class WarRuleTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
             self.assertEqual(rules.main(["--check", "--output-root", str(root)]), 0)
-            stale = root / "game/assets/war/scenarios.json"
+            stale = root / "kit/data/reports/war/scenarios.json"
             original = stale.read_bytes()
             stale.write_bytes(original + b" ")
             self.assertEqual(rules.main(["--check", "--output-root", str(root)]), 1)

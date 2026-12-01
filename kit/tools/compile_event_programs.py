@@ -466,7 +466,8 @@ def selected_content(content: dict, program_ids: tuple[str, ...]) -> dict:
 
 
 def compare_content(content: dict, full: dict, baseline_root: Path) -> dict:
-    path = baseline_root / "game/assets/events" / f"{full['id']}.json"
+    from field_reference import witness_path
+    path = witness_path(baseline_root, f"game/assets/events/{full['id']}.json")
     if not path.is_file():
         raise CompilationError(f"accepted baseline unavailable: {path}")
     baseline = json.loads(path.read_text())

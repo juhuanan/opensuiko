@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[2]
 
 
 def export():
-    path=ROOT/'game/assets/scenes/bindings/field_actor_bindings.json'
+    path=ROOT/'kit/data/reports/game_reference/scenes/bindings/field_actor_bindings.json'
     accepted=json.loads(path.read_text());binder.validate_packet(accepted)
     scene=next(s for s in accepted['scenes']if s['id']=='vaa_room2')
     raw,origin=source('/VAA.BIN')
@@ -39,5 +39,5 @@ def export():
 
 if __name__=='__main__':
     packet,proof=export()
-    for path,value in ((ROOT/'game/assets/field_ordinary_actors.json',packet),(ROOT/'kit/data/reports/field_ordinary_actors.json',proof)):
+    for path,value in ((ROOT/'kit/data/reports/game_reference/field_ordinary_actors.json',packet),(ROOT/'kit/data/reports/field_ordinary_actors.json',proof)):
         path.write_text(json.dumps(value,indent=2)+'\n')

@@ -185,7 +185,7 @@ class LaterEnemyExport(unittest.TestCase):
 
     def test_painting_goods_match_source_records_without_changing_medicine(self):
         main,_=source('MAIN.EXE');base=struct.unpack_from('<I',main,24)[0]
-        data=json.loads((ROOT/'game/assets/items.json').read_text())
+        data=json.loads((ROOT/'kit/data/reports/game_reference/items.json').read_text())
         for native,identifier in ((130,'graffiti'),(132,'lover_s_garden'),(134,'beauties_of_nature')):
             pointer=struct.unpack_from('<I',main,2048+0x80167658+4*native-base)[0]
             offset=2048+pointer-base

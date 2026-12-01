@@ -34,7 +34,7 @@ def medicine_cases():
 
 class ShopTests(unittest.TestCase):
     def test_semantic_metadata_current_and_protected(self):
-        export_shop.write(ROOT / 'game/assets', verify=True)
+        export_shop.write(ROOT / 'kit/data/reports/game_reference', verify=True)
         with self.assertRaisesRegex(ValueError, 'accepted tree'):
             export_shop.write(ROOT / 'kit/work/accepted/items')
 

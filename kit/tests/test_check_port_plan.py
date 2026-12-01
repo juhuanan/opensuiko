@@ -15,9 +15,9 @@ class PlanChecks(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="suikoden-plan-gate-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        (self.root / "game").mkdir()
-        for name in ("ROADMAP.md", "IMPLEMENTATION.md"):
-            shutil.copyfile(ROOT / "game" / name, self.root / "game" / name)
+        for path in check_port_plan.DOCUMENT_PATHS:
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, self.root / path)
 
     def mutate(self, name, before, after):
         path = self.root / "game" / name
@@ -44,8 +44,8 @@ class PlanChecks(unittest.TestCase):
                 check_port_plan.check(self.root)
 
     def test_aggregate_state_counts_are_rejected(self):
-        for name in ("ROADMAP.md", "IMPLEMENTATION.md"):
-            path = self.root / "game" / name
+        for relative in check_port_plan.DOCUMENT_PATHS:
+            path = self.root / relative
             original = path.read_text()
             path.write_text(original + "\nOriginal1–50:1 Implemented,2 Active\n")
             with self.assertRaisesRegex(ValueError, "aggregate state count"):

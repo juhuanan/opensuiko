@@ -223,7 +223,7 @@ def teleport_reference():
     from export_first_room import source
     from war_text import decode
 
-    assets = ROOT / "game/assets/travel"
+    assets = ROOT / "kit/data/reports/game_reference/travel"
     viki = json.loads((assets / "viki.json").read_text())
     mirror = json.loads((assets / "mirror.json").read_text())
     catalog = json.loads((ROOT / "kit/data/catalogs/extracted/iso_files.json").read_text())
@@ -285,7 +285,7 @@ def teleport_reference():
 def transport_reference(rooms_path, events_path):
     rooms = {r["id"]: r for r in json.loads(rooms_path.read_text())["rooms"]}
     events = {r["room"]: r for r in json.loads(events_path.read_text())["rooms"]}
-    water = json.loads((ROOT / "game/assets/travel/water.json").read_text())
+    water = json.loads((ROOT / "kit/data/reports/game_reference/travel/water.json").read_text())
 
     def commands(room, entity=None):
         return [cmd for p in events[room]["content"]["programs"]

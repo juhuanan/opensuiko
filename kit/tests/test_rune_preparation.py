@@ -40,7 +40,7 @@ class RunePreparationTests(unittest.TestCase):
         restriction = main.mword(0x800D8E68) & 0xFFFF
         headers = {ch['id']: source('/' + ch['sprite_file'])[0][:32] for ch in character_table.records()}
         self.assertEqual(len(headers), 78)
-        catalogue = json.loads((ROOT / 'game/assets/magic_actions/catalogue.json').read_text())
+        catalogue = json.loads((ROOT / 'kit/data/reports/game_reference/magic_actions/catalogue.json').read_text())
         by_crystal = {row['crystal_id']: row for row in catalogue['runes']}
         rows = preparation.rune_bindings()
         self.assertEqual(len(rows), 29)

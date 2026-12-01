@@ -24,7 +24,7 @@ import war_strings
 import war_text
 
 SCHEMA = "suikoden-war-content/2"
-OUTPUTS = ("game/assets/war/content_manifest.json", "game/assets/war/resources.zig", "game/assets/war/resources.bin")
+OUTPUTS = ("kit/data/reports/war/content_manifest.json", "game/assets/war/resources.zig", "game/assets/war/resources.bin")
 NAMES = {
     "WAR_KUWA.BIN": "pannu_yakuta", "WAR_GARA.BIN": "garan",
     "WAR_SCA1.BIN": "scarleticia_pollen", "WAR_SCA2.BIN": "scarleticia_antidote",
@@ -247,7 +247,7 @@ def export() -> dict:
 
 def output_bytes(exported: dict) -> dict[str, bytes]:
     return {
-        "game/assets/war/content_manifest.json": serialize(exported["manifest"]),
+        "kit/data/reports/war/content_manifest.json": serialize(exported["manifest"]),
         "game/assets/war/resources.zig": exported["zig"],
         "game/assets/war/resources.bin": exported["bin"],
     }

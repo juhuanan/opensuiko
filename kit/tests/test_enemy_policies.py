@@ -188,7 +188,7 @@ class EnemyPolicyTests(unittest.TestCase):
             self.assertEqual(value(address), expected, hex(address))
 
     def test_rabbit_vectors_keep_source_scaling_and_normalize_native_actor_ids_to_zero_based_slots(self):
-        data = json.loads((ROOT / 'game/assets/battle_systems/enemy_vectors.json').read_text())
+        data = json.loads((ROOT / 'kit/data/reports/game_reference/battle_systems/enemy_vectors.json').read_text())
         cases = {case['name']: case for case in data['decisions']}
         for name in ('killer_rabbit_special_random_slot', 'killer_rabbit_special_rejected_slot'):
             case = cases[name]

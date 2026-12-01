@@ -65,7 +65,7 @@ def write(output, verify=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=ROOT / "game/assets")
+    parser.add_argument("--out", type=Path, default=ROOT / "kit/data/reports/game_reference")
     parser.add_argument("--verify", action="store_true")
     args = parser.parse_args()
     write(args.out, args.verify)

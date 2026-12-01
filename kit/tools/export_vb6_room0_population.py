@@ -14,7 +14,7 @@ def export():
 def write():
     packet, proof = export()
     for path, value in (
-        (ROOT / 'game/assets/scenes/population/vb6_room0.json', packet),
+        (ROOT / 'kit/data/reports/game_reference/scenes/population/vb6_room0.json', packet),
         (ROOT / 'kit/data/reports/vb6_room0_population.json', proof),
     ):
         path.parent.mkdir(parents=True, exist_ok=True)

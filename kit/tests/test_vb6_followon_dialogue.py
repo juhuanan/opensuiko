@@ -17,8 +17,8 @@ class FollowonDialogue(unittest.TestCase):
     def test_candidate_reproducible_and_original_unchanged(self):
         for path, value in exporter.export().items():
             self.assertEqual(json.loads(path.read_text()), value)
-        old = json.loads((ROOT/'game/assets/field_dialogue.json').read_text())
-        candidate = json.loads((ROOT/'game/assets/field_dialogue_vb6_e7.json').read_text())
+        old = json.loads((ROOT/'kit/data/reports/game_reference/field_dialogue.json').read_text())
+        candidate = json.loads((ROOT/'kit/data/reports/game_reference/field_dialogue_vb6_e7.json').read_text())
         for key in ('anchors', 'texts', 'prefixes', 'images'):
             self.assertEqual(candidate[key][:len(old[key])], old[key])
         self.assertEqual(candidate['anchors'][-1]['actor'], 'vb6_r06_e07_char_014')
@@ -26,7 +26,7 @@ class FollowonDialogue(unittest.TestCase):
 
     def test_portrait_agrees_with_separate_face_source(self):
         proof = json.loads((ROOT/'kit/data/reports/vb6_followon_dialogue.json').read_text())
-        candidate = json.loads((ROOT/'game/assets/field_dialogue_vb6_e7.json').read_text())
+        candidate = json.loads((ROOT/'kit/data/reports/game_reference/field_dialogue_vb6_e7.json').read_text())
         row = face_portraits.face_records()[12]
         self.assertTrue(row['path'].endswith('FACE_13.BIN'))
         page = face_portraits.decode_page(disc.extract(row['lba'], row['size']))

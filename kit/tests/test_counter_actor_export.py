@@ -78,7 +78,7 @@ class CounterActors(unittest.TestCase):
         cls.packet, cls.proof = exporter.build()
 
     def test_all_78_weapon_classes_and_13_enemy_flags_select_the_batch(self):
-        catalogue = json.loads((ROOT / 'game/assets/profiles/character_weapons.json').read_text())['characters']
+        catalogue = json.loads((ROOT / 'kit/data/reports/game_reference/profiles/character_weapons.json').read_text())['characters']
         by_id = {row['id']: row for row in catalogue}
         eligible = []
         for record, row in zip(character_table.records(), self.proof['party_capabilities'], strict=True):
@@ -240,8 +240,8 @@ class CounterActors(unittest.TestCase):
 
     def test_locked_only_reference_corrections_have_static_delay_slot_writers(self):
         import area_encounter_tables
-        policy = json.loads((ROOT / 'game/assets/campaign_policies/enemy_policy.json').read_text())
-        vectors = json.loads((ROOT / 'game/assets/campaign_policies/enemy_policy_vectors.json').read_text())
+        policy = json.loads((ROOT / 'kit/data/reports/game_reference/campaign_policies/enemy_policy.json').read_text())
+        vectors = json.loads((ROOT / 'kit/data/reports/game_reference/campaign_policies/enemy_policy_vectors.json').read_text())
         corrected = {row['record']: row for row in vectors['decisions'] if row['name'].endswith('/locked_only')}
         self.assertEqual(len(corrected), 15)
         for area in policy['areas']:

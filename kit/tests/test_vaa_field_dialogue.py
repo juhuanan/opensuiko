@@ -103,7 +103,7 @@ def source_dialogue(raw):
 class Dialogue(unittest.TestCase):
     def test_current_export(self):
         packet, proof = export.export()
-        self.assertEqual(packet, json.loads((ROOT / 'game/assets/vaa_field_dialogue.json').read_text()))
+        self.assertEqual(packet, json.loads((ROOT / 'kit/data/reports/game_reference/vaa_field_dialogue.json').read_text()))
         self.assertEqual(proof, json.loads((ROOT / 'kit/data/reports/vaa_field_dialogue.json').read_text()))
 
     def test_source_consumers(self):

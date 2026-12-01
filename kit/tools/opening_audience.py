@@ -189,6 +189,6 @@ def export():
 
 if __name__ == '__main__':
     runtime,evidence=export()
-    (ROOT/'game/assets/opening_audience.json').write_text(json.dumps(runtime,indent=2)+'\n')
+    (ROOT/'kit/data/reports/game_reference/opening_audience.json').write_text(json.dumps(runtime,indent=2)+'\n')
     (ROOT/'kit/data/reports/opening_audience.json').write_text(json.dumps(evidence,indent=2)+'\n')
     print(f"Exported {len(runtime['commands'])} audience commands, {len(runtime['tracks'])} actor tracks, {len(runtime['texts'])} tokenized texts; no media promotion")

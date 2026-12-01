@@ -39,7 +39,7 @@ BASE = 0x80010000
 OUTPUTS = (
     "kit/data/reports/route_transitions.json",
     "kit/data/registry/extract_route_transitions.jsonl",
-    "game/assets/routes/region_b_vb6_c.json",
+    "kit/data/reports/game_reference/routes/region_b_vb6_c.json",
     "game/tests/fixtures/route_transitions.json",
 )
 HELPERS = (
@@ -480,7 +480,7 @@ def output_bytes(exported: dict) -> dict[str, bytes]:
     return {
         "kit/data/reports/route_transitions.json": serialize(exported["report"]),
         "kit/data/registry/extract_route_transitions.jsonl": jsonl_bytes(exported["registry"]),
-        "game/assets/routes/region_b_vb6_c.json": serialize(exported["packet"]),
+        "kit/data/reports/game_reference/routes/region_b_vb6_c.json": serialize(exported["packet"]),
         "game/tests/fixtures/route_transitions.json": serialize(exported["fixtures"]),
     }
 

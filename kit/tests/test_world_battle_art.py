@@ -143,6 +143,7 @@ def compare_frames(assets,frames,ticks,reference):
 
 
 def check_runtime():
+    sys.path.insert(0, str(ROOT / 'archive/oracles'))
     from test_world_replay import run,roc_loop_checks,roc_defeat_checks,roc_two_round_checks,roc_medicine_checks,supplied_packet,EXE
     assets=ROOT/'kit/work/build/world-battle-art'
     frames=assets/'frames';frames.mkdir(exist_ok=True)

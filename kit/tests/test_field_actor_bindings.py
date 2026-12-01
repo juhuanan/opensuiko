@@ -39,7 +39,7 @@ class FieldActorBindings(unittest.TestCase):
         cls.exported = binder.build()
         cls.packet = cls.exported["packet"]
         cls.fixtures = cls.exported["fixtures"]
-        cls.input_paths = [ROOT / name for name in binder.FROZEN]
+        cls.input_paths = [binder.witness_path(ROOT, name) for name in binder.FROZEN]
         cls.input_paths += [ROOT / "kit/tools" / name for name in binder.HELPERS]
         cls.input_paths += [ROOT / "kit/tools/compile_event_programs.py",
                             ROOT / "kit/tests/test_event_program_compiler.py",
@@ -335,7 +335,7 @@ class FieldActorBindings(unittest.TestCase):
             for relative in binder.FROZEN:
                 path = inputs / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / relative, path)
+                shutil.copyfile(binder.witness_path(ROOT, relative), path)
             event = inputs / "game/assets/events/vaa_audience_choice.json"
             mutated = json.loads(event.read_text())
             mutated["actors"][0]["id"] = "untrusted_actor"

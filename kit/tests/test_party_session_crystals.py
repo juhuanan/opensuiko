@@ -14,7 +14,7 @@ import preparation
 
 
 def check():
-    bridge = json.loads((ROOT / 'game/assets/party_session/crystals.json').read_text())
+    bridge = json.loads((ROOT / 'kit/data/reports/game_reference/party_session/crystals.json').read_text())
     assert bridge['schema'] == 'suikoden-party-rune-crystals/1'
     raw = maindec.body()
     magic_bytes = Path(sys.argv[1]).read_bytes()

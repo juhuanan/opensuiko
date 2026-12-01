@@ -999,7 +999,7 @@ def item_overload():
         if decoded != ''.join(token.get('text', '') for token in tokens if token['kind'] == 'glyph'):
             raise ValueError('overload label text readers disagree')
         labels[name] = decoded
-    catalogue = json.loads((ROOT / 'game/assets/campaign_policies/item_shared_ledger.json').read_text())['items']
+    catalogue = json.loads((ROOT / 'kit/data/reports/game_reference/campaign_policies/item_shared_ledger.json').read_text())['items']
     checked = []
     for source_item, native in zip(item_tables.items(), catalogue, strict=True):
         item_id = source_item['id']
@@ -2606,7 +2606,7 @@ def hq_party_portraits(data, word):
     import face_portraits
     from export_opening_scene import portrait_payload
 
-    catalogue = json.loads((ROOT / 'game/assets/party_session/catalogue.json').read_text())['characters']
+    catalogue = json.loads((ROOT / 'kit/data/reports/game_reference/party_session/catalogue.json').read_text())['characters']
     records = face_portraits.face_records()
     pages, rows = {}, []
     palette_pointers = list(struct.unpack_from('<9I', data, 0x6d854))
@@ -3942,7 +3942,7 @@ def outputs():
     wheel = report['kouan_wheel']['rules']
     outcome_names = ('passage', 'lose_experience', 'medicine', 'monster', 'gain_experience', 'special_item', 'nothing')
     wheel_zig = ['//! Generated wheel rules; angles are degrees and durations are game updates.',
-                 'pub const event_json = @embedFile("kouan_wheel_events.json");',
+                 'pub const event_zon = @embedFile("kouan_wheel_events.zon");',
                  'pub const schema = "suikoden-wheel-motion/2";',
                  'pub const Outcome = enum(u3) { ' + ', '.join(outcome_names) + ' };']
     for name, field, kind in (('initial_speed', 'initial_speed_degrees_per_update', 'u8'),
@@ -4020,7 +4020,7 @@ def outputs():
         selector_zig.append(f'pub const {name}_prompt = ' + json.dumps(prompt['text']) + ';')
     from export_opening_field_package import wheel_event_content
     return report, {'kit/data/reports/scripted_travel.json': serialize(report),
-                    'game/assets/travel/kouan_wheel_events.json': serialize(wheel_event_content()),
+                    'kit/data/reports/game_reference/travel/kouan_wheel_events.json': serialize(wheel_event_content()),
                     'game/assets/party_session/selector.zig': ('\n'.join(selector_zig) + '\n').encode(),
                     'game/assets/travel/founding_effects.zig': effect_zig.encode(),
                     'game/assets/travel/kouan_wheel.zig': ('\n'.join(wheel_zig) + '\n').encode(),

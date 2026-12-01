@@ -183,7 +183,7 @@ class SpellScenes(unittest.TestCase):
             self.assertEqual(bool(struct.unpack_from('<H',raw,fact['offset'])[0]&32),fact['airborne'])
         # C/B fixtures include Roc: the flag must come from data, not species naming.
         for filename in ('world_b_battle.json','world_c_battle.json'):
-            content=json.loads((ROOT/'game/assets'/filename).read_text())
+            content=json.loads((ROOT/'kit/data/reports/game_reference'/filename).read_text())
             suffix='/'+filename.removeprefix('world_')[0].upper()+'_DATA.BIN'
             raw,_=exporter.actor_art.source(suffix)
             import battle_placement

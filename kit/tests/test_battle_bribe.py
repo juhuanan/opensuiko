@@ -38,7 +38,7 @@ def check_prices():
         for record, named in zip(records, exported['encounters'], strict=True):
             raw = [struct.unpack_from('<h', data, slot['stats_offset'] + 0x34)[0] for slot in record['slots']]
             assert named['bribe_cost'] == 3 * sum(raw)
-        assert json.loads((ROOT / f'game/assets/world_{region}_battle.json').read_text()) == exported
+        assert json.loads((ROOT / f'kit/data/reports/game_reference/world_{region}_battle.json').read_text()) == exported
     print('PASS: 16 encounter Bribe prices and exported battle data agree with static source records')
 
 

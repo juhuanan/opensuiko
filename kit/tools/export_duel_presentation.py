@@ -56,7 +56,7 @@ def exchange_clips(overlay, match, cells):
     return clips
 
 
-def export(output, rules_path=ROOT / 'game/assets/duels.json'):
+def export(output, rules_path=ROOT / 'kit/data/reports/game_reference/duels.json'):
     output = output.resolve()
     accepted = (ROOT / 'kit/work/accepted').resolve()
     if output == accepted or accepted in output.parents:

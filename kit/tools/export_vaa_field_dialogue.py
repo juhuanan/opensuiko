@@ -21,7 +21,7 @@ def export():
     record=area_scene.character_bindings(raw,section)[speaker['image']]['record']
     image_offset,palette_offset=(area_scene.ptr_at(raw,record+offset)for offset in (4,8))
     plane,palette,length=portrait_payload(raw,image_offset,palette_offset)
-    shared=json.loads((ROOT/'game/assets/field_dialogue.json').read_text())
+    shared=json.loads((ROOT/'kit/data/reports/game_reference/field_dialogue.json').read_text())
     text=next(t for t in script['texts']if t['id']=='room_text_0')
     messenger=next(t for t in script['texts']if t['id']=='area_text_0_0')
     arrival=next(t for t in script['texts']if t['id']=='area_text_0_1')
@@ -42,5 +42,5 @@ def export():
 
 if __name__=='__main__':
     packet,proof=export()
-    for path,value in ((ROOT/'game/assets/vaa_field_dialogue.json',packet),(ROOT/'kit/data/reports/vaa_field_dialogue.json',proof)):
+    for path,value in ((ROOT/'kit/data/reports/game_reference/vaa_field_dialogue.json',packet),(ROOT/'kit/data/reports/vaa_field_dialogue.json',proof)):
         path.write_text(json.dumps(value,indent=2)+'\n')

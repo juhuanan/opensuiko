@@ -18,7 +18,7 @@ from export_scene_population import decode_predicate, identified
 
 def build():
     raw, provenance = source('/VB6.BIN')
-    population = json.loads((ROOT / 'game/assets/scenes/population/vb6_room6.json').read_text())
+    population = json.loads((ROOT / 'kit/data/reports/game_reference/scenes/population/vb6_room6.json').read_text())
     entities = area_scene.entities(raw, area_scene.room_record(raw, 6))
     records, evidence = [], []
     for entity in entities[:5]:
@@ -74,7 +74,7 @@ def build():
 def outputs():
     document, fixture, report, registry = build()
     return {
-        ROOT / 'game/assets/field_predicates.json': json.dumps(document, indent=2) + '\n',
+        ROOT / 'kit/data/reports/game_reference/field_predicates.json': json.dumps(document, indent=2) + '\n',
         ROOT / 'game/tests/fixtures/field_predicates.json': json.dumps(fixture, indent=2) + '\n',
         ROOT / 'kit/data/reports/field_predicates.json': json.dumps(report, indent=2) + '\n',
         ROOT / 'kit/data/registry/extract_field_predicates.jsonl': ''.join(json.dumps(row) + '\n' for row in registry),

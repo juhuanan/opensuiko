@@ -6,7 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "game/tests/fixtures/war_sessions.json"
-RULES = ROOT / "game/assets/war/scenarios.json"
+RULES = ROOT / "kit/data/reports/war/scenarios.json"
 
 
 class WarSessionFixtureTests(unittest.TestCase):

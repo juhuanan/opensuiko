@@ -1185,7 +1185,7 @@ def verify(write=False):
     content,proof=export.export()
     from test_world_travel import verify_battle_export
     verify_battle_export(content)
-    assert content==json.loads((ROOT/'game/assets/world_b.json').read_text())
+    assert content==json.loads((ROOT/'kit/data/reports/game_reference/world_b.json').read_text())
     assert proof==json.loads((ROOT/'kit/data/reports/world_travel.json').read_text())
     # All exported B-map cell classes agree with the complete original foot predicate.
     import world_map_render as map_source

@@ -227,7 +227,7 @@ class FieldDialogue(unittest.TestCase):
             self.assertEqual(row['states'], window_states(x, y))
 
     def test_export_current(self):
-        self.assertEqual(self.packet, read_json('game/assets/field_dialogue.json'))
+        self.assertEqual(self.packet, read_json('kit/data/reports/game_reference/field_dialogue.json'))
         self.assertEqual(self.proof, read_json('kit/data/reports/field_dialogue.json'))
 
     def test_name_text_and_missing_image(self):

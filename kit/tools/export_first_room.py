@@ -527,7 +527,7 @@ def export(output):
 
 def restore_reviewed(output):
     """Restore only the exact package already accepted in the tracked receipt."""
-    receipt = json.loads((ROOT / "game/assets/first_room_review.json").read_text())
+    receipt = json.loads((ROOT / "kit/data/reports/port_reviews/first_room_review.json").read_text())
     content = {}
     for name, expected in receipt["runtime_files"].items():
         if name not in ("room.json", "atlas.png", "provenance.json"):

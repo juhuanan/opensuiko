@@ -113,7 +113,7 @@ class Preview:
             self.draws.append((seed>>16)&32767)
         self.scene=scene or drops.Scene(self.draws)
         native=self.scene.effect['native_spell_id']
-        rule=next((s for s in json.loads((ROOT/'game/assets/battle_systems/spell_rules.json').read_text())['spells'] if s['id']==f'spell_{native}'),None)
+        rule=next((s for s in json.loads((ROOT/'kit/data/reports/game_reference/battle_systems/spell_rules.json').read_text())['spells'] if s['id']==f'spell_{native}'),None)
         self.instant_knockout=bool(rule and any(step['op']=='instant_ko' for step in rule['steps']))
         definition=next((s for s in (self.content.get('systems') or {}).get('spells',[]) if s['id']==f'spell_{native}'),None)
         self.allies=definition['allies'] if definition else native in (9,11,12,21,23,30,33)

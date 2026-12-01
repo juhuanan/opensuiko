@@ -50,7 +50,7 @@ class EventProgramCompiler(unittest.TestCase):
         }
         for content_id, program_ids in expected_programs.items():
             content = self.result["contents"][content_id]
-            baseline_path = ROOT / f"game/assets/events/{content_id}.json"
+            baseline_path = ROOT / f"kit/data/reports/game_reference/events/{content_id}.json"
             baseline = json.loads(baseline_path.read_text())
             self.assertEqual(content, baseline)
             self.assertEqual([row["id"] for row in content["programs"]], program_ids)
@@ -242,7 +242,7 @@ class EventProgramCompiler(unittest.TestCase):
                 self.assertEqual((first_output / f"{content_id}.json").read_bytes(),
                                  (second_output / f"{content_id}.json").read_bytes())
                 self.assertEqual(json.loads((first_output / f"{content_id}.json").read_text()),
-                                 json.loads((ROOT / f"game/assets/events/{content_id}.json").read_text()))
+                                 json.loads((ROOT / f"kit/data/reports/game_reference/events/{content_id}.json").read_text()))
             unsupported, unsupported_output, unsupported_report = self.run_cli(
                 root / "unsupported", compiler.DIAGNOSTIC_PROGRAMS)
             self.assertEqual(unsupported.returncode, 1, unsupported.stderr)

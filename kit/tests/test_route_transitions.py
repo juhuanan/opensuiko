@@ -36,8 +36,8 @@ class RouteTransitions(unittest.TestCase):
         cls.frozen_paths = [ROOT / "kit/tools" / name for name in exporter.HELPERS]
         cls.frozen_paths += [ROOT / name for name in (
             "game/src/event_runtime.zig", "game/src/scene_population.zig",
-            "game/assets/scenes/bindings/field_actor_bindings.json",
-            "game/assets/events/vb6_room6_arrival.json",
+            "kit/data/reports/game_reference/scenes/bindings/field_actor_bindings.json",
+            "kit/data/reports/game_reference/events/vb6_room6_arrival.json",
             "kit/tools/export_scene_event_bundles.py",
             "kit/tests/test_scene_event_bundles.py",
         )]
@@ -207,7 +207,7 @@ class RouteTransitions(unittest.TestCase):
         self.assertEqual(len(fixture["cases"]), 14)
         disk = json.loads((ROOT / "game/tests/fixtures/route_transitions.json").read_text())
         self.assertEqual(disk, fixture)
-        self.assertEqual(json.loads((ROOT / "game/assets/routes/region_b_vb6_c.json").read_text()), self.packet)
+        self.assertEqual(json.loads((ROOT / "kit/data/reports/game_reference/routes/region_b_vb6_c.json").read_text()), self.packet)
         expected = exporter.output_bytes(self.exported)
         self.assertEqual(set(expected), set(exporter.OUTPUTS))
         for relative, data in expected.items():

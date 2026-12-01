@@ -15,7 +15,7 @@ from unite_catalogue import resource_script_loads, reaction_binding, hit_gate_bi
 from spell_scene_source import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-CATALOGUE = ROOT / 'game/assets/battle_systems/unite_catalogue.json'
+CATALOGUE = ROOT / 'kit/data/reports/game_reference/battle_systems/unite_catalogue.json'
 STARTUP_ONLY_RECORDS = frozenset((10, 14, 27, 29, 31))
 OPS = {17, 18, 19, 20}
 

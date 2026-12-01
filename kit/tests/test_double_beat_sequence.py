@@ -104,7 +104,7 @@ class DoubleBeatSequence(unittest.TestCase):
     def test_export_schema_requires_motion_without_changing_existing_facts(self):
         for region,version in (('b',25),('c',30)):
             value=battle_export(region)
-            self.assertEqual(value,json.loads((ROOT/f'game/assets/world_{region}_battle.json').read_text()))
+            self.assertEqual(value,json.loads((ROOT/f'kit/data/reports/game_reference/world_{region}_battle.json').read_text()))
             self.assertEqual(value['schema'],f'suikoden-world-battle/{version}')
             self.assertEqual([r['id'] for r in value['party_attacks']],list(NAMES))
             for timing in value['party_attacks']:

@@ -20,7 +20,7 @@ def export():
     raw, origin = source('/VB6.BIN')
     entity = area_scene.entities(raw, area_scene.room_record(raw, 6))[5]
     instructions = list(event_script_decode.decode_stream(raw, entity['stream_offsets'][2], max_insns=28))
-    base = json.loads((ROOT/'game/assets/events/vb6_room6_arrival.json').read_text())
+    base = json.loads((ROOT/'kit/data/reports/game_reference/events/vb6_room6_arrival.json').read_text())
     program = base['programs'][0]
     anchors, evidence = [], []
     for index, command in enumerate(program['commands']):
@@ -173,5 +173,5 @@ if __name__ == '__main__':
         export_art(args.art_output)
     else:
         packet, proof = export()
-        (ROOT/'game/assets/field_dialogue.json').write_text(json.dumps(packet,indent=2)+'\n')
+        (ROOT/'kit/data/reports/game_reference/field_dialogue.json').write_text(json.dumps(packet,indent=2)+'\n')
         (ROOT/'kit/data/reports/field_dialogue.json').write_text(json.dumps(proof,indent=2)+'\n')

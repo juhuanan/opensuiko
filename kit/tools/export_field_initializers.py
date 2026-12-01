@@ -33,7 +33,7 @@ def export():
     assert maindec.mword(0x8013D70C) == 0x90430190
     index = (writer[3] & 65535) - (maindec.mword(0x8013D70C) & 65535)
     flag = export_events.flag(index, writer[5] & 65535)
-    base = json.loads((ROOT / 'game/assets/events/vb6_room6_arrival.json').read_text())
+    base = json.loads((ROOT / 'kit/data/reports/game_reference/events/vb6_room6_arrival.json').read_text())
     assert base == export_events.identified(base)
     assert base['id'] == 'vb6_room6_arrival' and len(base['programs']) == 1
     assert len(base['programs'][0]['commands']) == 28
@@ -57,7 +57,7 @@ def export():
 
 def write():
     content, proof = export()
-    for path, value in ((ROOT/'game/assets/events/vb6_room6_field_host.json', content),
+    for path, value in ((ROOT/'kit/data/reports/game_reference/events/vb6_room6_field_host.json', content),
                         (ROOT/'kit/data/reports/field_initialization.json', proof)):
         path.write_text(json.dumps(value, indent=2) + '\n')
 

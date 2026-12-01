@@ -8,8 +8,11 @@ QUALIFIERS = {"core", "opening", "block1", "middle", "final", "world", "travel",
 STATES = ("Implemented", "Active", "Planned", "Review needed")
 
 
+DOCUMENT_PATHS = (Path("game/ROADMAP.md"), Path("archive/goals/IMPLEMENTATION.md"))
+
+
 def check(root=ROOT):
-    documents = {name: (root / "game" / name).read_text() for name in ("ROADMAP.md", "IMPLEMENTATION.md")}
+    documents = {path.name: (root / path).read_text() for path in DOCUMENT_PATHS}
     rows = lambda text: [line.split("|") for line in text.splitlines() if re.match(r"^\|\s*\d+\s*\|", line)]
     added = rows(documents["ROADMAP.md"])
     if [int(row[1]) for row in added] != list(range(51, 101)):

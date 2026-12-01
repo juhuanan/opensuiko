@@ -53,7 +53,7 @@ DEFAULT_CHARACTERS = (
     "gremio", "pahn",
 )
 BASELINE = ("hero", "gremio", "pahn")
-DEFAULT_CATALOGUE = ROOT / "game/assets/party_session/catalogue.json"
+DEFAULT_CATALOGUE = ROOT / "kit/data/reports/game_reference/party_session/catalogue.json"
 C_PACKAGE_COMMIT = "73399f809a55dc64ef774e575424e83a83d504d2"
 # The preserved C report's exact-file hash; it is supplied read-only by the
 # integrator and is not present in every checkout.

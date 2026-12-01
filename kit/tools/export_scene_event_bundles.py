@@ -21,6 +21,7 @@ import compile_event_programs as compiler
 import export_field_actor_bindings as binder
 import opening_audience
 import vb6_arrival
+from field_reference import witness_path
 from export_first_room import source
 
 SCHEMA = "suikoden-scene-event-bundle/1"
@@ -31,8 +32,8 @@ E9_PROGRAM = compiler.FOLLOWON_9
 OUTPUTS = (
     "kit/data/reports/scene_event_bundles.json",
     "kit/data/registry/extract_scene_event_bundles.jsonl",
-    "game/assets/scenes/events/vaa_room2.json",
-    "game/assets/scenes/events/vb6_room6.json",
+    "kit/data/reports/game_reference/scenes/events/vaa_room2.json",
+    "kit/data/reports/game_reference/scenes/events/vb6_room6.json",
     "game/tests/fixtures/scene_event_bundles.json",
 )
 FROZEN = {
@@ -119,7 +120,7 @@ def ref_key(value: dict) -> tuple:
 
 
 def read_json(root: Path, relative: str) -> dict:
-    path = root / relative
+    path = witness_path(root, relative)
     actual = file_hash(path)
     if actual != FROZEN[relative]:
         raise BundleError(f"frozen input changed: {relative}: {actual}")
@@ -514,8 +515,8 @@ def output_bytes(exported: dict) -> dict[str, bytes]:
     return {
         "kit/data/reports/scene_event_bundles.json": serialize(exported["report"]),
         "kit/data/registry/extract_scene_event_bundles.jsonl": "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in exported["registry"]).encode(),
-        "game/assets/scenes/events/vaa_room2.json": serialize(exported["bundles"]["vaa_room2"]),
-        "game/assets/scenes/events/vb6_room6.json": serialize(exported["bundles"]["vb6_room6"]),
+        "kit/data/reports/game_reference/scenes/events/vaa_room2.json": serialize(exported["bundles"]["vaa_room2"]),
+        "kit/data/reports/game_reference/scenes/events/vb6_room6.json": serialize(exported["bundles"]["vb6_room6"]),
         "game/tests/fixtures/scene_event_bundles.json": serialize(exported["fixtures"]),
     }
 

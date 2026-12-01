@@ -153,5 +153,5 @@ def runtime():
 if __name__ == "__main__":
     value = export()
     DEFAULT.write_text(json.dumps(value, indent=2) + "\n")
-    (ROOT/'game/assets/opening.json').write_text(json.dumps(runtime(),indent=2)+'\n')
+    (ROOT/'kit/data/reports/game_reference/opening.json').write_text(json.dumps(runtime(),indent=2)+'\n')
     print(json.dumps({key: value[key] for key in ["location", "money", "party_count"]}))

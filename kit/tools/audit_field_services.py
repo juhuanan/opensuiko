@@ -9,14 +9,15 @@ import struct
 
 from build_script_corpus import data_ranges, load_dialogue
 from event_script_reachability import entry_roots, walk
+from field_reference import PACKET, read_packet
 from export_common import atomic_write, serialize
 from export_first_room import source
 from export_opening_field_package import ROOM_TO_SRC, field_service_overlay, scene, teleport_callback
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKET = ROOT / 'game/assets/campaign/opening/field_events.json'
-OPTIONAL_GAMES = ROOT / 'game/assets/hq/optional_games.json'
-VIKI = ROOT / 'game/assets/travel/viki.json'
+
+OPTIONAL_GAMES = ROOT / 'kit/data/reports/game_reference/hq/optional_games.json'
+VIKI = ROOT / 'kit/data/reports/game_reference/travel/viki.json'
 DISC_FILES = ROOT / 'kit/data/catalogs/extracted/iso_files.json'
 
 
@@ -181,7 +182,7 @@ def main():
     parser.add_argument('--packet', type=Path, default=PACKET)
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
-    report = audit(args.packet.read_bytes())
+    report = audit(read_packet(args.packet))
     atomic_write(args.out, serialize(report))
     print(f"Audited {report['interaction_count']} interactions, with requests in {report['interactions_with_requests']}")
 

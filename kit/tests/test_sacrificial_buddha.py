@@ -146,16 +146,16 @@ class Buddha(unittest.TestCase):
 
     def test_research_is_reproducible_and_does_not_enable_manual_use(self):
         packet=export_shop.export()
-        retained=json.loads((ROOT/'game/assets/items.provenance.json').read_text())
+        retained=json.loads((ROOT/'kit/data/reports/game_reference/items.provenance.json').read_text())
         self.assertEqual(packet['items.provenance.json'],retained)
         research=retained['automatic_revival']
         self.assertEqual(research['profile'],self.profile)
         self.assertEqual(packet['items.json']['automatic_revival'],self.profile)
-        ledger=json.loads((ROOT/'game/assets/campaign_policies/item_shared_ledger.json').read_text())
+        ledger=json.loads((ROOT/'kit/data/reports/game_reference/campaign_policies/item_shared_ledger.json').read_text())
         item=next(i for i in ledger['items'] if i['source_item_id']==83)
         self.assertEqual(item['controller'],dict(kind='items_enum',tag=self.profile['id']))
         self.assertEqual((item['max_uses'],item['usable'],item['battle_usable']),(0,False,False))
-        menu=json.loads((ROOT/'game/assets/combat_systems/menu_lists.json').read_text())
+        menu=json.loads((ROOT/'kit/data/reports/game_reference/combat_systems/menu_lists.json').read_text())
         bound={i for row in menu['items'] for i in row['source_records']}
         remaining=next(row for row in menu['blocked'] if row['id']=='source_item_records_without_port_identity')
         self.assertIn(83,bound)

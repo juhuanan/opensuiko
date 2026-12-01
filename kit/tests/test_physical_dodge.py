@@ -125,7 +125,7 @@ class PhysicalDodge(unittest.TestCase):
         expected=reference();self.assertEqual(len(expected['cases']),20)
         self.assertEqual(expected,json.loads(FIXTURE.read_text()))
         for region in ('b','c'):
-            self.assertEqual(battle_export(region),json.loads((ROOT/f'game/assets/world_{region}_battle.json').read_text()))
+            self.assertEqual(battle_export(region),json.loads((ROOT/f'kit/data/reports/game_reference/world_{region}_battle.json').read_text()))
 
 
 if __name__=='__main__':

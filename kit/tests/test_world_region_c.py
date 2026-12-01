@@ -296,14 +296,14 @@ def archer_trace(name):
 
 
 def check():
-    assert travel.export()[0] == json.loads((ROOT / 'game/assets/world_b.json').read_text())
-    assert travel.battle_export() == json.loads((ROOT / 'game/assets/world_b_battle.json').read_text())
+    assert travel.export()[0] == json.loads((ROOT / 'kit/data/reports/game_reference/world_b.json').read_text())
+    assert travel.battle_export() == json.loads((ROOT / 'kit/data/reports/game_reference/world_b_battle.json').read_text())
     exported_battle = travel.battle_export('c')
-    assert exported_battle == json.loads((ROOT / 'game/assets/world_c_battle.json').read_text())
+    assert exported_battle == json.loads((ROOT / 'kit/data/reports/game_reference/world_c_battle.json').read_text())
     assert [profile['id'] for profile in exported_battle['enemies'] if profile['action_policy'] == 'front_projectile'] == ['kobold_type_2']
-    assert art.build()[0] == json.loads((ROOT / 'game/assets/world_art_b.json').read_text())
+    assert art.build()[0] == json.loads((ROOT / 'kit/data/reports/game_reference/world_art_b.json').read_text())
     data, proof = travel.export('c')
-    assert data == json.loads((ROOT / 'game/assets/world_c.json').read_text())
+    assert data == json.loads((ROOT / 'kit/data/reports/game_reference/world_c.json').read_text())
     assert proof == json.loads((ROOT / 'kit/data/reports/world_travel_c.json').read_text())
     assert len(data['walkable']) == 19200 and len(data['encounters']) == 8
     assert data['return_camera'] == dict(x=59, y=38)
@@ -357,7 +357,7 @@ def check():
     collision_offsets()
     assert data['walkable'] == ''.join('1' if code >= threshold else '0' for code in plane['codes'])
     rendered, image, provenance = art.build('c')
-    assert rendered == json.loads((ROOT / 'game/assets/world_art_c.json').read_text())
+    assert rendered == json.loads((ROOT / 'kit/data/reports/game_reference/world_art_c.json').read_text())
     poses, _, _ = section_art(raw, provenance['foot']['section'], 0x80080000)
     for i, rect in enumerate(rendered['poses']):
         assert poses[i][0].crop((0, 0, 16, 16)).tobytes() == image.crop((rect['x'], rect['y'], rect['x'] + 16, rect['y'] + 16)).tobytes()

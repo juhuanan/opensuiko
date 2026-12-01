@@ -14,7 +14,7 @@ from export_opening_scene import portrait_payload
 from export_field_scene_contexts import identified
 
 ROOT = Path(__file__).resolve().parents[2]
-ASSETS = ROOT / 'game/assets'
+ASSETS = ROOT / 'kit/data/reports/game_reference'
 
 
 def load(path):
@@ -75,7 +75,7 @@ def export():
                       compressed_bytes=compressed, decoder='export_opening_scene.portrait_payload / lzss.decode_strict'),
         dialogue_sha256=dialogue['content_sha256'], context_sha256=context['content_sha256'],
         scope='Candidate source data only; no media acceptance or package promotion.')
-    return {ASSETS/'field_dialogue_vb6_e7.json': dialogue, ASSETS/'vb6_field_context_dialogue.json': context,
+    return {(ROOT / "kit/data/reports/game_reference")/'field_dialogue_vb6_e7.json': dialogue, (ROOT / "kit/data/reports/game_reference")/'vb6_field_context_dialogue.json': context,
             ROOT/'kit/data/reports/vb6_followon_dialogue.json': proof}
 
 

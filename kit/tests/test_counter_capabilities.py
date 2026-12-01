@@ -28,7 +28,7 @@ class CounterCapabilities(unittest.TestCase):
         }.items():self.assertEqual(maindec.mword(pc),word,hex(pc))
 
     def test_all_78_weapon_flags_match_the_independent_character_weapon_catalogue(self):
-        rows=json.loads((ROOT/'game/assets/profiles/character_weapons.json').read_text())['characters']
+        rows=json.loads((ROOT/'kit/data/reports/game_reference/profiles/character_weapons.json').read_text())['characters']
         by_id={row['id']:row for row in rows}
         records=character_table.records()
         self.assertEqual(len(records),78)

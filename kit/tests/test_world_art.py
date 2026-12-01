@@ -135,7 +135,7 @@ def verify_source():
 def verify(write=False):
     verify_source()
     data,image,proof=export.build()
-    assert data==json.loads((ROOT/'game/assets/world_art_b.json').read_text())
+    assert data==json.loads((ROOT/'kit/data/reports/game_reference/world_art_b.json').read_text())
     # Independently composed existing decoder agrees on every RGB terrain pixel.
     blob,_=source('/B_DATA.BIN');plane=W.parse_worldmap(blob)
     for tile,rect in enumerate(data['tiles']):
@@ -155,7 +155,7 @@ def verify(write=False):
 
     # Region C uses its own map and foot assets.
     regional, regional_image, regional_proof = export.build('c')
-    assert regional == json.loads((ROOT / 'game/assets/world_art_c.json').read_text())
+    assert regional == json.loads((ROOT / 'kit/data/reports/game_reference/world_art_c.json').read_text())
     regional_blob, _ = source('/C_DATA.BIN')
     regional_poses, _, _ = section_art(regional_blob, regional_proof['foot']['section'], 0x80080000)
     for i, rect in enumerate(regional['poses']):
@@ -194,7 +194,7 @@ def verify_runtime():
     for row in actual:assert row['sha256']==expected[(row['case'],row['step'])],row
     with tempfile.TemporaryDirectory(prefix='suikoden-world-invalid-') as temporary:
         broken=Path(temporary)
-        data=json.loads((ROOT/'game/assets/world_art_b.json').read_text());data['schema']='future'
+        data=json.loads((ROOT/'kit/data/reports/game_reference/world_art_b.json').read_text());data['schema']='future'
         (broken/'scene.json').write_text(json.dumps(data))
         failure=subprocess.run([str(ROOT/'game/zig-out/bin/suikoden-journey'),'--check-world',str(broken),str(ROOT/'game/tests/fixtures/world_visual_steps.json')],capture_output=True,text=True)
         assert failure.returncode!=0 and 'UnsupportedWorldArt' in failure.stderr

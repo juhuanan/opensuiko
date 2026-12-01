@@ -70,7 +70,7 @@ class VillagePopulation(unittest.TestCase):
     def test_raw_records_predicates_and_initializer_gate(self):
         packet, proof = export()
         data, _ = source('/VB6.BIN')
-        self.assertEqual(packet, json.loads((ROOT / 'game/assets/scenes/population/vb6_room0.json').read_text()))
+        self.assertEqual(packet, json.loads((ROOT / 'kit/data/reports/game_reference/scenes/population/vb6_room0.json').read_text()))
         self.assertEqual(proof, json.loads((ROOT / 'kit/data/reports/vb6_room0_population.json').read_text()))
         table = pointer(data, pointer(data, 0) + 8)
         entities = pointer(data, table)
@@ -112,7 +112,7 @@ class VillagePopulation(unittest.TestCase):
             {'kind': 'story_mask_set', 'flag': {'id': 'scenario_0015', 'mask': 8}},
             {'kind': 'story_mask_clear', 'flag': {'id': 'scenario_0015', 'mask': 16}},
         ])
-        self.assertEqual(content, json.loads((ROOT / 'game/assets/events/vb6_room0_initializer.json').read_text()))
+        self.assertEqual(content, json.loads((ROOT / 'kit/data/reports/game_reference/events/vb6_room0_initializer.json').read_text()))
         self.assertEqual(proof, json.loads((ROOT / 'kit/data/reports/vb6_room0_initializer.json').read_text()))
 
     def test_actor_bindings_and_animation_clocks_match_raw_sources(self):
@@ -141,11 +141,11 @@ class VillagePopulation(unittest.TestCase):
                 self.assertEqual(clip['flags'], data[descriptor + 1])
                 self.assertEqual(clip['ticks'], [data[descriptor + 5 + 2 * i] or 256 for i in range(data[descriptor])])
                 self.assertEqual(len(clip['bounds']), len(clip['ticks']))
-        for value, path in ((bindings, 'game/assets/scenes/bindings/vb6_room0.json'),
-                            (packet, 'game/assets/field_ordinary_actors_vb6_room0.json'),
-                            (timing, 'game/assets/field_ordinary_animations_vb6_room0.json'),
+        for value, path in ((bindings, 'kit/data/reports/game_reference/scenes/bindings/vb6_room0.json'),
+                            (packet, 'kit/data/reports/game_reference/field_ordinary_actors_vb6_room0.json'),
+                            (timing, 'kit/data/reports/game_reference/field_ordinary_animations_vb6_room0.json'),
                             (proof, 'kit/data/reports/vb6_room0_actors.json'),
-                            (ground, 'game/assets/field_vb6_room0_initial_ground.json')):
+                            (ground, 'kit/data/reports/game_reference/field_vb6_room0_initial_ground.json')):
             self.assertEqual(value, json.loads((ROOT / path).read_text()))
 
     def test_initial_ground_query_against_raw_scenery(self):
@@ -187,10 +187,10 @@ class VillagePopulation(unittest.TestCase):
         outputs = export_dialogue()
         for path, value in outputs.items():
             self.assertEqual(value, json.loads(path.read_text()))
-        content = outputs[ROOT / 'game/assets/events/vb6_room0_dialogue.json']
+        content = outputs[ROOT / 'kit/data/reports/game_reference/events/vb6_room0_dialogue.json']
         proof = outputs[ROOT / 'kit/data/reports/vb6_room0_dialogue.json']
         data, _ = source('/VB6.BIN')
-        exit_program = outputs[ROOT / 'game/assets/events/vb6_room0_world_exit.json']
+        exit_program = outputs[ROOT / 'kit/data/reports/game_reference/events/vb6_room0_world_exit.json']
         table = pointer(data, pointer(data, 0) + 8)
         entities = pointer(data, table)
         exit_stream = pointer(data, entities + 24 + 20)
