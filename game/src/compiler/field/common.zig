@@ -1302,9 +1302,44 @@ pub fn partyJoin(member: []const u8, advances: ?u8) CommandBuilder {
     return join;
 }
 
+pub fn startsWithAny(bytes: []const u8, prefixes: []const []const u8) bool {
+    for (prefixes) |prefix| {
+        if (std.mem.startsWith(u8, bytes, prefix)) return true;
+    }
+    return false;
+}
+
+pub fn matchesDigest(bytes: []const u8, len: usize, digest: []const u8) bool {
+    return bytes.len >= len and std.mem.eql(u8, &identity.sha256Hex(bytes[0..len]), digest);
+}
+
+pub const GuardDigest = struct {
+    guard: []const u8,
+    len: usize,
+    digest: []const u8,
+};
+
+pub fn matchesGuardDigest(guard: []const u8, raw: []const u8, table: []const GuardDigest) bool {
+    for (table) |entry| {
+        if (std.mem.startsWith(u8, guard, entry.guard) and matchesDigest(raw, entry.len, entry.digest)) return true;
+    }
+    return false;
+}
+
+pub const GuardRawPrefix = struct {
+    guard: []const u8,
+    raw: []const u8,
+};
+
+pub fn matchesGuardRaw(guard: []const u8, raw: []const u8, table: []const GuardRawPrefix) bool {
+    for (table) |entry| {
+        if (std.mem.startsWith(u8, guard, entry.guard) and std.mem.startsWith(u8, raw, entry.raw)) return true;
+    }
+    return false;
+}
+
 pub fn boundedAction(data: []const u8, entity: region.Entity, len: usize, digest: []const u8) bool {
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    return raw.len >= len and std.mem.eql(u8, &identity.sha256Hex(raw[0..len]), digest);
+    return matchesDigest(sourceTail(data, entity.stream_offsets[2]), len, digest);
 }
 
 pub fn authoredDialogue(allocator: std.mem.Allocator, dialogue: *DialoguePool, room: []const u8, id: []const u8, lines: []const []const u8, choice: bool, cmds: *CommandList, anchors: *DialogueAnchors) !void {

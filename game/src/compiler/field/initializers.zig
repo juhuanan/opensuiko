@@ -53,41 +53,9 @@ const sourceTail = common_mod.sourceTail;
 const storyFlagEdit = common_mod.storyFlagEdit;
 const toranFacing = common_mod.toranFacing;
 const toranNightActor = common_mod.toranNightActor;
-
-fn startsWithAny(bytes: []const u8, prefixes: []const []const u8) bool {
-    for (prefixes) |prefix| {
-        if (std.mem.startsWith(u8, bytes, prefix)) return true;
-    }
-    return false;
-}
-
-const GuardDigest = struct {
-    guard: []const u8,
-    len: usize,
-    digest: []const u8,
-};
-
-fn matchesGuardDigest(guard: []const u8, raw: []const u8, table: []const GuardDigest) bool {
-    for (table) |entry| {
-        if (std.mem.startsWith(u8, guard, entry.guard) and
-            raw.len >= entry.len and
-            std.mem.eql(u8, &identity.sha256Hex(raw[0..entry.len]), entry.digest)) return true;
-    }
-    return false;
-}
-
-const GuardRawPrefix = struct {
-    guard: []const u8,
-    raw: []const u8,
-};
-
-fn matchesGuardRaw(guard: []const u8, raw: []const u8, table: []const GuardRawPrefix) bool {
-    for (table) |entry| {
-        if (std.mem.startsWith(u8, guard, entry.guard) and
-            std.mem.startsWith(u8, raw, entry.raw)) return true;
-    }
-    return false;
-}
+const matchesGuardDigest = common_mod.matchesGuardDigest;
+const matchesGuardRaw = common_mod.matchesGuardRaw;
+const startsWithAny = common_mod.startsWithAny;
 
 pub fn kirovSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
     if (!gateInitializer(entity)) return false;

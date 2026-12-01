@@ -54,6 +54,8 @@ const graphHasInn = common_mod.graphHasInn;
 const graphHasTeleport = common_mod.graphHasTeleport;
 const initializerActor = common_mod.initializerActor;
 const innPrice = common_mod.innPrice;
+const matchesDigest = common_mod.matchesDigest;
+const matchesGuardDigest = common_mod.matchesGuardDigest;
 const readU16 = common_mod.readU16;
 const simpleSavePoint = common_mod.simpleSavePoint;
 const sourceTail = common_mod.sourceTail;
@@ -1053,10 +1055,10 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             if (std.mem.eql(u8, spec.id, "va2_room_0") and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{6}) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x41, 0x2E, 0xFD }) and reviewedWarpRequest(main_body, 0x2E)) continue;
-            if (std.mem.eql(u8, spec.id, "va2_room_0") and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 4, 1, 8, 4, 2, 8, 34, 8, 6 }) and
-                start == 0x26784 and data.len >= 0x267B1 and
-                std.mem.eql(u8, &identity.sha256Hex(data[start..0x267B1]), "2c72c69d1465dafe833cd41ce484f3cfeff8b66de7d4327e2d678e6620774e2b")) continue;
+            if (std.mem.eql(u8, spec.id, "va2_room_0") and gateInitializer(entity) and start == 0x26784 and
+                matchesGuardDigest(sourceTail(data, entity.stream_offsets[1]), data[start..], &.{
+                    .{ .guard = &.{ 7, 4, 1, 8, 4, 2, 8, 34, 8, 6 }, .len = 0x267B1 - 0x26784, .digest = "2c72c69d1465dafe833cd41ce484f3cfeff8b66de7d4327e2d678e6620774e2b" },
+                })) continue;
             if (wrappedSourceOnlyRequest(data, entity, spec.id)) continue;
             if (callback_scene_room == .castle_founding and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 12, 0x80, 6 }) and
@@ -1098,8 +1100,10 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 }
             }
             if ((final_court and index == 0) or (warriors_house and index == 14)) continue;
-            if (early_manor and gateInitializer(entity) and std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 5, 1, 8, 5, 4, 6 }) and
-                data.len - start >= 0x3E and std.mem.eql(u8, &identity.sha256Hex(data[start..][0..0x3E]), "5be23c32a7b6819ef82a7ad15a8119502448fa77614c540febd34066638e02a8")) continue;
+            if (early_manor and gateInitializer(entity) and
+                matchesGuardDigest(sourceTail(data, entity.stream_offsets[1]), data[start..], &.{
+                    .{ .guard = &.{ 7, 5, 1, 8, 5, 4, 6 }, .len = 0x3E, .digest = "5be23c32a7b6819ef82a7ad15a8119502448fa77614c540febd34066638e02a8" },
+                })) continue;
             if (kirov and kirovSourceOnlyInit(data, entity)) continue;
             if (warriors and warriorsSourceOnlyInit(data, entity)) continue;
             if (fortress_search and fortressSourceOnlyInit(data, entity)) continue;
@@ -1111,8 +1115,10 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 graph_scenery = true;
                 continue;
             }
-            if (lorimar and gateInitializer(entity) and std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xCA, 2, 8, 0xCA, 4, 6 }) and
-                data.len - start >= 0x2F and std.mem.eql(u8, &identity.sha256Hex(data[start..][0..0x2F]), "cf31cb6f09828fd8de6f7c7a1aab60489d5a3f0512243bda7b82144661e3dcbb")) continue;
+            if (lorimar and gateInitializer(entity) and
+                matchesGuardDigest(sourceTail(data, entity.stream_offsets[1]), data[start..], &.{
+                    .{ .guard = &.{ 7, 0xCA, 2, 8, 0xCA, 4, 6 }, .len = 0x2F, .digest = "cf31cb6f09828fd8de6f7c7a1aab60489d5a3f0512243bda7b82144661e3dcbb" },
+                })) continue;
             if (moravia_gates and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xC7, 1, 8, 0xC7, 2, 6 }) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x11, 0, 0, 0x11, 1, 0, 0x31, 0xFD })) continue;
