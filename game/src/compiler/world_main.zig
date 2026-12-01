@@ -2,10 +2,8 @@
 //!
 //! Usage: <project-root> <upstream-package> <atlas.png|atlas.rgba> <new-layer-dir> [disc]
 //!
-//! Upstream artifacts are read as ZON and fall back to the legacy JSON name
-//! during the asset cutover: `room.zon`/`room.json`, `journey.zon`/
-//! `journey.json`, `battle/trial.zon`/`battle/trial.json` and
-//! `battle/provenance.zon`/`battle/provenance.json`. The layer is written with
+//! Upstream artifacts are read as ZON (`room.zon`, `journey.zon`,
+//! `battle/trial.zon`, `battle/provenance.zon`). The layer is written with
 //! compiler-owned documents in ZON (`package/room.zon`, `package/journey.zon`,
 //! `builtins/travel/{viki,mirror,water}.zon`, `transport-handoffs.zon`,
 //! `crossing-provenance.zon`); binary paths (`.png`, `.rgba`) are unchanged.
@@ -68,14 +66,9 @@ fn read(io: std.Io, arena: std.mem.Allocator, dir: std.Io.Dir, path: []const u8)
     return dir.readFileAlloc(io, path, arena, .limited(96 * 1024 * 1024));
 }
 
-/// Prefer the native ZON artifact; fall back to the legacy JSON name so the
-/// compiler can run against an upstream tree that has not been cut over yet.
+/// Read the compiler-owned ZON artifact by stem.
 fn readArtifact(io: std.Io, arena: std.mem.Allocator, dir: std.Io.Dir, stem: []const u8) ![]u8 {
-    const zon_path = try std.fmt.allocPrint(arena, "{s}.zon", .{stem});
-    return read(io, arena, dir, zon_path) catch |err| switch (err) {
-        error.FileNotFound => read(io, arena, dir, try std.fmt.allocPrint(arena, "{s}.json", .{stem})),
-        else => err,
-    };
+    return read(io, arena, dir, try std.fmt.allocPrint(arena, "{s}.zon", .{stem}));
 }
 
 fn writeLayer(io: std.Io, dir: std.Io.Dir, subdir: []const u8, rows: []const world.File) !void {
