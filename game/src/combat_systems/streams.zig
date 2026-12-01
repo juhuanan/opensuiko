@@ -378,17 +378,9 @@ pub fn validate(asset: *const Asset) !void {
         if (streamById(asset, caller.stream_id) == null) return error.UnknownCallerStream;
     }
     // Streams are unique.
-    for (asset.streams, 0..) |a, i| {
-        for (asset.streams[i + 1 ..]) |b| {
-            if (std.mem.eql(u8, a.id, b.id)) return error.DuplicateStream;
-        }
-    }
+    if (validation.hasDuplicateId(Stream, asset.streams)) return error.DuplicateStream;
     // Callers are unique and cover every stream exactly once.
-    for (asset.callers, 0..) |a, i| {
-        for (asset.callers[i + 1 ..]) |b| {
-            if (std.mem.eql(u8, a.id, b.id)) return error.DuplicateCaller;
-        }
-    }
+    if (validation.hasDuplicateId(Caller, asset.callers)) return error.DuplicateCaller;
     var covered: u8 = 0;
     for (asset.streams) |stream| {
         for (asset.callers) |caller| {

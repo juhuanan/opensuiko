@@ -303,7 +303,7 @@ pub fn validate(packet: Packet) !void {
     }
     for (packet.locations, 0..) |location, index| {
         try validId(location.id);
-        for (packet.locations[0..index]) |other| if (std.mem.eql(u8, location.id, other.id)) return error.DuplicateEdgeLocation;
+        if (validation.containsId(Location, packet.locations[0..index], location.id)) return error.DuplicateEdgeLocation;
         switch (location.kind) {
             .world_region => {
                 if (location.world_region == null or location.source_room != null) return error.InvalidEdgeLocation;
@@ -328,7 +328,7 @@ pub fn validate(packet: Packet) !void {
     var first_edge = true;
     for (packet.edges, 0..) |edge, index| {
         try validId(edge.id);
-        for (packet.edges[0..index]) |other| if (std.mem.eql(u8, edge.id, other.id)) return error.DuplicateEdge;
+        if (validation.containsId(Edge, packet.edges[0..index], edge.id)) return error.DuplicateEdge;
         if (edge.effects.len > max_effects) return error.TooManyEdgeEffects;
         try checkFamily(packet, edge);
         // Selection walks the array; an origin's edges must stay contiguous and

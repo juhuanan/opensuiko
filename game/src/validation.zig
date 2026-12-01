@@ -69,3 +69,39 @@ pub fn allocSha256Hex(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
     const hex = sha256Hex(bytes);
     return allocator.dupe(u8, &hex);
 }
+
+/// Return true when any entry in `items` has `field_name` equal to `value`.
+pub fn containsField(comptime T: type, comptime field_name: []const u8, items: []const T, value: []const u8) bool {
+    for (items) |item| {
+        if (std.mem.eql(u8, @field(item, field_name), value)) return true;
+    }
+    return false;
+}
+
+/// Return true when any entry in `items` has `.id` equal to `id`.
+pub fn containsId(comptime T: type, items: []const T, id: []const u8) bool {
+    return containsField(T, "id", items, id);
+}
+
+/// Return true when any two entries in `items` share the same `[]const u8` field value.
+pub fn hasDuplicateField(comptime T: type, comptime field_name: []const u8, items: []const T) bool {
+    for (items, 0..) |item, i| {
+        if (containsField(T, field_name, items[0..i], @field(item, field_name))) return true;
+    }
+    return false;
+}
+
+/// Return true when any two entries in `items` share the same `.id` string.
+pub fn hasDuplicateId(comptime T: type, items: []const T) bool {
+    return hasDuplicateField(T, "id", items);
+}
+
+test "containsId and hasDuplicateId detect matching or repeated ids" {
+    const Row = struct { id: []const u8 };
+    const unique = [_]Row{ .{ .id = "viktor" }, .{ .id = "flak" } };
+    const dup = [_]Row{ .{ .id = "viktor" }, .{ .id = "flak" }, .{ .id = "viktor" } };
+    try std.testing.expect(containsId(Row, &unique, "flak"));
+    try std.testing.expect(!containsId(Row, &unique, "gremio"));
+    try std.testing.expect(!hasDuplicateId(Row, &unique));
+    try std.testing.expect(hasDuplicateId(Row, &dup));
+}

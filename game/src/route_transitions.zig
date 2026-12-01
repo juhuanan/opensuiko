@@ -247,7 +247,7 @@ pub fn validate(packet: Packet) !void {
     }
     for (packet.locations, 0..) |location, index| {
         try validId(location.id);
-        for (packet.locations[0..index]) |other| if (std.mem.eql(u8, location.id, other.id)) return error.DuplicateRouteLocation;
+        if (validation.containsId(Location, packet.locations[0..index], location.id)) return error.DuplicateRouteLocation;
         switch (location.kind) {
             .world_region => if (location.world_region == null or location.source_room != null or location.source_file != null) return error.InvalidRouteLocation,
             .field_room => {
@@ -266,7 +266,7 @@ pub fn validate(packet: Packet) !void {
     }
     for (packet.routes, 0..) |route, index| {
         try validId(route.id);
-        for (packet.routes[0..index]) |other| if (std.mem.eql(u8, route.id, other.id)) return error.DuplicateRoute;
+        if (validation.containsId(Route, packet.routes[0..index], route.id)) return error.DuplicateRoute;
         const origin = packet.location(route.origin.location_id) orelse return error.UnknownRouteOrigin;
         const destination_location = packet.location(route.destination.location_id) orelse return error.UnknownRouteDestination;
         if (route.effects.len > max_effects) return error.TooManyRouteEffects;

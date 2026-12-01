@@ -198,9 +198,7 @@ fn validatePacket(packet: *const Packet) LoadError!void {
     for (packet.actors, 0..) |*actor, index| {
         if (actor.id.len == 0) return error.InvalidPacket;
         if (!isHex64(actor.resource_sha256)) return error.InvalidPacket;
-        for (packet.actors[0..index]) |previous| {
-            if (std.mem.eql(u8, previous.id, actor.id)) return error.DuplicateActor;
-        }
+        if (validation.containsId(Actor, packet.actors[0..index], actor.id)) return error.DuplicateActor;
         try validateActor(actor);
     }
 }

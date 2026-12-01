@@ -122,7 +122,7 @@ pub const Packet = struct {
         for (self.guests, 0..) |guest, i| {
             if (guest.id.len == 0 or guest.name.len == 0) return error.InvalidPacketGuest;
             if (guest.source_character_id != 108 and guest.source_character_id != 109) return error.InvalidPacketGuest;
-            for (self.guests[0..i]) |prior| if (std.mem.eql(u8, prior.id, guest.id)) return error.InvalidPacketGuest;
+            if (validation.containsId(Guest, self.guests[0..i], guest.id)) return error.InvalidPacketGuest;
             for (self.identities) |entry| if (entry.combat_id) |id| {
                 if (std.mem.eql(u8, id, guest.id)) return error.InvalidPacketGuest;
             };

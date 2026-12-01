@@ -496,7 +496,7 @@ pub const Package = struct {
                     rapids.warned.scenarioIndex() == null or rapids.pages.len == 0 or rapids.pages.len > 4) return error.InvalidRoom;
                 for (rapids.pages) |page| try validText(page, 512);
             }
-            for (self.rooms[0..i]) |other| if (std.mem.eql(u8, room.id, other.id)) return error.DuplicateId;
+            if (validation.containsId(Room, self.rooms[0..i], room.id)) return error.DuplicateId;
             if (room.wheel_map) |index| {
                 if ((!std.mem.eql(u8, self.schema, wheel_map_schema) and !self.supportsWorldEntries()) or index >= room.draws.len or
                     room.width < 320 or room.height < 240 or room.scenery_atlas == null) return error.InvalidWheelMap;
@@ -538,7 +538,7 @@ pub const Package = struct {
                 try validText(npc.name, 64);
                 if (npc.x < 0 or npc.x >= room.width or npc.y < 0 or npc.y >= room.height or npc.pages.len == 0 or npc.pages.len > 64) return error.InvalidNpc;
                 for (npc.pages) |page| try validText(page, 4096);
-                for (room.npcs[0..j]) |other| if (std.mem.eql(u8, npc.id, other.id)) return error.DuplicateId;
+                if (validation.containsId(Npc, room.npcs[0..j], npc.id)) return error.DuplicateId;
             }
             if (room.events.len > 32 or (legacy and room.events.len != 0)) return error.InvalidEvent;
             for (room.events, 0..) |event, j| {
