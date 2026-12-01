@@ -4,30 +4,14 @@ const types = @import("battle_spell_scene_types.zig");
 const packet_mod = @import("battle_spell_scene_packet.zig");
 const advance_mod = @import("battle_spell_scene_advance.zig");
 const Sample = types.Sample;
-const CameraEvent = types.CameraEvent;
 const Emitter = types.Emitter;
 const Program = types.Program;
 const Packet = packet_mod.Packet;
 
-pub fn transition(from: camera.Block, target: camera.Block, elapsed: u16, duration: u16) camera.Block {
-    var result = from;
-    const n: i32 = @min(elapsed, duration);
-    inline for (.{ "focus", "angles", "translation", "scale" }) |field| for (0..3) |i| {
-        const a = @field(from, field)[i] << 12;
-        const b = @field(target, field)[i] << 12;
-        @field(result, field)[i] = (if (n == duration) b else a + @divTrunc(b - a, duration) * n) >> 12;
-    };
-    return result;
-}
+pub const transition = camera.spellTransition;
+
 pub fn baseCameraAt(program: Program, update: u16, initial: camera.Block) camera.Block {
-    var from = initial;
-    var active: ?CameraEvent = null;
-    for (program.cameras) |event| {
-        if (update < event.at) break;
-        if (active) |prior| from = transition(from, prior.target, event.at - prior.at, prior.updates);
-        active = event;
-    }
-    return if (active) |event| transition(from, event.target, update - event.at + 1, event.updates) else initial;
+    return camera.spellCameraAt(program.cameras, update, initial);
 }
 pub fn cameraAt(program: Program, update: u16, initial: camera.Block) camera.Block {
     var result = baseCameraAt(program, update, initial);
@@ -63,7 +47,7 @@ pub const Particle = struct {
     pub fn spawnCycle(self: *Particle, emitter: Emitter, draws: *rng.Draws) !void {
         const height: i32 = if (emitter.height_range != 0) @as(i32, try draws.next() % emitter.height_range) else 0;
         const z = -@divTrunc(height * self.spawn_scale[2], 4096);
-        try self.circle(emitter.radius, emitter.roots, draws);
+        try self.circle(emitter.radius, &emitter, draws);
         self.head[2] = (z << 12) | (self.head[2] & 4095);
         self.age = 0;
         self.life = 0;
@@ -72,17 +56,17 @@ pub const Particle = struct {
     pub fn hemisphere(self: *Particle, emitter: *const Emitter, draws: *rng.Draws) !void {
         const radius: i32 = emitter.radius;
         const x = @rem(@as(i32, try draws.next()), 2 * (radius - 1)) + 1 - radius;
-        const edge: i32 = emitter.roots[@intCast(radius * radius - x * x)];
+        const edge: i32 = emitter.particleExtent(radius * radius - x * x);
         if (edge == 0) return error.InvalidSpellScenes;
         const y = @rem(@as(i32, try draws.next()), 2 * edge) - edge;
-        const depth: i32 = @as(i32, emitter.roots[@intCast(radius * radius - x * x - y * y)]) + 1;
+        const depth: i32 = emitter.particleExtent(radius * radius - x * x - y * y) + 1;
         const z = -@rem(@as(i32, try draws.next()), depth);
         for ([3]i32{ x, y, z }, 0..) |value, axis| self.head[axis] = (@divTrunc(value * self.spawn_scale[axis], 4096) << 12) | (self.head[axis] & 4095);
         self.active = true;
     }
-    pub fn circle(self: *Particle, radius: i32, roots: []const u16, draws: *rng.Draws) !void {
+    pub fn circle(self: *Particle, radius: i32, emitter: *const Emitter, draws: *rng.Draws) !void {
         const x = @rem(@as(i32, try draws.next()), 2 * (radius - 1)) + 1 - radius;
-        const extent: i32 = roots[@intCast(radius * radius - x * x)];
+        const extent: i32 = emitter.particleExtent(radius * radius - x * x);
         if (extent == 0) return error.InvalidSpellScenes;
         const y = @rem(@as(i32, try draws.next()), 2 * extent) - extent;
         for ([3]i32{ x, y, 0 }, 0..) |value, axis| self.head[axis] = (@divTrunc(value * self.spawn_scale[axis], 4096) << 12) | (self.head[axis] & 4095);

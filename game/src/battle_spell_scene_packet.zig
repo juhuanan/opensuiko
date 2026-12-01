@@ -10,7 +10,7 @@ const UniteReaction = types.UniteReaction;
 const Spell = types.Spell;
 
 pub const schema_prefix = "suikoden-spell-scenes/";
-pub const current_schema_version: u8 = 52;
+pub const current_schema_version: u8 = 53;
 
 pub fn parseSchemaVersion(schema: []const u8) ?u8 {
     if (!std.mem.startsWith(u8, schema, schema_prefix)) return null;
@@ -291,7 +291,9 @@ pub const Packet = struct {
                 192
             else
                 128;
-            if (emitter.start >= emitter.stop or emitter.stop >= program.duration or emitter.count > max_count or radius < 2 or radius > max_radius or emitter.roots.len != radius * radius + 1) return error.InvalidSpellScenes;
+            if (emitter.start >= emitter.stop or emitter.stop >= program.duration or emitter.count > max_count or radius < 2 or radius > max_radius) return error.InvalidSpellScenes;
+            const root_count = if (version < 53) radius * radius + 1 else 0;
+            if (emitter.roots.len != root_count) return error.InvalidSpellScenes;
             for (emitter.roots, 0..) |r, n| if (@as(usize, r) * r > n or (n > 0 and r == 0)) return error.InvalidSpellScenes;
 
             if (emitter.kind == .bouncing_sprites) {

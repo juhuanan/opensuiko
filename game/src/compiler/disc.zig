@@ -260,13 +260,21 @@ fn validateOpened(ctx: Context, path: []const u8, file: std.Io.File) !Image {
 /// are searched. A candidate with contradicting geometry aborts the search
 /// loudly (mirroring disc.py, where GeometryError propagates rather than
 /// being skipped).
-pub fn resolve(ctx: Context, explicit: ?[]const u8) !Image {
-    if (explicitOverride(ctx, explicit)) |over| return openValidated(ctx, over.path, over.source);
+pub fn resolveIfPresent(ctx: Context, explicit: ?[]const u8) !?Image {
+    if (explicitOverride(ctx, explicit)) |over| return try openValidated(ctx, over.path, over.source);
     for (auto_candidates) |candidate| {
-        const file = std.Io.Dir.cwd().openFile(ctx.io, candidate, .{ .mode = .read_only, .allow_directory = false }) catch continue;
+        const file = std.Io.Dir.cwd().openFile(ctx.io, candidate, .{ .mode = .read_only, .allow_directory = false }) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
         errdefer file.close(ctx.io);
-        return validateOpened(ctx, candidate, file);
+        return try validateOpened(ctx, candidate, file);
     }
+    return null;
+}
+
+pub fn resolve(ctx: Context, explicit: ?[]const u8) !Image {
+    if (try resolveIfPresent(ctx, explicit)) |image| return image;
     std.log.err("no Suikoden disc image found. Set $SUIKODEN_DISC to the .bin or .iso, or place it under disc/. Searched (cwd-relative):", .{});
     for (auto_candidates) |candidate| std.log.err("  {s}", .{candidate});
     return error.DiscNotFound;

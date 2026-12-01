@@ -3437,7 +3437,7 @@ test "Unite recipient recoil preserves Q12 residue fixed-white poses and home re
     old.schema = "suikoden-spell-scenes/31";
     try std.testing.expectError(error.InvalidSpellScenes, old.validate(4096, 4096));
     var future = packet;
-    future.schema = "suikoden-spell-scenes/53";
+    future.schema = "suikoden-spell-scenes/54";
     try std.testing.expectError(error.InvalidSpellScenes, future.validate(4096, 4096));
 }
 
@@ -4863,12 +4863,38 @@ test "Unite scoped graphic capacity retains schema bounds and pose validation" {
     try std.testing.expectError(error.InvalidUniteGraphics, content.validate());
 }
 
-test "battle.spell_scene.parseSchemaVersion parses v1..v52 and rejects invalid schemas" {
+test "spell schema 53 computes particle extents while older packets replay their tables" {
+    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    defer parsed.deinit();
+    var packet = spellOnlyFixture(parsed.value);
+    var spell = packet.spells[packet.indexOf("spell_1").?];
+    packet.spells = (&spell)[0..1];
+    const emitter = &spell.program.?.emitter.?;
+    try std.testing.expectEqual(@as(i32, 16), emitter.particleExtent(289));
+    packet.schema = "suikoden-spell-scenes/53";
+    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+    emitter.roots = &.{};
+    try packet.validate(4096, 4096);
+    try std.testing.expectEqual(@as(i32, 0), emitter.particleExtent(0));
+    try std.testing.expectEqual(@as(i32, 16), emitter.particleExtent(288));
+    try std.testing.expectEqual(@as(i32, 17), emitter.particleExtent(289));
+    try std.testing.expectEqual(@as(i32, 300), emitter.particleExtent(90000));
+    var particle: battle.spell_scene.Particle = .{};
+    var draws = battle.systems.Draws{ .values = &.{ 16, 0 } };
+    try particle.circle(17, emitter, &draws);
+    try std.testing.expectEqual([3]i32{ 0, -17 * 4096, 0 }, particle.head);
+    try std.testing.expectEqual(@as(usize, 2), draws.cursor);
+    packet.schema = "suikoden-spell-scenes/52";
+    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+}
+
+test "battle.spell_scene.parseSchemaVersion parses v1..v53 and rejects invalid schemas" {
     try std.testing.expectEqual(@as(?u8, 1), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/1"));
     try std.testing.expectEqual(@as(?u8, 25), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/25"));
     try std.testing.expectEqual(@as(?u8, 52), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/52"));
+    try std.testing.expectEqual(@as(?u8, 53), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/53"));
     try std.testing.expectEqual(@as(?u8, null), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/0"));
     try std.testing.expectEqual(@as(?u8, null), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/01"));
-    try std.testing.expectEqual(@as(?u8, null), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/53"));
+    try std.testing.expectEqual(@as(?u8, null), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/54"));
     try std.testing.expectEqual(@as(?u8, null), battle.spell_scene.parseSchemaVersion("bad"));
 }

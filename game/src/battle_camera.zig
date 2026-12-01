@@ -1,46 +1,21 @@
 //! Battle camera poses and integer GTE projection.
 //! Angles are 12-bit turns; scale scales the rotation matrix, not translation.
 const std = @import("std");
+const content = @import("battle_camera_content");
 pub const q12 = @import("fixed_q12");
 pub const sin_cos = @import("battle_sin_cos_data");
 
 pub const Screen = struct { x: f32, y: f32, depth: f32 };
-pub const Vec3 = [3]i32;
+pub const Vec3 = content.Vec3;
 
 pub const FixedQ12 = q12.Value;
 
-const WireBlock = struct {
-    position: Vec3,
-    angles: Vec3,
-    c: Vec3,
-    d: Vec3,
-};
+const WireBlock = content.WireBlock;
 
-pub const Block = struct {
-    focus: Vec3,
-    angles: Vec3,
-    translation: Vec3,
-    scale: Vec3,
-
-    pub fn jsonStringify(self: Block, writer: anytype) !void {
-        try writer.write(WireBlock{
-            .position = self.focus,
-            .angles = self.angles,
-            .c = self.translation,
-            .d = self.scale,
-        });
-    }
-
-    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Block {
-        const wire = try std.json.innerParse(WireBlock, allocator, source, options);
-        return .{ .focus = wire.position, .angles = wire.angles, .translation = wire.c, .scale = wire.d };
-    }
-
-    pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !Block {
-        const wire = try std.json.innerParseFromValue(WireBlock, allocator, source, options);
-        return .{ .focus = wire.position, .angles = wire.angles, .translation = wire.c, .scale = wire.d };
-    }
-};
+pub const Block = content.Block;
+pub const SpellCameraEvent = content.SpellCameraEvent;
+pub const spellTransition = content.spellTransition;
+pub const spellCameraAt = content.spellCameraAt;
 
 pub const CameraPose = Block;
 

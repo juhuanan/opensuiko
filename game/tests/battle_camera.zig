@@ -353,3 +353,24 @@ test "dice source model preserves integer projection and face depth keys" {
     try std.testing.expectEqual(@as(usize, 3), landings);
     for ([_]u8{ 1, 3, 6 }, animation.poses()) |pip, settled| try std.testing.expectEqual(parsed.value.settled_angles[pip - 1], settled.angles);
 }
+
+test "spell camera interruption starts on its issue tick with rounded negative motion" {
+    const initial = source_presets[0].block;
+    var first = initial;
+    first.focus[0] = -10;
+    var second = initial;
+    second.focus[0] = 5;
+    const events = [_]camera.SpellCameraEvent{
+        .{ .at = 2, .updates = 6, .target = first },
+        .{ .at = 4, .updates = 4, .target = second },
+    };
+    const expected = [_]i32{ 0, 0, -2, -4, -2, 0, 2, 5, 5 };
+    for (expected, 0..) |x, update| {
+        var pose = initial;
+        pose.focus[0] = x;
+        try std.testing.expectEqual(pose, camera.spellCameraAt(&events, @intCast(update), initial));
+    }
+    const instant = [_]camera.SpellCameraEvent{.{ .at = 0, .updates = 0, .target = second }};
+    try std.testing.expectEqual(second, camera.spellCameraAt(&instant, 0, initial));
+    try std.testing.expectEqual(second, camera.spellCameraAt(&instant, std.math.maxInt(u16), initial));
+}

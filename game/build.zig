@@ -165,6 +165,7 @@ pub fn build(b: *std.Build) !void {
         .{ "growth_content", "src/content/growth.zig" },
         .{ "magic_content", "src/content/magic.zig" },
         .{ "services_content", "src/content/services.zig" },
+        .{ "battle_camera_content", "src/content/battle_camera.zig" },
         .{ "campaign_policies_data", "assets/campaign_policies.zig" },
         .{ "travel_data", "assets/travel.zig" },
         .{ "field_effect_data", "assets/travel/founding_effects.zig" },
@@ -218,7 +219,7 @@ pub fn build(b: *std.Build) !void {
         .{ "fade", "src/field_fade.zig", &.{} },
         .{ "opening_save_policy", "src/opening/save_policy.zig", &.{} },
         .{ "fixed_q12", "src/fixed_q12.zig", &.{} },
-        .{ "battle_camera", "src/battle_camera.zig", &.{ "battle_sin_cos_data", "fixed_q12" } },
+        .{ "battle_camera", "src/battle_camera.zig", &.{ "battle_camera_content", "battle_sin_cos_data", "fixed_q12" } },
         .{ "hq_state", "src/hq_state.zig", &.{} },
         .{ "campaign_state", "src/campaign_state.zig", &.{} },
         .{ "war", "src/war.zig", &.{ "zon_load", "war_sound" } },
@@ -502,10 +503,10 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(compiler_tests, "src/compiler/battle_enemy_specials.zig", &.{ "character_content", "item_tables_content", "preparation_content" }, false);
     _ = r.addTest(compiler_tests, "src/compiler/battle_trial_graphics.zig", &.{ "character_content", "item_tables_content", "preparation_content" }, false);
     _ = r.addTest(compiler_tests, "src/compiler/battle_spell_source.zig", &.{}, false);
-    _ = r.addTest(compiler_tests, "src/compiler/battle_spell_assets.zig", &.{ "character_content", "item_tables_content", "preparation_content" }, false);
-    _ = r.addTest(compiler_tests, "src/compiler/battle_spell_scenes.zig", &.{}, false);
+    _ = r.addTest(compiler_tests, "src/compiler/battle_spell_assets.zig", &.{ "battle_camera_content", "character_content", "item_tables_content", "preparation_content" }, false);
+    _ = r.addTest(compiler_tests, "src/compiler/battle_spell_scenes.zig", &.{"battle_camera_content"}, false);
     _ = r.addTest(compiler_tests, "src/compiler/battle_systems.zig", &.{ "character_content", "item_tables_content", "growth_content", "magic_content", "preparation_content" }, false);
-    _ = r.addTest(compiler_tests, "src/compiler/battle_core.zig", &.{ "character_content", "item_tables_content", "growth_content", "magic_content", "preparation_content" }, false);
+    _ = r.addTest(compiler_tests, "src/compiler/battle_core.zig", &.{ "battle_camera_content", "character_content", "item_tables_content", "growth_content", "magic_content", "preparation_content" }, false);
     _ = r.addTest(compiler_tests, "src/compiler/encounters.zig", &.{"encounter_content"}, false);
     _ = r.addTest(compiler_tests, "src/compiler/catalog.zig", &.{}, false);
     _ = r.addTest(compiler_tests, "src/compiler/characters.zig", &.{"character_content"}, false);
@@ -540,6 +541,7 @@ pub fn build(b: *std.Build) !void {
             .target = b.graph.host,
             .optimize = optimize,
             .imports = r.imports(&.{
+                "battle_camera_content",
                 "field",
                 "field_ast",
                 "field_events",

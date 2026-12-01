@@ -48,7 +48,7 @@ pub const Mesh = struct {
         try writer.endObject();
     }
 };
-pub const CameraEvent = struct { at: u16, updates: u16, target: camera.Block };
+pub const CameraEvent = camera.SpellCameraEvent;
 pub const PulseSpawn = struct { at: u16, index: u8 };
 pub const Emitter = struct {
     loop_stop: u16 = 0,
@@ -123,8 +123,13 @@ pub const Emitter = struct {
     stop: u16,
     count: u8,
     radius: u16,
-    roots: []const u16,
+    /// Recorded particle extents for spell scene versions through 52.
+    roots: []const u16 = &.{},
     color: [3]u8,
+    pub fn particleExtent(self: *const Emitter, squared: i32) i32 {
+        if (self.roots.len != 0) return self.roots[@intCast(squared)];
+        return std.math.sqrt(@as(u32, @intCast(squared)));
+    }
     pub fn jsonStringify(self: Emitter, writer: anytype) !void {
         try writer.beginObject();
         inline for (@typeInfo(Emitter).@"struct".field_names) |name| {
