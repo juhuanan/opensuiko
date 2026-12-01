@@ -54,18 +54,48 @@ const storyFlagEdit = common_mod.storyFlagEdit;
 const toranFacing = common_mod.toranFacing;
 const toranNightActor = common_mod.toranNightActor;
 
+fn startsWithAny(bytes: []const u8, prefixes: []const []const u8) bool {
+    for (prefixes) |prefix| {
+        if (std.mem.startsWith(u8, bytes, prefix)) return true;
+    }
+    return false;
+}
+
+const GuardDigest = struct {
+    guard: []const u8,
+    len: usize,
+    digest: []const u8,
+};
+
+fn matchesGuardDigest(guard: []const u8, raw: []const u8, table: []const GuardDigest) bool {
+    for (table) |entry| {
+        if (std.mem.startsWith(u8, guard, entry.guard) and
+            raw.len >= entry.len and
+            std.mem.eql(u8, &identity.sha256Hex(raw[0..entry.len]), entry.digest)) return true;
+    }
+    return false;
+}
+
+const GuardRawPrefix = struct {
+    guard: []const u8,
+    raw: []const u8,
+};
+
+fn matchesGuardRaw(guard: []const u8, raw: []const u8, table: []const GuardRawPrefix) bool {
+    for (table) |entry| {
+        if (std.mem.startsWith(u8, guard, entry.guard) and
+            std.mem.startsWith(u8, raw, entry.raw)) return true;
+    }
+    return false;
+}
+
 pub fn kirovSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
     if (!gateInitializer(entity)) return false;
-    const guard = sourceTail(data, entity.stream_offsets[1]);
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    for ([_]struct { guard: []const u8, len: usize, digest: []const u8 }{
+    return matchesGuardDigest(sourceTail(data, entity.stream_offsets[1]), sourceTail(data, entity.stream_offsets[2]), &.{
         .{ .guard = &.{ 7, 0xCB, 0x10, 8, 0xCC, 4, 6 }, .len = 0x56, .digest = "e00b81c161d43a16c4bdd169853155b40e9a152157eda9067562e495d4a7df6a" },
         .{ .guard = &.{ 7, 0xCB, 0x40, 8, 0xCC, 4, 6 }, .len = 0x76, .digest = "02080baecf040737cdf2323d4ee2a9f403935524da8d6b9402cf2d2e3fcd6a22" },
         .{ .guard = &.{ 7, 0xCA, 2, 8, 0xCB, 1, 6 }, .len = 0x2B, .digest = "11dbb1b25aeb2037b6ab35ee3eaedae46bae07ca66df0a65396368438b2aa52f" },
-    }) |init| {
-        if (std.mem.startsWith(u8, guard, init.guard) and raw.len >= init.len and std.mem.eql(u8, &identity.sha256Hex(raw[0..init.len]), init.digest)) return true;
-    }
-    return false;
+    });
 }
 
 pub fn warriorsSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
@@ -119,14 +149,17 @@ pub fn scoutingSourceOnly(data: []const u8, entity: region.Entity) bool {
     const guard = sourceTail(data, entity.stream_offsets[1]);
     if (gateInitializer(entity)) {
         if (std.mem.startsWith(u8, guard, &.{ 7, 0xC6, 4, 8, 0xC6, 2, 8, 0xC6, 8, 6 })) {
-            return raw.len >= 0x53 and std.mem.eql(u8, &identity.sha256Hex(raw[0..0x53]), "ce3de83e879dd194a413add3f4aa44138a8d90485beff250557f7befba0a0bf9");
+            return matchesGuardDigest(guard, raw, &.{
+                .{ .guard = &.{ 7, 0xC6, 4, 8, 0xC6, 2, 8, 0xC6, 8, 6 }, .len = 0x53, .digest = "ce3de83e879dd194a413add3f4aa44138a8d90485beff250557f7befba0a0bf9" },
+            });
         }
         return std.mem.startsWith(u8, guard, &.{ 7, 0xC6, 1, 8, 0xC6, 2, 6 }) and
             std.mem.startsWith(u8, raw, &.{ 0x30, 7, 8, 1, 0xFE, 7, 8, 2, 0xFE, 7, 9, 1, 0xFE, 7, 9, 2, 0xFE, 0x31, 0xFD });
     }
-    return entity.flags == 0 and entity.id == 0 and
-        (std.mem.startsWith(u8, raw, &.{ 0x32, 0x80, 1, 2, 5, 0x33, 0xFD }) or
-            std.mem.startsWith(u8, raw, &.{ 0x32, 0x80, 3, 4, 5, 0x33, 0xFD }));
+    return entity.flags == 0 and entity.id == 0 and startsWithAny(raw, &.{
+        &.{ 0x32, 0x80, 1, 2, 5, 0x33, 0xFD },
+        &.{ 0x32, 0x80, 3, 4, 5, 0x33, 0xFD },
+    });
 }
 
 pub fn siegeInitGuard(guard: []const u8) bool {
@@ -135,26 +168,22 @@ pub fn siegeInitGuard(guard: []const u8) bool {
 
 pub fn lateToranSourceOnlyInitializer(data: []const u8, entity: region.Entity) bool {
     if (!gateInitializer(entity)) return false;
-    const guard = sourceTail(data, entity.stream_offsets[1]);
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    return (std.mem.startsWith(u8, guard, &.{ 7, 0xC3, 8, 8, 0xE6, 0x80, 6 }) and
-        std.mem.startsWith(u8, raw, &.{ 0x30, 7, 2, 1, 0xFE, 7, 2, 2, 0xFE, 0x31, 0xFD })) or
-        (std.mem.startsWith(u8, guard, &.{ 7, 30, 0x80, 8, 31, 1, 6 }) and
-            std.mem.startsWith(u8, raw, &.{ 0x30, 0x3A, 0x80, 0x26, 4, 0, 0x3A, 0, 0x3A, 1, 0x3A, 2, 7, 3, 1, 23, 7, 3, 2, 8, 7, 4, 1, 19, 7, 4, 2, 13, 7, 5, 1, 27, 7, 5, 2, 13, 0x31, 0xFD }));
+    return matchesGuardRaw(sourceTail(data, entity.stream_offsets[1]), sourceTail(data, entity.stream_offsets[2]), &.{
+        .{ .guard = &.{ 7, 0xC3, 8, 8, 0xE6, 0x80, 6 }, .raw = &.{ 0x30, 7, 2, 1, 0xFE, 7, 2, 2, 0xFE, 0x31, 0xFD } },
+        .{ .guard = &.{ 7, 30, 0x80, 8, 31, 1, 6 }, .raw = &.{ 0x30, 0x3A, 0x80, 0x26, 4, 0, 0x3A, 0, 0x3A, 1, 0x3A, 2, 7, 3, 1, 23, 7, 3, 2, 8, 7, 4, 1, 19, 7, 4, 2, 13, 7, 5, 1, 27, 7, 5, 2, 13, 0x31, 0xFD } },
+    });
 }
 
 pub fn castleBattleSourceOnlyInitializer(data: []const u8, entity: region.Entity) bool {
     if (!gateInitializer(entity)) return false;
     const guard = sourceTail(data, entity.stream_offsets[1]);
     const raw = sourceTail(data, entity.stream_offsets[2]);
-    if (std.mem.startsWith(u8, guard, &.{ 7, 0xD6, 8, 8, 0xD6, 0x10, 6 })) {
-        return raw.len >= 0x5F and std.mem.eql(u8, &identity.sha256Hex(raw[0..0x5F]), "6d3ce553dbdf6934d38efbba1de5a5c478418f01aa55385ba2f6e7995dba5f13");
-    }
-    if (std.mem.startsWith(u8, guard, &.{ 7, 0xD6, 8, 8, 0xD6, 0x20, 6 })) {
-        return raw.len >= 0x1C and std.mem.eql(u8, &identity.sha256Hex(raw[0..0x1C]), "cb2d94730507302aad2982187433139c2352b41286954eca5985e6baad397e85");
-    }
-    return std.mem.startsWith(u8, guard, &.{ 7, 0xD6, 0x20, 8, 0xD6, 0x10, 0x0B, 28, 28, 0x0C, 19, 19, 6 }) and
-        std.mem.startsWith(u8, raw, &.{ 0x42, 0x18, 0xFD });
+    return matchesGuardDigest(guard, raw, &.{
+        .{ .guard = &.{ 7, 0xD6, 8, 8, 0xD6, 0x10, 6 }, .len = 0x5F, .digest = "6d3ce553dbdf6934d38efbba1de5a5c478418f01aa55385ba2f6e7995dba5f13" },
+        .{ .guard = &.{ 7, 0xD6, 8, 8, 0xD6, 0x20, 6 }, .len = 0x1C, .digest = "cb2d94730507302aad2982187433139c2352b41286954eca5985e6baad397e85" },
+    }) or matchesGuardRaw(guard, raw, &.{
+        .{ .guard = &.{ 7, 0xD6, 0x20, 8, 0xD6, 0x10, 0x0B, 28, 28, 0x0C, 19, 19, 6 }, .raw = &.{ 0x42, 0x18, 0xFD } },
+    });
 }
 
 pub fn graphStageStream(data: []const u8, entity: region.Entity, count: usize) ?[]const u8 {
@@ -204,17 +233,13 @@ pub fn coordinateSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
     const raw = sourceTail(data, entity.stream_offsets[2]);
     if (std.mem.startsWith(u8, guard, &.{ 7, 0xD6, 0x20, 8, 0xD6, 0x10, 0x0B, 20, 20, 0x0C, 24, 24, 6 }))
         return std.mem.startsWith(u8, raw, &.{ 0x42, 0x18, 0xFD });
-    for ([_]struct { guard: []const u8, len: usize, digest: []const u8 }{
+    return matchesGuardDigest(guard, raw, &.{
         .{ .guard = &.{ 7, 3, 0x20, 0x0B, 31, 31, 0x0C, 23, 23, 8, 3, 0x80, 6 }, .len = 0x2D, .digest = "1ff6c988727871bfe6161c6a4ae658a080a2e31a281426b01f134fa84508b3c8" },
         .{ .guard = &.{ 7, 3, 0x20, 0x0B, 27, 27, 0x0C, 29, 29, 8, 4, 1, 6 }, .len = 0x2B, .digest = "5ef7d0970475a38ea3f379841df67eac7749090d2ce5e7afd640cad89bd47d35" },
         .{ .guard = &.{ 7, 3, 0x20, 0x0B, 27, 27, 0x0C, 27, 27, 8, 4, 1, 6 }, .len = 0x3B, .digest = "84c01911a6e5d636124763d88d250a99d0fb6b5ff0f9416056d7aa1d60143788" },
         .{ .guard = &.{ 0x0B, 23, 23, 0x0C, 38, 38, 8, 8, 8, 6 }, .len = 0x51, .digest = "882a8a9fe2804ce3b4883581046d46d03d231da4dc4b2f659e1c79b6310474a9" },
         .{ .guard = &.{ 0x0B, 255, 255, 0x0C, 28, 28, 8, 8, 8, 6 }, .len = 0x29, .digest = "85002a7d8d03455aa4d82ec0c6af4276c6c73e88a526f814cfb6cb7b36acff57" },
-    }) |init| {
-        if (std.mem.startsWith(u8, guard, init.guard) and raw.len >= init.len and
-            std.mem.eql(u8, &identity.sha256Hex(raw[0..init.len]), init.digest)) return true;
-    }
-    return false;
+    });
 }
 
 pub fn graphSceneryRelocation(data: []const u8, entities: []const region.Entity, section: usize, count: usize) !?SceneryRelocation {
@@ -777,25 +802,21 @@ pub fn laterCastleSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
     if (guard.len < 6 or guard[0] != 7 or guard[3] != 8) return false;
     // The reference excludes these pumps: an unsupported guard, a cue,
     // or parking alone with no verified visible placement.
-    if ((std.mem.startsWith(u8, guard, &.{ 7, 0xC5, 1, 8, 0xE7, 0x40, 0x0F, 6, 0x0F, 1 }) and
-        std.mem.startsWith(u8, raw, &.{ 0x30, 7 })) or
-        (std.mem.startsWith(u8, guard, &.{ 7, 0xE7, 4, 8, 0xE7, 8, 6 }) and
-            std.mem.startsWith(u8, raw, &.{ 0x30, 0x41, 0x50, 7 })) or
-        (std.mem.startsWith(u8, guard, &.{ 7, 0xC4, 4, 8, 0xE7, 1, 6 }) and
-            std.mem.startsWith(u8, raw, &.{ 0x30, 7, 2, 1, 0xFE, 7, 2, 2, 0xFE, 7, 3, 1, 0xFE, 7, 3, 2, 0xFE, 7, 4, 1, 0xFE, 7, 4, 2, 0xFE, 0x31, 0xFD }))) return true;
-    if (guard[1] == 0x1E and
-        (std.mem.startsWith(u8, raw, &.{ 0x30, 7, 0x80, 1, 10, 7, 0x80, 2, 250 }) or
-            std.mem.startsWith(u8, raw, &.{ 0x30, 0x3A, 9, 0x31, 0xFD }) or
-            std.mem.startsWith(u8, raw, &.{ 0x30, 0x3A, 10, 0x31, 0xFD }))) return true;
-    return (std.mem.startsWith(u8, guard, &.{ 7, 0x1D, 16, 8, 0x1E, 2, 6 }) and
-        std.mem.startsWith(u8, raw, &.{ 0x30, 7, 0x80, 1, 31, 7, 0x80, 2, 13 })) or
-        (std.mem.startsWith(u8, guard, &.{ 7, 0x18, 4, 8, 0x1E, 16, 6 }) and
-            std.mem.startsWith(u8, raw, &.{ 0x30, 7, 7, 1, 59, 7, 7, 2, 12 })) or
-        (std.mem.startsWith(u8, guard, &.{ 7, 0x1F, 64, 8, 0x20, 1, 6 }) and
-            std.mem.startsWith(u8, raw, &.{ 0x30, 7, 7, 1, 59, 7, 7, 2, 13 })) or
-        (std.mem.startsWith(u8, guard, &.{ 7, 0x20, 32, 8, 0x20, 128, 6 }) and
-            (std.mem.startsWith(u8, raw, &.{ 0x30, 7, 7, 1, 60, 7, 7, 2, 13 }) or
-                std.mem.startsWith(u8, raw, &.{ 0x30, 7, 9, 1, 60, 7, 9, 2, 13, 7, 9, 3, 0xF3 })));
+    if (guard[1] == 0x1E and startsWithAny(raw, &.{
+        &.{ 0x30, 7, 0x80, 1, 10, 7, 0x80, 2, 250 },
+        &.{ 0x30, 0x3A, 9, 0x31, 0xFD },
+        &.{ 0x30, 0x3A, 10, 0x31, 0xFD },
+    })) return true;
+    return matchesGuardRaw(guard, raw, &.{
+        .{ .guard = &.{ 7, 0xC5, 1, 8, 0xE7, 0x40, 0x0F, 6, 0x0F, 1 }, .raw = &.{ 0x30, 7 } },
+        .{ .guard = &.{ 7, 0xE7, 4, 8, 0xE7, 8, 6 }, .raw = &.{ 0x30, 0x41, 0x50, 7 } },
+        .{ .guard = &.{ 7, 0xC4, 4, 8, 0xE7, 1, 6 }, .raw = &.{ 0x30, 7, 2, 1, 0xFE, 7, 2, 2, 0xFE, 7, 3, 1, 0xFE, 7, 3, 2, 0xFE, 7, 4, 1, 0xFE, 7, 4, 2, 0xFE, 0x31, 0xFD } },
+        .{ .guard = &.{ 7, 0x1D, 16, 8, 0x1E, 2, 6 }, .raw = &.{ 0x30, 7, 0x80, 1, 31, 7, 0x80, 2, 13 } },
+        .{ .guard = &.{ 7, 0x18, 4, 8, 0x1E, 16, 6 }, .raw = &.{ 0x30, 7, 7, 1, 59, 7, 7, 2, 12 } },
+        .{ .guard = &.{ 7, 0x1F, 64, 8, 0x20, 1, 6 }, .raw = &.{ 0x30, 7, 7, 1, 59, 7, 7, 2, 13 } },
+        .{ .guard = &.{ 7, 0x20, 32, 8, 0x20, 128, 6 }, .raw = &.{ 0x30, 7, 7, 1, 60, 7, 7, 2, 13 } },
+        .{ .guard = &.{ 7, 0x20, 32, 8, 0x20, 128, 6 }, .raw = &.{ 0x30, 7, 9, 1, 60, 7, 9, 2, 13, 7, 9, 3, 0xF3 } },
+    });
 }
 
 /// The founding council's first two setup branches share the same action,
@@ -956,10 +977,11 @@ pub fn audienceSourceOnly(data: []const u8, entity: region.Entity) bool {
 
 pub fn dockSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
     if (!gateInitializer(entity)) return false;
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    return std.mem.startsWith(u8, raw, &.{ 0x30, 0x40, 0xFE, 1, 32, 41, 0x0F, 0, 0x31, 0xFD }) or
-        std.mem.startsWith(u8, raw, &.{ 0x30, 0x40, 0xFE, 0, 32, 40, 0x0F, 1, 0x31, 0xFD }) or
-        std.mem.startsWith(u8, raw, &.{ 0x30, 7, 0x80, 1, 0xFF, 7, 0x80, 2, 0xFF, 0x26, 56, 7, 7, 0, 1, 52, 7, 0, 2, 21, 7, 7, 1, 72, 7, 7, 2, 34, 0x11, 7, 3, 7, 8, 1, 82, 7, 8, 2, 30, 0x31, 0xFD });
+    return startsWithAny(sourceTail(data, entity.stream_offsets[2]), &.{
+        &.{ 0x30, 0x40, 0xFE, 1, 32, 41, 0x0F, 0, 0x31, 0xFD },
+        &.{ 0x30, 0x40, 0xFE, 0, 32, 40, 0x0F, 1, 0x31, 0xFD },
+        &.{ 0x30, 7, 0x80, 1, 0xFF, 7, 0x80, 2, 0xFF, 0x26, 56, 7, 7, 0, 1, 52, 7, 0, 2, 21, 7, 7, 1, 72, 7, 7, 2, 34, 0x11, 7, 3, 7, 8, 1, 82, 7, 8, 2, 30, 0x31, 0xFD },
+    });
 }
 
 pub fn manorInnInitializer(data: []const u8, entity: region.Entity) bool {
@@ -975,13 +997,14 @@ pub fn manorInnInitializer(data: []const u8, entity: region.Entity) bool {
 
 pub fn hydraSourceOnly(data: []const u8, entity: region.Entity) bool {
     if (!gateInitializer(entity)) return false;
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    return std.mem.startsWith(u8, raw, &.{ 0x30, 7, 7, 1, 19, 7, 7, 2, 29, 0x3A, 0, 0x31, 0xFD }) or
-        std.mem.startsWith(u8, raw, &.{
+    return startsWithAny(sourceTail(data, entity.stream_offsets[2]), &.{
+        &.{ 0x30, 7, 7, 1, 19, 7, 7, 2, 29, 0x3A, 0, 0x31, 0xFD },
+        &.{
             0x30, 0x26, 0, 18, 7,    0x80, 1,    19, 7, 0x80, 2,    35,   7, 7,  1, 19,
             7,    7,    2, 29, 0x3A, 0,    7,    8,  1, 17,   7,    8,    2, 32, 7, 9,
             1,    16,   7, 9,  2,    37,   0x4D, 3,  9, 2,    0x31, 0xFD,
-        });
+        },
+    });
 }
 
 pub fn hideoutSourceOnly(data: []const u8, entity: region.Entity) bool {
@@ -1142,8 +1165,10 @@ pub fn stagedChestSource(data: []const u8, entities: []const region.Entity) ?Sta
 }
 
 pub fn dragonDenSourceOnlyInit(raw: []const u8) bool {
-    return std.mem.startsWith(u8, raw, &.{ 0x30, 7, 0, 1, 25, 7, 0, 2, 25, 7, 0x80, 1, 25, 7, 0x80, 2, 22, 0x26, 6, 29, 0x31, 0xFD }) or
-        std.mem.startsWith(u8, raw, &.{ 0x30, 7, 0, 1, 25, 7, 0, 2, 48, 0x31, 0xFD });
+    return startsWithAny(raw, &.{
+        &.{ 0x30, 7, 0, 1, 25, 7, 0, 2, 25, 7, 0x80, 1, 25, 7, 0x80, 2, 22, 0x26, 6, 29, 0x31, 0xFD },
+        &.{ 0x30, 7, 0, 1, 25, 7, 0, 2, 48, 0x31, 0xFD },
+    });
 }
 
 pub fn toranMusterSourceOnlyInit(room: []const u8, index: usize) bool {
@@ -1153,8 +1178,10 @@ pub fn toranMusterSourceOnlyInit(room: []const u8, index: usize) bool {
 }
 
 pub fn palaceSourceOnlyInit(raw: []const u8) bool {
-    return std.mem.startsWith(u8, raw, &.{ 0x30, 0x41, 0x10, 7, 0x80, 1, 138, 7, 0x80, 2, 254, 0x3A, 4, 0x3A, 5, 7, 5, 5, 0x26, 119, 9, 0x31, 0xFD }) or
-        std.mem.startsWith(u8, raw, &.{ 0x30, 0x41, 0x10, 0x31, 0xFD });
+    return startsWithAny(raw, &.{
+        &.{ 0x30, 0x41, 0x10, 7, 0x80, 1, 138, 7, 0x80, 2, 254, 0x3A, 4, 0x3A, 5, 7, 5, 5, 0x26, 119, 9, 0x31, 0xFD },
+        &.{ 0x30, 0x41, 0x10, 0x31, 0xFD },
+    });
 }
 
 pub fn kakuStagehand(data: []const u8, entity: region.Entity) bool {
@@ -1202,9 +1229,10 @@ pub fn gregminsterReturnPhase(raw: []const u8) ?enum { fight, depart } {
 
 pub fn islandSourceOnlyInitializer(data: []const u8, entity: region.Entity) bool {
     if (!gateInitializer(entity)) return false;
-    const action = sourceTail(data, entity.stream_offsets[2]);
-    return std.mem.startsWith(u8, action, &.{ 0x30, 0x3A, 0, 0x3A, 1, 0x26, 1, 4, 0x31, 0xFD }) or
-        std.mem.startsWith(u8, action, &.{ 0x41, 0x60, 0xFD });
+    return startsWithAny(sourceTail(data, entity.stream_offsets[2]), &.{
+        &.{ 0x30, 0x3A, 0, 0x3A, 1, 0x26, 1, 4, 0x31, 0xFD },
+        &.{ 0x41, 0x60, 0xFD },
+    });
 }
 
 pub fn lowerSceneryDevice(allocator: std.mem.Allocator, data: []const u8, room: []const u8, program_id: []const u8, index: usize, ctx: *const GraphMotion, instruction: region.FieldInstruction, is_target: bool, cmds: *CommandList) !bool {
