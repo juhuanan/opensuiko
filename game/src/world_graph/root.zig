@@ -18,7 +18,7 @@ pub const residency = @import("residency.zig");
 
 pub const schema = graph.schema;
 pub const revision = data.revision;
-pub const content_json = data.json;
+pub const content_zon = data.zon;
 pub const file_sha256 = data.file_sha256;
 pub const body_sha256 = data.body_sha256;
 pub const counts = packs_mod.counts;
@@ -38,7 +38,7 @@ pub const FormationRef = graph.FormationRef;
 /// Load the packaged graph and admit the whole qualified set.  The caller owns
 /// the returned host (`deinit`).
 pub fn open(backing: std.mem.Allocator) !*Host {
-    return Host.open(backing, content_json, file_sha256, body_sha256);
+    return Host.open(backing, content_zon, file_sha256, body_sha256);
 }
 
 /// Load a caller-supplied graph with the packaged pins.  A different body is

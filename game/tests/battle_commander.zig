@@ -98,8 +98,8 @@ test "Commander live bridge completes its original three Squirrel formation thro
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.json);
-    const data = try overlay.load(alloc, overlay.json);
+    const map = try world.load(alloc, world.zon);
+    const data = try overlay.load(alloc, overlay.zon);
     const items = try field.items.load(alloc, field.items.zon);
     var content = try data.value.view(map.value, base.value);
     const enemies = try alloc.dupe(battle.Profile, content.enemies);
@@ -149,8 +149,8 @@ test "Commander live bridge retains protected defended Turtle and lethal recipie
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.json);
-    const data = try overlay.load(alloc, overlay.json);
+    const map = try world.load(alloc, world.zon);
+    const data = try overlay.load(alloc, overlay.zon);
     const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
     const library = try commanderActors(alloc);
@@ -198,8 +198,8 @@ test "Commander live bridge rolls back all group contacts and status children on
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.json);
-    const data = try overlay.load(alloc, overlay.json);
+    const map = try world.load(alloc, world.zon);
+    const data = try overlay.load(alloc, overlay.zon);
     const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
     const library = try commanderActors(alloc);
@@ -264,8 +264,8 @@ test "Commander live bridge checkpoints rebind active child and ordered return a
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.json);
-    const data = try overlay.load(alloc, overlay.json);
+    const map = try world.load(alloc, world.zon);
+    const data = try overlay.load(alloc, overlay.zon);
     const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
     const first_library = try commanderActors(alloc);
@@ -321,8 +321,8 @@ test "Commander live bridge completes solo status and releases owner before reci
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.json);
-    const data = try overlay.load(alloc, overlay.json);
+    const map = try world.load(alloc, world.zon);
+    const data = try overlay.load(alloc, overlay.zon);
     const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
     const library = try commanderActors(alloc);
@@ -359,8 +359,8 @@ test "Commander live bridge dispatches zero through three allies with independen
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.json);
-    const data = try overlay.load(alloc, overlay.json);
+    const map = try world.load(alloc, world.zon);
+    const data = try overlay.load(alloc, overlay.zon);
     const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
     const library = try commanderActors(alloc);
@@ -417,9 +417,9 @@ test "Commander live bridge dispatches zero through three allies with independen
 test "Commander decisions skip locked allies and party targets without spending their draws" {
     const base = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
     defer base.deinit();
-    const map = try world.load(allocator, world.json);
+    const map = try world.load(allocator, world.zon);
     defer map.deinit();
-    const data = try overlay.load(allocator, overlay.json);
+    const data = try overlay.load(allocator, overlay.zon);
     defer data.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();

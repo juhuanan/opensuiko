@@ -1,5 +1,6 @@
 //! Shared ZON serialization and runtime loading helpers.
 const std = @import("std");
+pub const document = @import("zon_document.zig");
 const root = @import("root");
 
 pub fn Parsed(comptime T: type) type {
@@ -115,8 +116,13 @@ pub fn wireFormat(bytes: []const u8) !WireFormat {
     };
 }
 
-/// The player selects ZON at compile time. Tool and fixture roots can also
-/// read historical JSON documents using the same typed validators.
+/// The player accepts native content only. Tool and fixture roots also read
+/// historical JSON documents using the same typed validators.
+pub fn contentFormat(bytes: []const u8) !WireFormat {
+    if (@hasDecl(root, "native_content_only") and root.native_content_only) return .zon;
+    return wireFormat(bytes);
+}
+
 pub fn parseWire(comptime T: type, allocator: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !Parsed(T) {
     return parseWireWithScratch(T, allocator, allocator, bytes, options);
 }
@@ -128,9 +134,7 @@ pub fn parseWireWithScratch(comptime T: type, allocator: std.mem.Allocator, scra
         arena.deinit();
         allocator.destroy(arena);
     }
-    const native_only = @hasDecl(root, "native_content_only") and root.native_content_only;
-    const format: WireFormat = if (native_only) .zon else try wireFormat(bytes);
-    const value = switch (format) {
+    const value = switch (try contentFormat(bytes)) {
         .zon => try parseFromSliceLeakyWithGpa(T, scratch, arena.allocator(), bytes, options),
         .json => try std.json.parseFromSliceLeaky(T, arena.allocator(), bytes, .{
             .allocate = .alloc_always,

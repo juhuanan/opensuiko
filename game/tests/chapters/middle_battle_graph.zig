@@ -23,7 +23,7 @@ const Loaded = struct {
 fn load() !Loaded {
     const packet = try items.catalogue.load(allocator, item_data.zon);
     errdefer packet.deinit();
-    return .{ .packet = packet, .asset = try progression.open(allocator, data.json, packet.value) };
+    return .{ .packet = packet, .asset = try progression.open(allocator, data.zon, packet.value) };
 }
 
 fn entryId(asset: progression.Asset, source_file: []const u8, offset: u32) []const u8 {
@@ -90,9 +90,9 @@ fn depositSnapshot() party.Snapshot {
 
 test "asset pins the complete source census and rejects stale item identities" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &actual);
+    try std.testing.expectEqualStrings(data.zon_sha256, &actual);
     var loaded = try load();
     defer loaded.deinit();
     try std.testing.expectEqual(@as(usize, 30), loaded.asset.value.entries.len);

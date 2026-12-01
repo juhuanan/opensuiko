@@ -222,6 +222,10 @@ pub fn readReferenceMain(io: std.Io, allocator: std.mem.Allocator, image: *disc.
 
 /// Load all `DATA/04_PLAY/*.BIN` files in sorted path order, matching `face_portraits.sprite_names()`.
 pub fn loadPlayResources(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const CatalogEntry) ![]PlayResource {
+    return loadPlayResourcesForRelease(io, allocator, image, entries, .north_america_1_1);
+}
+
+pub fn loadPlayResourcesForRelease(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const CatalogEntry, release: ps1.Id) ![]PlayResource {
     var selected: std.ArrayList(CatalogEntry) = .empty;
     for (entries) |entry| {
         if (!entry.dir and std.mem.startsWith(u8, entry.path, "DATA/04_PLAY/")) {
@@ -241,9 +245,13 @@ pub fn loadPlayResources(io: std.Io, allocator: std.mem.Allocator, image: anytyp
         if (entry.size < 0x40) return error.InvalidPlayResource;
         const data = try image.extract(io, allocator, entry.lba, entry.size);
         const cid = data[0];
-        var j: usize = 1;
-        while (j < 40 and text.isTextByte(data[j])) j += 1;
-        const name = try text.decodeText(allocator, data[0..j], 1);
+        const name = if (release == .japan_1_1)
+            try @import("japanese_text.zig").decode(allocator, data[1..9], .compact)
+        else name: {
+            var j: usize = 1;
+            while (j < 40 and text.isTextByte(data[j])) j += 1;
+            break :name try text.decodeText(allocator, data[0..j], 1);
+        };
         if (name.len == 0) continue;
         const slash = std.mem.lastIndexOfScalar(u8, entry.path, '/').?;
         var header: [32]u8 = undefined;

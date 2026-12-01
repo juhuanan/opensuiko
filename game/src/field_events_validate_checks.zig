@@ -62,7 +62,6 @@ pub fn initializedPosition(self: *const Session, binding: Binding) !?ordinary.Po
 
 /// Rebuild axis writes from acknowledged commands; queued motion keeps its own owner.
 pub fn scriptedActorPositions(self: *const Session, binding: Binding, storage: *[64]ordinary.Position) ![]const ordinary.Position {
-    if (!binding.content.hasActorPositions()) return &.{};
     const packet = binding.ordinary orelse return &.{};
     const actors = self.ordinary_actors orelse return error.InvalidFieldActorState;
     if (actors.count != packet.actors.len or actors.count > actors.slots.len) return error.InvalidFieldActorState;
@@ -103,7 +102,7 @@ pub fn scriptedActorPositions(self: *const Session, binding: Binding, storage: *
         if (index >= positions.len) return error.InvalidFieldActorPositionHistory;
         var position = positions[index] orelse actors.initialPosition(packet.actors[index]);
         if (command.kind == .spawn_actor) {
-            if (!binding.content.hasSceneActors() or !packet.actors[index].scene_owned or spawned[index]) return error.InvalidFieldActorLifetime;
+            if (!packet.actors[index].scene_owned or spawned[index]) return error.InvalidFieldActorLifetime;
             spawned[index] = true;
             positions[index] = position;
             continue;
@@ -183,7 +182,7 @@ pub fn validateHeaderContext(self: *const Session, binding: Binding) !void {
     if (self.context_sha256.len != 0 and !std.mem.eql(u8, self.context_sha256, binding.context.content_sha256)) return error.FieldEventIdentityMismatch;
     if (self.selected_program and (self.context_sha256.len != 64 or !self.initialization_done or self.actor_count != 0 or self.initialization_count != 0 or self.next_initialization != binding.population.entities.len)) return error.InvalidFieldEventState;
     if (self.wheel_graphics) |graphics| {
-        if (!binding.content.hasWheelMotion() or graphics.actor >= binding.room_actors.len or
+        if (graphics.actor >= binding.room_actors.len or
             binding.room_actors[graphics.actor].scene_actor == null or binding.room_actors[graphics.actor].scene_actor.?.character != 8)
             return error.InvalidWheelGraphics;
         for ([_]i32{ graphics.primary.x, graphics.primary.y, graphics.auxiliary.x, graphics.auxiliary.y }) |coordinate|
@@ -191,7 +190,6 @@ pub fn validateHeaderContext(self: *const Session, binding: Binding) !void {
     }
     if (self.scripted_camera) |camera| {
         if (!binding.scripted_motion or !self.selected_program) return error.InvalidCameraPan;
-        if (camera.absolute and !binding.content.isScene()) return error.InvalidCameraPan;
         try camera.validate();
     }
 }
@@ -265,7 +263,6 @@ pub fn validateRuntimeQueuesAndActors(self: *const Session, binding: Binding) !v
         if (box.transition > 20 or (!box.changing() and box.transition != 0) or placements != @as(u8, @intFromBool(box.phase != .closed))) return error.InvalidFieldDialogue;
         if (box.anchor) |anchor| if (anchor.x < 8 or anchor.x > 2048 or anchor.y < -24 or anchor.y > 2016 or @mod(anchor.x, 8) != 0 or @mod(anchor.y, 8) != 0) return error.InvalidFieldDialogue;
         if (box.fixed) |rect| {
-            if (!binding.content.hasFixedBoxes()) return error.InvalidFieldDialogue;
             const owner = self.instance orelse return error.InvalidFieldDialogue;
             const program = binding.content.program(owner.program_id) orelse return error.InvalidFieldDialogue;
             if (owner.execution.pc > program.commands.len) return error.InvalidFieldDialogue;
@@ -305,7 +302,7 @@ pub fn validateRuntimeQueuesAndActors(self: *const Session, binding: Binding) !v
             }
             const anchor = binding.queues.anchor;
             if (follower.custom_track) |custom| {
-                if (!binding.queues.isRoom() or !binding.content.hasPartyTracks()) return error.InvalidFieldPartyQueue;
+                if (!binding.queues.isRoom()) return error.InvalidFieldPartyQueue;
                 const job: ordinary.TrackJob = .{ .track = custom, .actor = 255, .state = follower.track };
                 try job.validate(binding.content, runtime.party_actor_ids[index]);
                 if (follower.position.speed != follower.track.motion or follower.position.x < 0 or follower.position.x > 2040 or follower.position.y < 0 or follower.position.y > 2040) return error.InvalidFieldPartyQueue;

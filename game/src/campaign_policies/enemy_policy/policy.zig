@@ -328,7 +328,7 @@ fn validHex(value: []const u8, length: usize) !void {
 }
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
-    const parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try @import("zon_load").document.parse(Packet, allocator, bytes, .{ .allocate = .alloc_always });
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

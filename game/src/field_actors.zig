@@ -53,8 +53,14 @@ fn validWanderPose(body: motion.ActorMotion, pose: motion.Pose) bool {
     return @abs(dx) + @abs(dy) <= body.speed and (body.offset_x == 0 or dy == 0) and (body.offset_y == 0 or dx == 0);
 }
 
-fn residentSpeed(definition: Definition, speed: u8) bool {
-    return speed == definition.speed or (definition.wandering == .proximity and speed == 2);
+pub const parked_coordinate = 254 * 8;
+
+pub fn isParked(body: motion.ActorMotion) bool {
+    return body.x == parked_coordinate and body.y == parked_coordinate and body.speed == 0 and !body.moving();
+}
+
+fn residentSpeed(definition: Definition, body: motion.ActorMotion) bool {
+    return body.speed == definition.speed or (definition.wandering == .proximity and body.speed == 2) or isParked(body);
 }
 pub const Definition = struct {
     id: []const u8,
@@ -549,9 +555,10 @@ pub const State = struct {
         const definition = for (packet.actors) |definition| {
             if (std.mem.eql(u8, definition.id, id)) break definition;
         } else return error.UnknownFieldActor;
-        if (speed != definition.speed) return error.InvalidFieldActorState;
         const avatar = try self.actor(packet, id);
         if (avatar.support != null or avatar.motion.moving()) return error.FieldActorBusy;
+        if (speed != definition.speed and !(speed == 0 and avatar.motion.x == parked_coordinate and avatar.motion.y == parked_coordinate))
+            return error.InvalidFieldActorState;
         avatar.motion.speed = speed;
     }
     pub fn transition(self: *State, packet: Packet, animations: []const motion.Animation, id: []const u8, variant: u2) !void {
@@ -605,7 +612,7 @@ pub const State = struct {
                 continue;
             }
             const avatar = slot.avatar orelse continue;
-            if (avatar.auto_animate != definition.auto_animate or avatar.support != null or !residentSpeed(definition, avatar.motion.speed))
+            if (avatar.auto_animate != definition.auto_animate or avatar.support != null or !residentSpeed(definition, avatar.motion))
                 return error.UnsupportedSettledFieldActor;
             const pose = avatar.drawPose();
             if (definition.wandering != null) {
@@ -649,7 +656,7 @@ pub const State = struct {
         var overrides: [64]?Position = @splat(null);
         for (initialized_positions) |position| {
             if (position.actor >= packet.actors.len or position.actor >= overrides.len or position.x < 0 or position.x > 2040 or position.y < 0 or position.y > 2040 or @mod(position.x, 8) != 0 or @mod(position.y, 8) != 0 or overrides[position.actor] != null) return error.InvalidFieldActorPositionHistory;
-            if (position.released and (content == null or !content.?.hasActorPositions())) return error.InvalidFieldActorPositionHistory;
+            if (position.released and (content == null)) return error.InvalidFieldActorPositionHistory;
             if (!packet.actors[position.actor].hasGraphics(try self.constructionParty())) return error.InvalidFieldActorPositionHistory;
             for (jobs) |job| if (job != null and job.?.actor == position.actor) return error.InvalidFieldActorPositionHistory;
             overrides[position.actor] = position;
@@ -717,7 +724,7 @@ pub const State = struct {
                 var source_moving = false;
                 var wandering = false;
                 if (owner) |job| {
-                    const released = slot.phase == .released and !job.state.active and content != null and content.?.hasActorPositions();
+                    const released = slot.phase == .released and !job.state.active and content != null;
                     if ((slot.phase != .active and !released) or avatar.motion.speed != job.state.motion or avatar.motion.x < 0 or avatar.motion.x > 2040 or avatar.motion.y < 0 or avatar.motion.y > 2040 or @mod(avatar.motion.x, 8) != 0 or @mod(avatar.motion.y, 8) != 0 or avatar.motion.offset_x < -8 or avatar.motion.offset_x > 8 or avatar.motion.offset_y < -8 or avatar.motion.offset_y > 8 or (avatar.motion.offset_x != 0 and avatar.motion.offset_y != 0)) return error.InvalidFieldActorState;
                     if (!job.state.active and avatar.motion.moving()) return error.InvalidFieldActorState;
                 } else {
@@ -729,7 +736,7 @@ pub const State = struct {
                         source_moving = true;
                     } else {
                         wandering = definition.wandering != null;
-                        if (avatar.motion.x != expected.x or avatar.motion.y != expected.y or !residentSpeed(definition, avatar.motion.speed) or
+                        if (avatar.motion.x != expected.x or avatar.motion.y != expected.y or !residentSpeed(definition, avatar.motion) or
                             (if (wandering) !validWanderOffset(avatar.motion) else avatar.motion.moving())) return error.InvalidFieldActorState;
                     }
                 }

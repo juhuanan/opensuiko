@@ -62,6 +62,7 @@ pub const Resources = struct {
     movie_player: movie_player_mod.MoviePlayer,
     title_media: title_view.Media,
     atlas: rl.Texture2D,
+    field_font: ?rl.Texture2D = null,
     dice_atlas: ?rl.Texture2D = null,
     duel_atlas: ?rl.Texture2D = null,
     crossing_atlas: ?rl.Texture2D = null,
@@ -104,6 +105,14 @@ pub const Resources = struct {
         errdefer rl.unloadTexture(atlas);
         try package.validateAtlas(atlas.width, atlas.height);
 
+        const field_font = if (boot_state.bundle.field_locale) |pack| font: {
+            const pixels = try pack.pixels(allocator);
+            defer allocator.free(pixels);
+            const texture = try rl.loadTextureFromImage(.{ .data = pixels.ptr, .width = @TypeOf(pack).width, .height = @intCast(pixels.len / @TypeOf(pack).width), .mipmaps = 1, .format = .uncompressed_r8g8b8a8 });
+            rl.setTextureFilter(texture, .point);
+            break :font texture;
+        } else null;
+        errdefer if (field_font) |texture| rl.unloadTexture(texture);
         const dice_atlas = if (boot_state.bundle.dice_model != null)
             try raylib_app.loadPointTexture(allocator, path, journey.dice.visual.texture_path)
         else
@@ -186,6 +195,7 @@ pub const Resources = struct {
             .movie_player = movie_player,
             .title_media = title_media,
             .atlas = atlas,
+            .field_font = field_font,
             .dice_atlas = dice_atlas,
             .duel_atlas = duel_atlas,
             .crossing_atlas = crossing_atlas,
@@ -224,6 +234,7 @@ pub const Resources = struct {
         if (self.crossing_atlas) |texture| rl.unloadTexture(texture);
         if (self.duel_atlas) |texture| rl.unloadTexture(texture);
         if (self.dice_atlas) |texture| rl.unloadTexture(texture);
+        if (self.field_font) |texture| rl.unloadTexture(texture);
         rl.unloadTexture(self.atlas);
         self.title_media.deinit();
         self.movie_player.deinit();

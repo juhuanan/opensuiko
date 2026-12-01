@@ -540,7 +540,7 @@
     "money": 100
   },
   "field_events": {
-    "schema": "suikoden-battle-field-events/26",
+    "schema": "suikoden-battle-field-events",
     "rooms": [
       {
         "room": "workshop",
@@ -577,7 +577,7 @@
           "programs": [
             {
               "id": "workshop_arrival",
-              "namespace": "suikoden-event-ir/11",
+              "namespace": "suikoden-event-ir/1",
               "content_id": "workshop_scene"
             }
           ],
@@ -616,7 +616,7 @@
           ]
         },
         "content": {
-          "schema": "suikoden-event-ir/11",
+          "schema": "suikoden-event-ir/1",
           "id": "workshop_scene",
           "content_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
           "story_values": [

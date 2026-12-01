@@ -1,44 +1,16 @@
-//! Event IR data model, schema version gates, and modular re-exports for story/validation/VM.
+//! Event IR data model, validation and execution.
 const std = @import("std");
 const zon_load = @import("zon_load");
 pub const camera_push = @import("field_camera_push.zig");
-pub const schema_versions = @import("event_runtime/schema.zig");
+const wire = @import("event_runtime/schema.zig");
 const story_mod = @import("event_runtime/story.zig");
 const validate_mod = @import("event_runtime/validate.zig");
 const vm = @import("event_runtime/vm.zig");
 pub const native = @import("event_runtime/instruction.zig");
+pub const semanticEqual = validate_mod.semanticEqual;
 
-pub const schema = schema_versions.schema;
-pub const campaign_schema = schema_versions.campaign_schema;
-pub const scene_schema = schema_versions.scene_schema;
-pub const motion_schema = schema_versions.motion_schema;
-pub const hop_schema = schema_versions.hop_schema;
-pub const party_track_schema = schema_versions.party_track_schema;
-pub const party_scene_schema = schema_versions.party_scene_schema;
-pub const position_schema = schema_versions.position_schema;
-pub const fixed_box_schema = schema_versions.fixed_box_schema;
-pub const character_schema = schema_versions.character_schema;
-pub const music_schema = schema_versions.music_schema;
-pub const queued_music_schema = schema_versions.queued_music_schema;
-pub const entry_music_schema = schema_versions.entry_music_schema;
-pub const field_effect_schema = schema_versions.field_effect_schema;
-pub const party_select_schema = schema_versions.party_select_schema;
-pub const scene_actor_schema = schema_versions.scene_actor_schema;
-pub const fade_in_schema = schema_versions.fade_in_schema;
-pub const prop_schema = schema_versions.prop_schema;
-pub const mansion_music_schema = schema_versions.mansion_music_schema;
-pub const party_experience_schema = schema_versions.party_experience_schema;
-pub const wheel_music_schema = schema_versions.wheel_music_schema;
-pub const wheel_motion_schema = schema_versions.wheel_motion_schema;
-pub const item_overload_schema = schema_versions.item_overload_schema;
-pub const hero_visibility_schema = schema_versions.hero_visibility_schema;
-pub const branch_history_schema = schema_versions.branch_history_schema;
-pub const world_entry_schema = schema_versions.world_entry_schema;
-pub const actor_owners_schema = schema_versions.actor_owners_schema;
-pub const camera_push_schema = schema_versions.camera_push_schema;
-pub const scenery_mutation_schema = schema_versions.scenery_mutation_schema;
-pub const state_schema = schema_versions.state_schema;
-pub const branch_state_schema = schema_versions.branch_state_schema;
+pub const schema = wire.schema;
+pub const state_schema = wire.state_schema;
 
 pub const FieldEffect = story_mod.FieldEffect;
 pub const FieldMusic = story_mod.FieldMusic;
@@ -353,6 +325,7 @@ pub const Command = struct {
         branch_recruit_dead,
         branch_actor_side,
         branch_funds,
+        release_actor_descriptor,
     },
     prop: ?u6 = null,
     actor: ?[]const u8 = null,
@@ -444,7 +417,7 @@ pub const Command = struct {
             .wait_for_accept, .wait_tracks, .wait_field_effect, .wait_text_queue_empty, .wait_text_queue_drain_and_release, .wait_event_flags_low2 => .wait,
             .open_box, .open_fixed_box, .speaker, .text, .close_box, .start_or_wait_dialogue, .queue_glyphs_a, .queue_glyphs_b => .dialogue,
             .camera_push, .set_camera, .set_hero_display, .cue, .play_sound, .field_music, .field_effect, .pan, .fade_out, .fade_in, .show_prop, .tile_variant, .scenery_stage, .scenery_restore, .scenery_append => .camera_visual,
-            .align_hero, .place_hero, .actor_transition, .queue_track, .queue_draw_record, .delay, .next_variant, .previous_variant, .wait_variant, .set_variant, .actor_motion, .actor_x, .actor_y, .place_actor, .release_actor, .create_double, .spawn_actor, .free_double, .follow_character, .hide_hero => .actor_track,
+            .align_hero, .place_hero, .actor_transition, .queue_track, .queue_draw_record, .delay, .next_variant, .previous_variant, .wait_variant, .set_variant, .actor_motion, .actor_x, .actor_y, .place_actor, .release_actor, .release_actor_descriptor, .create_double, .spawn_actor, .free_double, .follow_character, .hide_hero => .actor_track,
             .party_join, .party_load, .advance_character, .party_gain_experience, .party_lose_experience, .party_leave, .party_restore, .party_dismiss, .rune_grant, .inventory_edit, .shared_inventory_edit, .warehouse_deposit, .chest_grant, .item_overload, .money_edit, .party_select => .party_inventory,
             .room_transition, .battle, .world_transition, .world_mode, .auto_route, .special_checkpoint => .transition,
             .story_or, .story_andnot, .room_flag_clear, .soul_eater_advance, .recruit_toggle, .recruit_mark_loaded, .sequence_input => .story_flag,
@@ -533,7 +506,7 @@ pub const Program = struct {
     pub fn sameSource(self: Program, other: Program) bool {
         inline for (comptime std.meta.fieldNames(Program)) |name| {
             if (comptime std.mem.eql(u8, name, "compiled")) continue;
-            if (!validate_mod.semanticEqual(@field(self, name), @field(other, name))) return false;
+            if (!semanticEqual(@field(self, name), @field(other, name))) return false;
         }
         return true;
     }
@@ -626,7 +599,7 @@ pub const Content = struct {
         return null;
     }
     pub fn knownActor(self: Content, id: []const u8) bool {
-        if (self.hasPartyScene() and partyActorIndex(id) != null) return true;
+        if (partyActorIndex(id) != null) return true;
         return std.mem.eql(u8, id, "hero") or std.mem.eql(u8, id, "audience_double") or self.actor(id) != null;
     }
     pub fn validateFlag(self: Content, value: Flag) !void {
@@ -641,26 +614,14 @@ pub const Content = struct {
     pub fn validateCommand(self: Content, command: Command, count: usize, index: usize) !void {
         return validate_mod.validateCommand(self, command, count, index);
     }
-    pub fn isCampaign(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 2);
-    }
-    pub fn isScene(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 3);
-    }
-    pub fn hasPartyTracks(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 6);
-    }
-    pub fn hasPartyScene(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 7);
-    }
     pub fn actorInitialization(self: Content, entry: Program) bool {
-        if (!self.hasActorOwners() or entry.entry != .initialization or entry.commands.len < 4 or entry.commands.len > max_batch_effects + 3 or
+        if (entry.entry != .initialization or entry.commands.len < 4 or entry.commands.len > max_batch_effects + 3 or
             entry.commands[0].kind != .continue_tick or entry.commands[entry.commands.len - 2].kind != .yield_tick or
             entry.commands[entry.commands.len - 1].kind != .end_stream) return false;
         for (entry.commands[1 .. entry.commands.len - 2]) |command| {
             if (command.wait != null or command.requires != null) return false;
             if (command.if_actor_constructed) |guard| {
-                if (!guard or !self.hasSceneryMutations()) return false;
+                if (!guard) return false;
             } else {
                 if (command.kind == .place_hero or command.kind == .story_or or command.kind == .story_andnot or command.kind == .scenery_stage or command.kind == .scenery_append or command.kind == .set_camera) continue;
                 if (command.kind == .actor_transition and command.actor != null and std.mem.eql(u8, command.actor.?, "hero")) continue;
@@ -671,77 +632,16 @@ pub const Content = struct {
         }
         return true;
     }
-    pub fn hasActorPositions(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 8);
-    }
-    pub fn hasFixedBoxes(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 9);
-    }
-    pub fn hasCharacters(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 10);
-    }
-    pub fn hasFieldMusic(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 11);
-    }
-    pub fn hasQueuedMusic(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 12);
-    }
-    pub fn hasFieldEffects(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 14);
-    }
-    pub fn hasSceneActors(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 16);
-    }
-    pub fn hasFadeIn(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 17);
-    }
-    pub fn hasProps(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 18);
-    }
-    pub fn hasMansionMusic(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 19);
-    }
-    pub fn hasPartyExperience(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 20);
-    }
-    pub fn hasWheelMusic(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 21);
-    }
-    pub fn hasWheelMotion(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 22);
-    }
-    pub fn hasItemOverload(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 23);
-    }
-    pub fn hasHeroVisibility(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 24);
-    }
     pub fn hasBranchHistory(self: Content) bool {
-        if (self.hasActorOwners()) return self.forward_branches orelse false;
-        return schema_versions.atLeast(self.schema, 25);
+        return self.forward_branches orelse false;
     }
     pub fn tracksBranchHistory(self: Content, entry: Program) bool {
         if (self.hasBranchHistory()) return true;
-        if (self.hasActorOwners()) for (entry.commands) |command| {
-            if (command.kind == .branch_castle_tier or vm.isFieldQuery(command.kind)) {
-                // A dialogue may loop before the field query. Its resume point is
-                // the program counter; a forward-only path cannot represent it.
-                return !schema_versions.atLeast(self.schema, 30) or validate_mod.forwardProgram(entry);
-            }
-        };
+        for (entry.commands) |command| {
+            if (command.kind == .branch_castle_tier or vm.isFieldQuery(command.kind))
+                return validate_mod.forwardProgram(entry);
+        }
         return false;
-    }
-    pub fn hasWorldEntries(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 26);
-    }
-    pub fn hasActorOwners(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 27);
-    }
-    pub fn hasCameraPush(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 28);
-    }
-    pub fn hasSceneryMutations(self: Content) bool {
-        return schema_versions.atLeast(self.schema, 29);
     }
     pub fn needsWorldContext(self: Content) bool {
         for (self.programs) |entry| for (entry.commands) |command| {

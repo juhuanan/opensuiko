@@ -6,6 +6,7 @@ const journey = @import("journey");
 const journey_battle = @import("journey_battle");
 const shared_catalogue = @import("item_ledger").catalogue;
 const policies = @import("campaign_policies_data");
+const localization = @import("journey_localization.zig");
 const ui_font = @import("ui_font");
 const audio_route = @import("audio_route");
 pub const BattleRooms = @import("field_events").BattleRooms;
@@ -107,6 +108,7 @@ pub const Bundle = struct {
     shared_item_catalogue: shared_catalogue.Packet,
     inn: field.inn.Rules,
     ui: ?ui_font.Font = null,
+    field_locale: ?localization.Locale = null,
     battle_host: ?*battle.IntegrationHost = null,
     spell_scenes: ?*const battle.spell_scene.Packet = null,
     unite_actors: ?*const battle.actor_host.Bundle = null,
@@ -165,7 +167,8 @@ pub const Bundle = struct {
         const shared_items = shared_catalogue.load(content_allocator, policies.item_ledger.zon) catch |err| return diagnostic.record("embedded item_shared_ledger.zon", err);
         const ui_file = try readOptionalArtifact(content_allocator, io, directory, "ui", 256 * 1024, diagnostic, format);
         const ui_path = if (ui_file) |file| file.path else format.missingPath("ui");
-        const ui = if (ui_file) |file| (ui_font.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err)).value else null;
+        var field_locale: ?localization.Locale = null;
+        var ui = if (ui_file) |file| (ui_font.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err)).value else null;
         const scene_file: ?Artifact = if (canonical)
             try readArtifact(content_allocator, io, directory, "battle/spells", battle.spell_scene.max_file_size, diagnostic, format)
         else
@@ -212,6 +215,7 @@ pub const Bundle = struct {
         const room_battles = if (event_file) |file| rooms: {
             defer backing.free(file.bytes);
             const rooms = BattleRooms.openWithScratch(content_allocator, backing, file.bytes, package.value) catch |err| return diagnostic.record(file.path, err);
+            field_locale = localization.load(content_allocator, backing, io, directory, file.bytes, rooms, &ui) catch |err| return diagnostic.record(localization.Locale.path, err);
             if (rooms.opening_route) |route| for (route.initial_party) |id| {
                 if (combat.value.partyProfile(id) == null)
                     return diagnostic.record(file.path, error.UnknownOpeningPartyMember);
@@ -250,7 +254,7 @@ pub const Bundle = struct {
                     if (command.kind == .auto_route and command.value != 255) journey.travel.validateContent(package.value, binding, program) catch |err| return diagnostic.record(file.path, err);
                     if (command.kind == .battle and !isSpecialBattleId(command.battle.?) and journey_battle.encounterIndex(combat.value, command.battle.?) == null)
                         return diagnostic.record(file.path, error.UnknownEncounter);
-                    const implicit_window = binding.content.hasFixedBoxes() and (command.kind == .open_box or command.kind == .open_fixed_box);
+                    const implicit_window = command.kind == .open_box or command.kind == .open_fixed_box;
                     if (command.kind == .play_sound or implicit_window) {
                         const sound_manifest = audio_route.SoundContent.manifest_path;
                         if (sounds == null) {
@@ -295,7 +299,8 @@ pub const Bundle = struct {
                             const hero = combat.value.partyProfile("hero") orelse return diagnostic.record(file.path, error.MissingSourcePartyIdentity);
                             break :name hero.name;
                         } else token.text orelse continue;
-                        for (text) |byte| if (font.glyph(byte) == null) return diagnostic.record(ui_path, error.MissingOpeningGlyph);
+                        var chars = (std.unicode.Utf8View.init(text) catch return diagnostic.record(ui_path, error.MissingOpeningGlyph)).iterator();
+                        while (chars.nextCodepointSlice()) |ch| if (font.fieldGlyph(ch) == null) return diagnostic.record(ui_path, error.MissingOpeningGlyph);
                     };
                 }
             }
@@ -418,7 +423,7 @@ pub const Bundle = struct {
         };
         const save_hashes = try content_allocator.create(journey.SaveContentHashes);
         save_hashes.* = .{ .spells = .{ .packet = spell_scenes }, .unites = .{ .packet = unite_actors } };
-        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = field.inn.embedded(), .ui = ui, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing_art, .boat_data = boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
+        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = field.inn.embedded(), .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing_art, .boat_data = boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
     }
 
     pub fn allocator(self: *const Bundle) std.mem.Allocator {

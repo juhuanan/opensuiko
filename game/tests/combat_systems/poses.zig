@@ -3,7 +3,7 @@
 //!
 //! Pure/port-level only: no original instruction executes, no emulator or
 //! walker starts, no window or media opens, no image is rendered.  The generated
-//! packet is read through its embedded `data.json`, so the packet identity and
+//! packet is read through its embedded `data.zon`, so the packet identity and
 //! the module cannot drift apart.
 //!
 //! Covered boundaries:
@@ -28,7 +28,7 @@ const data = @import("combat_systems_data").pose_families;
 const Family = poses_mod.Family;
 
 fn load(allocator: std.mem.Allocator) !poses_mod.Catalogue {
-    return poses_mod.Catalogue.load(allocator, data.json);
+    return poses_mod.Catalogue.load(allocator, data.zon);
 }
 
 fn familyIndex(family: Family) usize {
@@ -181,7 +181,7 @@ test "a stale content identity refuses begin and a foreign capture refuses resto
     try std.testing.expectError(error.InvalidContentIdentity, poses_mod.Session.beginAt(&catalogue, "hero", .hurt, "short"));
 
     const ffff = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
-    const altered = try std.mem.replaceOwned(u8, std.testing.allocator, data.json, data.content_sha256, ffff);
+    const altered = try std.mem.replaceOwned(u8, std.testing.allocator, data.zon, data.content_sha256, ffff);
     defer std.testing.allocator.free(altered);
     var other = try poses_mod.Catalogue.load(std.testing.allocator, altered);
     defer other.deinit();

@@ -18,7 +18,7 @@ const PortraitProof = struct {
     plane_sha256: []const u8,
     rgba_sha256: []const u8,
 };
-const Evidence = struct {
+pub const Evidence = struct {
     source: Origin,
     main_source: Origin,
     pixels: struct { offset: usize, bytes: usize, width: usize, height: usize, bits_per_pixel: usize },
@@ -45,7 +45,7 @@ fn span(raw: []const u8, offset: usize, length: usize) ![]const u8 {
 }
 
 pub fn compile(io: std.Io, a: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry, witness: []const u8, output: std.Io.Dir) !void {
-    const proof = try std.json.parseFromSliceLeaky(Evidence, a, witness, .{ .ignore_unknown_fields = true });
+    const proof = try zon.parseFromSliceLeaky(Evidence, a, witness, .{ .ignore_unknown_fields = true });
     const parsed = try model.load(a, witness);
     defer parsed.deinit();
     const vb2 = try extract(io, a, image, entries, proof.source);

@@ -181,7 +181,7 @@ fn expectedJoin(allocator: std.mem.Allocator, rows: []const []const u8) ![]u8 {
 }
 
 test "asset pins the audio candidate, the runtime interfaces and the plan shape" {
-    var opened = try audio_mod.plan.open(std.testing.allocator, data.json);
+    var opened = try audio_mod.plan.open(std.testing.allocator, data.zon);
     defer opened.deinit();
     const content = opened.content();
 
@@ -229,7 +229,7 @@ test "asset pins the audio candidate, the runtime interfaces and the plan shape"
 }
 
 test "committed scenario traces hash to their recorded digests" {
-    var opened = try audio_mod.plan.open(std.testing.allocator, data.json);
+    var opened = try audio_mod.plan.open(std.testing.allocator, data.zon);
     defer opened.deinit();
     const content = opened.content();
     try std.testing.expectEqual(@as(usize, 5), content.scenarios.len);
@@ -244,7 +244,7 @@ test "committed scenario traces hash to their recorded digests" {
 }
 
 test "classification keeps the live stream cue out of the bank/score plan" {
-    var opened = try audio_mod.plan.open(std.testing.allocator, data.json);
+    var opened = try audio_mod.plan.open(std.testing.allocator, data.zon);
     defer opened.deinit();
     const content = opened.content();
 
@@ -275,7 +275,7 @@ test "classification keeps the live stream cue out of the bank/score plan" {
 }
 
 test "the Zig host reproduces every committed Python trace" {
-    var opened = try audio_mod.plan.open(std.testing.allocator, data.json);
+    var opened = try audio_mod.plan.open(std.testing.allocator, data.zon);
     defer opened.deinit();
     const content = opened.content();
     for (content.scenarios) |scenario| {
@@ -288,7 +288,7 @@ test "the Zig host reproduces every committed Python trace" {
 }
 
 test "one request per committed event and stop-before-replacement" {
-    var opened = try audio_mod.plan.open(std.testing.allocator, data.json);
+    var opened = try audio_mod.plan.open(std.testing.allocator, data.zon);
     defer opened.deinit();
     const content = opened.content();
     var trace = audio_mod.trace.Trace{};
@@ -312,7 +312,7 @@ test "one request per committed event and stop-before-replacement" {
 }
 
 test "no device waives the request and keeps gameplay usable" {
-    var opened = try audio_mod.plan.open(std.testing.allocator, data.json);
+    var opened = try audio_mod.plan.open(std.testing.allocator, data.zon);
     defer opened.deinit();
     const content = opened.content();
     var trace = audio_mod.trace.Trace{};
@@ -330,7 +330,7 @@ test "no device waives the request and keeps gameplay usable" {
 }
 
 test "a missing completion stays pending across frames and a restart" {
-    var opened = try audio_mod.plan.open(std.testing.allocator, data.json);
+    var opened = try audio_mod.plan.open(std.testing.allocator, data.zon);
     defer opened.deinit();
     const content = opened.content();
     var trace = audio_mod.trace.Trace{};
@@ -383,7 +383,7 @@ test "a missing completion stays pending across frames and a restart" {
 }
 
 test "sequence and bank owners survive, and only a score stop releases voices" {
-    var opened = try audio_mod.plan.open(std.testing.allocator, data.json);
+    var opened = try audio_mod.plan.open(std.testing.allocator, data.zon);
     defer opened.deinit();
     const content = opened.content();
     var trace = audio_mod.trace.Trace{};
@@ -406,7 +406,7 @@ test "sequence and bank owners survive, and only a score stop releases voices" {
 }
 
 test "cleanup orders stop, volume, loop, and refuses to close a pending bank" {
-    var opened = try audio_mod.plan.open(std.testing.allocator, data.json);
+    var opened = try audio_mod.plan.open(std.testing.allocator, data.zon);
     defer opened.deinit();
     const content = opened.content();
     var trace = audio_mod.trace.Trace{};
@@ -424,7 +424,7 @@ test "cleanup orders stop, volume, loop, and refuses to close a pending bank" {
 }
 
 test "no trace row claims playback" {
-    var opened = try audio_mod.plan.open(std.testing.allocator, data.json);
+    var opened = try audio_mod.plan.open(std.testing.allocator, data.zon);
     defer opened.deinit();
     const content = opened.content();
     for (content.scenarios) |scenario| {

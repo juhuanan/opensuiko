@@ -1,6 +1,6 @@
 //! Standalone bridge for running the world layer before shared P5 registration.
 //!
-//! Usage: <project-root> <upstream-package> <atlas.rgba> <new-layer-dir> [disc]
+//! Usage: <project-root> <upstream-package> <atlas.png|atlas.rgba> <new-layer-dir> [disc]
 //!
 //! Upstream artifacts are read as ZON and fall back to the legacy JSON name
 //! during the asset cutover: `room.zon`/`room.json`, `journey.zon`/
@@ -28,16 +28,25 @@ pub fn main(init: std.process.Init) !void {
     var image = try disc.resolve(.{ .io = io, .allocator = arena, .environ = init.environ_map }, if (args.len == 6) args[5] else null);
     defer image.close(io);
     const entries = try catalog.readCatalog(io, arena, &image);
-    const rgba = try read(io, arena, cwd, args[3]);
+    const atlas_bytes = try read(io, arena, cwd, args[3]);
+    const is_png = std.mem.endsWith(u8, args[3], ".png");
+    const height: u32 = if (is_png and atlas_bytes.len >= 24) std.mem.readInt(u32, atlas_bytes[20..24], .big) else @intCast(atlas_bytes.len / (4096 * 4));
+    if (height != 3572 and height != 4096) return error.InvalidWorldAtlasBytes;
+    const pixels = if (is_png)
+        try @import("rgba_png.zig").decode(arena, atlas_bytes, 4096, height)
+    else if (atlas_bytes.len == 4096 * height * 4)
+        std.mem.bytesAsSlice([4]u8, atlas_bytes)
+    else
+        return error.InvalidWorldAtlasBytes;
     const result = try world.compile(io, arena, &image, entries, .{
         .rooms = try readArtifact(io, arena, upstream, "room"),
         .journey = try readArtifact(io, arena, upstream, "journey"),
         .trial = try readArtifact(io, arena, upstream, "battle/trial"),
         .discovery = try readArtifact(io, arena, upstream, "battle/provenance"),
-        .viki_qualification = try read(io, arena, repo, "kit/data/curated/world_teleport/viki.json"),
-        .mirror_qualification = try read(io, arena, repo, "kit/data/curated/world_teleport/mirror.json"),
-        .water_qualification = try read(io, arena, repo, "kit/data/curated/world_travel/water.json"),
-        .atlas = try world.AtlasInput.fromRgba(rgba),
+        .viki_qualification = try read(io, arena, repo, "kit/data/curated/world_teleport/viki.zon"),
+        .mirror_qualification = try read(io, arena, repo, "kit/data/curated/world_teleport/mirror.zon"),
+        .water_qualification = try read(io, arena, repo, "kit/data/curated/world_travel/water.zon"),
+        .atlas = .{ .width = 4096, .height = height, .pixels = pixels },
     });
     try cwd.createDir(io, path, .default_dir);
     const dir = try cwd.openDir(io, path, .{});

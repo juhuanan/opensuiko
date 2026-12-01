@@ -51,20 +51,20 @@ fn confirmYes(state: *entry.Entry) entry.Command {
 }
 
 test "the packaged policy loads and matches the compiled contract" {
-    const loaded = try entry_mod.policy.load(allocator, data.entry_policy_json);
+    const loaded = try entry_mod.policy.load(allocator, data.entry_policy_zon);
     try std.testing.expectEqual(@as(usize, 3), loaded.slot_count);
     try std.testing.expectEqual(@as(u8, 32), loaded.name_max);
     try std.testing.expectEqual(@as(usize, 1), loaded.default_row);
     try std.testing.expect(loaded.seedMatches(entry_mod.policy.start_seed_sha256));
 
     // A drifted packaged document fails closed.
-    const tampered = try allocator.dupe(u8, data.entry_policy_json);
+    const tampered = try allocator.dupe(u8, data.entry_policy_zon);
     defer allocator.free(tampered);
     const at = std.mem.indexOf(u8, tampered, "entry_policy") orelse return error.MissingPack;
     tampered[at + 4] = 'X';
     try std.testing.expectError(error.InvalidPolicy, entry_mod.policy.load(allocator, tampered));
 
-    const wrong_seed = try allocator.dupe(u8, data.entry_policy_json);
+    const wrong_seed = try allocator.dupe(u8, data.entry_policy_zon);
     defer allocator.free(wrong_seed);
     const digest_at = std.mem.indexOf(u8, wrong_seed, "47243f2f") orelse return error.MissingDigest;
     wrong_seed[digest_at] = '5';
@@ -73,7 +73,7 @@ test "the packaged policy loads and matches the compiled contract" {
 
 test "the title opens on Continue game and New game starts an empty name" {
     const items = emptySnapshot();
-    const loaded = try entry_mod.policy.load(allocator, data.entry_policy_json);
+    const loaded = try entry_mod.policy.load(allocator, data.entry_policy_zon);
     var state = try entry.Entry.init(&items, .{}, null, false);
     try state.bindPolicy(loaded);
 

@@ -42,12 +42,26 @@ pub const Axis = enum { x, y };
 pub const SecondKind = enum { decline, service, trade, unproved, unlabelled };
 pub const ItemKind = enum { in_party, equipped };
 
+pub const RequirementValue = union(enum) {
+    string: []const u8,
+    integer: u32,
+
+    // Compatibility for the frozen source witness, whose field was untagged.
+    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !RequirementValue {
+        return switch (try std.json.innerParse(std.json.Value, allocator, source, options)) {
+            .string => |text| .{ .string = text },
+            .integer => |number| .{ .integer = std.math.cast(u32, number) orelse return error.Overflow },
+            else => error.UnexpectedToken,
+        };
+    }
+};
+
 pub const Term = struct {
     kind: Kind,
     at: u32 = 0,
     byte: ?u16 = null,
     mask: ?u32 = null,
-    required: ?std.json.Value = null,
+    required: ?RequirementValue = null,
     cid: ?u8 = null,
     mode_byte: ?u8 = null,
     threshold: ?u16 = null,
@@ -249,15 +263,15 @@ fn requiredString(term: Term) ![]const u8 {
     const value = term.required orelse return error.InvalidTerm;
     return switch (value) {
         .string => |text| text,
-        else => error.InvalidTerm,
+        .integer => error.InvalidTerm,
     };
 }
 
 fn requiredInteger(term: Term) !u32 {
     const value = term.required orelse return error.InvalidTerm;
     return switch (value) {
-        .integer => |number| std.math.cast(u32, number) orelse error.InvalidTerm,
-        else => error.InvalidTerm,
+        .integer => |number| number,
+        .string => error.InvalidTerm,
     };
 }
 

@@ -36,8 +36,8 @@ const Asset = struct {
     },
 };
 
-fn loadAsset() !std.json.Parsed(Asset) {
-    return std.json.parseFromSlice(Asset, allocator, data.stage_plan_json, .{
+fn loadAsset() !@import("zon_load").Parsed(Asset) {
+    return @import("zon_load").parseFromSlice(Asset, allocator, data.stage_plan_zon, .{
         .ignore_unknown_fields = true,
     });
 }

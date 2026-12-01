@@ -1,4 +1,4 @@
-//! Journey checkpoint shape and migration rules.
+//! Journey checkpoint format and validation.
 const std = @import("std");
 const battle = @import("battle");
 const field = @import("field");
@@ -13,8 +13,7 @@ const ordinary = @import("field_actors");
 const roster = @import("journey_roster");
 const zon = @import("zon_load");
 
-const current_save_version = 43;
-const save_prefix = "suikoden-journey-save/";
+const save_schema = "suikoden-journey-save/43";
 
 fn PacketHash(comptime T: type) type {
     return struct {
@@ -34,16 +33,6 @@ pub const ContentHashes = struct {
     spells: PacketHash(battle.spell_scene.Packet) = .{},
     unites: PacketHash(battle.actor_host.Bundle) = .{},
 };
-
-fn saveVersion(schema: []const u8) !u8 {
-    if (!std.mem.startsWith(u8, schema, save_prefix)) return error.UnsupportedSaveVersion;
-    const digits = schema[save_prefix.len..];
-    if (digits.len == 0 or digits.len > 2 or digits[0] == '0') return error.UnsupportedSaveVersion;
-    for (digits) |digit| if (!std.ascii.isDigit(digit)) return error.UnsupportedSaveVersion;
-    const version = std.fmt.parseInt(u8, digits, 10) catch unreachable;
-    if (version > current_save_version) return error.UnsupportedSaveVersion;
-    return version;
-}
 
 fn withoutActors(allocator: std.mem.Allocator, rows: anytype, excluded: []const []const u8) !@TypeOf(rows) {
     const retained = try allocator.alloc(@typeInfo(@TypeOf(rows)).pointer.child, rows.len);
@@ -151,7 +140,7 @@ pub const Snapshot = struct {
         const active = combat.activeCharacters();
         var local_hashes: ContentHashes = .{};
         const hashes = state.save_content_hashes orelse &local_hashes;
-        var snapshot: Snapshot = .{ .schema = std.fmt.comptimePrint("{s}{d}", .{ save_prefix, current_save_version }), .spell_scene_hash = try hashes.spells.get(combat.spell_scenes), .unite_actor_hash = try hashes.unites.get(combat.unite_actors), .party_count = count, .party = @splat(combat.progress.party.at(0).*), .extras = active.extras, .reserves = @as(roster.Reserves, @splat(null)), .reserve_extras = @as(roster.ReserveExtras, @splat(null)), .storage = combat.progress.storage, .save_name = state.save_name, .elapsed_ticks = state.elapsed_ticks, .room = state.package.rooms[world.room].id, .x = world.x, .y = world.y, .facing = world.facing, .field_music = world.music, .money = combat.progress.money, .story = combat.progress.story, .levels = active.levels, .experience = active.experience, .stats = active.base_stats, .formation = active.formation, .weapon_levels = active.weapon_levels, .equipment = combat.headEquipment(), .loadouts = active.loadouts, .runes = active.runes, .random = combat.random, .opening_event = state.opening_event, .route = state.route.checkpoint(), .campaign = state.campaign, .hq = state.hq, .world_battle_ticks = state.world_battle_ticks, .world_battle_started = state.world_battle_started };
+        var snapshot: Snapshot = .{ .schema = save_schema, .spell_scene_hash = try hashes.spells.get(combat.spell_scenes), .unite_actor_hash = try hashes.unites.get(combat.unite_actors), .party_count = count, .party = @splat(combat.progress.party.at(0).*), .extras = active.extras, .reserves = @as(roster.Reserves, @splat(null)), .reserve_extras = @as(roster.ReserveExtras, @splat(null)), .storage = combat.progress.storage, .save_name = state.save_name, .elapsed_ticks = state.elapsed_ticks, .room = state.package.rooms[world.room].id, .x = world.x, .y = world.y, .facing = world.facing, .field_music = world.music, .money = combat.progress.money, .story = combat.progress.story, .levels = active.levels, .experience = active.experience, .stats = active.base_stats, .formation = active.formation, .weapon_levels = active.weapon_levels, .equipment = combat.headEquipment(), .loadouts = active.loadouts, .runes = active.runes, .random = combat.random, .opening_event = state.opening_event, .route = state.route.checkpoint(), .campaign = state.campaign, .hq = state.hq, .world_battle_ticks = state.world_battle_ticks, .world_battle_started = state.world_battle_started };
         for (state.roster.reserves, 0..) |entry, i| if (entry) |slot| {
             const record = combat.reserveMember(slot);
             snapshot.reserves.?[i] = record.owned;
@@ -211,10 +200,8 @@ pub const Snapshot = struct {
     }
 
     fn validatedMembers(self: *const Snapshot, state: anytype) !RestoredRoster {
-        const version = try saveVersion(self.schema);
-        if (self.optional_games != null and version < 43) return error.InvalidSave;
+        if (!std.mem.eql(u8, self.schema, save_schema)) return error.UnsupportedSaveVersion;
         if (self.room_actors) |actors| {
-            if (version < 41) return error.InvalidSave;
             const rooms = state.room_battles orelse return error.InvalidSave;
             const binding = rooms.bindingFor(self.room) orelse return error.InvalidSave;
             const packet = binding.ordinary orelse return error.InvalidSave;
@@ -223,7 +210,6 @@ pub const Snapshot = struct {
             if (!std.meta.eql(quiet.settled_positions, restored.settled_positions) or !std.meta.eql(quiet.slots, restored.slots)) return error.InvalidSave;
         }
         if (self.world_context) |context| {
-            if (version < 40) return error.InvalidSave;
             _ = state.package.roomIndex(context.room) orelse return error.InvalidSave;
             var known = false;
             for (state.package.world_entries) |entry| if (std.mem.eql(u8, entry.world_room, context.room)) {
@@ -237,29 +223,18 @@ pub const Snapshot = struct {
             }
         }
 
-        if (version < 34 and self.field_music == .infiltration) return error.InvalidSave;
         if (self.wheel_state) |wheel| {
-            if (version < 39) return error.InvalidSave;
             try wheel.validate();
             if (wheel.clock.phase != null or wheel.clock.alignment != null) return error.InvalidSave;
             const rooms = state.room_battles orelse return error.InvalidSave;
             const binding = rooms.bindingFor(self.room) orelse return error.InvalidSave;
-            if (!binding.content.hasWheelMotion()) return error.InvalidSave;
+            const room = state.package.rooms[state.package.roomIndex(binding.room) orelse return error.InvalidSave];
+            if (room.wheel_map == null) return error.InvalidSave;
         }
-        if (version < 37 and self.field_music == .wheel) return error.InvalidSave;
-        if (version < 36 and self.field_music == .mansion) return error.InvalidSave;
-        if (version < 33 and self.boat_travel != null) return error.InvalidSave;
-        if (version < 29 and self.field_music != null) return error.InvalidSave;
-        if (version < 30 and self.field_music == .headquarters) return error.InvalidSave;
-        if (version < 31 and self.field_music == .founding) return error.InvalidSave;
-        if (version < 32 and self.auxiliary_party != null) return error.InvalidSave;
         if (self.field_music == .fade) return error.InvalidSave;
-        if (version < 22 and self.field_encounter_clock != null) return error.InvalidSave;
-        if (version < 24 and self.pending_room_arrival) return error.InvalidSave;
-        if (self.suppressed_trigger_id) |id| if (version < 25 or id.len == 0) return error.InvalidSave;
-        if (version < 26 and self.room_flags != null) return error.InvalidSave;
+        if (self.suppressed_trigger_id) |id| if (id.len == 0) return error.InvalidSave;
         if (self.shown_props) |shown| {
-            if (version < 35 or !state.package.supportsProps()) return error.InvalidSave;
+            if (!state.package.supportsProps()) return error.InvalidSave;
             var known: u64 = 0;
             const room = state.package.rooms[state.package.roomIndex(self.room) orelse return error.InvalidSave];
             for (room.draws) |draw| if (draw.prop) |id| {
@@ -267,31 +242,25 @@ pub const Snapshot = struct {
             };
             if (shown == 0 or shown & ~known != 0) return error.InvalidSave;
         }
-        if (version < 27) if (self.story.scenario) |story| if (story.soul_eater_spell_slots != 1) return error.InvalidSave;
-        if (version < 28) if (self.story.scenario) |story| if (story.save_counter != 0) return error.InvalidSave;
         if (self.shared_items) |slots| {
-            if (version < 23) return error.InvalidSave;
             _ = try state.bindSharedItems(slots);
         }
         var local_hashes: ContentHashes = .{};
         const hashes = state.save_content_hashes orelse &local_hashes;
         const expected_scene_hash = try hashes.spells.get(state.combat.spell_scenes);
-        if (!std.meta.eql(self.spell_scene_hash, expected_scene_hash) or (version == 19 and self.spell_scene_hash == null)) return error.SpellSceneContentMismatch;
+        if (!std.meta.eql(self.spell_scene_hash, expected_scene_hash)) return error.SpellSceneContentMismatch;
         const expected_actor_hash = try hashes.unites.get(state.combat.unite_actors);
-        if (version == 20 and self.unite_actor_hash == null) return error.UniteActorContentMismatch;
         if (!std.meta.eql(self.unite_actor_hash, expected_actor_hash)) {
             const packet = state.combat.unite_actors orelse return error.UniteActorContentMismatch;
             const saved = self.unite_actor_hash orelse return error.UniteActorContentMismatch;
             if (!try matchesEarlierActorBundle(packet.*, saved)) return error.UniteActorContentMismatch;
         }
-        if (version >= 3 and (self.save_name == null or self.elapsed_ticks == null)) return error.MissingSaveMetadata;
-        if (version >= 4 and self.storage == null) return error.MissingStorage;
-        if (version >= 5 and self.reserves == null) return error.MissingReserves;
-        if (version >= 21 and self.reserve_extras == null) return error.MissingReserveExtras;
+        if (self.save_name == null or self.elapsed_ticks == null) return error.MissingSaveMetadata;
+        if (self.storage == null) return error.MissingStorage;
+        if (self.reserves == null) return error.MissingReserves;
+        if (self.reserve_extras == null) return error.MissingReserveExtras;
         if (self.route) |route| try route.validate();
-        if (self.save_name) |name| {
-            try name.validate();
-        }
+        try self.save_name.?.validate();
         const room = state.package.roomIndex(self.room) orelse return error.UnknownRoom;
         const destination = state.package.rooms[room];
         const scenery = if (self.room_scenery) |*value| value else null;
@@ -304,7 +273,6 @@ pub const Snapshot = struct {
             }
         }
         if (scenery) |visit| {
-            if (version < 42) return error.InvalidSave;
             try visit.validate(destination.scenery_model orelse return error.InvalidSave);
         }
         if (self.boat_travel) |boat| {
@@ -325,27 +293,26 @@ pub const Snapshot = struct {
         } else false;
         if (!destination.contains(self.x, self.y) or (!walkable and !source_arrival and !source_push and self.boat_travel == null)) return error.InvalidSave;
         if (self.party_count == 0 or self.party_count > 6) return error.InvalidSave;
-        if (version > 1 and (self.loadouts == null or self.weapon_levels == null)) return error.InvalidEquipment;
+        if (self.loadouts == null or self.weapon_levels == null) return error.InvalidEquipment;
         var members: [6]character.OwnedMember = undefined;
         const active = members[0..self.party_count];
-        const loadouts = self.loadouts orelse character.systems.legacyLoadouts(self.equipment);
+        const loadouts = self.loadouts.?;
         for (active, 0..) |*owned, i| {
             if (self.equipment[i] != loadouts[i].head) return error.InvalidEquipment;
-            const profile = state.combat.content.characterRules().profile(self.party[i].id) orelse return error.InvalidMember;
             owned.* = .{
                 .member = self.party[i],
                 .level = self.levels[i],
                 .experience = self.experience[i],
                 .stats = self.stats[i],
-                .weapon_level = if (self.weapon_levels) |levels| levels[i] else if (profile.weapon) |weapon| weapon.initial_level else 1,
+                .weapon_level = self.weapon_levels.?[i],
                 .loadout = loadouts[i],
                 .rune = self.runes[i],
             };
         }
         var reserves: roster.ReserveRecords = @splat(null);
         for (&reserves, 0..) |*record, i| {
-            const owned = if (self.reserves) |*entries| entries[i] else null;
-            const extra = if (self.reserve_extras) |*entries| entries[i] else null;
+            const owned = self.reserves.?[i];
+            const extra = self.reserve_extras.?[i];
             if (owned) |member| {
                 record.* = .{ .owned = member, .extra = extra orelse .{ .member_id = "" } };
             }
@@ -355,7 +322,7 @@ pub const Snapshot = struct {
             .extras = &self.extras,
             .formation = self.formation,
             .reserves = &reserves,
-            .storage = self.storage orelse .{},
+            .storage = self.storage.?,
             .money = self.money,
             .story = self.story,
         }).validate(state.combat.content.characterRules()) catch |err| switch (err) {
@@ -363,9 +330,9 @@ pub const Snapshot = struct {
             else => return err,
         };
         for (reserves, 0..) |record, i| {
-            const extra = if (self.reserve_extras) |*entries| entries[i] else null;
+            const extra = self.reserve_extras.?[i];
             if (record == null and extra != null) return error.InvalidExtras;
-            if (version >= 21 and record != null and extra == null) return error.InvalidExtras;
+            if (record != null and extra == null) return error.InvalidExtras;
         }
         return .{ .members = members, .reserves = reserves };
     }
@@ -386,7 +353,7 @@ pub const Snapshot = struct {
         } else null;
         const shared = if (self.shared_items) |slots| try state.bindSharedItems(slots) else @as(roster.SharedItems, @splat(null));
         try roster.restoreParty(state, restored_party.members[0..self.party_count], self.extras, self.formation, &restored_party.reserves);
-        state.combat.progress.storage = self.storage orelse .{};
+        state.combat.progress.storage = self.storage.?;
         state.optional_games = self.optional_games orelse .{};
         state.teleport_session = null;
         if (state.side_game != null) {
@@ -443,8 +410,8 @@ pub const Snapshot = struct {
         state.field_state.reconcileWorldEntry(state.package, null);
 
         state.mode = .field;
-        state.save_name = self.save_name orelse pause.save_slots.defaultLabel(0);
-        state.elapsed_ticks = self.elapsed_ticks orelse 0;
+        state.save_name = self.save_name.?;
+        state.elapsed_ticks = self.elapsed_ticks.?;
         state.opening_event = self.opening_event;
 
         state.campaign = self.campaign;
@@ -516,9 +483,9 @@ const HeapSnapshot = struct {
 
 pub fn decodeSnapshot(allocator: std.mem.Allocator, bytes: []const u8, state: anytype) !HeapSnapshot {
     if ((zon.wireFormat(bytes) catch return error.InvalidSave) != .zon) return error.InvalidSave;
-    const version = try zon.parseFromSlice(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false });
-    defer version.deinit();
-    if (try saveVersion(version.value.schema) != current_save_version) return error.UnsupportedSaveVersion;
+    const header = try zon.parseFromSlice(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false });
+    defer header.deinit();
+    if (!std.mem.eql(u8, header.value.schema, save_schema)) return error.UnsupportedSaveVersion;
     const arena = try allocator.create(std.heap.ArenaAllocator);
     errdefer allocator.destroy(arena);
     arena.* = std.heap.ArenaAllocator.init(allocator);
@@ -571,7 +538,7 @@ pub fn saveSlot(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir,
     try snapshot.validate(state);
     const bytes = try encodeSnapshot(allocator, snapshot);
     defer allocator.free(bytes);
-    if (bytes.len > max_slot_bytes) return error.StreamTooLong;
+    if (bytes.len >= max_slot_bytes) return error.StreamTooLong;
     var oversized_primary = false;
     const previous = directory.readFileAlloc(io, primary, allocator, .limited(max_slot_bytes)) catch |err| switch (err) {
         error.FileNotFound => null,

@@ -1,14 +1,16 @@
+const zon_load = @import("zon_load");
 const std = @import("std");
 const events = @import("event_runtime");
 const story = @import("chapters").middle_story;
 const data = @import("middle_assets").dialogue;
+const manifest_json = @import("reference_fixtures").middle_dialogue;
 
 const allocator = std.testing.allocator;
 
 const Loaded = struct {
-    parsed: []std.json.Parsed(events.Content),
+    parsed: []events.Content.ParsedContent,
     contents: []events.Content,
-    manifest: std.json.Parsed(story.Manifest),
+    manifest: zon_load.Parsed(story.Manifest),
 
     fn deinit(self: *Loaded) void {
         for (self.parsed) |*content| content.deinit();
@@ -19,21 +21,20 @@ const Loaded = struct {
 };
 
 fn load() !Loaded {
-    const parsed = try allocator.alloc(std.json.Parsed(events.Content), data.content_json.len);
-    const contents = try allocator.alloc(events.Content, data.content_json.len);
+    const parsed = try allocator.alloc(events.Content.ParsedContent, data.content_zon.len);
+    const contents = try allocator.alloc(events.Content, data.content_zon.len);
     var count: usize = 0;
     errdefer {
         for (0..count) |index| parsed[index].deinit();
         allocator.free(parsed);
         allocator.free(contents);
     }
-    for (data.content_json, 0..) |raw, index| {
-        parsed[index] = try events.Content.load(allocator, raw, .{ .allocate = .alloc_always });
+    for (data.content_zon, 0..) |raw, index| {
+        parsed[index] = try events.Content.loadWire(allocator, raw, .{});
         count += 1;
-        try parsed[index].value.validate();
         contents[index] = parsed[index].value;
     }
-    return .{ .parsed = parsed, .contents = contents, .manifest = try story.loadManifest(allocator, data.manifest_json) };
+    return .{ .parsed = parsed, .contents = contents, .manifest = try story.loadManifest(allocator, manifest_json) };
 }
 
 fn contentFor(loaded: *const Loaded, id: []const u8) !events.Content {
@@ -65,9 +66,9 @@ fn runProgram(content: events.Content, story_state: *events.StoryState, program_
 
 test "manifest identity covers every generated program" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.manifest_json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(manifest_json, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.manifest_sha256, &actual);
+    try std.testing.expectEqualStrings("c61efcb3b3a41dc6f6b5ac6a66873f778b01170ef508a7c8e9839fb0ff746e85", &actual);
     var loaded = try load();
     defer loaded.deinit();
     try std.testing.expectEqual(@as(usize, 4839), loaded.manifest.value.entries.len);

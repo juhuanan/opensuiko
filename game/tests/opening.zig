@@ -4,9 +4,9 @@ const events = @import("opening_events");
 const allocator = std.testing.allocator;
 
 test "canonical opening bootstrap binds one source Hero, ground and ordered initialization" {
-    const content = try opening.load(allocator, opening.json);
+    const content = try opening.load(allocator, opening.zon);
     defer content.deinit();
-    const event_content = try events.load(allocator, events.json);
+    const event_content = try events.load(allocator, events.zon);
     defer event_content.deinit();
     const entry = try opening.State.start(content.value, event_content.value);
     const state = entry.state;
@@ -41,7 +41,7 @@ test "canonical opening bootstrap binds one source Hero, ground and ordered init
 }
 
 test "opening camera matches82 independent original boot/descriptor/camera vectors" {
-    const content = try opening.load(allocator, opening.json);
+    const content = try opening.load(allocator, opening.zon);
     defer content.deinit();
     const Point = @TypeOf(content.value.position);
     const Case = struct { position: Point, camera: Point };
@@ -57,9 +57,9 @@ test "opening camera matches82 independent original boot/descriptor/camera vecto
 }
 
 test "opening internal checkpoint owns restored names and refuses invalid data atomically" {
-    const content = try opening.load(allocator, opening.json);
+    const content = try opening.load(allocator, opening.zon);
     defer content.deinit();
-    const event_content = try events.load(allocator, events.json);
+    const event_content = try events.load(allocator, events.zon);
     defer event_content.deinit();
     const entry = try opening.State.start(content.value, event_content.value);
     var restored = entry.state;

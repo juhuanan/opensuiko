@@ -18,9 +18,7 @@ const types = optional_games.types;
 
 const allocator = std.testing.allocator;
 
-/// Hand-authored conformance values for the pinned optional-game contracts asset
-/// (`game/assets/optional_game_contracts.json`). They are
-/// values, not a second rule engine.
+/// Hand-authored conformance values from the pinned optional-game contracts.
 fn contracts() game_contracts.Contracts {
     return .{
         .dice = .{
@@ -707,4 +705,14 @@ test "ownership: a pending proposal cannot hand the frame back; inputs are per g
     try game_host.finish();
     try game_host.fieldDialogue();
     try std.testing.expectError(error.ModeNotOwned, game_host.modeDialogue());
+}
+
+test "optional-game caller ledger matches its independent reference" {
+    const ledger = @import("hq").optional_games.ledger;
+    const a = std.testing.allocator;
+    const reference = try std.json.parseFromSlice(ledger.Wire, a, @import("reference_fixtures").hq_optional_games, .{ .ignore_unknown_fields = true });
+    defer reference.deinit();
+    const native = try @import("zon_load").parseFromSlice(ledger.Wire, a, @import("hq_data").optional_games.zon, .{ .ignore_unknown_fields = true });
+    defer native.deinit();
+    try std.testing.expectEqualDeep(reference.value, native.value);
 }

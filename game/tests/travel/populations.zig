@@ -54,7 +54,7 @@ fn withFlag(index: u8, value: u8) event.StoryState {
 }
 
 fn openScene(scene_id: []const u8, loaded: constructor_mod.Loaded, story: event.StoryState) !constructor_mod.Opened {
-    return constructor_mod.open(std.testing.allocator, data.json, scene_id, loaded, story);
+    return constructor_mod.open(std.testing.allocator, data.zon, scene_id, loaded, story);
 }
 
 fn expectSame(a: [32]u8, b: [32]u8) !void {
@@ -263,7 +263,7 @@ test "loaded party is genuine; a fake Kirkis preload is inert" {
 }
 
 test "asset validation rejects cross-scene, resource, capacity and animation substitution" {
-    var parsed = try constructor_mod.parseAsset(std.testing.allocator, data.json);
+    var parsed = try constructor_mod.parseAsset(std.testing.allocator, data.zon);
     defer parsed.deinit();
     const scenes = @constCast(parsed.value.scenes);
 

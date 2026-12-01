@@ -1,6 +1,6 @@
 //! Actor pose/animation family catalogue.
 //!
-//! The catalogue in `game/assets/combat_systems/pose_families.json` is
+//! The catalogue in `game/assets/combat_systems/pose_families.zon` is
 //! produced from the residency contract, the A-H enemy domain and the disc.
 //! It names, per party container and per area enemy record, the
 //! animation clips of the `idle`, `attack`, `hurt`, `miss`, `down`,

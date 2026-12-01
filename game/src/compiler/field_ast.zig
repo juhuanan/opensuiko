@@ -88,13 +88,13 @@ fn coerceArray(comptime T: type, allocator: std.mem.Allocator, array: std.json.A
         .pointer => |pointer| {
             if (pointer.size != .slice) return error.UnsupportedFieldValue;
             const out = try allocator.alloc(pointer.child, array.items.len);
-            for (array.items, out) |item, *slot| slot.* = try coerce(pointer.child, allocator, item);
+            for (array.items, out) |item, *slot| slot.* = try lowerValue(pointer.child, allocator, item);
             return out;
         },
         .array => |info| {
             if (array.items.len != info.len) return error.InvalidArrayLength;
             var out: T = undefined;
-            for (array.items, 0..) |item, index| out[index] = try coerce(info.child, allocator, item);
+            for (array.items, 0..) |item, index| out[index] = try lowerValue(info.child, allocator, item);
             return out;
         },
         else => {
@@ -129,7 +129,7 @@ fn coerceObject(comptime T: type, allocator: std.mem.Allocator, object: std.json
     var out: T = undefined;
     inline for (@typeInfo(T).@"struct".field_names, 0..) |name, index| {
         if (object.get(name)) |value| {
-            @field(out, name) = try coerce(@FieldType(T, name), allocator, value);
+            @field(out, name) = try lowerValue(@FieldType(T, name), allocator, value);
         } else if (@typeInfo(T).@"struct".field_attrs[index].defaultValue(@FieldType(T, name))) |default| {
             @field(out, name) = default;
         } else return error.MissingFieldValue;
@@ -199,34 +199,7 @@ fn coerce(comptime T: type, allocator: std.mem.Allocator, value: anytype) !T {
         if (@typeInfo(T) == .optional) return null;
         return error.UnexpectedNullField;
     } else {
-        if (T == std.json.Value) return value;
-        if (@typeInfo(T) == .optional) {
-            if (comptime @TypeOf(value) == @TypeOf(null)) {
-                return null;
-            } else {
-                if (@TypeOf(value) == std.json.Value and value == .null) return null;
-                return try coerce(@typeInfo(T).optional.child, allocator, value);
-            }
-        }
-        if (@TypeOf(value) != std.json.Value and @typeInfo(@TypeOf(value)) == .@"struct") {
-            if (comptime @hasField(@TypeOf(value), "array")) return coerceArray(T, allocator, value.array);
-            if (comptime @hasField(@TypeOf(value), "string")) return coerce(T, allocator, std.json.Value{ .string = value.string });
-        }
-        if (@TypeOf(value) == std.json.Value) {
-            return switch (value) {
-                .string => |text| try coerceText(T, allocator, text),
-                .integer => |number| try coerceInt(T, number),
-                .float => |number| try coerceFloat(T, number),
-                .bool => |flag| try coerceBool(T, flag),
-                .null => error.UnexpectedNullField,
-                .object => |object| try coerceObject(T, allocator, object),
-                .array => |items| try coerceArray(T, allocator, items),
-                else => {
-                    std.debug.print("lower unsupported value tag {s} -> {s}\n", .{ @tagName(value), @typeName(T) });
-                    return error.UnsupportedFieldValue;
-                },
-            };
-        }
+        if (@typeInfo(T) == .optional) return try coerce(@typeInfo(T).optional.child, allocator, value);
         if (@TypeOf(value) == Node) {
             if (T == Wait) return asWait(value);
             if (T == Command) return asCommand(value);
@@ -276,15 +249,29 @@ fn coerce(comptime T: type, allocator: std.mem.Allocator, value: anytype) !T {
         };
     }
 }
-/// Lowers one schema-typed JSON document into its runtime representation.
-/// Tagged unions are selected by their `kind` field; payloads are lowered
-/// recursively, so a packet built from typed builders can be validated and
-/// serialized as ZON at the compiler boundary.
-pub fn lower(comptime T: type, allocator: std.mem.Allocator, value: std.json.Value) !T {
+// The historical packet importer accepts the original kind-tagged unions.
+fn lowerValue(comptime T: type, allocator: std.mem.Allocator, value: std.json.Value) !T {
+    if (T == std.json.Value) return value;
+    if (@typeInfo(T) == .optional) {
+        if (value == .null) return null;
+        return try lowerValue(@typeInfo(T).optional.child, allocator, value);
+    }
     return switch (value) {
+        .string => |text| coerceText(T, allocator, text),
+        .integer => |number| coerceInt(T, number),
+        .float => |number| coerceFloat(T, number),
+        .bool => |flag| coerceBool(T, flag),
+        .null => error.UnexpectedNullField,
         .object => |object| coerceObject(T, allocator, object),
-        else => error.InvalidTypedDocument,
+        .array => |array| coerceArray(T, allocator, array),
+        else => error.UnsupportedFieldValue,
     };
+}
+
+/// Import an explicitly supplied historical JSON packet.
+pub fn lower(comptime T: type, allocator: std.mem.Allocator, value: std.json.Value) !T {
+    if (value != .object) return error.InvalidTypedDocument;
+    return coerceObject(T, allocator, value.object);
 }
 
 /// Writes one typed field by wire name. Keys not present on the active

@@ -46,7 +46,7 @@ pub fn open(allocator: std.mem.Allocator, native_bytes: []const u8, packet_bytes
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(packet_bytes, &digest, .{});
     if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), destination_data.asset_sha256)) return error.Room2EventIdentityMismatch;
-    var packet = try std.json.parseFromSlice(Packet, allocator, packet_bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    var packet = try @import("zon_load").document.parse(Packet, allocator, packet_bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer packet.deinit();
     const events = &packet.value.constructor.va1_room2.events;
     events.* = try events.prepare(packet.arena.allocator());

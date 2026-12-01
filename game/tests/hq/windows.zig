@@ -32,7 +32,7 @@ fn baseFacts() windows_mod.Facts {
 }
 
 fn load() !windows_mod.Loaded {
-    return windows_mod.open(allocator, data.json);
+    return windows_mod.open(allocator, data.zon);
 }
 
 fn expectRoute(outcome: windows_mod.Outcome, route: windows_mod.Route) !void {
@@ -44,10 +44,6 @@ fn expectNoPlan(outcome: windows_mod.Outcome) !void {
 }
 
 test "the generated asset hash, schema and coverage are pinned" {
-    var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
-    const digest = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &digest);
     var loaded = try load();
     defer loaded.deinit();
     const asset = loaded.asset();

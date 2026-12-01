@@ -60,22 +60,19 @@ pub const Status = struct {
     war_stage: []const u8,
 };
 
-fn count(value: ?std.json.Value, key: []const u8) ?u32 {
-    const object = (value orelse return null).object;
-    const field = object.get(key) orelse return null;
-    return switch (field) {
-        .integer => |integer| std.math.cast(u32, integer),
-        else => null,
-    };
-}
-
-const WarStage = struct { id: []const u8, counts: ?std.json.Value = null };
+const WarCounts = struct {
+    scenarios: ?u32 = null,
+    adapter_ready: ?u32 = null,
+    accepted_dependencies: ?u32 = null,
+    canonical_story_mappings: ?u32 = null,
+};
+const WarStage = struct { id: []const u8, counts: WarCounts = .{} };
 const WarLedger = struct { stages: []const WarStage };
 
 pub const Campaign = struct {
     allocator: std.mem.Allocator,
     manifest: Manifest,
-    opening_ledger: std.json.Parsed(opening_ledger_mod.Ledger),
+    opening_ledger: @import("zon_load").Parsed(opening_ledger_mod.Ledger),
     war_scenarios: ?u32,
     war_adapter_ready: ?u32,
     war_accepted_dependencies: ?u32,
@@ -89,19 +86,21 @@ pub const Campaign = struct {
         }
         var opening_ledger = try opening_ledger_mod.open(allocator);
         errdefer opening_ledger.deinit();
-        const war = try std.json.parseFromSlice(WarLedger, allocator, war_data.json, .{ .ignore_unknown_fields = true });
+        const war = try @import("zon_load").parseFromSlice(WarLedger, allocator, war_data.zon, .{ .ignore_unknown_fields = true });
         defer war.deinit();
-        var war_scenarios: ?u32 = null;
-        var war_adapter_ready: ?u32 = null;
-        var war_accepted_dependencies: ?u32 = null;
-        var war_canonical_mappings: ?u32 = null;
-        for (war.value.stages) |stage| if (std.mem.eql(u8, stage.id, "war")) {
-            war_scenarios = count(stage.counts, "scenarios");
-            war_adapter_ready = count(stage.counts, "adapter_ready");
-            war_accepted_dependencies = count(stage.counts, "accepted_dependencies");
-            war_canonical_mappings = count(stage.counts, "canonical_story_mappings");
+        var counts: WarCounts = .{};
+        for (war.value.stages) |stage| {
+            if (std.mem.eql(u8, stage.id, "war")) counts = stage.counts;
+        }
+        return .{
+            .allocator = allocator,
+            .manifest = manifest,
+            .opening_ledger = opening_ledger,
+            .war_scenarios = counts.scenarios,
+            .war_adapter_ready = counts.adapter_ready,
+            .war_accepted_dependencies = counts.accepted_dependencies,
+            .war_canonical_mappings = counts.canonical_story_mappings,
         };
-        return .{ .allocator = allocator, .manifest = manifest, .opening_ledger = opening_ledger, .war_scenarios = war_scenarios, .war_adapter_ready = war_adapter_ready, .war_accepted_dependencies = war_accepted_dependencies, .war_canonical_mappings = war_canonical_mappings };
     }
 
     pub fn deinit(self: *Campaign) void {

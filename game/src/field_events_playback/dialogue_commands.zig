@@ -7,8 +7,7 @@ const audio_route = @import("audio_route");
 const Session = events.Session;
 const Binding = events.Binding;
 
-pub fn applyOpenFixedBox(self: *Session, binding: Binding, box_spec: native.FixedBox) !bool {
-    if (!binding.content.hasFixedBoxes()) return false;
+pub fn applyOpenFixedBox(self: *Session, box_spec: native.FixedBox) !bool {
     const box = &self.boxes[box_spec.box];
     if (box.phase != .closed) return error.FieldDialogueBusy;
     box.* = .{ .phase = .opening, .transition = 20, .fixed = .{ .x = box_spec.x, .y = box_spec.y, .w = box_spec.width, .h = box_spec.height } };
@@ -26,7 +25,7 @@ pub fn applyOpenBox(self: *Session, binding: Binding, command: native.OpenBox, o
         const actors = if (self.ordinary_actors) |*value| value else return false;
         const point = binding.interactionPosition(program.entity, actors) orelse return error.IneligibleFieldInteraction;
         self.boxes[definition.box] = .{ .phase = .opening, .transition = 20, .anchor = .{ .x = point.x + 8, .y = point.y - 24 } };
-        if (binding.content.hasFixedBoxes()) self.sound_effect = audio_route.SoundContent.window_open;
+        self.sound_effect = audio_route.SoundContent.window_open;
         return true;
     }
     if (definition.point) |anchor| {
@@ -41,7 +40,7 @@ pub fn applyOpenBox(self: *Session, binding: Binding, command: native.OpenBox, o
             }
         }
         self.boxes[definition.box] = .{ .phase = .opening, .transition = 20, .anchor = .{ .x = point.x + 8, .y = point.y - 24 } };
-        if (binding.content.hasFixedBoxes()) self.sound_effect = audio_route.SoundContent.window_open;
+        self.sound_effect = audio_route.SoundContent.window_open;
         return true;
     }
     const actor = if (definition.actor) |id| blk: {
@@ -61,7 +60,7 @@ pub fn applyOpenBox(self: *Session, binding: Binding, command: native.OpenBox, o
         break :blk queue.followers[definition.follower.?].?.position;
     };
     self.boxes[definition.box] = .{ .phase = .opening, .transition = 20, .anchor = .{ .x = actor.x + 8, .y = actor.y - 24 } };
-    if (binding.content.hasFixedBoxes()) self.sound_effect = audio_route.SoundContent.window_open;
+    self.sound_effect = audio_route.SoundContent.window_open;
     return true;
 }
 
@@ -101,7 +100,7 @@ pub fn show(self: *Session, binding: Binding, command: native.ShowText) !bool {
         if (std.mem.eql(u8, text.id, command.text)) break i;
     } else return false;
     for (binding.dialogue.texts[index].tokens) |token| switch (token.kind) {
-        .glyph, .newline, .countdown, .pace => {},
+        .glyph, .newline, .countdown, .pace, .timing, .castle_name, .recruits_needed, .levels_needed => {},
         .page => if (!binding.dialogue.allow_pages) return false,
         .player_name => if (!binding.dialogue.allow_substitution) return false,
     };

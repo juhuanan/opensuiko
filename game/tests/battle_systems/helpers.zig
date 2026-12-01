@@ -19,11 +19,9 @@ pub fn hostFixture() !*host_mod.Host {
     return host_mod.Host.init(allocator);
 }
 
-pub fn firstLiving(state: battle.State, party: bool) ?usize {
-    const start: usize = if (party) 0 else state.partyCount();
-    const end = if (party) state.partyCount() else state.partyCount() + state.enemyCount();
-    for (start..end) |index| if (state.participates(index)) return index;
-    return null;
+pub fn encounterIndex(content: battle.Content, id: []const u8) !usize {
+    for (content.encounters, 0..) |entry, index| if (std.mem.eql(u8, entry.id, id)) return index;
+    return error.MissingSourceFormation;
 }
 
 pub const Tape = struct {
@@ -72,9 +70,9 @@ pub const Fixture = struct {
 pub const RoundMode = enum { ordinary, spell, rune, unite };
 
 pub fn queueRound(state: *battle.State, mode: RoundMode) !void {
-    const first = firstLiving(state.*, true) orelse return error.NoParty;
     state.enterRoundMenu();
-    state.choose(first);
+    if (state.phase == .defeat) return error.NoParty;
+    if (state.phase == .battle_menu) state.tick(.{ .confirm = true });
     // The non-ordinary modes exercise exactly one module-owned action; every
     // other member defends so the first enemy HP change is that action and not
     // an earlier ordinary strike.  The ordinary mode keeps the full round.

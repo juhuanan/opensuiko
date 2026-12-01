@@ -127,7 +127,7 @@ pub fn eventDecisions(actors: *ordinary.State, binding: events.Binding, room: fi
     for (packet.actors) |resident| {
         if (resident.wandering != .proximity) continue;
         const slot = actors.slots[resident.slot].?;
-        if (slot.phase == .active and slot.avatar != null and !slot.avatar.?.motion.moving())
+        if (slot.phase == .active and slot.avatar != null and !ordinary.isParked(slot.avatar.?.motion) and !slot.avatar.?.motion.moving())
             proximity(ground, actors, resident, binding.animations[resident.slot], random);
     }
 }
@@ -141,6 +141,7 @@ pub fn tick(actors: *ordinary.State, binding: events.Binding, room: field.Room, 
         const slot = &actors.slots[resident.slot].?;
         if (slot.phase != .active) continue;
         const avatar = if (slot.avatar) |*value| value else continue;
+        if (ordinary.isParked(avatar.motion)) continue;
         const animation = binding.animations[resident.slot];
         if (resident.wandering) |mode| if (!avatar.motion.moving()) {
             if (slot.ground_layer == null) slot.ground_layer = ground.layerOf(slot);

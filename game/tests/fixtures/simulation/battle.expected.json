@@ -2,7 +2,7 @@
   "schema": "suikoden-simulation-trace/2",
   "id": "battle",
   "inputs": {
-    "world_sha256": "8512f58c2b966307b4544936fe938472c9d85967170443270562c44d719358fb",
+    "world_sha256": "8fc93a8be25ce92c1b110e2acd2914482e84d674cd36bbde69ab310d21ac23d9",
     "replay_sha256": "31343962f1825d7ec45ce56e52153809012f8e9e4103946d4b9d7f8b6347f9db",
     "seed": 1398098251
   },

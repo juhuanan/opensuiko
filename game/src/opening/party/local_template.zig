@@ -1,6 +1,7 @@
+const zon = @import("zon_load");
 const std = @import("std");
 
-pub const expected_sha256 = "bcfbbab864174c4aee91057b5976b7c67059251f714428aed173704f228be15d";
+pub const expected_sha256 = "c80e928a65201a027b2806d2bb3faf66dd70dcd12a74ad91e980776de23ca251";
 pub const Source = struct { file: []const u8, lba: u32, size: u32, sha256: []const u8 };
 pub const Asset = struct {
     schema: []const u8,
@@ -29,12 +30,12 @@ pub const Asset = struct {
     palette_sha256: []const u8,
 };
 
-pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Asset) {
+pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !zon.Parsed(Asset) {
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
     const hex = std.fmt.bytesToHex(digest, .lower);
     if (!std.mem.eql(u8, &hex, expected_sha256)) return error.UntrustedLocalTemplate;
-    return std.json.parseFromSlice(Asset, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    return zon.parseFromSlice(Asset, allocator, bytes, .{ .ignore_unknown_fields = true });
 }
 
 // This is a proposal for the resource owner; the caller owns all mutations.

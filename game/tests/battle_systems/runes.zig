@@ -11,8 +11,8 @@ const physical = techniques_mod.physical;
 const passive = techniques_mod.passive;
 const carry = techniques_mod.carry;
 
-const runes_json = runes_data.runes_json;
-const vectors_json = runes_data.vectors_json;
+const runes_zon = runes_data.runes_zon;
+const vectors_zon = runes_data.vectors_zon;
 
 fn field(value: std.json.Value, name: []const u8) std.json.Value {
     return value.object.get(name) orelse @panic("missing JSON field");
@@ -285,8 +285,8 @@ test "locked rune service and fragment commit boundaries" {
 test "exported JSON agrees with the Zig tables" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const runes_doc = try std.json.parseFromSlice(std.json.Value, arena.allocator(), runes_json, .{});
-    const vectors_doc = try std.json.parseFromSlice(std.json.Value, arena.allocator(), vectors_json, .{});
+    const runes_doc = try @import("zon_load").document.parse(std.json.Value, arena.allocator(), runes_zon, .{});
+    const vectors_doc = try @import("zon_load").document.parse(std.json.Value, arena.allocator(), vectors_zon, .{});
 
     try std.testing.expectEqualStrings("suikoden-battle-runes/1", field(runes_doc.value, "schema").string);
     const coverage = field(runes_doc.value, "coverage");

@@ -50,21 +50,6 @@ fn join(a: Allocator, parts: []const []const u8) ![]const u8 {
     return std.fs.path.join(a, parts);
 }
 
-fn hash(dir: Dir, io: Io, path: []const u8) !Digest {
-    const file = try dir.openFile(io, path, .{ .follow_symlinks = false, .allow_directory = false });
-    defer file.close(io);
-    var buffer: [8192]u8 = undefined;
-    var reader = file.reader(io, &buffer);
-    var chunk: [64 * 1024]u8 = undefined;
-    var sha = std.crypto.hash.sha2.Sha256.init(.{});
-    while (true) {
-        const n = try reader.interface.readSliceShort(&chunk);
-        sha.update(chunk[0..n]);
-        if (n < chunk.len) break;
-    }
-    return std.fmt.bytesToHex(sha.finalResult(), .lower);
-}
-
 fn less(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.order(u8, a, b) == .lt;
 }
@@ -84,7 +69,7 @@ fn files(a: Allocator, io: Io, dir: Dir) ![][]const u8 {
 
 fn hashes(a: Allocator, io: Io, dir: Dir, paths: []const []const u8) ![]const manifest.File {
     const result = try a.alloc(manifest.File, paths.len);
-    for (paths, result) |path, *entry| entry.* = .{ .path = path, .sha256 = try hash(dir, io, path) };
+    for (paths, result) |path, *entry| entry.* = .{ .path = path, .sha256 = try manifest.hashFile(dir, io, path) };
     return result;
 }
 
@@ -225,8 +210,8 @@ pub fn main(init: std.process.Init) !void {
         .schema = "suikoden-local-app-receipt/2",
         .status = "candidate",
         .signature = "ad-hoc; codesign --verify --deep --strict passed",
-        .executable_sha256 = try hash(app, io, "Contents/MacOS/Suikoden"),
-        .manifest_sha256 = try hash(resources, io, "bundle-manifest.zon"),
+        .executable_sha256 = try manifest.hashFile(app, io, "Contents/MacOS/Suikoden"),
+        .manifest_sha256 = try manifest.hashFile(resources, io, "bundle-manifest.zon"),
         .outside_repository_content_check = true,
         .headless_content_check = true,
         .persistence_check = "passed for all three primary and backup slots in separate processes",

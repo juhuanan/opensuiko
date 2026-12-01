@@ -2,7 +2,7 @@ const std = @import("std");
 const validation = @import("validation");
 const motion = @import("field_motion");
 const dialogue = @import("field_dialogue");
-pub const json = @import("audience_data").json;
+pub const zon = @import("audience_data").zon;
 pub const Direction = motion.Direction;
 pub const TrackCommand = motion.TrackCommand;
 pub const Track = motion.Track;
@@ -132,9 +132,11 @@ pub const Content = struct {
 fn validId(id: []const u8) !void {
     if (!validation.isAsciiId(id, 64, "_")) return error.InvalidAudienceId;
 }
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Content) {
+pub const ParsedContent = @import("zon_load").Parsed(Content);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedContent {
     if (bytes.len > 512 * 1024) return error.AudienceTooLarge;
-    const parsed = try std.json.parseFromSlice(Content, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try @import("zon_load").parseWire(Content, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

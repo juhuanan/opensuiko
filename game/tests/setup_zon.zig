@@ -9,22 +9,33 @@ const battle = @import("battle_systems");
 const battle_assets = @import("battle_systems_data");
 const package_host = @import("package_host");
 const manifest = @import("journey_manifest");
+const hq = @import("hq");
+const hq_assets = @import("hq_data");
+
+const references = @import("reference_fixtures");
 
 const inputs = .{
-    .{ events.QueueData, "field_party_queue.zon", field_assets.queues_json },
-    .{ combat.poses.Packet, "combat_systems/pose_families.zon", assets.pose_families.json },
-    .{ combat.menu.vocabulary.Packet, "combat_systems/menu_lists.zon", assets.menu_lists.json },
-    .{ combat.audio.plan.Content, "combat_systems/audio_integration.zon", assets.audio_integration.json },
-    .{ combat.streams.Asset, "combat_systems/streams.zon", assets.streams.json },
-    .{ combat.effects.Packet, "combat_systems/effect_composition.zon", assets.effect_composition.effect_composition_json },
-    .{ combat.dialogue.model.Pipeline, "combat_systems/pipeline.zon", assets.pipeline.json },
-    .{ combat.camera.Packet, "combat_systems/camera_model.zon", combat.camera.camera_json },
+    .{ events.QueueData, "field_party_queue.zon", references.field_party_queue },
+    .{ combat.poses.Packet, "combat_systems/pose_families.zon", references.pose_families },
+    .{ combat.menu.vocabulary.Packet, "combat_systems/menu_lists.zon", references.menu_lists },
+    .{ combat.audio.plan.Content, "combat_systems/audio_integration.zon", references.audio_integration },
+    .{ combat.streams.Asset, "combat_systems/streams.zon", references.streams },
+    .{ combat.effects.Packet, "combat_systems/effect_composition.zon", references.effect_composition },
+    .{ combat.dialogue.model.Pipeline, "combat_systems/pipeline.zon", references.pipeline },
+    .{ combat.camera.Packet, "src/combat_systems/camera/camera_model.zon", combat.camera.camera_json },
 };
 
 const battle_rules_inputs = .{
-    .{ battle.spells.rules.Rules, "battle_systems/spell_rules.zon", battle.spells.asset.json },
-    .{ battle.unite.catalogue.RawPacket, "battle_systems/unite_catalogue.zon", battle.unite.data.unite_catalogue_json },
-    .{ battle.outcomes.Asset, "battle_systems/outcomes.zon", battle_assets.outcomes.json },
+    .{ battle.spells.rules.Rules, "battle_systems/spell_rules.zon", references.spell_rules },
+    .{ battle.unite.catalogue.RawPacket, "battle_systems/unite_catalogue.zon", references.unite_catalogue },
+    .{ battle.outcomes.Asset, "battle_systems/outcomes.zon", references.outcomes },
+};
+
+const hq_inputs = .{
+    .{ hq.scene.Catalogue, "hq/stages.zon", references.hq_stages },
+    .{ hq.windows.Asset, "hq/recruitment_windows.zon", references.hq_windows },
+    .{ hq.roster.source.Packet, "hq/roster.zon", references.hq_roster },
+    .{ hq.services.Packet, "hq/service_callers.zon", references.hq_services },
 };
 
 fn parseReference(comptime T: type, a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(T) {
@@ -37,7 +48,7 @@ pub fn main(init: std.process.Init) !void {
     if (args.len != 2) return error.ExpectedOutputDirectory;
     var out = try std.Io.Dir.cwd().openDir(init.io, args[1], .{});
     defer out.close(init.io);
-    inline for (inputs ++ battle_rules_inputs) |input| {
+    inline for (inputs ++ battle_rules_inputs ++ hq_inputs) |input| {
         const T, const name, const bytes = input;
         const reference = try parseReference(T, a, bytes);
         defer reference.deinit();
@@ -46,6 +57,33 @@ pub fn main(init: std.process.Init) !void {
         if (std.fs.path.dirname(name)) |dir| try out.createDirPath(init.io, dir);
         try out.writeFile(init.io, .{ .sub_path = name, .data = encoded });
     }
+}
+
+test "native HQ packets match their typed source witnesses and preserve content identity" {
+    const a = std.testing.allocator;
+    const native = .{ hq_assets.stages.zon, hq_assets.recruitment_windows.zon, hq_assets.roster.zon, hq_assets.service_callers.zon };
+    inline for (hq_inputs, native) |input, bytes| {
+        const T, _, const source = input;
+        const reference = try parseReference(T, a, source);
+        defer reference.deinit();
+        const parsed = try zon.parseFromSlice(T, a, bytes, .{});
+        defer parsed.deinit();
+        try std.testing.expectEqualDeep(reference.value, parsed.value);
+    }
+    var raw_digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(references.hq_windows, &raw_digest, .{});
+    const windows_sha256 = std.fmt.bytesToHex(raw_digest, .lower);
+    try std.testing.expectEqualStrings(hq_assets.recruitment_windows.asset_sha256, &windows_sha256);
+    var identity = std.crypto.hash.sha2.Sha256.init(.{});
+    identity.update("suikoden-hq-content/1");
+    for ([_][]const u8{ references.hq_stage_plan, references.hq_stages, references.hq_windows, references.hq_roster, references.hq_services, references.hq_tablet }) |source| {
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(source, &digest, .{});
+        identity.update(&digest);
+    }
+    var digest: [32]u8 = undefined;
+    identity.final(&digest);
+    try std.testing.expectEqualStrings(hq_assets.content_sha256, &std.fmt.bytesToHex(digest, .lower));
 }
 
 test "native field and battle setup packets match their JSON references" {
@@ -71,7 +109,7 @@ test "native field and battle setup packets match their JSON references" {
         defer parsed.deinit();
         try std.testing.expectEqualDeep(reference.value, parsed.value);
     }
-    const digest = try zon.sha256HexAlloc(a, assets.pipeline.json);
+    const digest = try zon.sha256HexAlloc(a, references.pipeline);
     defer a.free(digest);
     try std.testing.expectEqualStrings(assets.pipeline.source_sha256, digest);
 }
@@ -120,4 +158,29 @@ test "native Journey manifest verifies hashes, rejects duplicates and closes the
     try tmp.dir.writeFile(io, .{ .sub_path = manifest.filename, .data = bad });
     try std.testing.expectError(error.PackageRejected, package_host.host.verifyPackage(a, io, root, false, &diagnostic));
     try std.testing.expectEqual(.manifest_malformed, diagnostic.code);
+}
+
+test "field scene contexts, dialogue, graphics and actor rosters preserve their typed records" {
+    const a = std.testing.allocator;
+    inline for (.{
+        .{ events.Context, field_assets.context, "vb6_field_context" },
+        .{ events.Context, field_assets.vaa_context, "vaa_field_context" },
+        .{ events.Context, field_assets.village_dialogue_context, "vb6_room0_dialogue_context" },
+        .{ events.Context, field_assets.village_exit_context, "vb6_room0_world_exit_context" },
+        .{ events.DialogueData, field_assets.dialogue, "field_dialogue" },
+        .{ events.DialogueData, field_assets.vaa_dialogue, "vaa_field_dialogue" },
+        .{ events.DialogueData, field_assets.village_dialogue, "field_dialogue_vb6_room0" },
+        .{ events.DialogueData, field_assets.village_exit_dialogue, "field_dialogue_vb6_room0_world_exit" },
+        .{ events.GraphicsData, field_assets.graphics, "field_party_graphics" },
+        .{ events.ordinary.Packet, field_assets.ordinary, "field_ordinary_actors" },
+        .{ events.ordinary.Packet, field_assets.village_actors, "field_ordinary_actors_vb6_room0" },
+        .{ events.ordinary.Packet, field_assets.village_dialogue_actors, "field_ordinary_actors_vb6_room0_dialogue" },
+    }) |input| {
+        const T, const bytes, const name = input;
+        const reference = try parseReference(T, a, references.fieldPacket(name));
+        defer reference.deinit();
+        const parsed = try zon.parseFromSlice(T, a, bytes, .{});
+        defer parsed.deinit();
+        try std.testing.expectEqualDeep(reference.value, parsed.value);
+    }
 }

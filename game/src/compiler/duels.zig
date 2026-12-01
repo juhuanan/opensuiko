@@ -63,7 +63,7 @@ const OverlayPin = struct {
 };
 
 /// Source pins recorded by the clut trace and the tracked reference
-/// `game/assets/duels.json`; sha256 is enforced on every compile.
+/// `kit/data/reports/game_reference/duels.json`; sha256 is enforced on every compile.
 const overlay_pins = [_]OverlayPin{
     .{
         .disc_file = "DATA/12_IKKI/PAN_TEO.BIN",

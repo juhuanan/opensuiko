@@ -10,7 +10,7 @@ fn load() !zon_load.Parsed(endings.Asset) {
 }
 
 test "asset pins all 108 source entries and the real exit/media contracts" {
-    const source = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/campaign/final/endings.json", allocator, .limited(128 * 1024));
+    const source = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "kit/data/reports/game_reference/campaign/final/endings.json", allocator, .limited(128 * 1024));
     defer allocator.free(source);
     var raw_digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(source, &raw_digest, .{});

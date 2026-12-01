@@ -40,7 +40,7 @@ pub const Session = struct {
         try package.validate();
         try state.progress.validate();
         if (std.mem.eql(u8, content.id, "region_c")) {
-            const b = try world.load(allocator, world.json);
+            const b = try world.load(allocator, world.zon);
             defer b.deinit();
             var result = try open(allocator, b.value, package, state, heading);
             errdefer result.deinit();

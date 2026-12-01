@@ -185,7 +185,7 @@ fn validReference(reference: QualifiedReference, phase: ExecutionEntry) !void {
     try validId(reference.content_id);
     try validId(reference.program_id);
     try validHash(reference.content_sha256);
-    if (!std.mem.eql(u8, reference.namespace, "suikoden-event-ir/1") or reference.entry != phase) return error.InvalidDispatchProgramReference;
+    if (!std.mem.eql(u8, reference.namespace, event_runtime.schema) or reference.entry != phase) return error.InvalidDispatchProgramReference;
 }
 
 pub fn validate(packet: Packet) !void {

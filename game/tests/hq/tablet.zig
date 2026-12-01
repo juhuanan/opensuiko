@@ -10,7 +10,7 @@ const tablet_mod = @import("hq").tablet;
 const data = @import("hq").tablet.data;
 
 const finite = std.Io.Limit.limited(8 * 1024 * 1024);
-const packet_path = "game/assets/hq/tablet.json";
+const packet_path = "game/assets/hq/tablet.zon";
 
 const Combat = struct { row: u8, id: u8, name: []const u8 };
 const EntryJson = struct {
@@ -80,9 +80,8 @@ fn readPacket(allocator: std.mem.Allocator) ![]u8 {
     return std.Io.Dir.cwd().readFileAlloc(std.testing.io, packet_path, allocator, finite);
 }
 
-fn parsePacket(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
-    return std.json.parseFromSlice(Packet, allocator, bytes, .{
-        .allocate = .alloc_always,
+fn parsePacket(allocator: std.mem.Allocator, bytes: []const u8) !@import("zon_load").Parsed(Packet) {
+    return @import("zon_load").parseFromSlice(Packet, allocator, bytes, .{
         .ignore_unknown_fields = true,
     });
 }
@@ -106,7 +105,7 @@ test "packet is the committed evidence file and matches the typed rows" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const bytes = try readPacket(allocator);
-    try std.testing.expectEqualStrings(data.tablet_sha256, &packetDigest(bytes));
+    try std.testing.expectEqualStrings(@import("hq_data").tablet.tablet_zon_sha256, &packetDigest(bytes));
     try std.testing.expectEqualStrings(data.schema, "suikoden-tablet/1");
     try std.testing.expectEqualStrings(data.version, "tablet.1");
 
@@ -172,7 +171,7 @@ test "packet is the committed evidence file and matches the typed rows" {
             try std.testing.expectEqual(@as(u8, 0xFF), typed.star_entry);
         }
     }
-    try std.testing.expectEqualStrings(data.tablet_sha256, &packetDigest(bytes));
+    try std.testing.expectEqualStrings(@import("hq_data").tablet.tablet_zon_sha256, &packetDigest(bytes));
     // the evidence packet names no image asset: this pack binds indices only
     try std.testing.expect(std.mem.indexOf(u8, bytes, ".png") == null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "textures/") == null);
@@ -534,7 +533,7 @@ test "unsupported source entries are precise, not invented" {
     }
     try std.testing.expectEqualStrings("not_assessed", data.portrait_review);
     try std.testing.expectEqualStrings("not_assessed", packet.portrait_review.status);
-    try std.testing.expect(std.mem.indexOf(u8, tablet_mod.tabletDocument(), "\"portrait_review\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tablet_mod.tabletDocument(), ".portrait_review") != null);
     // 32 absent combat profiles stay explicit absences
     var absent: u8 = 0;
     for (data.entries) |entry| {

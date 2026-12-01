@@ -96,7 +96,7 @@ fn canonicalExtra(r: *const roster.Roster, id: []const u8) party.CharacterExtra 
 }
 
 test "source packet fixes the 108/78 identity partition and twelve operations" {
-    const parsed = try packet.load(std.testing.allocator, data.json);
+    const parsed = try packet.load(std.testing.allocator, data.zon);
     defer parsed.deinit();
     const p = parsed.value;
     try std.testing.expectEqual(@as(usize, 108), p.identities.len);
@@ -115,7 +115,7 @@ test "source packet fixes the 108/78 identity partition and twelve operations" {
 }
 
 test "one-to-six active members keep the full 78-record reserve" {
-    const parsed = try packet.load(std.testing.allocator, data.json);
+    const parsed = try packet.load(std.testing.allocator, data.zon);
     defer parsed.deinit();
     const p = parsed.value;
     for (1..7) |n| {
@@ -133,7 +133,7 @@ test "one-to-six active members keep the full 78-record reserve" {
 }
 
 test "ordinary forced removal is rejected, source leave is allowed" {
-    const parsed = try packet.load(std.testing.allocator, data.json);
+    const parsed = try packet.load(std.testing.allocator, data.zon);
     defer parsed.deinit();
     const p = parsed.value;
     var fixture = try makeFixture(p, 6, p.profiles.len);
@@ -153,7 +153,7 @@ test "ordinary forced removal is rejected, source leave is allowed" {
 test "temporary departure preserves every member field and survives save/load/return" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const parsed = try packet.load(arena.allocator(), data.json);
+    const parsed = try packet.load(arena.allocator(), data.zon);
     const p = parsed.value;
     var fixture = try makeFixture(p, 6, p.profiles.len);
     var value = try roster.Roster.init(p, fixture.snapshot, &fixture.noncombatants);
@@ -184,7 +184,7 @@ test "temporary departure preserves every member field and survives save/load/re
 }
 
 test "permanent departure clears recruit/slot but preserves the record; rejoin needs recruit" {
-    const parsed = try packet.load(std.testing.allocator, data.json);
+    const parsed = try packet.load(std.testing.allocator, data.zon);
     defer parsed.deinit();
     const p = parsed.value;
     var fixture = try makeFixture(p, 6, p.profiles.len);
@@ -208,7 +208,7 @@ test "permanent departure clears recruit/slot but preserves the record; rejoin n
 }
 
 test "forced strip keeps Hero and every removed record; reload restores five" {
-    const parsed = try packet.load(std.testing.allocator, data.json);
+    const parsed = try packet.load(std.testing.allocator, data.zon);
     defer parsed.deinit();
     const p = parsed.value;
     var fixture = try makeFixture(p, 6, p.profiles.len);
@@ -230,7 +230,7 @@ test "forced strip keeps Hero and every removed record; reload restores five" {
 }
 
 test "followers and scene order are scene-only and never create roster entries" {
-    const parsed = try packet.load(std.testing.allocator, data.json);
+    const parsed = try packet.load(std.testing.allocator, data.zon);
     defer parsed.deinit();
     const p = parsed.value;
     var fixture = try makeFixture(p, 6, p.profiles.len);
@@ -253,7 +253,7 @@ test "followers and scene order are scene-only and never create roster entries" 
 }
 
 test "noncombatant recruit flags do not fabricate a combat profile" {
-    const parsed = try packet.load(std.testing.allocator, data.json);
+    const parsed = try packet.load(std.testing.allocator, data.zon);
     defer parsed.deinit();
     const p = parsed.value;
     const identity = for (p.identities) |entry| {
@@ -273,7 +273,7 @@ test "noncombatant recruit flags do not fabricate a combat profile" {
 test "knockout is a condition; gear, XP, rune and sidecar survive save/load" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const parsed = try packet.load(arena.allocator(), data.json);
+    const parsed = try packet.load(arena.allocator(), data.zon);
     const p = parsed.value;
     var fixture = try makeFixture(p, 6, p.profiles.len);
     var value = try roster.Roster.init(p, fixture.snapshot, &fixture.noncombatants);
@@ -301,7 +301,7 @@ test "knockout is a condition; gear, XP, rune and sidecar survive save/load" {
 }
 
 test "roster journal is receipt-bound, atomic and rejects stale/empty replays" {
-    const parsed = try packet.load(std.testing.allocator, data.json);
+    const parsed = try packet.load(std.testing.allocator, data.zon);
     defer parsed.deinit();
     const p = parsed.value;
     const fixture = try makeFixture(p, 6, p.profiles.len);
@@ -329,7 +329,7 @@ test "roster journal is receipt-bound, atomic and rejects stale/empty replays" {
 test "save tampering and invalid packets are refused" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const parsed = try packet.load(arena.allocator(), data.json);
+    const parsed = try packet.load(arena.allocator(), data.zon);
     const p = parsed.value;
     const fixture = try makeFixture(p, 6, p.profiles.len);
     const value = try roster.Roster.init(p, fixture.snapshot, &fixture.noncombatants);

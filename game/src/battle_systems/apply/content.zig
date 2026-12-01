@@ -373,7 +373,7 @@ pub fn findProjectile(content: Content, id: []const u8) ?usize {
 }
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Content) {
-    const parsed = try std.json.parseFromSlice(Content, allocator, bytes, .{
+    const parsed = try @import("zon_load").document.parse(Content, allocator, bytes, .{
         .ignore_unknown_fields = false,
         .allocate = .alloc_always,
     });

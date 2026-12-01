@@ -29,7 +29,7 @@ pub const PartyLayout = struct {
             .north_america_1_1 => reference,
             .europe => .{ .main_table_shift = 0x34 },
             .north_america_1_0 => .{ .main_table_shift = 0x45A4 },
-            .japan_1_1 => error.UnsupportedJapanesePartyText,
+            .japan_1_1 => error.UnsupportedJapanesePartyTables,
         };
     }
 };
@@ -104,7 +104,8 @@ pub fn readPinned(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, 
     return .{ .entry = entry, .data = data };
 }
 
-// SHA-256 covers the whole ISO file, including the PS-X EXE header.
+// Whole ISO files, including their PS-X EXE headers. Independent measurements
+// are in kit/data/reports/disc_adapter_feasibility.json.
 const profiles = [_]Profile{
     .{
         .id = .north_america_1_1,

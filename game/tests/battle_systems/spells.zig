@@ -16,8 +16,8 @@ const br = @import("battle_rules");
 
 const allocator = std.testing.allocator;
 
-fn loadRules() !std.json.Parsed(rules.Rules) {
-    return rules.load(allocator, asset.json);
+fn loadRules() !@import("zon_load").Parsed(rules.Rules) {
+    return rules.loadZon(allocator, asset.zon);
 }
 
 fn sideTarget(comptime side: plan.Side, id: u32, hp: u16, max_hp: u16) plan.Target {
@@ -106,8 +106,8 @@ test "the spell presentation dependency is typed and stays unavailable" {
     try std.testing.expectEqualStrings("spell_identity_to_presentation_frames_and_audio", dependency.required_interface);
     // No rule row may smuggle a presentation field: the asset has no frame,
     // palette, slot or audio member at all.
-    try std.testing.expect(std.mem.indexOf(u8, asset.json, "\"frames\":") == null);
-    try std.testing.expect(std.mem.indexOf(u8, asset.json, "\"palette\":") == null);
+    try std.testing.expect(std.mem.indexOf(u8, asset.zon, ".frames =") == null);
+    try std.testing.expect(std.mem.indexOf(u8, asset.zon, ".palette =") == null);
 }
 
 test "the charge thresholds are the source four rows of nine" {

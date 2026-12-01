@@ -1,19 +1,19 @@
 const zon_load = @import("zon_load");
 const std = @import("std");
 const travel = @import("chapters").middle_travel;
-const data = @import("middle_assets").travel;
+const travel_json = @import("reference_fixtures").middle_travel;
 
 const allocator = std.testing.allocator;
 
 fn load() !zon_load.Parsed(travel.Asset) {
-    return travel.open(allocator, data.json);
+    return travel.open(allocator, travel_json);
 }
 
 test "asset hash and full campaign edge census are pinned" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(travel_json, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &actual);
+    try std.testing.expectEqualStrings("28cdef9a158086a92574738cc60a619f22aaa70d2869747a04232f6a4a61f2ac", &actual);
     var parsed = try load();
     defer parsed.deinit();
     try std.testing.expectEqual(@as(usize, 1660), parsed.value.edges.len);

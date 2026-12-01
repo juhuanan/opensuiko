@@ -2,13 +2,6 @@
 const std = @import("std");
 const field_ast = @import("field_ast.zig");
 const text = @import("text.zig");
-const wire = @import("field_wire.zig");
-const object = wire.object;
-const put = wire.put;
-const array = wire.array;
-const add = wire.add;
-const str = wire.str;
-const integer = wire.integer;
 
 pub fn decodeTextTokens(allocator: std.mem.Allocator, data: []const u8, offset: usize) ![]field_ast.Token {
     var tokens: std.ArrayList(field_ast.Token) = .empty;
@@ -52,20 +45,6 @@ pub fn decodeTextTokens(allocator: std.mem.Allocator, data: []const u8, offset: 
     while (result.len > 0 and result[0].kind == .newline) result = result[1..];
     while (result.len > 0 and result[result.len - 1].kind == .newline) result = result[0 .. result.len - 1];
     return allocator.dupe(field_ast.Token, result);
-}
-
-pub fn tokenValue(allocator: std.mem.Allocator, token: field_ast.Token) !std.json.Value {
-    var value = object(allocator);
-    try put(allocator, &value, "kind", try str(allocator, @tagName(token.kind)));
-    if (token.text) |text_value| try put(allocator, &value, "text", try str(allocator, text_value));
-    if (token.value) |number| try put(allocator, &value, "value", integer(number));
-    return .{ .object = value };
-}
-
-pub fn tokensValue(allocator: std.mem.Allocator, tokens: []const field_ast.Token) !std.json.Value {
-    var values = array(allocator);
-    for (tokens) |token| try add(allocator, &values, try tokenValue(allocator, token));
-    return .{ .array = values };
 }
 
 pub const MenuPolicy = enum {
@@ -189,13 +168,21 @@ pub fn speakerName(code: u8) ?[]const u8 {
     };
 }
 
-pub fn speakerTokens(allocator: std.mem.Allocator, name: []const u8) !std.json.Value {
-    var tokens = array(allocator);
-    for (name) |ch| {
-        var token = object(allocator);
-        try put(allocator, &token, "kind", try str(allocator, "glyph"));
-        try put(allocator, &token, "text", try str(allocator, &[_]u8{ch}));
-        try add(allocator, &tokens, .{ .object = token });
+pub fn speakerTokens(allocator: std.mem.Allocator, name: []const u8) ![]field_ast.Token {
+    const bytes = try allocator.dupe(u8, name);
+    errdefer allocator.free(bytes);
+    const tokens = try allocator.alloc(field_ast.Token, bytes.len);
+    for (tokens, 0..) |*token, i| token.* = .{ .kind = .glyph, .text = bytes[i..][0..1] };
+    return tokens;
+}
+
+pub fn equalTokens(a: []const field_ast.Token, b: []const field_ast.Token) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |left, right| {
+        if (left.kind != right.kind or left.value != right.value) return false;
+        if (left.text) |bytes| {
+            if (!std.mem.eql(u8, bytes, right.text orelse return false)) return false;
+        } else if (right.text != null) return false;
     }
-    return .{ .array = tokens };
+    return true;
 }

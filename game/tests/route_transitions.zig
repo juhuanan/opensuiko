@@ -96,7 +96,7 @@ fn runCase(packet: routes.Packet, case: Case) !void {
 }
 
 test "language-neutral fixtures produce plans and typed failures" {
-    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.json");
+    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.zon");
     defer packet.deinit();
     const fixture = try loadFixture();
     defer fixture.deinit();
@@ -107,7 +107,7 @@ test "language-neutral fixtures produce plans and typed failures" {
 }
 
 test "all 25 source routes plan without reverse inference or automatic continuation" {
-    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.json");
+    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.zon");
     defer packet.deinit();
     try std.testing.expectEqual(@as(usize, 25), packet.value.routes.len);
     try std.testing.expectEqual(@as(u8, 20), packet.value.coverage.field_doorways);
@@ -139,7 +139,7 @@ test "all 25 source routes plan without reverse inference or automatic continuat
 }
 
 test "unrestricted doorways accept headings and world entrances cover two by two cells" {
-    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.json");
+    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.zon");
     defer packet.deinit();
     var story: event_runtime.StoryState = .{};
     const doorway = packet.value.route("vb6_r00_e01_to_region_b").?;
@@ -192,7 +192,7 @@ test "unrestricted doorways accept headings and world entrances cover two by two
 }
 
 test "prefix order coordinates and E7 reconstruction remain source-explicit" {
-    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.json");
+    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.zon");
     defer packet.deinit();
     const village = packet.value.route("vb6_r00_e00_to_forest_edge").?;
     try std.testing.expectEqual(@as(usize, 1), village.effects.len);
@@ -226,7 +226,7 @@ test "prefix order coordinates and E7 reconstruction remain source-explicit" {
 }
 
 test "story boundaries barrier origin and trigger failures never fall back" {
-    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.json");
+    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.zon");
     defer packet.deinit();
     const id = "vb6_r06_e07_same_room_reconstruction";
     var story: event_runtime.StoryState = .{};
@@ -248,7 +248,7 @@ test "story boundaries barrier origin and trigger failures never fall back" {
 }
 
 test "malformed references coordinates predicates and JSON fail before a plan" {
-    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.json");
+    const packet = try loadPacket("game/assets/routes/region_b_vb6_c.zon");
     defer packet.deinit();
     var story: event_runtime.StoryState = .{};
     var changed = packet.value;

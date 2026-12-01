@@ -120,7 +120,7 @@ pub fn rebind(self: Session, _: std.mem.Allocator, binding: Binding) !Session {
         const program = binding.content.program(instance.program_id).?;
         const track_branches = binding.content.tracksBranchHistory(program);
         if ((instance.execution.path != null) != track_branches) return error.InvalidEventBranchHistory;
-        instance.schema = if (track_branches) runtime.branch_state_schema else runtime.state_schema;
+        instance.schema = runtime.state_schema;
         instance.content_id = binding.content.id;
         instance.content_sha256 = binding.content.content_sha256;
         instance.program_id = program.id;

@@ -1,6 +1,7 @@
+const std = @import("std");
 const field = @import("field");
 const playback = @import("field_dialogue");
-pub const Sprite = struct { rect: field.Rect, x: i32, y: i32, width: i32, height: i32, mirror: bool = false, color: [3]u8 = .{ 255, 255, 255 } };
+pub const Sprite = struct { rect: field.Rect, x: i32, y: i32, width: i32, height: i32, mirror: bool = false, field_font: bool = false, color: [3]u8 = .{ 255, 255, 255 } };
 pub const Line = struct { x1: i32, y1: i32, x2: i32, y2: i32, red: u8 = 128, green: u8 = 128, blue: u8 = 128 };
 pub const AdditiveFill = struct { rect: field.Rect, red: u8, green: u8, blue: u8 };
 pub const SolidFill = struct { rect: field.Rect, color: [3]u8 };
@@ -54,20 +55,28 @@ pub const List = struct {
     }
 };
 pub fn glyphs(list: *List, scene: anytype, bytes: []const u8, x: i32, y: i32, selected_row: ?u8) !void {
+    return drawGlyphs(list, scene, bytes, x, y, selected_row, false);
+}
+
+fn drawGlyphs(list: *List, scene: anytype, bytes: []const u8, x: i32, y: i32, selected_row: ?u8, localized: bool) !void {
     var pen_x = x;
     var pen_y = y;
     var advance: i32 = 8;
     var row: usize = 0;
-    for (bytes) |byte| {
-        if (byte == '\n') {
+    var chars = (try std.unicode.Utf8View.init(bytes)).iterator();
+    while (chars.nextCodepointSlice()) |ch| {
+        if (ch[0] == '\n') {
             pen_x = x;
             pen_y += 12;
             row += 1;
             continue;
         }
-        const glyph = scene.glyph(byte) orelse return error.MissingOpeningGlyph;
+        const glyph = (if (comptime @hasDecl(@TypeOf(scene), "localizedGlyph"))
+            if (localized) scene.localizedGlyph(ch) else scene.fieldGlyph(ch)
+        else if (ch.len == 1) scene.glyph(ch[0]) else null) orelse return error.MissingOpeningGlyph;
         if (glyph.rect) |rect| {
             try list.sprite(rect, pen_x, pen_y - @as(i32, @intFromBool(selected_row != null and row == selected_row.?)));
+            if (comptime @hasField(@TypeOf(glyph), "field_font")) list.pieces[list.length - 1].sprite.field_font = glyph.field_font;
             advance = glyph.advance;
         }
         pen_x += advance;
@@ -75,6 +84,12 @@ pub fn glyphs(list: *List, scene: anytype, bytes: []const u8, x: i32, y: i32, se
 }
 
 pub fn dialogue(list: *List, scene: anytype, box: playback.Box, slot: usize, selected: ?u8, portrait_rect: ?field.Rect, fixed: ?field.Rect) !void {
+    return fieldDialogue(list, scene, box, slot, selected, portrait_rect, fixed, .{});
+}
+
+pub const FontSelection = struct { speaker: bool = false, body: bool = false };
+
+pub fn fieldDialogue(list: *List, scene: anytype, box: playback.Box, slot: usize, selected: ?u8, portrait_rect: ?field.Rect, fixed: ?field.Rect, localized: FontSelection) !void {
     if (box.phase == .closed) return;
     const outline: ?field.Rect = if (fixed) |rect| blk: {
         if (box.phase != .opening and box.phase != .closing) break :blk null;
@@ -100,8 +115,8 @@ pub fn dialogue(list: *List, scene: anytype, box: playback.Box, slot: usize, sel
     } else if (comptime @hasField(@TypeOf(scene), "portraits")) if (box.image) |image| for (scene.portraits) |portrait| {
         if (portrait.image == image) if (portrait.rect) |rect| try list.add(rect, if (slot == 0) 24 else 224, 86, 64, 64, slot == 0);
     };
-    if (box.text.page == 0 and box.prefix_visible > 0) try glyphs(list, scene, box.name[0..@min(box.name.len, box.prefix_visible)], content_rect.x, content_rect.y, null);
-    try glyphs(list, scene, box.text.visible(), content_rect.x, content_rect.y + @as(i32, if (box.text.page == 0 and box.name.len != 0) 12 else 0), selected);
+    if (box.text.page == 0 and box.prefix_visible > 0) try drawGlyphs(list, scene, box.name[0..@min(box.name.len, box.prefix_visible)], content_rect.x, content_rect.y, null, localized.speaker);
+    try drawGlyphs(list, scene, box.text.visible(), content_rect.x, content_rect.y + @as(i32, if (box.text.page == 0 and box.name.len != 0) 12 else 0), selected, localized.body);
 }
 
 pub fn window(list: *List, scene: anytype, rect: field.Rect) !void {

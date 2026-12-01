@@ -194,7 +194,7 @@ pub fn parseSha256(hex: []const u8) ![32]u8 {
 /// compiled constants above before it is discarded.
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !Policy {
     if (bytes.len > 64 * 1024) return error.PolicyTooLarge;
-    const parsed = try std.json.parseFromSlice(Raw, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try @import("zon_load").parseWire(Raw, allocator, bytes, .{});
     defer parsed.deinit();
     const raw = parsed.value;
 

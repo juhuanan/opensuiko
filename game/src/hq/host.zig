@@ -43,12 +43,10 @@ const mode_host = @import("host/mode.zig");
 const sidecar_host = @import("host/sidecar.zig");
 
 const hq_assets = @import("hq_data");
-const stage_data = hq_assets;
 const stages_data = hq_assets.stages;
 const windows_data = hq_assets.recruitment_windows;
 const roster_data = hq_assets.roster;
 const services_data = hq_assets.service_callers;
-const tablet_data = @import("tablet/table.zig");
 
 pub const schema = "suikoden-hq/1";
 pub const sidecar_schema = "suikoden-hq-sidecar/1";
@@ -198,7 +196,7 @@ pub const Host = struct {
         self.* = .{
             .allocator = allocator,
             .field_state = config.field_state,
-            .scenes = try scene_mod.load(allocator, stages_data.stages_json),
+            .scenes = try scene_mod.load(allocator, stages_data.zon),
             .windows = undefined,
             .roster_packet = undefined,
             .services = undefined,
@@ -210,11 +208,11 @@ pub const Host = struct {
             .service_adapter = .{ .state = config.field_state },
         };
         errdefer self.scenes.deinit();
-        self.windows = try windows_mod.open(allocator, windows_data.json);
+        self.windows = try windows_mod.open(allocator, windows_data.zon);
         errdefer self.windows.deinit();
-        self.roster_packet = try roster_mod.source.load(allocator, roster_data.json);
+        self.roster_packet = try roster_mod.source.load(allocator, roster_data.zon);
         errdefer self.roster_packet.deinit();
-        self.services = try services_mod.load(allocator, services_data.json);
+        self.services = try services_mod.load(allocator, services_data.zon);
         errdefer self.services.deinit();
         self.content_sha = try contentIdentity();
         self.content_hex = std.fmt.bytesToHex(self.content_sha.bytes, .lower);
@@ -235,26 +233,10 @@ pub const Host = struct {
 
     // -- identity -----------------------------------------------------------
 
-    /// SHA-256 over the exact committed content the host binds.  A save from a
-    /// different packet set is refused, never silently re-bound.
+    /// Source packet identity, independent of the active ZON serialization.
     fn contentIdentity() !results.Sha {
-        var hasher = std.crypto.hash.sha2.Sha256.init(.{});
-        hasher.update("suikoden-hq-content/1");
-        const parts = [_][]const u8{
-            stage_data.stage_plan_json,
-            stages_data.stages_json,
-            windows_data.json,
-            roster_data.json,
-            services_data.json,
-            tablet_data.tablet_json,
-        };
-        for (parts) |part| {
-            var digest: [32]u8 = undefined;
-            std.crypto.hash.sha2.Sha256.hash(part, &digest, .{});
-            hasher.update(&digest);
-        }
         var sha: results.Sha = .{};
-        hasher.final(&sha.bytes);
+        _ = try std.fmt.hexToBytes(&sha.bytes, hq_assets.content_sha256);
         return sha;
     }
 

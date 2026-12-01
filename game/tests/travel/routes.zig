@@ -13,7 +13,7 @@ fn read(path: []const u8) ![]u8 {
 }
 
 fn loadCatalogue() !zon_load.Parsed(edges.Packet) {
-    const bytes = try read("game/assets/travel/route_edges.json");
+    const bytes = try read("game/assets/travel/route_edges.zon");
     defer allocator.free(bytes);
     return edges.load(allocator, bytes);
 }
@@ -101,9 +101,9 @@ test "catalogue carries the derived 39-edge family" {
 }
 
 test "every accepted route-transition id is present in the catalogue" {
-    const bytes = try read("game/assets/routes/region_b_vb6_c.json");
+    const bytes = try read("game/assets/routes/region_b_vb6_c.zon");
     defer allocator.free(bytes);
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, bytes, .{});
+    const parsed = try zon_load.document.parse(std.json.Value, allocator, bytes, .{});
     defer parsed.deinit();
     const routes = parsed.value.object.get("routes").?.array.items;
     try std.testing.expectEqual(@as(usize, 25), routes.len);

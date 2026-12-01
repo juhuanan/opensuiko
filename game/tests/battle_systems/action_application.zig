@@ -68,7 +68,7 @@ const Host = struct {
 };
 
 fn loadContent(allocator: std.mem.Allocator) !std.json.Parsed(packet.Content) {
-    return packet.load(allocator, apply_mod.data.json);
+    return packet.load(allocator, apply_mod.data.zon);
 }
 
 fn runTicks(session: *apply.Session, owner: u8, until: u16) !void {
@@ -92,7 +92,7 @@ test "packet pins and record domain" {
 
     // The embedded asset must be the exact file the report pins.
     var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(apply_mod.data.json, &digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(apply_mod.data.zon, &digest, .{});
     var hex: [64]u8 = undefined;
     _ = std.fmt.bufPrint(&hex, "{x}", .{digest}) catch unreachable;
     try std.testing.expectEqualStrings(&hex, apply_mod.data.asset_sha256);

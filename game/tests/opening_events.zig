@@ -3,7 +3,7 @@ const events = @import("opening_events");
 const allocator = std.testing.allocator;
 
 test "room initialization matches 260 complete original driver cases and preserves its disabled frame pump" {
-    const content = try events.load(allocator, events.json);
+    const content = try events.load(allocator, events.zon);
     defer content.deinit();
     const Case = struct { attached_mask: u8, flag: bool, cached_cue: ?u16, programs: []const []const u8, queued: []const u16, released: []const events.ActorId, selected: []const u8, cursor: u16, active: bool, reloop: bool, cue: u16, actors: [7]events.Actor };
     const vectors = try std.json.parseFromSlice([]const Case, allocator, @embedFile("fixtures/opening_initialization.json"), .{});
@@ -63,7 +63,7 @@ test "room initialization matches 260 complete original driver cases and preserv
 }
 
 test "initialization schema migration and invalid order fail before state mutation" {
-    const content = try events.load(allocator, events.json);
+    const content = try events.load(allocator, events.zon);
     defer content.deinit();
     var invalid = content.value;
     invalid.initialization_order = null;
@@ -90,7 +90,7 @@ test "initialization schema migration and invalid order fail before state mutati
 }
 
 test "opening selected streams match 524 complete original pumps and resume at every boundary" {
-    const content = try events.load(allocator, events.json);
+    const content = try events.load(allocator, events.zon);
     defer content.deinit();
     const Tick = struct { cursor: u16, active: bool, reloop: bool, cue: ?u16, queued_cue: ?u16, released: []const events.ActorId, actors: [7]events.Actor };
     const Case = struct { program: []const u8, attached_mask: u8, cached_cue: ?u16, busy: [4]u16, ticks: [4]Tick };
@@ -131,7 +131,7 @@ test "opening selected streams match 524 complete original pumps and resume at e
 }
 
 test "opening selection, unsupported data and invalid restored cursors leave state unchanged" {
-    const content = try events.load(allocator, events.json);
+    const content = try events.load(allocator, events.zon);
     defer content.deinit();
     var state = try events.State.init(content.value);
     const initial = state;

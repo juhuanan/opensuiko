@@ -19,7 +19,7 @@ const outcomes_mod = @import("battle_systems").outcomes;
 const data = @import("battle_systems_data").outcomes;
 
 fn openPacket() !outcomes_mod.Opened {
-    return outcomes_mod.open(std.testing.allocator, data.json);
+    return outcomes_mod.open(std.testing.allocator, data.zon);
 }
 
 fn battleOf(asset: *const outcomes_mod.Asset, id: []const u8) *const outcomes_mod.Battle {
@@ -395,7 +395,7 @@ test "a boss battle with both flags set is still a defeat" {
 }
 
 test "packet refuses an unknown continuation state" {
-    const json = try std.testing.allocator.dupe(u8, data.json);
+    const json = try std.testing.allocator.dupe(u8, data.zon);
     defer std.testing.allocator.free(json);
     const old = "story_continuation_after_defeat";
     const at = std.mem.indexOf(u8, json, old) orelse unreachable;
@@ -407,7 +407,7 @@ test "packet refuses an unknown continuation state" {
 }
 
 test "packet refuses a doctored schema" {
-    const json = try std.testing.allocator.dupe(u8, data.json);
+    const json = try std.testing.allocator.dupe(u8, data.zon);
     defer std.testing.allocator.free(json);
     const needle = outcomes_mod.schema;
     const at = std.mem.indexOf(u8, json, needle) orelse unreachable;

@@ -22,7 +22,7 @@ const Loaded = struct {
 };
 
 fn load() !Loaded {
-    return .{ .content = try duel.load(allocator, duel.content_zon), .asset = try campaign.open(allocator, data.json) };
+    return .{ .content = try duel.load(allocator, duel.content_zon), .asset = try campaign.open(allocator, data.zon) };
 }
 
 fn entry(asset: campaign.Asset, id: []const u8) !campaign.Entry {
@@ -43,9 +43,9 @@ fn finish(session: *campaign.Session) !void {
 
 test "asset pins all three shared encounters and unresolved mappings" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &actual);
+    try std.testing.expectEqualStrings(data.zon_sha256, &actual);
     var loaded = try load();
     defer loaded.deinit();
     try std.testing.expectEqual(@as(usize, 3), loaded.asset.value.entries.len);

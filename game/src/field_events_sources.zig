@@ -1,3 +1,4 @@
+const zon = @import("zon_load");
 const std = @import("std");
 const field = @import("field");
 const runtime = @import("event_runtime");
@@ -65,25 +66,8 @@ pub const FieldPredicates = struct {
         }
     }
 };
-pub fn semanticEqual(a: anytype, b: @TypeOf(a)) bool {
-    return switch (@typeInfo(@TypeOf(a))) {
-        .@"struct" => |info| blk: {
-            inline for (info.field_names) |name| if (!semanticEqual(@field(a, name), @field(b, name))) break :blk false;
-            break :blk true;
-        },
-        .optional => if (a) |value| (if (b) |other| semanticEqual(value, other) else false) else b == null,
-        .array => blk: {
-            for (a, b) |value, other| if (!semanticEqual(value, other)) break :blk false;
-            break :blk true;
-        },
-        .pointer => |info| if (info.size == .slice) blk: {
-            if (a.len != b.len) break :blk false;
-            for (a, b) |value, other| if (!semanticEqual(value, other)) break :blk false;
-            break :blk true;
-        } else a == b,
-        else => std.meta.eql(a, b),
-    };
-}
+pub const semanticEqual = runtime.semanticEqual;
+
 pub const Context = struct {
     schema: []const u8,
     room: []const u8,
@@ -105,12 +89,12 @@ pub const vaa_sources: Sources = .{ .context = data.vaa_context, .events = data.
 pub const VillageDialogue = struct {
     content: runtime.Content.ParsedContent,
     exit_content: runtime.Content.ParsedContent,
-    exit_context: std.json.Parsed(Context),
-    exit_dialogue: std.json.Parsed(DialogueData),
-    context: std.json.Parsed(Context),
-    dialogue: std.json.Parsed(DialogueData),
-    actors: std.json.Parsed(ordinary.Packet),
-    animations: std.json.Parsed(HeroAnimations),
+    exit_context: zon.Parsed(Context),
+    exit_dialogue: zon.Parsed(DialogueData),
+    context: zon.Parsed(Context),
+    dialogue: zon.Parsed(DialogueData),
+    actors: zon.Parsed(ordinary.Packet),
+    animations: zon.Parsed(HeroAnimations),
     population: population.ParsedPacket,
 
     pub fn load(allocator: std.mem.Allocator) !VillageDialogue {
@@ -118,17 +102,17 @@ pub const VillageDialogue = struct {
         errdefer content.deinit();
         const exit_content = try runtime.Content.loadWire(allocator, data.village_exit_events, .{});
         errdefer exit_content.deinit();
-        const exit_context = try std.json.parseFromSlice(Context, allocator, data.village_exit_context, .{ .allocate = .alloc_always });
+        const exit_context = try zon.parseWire(Context, allocator, data.village_exit_context, .{});
         errdefer exit_context.deinit();
-        const exit_dialogue = try std.json.parseFromSlice(DialogueData, allocator, data.village_exit_dialogue, .{ .allocate = .alloc_always });
+        const exit_dialogue = try zon.parseWire(DialogueData, allocator, data.village_exit_dialogue, .{});
         errdefer exit_dialogue.deinit();
-        const context = try std.json.parseFromSlice(Context, allocator, data.village_dialogue_context, .{ .allocate = .alloc_always });
+        const context = try zon.parseWire(Context, allocator, data.village_dialogue_context, .{});
         errdefer context.deinit();
-        const dialogue = try std.json.parseFromSlice(DialogueData, allocator, data.village_dialogue, .{ .allocate = .alloc_always });
+        const dialogue = try zon.parseWire(DialogueData, allocator, data.village_dialogue, .{});
         errdefer dialogue.deinit();
-        const actors = try std.json.parseFromSlice(ordinary.Packet, allocator, data.village_dialogue_actors, .{ .allocate = .alloc_always });
+        const actors = try zon.parseFromSlice(ordinary.Packet, allocator, data.village_dialogue_actors, .{});
         errdefer actors.deinit();
-        const animations = try std.json.parseFromSlice(HeroAnimations, allocator, data.village_animations, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+        const animations = try zon.parseFromSlice(HeroAnimations, allocator, data.village_animations, .{ .ignore_unknown_fields = true });
         errdefer animations.deinit();
         const scene = try population.load(allocator, data.village_population);
         errdefer scene.deinit();
@@ -174,16 +158,16 @@ pub const VillageDialogue = struct {
 };
 
 pub const Owned = struct {
-    context: std.json.Parsed(Context),
+    context: zon.Parsed(Context),
     events: runtime.Content.ParsedContent,
     population: population.ParsedPacket,
     queues: @import("zon_load").Parsed(QueueData),
-    dialogue: std.json.Parsed(DialogueData),
-    graphics: std.json.Parsed(GraphicsData),
-    hero: std.json.Parsed(HeroAnimations),
-    ordinary_actors: ?std.json.Parsed(ordinary.Packet) = null,
+    dialogue: zon.Parsed(DialogueData),
+    graphics: zon.Parsed(GraphicsData),
+    hero: zon.Parsed(HeroAnimations),
+    ordinary_actors: ?zon.Parsed(ordinary.Packet) = null,
     dispatch_packet: ?dispatch.ParsedPacket = null,
-    dispatch_bundle: ?std.json.Parsed(DispatchBundle) = null,
+    dispatch_bundle: ?zon.Parsed(DispatchBundle) = null,
     dispatch_contents: [8]runtime.Content = undefined,
     dispatch_count: usize = 0,
     hero_sha256: [64]u8,
@@ -195,7 +179,7 @@ pub const Owned = struct {
     }
     pub fn loadSources(allocator: std.mem.Allocator, members: []const field.game_state.Member, files: Sources) !Owned {
         if (members.len == 0 or members.len > 6) return error.InvalidParty;
-        const identities = try std.json.parseFromSlice(struct { schema: []const u8, records: []const struct { id: []const u8, source_character: u8 } }, allocator, data.party, .{ .ignore_unknown_fields = true });
+        const identities = try zon.parseFromSlice(struct { schema: []const u8, records: []const struct { id: []const u8, source_character: u8 } }, allocator, data.party, .{ .ignore_unknown_fields = true });
         defer identities.deinit();
         if (!std.mem.eql(u8, identities.value.schema, "suikoden-field-event-party/1") or identities.value.records.len > 78) return error.InvalidFieldEventBinding;
         for (identities.value.records, 0..) |record, index| {
@@ -208,21 +192,21 @@ pub const Owned = struct {
                 if (std.mem.eql(u8, record.id, member.id)) break record.source_character;
             } else return error.MissingSourcePartyIdentity;
         }
-        const context = try std.json.parseFromSlice(Context, allocator, files.context, .{ .allocate = .alloc_always });
+        const context = try zon.parseWire(Context, allocator, files.context, .{});
         errdefer context.deinit();
         const events = try runtime.Content.loadWire(allocator, files.events, .{});
         errdefer events.deinit();
-        const graphics = try std.json.parseFromSlice(GraphicsData, allocator, data.graphics, .{ .allocate = .alloc_always });
+        const graphics = try zon.parseWire(GraphicsData, allocator, data.graphics, .{});
         errdefer graphics.deinit();
         try graphics.value.validate();
         var queues = try @import("zon_load").parseFromSlice(QueueData, allocator, data.queues_zon, .{});
         errdefer queues.deinit();
         queues.value.graphics = if (context.value.party_queue) graphics.value else null;
         try queues.value.validate();
-        const dialogue = try std.json.parseFromSlice(DialogueData, allocator, files.dialogue, .{ .allocate = .alloc_always });
+        const dialogue = try zon.parseWire(DialogueData, allocator, files.dialogue, .{});
         errdefer dialogue.deinit();
         try dialogue.value.validate(events.value);
-        const hero = try std.json.parseFromSlice(HeroAnimations, allocator, @import("audience_data").json, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+        const hero = try zon.parseFromSlice(HeroAnimations, allocator, @import("audience_data").zon, .{ .ignore_unknown_fields = true });
         errdefer hero.deinit();
         var selected: ?motion.Animation = null;
         if (hero.value.animations.len > 64) return error.InvalidFieldHeroAnimation;
@@ -231,12 +215,12 @@ pub const Owned = struct {
             selected = animation;
         };
         const digest = try @import("content_identity").digest(selected orelse return error.InvalidFieldHeroAnimation);
-        const actors = if (context.value.ordinary_sha256 != null) try std.json.parseFromSlice(ordinary.Packet, allocator, data.ordinary, .{ .allocate = .alloc_always }) else null;
+        const actors = if (context.value.ordinary_sha256 != null) try zon.parseFromSlice(ordinary.Packet, allocator, data.ordinary, .{}) else null;
         errdefer if (actors) |value| value.deinit();
         if (actors) |value| try value.value.validate(hero.value.animations);
         const policy = if (std.mem.eql(u8, context.value.population_id, "vb6_room6")) try dispatch.load(allocator, data.dispatch) else null;
         errdefer if (policy) |value| value.deinit();
-        const bundle = if (policy != null) try std.json.parseFromSlice(DispatchBundle, allocator, data.vb6_bundle, .{ .allocate = .alloc_always, .ignore_unknown_fields = true }) else null;
+        const bundle = if (policy != null) try zon.parseFromSlice(DispatchBundle, allocator, data.vb6_bundle, .{ .ignore_unknown_fields = true }) else null;
         errdefer if (bundle) |value| value.deinit();
         var result: Owned = .{ .context = context, .ordinary_actors = actors, .dispatch_packet = policy, .dispatch_bundle = bundle, .events = events, .population = try population.load(allocator, files.population), .queues = queues, .dialogue = dialogue, .graphics = graphics, .hero = hero, .hero_sha256 = std.fmt.bytesToHex(digest, .lower), .party = party, .count = @intCast(members.len) };
         errdefer result.population.deinit();
@@ -272,40 +256,40 @@ pub const Owned = struct {
     }
 };
 
-pub fn candidateJson(comptime T: type, init: std.process.Init, path: []const u8, ignore_unknown: bool) !std.json.Parsed(T) {
+fn candidateZon(comptime T: type, init: std.process.Init, path: []const u8, options: zon.ParseOptions) !zon.Parsed(T) {
     const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, path, init.gpa, .limited(1024 * 1024));
     defer init.gpa.free(bytes);
-    return std.json.parseFromSlice(T, init.gpa, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = ignore_unknown });
+    return zon.parseFromSlice(T, init.gpa, bytes, options);
 }
 
 // Private source candidate; the caller owns the original binding and all parsed packets.
 pub const FollowonCandidate = struct {
     content: runtime.Content.ParsedContent,
-    context: std.json.Parsed(Context),
-    dialogue: ?std.json.Parsed(DialogueData),
-    actors: std.json.Parsed(ordinary.Packet),
-    animations: std.json.Parsed(HeroAnimations),
-    policy: std.json.Parsed(dispatch.Packet),
-    bundle: std.json.Parsed(DispatchBundle),
+    context: zon.Parsed(Context),
+    dialogue: ?zon.Parsed(DialogueData),
+    actors: zon.Parsed(ordinary.Packet),
+    animations: zon.Parsed(HeroAnimations),
+    policy: dispatch.ParsedPacket,
+    bundle: zon.Parsed(DispatchBundle),
     contents: [8]runtime.Content = undefined,
     count: u8 = 0,
 
     pub fn load(init: std.process.Init, base: *const Owned, with_dialogue: bool) !FollowonCandidate {
         if (base.dispatch_packet == null or base.dispatch_bundle == null) return error.MissingFieldDispatch;
-        var content = try candidateJson(runtime.Content, init, "game/assets/events/vb6_room6_followons.json", false);
+        var content = try candidateZon(runtime.Content, init, "game/assets/events/vb6_room6_followons.zon", .{});
         errdefer content.deinit();
-        const context = try candidateJson(Context, init, if (with_dialogue) "game/assets/vb6_field_context_dialogue.json" else "game/assets/vb6_field_context_followons.json", false);
+        const context = try candidateZon(Context, init, if (with_dialogue) "game/assets/vb6_field_context_dialogue.zon" else "game/assets/vb6_field_context_followons.zon", .{});
         errdefer context.deinit();
-        const dialogue = if (with_dialogue) try candidateJson(DialogueData, init, "game/assets/field_dialogue_vb6_e7.json", false) else null;
+        const dialogue = if (with_dialogue) try candidateZon(DialogueData, init, "game/assets/field_dialogue_vb6_e7.zon", .{}) else null;
         errdefer if (dialogue) |value| value.deinit();
-        const actors = try candidateJson(ordinary.Packet, init, "game/assets/field_ordinary_actors_vb6_followons.json", false);
+        const actors = try candidateZon(ordinary.Packet, init, "game/assets/field_ordinary_actors_vb6_followons.zon", .{});
         errdefer actors.deinit();
-        const animations = try candidateJson(HeroAnimations, init, "game/assets/field_ordinary_animations_vb6.json", true);
+        const animations = try candidateZon(HeroAnimations, init, "game/assets/field_ordinary_animations_vb6.zon", .{ .ignore_unknown_fields = true });
         errdefer animations.deinit();
-        const policy = try candidateJson(dispatch.Packet, init, "game/assets/scenes/dispatch/vb6_room6_followons.json", false);
+        const policy = try candidateZon(dispatch.Packet, init, "game/assets/scenes/dispatch/vb6_room6_followons.zon", .{});
         errdefer policy.deinit();
         try dispatch.validate(policy.value);
-        const bundle = try candidateJson(DispatchBundle, init, "game/assets/scenes/events/vb6_room6_followons.json", true);
+        const bundle = try candidateZon(DispatchBundle, init, "game/assets/scenes/events/vb6_room6_followons.zon", .{ .ignore_unknown_fields = true });
         errdefer bundle.deinit();
         content.value = try content.value.prepare(content.arena.allocator());
         var result: FollowonCandidate = .{ .content = content, .context = context, .dialogue = dialogue, .actors = actors, .animations = animations, .policy = policy, .bundle = bundle };

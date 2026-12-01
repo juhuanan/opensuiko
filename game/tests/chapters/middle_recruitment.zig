@@ -43,9 +43,9 @@ const Fixture = struct {
     recruit_flags: [108]u8 = @splat(0),
 
     fn init(scratch: std.mem.Allocator, stage: stage_mod.Stage, eligible_count: usize) !Fixture {
-        const contract = try campaign.open(scratch, data.json);
-        const windows = try windows_mod.open(scratch, windows_data.json);
-        const packet = try roster_mod.source.load(scratch, roster_data.json);
+        const contract = try campaign.open(scratch, data.zon);
+        const windows = try windows_mod.open(scratch, windows_data.zon);
+        const packet = try roster_mod.source.load(scratch, roster_data.zon);
         if (eligible_count == 0 or eligible_count > packet.value.profiles.len) return error.InvalidFixture;
         var snapshot = party.Snapshot{
             .entry_id = "middle-recruit-entry",
@@ -87,9 +87,9 @@ const Fixture = struct {
 
 test "asset pins dependencies and the VB6 Maas grant witness" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &actual);
+    try std.testing.expectEqualStrings(data.zon_sha256, &actual);
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const fixture = try Fixture.init(arena.allocator(), .one, 1);
@@ -202,7 +202,7 @@ const CoverageFixture = struct {
     fn init(scratch: std.mem.Allocator) !CoverageFixture {
         var result = CoverageFixture{
             .base = try Fixture.init(scratch, .one, 1),
-            .identities = try campaign.openIdentityMap(scratch, identity_data.json),
+            .identities = try campaign.openIdentityMap(scratch, identity_data.zon),
             .items = undefined,
             .equipped = undefined,
         };

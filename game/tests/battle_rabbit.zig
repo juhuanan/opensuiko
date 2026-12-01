@@ -11,8 +11,8 @@ fn rabbitActors(alloc: std.mem.Allocator) !battle.actor_host.Bundle {
 
 fn rabbitContent(alloc: std.mem.Allocator) !battle.Content {
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.json);
-    const data = try overlay.load(alloc, overlay.json);
+    const map = try world.load(alloc, world.zon);
+    const data = try overlay.load(alloc, overlay.zon);
     var content = try data.value.view(map.value, base.value);
     content.encounters = content.encounters[4..5];
     return content;

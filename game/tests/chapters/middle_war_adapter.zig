@@ -8,7 +8,7 @@ const allocator = std.testing.allocator;
 const facts = campaign.Facts{ .story_revision = 11, .roster_digest = @splat(0x33) };
 
 fn load() !war.ParsedPacket {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/scenarios.json", allocator, .limited(war.max_json_bytes));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/scenarios.zon", allocator, .limited(war.max_json_bytes));
     defer allocator.free(bytes);
     return war.load(allocator, bytes);
 }
@@ -34,10 +34,10 @@ fn finish(adapter: *campaign.Adapter) !void {
 
 test "asset pins nine producer-v6 scenarios without accepted dependency claims" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &actual);
-    var asset = try campaign.open(allocator, data.json);
+    try std.testing.expectEqualStrings(data.zon_sha256, &actual);
+    var asset = try campaign.open(allocator, data.zon);
     defer asset.deinit();
     try std.testing.expectEqual(@as(usize, 9), asset.value.entries.len);
     try std.testing.expectEqual(@as(u8, 0), asset.value.coverage.accepted_dependencies);

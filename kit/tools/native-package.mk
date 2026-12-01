@@ -5,7 +5,7 @@
 native-package-party:
 	cp game/assets/campaign/new_game.zon "$(NATIVE_OUT)/new_game.zon"
 	mkdir "$(NATIVE_OUT)/party"
-	$(NATIVE_BUILD) compile-party-package -- assets/magic_actions/ownership_bindings.json "$(NATIVE_OUT)/party"
+	$(NATIVE_BUILD) compile-party-package -- assets/magic_actions/ownership_bindings.zon "$(NATIVE_OUT)/party"
 
 native-package-services:
 	$(NATIVE_BUILD) compile-gameplay -- --services "$(NATIVE_OUT)/services"

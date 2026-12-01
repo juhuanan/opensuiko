@@ -1,4 +1,5 @@
 //! Source-qualified village construction; caller owns entry, drawing and lifetime.
+const zon = @import("zon_load");
 const std = @import("std");
 const runtime = @import("event_runtime");
 const motion = @import("field_motion");
@@ -15,21 +16,21 @@ const InitialGround = struct {
 };
 pub const Source = struct {
     content: runtime.Content.ParsedContent,
-    packet: std.json.Parsed(ordinary.Packet),
-    animations: std.json.Parsed(Animations),
-    initial_ground: std.json.Parsed(InitialGround),
+    packet: zon.Parsed(ordinary.Packet),
+    animations: zon.Parsed(Animations),
+    initial_ground: zon.Parsed(InitialGround),
 
     pub fn load(allocator: std.mem.Allocator) !Source {
         var ground_hash: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(data.village_initial_ground, &ground_hash, .{});
-        if (!std.mem.eql(u8, &std.fmt.bytesToHex(ground_hash, .lower), "58973ba301a26c89621335ddf5b69f83d72eb13370e14d5241cd8953fcb4e324")) return error.InvalidVillageSource;
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(ground_hash, .lower), "22ee850b4f612b27cf38b760593f4645992cb8de2d074ba1991e148bb48bf0b7")) return error.InvalidVillageSource;
         const content = try runtime.Content.loadWire(allocator, data.village_initializer, .{});
         errdefer content.deinit();
-        const packet = try std.json.parseFromSlice(ordinary.Packet, allocator, data.village_actors, .{ .allocate = .alloc_always });
+        const packet = try zon.parseFromSlice(ordinary.Packet, allocator, data.village_actors, .{});
         errdefer packet.deinit();
-        const animations = try std.json.parseFromSlice(Animations, allocator, data.village_animations, .{ .allocate = .alloc_always });
+        const animations = try zon.parseFromSlice(Animations, allocator, data.village_animations, .{});
         errdefer animations.deinit();
-        const initial_ground = try std.json.parseFromSlice(InitialGround, allocator, data.village_initial_ground, .{ .allocate = .alloc_always });
+        const initial_ground = try zon.parseFromSlice(InitialGround, allocator, data.village_initial_ground, .{});
         errdefer initial_ground.deinit();
         try content.value.validate();
         try packet.value.validate(animations.value.animations);

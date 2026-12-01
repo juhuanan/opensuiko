@@ -46,7 +46,7 @@ pub const descriptorInitializerPositions_pub = descriptorInitializerPositions;
 
 pub noinline fn validate(self: *const Session, binding: Binding) !void {
     if (self.camera_push) |push| {
-        if (!binding.content.hasCameraPush() or !binding.scripted_motion or !self.selected_program or binding.room_package == null or self.alignment != null or self.activeTracks() != 0)
+        if (!binding.scripted_motion or !self.selected_program or binding.room_package == null or self.alignment != null or self.activeTracks() != 0)
             return error.InvalidCameraPushState;
         const instance = self.instance orelse return error.InvalidCameraPushState;
         const program = binding.content.program(instance.program_id) orelse return error.InvalidCameraPushState;
@@ -73,7 +73,7 @@ pub noinline fn validate(self: *const Session, binding: Binding) !void {
         if (instance.execution.wait) |wait| if (wait.kind == .camera_push) return error.InvalidCameraPushState;
     }
     if (self.field_effect) |effect| {
-        if (!binding.content.hasFieldEffects() or !binding.scripted_motion or binding.room_package == null or
+        if (!binding.scripted_motion or binding.room_package == null or
             !std.mem.eql(u8, effect.schema, "suikoden-field-effect-state/1")) return error.InvalidAreaEffectState;
         const instance = self.instance orelse return error.InvalidAreaEffectState;
         const program = binding.content.program(instance.program_id) orelse return error.InvalidAreaEffectState;
@@ -129,7 +129,7 @@ pub noinline fn validate(self: *const Session, binding: Binding) !void {
             requested = executed.command.kind;
         };
         if (self.fade_state.direction == .from_black) {
-            if (!binding.content.hasFadeIn() or requested != .fade_in or self.fade_state.level % 8 != 7 or (self.fade_state.active and (owner.execution.wait == null or owner.execution.wait.?.kind != .fade))) return error.InvalidFieldEventState;
+            if (requested != .fade_in or self.fade_state.level % 8 != 7 or (self.fade_state.active and (owner.execution.wait == null or owner.execution.wait.?.kind != .fade))) return error.InvalidFieldEventState;
         } else {
             if (requested != .fade_out) return error.InvalidFieldEventState;
             if (self.fade_state.active and (owner.execution.wait == null or owner.execution.wait.?.kind != .fade or self.fade_state.level % 8 != 0)) return error.InvalidFieldEventState;

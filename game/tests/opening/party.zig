@@ -4,8 +4,8 @@ const data = @import("opening_assets").party_setup;
 
 const allocator = std.testing.allocator;
 
-fn load() !std.json.Parsed(party.Asset) {
-    return party.open(allocator, data.json);
+fn load() !@import("zon_load").Parsed(party.Asset) {
+    return party.open(allocator, data.zon);
 }
 
 fn operation(asset: party.Asset, id: []const u8) !party.Operation {
@@ -17,7 +17,7 @@ fn operation(asset: party.Asset, id: []const u8) !party.Operation {
 
 test "asset hash and canonical empty recruitment baseline are pinned" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
     try std.testing.expectEqualStrings(data.asset_sha256, &actual);
     var parsed = try load();

@@ -452,10 +452,10 @@ pub fn validateAsset(asset: *const Asset) !void {
 }
 
 pub fn parseAsset(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Asset) {
-    const parsed = try zon_load.parseWire(Asset, allocator, bytes, .{});
+    const parsed = try zon_load.document.parse(Asset, allocator, bytes, .{ .allocate = .alloc_always });
     errdefer parsed.deinit();
     try validateAsset(&parsed.value);
-    return parsed;
+    return .{ .arena = parsed.arena, .value = parsed.value };
 }
 
 fn checkLoaded(scene_data: *const SceneData, loaded: Loaded) !void {

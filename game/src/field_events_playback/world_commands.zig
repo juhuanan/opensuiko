@@ -12,7 +12,7 @@ const Session = events.Session;
 const Binding = events.Binding;
 
 fn applyCameraPush(self: *Session, binding: Binding, request: runtime.camera_push.Request, origin: u16) !bool {
-    if (!binding.content.hasCameraPush() or !binding.scripted_motion or !self.selected_program or !self.initialization_done or binding.room_package == null)
+    if (!binding.scripted_motion or !self.selected_program or !self.initialization_done or binding.room_package == null)
         return false;
     if (self.camera_push != null or self.alignment != null or self.activeTracks() != 0 or
         (self.scripted_camera != null and self.scripted_camera.?.pan != null)) return error.FieldEventBusy;
@@ -22,7 +22,7 @@ fn applyCameraPush(self: *Session, binding: Binding, request: runtime.camera_pus
 }
 
 fn applyWheel(self: *Session, binding: Binding, action: native.WheelAction, state: *field.State) !bool {
-    if (!binding.content.hasWheelMotion() or !self.initialization_done or binding.room_package == null) return false;
+    if (!self.initialization_done or binding.room_package == null) return false;
     if (state.wheel_state == null and action == .turn) state.wheel_state = .{};
     const wheel = if (state.wheel_state) |*present| present else return error.MissingWheelState;
     if (wheel.clock.phase != null) return error.WheelStillActive;
@@ -38,7 +38,7 @@ fn applyWheel(self: *Session, binding: Binding, action: native.WheelAction, stat
 }
 
 fn applyFieldEffect(self: *Session, binding: Binding, command: native.FieldEffect, origin: u16) !bool {
-    if (!self.initialization_done or binding.room_package == null or !binding.content.hasFieldEffects()) return false;
+    if (!self.initialization_done or binding.room_package == null) return false;
     if (self.field_effect) |effect| if (effect.model.clock.callback != null) return error.FieldEffectStillActive;
     self.field_effect = .{
         .command = origin,
@@ -136,8 +136,7 @@ fn enterWorld(self: *Session, binding: Binding, destination: native.WorldEntry, 
     return true;
 }
 
-fn applyMoneyEdit(binding: Binding, operation: native.MoneyEdit, state: *field.State) bool {
-    if (!binding.content.isCampaign()) return false;
+fn applyMoneyEdit(operation: native.MoneyEdit, state: *field.State) bool {
     switch (operation) {
         .add => |amount| {
             // Known source divergence: field opcode 0x4C operation 3 uses an
@@ -159,8 +158,7 @@ fn applyMoneyEdit(binding: Binding, operation: native.MoneyEdit, state: *field.S
     return true;
 }
 
-fn applyTileVariant(binding: Binding, operation: native.TileVariant, state: *field.State) bool {
-    if (!binding.content.isCampaign()) return false;
+fn applyTileVariant(operation: native.TileVariant, state: *field.State) bool {
     const variant = &state.tile_variants[operation.slot];
     switch (operation.change) {
         .increment => variant.* +%= 1,
@@ -173,7 +171,7 @@ fn applyTileVariant(binding: Binding, operation: native.TileVariant, state: *fie
 
 pub noinline fn apply(self: *Session, binding: Binding, operation: native.Operation, origin: u16, state: *field.State) !bool {
     switch (operation) {
-        .hide_hero => return binding.content.hasHeroVisibility() and self.initialization_done and !self.hero.moving(),
+        .hide_hero => return self.initialization_done and !self.hero.moving(),
         .align_hero => |point| self.alignment = try motion.Alignment.start(self.hero.x, self.hero.y, point.x, point.y),
         .place_hero => |point| return applyPlaceHero(self, binding, point, state),
         .spawn_actor => |id| return actor_commands.applySpawnActor(self, binding, id),
@@ -190,7 +188,7 @@ pub noinline fn apply(self: *Session, binding: Binding, operation: native.Operat
         .descriptor_flags => return actor_commands.applyDescriptorFlags(self, binding, origin),
         .queue_glyphs_a => return actor_commands.applyQueueGlyphs(self, binding, true),
         .queue_glyphs_b => return actor_commands.applyQueueGlyphs(self, binding, false),
-        .open_fixed_box => |box| return dialogue_commands.applyOpenFixedBox(self, binding, box),
+        .open_fixed_box => |box| return dialogue_commands.applyOpenFixedBox(self, box),
         .open_box => |box| return dialogue_commands.applyOpenBox(self, binding, box, origin),
         .close_box => |slot| return dialogue_commands.applyCloseBox(self, slot),
         .start_or_wait_dialogue, .speaker => return dialogue_commands.applyDialoguePrefix(self, binding, origin),
@@ -198,7 +196,7 @@ pub noinline fn apply(self: *Session, binding: Binding, operation: native.Operat
         .choice => |choice| return dialogue_commands.applyChoice(self, choice.box),
         .camera_push => |request| return applyCameraPush(self, binding, request, origin),
         .set_camera => |point| {
-            if (!binding.content.hasFadeIn() or !self.initialization_done) return false;
+            if (!self.initialization_done) return false;
             self.scripted_camera = .{ .scroll = .{ .x = point.x, .y = point.y }, .absolute = true };
         },
         .pan => |pan| return applyPan(self, binding, pan),
@@ -214,17 +212,17 @@ pub noinline fn apply(self: *Session, binding: Binding, operation: native.Operat
         .source_area_command => return false,
         .field_effect => |effect| return applyFieldEffect(self, binding, effect, origin),
         .show_prop => |prop| {
-            if (!binding.content.hasProps() or binding.room_package == null) return false;
+            if (binding.room_package == null) return false;
             state.shown_props |= @as(u64, 1) << prop;
         },
         .scenery => |mutation| {
-            if (!binding.content.hasSceneryMutations() or !self.initialization_done) return false;
+            if (!self.initialization_done) return false;
             const package = binding.room_package orelse return false;
             try package.rooms[state.room].mutateScenery(&state.room_scenery, mutation);
         },
         .area_action => |action| return applyAreaAction(binding, action, state),
         .fade_in => {
-            if (!self.initialization_done or !binding.content.hasFadeIn()) return false;
+            if (!self.initialization_done) return false;
             try self.fade_state.requestIn();
             if (self.hero_descriptor_state) |*retained| retained.tint_word = 0x80;
         },
@@ -232,14 +230,13 @@ pub noinline fn apply(self: *Session, binding: Binding, operation: native.Operat
             if (!self.initialization_done) return false;
             try self.fade_state.request();
         },
-        .tile_variant => |variant| return applyTileVariant(binding, variant, state),
+        .tile_variant => |variant| return applyTileVariant(variant, state),
         .enter_room => |entry| return enterRoom(self, binding, entry, state),
         .enter_world => |destination| return enterWorld(self, binding, destination, state),
         .auto_route => |route| {
-            if (!binding.content.isCampaign()) return false;
             state.auto_route_id = route;
         },
-        .money_edit => |edit| return applyMoneyEdit(binding, edit, state),
+        .money_edit => |edit| return applyMoneyEdit(edit, state),
         .grant_item => {}, // The pump commits staged inventory and story writes together.
         .request_area_party_prefix => |prefix| return actor_commands.applyRequestAreaPartyPrefix(self, prefix),
         .party_restore, .recruit_toggle, .recruit_mark_loaded => {},
@@ -250,11 +247,9 @@ pub noinline fn apply(self: *Session, binding: Binding, operation: native.Operat
         .world_mode, .soul_eater_advance, .story_or, .story_andnot, .sequence_input => {},
         .wheel => |action| return applyWheel(self, binding, action, state),
         .open_service => |request| {
-            if (!binding.content.isCampaign()) return false;
             state.pending_service = .{ .kind = request.facility, .id = request.id, .shop_items = request.shop_items };
         },
         .special_checkpoint => |checkpoint| {
-            if (!binding.content.isCampaign()) return false;
             state.pending_checkpoint = .{ .selector = checkpoint.selector, .code = checkpoint.code };
         },
         .inn_stay => {},

@@ -147,7 +147,7 @@ test "snapshot round-trips and a changed revision or closure is refused" {
 
 test "a substituted graph is refused by its file digest" {
     const allocator = testing.allocator;
-    const mutated = try allocator.dupe(u8, world_graph_mod.content_json);
+    const mutated = try allocator.dupe(u8, world_graph_mod.content_zon);
     defer allocator.free(mutated);
     // Flip one byte of the first node id: the file digest must no longer match.
     const marker = "scene:vaa_room2";
@@ -161,7 +161,7 @@ test "a substituted graph is refused by its file digest" {
 
 test "a row edit that keeps the file digest cannot fake the body digest" {
     const allocator = testing.allocator;
-    const mutated = try allocator.dupe(u8, world_graph_mod.content_json);
+    const mutated = try allocator.dupe(u8, world_graph_mod.content_zon);
     defer allocator.free(mutated);
     // Change one node label but leave body_sha256 as generated: the graph still
     // decodes, so only the body digest can catch it.
@@ -263,7 +263,7 @@ test "canonical cue commands resolve to packaged streams" {
 }
 
 test "the runtime graph carries no source pointer or development-tree path" {
-    const text = world_graph_mod.content_json;
+    const text = world_graph_mod.content_zon;
     try testing.expect(std.mem.indexOf(u8, text, "\"0x80") == null);
     try testing.expect(std.mem.indexOf(u8, text, "/Users/") == null);
     try testing.expect(std.mem.indexOf(u8, text, "kit/work") == null);

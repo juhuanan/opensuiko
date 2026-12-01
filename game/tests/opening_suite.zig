@@ -1,7 +1,6 @@
-//! Consolidated opening-sequence and canonical-package tests.
+//! Opening-sequence component tests.
 
 comptime {
-    _ = @import("canonical_package.zig");
     _ = @import("opening/area_host.zig");
     _ = @import("opening/audio.zig");
     _ = @import("opening/battles.zig");

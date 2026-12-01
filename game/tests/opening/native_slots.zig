@@ -93,7 +93,7 @@ test "receipt replay and invalid snapshot are rejected" {
 
 test "source metadata loads exact names resource ordering and constructor countdowns" {
     const data = @import("opening_assets").native_slots;
-    const asset = try slots.load(std.testing.allocator, data.slots_json);
+    const asset = try slots.load(std.testing.allocator, data.slots_zon);
     defer asset.deinit();
     const room = try asset.value.context(1, 1, &.{});
     var owner: slots.Owner = .{};
@@ -108,13 +108,13 @@ test "source metadata loads exact names resource ordering and constructor countd
 
 test "metadata byte identity rejects tampered names and resource references" {
     const data = @import("opening_assets").native_slots;
-    const bytes = try std.testing.allocator.dupe(u8, data.slots_json);
+    const bytes = try std.testing.allocator.dupe(u8, data.slots_zon);
     defer std.testing.allocator.free(bytes);
     const name = std.mem.indexOf(u8, bytes, "Gremio").?;
     bytes[name] = 'X';
     try std.testing.expectError(error.StaleNativeSlotAsset, slots.load(std.testing.allocator, bytes));
-    @memcpy(bytes, data.slots_json);
-    const resource = std.mem.indexOf(u8, bytes, "\"id\": 261").?;
+    @memcpy(bytes, data.slots_zon);
+    const resource = std.mem.indexOf(u8, bytes, ".id = 261").?;
     bytes[resource + 6] = '9';
     try std.testing.expectError(error.StaleNativeSlotAsset, slots.load(std.testing.allocator, bytes));
 }

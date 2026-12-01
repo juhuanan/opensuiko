@@ -286,7 +286,7 @@ fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag
                 resource.path,
                 "resource id \"{s}\" is not known to this runtime",
                 .{resource.id},
-                "regenerate the manifest from game/assets/package_host/resources.json; the runtime never opens an undeclared resource type",
+                "regenerate the manifest from game/assets/package_host/resources.zon; the runtime never opens an undeclared resource type",
             );
         if (!std.mem.eql(u8, spec.path, resource.path))
             return diag.fail(
@@ -403,7 +403,7 @@ fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
 
 fn checkNotice(bytes: []const u8, subject: []const u8, diag: *Diagnostic) !void {
     if (!std.unicode.utf8ValidateSlice(bytes))
-        return diag.fail(.notice_invalid, subject, "notice is not valid UTF-8 text", .{}, "restore the notice declared by the bundle manifest");
+        return diag.fail(.notice_invalid, subject, "notice is not valid UTF-8 text", .{}, "restore the package notice from game/assets/package_host/NOTICE.txt");
     const required = [_][]const u8{ "Konami", "private", "provenance" };
     for (required) |token| {
         if (!containsIgnoreCase(bytes, token))
@@ -412,7 +412,7 @@ fn checkNotice(bytes: []const u8, subject: []const u8, diag: *Diagnostic) !void 
                 subject,
                 "notice does not state \"{s}\"",
                 .{token},
-                "restore the notice declared by the bundle manifest",
+                "restore the package notice from game/assets/package_host/NOTICE.txt",
             );
     }
 }
@@ -725,12 +725,10 @@ pub fn open(backing: std.mem.Allocator, io: std.Io, root: []const u8, options: O
     errdefer arena.deinit();
     const allocator = arena.allocator();
 
-    const table = std.json.parseFromSliceLeaky(Table, allocator, data.resources_json, .{
-        .allocate = .alloc_always,
-    }) catch |err|
-        return diag.fail(.table_invalid, "embedded resources.json", "runtime resource table is invalid ({s})", .{@errorName(err)}, "this is a runtime build defect; rebuild the game");
+    const table = zon.parseFromSliceLeaky(Table, allocator, data.resources_zon, .{}) catch |err|
+        return diag.fail(.table_invalid, "embedded resources.zon", "runtime resource table is invalid ({s})", .{@errorName(err)}, "this is a runtime build defect; rebuild the game");
     if (!std.mem.eql(u8, table.schema, "suikoden-content-resource-table/1"))
-        return diag.fail(.table_invalid, "embedded resources.json", "runtime resource table schema is not supported", .{}, "this is a runtime build defect; rebuild the game");
+        return diag.fail(.table_invalid, "embedded resources.zon", "runtime resource table schema is not supported", .{}, "this is a runtime build defect; rebuild the game");
     for (table.resources) |entry| {
         if (entry.check == .json_schema and entry.schemas.len == 0)
             return diag.fail(.table_invalid, entry.path, "JSON resource has no supported schema list", .{}, "this is a runtime build defect; rebuild the game");

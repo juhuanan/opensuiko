@@ -20,11 +20,10 @@ test "native New Game seed cannot be attached to an unrelated field package" {
 test "both source world rules load from native ZON with fixture parity" {
     const world = @import("world");
     const allocator = std.testing.allocator;
-    for ([_][]const u8{ world.json, world.json_c }) |reference| {
+    const sources = @import("reference_fixtures");
+    for ([_][]const u8{ sources.world_b, sources.world_c }, [_][]const u8{ world.zon, world.zon_c }) |reference, native| {
         const legacy = try world.load(allocator, reference);
         defer legacy.deinit();
-        const native = try std.fmt.allocPrint(allocator, "{f}", .{std.zon.fmt(legacy.value, .{})});
-        defer allocator.free(native);
         const loaded = try world.load(allocator, native);
         defer loaded.deinit();
         try std.testing.expectEqualDeep(legacy.value, loaded.value);

@@ -199,7 +199,7 @@ pub const Geometry = struct {
         errdefer self.arena.deinit();
         const arena = self.arena.allocator();
 
-        const json = try std.json.parseFromSliceLeaky(JsonAsset, arena, bytes, .{
+        const json = try @import("zon_load").document.parseLeaky(JsonAsset, arena, bytes, .{
             .ignore_unknown_fields = true,
             .allocate = .alloc_always,
         });

@@ -1,11 +1,12 @@
 const std = @import("std");
 const catalog = @import("catalog.zig");
+const japanese = @import("japanese_text.zig");
 const disc = @import("disc.zig");
 const ps1 = @import("ps1_release.zig");
 const Rules = @import("inn_content").Rules;
 
 pub const disc_path = ps1.vb6_path;
-pub const Text = enum { english, japanese_unmapped };
+pub const Text = enum { english, japanese };
 const na11 = ps1.vb6Pin(.north_america_1_1);
 const na10 = ps1.vb6Pin(.north_america_1_0);
 pub const max_overlay_size = @max(na11.size, na10.size, ps1.vb6Pin(.japan_1_1).size);
@@ -13,7 +14,7 @@ pub const max_overlay_size = @max(na11.size, na10.size, ps1.vb6Pin(.japan_1_1).s
 fn textForRelease(release: ps1.Id) Text {
     return switch (release) {
         .north_america_1_1, .north_america_1_0, .europe => .english,
-        .japan_1_1 => .japanese_unmapped,
+        .japan_1_1 => .japanese,
     };
 }
 
@@ -102,16 +103,24 @@ pub fn extract(arena: std.mem.Allocator, data: []const u8) !Rules {
 }
 
 pub fn rulesForText(arena: std.mem.Allocator, data: []const u8, layout: Layout, text: Text) !Rules {
-    switch (text) {
-        .english => {},
-        .japanese_unmapped => return error.UnsupportedJapaneseInnText,
-    }
-    var labels = std.mem.splitScalar(u8, try decodeText(arena, data[layout.choices_offset..]), '\n');
+    const choice_data = data[layout.choices_offset..];
+    const funds_data = data[layout.insufficient_funds_offset..];
+    const choices = switch (text) {
+        .english => try decodeText(arena, choice_data),
+        .japanese => try japanese.decode(arena, choice_data[0..@min(choice_data.len, Rules.max_text_bytes + 1)], .compact),
+    };
+    var labels = std.mem.splitScalar(u8, choices, '\n');
     const stay = labels.next() orelse return error.UnsupportedInnChoices;
     const decline = labels.next() orelse return error.UnsupportedInnChoices;
     const save = labels.next() orelse return error.UnsupportedInnChoices;
-    if (!std.mem.eql(u8, stay, "Stay") or !std.mem.eql(u8, decline, "Don't stay") or
-        !std.mem.eql(u8, save, "Save") or labels.next() != null) return error.UnsupportedInnChoices;
+    const expected: [3][]const u8 = switch (text) {
+        .english => .{ "Stay", "Don't stay", "Save" },
+        .japanese => .{ "「泊まる」", "「泊まらない」", "「セーブする」" },
+    };
+    for ([3][]const u8{ stay, decline, save }, expected) |actual, want| {
+        if (!std.mem.eql(u8, actual, want)) return error.UnsupportedInnChoices;
+    }
+    if (labels.next() != null) return error.UnsupportedInnChoices;
 
     const rules: Rules = .{
         .schema = Rules.schema_id,
@@ -119,7 +128,10 @@ pub fn rulesForText(arena: std.mem.Allocator, data: []const u8, layout: Layout, 
         .npc = "innkeeper",
         .price_per_member = layout.pricePerMember(),
         .choices = .{ stay, decline },
-        .insufficient_funds = try decodeText(arena, data[layout.insufficient_funds_offset..]),
+        .insufficient_funds = switch (text) {
+            .english => try decodeText(arena, funds_data),
+            .japanese => try japanese.decode(arena, funds_data[0..@min(funds_data.len, 2 * (Rules.max_text_bytes + 1))], .little_endian_u16),
+        },
     };
     try rules.validate();
     return rules;
@@ -191,7 +203,17 @@ test "PS1 inn inspects the shared service before applying a text decoder" {
     const layout = try inspect(&data);
     try std.testing.expectEqual(@as(u16, 150), layout.pricePerMember());
     try std.testing.expectEqual(@as(usize, 0x2d0), layout.choices_offset);
-    try std.testing.expectError(error.UnsupportedJapaneseInnText, rulesForText(std.testing.allocator, &data, layout, textForRelease(.japan_1_1)));
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try std.testing.expectError(error.UnsupportedInnChoices, rulesForText(arena.allocator(), &data, layout, textForRelease(.japan_1_1)));
+    // Compact choices and a wide funds message come through different pointers.
+    const labels = [_]u8{ 0xdf, 2, 5, 0x64, 0x70, 0xe0, 0x0e, 0xdf, 2, 5, 0x64, 0x6e, 0x5a, 0x47, 0xe0, 0x0e, 0xdf, 0xa3, 0xdc, 0xd4, 0x52, 0x70, 0xe0, 0 };
+    @memcpy(data[layout.choices_offset..][0..labels.len], &labels);
+    data[layout.insufficient_funds_offset..][0..4].* = .{ 0x0b, 1, 0, 0 };
+    const rules = try rulesForText(arena.allocator(), &data, layout, .japanese);
+    try std.testing.expectEqualStrings("「泊まらない」", rules.choices[1]);
+    try std.testing.expectEqualStrings("金", rules.insufficient_funds);
+    try std.testing.expectEqual(@as(u16, 150), rules.price_per_member);
     data[0x120] ^= 1;
     try std.testing.expectError(error.UnsupportedInnScript, inspect(&data));
 }

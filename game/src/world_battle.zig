@@ -9,8 +9,8 @@ const battle_systems = @import("battle_systems");
 const techniques_mod = battle_systems.techniques;
 const outcomes_mod = battle_systems.outcomes;
 const battle_host = battle_systems.host;
-pub const json = @import("world_battle_data").json;
-pub const json_c = @import("world_battle_data").json_c;
+pub const zon = @import("world_battle_data").zon;
+pub const zon_c = @import("world_battle_data").zon_c;
 
 pub const Data = struct {
     presentation: ?battle.world_art.Data = null,

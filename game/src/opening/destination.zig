@@ -4,7 +4,7 @@ const ground = @import("travel").ground;
 const field_actors = @import("field_actors");
 const event_runtime = @import("event_runtime");
 const field_events = @import("field_events");
-const motion = @import("opening_audience");
+const motion = @import("field_motion");
 const scene_population = @import("scene_population");
 const field = @import("field");
 
@@ -514,11 +514,11 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8, geometry_bytes: []c
     std.crypto.hash.sha2.Sha256.hash(geometry_bytes, &digest, .{});
     const ground_hex = std.fmt.bytesToHex(digest, .lower);
     if (!std.mem.eql(u8, &ground_hex, ground_asset_sha256)) return error.InvalidDestinationGroundDigest;
-    var parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    var parsed = try @import("zon_load").document.parse(Asset, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     const a = &parsed.value;
     if (!std.mem.eql(u8, a.schema, schema) or a.content_sha256.len != 64 or
-        !std.mem.eql(u8, a.ground_sha256, ground_asset_sha256) or a.ground_rooms.len != 5 or
+        !std.mem.eql(u8, a.ground_sha256, "2ca2f3dc914ab478a9c325039c7e2041c7da732433ef7eef98c997658b1d3658") or a.ground_rooms.len != 5 or
         !std.mem.eql(u8, a.ground_rooms[0].id, "vaa_room_0") or a.ground_rooms[0].sha256.len != 64 or
         !std.mem.eql(u8, a.ground_rooms[1].id, "vaa_room_10") or a.ground_rooms[1].sha256.len != 64 or
         !std.mem.eql(u8, a.ground_rooms[2].id, "va1_room_0") or a.ground_rooms[2].sha256.len != 64 or

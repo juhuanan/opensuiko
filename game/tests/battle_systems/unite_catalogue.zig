@@ -235,7 +235,7 @@ test "ordinals are one-based and resolve to the same record" {
 
 test "embedded packet digest matches the data module" {
     var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(unite_data.unite_catalogue_json, &digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(@import("reference_fixtures").unite_catalogue, &digest, .{});
     var text: [64]u8 = undefined;
     const hex = std.fmt.bufPrint(&text, "{x}", .{&digest}) catch unreachable;
     try std.testing.expectEqualStrings(unite_data.unite_catalogue_file_sha256, hex);
@@ -688,9 +688,9 @@ test "target reaction waits cover the selected source scripts and reject invalid
     const expected = [_]?u16{ 38, 22, 21, 21, 36, 22, 38, 22, 73, null, 37, 22, 22, 22, 34, null, 35, null, 54, 21, 21, 22, 22, 22, 22, null, 32, 110, 73, null, null, 37 };
     for (cat.records, expected) |record, updates| try std.testing.expectEqual(updates, record.target_reaction_updates);
     const needle = "\"target_reaction_updates\": 38";
-    const offset = std.mem.indexOf(u8, unite_data.unite_catalogue_json, needle).?;
+    const offset = std.mem.indexOf(u8, @import("reference_fixtures").unite_catalogue, needle).?;
     for ([_]u16{ 0, 1001 }) |updates| {
-        const invalid = try std.fmt.allocPrint(std.testing.allocator, "{s}\"target_reaction_updates\": {d}{s}", .{ unite_data.unite_catalogue_json[0..offset], updates, unite_data.unite_catalogue_json[offset + needle.len ..] });
+        const invalid = try std.fmt.allocPrint(std.testing.allocator, "{s}\"target_reaction_updates\": {d}{s}", .{ @import("reference_fixtures").unite_catalogue[0..offset], updates, @import("reference_fixtures").unite_catalogue[offset + needle.len ..] });
         defer std.testing.allocator.free(invalid);
         try std.testing.expectError(error.InvalidCatalogueEffect, unite_mod.Catalogue.init(std.testing.allocator, invalid));
     }
@@ -775,14 +775,14 @@ test "Unite hit gates select the command owner or the source member ordinal" {
 
 test "Unite catalogue rejects missing or malformed hit actor bindings" {
     const needle = "\"hit_actor\": {\n    \"kind\": \"command_owner\",\n    \"member\": null\n   }";
-    const offset = std.mem.indexOf(u8, unite_data.unite_catalogue_json, needle).?;
+    const offset = std.mem.indexOf(u8, @import("reference_fixtures").unite_catalogue, needle).?;
     for ([_][]const u8{
         "\"hit_actor\": null",
         "\"hit_actor\": {\"kind\": \"member\", \"member\": null}",
         "\"hit_actor\": {\"kind\": \"member\", \"member\": 2}",
         "\"hit_actor\": {\"kind\": \"command_owner\", \"member\": 0}",
     }) |replacement| {
-        const invalid = try std.fmt.allocPrint(std.testing.allocator, "{s}{s}{s}", .{ unite_data.unite_catalogue_json[0..offset], replacement, unite_data.unite_catalogue_json[offset + needle.len ..] });
+        const invalid = try std.fmt.allocPrint(std.testing.allocator, "{s}{s}{s}", .{ @import("reference_fixtures").unite_catalogue[0..offset], replacement, @import("reference_fixtures").unite_catalogue[offset + needle.len ..] });
         defer std.testing.allocator.free(invalid);
         try std.testing.expectError(error.InvalidCatalogueEffect, unite_mod.Catalogue.init(std.testing.allocator, invalid));
     }

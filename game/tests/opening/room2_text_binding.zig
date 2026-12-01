@@ -41,7 +41,7 @@ test "stale observations and invalid snapshots leave both owners unchanged" {
 }
 
 test "verified source binds exact Ted custom image and body entries" {
-    var opened = try source.open(std.testing.allocator, native_data.slots_json, destination_data.json);
+    var opened = try source.open(std.testing.allocator, native_data.slots_zon, destination_data.zon);
     defer opened.deinit();
     const bound = try opened.bind("Hero", 2, 71);
     try std.testing.expectEqual(@as(u64, 71), bound.context.generation);
@@ -58,18 +58,18 @@ test "verified source binds exact Ted custom image and body entries" {
 
 test "both source byte identities reject tampering" {
     const allocator = std.testing.allocator;
-    const packet = try allocator.dupe(u8, destination_data.json);
+    const packet = try allocator.dupe(u8, destination_data.zon);
     defer allocator.free(packet);
     packet[0] ^= 1;
-    try std.testing.expectError(error.InvalidRoom2PacketDigest, source.open(allocator, native_data.slots_json, packet));
-    const native = try allocator.dupe(u8, native_data.slots_json);
+    try std.testing.expectError(error.InvalidRoom2PacketDigest, source.open(allocator, native_data.slots_zon, packet));
+    const native = try allocator.dupe(u8, native_data.slots_zon);
     defer allocator.free(native);
     native[0] ^= 1;
-    try std.testing.expectError(error.StaleNativeSlotAsset, source.open(allocator, native, destination_data.json));
+    try std.testing.expectError(error.StaleNativeSlotAsset, source.open(allocator, native, destination_data.zon));
 }
 
 test "bind rejects post-open token and identity mutation" {
-    var opened = try source.open(std.testing.allocator, native_data.slots_json, destination_data.json);
+    var opened = try source.open(std.testing.allocator, native_data.slots_zon, destination_data.zon);
     defer opened.deinit();
     const texts = @constCast(opened.packet.value.constructor.va1_room2.dialogue.texts);
     const first = @constCast(texts[0].tokens);
@@ -90,7 +90,7 @@ test "bind rejects post-open token and identity mutation" {
 }
 
 test "bind rejects reordered or forged source custom records and Ted name" {
-    var opened = try source.open(std.testing.allocator, native_data.slots_json, destination_data.json);
+    var opened = try source.open(std.testing.allocator, native_data.slots_zon, destination_data.zon);
     defer opened.deinit();
     const rooms = @constCast(opened.native.value.rooms);
     const r = for (rooms) |*item| {

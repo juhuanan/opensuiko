@@ -1,15 +1,6 @@
 //! Typed field predicate and selection decoding.
 const std = @import("std");
 const field_ast = @import("field_ast.zig");
-const wire = @import("field_wire.zig");
-const object = wire.object;
-const put = wire.put;
-const array = wire.array;
-const add = wire.add;
-const str = wire.str;
-const integer = wire.integer;
-const boolean = wire.boolean;
-const storyFlag = wire.storyFlag;
 const pad_direction_masks = [4]u16{ 0x1000, 0x2000, 0x4000, 0x8000 };
 pub const Term = field_ast.Term;
 pub const TermKind = @FieldType(Term, "kind");
@@ -118,55 +109,6 @@ pub fn decodePredicateProjected(allocator: std.mem.Allocator, data: []const u8, 
     return error.UnsupportedPredicate;
 }
 
-/// Compatibility projection for the still-JSON population packet.
-pub fn termValue(allocator: std.mem.Allocator, term: Term) !std.json.Value {
-    var value = object(allocator);
-    try put(allocator, &value, "kind", try str(allocator, @tagName(term.kind)));
-    switch (term.kind) {
-        .story_mask_set, .story_mask_clear => try put(allocator, &value, "flag", try storyFlag(allocator, std.fmt.parseInt(u8, term.flag.?.id[9..], 10) catch return error.UnsupportedPredicate, term.flag.?.mask)),
-        .coordinate_range => {
-            var coordinate = object(allocator);
-            try put(allocator, &coordinate, "axis", try str(allocator, @tagName(term.coordinate.?.axis)));
-            try put(allocator, &coordinate, "first", integer(term.coordinate.?.first));
-            try put(allocator, &coordinate, "last", integer(term.coordinate.?.last));
-            try put(allocator, &value, "coordinate", .{ .object = coordinate });
-        },
-        .pressed_mask => {
-            try put(allocator, &value, "index", integer(term.index.?));
-            try put(allocator, &value, "mask", integer(term.mask.?));
-        },
-        .room_mask_set, .room_mask_clear => {
-            try put(allocator, &value, "index", integer(term.index.?));
-            try put(allocator, &value, "mask", integer(term.mask.?));
-        },
-        .money_at_least => try put(allocator, &value, "amount", integer(term.amount.?)),
-        .party_contains, .party_excludes => try put(allocator, &value, "character_id", integer(term.character_id.?)),
-        .recruit_present, .recruit_absent, .recruit_ever => try put(allocator, &value, "slot", integer(term.slot.?)),
-        .party_count_equals, .recruit_count_at_least => try put(allocator, &value, "count", integer(term.count.?)),
-        .level_at_least => {
-            try put(allocator, &value, "character_id", integer(term.character_id.?));
-            try put(allocator, &value, "level", integer(term.level.?));
-        },
-        .stage_at_least => try put(allocator, &value, "stage", integer(term.stage.?)),
-        .random_chance => try put(allocator, &value, "divisor", integer(term.divisor.?)),
-        .has_item => {
-            try put(allocator, &value, "item_id", integer(term.item_id.?));
-            try put(allocator, &value, "require_key", boolean(term.require_key));
-        },
-        else => {},
-    }
-    return .{ .object = value };
-}
-
-pub fn predicateValue(allocator: std.mem.Allocator, predicate: Predicate) !std.json.Value {
-    var value = object(allocator);
-    try put(allocator, &value, "pointer_state", try str(allocator, if (predicate.present) "present" else "null"));
-    var terms = array(allocator);
-    for (predicate.terms) |term| try add(allocator, &terms, try termValue(allocator, term));
-    try put(allocator, &value, "terms", .{ .array = terms });
-    return .{ .object = value };
-}
-
 pub const CoordinateRange = struct { first: i64, last: i64 };
 
 pub fn predicateRange(terms: []const Term, axis: []const u8) ?CoordinateRange {
@@ -267,37 +209,6 @@ pub fn selectionTermsProjected(allocator: std.mem.Allocator, event: Predicate, p
     return selection.toOwnedSlice(allocator);
 }
 
-/// Compatibility projection for the still-JSON program packet.
-pub fn selectionValue(allocator: std.mem.Allocator, selection: field_ast.Selection) !std.json.Value {
-    var value = object(allocator);
-    try put(allocator, &value, "kind", try str(allocator, @tagName(selection.kind)));
-    switch (selection.kind) {
-        .hero_x_inclusive, .hero_y_inclusive => {
-            try put(allocator, &value, "min", integer(selection.min));
-            try put(allocator, &value, "max", integer(selection.max));
-        },
-        .pressed_mask => try put(allocator, &value, "mask", integer(selection.mask)),
-        .party_absent, .party_contains, .party_count_equals, .recruit_count_at_least, .recruit_present, .recruit_absent, .recruit_ever => try put(allocator, &value, "index", integer(selection.index)),
-        .has_item => {
-            try put(allocator, &value, "index", integer(selection.index));
-            try put(allocator, &value, "require_key", boolean(selection.require_key));
-        },
-        .level_at_least => {
-            try put(allocator, &value, "index", integer(selection.index));
-            try put(allocator, &value, "min", integer(selection.min));
-        },
-        .stage_at_least => try put(allocator, &value, "min", integer(selection.min)),
-        .random_chance => try put(allocator, &value, "divisor", integer(selection.divisor)),
-        .room_mask_set, .room_mask_clear => {
-            try put(allocator, &value, "index", integer(selection.index));
-            try put(allocator, &value, "mask", integer(selection.mask));
-        },
-        .money_at_least => try put(allocator, &value, "amount", integer(selection.amount)),
-        else => {},
-    }
-    return .{ .object = value };
-}
-
 pub fn recordStoryFlag(flag: field_ast.Flag, indices: *[256]bool) !void {
     if (!std.mem.startsWith(u8, flag.id, "scenario_")) return error.UnsupportedPredicate;
     const index = try std.fmt.parseInt(u8, flag.id["scenario_".len..], 10);
@@ -309,68 +220,6 @@ pub fn recordStoryIndices(terms: []const Term, indices: *[256]bool) !void {
         if (term.kind != .story_mask_set and term.kind != .story_mask_clear) continue;
         try recordStoryFlag(term.flag orelse return error.UnsupportedPredicate, indices);
     }
-}
-
-pub fn recordStoryFlagValue(flag: std.json.Value, indices: *[256]bool) !void {
-    const id = flag.object.get("id") orelse return error.UnsupportedPredicate;
-    if (!std.mem.startsWith(u8, id.string, "scenario_")) return error.UnsupportedPredicate;
-    const index = try std.fmt.parseInt(u8, id.string["scenario_".len..], 10);
-    indices[index] = true;
-}
-
-pub fn conditionTermFromValue(value: std.json.Value) !Term {
-    const kind_name = value.object.get("kind") orelse return error.UnsupportedPredicate;
-    const kind: TermKind = if (std.mem.eql(u8, kind_name.string, "story_mask_set"))
-        .story_mask_set
-    else if (std.mem.eql(u8, kind_name.string, "story_mask_clear"))
-        .story_mask_clear
-    else
-        return error.UnsupportedPredicate;
-    const flag = value.object.get("flag") orelse return error.UnsupportedPredicate;
-    const id = flag.object.get("id") orelse return error.UnsupportedPredicate;
-    const mask = flag.object.get("mask") orelse return error.UnsupportedPredicate;
-    return .{ .kind = kind, .flag = .{ .id = id.string, .mask = @intCast(mask.integer) } };
-}
-
-pub fn termFromValue(value: std.json.Value) !Term {
-    const kind_name = value.object.get("kind") orelse return error.UnsupportedPredicate;
-    if (std.mem.eql(u8, kind_name.string, "interaction")) return .{ .kind = .interaction };
-    return conditionTermFromValue(value);
-}
-
-pub fn termsFromValues(allocator: std.mem.Allocator, values: []const std.json.Value) ![]Term {
-    var terms: std.ArrayList(Term) = .empty;
-    errdefer terms.deinit(allocator);
-    for (values) |value| try terms.append(allocator, try termFromValue(value));
-    return terms.toOwnedSlice(allocator);
-}
-
-pub fn recordProgramStoryIndices(program: std.json.Value, indices: *[256]bool) !void {
-    const commands = switch (program) {
-        .object => |value| value.get("commands") orelse return,
-        else => return,
-    };
-    const rows = switch (commands) {
-        .array => |value| value.items,
-        else => return error.UnsupportedScript,
-    };
-    for (rows) |row| {
-        if (row.object.get("flag")) |flag| try recordStoryFlagValue(flag, indices);
-    }
-}
-
-pub fn storyValues(allocator: std.mem.Allocator, indices: *const [256]bool, initial: bool) !std.json.Value {
-    var values = array(allocator);
-    for (indices, 0..) |present, index| {
-        if (!present) continue;
-        var value = object(allocator);
-        try put(allocator, &value, "id", try str(allocator, try std.fmt.allocPrint(allocator, "scenario_{d:0>4}", .{index})));
-        try put(allocator, &value, "storage", try str(allocator, "scenario"));
-        try put(allocator, &value, "byte_index", integer(@intCast(index)));
-        if (initial) try put(allocator, &value, "initial", integer(0));
-        try add(allocator, &values, .{ .object = value });
-    }
-    return .{ .array = values };
 }
 
 pub fn hasInteraction(terms: []const Term) bool {

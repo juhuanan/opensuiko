@@ -1,5 +1,5 @@
 //! Generated wheel rules; angles are degrees and durations are game updates.
-pub const event_json = @embedFile("kouan_wheel_events.json");
+pub const event_zon = @embedFile("kouan_wheel_events.zon");
 pub const schema = "suikoden-wheel-motion/2";
 pub const Outcome = enum(u3) { passage, lose_experience, medicine, monster, gain_experience, special_item, nothing };
 pub const initial_speed: u8 = 18;

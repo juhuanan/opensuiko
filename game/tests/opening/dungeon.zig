@@ -5,13 +5,13 @@ const events = @import("event_runtime");
 
 const allocator = std.testing.allocator;
 
-fn load() !std.json.Parsed(dungeon.Asset) {
-    return dungeon.open(allocator, data.json);
+fn load() !dungeon.ParsedAsset {
+    return dungeon.open(allocator, data.zon);
 }
 
 test "asset hash and corrected VAA room grid are pinned" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
     try std.testing.expectEqualStrings(data.asset_sha256, &actual);
     var parsed = try load();

@@ -177,7 +177,7 @@ test "packet pins and limits agree with the owned module" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const packet = try std.json.parseFromSliceLeaky(Packet, arena, asset.mode_result_host_json, .{ .ignore_unknown_fields = true });
+    const packet = try @import("zon_load").document.parseLeaky(Packet, arena, asset.mode_result_host_zon, .{ .ignore_unknown_fields = true });
     try std.testing.expectEqualStrings("suikoden-mode-result-host-packet/1", packet.schema);
     try std.testing.expectEqualStrings(mode_result_mod.schema, packet.host_schema);
     try std.testing.expectEqualStrings(mode_result_mod.result_schema, packet.result_schema);
@@ -215,9 +215,9 @@ test "conformance vectors execute" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const vectors = try std.json.parseFromSliceLeaky(Vectors, arena, asset.conformance_vectors_json, .{ .ignore_unknown_fields = true });
+    const vectors = try @import("zon_load").document.parseLeaky(Vectors, arena, asset.conformance_vectors_zon, .{ .ignore_unknown_fields = true });
     try std.testing.expectEqualStrings("suikoden-mode-result-conformance/1", vectors.schema);
-    const packet = try std.json.parseFromSliceLeaky(Packet, arena, asset.mode_result_host_json, .{ .ignore_unknown_fields = true });
+    const packet = try @import("zon_load").document.parseLeaky(Packet, arena, asset.mode_result_host_zon, .{ .ignore_unknown_fields = true });
     try std.testing.expectEqual(packet.vector_cases.len, vectors.cases.len);
 
     for (vectors.cases) |case| {

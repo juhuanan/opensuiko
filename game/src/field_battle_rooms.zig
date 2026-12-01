@@ -9,61 +9,8 @@ const ordinary = @import("field_actors");
 const loader = @import("field_battle_rooms/loader.zig");
 
 pub const BattleRooms = struct {
-    pub const schema_versions = @import("field_battle_rooms/schema.zig");
-    pub const path = "battle/field_events.json";
-    pub const campaign_schema = schema_versions.campaign_schema;
-    pub const rune_progression_schema = schema_versions.rune_progression_schema;
-    pub const recruit_loading_schema = schema_versions.recruit_loading_schema;
-    pub const dice_schema = schema_versions.dice_schema;
-    pub const party_queue_schema = schema_versions.party_queue_schema;
-    pub const party_art_schema = schema_versions.party_art_schema;
-    pub const queued_music_schema = schema_versions.queued_music_schema;
-    pub const entry_music_schema = schema_versions.entry_music_schema;
-    pub const field_effect_schema = schema_versions.field_effect_schema;
-    pub const party_dismiss_schema = schema_versions.party_dismiss_schema;
-    pub const auxiliary_party_schema = schema_versions.auxiliary_party_schema;
-    pub const entry_placement_schema = schema_versions.entry_placement_schema;
-    pub const founding_scene_schema = schema_versions.founding_scene_schema;
-    pub const founding_audio_schema = schema_versions.founding_audio_schema;
-    pub const party_graphics_schema = schema_versions.party_graphics_schema;
-    pub const party_select_schema = schema_versions.party_select_schema;
-    pub const scene_actor_schema = schema_versions.scene_actor_schema;
-    pub const fade_in_schema = schema_versions.fade_in_schema;
-    pub const prop_schema = schema_versions.prop_schema;
-    pub const mansion_music_schema = schema_versions.mansion_music_schema;
-    pub const party_library_schema = schema_versions.party_library_schema;
-    pub const party_experience_schema = schema_versions.party_experience_schema;
-    pub const wheel_music_schema = schema_versions.wheel_music_schema;
-    pub const wheel_motion_schema = schema_versions.wheel_motion_schema;
-    pub const item_overload_schema = schema_versions.item_overload_schema;
-    pub const hero_visibility_schema = schema_versions.hero_visibility_schema;
-    pub const branch_history_schema = schema_versions.branch_history_schema;
-    pub const current_schema = schema_versions.current_schema;
-    pub const scenery_mutation_schema = schema_versions.scenery_mutation_schema;
-    pub const camera_push_schema = schema_versions.camera_push_schema;
-    pub const actor_owners_schema = schema_versions.actor_owners_schema;
-    pub const world_entry_schema = schema_versions.world_entry_schema;
-    pub const effect_render_schema = schema_versions.effect_render_schema;
-    pub const music_schema = schema_versions.music_schema;
-    pub const actor_clips_schema = schema_versions.actor_clips_schema;
-    pub const schema = schema_versions.schema;
-    pub const room_flags_schema = schema_versions.room_flags_schema;
-    pub const game_over_schema = schema_versions.game_over_schema;
-    pub const fade_schema = schema_versions.fade_schema;
-    pub const shared_items_schema = schema_versions.shared_items_schema;
-    pub const opening_route_schema = schema_versions.opening_route_schema;
-    pub const sound_schema = schema_versions.sound_schema;
-    pub const party_leave_schema = schema_versions.party_leave_schema;
-    pub const defeat_branch_schema = schema_versions.defeat_branch_schema;
-    pub const escape_branch_schema = schema_versions.escape_branch_schema;
-    pub const multi_exit_schema = schema_versions.multi_exit_schema;
-    pub const party_edit_schema = schema_versions.party_edit_schema;
-    pub const scene_schema = schema_versions.scene_schema;
-    pub const choice_schema = schema_versions.choice_schema;
-    pub const portrait_schema = schema_versions.portrait_schema;
-    pub const motion_schema = schema_versions.motion_schema;
-    pub const dialogue_schema = schema_versions.dialogue_schema;
-    pub const legacy_schema = schema_versions.legacy_schema;
+    pub const current_schema = "suikoden-battle-field-events";
+
     pub const max_bytes = 64 * 1024 * 1024;
 
     pub const Room = struct {
@@ -119,6 +66,13 @@ pub const BattleRooms = struct {
         opening_world_exit: ?ProgramRef = null,
         opening_world_exits: []const ProgramRef = &.{},
         opening_battles: []const ProgramRef = &.{},
+
+        pub fn validateSchemas(self: Packet) !void {
+            if (!std.mem.eql(u8, self.schema, current_schema)) return error.InvalidBattleFieldEvents;
+            for (self.rooms) |room| {
+                if (!std.mem.eql(u8, room.content.schema, runtime.schema)) return error.UnsupportedEventSchema;
+            }
+        }
     };
     pub const OpeningRoute = struct {
         dungeon: []const u8,
@@ -149,7 +103,6 @@ pub const BattleRooms = struct {
     };
 
     pub fn retainSettledActors(self: *BattleRooms, binding: events.Binding, session: *const events.Session, visit: u32, story: ?runtime.StoryState) !void {
-        if (!binding.content.hasCharacters() and !binding.hasFieldResidents()) return;
         const packet = binding.ordinary orelse return;
         const actors = session.ordinary_actors orelse return error.MissingFieldActorConstruction;
         if (session.busy() or session.activeTracks() != 0 or session.party_queue != null or
@@ -261,7 +214,6 @@ pub const BattleRooms = struct {
 
     pub fn permitsSourcePush(self: *const BattleRooms, room: []const u8, x: i32, y: i32, story: *const runtime.StoryState, active_party_count: u8, room_flags: *const [20]u8, money: u32) bool {
         const binding = self.bindingFor(room) orelse return false;
-        if (!binding.content.hasCameraPush()) return false;
         const package = binding.room_package orelse return false;
         const ground = package.rooms[package.roomIndex(room) orelse return false];
         if (!ground.contains(x, y) or x > 2040 or y > 2040 or @mod(x, 8) != 0 or @mod(y, 8) != 0) return false;

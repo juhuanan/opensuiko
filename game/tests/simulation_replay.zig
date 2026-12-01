@@ -6,6 +6,9 @@ const battle = @import("battle");
 const field = @import("field");
 const field_events = @import("field_events");
 
+const zon = @import("zon_load");
+const FieldPacket = field_events.BattleRooms.Packet;
+
 const scenario_schema = "suikoden-simulation-replay/1";
 const trace_schema = "suikoden-simulation-trace/1";
 const diagnostic_schema = "suikoden-simulation-trace/2";
@@ -18,7 +21,7 @@ const World = struct {
     items: field.items.Rules,
     inn: field.inn.Rules,
     opening: @FieldType(engine.State.Start, "opening"),
-    field_events: ?std.json.Value = null,
+    field_events: ?FieldPacket = null,
 };
 
 const Cue = struct { tick: u32, field: ?u16 = null, battle: ?u16 = null };
@@ -57,27 +60,200 @@ const Replay = struct {
     }
 };
 
-pub fn main(init: std.process.Init) !void {
-    const allocator = init.arena.allocator();
-    const args = try init.minimal.args.toSlice(allocator);
-    const every_tick = args.len == 4 and std.mem.eql(u8, args[3], "--every-tick");
-    if (args.len != 3 and !every_tick) {
-        std.debug.print("Usage: simulation-replay WORLD.json REPLAY.json [--every-tick]\n", .{});
-        return error.InvalidArguments;
+const Mark = struct { index: usize, value: u8 };
+
+const Member = struct {
+    id: []const u8,
+    hp: u16,
+    status: field.game_state.Status,
+    level: u8,
+    experience: u32,
+    formation_slot: usize,
+    inventory: field.items.Inventory,
+    rune_charges: [4]u16,
+};
+
+const Dialogue = struct { speaker: []const u8, page: usize, text: []const u8, revealed: usize, phase: []const u8 };
+
+const Battle = struct {
+    encounter: []const u8,
+    phase: battle.Phase,
+    round: u32,
+    menu_row: ?usize,
+    enemy_hp: []const u16,
+    reward_money: u32,
+    drop: ?field.items.Stack,
+};
+
+const Action = struct {
+    kind: []const u8,
+    actor: ?Actor,
+    target: ?Actor,
+    retargeted_from: ?Actor,
+    amount: u32,
+    critical: bool,
+};
+
+const Command = struct { actor: ?Actor, target: ?Actor };
+
+const Stats = struct { max_hp: u16, stats: battle.Stats };
+const Menu = @FieldType(journey.State, "menu");
+const Event = struct { instruction: u16, wait: ?field.game_state.event_runtime.Wait, pending_batch: bool };
+const Requests = struct {
+    script: ?std.meta.Tag(field_events.GameplayRequest),
+    scripted_battle: ?[]const u8,
+    service: ?field.ServiceRequest,
+    checkpoint: ?field.CheckpointRequest,
+    field_music: ?Music,
+    party_selection: bool,
+    item_overload: bool,
+    dice: bool,
+};
+const Resolution = struct { command: ?Command, action: ?Action, rewards_committed: bool, rewards_ready: bool };
+const Point = struct {
+    id: []const u8,
+    tick: u32,
+    elapsed_ticks: u64,
+    mode: journey.Mode,
+    room: []const u8,
+    position: @typeInfo(@TypeOf(field.State.position)).@"fn".return_type.?,
+    facing: field.Direction,
+    menu: struct { phase: @FieldType(Menu, "phase"), command: ?@FieldType(Menu, "selected") },
+    dialogue: ?Dialogue,
+    script: ?[]const u8,
+    battle: ?Battle,
+    story_flags: []const field.game_state.StoryFlag,
+    scenario_marks: []const Mark,
+    field_music: ?Music,
+    sound_cues: []const Cue,
+    money: u32,
+    party: []const Member,
+    next_random: [2]u32,
+    party_stats: ?[]const Stats = null,
+    event: ?Event = null,
+    requests: ?Requests = null,
+    battle_resolution: ?Resolution = null,
+};
+const Inputs = struct { world_sha256: []const u8, replay_sha256: []const u8, seed: u64 };
+const Trace = struct { schema: []const u8, id: []const u8, inputs: ?Inputs = null, checkpoints: []const Point };
+
+const TraceOutput = struct {
+    writer: *std.Io.Writer,
+    historical: ?std.json.Stringify = null,
+    expected: ?Trace = null,
+    index: usize = 0,
+
+    fn begin(self: *TraceOutput, schema: []const u8, id: []const u8, inputs: ?Inputs) !void {
+        if (self.expected) |expected| {
+            if (!std.mem.eql(u8, schema, expected.schema) or !std.mem.eql(u8, id, expected.id)) return error.TraceIdentityMismatch;
+            try std.testing.expectEqualDeep(expected.inputs, inputs);
+        } else if (self.historical) |*json| {
+            try json.beginObject();
+            try json.objectField("schema");
+            try json.write(schema);
+            try json.objectField("id");
+            try json.write(id);
+            if (inputs) |value| {
+                try json.objectField("inputs");
+                try json.write(value);
+            }
+            try json.objectField("checkpoints");
+            try json.beginArray();
+        } else {
+            try self.writer.writeAll(".{ .schema = ");
+            try writeZon(self.writer, schema);
+            try self.writer.writeAll(", .id = ");
+            try writeZon(self.writer, id);
+            if (inputs) |value| {
+                try self.writer.writeAll(", .inputs = ");
+                try writeZon(self.writer, value);
+            }
+            try self.writer.writeAll(", .checkpoints = .{\n");
+        }
     }
-    run(init.io, allocator, args[1], args[2], every_tick) catch |err| {
-        std.debug.print("{s} ({s}): {s}\n", .{ args[2], args[1], @errorName(err) });
-        std.process.exit(1);
-    };
+
+    fn point(self: *TraceOutput, value: Point, dense: bool) !void {
+        if (self.expected) |expected| {
+            if (self.index >= expected.checkpoints.len) return error.UnexpectedCheckpoint;
+            const original = expected.checkpoints[self.index];
+            inline for (comptime std.meta.fieldNames(Point)) |key| {
+                std.testing.expectEqualDeep(@field(original, key), @field(value, key)) catch {
+                    std.log.err("{s} tick {d}, checkpoint {s} differs in {s}", .{ expected.id, value.tick, value.id, key });
+                    return error.ReplayDivergence;
+                };
+            }
+        } else if (self.historical) |*json| {
+            try json.beginObject();
+            inline for (comptime std.meta.fieldNames(Point)) |key| {
+                if (dense or comptime !isDiagnostic(key)) {
+                    try json.objectField(key);
+                    try json.write(@field(value, key));
+                }
+            }
+            try json.endObject();
+        } else {
+            try writeZon(self.writer, value);
+            try self.writer.writeAll(",\n");
+        }
+        self.index += 1;
+    }
+
+    fn finish(self: *TraceOutput) !void {
+        if (self.expected) |expected| {
+            if (self.index != expected.checkpoints.len) return error.MissingCheckpoint;
+        } else if (self.historical) |*json| {
+            try json.endArray();
+            try json.endObject();
+            try self.writer.writeByte('\n');
+        } else try self.writer.writeAll("} }\n");
+        try self.writer.flush();
+    }
+};
+
+fn isDiagnostic(key: []const u8) bool {
+    for ([_][]const u8{ "party_stats", "event", "requests", "battle_resolution" }) |name|
+        if (std.mem.eql(u8, key, name)) return true;
+    return false;
 }
 
-fn run(io: std.Io, allocator: std.mem.Allocator, world_path: []const u8, replay_path: []const u8, every_tick: bool) !void {
+fn writeZon(writer: *std.Io.Writer, value: anytype) !void {
+    @setEvalBranchQuota(1_000_000);
+    try std.zon.stringify.serializeArbitraryDepth(value, .{ .whitespace = false }, writer);
+}
+
+fn load(comptime T: type, arena: std.mem.Allocator, path: []const u8, bytes: []const u8) !T {
+    if (std.mem.endsWith(u8, path, ".json")) return std.json.parseFromSliceLeaky(T, arena, bytes, .{});
+    return zon.parseFromSliceLeaky(T, arena, bytes, .{});
+}
+
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    const verify = args.len == 5 and std.mem.eql(u8, args[1], "--verify");
+    const every_tick = args.len == 4 and std.mem.eql(u8, args[3], "--every-tick");
+    if (args.len != 3 and !every_tick and !verify) {
+        std.debug.print("Usage: simulation-replay WORLD.zon REPLAY.zon [--every-tick] or --verify WORLD.zon REPLAY.zon EXPECTED.zon\n", .{});
+        return error.InvalidArguments;
+    }
     const dir = std.Io.Dir.cwd();
-    const replay_bytes = try dir.readFileAlloc(io, replay_path, allocator, .limited(2 * 1024 * 1024));
-    const replay = try std.json.parseFromSliceLeaky(Replay, allocator, replay_bytes, .{});
-    try replay.validate(allocator, every_tick);
-    const world_bytes = try dir.readFileAlloc(io, world_path, allocator, .limited(16 * 1024 * 1024));
-    const world = try std.json.parseFromSliceLeaky(World, allocator, world_bytes, .{});
+    const world_path = args[if (verify) @as(usize, 2) else 1];
+    const replay_path = args[if (verify) @as(usize, 3) else 2];
+    const world_bytes = try dir.readFileAlloc(init.io, world_path, arena, .limited(16 * 1024 * 1024));
+    const replay_bytes = try dir.readFileAlloc(init.io, replay_path, arena, .limited(2 * 1024 * 1024));
+    var buffer: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
+    const expected = if (verify) try load(Trace, arena, args[4], try dir.readFileAlloc(init.io, args[4], arena, .limited(64 * 1024 * 1024))) else null;
+    const dense = if (expected) |trace| std.mem.eql(u8, trace.schema, diagnostic_schema) else every_tick;
+    const world = try load(World, arena, world_path, world_bytes);
+    const replay = try load(Replay, arena, replay_path, replay_bytes);
+    try replay.validate(arena, dense);
+    var output: TraceOutput = .{ .writer = &stdout.interface, .expected = expected };
+    if (!verify and std.mem.endsWith(u8, replay_path, ".json")) output.historical = .{ .writer = &stdout.interface, .options = .{ .whitespace = .indent_2 } };
+    try run(arena, world, replay, world_bytes, replay_bytes, dense, &output);
+    if (expected) |trace| std.debug.print("PASS {s}: {d} checkpoints\n", .{ trace.id, trace.checkpoints.len });
+}
+
+fn run(allocator: std.mem.Allocator, world: World, replay: Replay, world_bytes: []const u8, replay_bytes: []const u8, every_tick: bool, output: *TraceOutput) !void {
     try world.inn.validate();
 
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
@@ -90,35 +266,21 @@ fn run(io: std.Io, allocator: std.mem.Allocator, world_path: []const u8, replay_
         state.combat.integration = .{ .host = try battle.IntegrationHost.init(allocator) };
     }
     if (world.field_events) |events| {
-        const packet = try std.json.Stringify.valueAlloc(allocator, events, .{});
-        state.room_battles = try field_events.BattleRooms.open(allocator, packet, state.package);
+        state.room_battles = try field_events.BattleRooms.fromPacket(allocator, allocator, events, state.package);
         state.seedFieldStoryDefaults();
         try state.validateScenePartyChanges();
         try state.initializeRoomVisit();
     }
-    var buffer: [4096]u8 = undefined;
-    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
-    var json: std.json.Stringify = .{ .writer = &stdout.interface, .options = .{ .whitespace = .indent_2 } };
-    try json.beginObject();
-    try json.objectField("schema");
-    try json.write(if (every_tick) diagnostic_schema else trace_schema);
-    try json.objectField("id");
-    try json.write(replay.id);
-    if (every_tick) {
-        var world_digest: [Hash.digest_length]u8 = undefined;
-        var replay_digest: [Hash.digest_length]u8 = undefined;
-        Hash.hash(world_bytes, &world_digest, .{});
-        Hash.hash(replay_bytes, &replay_digest, .{});
-        try json.objectField("inputs");
-        try json.write(.{
-            .world_sha256 = &std.fmt.bytesToHex(world_digest, .lower),
-            .replay_sha256 = &std.fmt.bytesToHex(replay_digest, .lower),
-            .seed = replay.seed,
-        });
-    }
-    try json.objectField("checkpoints");
-    try json.beginArray();
-    try checkpoint(&json, &state, "initial", 0, &.{}, every_tick, null);
+    var world_digest: [32]u8 = undefined;
+    var replay_digest: [32]u8 = undefined;
+    Hash.hash(world_bytes, &world_digest, .{});
+    Hash.hash(replay_bytes, &replay_digest, .{});
+    try output.begin(if (every_tick) diagnostic_schema else trace_schema, replay.id, if (every_tick) .{
+        .world_sha256 = &std.fmt.bytesToHex(world_digest, .lower),
+        .replay_sha256 = &std.fmt.bytesToHex(replay_digest, .lower),
+        .seed = replay.seed,
+    } else null);
+    try checkpoint(output, &state, "initial", 0, &.{}, every_tick, null);
 
     var tick: u32 = 0;
     var cues: std.ArrayList(Cue) = .empty;
@@ -144,22 +306,19 @@ fn run(io: std.Io, allocator: std.mem.Allocator, world_path: []const u8, replay_
             if (every_tick) {
                 var name: [32]u8 = undefined;
                 const label = if (offset + 1 == step.ticks) step.checkpoint else null;
-                try checkpoint(&json, &state, label orelse try std.fmt.bufPrint(&name, "tick_{d}", .{tick}), tick, cues.items, true, update.field_music);
+                try checkpoint(output, &state, label orelse try std.fmt.bufPrint(&name, "tick_{d}", .{tick}), tick, cues.items, true, update.field_music);
                 cues.clearRetainingCapacity();
             }
         }
         if (!every_tick) if (step.checkpoint) |id| {
-            try checkpoint(&json, &state, id, tick, cues.items, false, null);
+            try checkpoint(output, &state, id, tick, cues.items, false, null);
             cues.clearRetainingCapacity();
         };
     }
-    try json.endArray();
-    try json.endObject();
-    try stdout.interface.writeByte('\n');
-    try stdout.interface.flush();
+    try output.finish();
 }
 
-fn checkpoint(json: *std.json.Stringify, state: *const engine.State, id: []const u8, tick: u32, cues: []const Cue, every_tick: bool, music_request: ?Music) !void {
+fn checkpoint(output: *TraceOutput, state: *const engine.State, id: []const u8, tick: u32, cues: []const Cue, every_tick: bool, music_request: ?Music) !void {
     const world = &state.field_state;
     const room = state.package.rooms[world.room];
     const combat = &state.combat;
@@ -171,7 +330,6 @@ fn checkpoint(json: *std.json.Stringify, state: *const engine.State, id: []const
         flags[flag_count] = flag;
         flag_count += 1;
     }
-    const Mark = struct { index: usize, value: u8 };
     var marks: [240]Mark = undefined;
     var mark_count: usize = 0;
     if (progress.story.scenario) |scenario| {
@@ -182,16 +340,6 @@ fn checkpoint(json: *std.json.Stringify, state: *const engine.State, id: []const
         }
     }
 
-    const Member = struct {
-        id: []const u8,
-        hp: u16,
-        status: field.game_state.Status,
-        level: u8,
-        experience: u32,
-        formation_slot: usize,
-        inventory: field.items.Inventory,
-        rune_charges: [4]u16,
-    };
     var party: [6]Member = undefined;
     for (progress.party.items(), 0..) |member, i| {
         party[i] = .{
@@ -206,22 +354,12 @@ fn checkpoint(json: *std.json.Stringify, state: *const engine.State, id: []const
         };
     }
 
-    const Dialogue = struct { speaker: []const u8, page: usize, text: []const u8, revealed: usize, phase: []const u8 };
     const dialogue: ?Dialogue = if (world.dialogue) |d| blk: {
         const pages = d.pages(room);
         const text = if (d.page < pages.len) pages[d.page] else "";
         break :blk .{ .speaker = d.name(room), .page = d.page, .text = text, .revealed = d.revealedLength(text.len, world.scene_ticks), .phase = @tagName(d.phase) };
     } else null;
 
-    const Battle = struct {
-        encounter: []const u8,
-        phase: battle.Phase,
-        round: u32,
-        menu_row: ?usize,
-        enemy_hp: []const u16,
-        reward_money: u32,
-        drop: ?field.items.Stack,
-    };
     const encounter: ?Battle = if (state.mode == .battle or state.mode == .defeat) .{
         .encounter = combat.content.encounters[combat.encounter].id,
         .phase = combat.phase,
@@ -236,7 +374,7 @@ fn checkpoint(json: *std.json.Stringify, state: *const engine.State, id: []const
     var random = combat.random;
     const rng_probe = random.random();
     const next_random = [2]u32{ rng_probe.int(u32), rng_probe.int(u32) };
-    const point = .{
+    var point: Point = .{
         .id = id,
         .tick = tick,
         .elapsed_ticks = state.elapsed_ticks,
@@ -256,14 +394,9 @@ fn checkpoint(json: *std.json.Stringify, state: *const engine.State, id: []const
         .party = party[0..progress.party.len],
         .next_random = next_random,
     };
-    if (!every_tick) return json.write(point);
-    try json.beginObject();
-    inline for (comptime std.meta.fieldNames(@TypeOf(point))) |key| {
-        try json.objectField(key);
-        try json.write(@field(point, key));
-    }
-    try writeDiagnostics(json, state, music_request);
-    try json.endObject();
+    var stats: [6]Stats = undefined;
+    if (every_tick) fillDiagnostics(&point, &stats, state, music_request);
+    try output.point(point, every_tick);
 }
 
 const Actor = struct {
@@ -279,37 +412,32 @@ const Actor = struct {
     }
 };
 
-fn writeDiagnostics(json: *std.json.Stringify, state: *const engine.State, music_request: ?Music) !void {
+fn fillDiagnostics(point: *Point, stats: *[6]Stats, state: *const engine.State, music_request: ?Music) void {
     const combat = &state.combat;
     const world = &state.field_state;
     const in_combat = state.mode == .battle or state.mode == .defeat;
-    var stats: [6]struct { max_hp: u16, stats: battle.Stats } = undefined;
     for (state.progress().party.items(), 0..) |member, index| {
         stats[index] = .{ .max_hp = member.max_hp, .stats = combat.stats(index) };
     }
-    try json.objectField("party_stats");
-    try json.write(stats[0..state.progress().party.len]);
+    point.party_stats = stats[0..state.progress().party.len];
 
     const Instance = field.game_state.event_runtime.Instance;
     const instance: ?*const Instance = if (state.field_event) |event|
         if (event.session.instance) |*active| active else null
     else
         null;
-    const Event = struct { instruction: u16, wait: ?field.game_state.event_runtime.Wait, pending_batch: bool };
-    try json.objectField("event");
-    try json.write(if (instance) |event| @as(?Event, .{
+    point.event = if (instance) |event| .{
         .instruction = event.execution.pc,
         .wait = event.execution.wait,
         .pending_batch = event.pending != null,
-    }) else null);
+    } else null;
 
     const Request = std.meta.Tag(field_events.GameplayRequest);
     const request: ?Request = if (state.field_event) |event|
         if (event.session.queuedGameplayRequest(event.binding.*)) |queued| std.meta.activeTag(queued) else null
     else
         null;
-    try json.objectField("requests");
-    try json.write(.{
+    point.requests = .{
         .script = request,
         .scripted_battle = if (state.scripted_battle) |fight| fight.request.id else null,
         .service = world.pending_service,
@@ -318,16 +446,8 @@ fn writeDiagnostics(json: *std.json.Stringify, state: *const engine.State, music
         .party_selection = state.party_selection != null,
         .item_overload = state.item_overload != null,
         .dice = state.dice_game != null,
-    });
-
-    const Action = struct {
-        kind: []const u8,
-        actor: ?Actor,
-        target: ?Actor,
-        retargeted_from: ?Actor,
-        amount: u32,
-        critical: bool,
     };
+
     const action: ?Action = if (in_combat and combat.active != null) blk: {
         const active = combat.active.?;
         break :blk .{
@@ -339,7 +459,6 @@ fn writeDiagnostics(json: *std.json.Stringify, state: *const engine.State, music
             .critical = active.critical,
         };
     } else null;
-    const Command = struct { actor: ?Actor, target: ?Actor };
     const command: ?Command = if (in_combat) switch (combat.phase) {
         .command, .target, .rune_target, .item, .item_target, .spell, .spell_target, .unite_target => .{
             .actor = Actor.fromIndex(combat, combat.actor),
@@ -347,12 +466,21 @@ fn writeDiagnostics(json: *std.json.Stringify, state: *const engine.State, music
         },
         else => null,
     } else null;
-    try json.objectField("battle_resolution");
-    const Resolution = struct { command: ?Command, action: ?Action, rewards_committed: bool, rewards_ready: bool };
-    try json.write(if (in_combat) @as(?Resolution, .{
+    point.battle_resolution = if (in_combat) .{
         .command = command,
         .action = action,
         .rewards_committed = combat.rewards_committed,
         .rewards_ready = combat.phase == .victory and combat.rewardReady(),
-    }) else null);
+    } else null;
+}
+
+test "diagnostic replay rejects zero or excessive ticks and colliding checkpoint names" {
+    var fixture: Replay = .{ .id = "test", .schema = scenario_schema, .steps = &.{.{ .checkpoint = "done", .ticks = 0 }} };
+    try std.testing.expectError(error.InvalidReplayTickCount, fixture.validate(std.testing.allocator, true));
+    fixture.steps = &.{.{ .checkpoint = "done", .ticks = max_ticks + 1 }};
+    try std.testing.expectError(error.InvalidReplayTickCount, fixture.validate(std.testing.allocator, true));
+    fixture.steps = &.{.{ .checkpoint = "initial" }};
+    try std.testing.expectError(error.DuplicateReplayCheckpoint, fixture.validate(std.testing.allocator, true));
+    fixture.steps = &.{.{ .checkpoint = "tick_1" }};
+    try std.testing.expectError(error.InvalidReplayCheckpoint, fixture.validate(std.testing.allocator, true));
 }

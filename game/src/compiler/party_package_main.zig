@@ -69,10 +69,7 @@ pub fn main(init: std.process.Init) !void {
     }
     if (args.len != 3) return error.ExpectedBindingsAndOutputDirectory;
     const bytes = try cwd.readFileAlloc(init.io, args[1], arena, .limited(64 * 1024));
-    const bindings = if (std.mem.endsWith(u8, args[1], ".json"))
-        (try party.schema.decodeBindingSource(arena, bytes)).value
-    else
-        try zon.parseFromSliceLeaky(party.schema.OwnershipBindings, arena, bytes, .{});
+    const bindings = try zon.parseFromSliceLeaky(party.schema.OwnershipBindings, arena, bytes, .{});
     var image = try disc.resolve(.{ .io = init.io, .allocator = arena, .environ = init.environ_map }, null);
     defer image.close(init.io);
     const entries = try catalog.readCatalog(init.io, arena, &image);

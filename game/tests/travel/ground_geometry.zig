@@ -10,7 +10,7 @@ const ground = @import("travel").ground;
 const asset = @import("travel_data").ground_geometry;
 
 fn loadGeometry(allocator: std.mem.Allocator) !*ground.Geometry {
-    return ground.Geometry.load(allocator, asset.json);
+    return ground.Geometry.load(allocator, asset.zon);
 }
 
 test "exported geometry: every probe agrees with the port query" {

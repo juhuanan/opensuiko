@@ -58,8 +58,49 @@ pub fn revealedCount(page_len: usize, elapsed: u32, pace: u8) usize {
 }
 
 /// Token playback for scripted room events and field minigames.
-pub const Token = struct { kind: enum { glyph, newline, page, pace, countdown, player_name }, text: ?[]const u8 = null, value: ?u8 = null };
+pub const Token = struct { kind: enum { glyph, newline, page, pace, countdown, player_name, castle_name, recruits_needed, levels_needed, timing }, text: ?[]const u8 = null, value: ?u8 = null };
 pub const Text = struct { id: []const u8, tokens: []const Token };
+
+/// Optional language pack bound to the exact field program packet.
+pub const Localization = struct {
+    pub const width = 32 * 12;
+    pub fn pixels(self: Localization, a: std.mem.Allocator) ![][4]u8 {
+        const height = ((self.font.len + 31) / 32) * 12;
+        const out = try a.alloc([4]u8, width * height);
+        @memset(out, .{ 0, 0, 0, 0 });
+        for (self.font, 0..) |cell, i| for (0..12) |y| for (0..12) |x| {
+            const bit = @as(u16, 1) << @intCast(x);
+            if (cell.ink[y] & bit == 0 and cell.shadow[y] & bit == 0) continue;
+            const shade: u8 = if (cell.ink[y] & bit != 0) 255 else 0;
+            out[(i / 32 * 12 + y) * width + (i % 32 * 12 + x)] = .{ shade, shade, shade, 255 };
+        };
+        return out;
+    }
+
+    pub const path = "field/japanese-dialogue.zon";
+    pub const Glyph = struct { character: []const u8, ink: [12]u16, shadow: [12]u16 };
+    pub const Origin = struct { file: enum { overlay, main }, offset: usize };
+    pub const Entry = struct { id: []const u8, tokens: []const Token, origins: []const Origin };
+    pub const Room = struct { id: []const u8, file: []const u8, lba: u64, sha256: []const u8, texts: []const Entry };
+    schema: []const u8,
+    field_sha256: []const u8,
+    boot_sha256: []const u8,
+    main_sha256: []const u8,
+    main_lba: u64,
+    boot_lba: u64,
+    font_file_offset: usize,
+    font: []const Glyph,
+    rooms: []const Room,
+    timing: [3]Timing,
+};
+pub const Timing = struct { pressed_pace: u8 = 1, normal_pace: u8 = 3, wait_multiplier: u8, pace_multiplier: u8 };
+pub const Substitutions = struct {
+    player: []const u8,
+    castle: []const u8 = "",
+    recruits: u8 = 0,
+    level: u8 = 0,
+    timing: Timing = .{ .wait_multiplier = 1, .pace_multiplier = 1 },
+};
 
 pub const TextState = struct {
     id: ?[]const u8 = null,
@@ -93,6 +134,9 @@ pub const TextState = struct {
         } else self.fast = true;
     }
     pub fn tick(self: *TextState, text_data: Text, player_name: []const u8) !void {
+        return self.tickField(text_data, .{ .player = player_name });
+    }
+    pub fn tickField(self: *TextState, text_data: Text, values: Substitutions) !void {
         if (self.done or self.page_wait) return;
         if (!self.fast) {
             self.countdown -%= 1;
@@ -106,7 +150,22 @@ pub const TextState = struct {
             switch (token.kind) {
                 .glyph => try self.append(token.text.?),
                 .newline => try self.append("\n"),
-                .player_name => try self.append(player_name),
+                .player_name => try self.append(values.player),
+                .castle_name => try self.append(values.castle),
+                .recruits_needed, .levels_needed => {
+                    var digits: [3]u8 = undefined;
+                    const n = if (token.kind == .recruits_needed) @as(u8, 80) -| values.recruits else @as(u8, 40) -| values.level;
+                    try self.append(try std.fmt.bufPrint(&digits, "{d}", .{n}));
+                },
+                .timing => {
+                    const selector = token.value.?;
+                    if (selector < 8) {
+                        self.pace = selector * values.timing.pace_multiplier;
+                        self.countdown = self.pace;
+                    } else self.countdown = selector * values.timing.wait_multiplier;
+                    if (!unlimited or self.countdown != 0) break;
+                    continue;
+                },
                 .pace => self.pace = token.value.?,
                 .countdown => self.countdown = token.value.?,
                 .page => self.page_wait = true,

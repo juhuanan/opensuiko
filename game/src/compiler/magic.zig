@@ -5,6 +5,7 @@
 //! keeping semantic gameplay rules cleanly separated from spell animation and
 //! visual-effect compilation.
 const std = @import("std");
+const source_input = @import("source_input.zig");
 const catalog = @import("catalog.zig");
 const content = @import("magic_content");
 const item_tables = @import("item_tables.zig");
@@ -38,6 +39,11 @@ pub const d_commit = "6f3e8f972783a8e38a3bae53e5da6a4d94403412";
 pub const catalogue_sha256_pin = "fb0f5099766786f0798258cff2d35e2a558eff22413d92cdede24d5cb6777f44";
 pub const targeting_sha256_pin = "edafa69f48cfe0c2b68e9f0d987a322d1812e61fb62cf000b98dcb03a3da1e86";
 pub const contract_sha256_pin = "f3c0dcdd3820bdd2b9fe5283b876a689e6d5817ef2634813ee9e99327645fb85";
+
+pub const source_pin: source_input.Witness = .{
+    .zon_sha256 = "1390fcea447a3f6b296aaef47deeb4189eddda5b36a91a0af085139dc02f9da9".*,
+    .historical_sha256 = catalogue_sha256_pin.*,
+};
 
 pub const Error = error{
     UnsupportedMagicCatalogue,
@@ -571,7 +577,7 @@ pub fn compile(
     rune_bindings: []const prep_content.RuneCompatibility,
     magic_bytes: []const u8,
 ) !Output {
-    const catalogue = try std.json.parseFromSliceLeaky(MagicCatalogue, allocator, magic_bytes, .{ .ignore_unknown_fields = true });
+    const catalogue = try source_input.read(MagicCatalogue, allocator, magic_bytes);
     if (!std.mem.eql(u8, catalogue.schema, "suikoden-magic-actions-catalogue/1") or catalogue.spells.len != content.spell_count) {
         return error.UnsupportedMagicCatalogue;
     }
@@ -786,7 +792,7 @@ pub fn compile(
         .main_lba = main_exe.lba,
         .main_size = main_exe.size,
         .main_body_sha256 = main_exe.body_sha256,
-        .catalogue_sha256 = catalog.sha256Hex(magic_bytes),
+        .catalogue_sha256 = source_pin.sourceDigest(magic_bytes),
     };
 }
 

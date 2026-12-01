@@ -51,7 +51,7 @@ const region_fallback = [13]struct { reg: u8, index: u64 }{
 };
 
 /// `export_opening_field_package.AREA_DESCRIPTORS` seeds (fname, rooms).
-const AreaDescriptor = struct { fname: []const u8, seeds: []const u8 };
+const AreaDescriptor = struct { fname: []const u8, seeds: []const u8, scripted_seeds: []const u8 = &.{} };
 const area_descriptors = [_]AreaDescriptor{
     .{ .fname = "/VAA.BIN", .seeds = &.{ 0, 2, 10 } },
     .{ .fname = "/VA1.BIN", .seeds = &.{ 0, 17 } },
@@ -86,7 +86,8 @@ const area_descriptors = [_]AreaDescriptor{
     .{ .fname = "/VA9.BIN", .seeds = &.{ 0, 1 } },
     .{ .fname = "/VB4.BIN", .seeds = &.{0} },
     .{ .fname = "/VB5A1.BIN", .seeds = &.{0} },
-    .{ .fname = "/VB5A2.BIN", .seeds = &.{0} },
+    // VB5A1's banquet enters room 4 through an inter-area warp.
+    .{ .fname = "/VB5A2.BIN", .seeds = &.{0}, .scripted_seeds = &.{4} },
     .{ .fname = "/VB5AB.BIN", .seeds = &.{0} },
     .{ .fname = "/VB5AG.BIN", .seeds = &.{0} },
     .{ .fname = "/VB5B1.BIN", .seeds = &.{ 0, 9 } },
@@ -199,6 +200,28 @@ fn warpOperandCount(format: u8) u32 {
         else => 3,
     };
 }
+
+/// Destination of opcode 03. Field landing coordinates are in half-cells.
+pub const FieldTransfer = union(enum) {
+    world,
+    room: struct {
+        area: union(enum) { local, point: struct { region: ?u8, index: u8 }, castle: u8 },
+        number: u8,
+        x: u8,
+        y: u8,
+    },
+
+    pub fn decode(args: []const u8) !FieldTransfer {
+        if (args.len == 0 or args.len != warpOperandCount(args[0])) return error.TruncatedFieldInstruction;
+        return switch (args[0]) {
+            0xFF, 0xFE, 0xFB => .world,
+            0xFA => .{ .room = .{ .area = .{ .point = .{ .region = args[1], .index = args[2] } }, .number = args[3], .x = args[4], .y = args[5] } },
+            0xFC => .{ .room = .{ .area = .{ .point = .{ .region = null, .index = args[1] } }, .number = args[2], .x = args[3], .y = args[4] } },
+            0xFD => .{ .room = .{ .area = .{ .castle = args[1] }, .number = args[2], .x = args[3], .y = args[4] } },
+            else => .{ .room = .{ .area = .local, .number = args[0], .x = args[1], .y = args[2] } },
+        };
+    }
+};
 
 /// Fixed operand counts (`OPERAND_BYTES`); cond ops resolve through
 /// `condLayout`, 0x32 scans pairs, absent ops are unknown.
@@ -332,56 +355,33 @@ fn resolveCount(data: []const u8, pc: usize) ?u32 {
     return fixedOperand(op);
 }
 
-/// `decode_stream`: walks the event stream, never failing on wild bytes.
+fn fieldOperandCount(data: []const u8, pc: usize) ?usize {
+    return switch (data[pc]) {
+        0x03 => if (pc + 1 < data.len) warpOperandCount(data[pc + 1]) else null,
+        0x27, 0x28, 0xF0, 0xF8...0xFF => 0,
+        else => @intCast(resolveCount(data, pc) orelse return null),
+    };
+}
+
+/// Linear source listing. Keep the last partial or unknown row for diagnostics.
 pub fn decodeStream(allocator: std.mem.Allocator, data: []const u8, start: usize, max_insns: usize) ![]EventRow {
     var out: std.ArrayList(EventRow) = .empty;
     errdefer out.deinit(allocator);
     var pc: usize = start;
-    var n: usize = 0;
-    while (pc < data.len and n < max_insns) {
+    while (pc < data.len and out.items.len < max_insns) {
         const op = data[pc];
-        n += 1;
-        if (op == 0x03) {
-            // inline wait + read_args
-            if (pc + 1 < data.len) {
-                const fmt = data[pc + 1];
-                const ln = warpOperandCount(fmt);
-                const available = @min(@as(usize, ln), data.len - pc - 1);
-                const operands = data[pc + 1 ..][0..available];
-                try out.append(allocator, .{ .pc = pc, .op = op, .operands = operands, .null_table = false, .unknown_layout = false });
-                if (available < ln) break;
-                pc += 1 + ln;
-            } else {
-                try out.append(allocator, .{ .pc = pc, .op = op, .operands = &.{}, .null_table = false, .unknown_layout = false });
-                pc += 1;
-            }
-            continue;
-        }
-        if (op == 0xFD) {
-            try out.append(allocator, .{ .pc = pc, .op = op, .operands = &.{}, .null_table = false, .unknown_layout = false });
-            pc += 1;
-            continue;
-        }
-        if (op == 0xF0 or (op >= 0xF8 and op <= 0xFC) or op >= 0xFE) {
-            try out.append(allocator, .{ .pc = pc, .op = op, .operands = &.{}, .null_table = false, .unknown_layout = false });
-            pc += 1;
-            continue;
-        }
-        if (op == 39 or op == 40) {
-            // NULL table entries (3 is unreachable: 0x03 is the inline wait).
-            try out.append(allocator, .{ .pc = pc, .op = op, .operands = &.{}, .null_table = true, .unknown_layout = false });
-            pc += 1;
-            continue;
-        }
-        const k = (resolveCount(data, pc)) orelse {
-            try out.append(allocator, .{ .pc = pc, .op = op, .operands = &.{}, .null_table = false, .unknown_layout = true });
-            break;
-        };
-        const available = @min(@as(usize, k), if (pc + 1 < data.len) data.len - pc - 1 else 0);
-        const operands = if (available > 0) data[pc + 1 ..][0..available] else data[pc + 1 ..][0..0];
-        try out.append(allocator, .{ .pc = pc, .op = op, .operands = operands, .null_table = false, .unknown_layout = false });
-        if (available < k) break;
-        pc += 1 + k;
+        const tail = data[pc + 1 ..];
+        const count = fieldOperandCount(data, pc);
+        const available = @min(count orelse 0, tail.len);
+        try out.append(allocator, .{
+            .pc = pc,
+            .op = op,
+            .operands = tail[0..available],
+            .null_table = op == 0x27 or op == 0x28,
+            .unknown_layout = count == null and op != 0x03,
+        });
+        if (count == null or count.? > available) break;
+        pc += 1 + available;
     }
     return out.toOwnedSlice(allocator);
 }
@@ -414,11 +414,34 @@ pub const FieldInstruction = struct {
     row: EventRow,
     end: usize,
     callback: ?FieldCallback = null,
+    /// Recognized callback and two-way switch, recorded on the switch instruction.
+    binary_query: BinaryQuery = .none,
     /// Ordered switch arms (default first) or the single next PC.
     successors: []const usize,
+
+    pub fn hasSwitchArms(self: FieldInstruction, arms: usize) bool {
+        return self.row.op == 0x2F and self.row.operands.len != 0 and self.row.operands[0] == arms and
+            self.successors.len == arms and arms != 0 and self.successors[0] == self.end;
+    }
 };
 
-pub const FieldCallback = enum { currency, story_mask, party_count, dice_setup, dice_wait, alternate_dice_setup, alternate_dice_wait, cursor_only, castle_tier, toran_cast, party_member, party_full, recruit_dead, actor_side, toran_count_boundary, founding_cast_boundary };
+pub const FieldCallback = enum { currency, story_mask, party_count, dice_setup, dice_wait, alternate_dice_setup, alternate_dice_wait, cursor_only, castle_tier, toran_cast, party_member, party_full, recruit_dead, actor_side };
+
+pub const BinaryQuery = union(enum) {
+    none,
+    currency: u8, // Balance threshold in hundreds of bits.
+    story_mask: struct { index: u8, mask: u8 },
+
+    pub fn recognize(call: FieldInstruction, branch: FieldInstruction) BinaryQuery {
+        if (call.end != branch.row.pc or !branch.hasSwitchArms(2)) return .none;
+        const args = call.row.operands;
+        return switch (call.callback orelse return .none) {
+            .currency => if (args.len == 2 and args[1] != 0) .{ .currency = args[1] } else .none,
+            .story_mask => if (args.len == 3 and args[2] != 0) .{ .story_mask = .{ .index = args[1], .mask = args[2] } } else .none,
+            else => .none,
+        };
+    }
+};
 
 pub const FieldGraph = struct {
     instructions: []FieldInstruction,
@@ -429,16 +452,138 @@ pub const FieldGraph = struct {
     }
 };
 
+fn appendFieldSuccessors(allocator: std.mem.Allocator, data: []const u8, row: EventRow, end: usize, successors: *std.ArrayList(usize)) !void {
+    const pc = row.pc;
+    switch (row.op) {
+        0x14 => try successors.append(allocator, pc + 1 + @as(usize, row.operands[0])),
+        0x23 => {
+            if (row.operands[0] > pc + 1) return error.FieldBranchOutsideSource;
+            try successors.append(allocator, pc + 1 - @as(usize, row.operands[0]));
+        },
+        0x15 => {
+            const base = pc + @as(usize, row.operands[0]);
+            try successors.append(allocator, base + 1);
+            for (row.operands[1..]) |delta| try successors.append(allocator, base + delta);
+        },
+        0x2F => {
+            const targets = try switch2fTargets(allocator, data, pc);
+            defer allocator.free(targets);
+            try successors.appendSlice(allocator, targets);
+        },
+        0x2D => {
+            const label = std.mem.lastIndexOfScalar(u8, data[0 .. pc + 1], row.operands[0]) orelse return error.InvalidSwitchTable;
+            try successors.append(allocator, label + 1);
+        },
+        0x2E => {
+            const label = std.mem.indexOfScalarPos(u8, data, end, row.operands[0]) orelse return error.InvalidSwitchTable;
+            try successors.append(allocator, label + 1);
+        },
+        else => try successors.append(allocator, end),
+    }
+}
+
+/// Compiling a callback requires its effect. A source trace can also follow a
+/// native handler whose cursor advance alone has been verified.
+fn readFieldInstruction(data: []const u8, pc: usize, purpose: enum { compile, trace }) !FieldInstruction {
+    if (pc >= data.len) return error.FieldBranchOutsideSource;
+    const op = data[pc];
+    const tail = data[pc + 1 ..];
+    var callback: ?FieldCallback = null;
+    const count: usize = switch (op) {
+        0x3D => blk: {
+            if (resolveFieldCallback(data, pc)) |known| {
+                callback = known.kind;
+                break :blk known.operands.len;
+            }
+            if (purpose == .trace) {
+                if (sourceOnlyCallbackSpan(data, pc)) |span| break :blk span;
+            }
+            return error.UnresolvedFieldCallback;
+        },
+        0x27, 0x28 => return error.UnsupportedFieldInstruction,
+        else => fieldOperandCount(data, pc) orelse
+            return if (op == 0x03) error.TruncatedFieldInstruction else error.UnsupportedFieldInstruction,
+    };
+    if (count > tail.len) return error.TruncatedFieldInstruction;
+    const args = tail[0..count];
+    if (op == 0x15 and args[0] == 0) return error.InvalidSwitchTable;
+    return .{
+        .row = .{ .pc = pc, .op = op, .operands = args, .unknown_layout = false, .null_table = false },
+        .end = pc + 1 + count,
+        .callback = callback,
+        .successors = &.{},
+    };
+}
+
+/// A transfer or end stops this entry. Other instructions enqueue their successors.
+pub fn traceFieldExit(allocator: std.mem.Allocator, data: []const u8, pc: usize, pending: *std.ArrayList(usize)) !?[]const u8 {
+    const row = try traceFieldRow(allocator, data, pc, pending);
+    return if (row.op == 0x03) row.operands else null;
+}
+
+pub fn traceFieldRow(allocator: std.mem.Allocator, data: []const u8, pc: usize, pending: *std.ArrayList(usize)) !EventRow {
+    const instruction = try readFieldInstruction(data, pc, .trace);
+    switch (instruction.row.op) {
+        0x03, 0xFD => {},
+        else => try appendFieldSuccessors(allocator, data, instruction.row, instruction.end, pending),
+    }
+    return instruction.row;
+}
+
+fn callbackTarget(data: []const u8, pc: usize) ?usize {
+    if (pc >= data.len or data.len - pc < 2) return null;
+    const root = callbackPointer(data, 0) orelse return null;
+    const imports = callbackPointer(data, root + 16) orelse return null;
+    return callbackPointer(data, imports + 4 * (10 + @as(usize, data[pc + 1])));
+}
+
+test "original room destination scan follows both switch arms and stops at each transfer" {
+    const allocator = std.testing.allocator;
+    const bytes = [_]u8{ 0x15, 2, 5, 3, 1, 24, 76, 3, 2, 40, 32, 0xFD };
+    var pending: std.ArrayList(usize) = .empty;
+    defer pending.deinit(allocator);
+    try std.testing.expect(try traceFieldExit(allocator, &bytes, 0, &pending) == null);
+    try std.testing.expectEqualSlices(usize, &.{ 3, 7 }, pending.items);
+    try std.testing.expectEqualSlices(u8, &.{ 1, 24, 76 }, (try traceFieldExit(allocator, &bytes, 3, &pending)).?);
+    try std.testing.expectEqualSlices(u8, &.{ 2, 40, 32 }, (try traceFieldExit(allocator, &bytes, 7, &pending)).?);
+    try std.testing.expect(try traceFieldExit(allocator, &bytes, 11, &pending) == null);
+    try std.testing.expectEqual(@as(usize, 2), pending.items.len);
+    try std.testing.expectError(error.TruncatedFieldInstruction, traceFieldExit(allocator, &.{ 3, 0xFC, 9 }, 0, &pending));
+    try std.testing.expectError(error.InvalidSwitchTable, traceFieldExit(allocator, &.{ 0x15, 0 }, 0, &pending));
+    try std.testing.expectError(error.UnresolvedFieldCallback, traceFieldExit(allocator, &.{ 0x3D, 5 }, 0, &pending));
+}
+
+fn sourceOnlyCallbackSpan(data: []const u8, pc: usize) ?usize {
+    const target = callbackTarget(data, pc) orelse return null;
+    // VD3 and VE6 relocate the same two-argument handler differently.
+    if (target == 0x2158 and data.len >= 0x21F0) {
+        const actual = identity.sha256Hex(data[target..0x21F0]);
+        if (std.mem.eql(u8, &actual, "2fda691507df11ef921c4b81f68ee7feb77c1b0b65bc4e1ebfa08b8841a16526") or
+            std.mem.eql(u8, &actual, "ec292259d6334612bed20415a45d0e60dc8d24cec6e0d99254232fe97c2b9999")) return 3;
+        return null;
+    }
+    // The two developed docks' native queries each advance one byte.
+    const end: usize, const hash: []const u8 = switch (target) {
+        0x1080 => .{ 0x120C, "71e9c62e80b5ed9078353c9757d82494ab43182a38f8730d4d4c7bb7cc391fb2" },
+        0xBC4 => .{ 0xD50, "9387fc74f9dcdc461e051f68758c9363b275e422fef6d443b2508150fcaa21dd" },
+        else => return null,
+    };
+    if (end > data.len or !std.mem.eql(u8, &identity.sha256Hex(data[target..end]), hash)) return null;
+    return 2;
+}
+
 // Match the resolved, hashed routine, not the import selector. Counts
 // include that selector. Cursor-only contracts establish the next byte
 // after completion, not that the effect can be skipped or replayed.
 fn resolveFieldCallback(data: []const u8, pc: usize) ?struct { kind: FieldCallback, operands: []const u8 } {
-    if (pc >= data.len or data.len - pc < 2) return null;
-    const root = callbackPointer(data, 0) orelse return null;
-    const imports = callbackPointer(data, root + 16) orelse return null;
-    const target = callbackPointer(data, imports + 4 * (10 + @as(usize, data[pc + 1]))) orelse return null;
+    const target = callbackTarget(data, pc) orelse return null;
     if (hydraCallbackSpan(data, pc, target)) |span| return .{ .kind = .cursor_only, .operands = data[pc + 1 ..][0..span] };
-    if (castCallbackSpan(data, pc, target)) |span| return .{ .kind = .cursor_only, .operands = data[pc + 1 ..][0..span] };
+    if (castCallbackSpan(data, pc, target)) |span| {
+        const operands = data[pc + 1 ..][0..span];
+        const council = operands.len == 7 and std.mem.eql(u8, operands[1..4], &.{ 40, 26, 1 }) and
+            std.mem.eql(u8, operands[5..], &.{ 1, 0 });
+        return .{ .kind = if (council) .toran_cast else .cursor_only, .operands = operands };
+    }
     const kind: FieldCallback, const count: usize, const end: usize, const digest: []const u8 = switch (target) {
         0x188 => .{ .cursor_only, 4, 0xAA0, "edee8b240558354883a8d92563ae92f56d8be4bcf3af15e3116618b7ed06b867" },
         0x270 => .{ .party_count, 2, 0x314, "a16f1584bea11bda9a5badd9e72fd3dc9dbb0322331545b277df9eb218cc71c1" },
@@ -447,6 +592,12 @@ fn resolveFieldCallback(data: []const u8, pc: usize) ?struct { kind: FieldCallba
         0x314 => .{ .currency, 2, 0x394, "905b24769c3165d92eecb2a38ff4a12e818ecf0e292a8a90113fa438f3897bda" },
         0x31C => .{ .party_full, 2, 0x3C0, "c5bc6995c47d9d573251dc42849561972cc8567ff45e846f4e4d3f79d7abc307" },
         0x394 => .{ .party_member, 2, 0x520, "2e1b56943a0fe02668343287b21fd4597fa9ec1eea511b4fefb54a1bf60983a3" },
+        0x0BB4 => .{ .party_member, 2, 0x0D40, "7720388ba7f2830c4bb08166f8caa8b1f75e922d274200062c02d81a1382d415" },
+        0x4BE0 => .{ .party_member, 2, 0x4D6C, "56adbf0420e763ee3a036db1f7c79bfa97be5a9fe815999c05d5178f01c666ca" },
+        0x042C => .{ .party_member, 2, 0x05B8, "9c450c433e1fc26b77e2319da450329a811091d64ecdefcc7f1747964ea6a8f4" },
+        0x0A90 => .{ .party_full, 2, 0x0B34, "c34c6fdce5898d60b36b3b894cad8150576b47c882f0d088539fcea4d3f99605" },
+        0x4ABC => .{ .party_full, 2, 0x4B60, "fdb9bac8c5b225cd29da15fb9030cd73510ad75d1ad4833bf4b789fb7c427310" },
+        0x0308 => .{ .party_full, 2, 0x03AC, "77e0c46aecbd02365f498f8f235e149945d16700bb2414bd21ab47b7161285df" },
         0x40C => .{ .cursor_only, 2, 0x598, "9b0a3e9c3e6ff392d04601824d1e9bf76c2464c96a91d6db7c73c60bb7d59d68" },
         0x3A0 => .{ .currency, 2, 0x420, "16e6c355db0da16c0d6c9fe77313a83f58e641a3810ceb6ba41dc2c39e775afa" },
         // VC6 palette blend, particle effect and intensity ramp rewind to
@@ -524,7 +675,8 @@ fn resolveFieldCallback(data: []const u8, pc: usize) ?struct { kind: FieldCallba
         break :blk 3 + @as(usize, data[pc + 3]);
     } else count;
     if (span >= data.len - pc) return null;
-    return .{ .kind = kind, .operands = data[pc + 1 ..][0..span] };
+    const operands = data[pc + 1 ..][0..span];
+    return .{ .kind = if (kind == .party_full and operands[1] != 5) .party_count else kind, .operands = operands };
 }
 
 // Duration, phase, count and then one (actor, mode, amount) triple per
@@ -534,35 +686,15 @@ fn castCallbackSpan(data: []const u8, pc: usize, target: usize) ?usize {
         0x540 => .{ 0xC48, "1b481bebb77d780bf0e936d8056a3014992f9f54104c1c8a5c6647d2d28f36e4" },
         0x54C => .{ 0xC54, "7ee0d133ed3a05f7cdafef71a9f6b231eed0d2d8b2529ae562d468070f08393b" },
         0x5B8 => .{ 0xCC0, "02b1924d1d4237f33ecbc86e19bde2a0eb5817206cf08813755370eb2a37f798" },
+        0xD40 => .{ 0x1448, "249472cfda219e27d41bce6d9bb37703e7d84f870e0d25b35aa316d677a15acc" },
+        0x4D6C => .{ 0x5474, "1fc0bdac36a9c75d735f65c5289b319038dc99018ee8223f036bf0c5167b1cdd" },
         else => return null,
     };
-    if (end > data.len or data.len - pc < 5 or data[pc + 4] > 6 or
-        !std.mem.eql(u8, &identity.sha256Hex(data[target..end]), digest)) return null;
+    if (end > data.len or data.len - pc < 5 or data[pc + 4] > 6) return null;
+    const actual = identity.sha256Hex(data[target..end]);
+    if (!std.mem.eql(u8, &actual, digest) and !(target == 0x5B8 and std.mem.eql(u8, &actual, "f4f823fe75886464595c5beb89a3c4d185ac0f5f7569572b5e113c6599e899b6"))) return null;
     const span = 4 + 3 * @as(usize, data[pc + 4]);
     return if (span < data.len - pc) span else null;
-}
-
-// The count-dependent paths are deliberately source-only in the Python
-// projection. The cast's completion cursor is verified, not its effects.
-fn toranCastCallback(data: []const u8, pc: usize) ?struct { kind: FieldCallback, operands: []const u8 } {
-    if (data.len - pc < 2) return null;
-    const root = callbackPointer(data, 0) orelse return null;
-    const imports = callbackPointer(data, root + 16) orelse return null;
-    const target = callbackPointer(data, imports + 4 * (10 + @as(usize, data[pc + 1]))) orelse return null;
-    const kind: FieldCallback, const end: usize, const payload: []const u8, const digest: []const u8 = switch (target) {
-        0x4D6C => .{ .toran_cast, 0x5474, &.{ 5, 40, 26, 1, 11, 1, 0 }, "1fc0bdac36a9c75d735f65c5289b319038dc99018ee8223f036bf0c5167b1cdd" },
-        0x05B8 => .{ .toran_cast, 0x0CC0, &.{ 5, 40, 26, 1, 10, 1, 0 }, "f4f823fe75886464595c5beb89a3c4d185ac0f5f7569572b5e113c6599e899b6" },
-        0x4BE0 => .{ .party_member, 0x4D6C, &.{ 3, 35 }, "56adbf0420e763ee3a036db1f7c79bfa97be5a9fe815999c05d5178f01c666ca" },
-        0x042C => .{ .party_member, 0x05B8, &.{ 3, 35 }, "9c450c433e1fc26b77e2319da450329a811091d64ecdefcc7f1747964ea6a8f4" },
-        0x4ABC => .{ .toran_count_boundary, 0x4B60, &.{ 1, 5 }, "fdb9bac8c5b225cd29da15fb9030cd73510ad75d1ad4833bf4b789fb7c427310" },
-        0x0308 => .{ .toran_count_boundary, 0x03AC, &.{ 1, 5 }, "77e0c46aecbd02365f498f8f235e149945d16700bb2414bd21ab47b7161285df" },
-        else => return null,
-    };
-    const tail = data[pc + 1 ..];
-    if (end > data.len or !std.mem.startsWith(u8, tail, payload) or
-        !std.mem.eql(u8, &identity.sha256Hex(data[target..end]), digest)) return null;
-    if (kind == .toran_count_boundary and !std.mem.startsWith(u8, tail[payload.len..], &.{ 0x2F, 2, 0xFA })) return null;
-    return .{ .kind = kind, .operands = tail[0..payload.len] };
 }
 
 // Port the Python cursor contracts independently of effect lowering. A
@@ -667,10 +799,6 @@ test "palace flight projection requires its exact continuation boundary" {
 
 /// On rejection, records the instruction being decoded (or the overlapping target).
 pub fn fieldGraphLocated(allocator: std.mem.Allocator, data: []const u8, start_pc: usize, max_instructions: usize, failure_pc: ?*usize) !FieldGraph {
-    return fieldGraphProjected(allocator, data, start_pc, max_instructions, failure_pc, false);
-}
-
-pub fn fieldGraphProjected(allocator: std.mem.Allocator, data: []const u8, start_pc: usize, max_instructions: usize, failure_pc: ?*usize, toran_cast: bool) !FieldGraph {
     var pending: std.ArrayList(usize) = .empty;
     defer pending.deinit(allocator);
     var seen = std.AutoHashMap(usize, void).init(allocator);
@@ -688,81 +816,32 @@ pub fn fieldGraphProjected(allocator: std.mem.Allocator, data: []const u8, start
         if (pc >= data.len) return error.FieldBranchOutsideSource;
         if ((try seen.getOrPut(pc)).found_existing) continue;
         if (instructions.items.len == max_instructions) return error.FieldInstructionLimit;
-        const rows = try decodeStream(allocator, data, pc, 1);
-        defer allocator.free(rows);
-        var row = rows[0];
-        var callback: ?FieldCallback = null;
-        if (row.unknown_layout or row.null_table) return error.UnsupportedFieldInstruction;
-        const declared = if (row.op == 3)
-            (if (pc + 1 < data.len) warpOperandCount(data[pc + 1]) else return error.TruncatedFieldInstruction)
-        else if (row.op == 0x3D) blk: {
-            // The reference stops at the first founding cast callback: it
-            // does not claim a continuation or lower the callback payload.
-            if (start_pc == 0x40248 and pc == 0x40356 and data.len >= 0x4035E and
-                std.mem.startsWith(u8, data[pc..], &.{ 0x3D, 5, 40, 26, 1, 13, 1, 0 }) and
-                std.mem.eql(u8, &identity.sha256Hex(data[start_pc..0x40359]), "c0715d9d3b54301c67eaf872b74cadf857bf83b2f0b647b4a2fe4822803cebcd"))
-            {
-                callback = .founding_cast_boundary;
-                break :blk @as(u32, 1);
-            }
-            if (toran_cast) if (toranCastCallback(data, pc)) |resolved| {
-                callback = resolved.kind;
-                row.operands = resolved.operands;
-                break :blk @as(u32, @intCast(resolved.operands.len));
-            };
-            const resolved = resolveFieldCallback(data, pc) orelse return error.UnresolvedFieldCallback;
-            row.operands = resolved.operands;
-            callback = resolved.kind;
-            break :blk @as(u32, @intCast(row.operands.len));
-        } else resolveCount(data, pc) orelse @as(u32, @intCast(row.operands.len)); // labels and FD
-        if (row.operands.len != declared) return error.TruncatedFieldInstruction;
-        const end = pc + 1 + declared;
+        var instruction = try readFieldInstruction(data, pc, .compile);
+        const row = instruction.row;
+        const end = instruction.end;
         var successors: std.ArrayList(usize) = .empty;
         defer successors.deinit(allocator);
         switch (row.op) {
             0xFD => {},
-            0x3D => if (callback != .toran_count_boundary and callback != .founding_cast_boundary) try successors.append(allocator, end),
             0x03 => if (saradyTeaContinuation(data, start_pc, pc)) |continuation| {
                 try successors.append(allocator, continuation);
             } else if (row.operands[0] == 0xFC and !palaceFlightProjection(data, start_pc, pc)) {
                 try successors.append(allocator, end);
             },
-            0x14 => try successors.append(allocator, pc + 1 + @as(usize, row.operands[0])),
-            0x23 => {
-                if (row.operands[0] > pc + 1) return error.FieldBranchOutsideSource;
-                try successors.append(allocator, pc + 1 - @as(usize, row.operands[0]));
-            },
-            0x15 => {
-                const base = pc + @as(usize, row.operands[0]);
-                try successors.append(allocator, base + 1);
-                for (row.operands[1..]) |delta| try successors.append(allocator, base + delta);
-            },
-            0x2F => {
-                const targets = try switch2fTargets(allocator, data, pc);
-                defer allocator.free(targets);
-                try successors.appendSlice(allocator, targets);
-            },
-            0x2D => {
-                const label = std.mem.lastIndexOfScalar(u8, data[0 .. pc + 1], row.operands[0]) orelse return error.InvalidSwitchTable;
-                try successors.append(allocator, label + 1);
-            },
-            0x2E => {
-                const label = std.mem.indexOfScalarPos(u8, data, end, row.operands[0]) orelse return error.InvalidSwitchTable;
-                try successors.append(allocator, label + 1);
-            },
-            else => try successors.append(allocator, end),
+            else => try appendFieldSuccessors(allocator, data, row, end, &successors),
         }
         try pending.appendSlice(allocator, successors.items);
         const edges = try successors.toOwnedSlice(allocator);
         errdefer allocator.free(edges);
-        try instructions.append(allocator, .{ .row = row, .end = end, .callback = callback, .successors = edges });
+        instruction.successors = edges;
+        try instructions.append(allocator, instruction);
     }
     std.mem.sort(FieldInstruction, instructions.items, {}, struct {
         fn lessThan(_: void, a: FieldInstruction, b: FieldInstruction) bool {
             return a.row.pc < b.row.pc;
         }
     }.lessThan);
-    for (instructions.items[0 .. instructions.items.len - 1], instructions.items[1..]) |a, b| {
+    for (instructions.items[0 .. instructions.items.len - 1], instructions.items[1..]) |a, *b| {
         if (a.end > b.row.pc) {
             // Teien's shared gate menu enters the FB byte of its Region J
             // warp as a label on the decline arm. Keep both interpretations
@@ -775,6 +854,7 @@ pub fn fieldGraphProjected(allocator: std.mem.Allocator, data: []const u8, start
             if (failure_pc) |location| location.* = b.row.pc;
             return error.OverlappingFieldInstructions;
         }
+        if (b.row.op == 0x2F) b.binary_query = BinaryQuery.recognize(a, b.*);
     }
     return .{ .instructions = try instructions.toOwnedSlice(allocator) };
 }
@@ -1090,7 +1170,7 @@ pub fn parseRoomMusicInput(allocator: std.mem.Allocator, raw_bytes: []const u8) 
     return out.toOwnedSlice(allocator);
 }
 
-pub const RoomRef = struct { file: []const u8, fname: []const u8, room: u8, id: []const u8 };
+pub const RoomRef = struct { file: []const u8, fname: []const u8, room: u8, id: []const u8, scripted_entry: bool = false };
 
 /// `discover_area_entries`' room census: BFS from the pinned seeds over
 /// local warps, per area file.
@@ -1105,7 +1185,8 @@ pub fn discoverAreaRooms(allocator: std.mem.Allocator, image: anytype, io: std.I
         defer seen.deinit();
         var queue: std.ArrayList(u8) = .empty;
         defer queue.deinit(allocator);
-        for (descriptor.seeds) |seed| try queue.append(allocator, seed);
+        try queue.appendSlice(allocator, descriptor.seeds);
+        try queue.appendSlice(allocator, descriptor.scripted_seeds);
         while (queue.items.len > 0) {
             const room_number = queue.orderedRemove(0);
             if (seen.contains(room_number)) continue;
@@ -1138,7 +1219,7 @@ pub fn discoverAreaRooms(allocator: std.mem.Allocator, image: anytype, io: std.I
         std.mem.sort(u8, sorted_rooms.items, {}, std.sort.asc(u8));
         for (sorted_rooms.items) |room_number| {
             const id = try std.fmt.allocPrint(allocator, "{s}_room_{d}", .{ prefix, room_number });
-            try rooms.append(allocator, .{ .file = row.path, .fname = descriptor.fname, .room = room_number, .id = id });
+            try rooms.append(allocator, .{ .file = row.path, .fname = descriptor.fname, .room = room_number, .id = id, .scripted_entry = std.mem.indexOfScalar(u8, descriptor.scripted_seeds, room_number) != null });
         }
     }
     return rooms.toOwnedSlice(allocator);

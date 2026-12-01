@@ -185,7 +185,7 @@ test "evidence refusals are typed, not defaults" {
 }
 
 test "warehouse host frontier: source row admits only the non-canonical overlay" {
-    var parsed = try hq_services.load(allocator, services_data.json);
+    var parsed = try hq_services.load(allocator, services_data.zon);
     defer parsed.deinit();
     const packet = &parsed.value;
 

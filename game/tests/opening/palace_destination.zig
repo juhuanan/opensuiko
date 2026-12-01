@@ -6,7 +6,7 @@ const ground = @import("travel").ground;
 test "room 1 entity 1 destination preserves its source guard and ground" {
     try std.testing.expectEqualStrings(destination.asset_sha256, data.asset_sha256);
     try std.testing.expectEqualStrings(destination.ground_asset_sha256, data.ground_sha256);
-    var opened = try destination.open(std.testing.allocator, data.json, data.ground_json);
+    var opened = try destination.open(std.testing.allocator, data.zon, data.ground_zon);
     defer opened.deinit();
     const asset = opened.parsed.value;
     try std.testing.expectEqual(@as(u16, 312), asset.route.x);
@@ -167,7 +167,7 @@ test "room 1 entity 1 destination preserves its source guard and ground" {
 }
 
 test "inclusive source guard and asset digest" {
-    var opened = try destination.open(std.testing.allocator, data.json, data.ground_json);
+    var opened = try destination.open(std.testing.allocator, data.zon, data.ground_zon);
     defer opened.deinit();
     try std.testing.expect(opened.roomDescriptorContext("va1_room_0").?.entry_title_hold);
     try std.testing.expect(!opened.roomDescriptorContext("va1_room_1").?.entry_title_hold);
@@ -189,13 +189,13 @@ test "inclusive source guard and asset digest" {
     try std.testing.expectEqualStrings("va1_room_0", room10_exit.destination);
     try std.testing.expectEqual(@as(u16, 808), room10_exit.x);
     try std.testing.expectEqual(@as(u16, 56), room10_exit.y);
-    const altered = try std.testing.allocator.dupe(u8, data.json);
+    const altered = try std.testing.allocator.dupe(u8, data.zon);
     defer std.testing.allocator.free(altered);
     altered[0] ^= 1;
-    try std.testing.expectError(error.InvalidDestinationDigest, destination.open(std.testing.allocator, altered, data.ground_json));
-    const altered_ground = try std.testing.allocator.alloc(u8, data.ground_json.len + 1);
+    try std.testing.expectError(error.InvalidDestinationDigest, destination.open(std.testing.allocator, altered, data.ground_zon));
+    const altered_ground = try std.testing.allocator.alloc(u8, data.ground_zon.len + 1);
     defer std.testing.allocator.free(altered_ground);
-    @memcpy(altered_ground[0..data.ground_json.len], data.ground_json);
-    altered_ground[data.ground_json.len] = ' ';
-    try std.testing.expectError(error.InvalidDestinationGroundDigest, destination.open(std.testing.allocator, data.json, altered_ground));
+    @memcpy(altered_ground[0..data.ground_zon.len], data.ground_zon);
+    altered_ground[data.ground_zon.len] = ' ';
+    try std.testing.expectError(error.InvalidDestinationGroundDigest, destination.open(std.testing.allocator, data.zon, altered_ground));
 }

@@ -31,9 +31,10 @@ pub const Facts = struct {
 pub const Blocker = enum { canonical_pause_unavailable, busy, invalid_snapshot, write_pending };
 pub const Decision = union(enum) { allowed, blocked: Blocker };
 
-pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Asset) {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{
-        .allocate = .alloc_always,
+pub const ParsedAsset = @import("zon_load").Parsed(Asset);
+
+pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !ParsedAsset {
+    const parsed = try @import("zon_load").parseWire(Asset, allocator, bytes, .{
         .ignore_unknown_fields = true,
     });
     errdefer parsed.deinit();

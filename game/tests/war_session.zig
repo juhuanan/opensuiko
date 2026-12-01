@@ -238,7 +238,7 @@ test "generated session RNG fixtures match the caller boundary" {
         cases: []const Case,
     };
     // The RNG witness identifies the exact historical packet it was generated from.
-    const historical = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/scenarios.json", std.testing.allocator, .limited(war.max_json_bytes));
+    const historical = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "kit/data/reports/war/scenarios.json", std.testing.allocator, .limited(war.max_json_bytes));
     defer std.testing.allocator.free(historical);
     const packet = try war.load(std.testing.allocator, historical);
     defer packet.deinit();

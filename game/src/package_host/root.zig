@@ -1,7 +1,6 @@
-//! Boot, package validation, save migration, and frontier consumers.
+//! Boot, package validation, and frontier consumers.
 
 pub const entry = @import("entry/root.zig");
-pub const migration = @import("migration/root.zig");
 pub const discovery = @import("discovery/root.zig");
 pub const bundle = @import("bundle/root.zig");
 pub const frontiers = @import("frontiers/root.zig");

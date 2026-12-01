@@ -37,13 +37,13 @@ fn expectDigest(expected_hex: []const u8, actual: [32]u8) !void {
 
 test "embedded packet is the generated one" {
     var digest = std.crypto.hash.sha2.Sha256.init(.{});
-    digest.update(control_draws_mod.data.control_contract_json);
+    digest.update(control_draws_mod.data.control_contract_zon);
     var out: [32]u8 = undefined;
     digest.final(&out);
     try std.testing.expectEqualStrings(control_draws_mod.data.control_contract_file_sha256, &digestHex(out));
 
     var second = std.crypto.hash.sha2.Sha256.init(.{});
-    second.update(control_draws_mod.data.logical_draws_json);
+    second.update(control_draws_mod.data.logical_draws_zon);
     second.final(&out);
     try std.testing.expectEqualStrings(control_draws_mod.data.logical_draws_file_sha256, &digestHex(out));
     try std.testing.expectEqualStrings("control-draws.1", control_draws_mod.version);
@@ -124,7 +124,7 @@ fn loadPackets() !Packets {
     var manifest = try control_draws_mod.loadManifest(std.testing.allocator);
     errdefer manifest.deinit();
     const resources = try control_draws_mod.resources(&manifest.value);
-    const vectors = try std.json.parseFromSlice(VectorFile, std.testing.allocator, control_draws_mod.data.logical_draws_json, .{ .ignore_unknown_fields = true });
+    const vectors = try @import("zon_load").document.parse(VectorFile, std.testing.allocator, control_draws_mod.data.logical_draws_zon, .{ .ignore_unknown_fields = true });
     return .{ .manifest = manifest, .resources = resources, .vectors = vectors };
 }
 
@@ -157,7 +157,7 @@ test "world region B composition matches the independent Python digest" {
     var packets = try loadPackets();
     defer packets.manifest.deinit();
     defer packets.vectors.deinit();
-    const art_bytes = try readTracked("game/assets/world_art_b.json");
+    const art_bytes = try readTracked("game/assets/world_art_b.zon");
     defer std.testing.allocator.free(art_bytes);
     const art = try view.load(std.testing.allocator, art_bytes);
     defer art.deinit();
@@ -184,7 +184,7 @@ test "world region C composition matches the independent Python digest" {
     var packets = try loadPackets();
     defer packets.manifest.deinit();
     defer packets.vectors.deinit();
-    const art_bytes = try readTracked("game/assets/world_art_c.json");
+    const art_bytes = try readTracked("game/assets/world_art_c.zon");
     defer std.testing.allocator.free(art_bytes);
     const art = try view.load(std.testing.allocator, art_bytes);
     defer art.deinit();

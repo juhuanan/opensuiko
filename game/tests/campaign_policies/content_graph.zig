@@ -7,9 +7,7 @@
 
 const std = @import("std");
 const content_graph_mod = @import("campaign_policies").content_graph;
-const data = @import("campaign_policies_data").content_graph;
-
-const graph_bytes = data.json;
+const graph_bytes = @import("reference_fixtures").policy_graph;
 
 fn open(allocator: std.mem.Allocator) !*content_graph_mod.Content {
     return content_graph_mod.open(allocator, graph_bytes);

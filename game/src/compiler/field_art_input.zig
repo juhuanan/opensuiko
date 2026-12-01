@@ -2,8 +2,6 @@
 const std = @import("std");
 const zon_load = @import("zon_load");
 const schema = @import("room_art_compose.zig");
-const wire = @import("field_wire.zig");
-
 const field = @import("field");
 
 const ActorArt = struct {
@@ -16,11 +14,20 @@ const ActorArt = struct {
     party_graphic: bool = false,
 };
 pub const ClipIndex = std.StringHashMapUnmanaged(ActorArt);
+pub const Portrait = struct {
+    id: []const u8,
+    character: u8,
+    width: u8,
+    height: u8,
+    plane_sha256: []const u8,
+    palette_sha256: []const u8,
+    rect: field.Rect,
+};
+pub const PortraitIndex = std.AutoHashMapUnmanaged(u8, Portrait);
 
 pub const Index = struct {
     clips: ClipIndex,
-    resident_rules: bool = false,
-    portraits: std.json.ObjectMap,
+    portraits: PortraitIndex,
 };
 
 fn atlasFrame(src: anytype) !field.Frame {
@@ -44,13 +51,20 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8, native: bool) !Inde
         for (art.character_clips.object.keys(), art.character_clips.object.values()) |id, value| {
             try clips.put(allocator, id, .{ .poses = try std.json.innerParseFromValue([4]field.Frame, allocator, value, .{}), .legacy_idle_only = true });
         }
-        return .{ .clips = clips, .portraits = art.portraits.object };
+        var portraits: PortraitIndex = .empty;
+        for (art.portraits.object.keys(), art.portraits.object.values()) |key, value| {
+            const code = std.fmt.parseInt(u8, key, 10) catch return error.InvalidFieldArtPortrait;
+            const portrait = try std.json.innerParseFromValue(Portrait, allocator, value, .{ .ignore_unknown_fields = true });
+            if (portrait.character != code or portraits.contains(code)) return error.InvalidFieldArtPortrait;
+            try portraits.put(allocator, code, portrait);
+        }
+        return .{ .clips = clips, .portraits = portraits };
     }
     const art = try zon_load.parseFromSliceLeaky(schema.FieldArtDocument, allocator, bytes, .{});
     const resident_animations = std.mem.eql(u8, art.schema, "suikoden-canonical-field-art/3");
     const walking_art = resident_animations or std.mem.eql(u8, art.schema, "suikoden-canonical-field-art/2");
     if (!walking_art and !std.mem.eql(u8, art.schema, "suikoden-canonical-field-art/1")) return error.UnsupportedFieldArt;
-    var result: Index = .{ .clips = .empty, .portraits = .empty, .resident_rules = resident_animations };
+    var result: Index = .{ .clips = .empty, .portraits = .empty };
     for (art.character_clips) |entry| {
         if (result.clips.contains(entry.id)) return error.DuplicateFieldArtClip;
         var poses: [4]field.Frame = undefined;
@@ -82,28 +96,24 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8, native: bool) !Inde
     }
     for (art.portraits) |entry| {
         const key = try std.fmt.allocPrint(allocator, "{d}", .{entry.character});
-        if (!std.mem.eql(u8, entry.id, key) or result.portraits.contains(key)) return error.InvalidFieldArtPortrait;
+        if (!std.mem.eql(u8, entry.id, key) or result.portraits.contains(entry.character)) return error.InvalidFieldArtPortrait;
         const name = if (entry.character == 8) "hero" else schema.portraitName(entry.character) orelse return error.InvalidFieldArtPortrait;
-        var value = wire.object(allocator);
-        try wire.put(allocator, &value, "id", .{ .string = try std.fmt.allocPrint(allocator, "portrait_{d:0>3}_{s}", .{ entry.character, name }) });
-        try wire.put(allocator, &value, "character", wire.integer(entry.character));
-        try wire.put(allocator, &value, "width", wire.integer(entry.width));
-        try wire.put(allocator, &value, "height", wire.integer(entry.height));
-        try wire.put(allocator, &value, "plane_sha256", try wire.str(allocator, &entry.plane_sha256));
-        try wire.put(allocator, &value, "palette_sha256", try wire.str(allocator, &entry.palette_sha256));
-        try wire.put(allocator, &value, "rect", try rectangle(allocator, entry.rect));
-        try result.portraits.put(allocator, key, .{ .object = value });
+        try result.portraits.put(allocator, entry.character, .{
+            .id = try std.fmt.allocPrint(allocator, "portrait_{d:0>3}_{s}", .{ entry.character, name }),
+            .character = entry.character,
+            .width = std.math.cast(u8, entry.width) orelse return error.InvalidFieldArtPortrait,
+            .height = std.math.cast(u8, entry.height) orelse return error.InvalidFieldArtPortrait,
+            .plane_sha256 = try allocator.dupe(u8, &entry.plane_sha256),
+            .palette_sha256 = try allocator.dupe(u8, &entry.palette_sha256),
+            .rect = .{
+                .x = std.math.cast(i32, entry.rect.x) orelse return error.InvalidFieldArtPortrait,
+                .y = std.math.cast(i32, entry.rect.y) orelse return error.InvalidFieldArtPortrait,
+                .w = std.math.cast(i32, entry.rect.w) orelse return error.InvalidFieldArtPortrait,
+                .h = std.math.cast(i32, entry.rect.h) orelse return error.InvalidFieldArtPortrait,
+            },
+        });
     }
     return result;
-}
-
-fn rectangle(allocator: std.mem.Allocator, rect: @FieldType(schema.Portrait, "rect")) !std.json.Value {
-    var value = wire.object(allocator);
-    try wire.put(allocator, &value, "x", wire.integer(rect.x));
-    try wire.put(allocator, &value, "y", wire.integer(rect.y));
-    try wire.put(allocator, &value, "w", wire.integer(rect.w));
-    try wire.put(allocator, &value, "h", wire.integer(rect.h));
-    return .{ .object = value };
 }
 
 test "field art ZON preserves portrait identity and ordered actor poses" {
@@ -131,9 +141,9 @@ test "field art ZON preserves portrait identity and ordered actor poses" {
     const allocator = arena.allocator();
     const bytes = try @import("zon_fmt.zig").stringifyCompactAlloc(allocator, document);
     const index = try load(allocator, bytes, true);
-    const portrait = index.portraits.get("8").?.object;
-    try std.testing.expectEqualStrings("portrait_008_hero", portrait.get("id").?.string);
-    try std.testing.expectEqualStrings(&portraits[0].plane_sha256, portrait.get("plane_sha256").?.string);
+    const portrait = index.portraits.get(8).?;
+    try std.testing.expectEqualStrings("portrait_008_hero", portrait.id);
+    try std.testing.expectEqualStrings(&portraits[0].plane_sha256, portrait.plane_sha256);
     const poses = index.clips.get("room_character_008").?.poses;
     try std.testing.expectEqual(@as(usize, 4), poses.len);
     try std.testing.expectEqual(@as(u16, 12), poses[0].ticks);

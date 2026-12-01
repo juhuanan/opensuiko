@@ -258,7 +258,7 @@ test "Enemy magic live battle callback preserves protected lethal and exhausted-
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("../fixtures/enemy_magic_actor_library.json"));
     defer actors.deinit();
-    const source_world = try std.json.parseFromSlice(struct { enemies: []const battle.Profile }, allocator, h.world_battle.json_c, .{ .ignore_unknown_fields = true });
+    const source_world = try h.world_battle.load(allocator, h.world_battle.zon_c);
     defer source_world.deinit();
     const profile = for (source_world.value.enemies) |enemy| {
         if (std.mem.eql(u8, enemy.id, "kobold_type_3")) break enemy;

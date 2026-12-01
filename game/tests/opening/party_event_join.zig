@@ -31,7 +31,7 @@ fn bootOwner(context: creation.Context) !creation.Owner {
 }
 
 fn adoptEntry(owner: *creation.Owner) !void {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/entry_resources.json", allocator, .limited(64 * 1024));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/entry_resources.zon", allocator, .limited(64 * 1024));
     defer allocator.free(bytes);
     var resources = try creation.openEntryResources(allocator, bytes);
     defer resources.deinit();
@@ -61,13 +61,13 @@ test "0x3C selects a loaded record and appends Pahn without recruit writes" {
     defer allocator.free(bytes);
     const content = try battle.load(allocator, bytes);
     defer content.deinit();
-    const catalogue = try party_session.catalogue.decode(allocator, @import("party_data").json);
+    const catalogue = try party_session.catalogue.decode(allocator, @import("party_data").zon);
     defer catalogue.deinit();
-    const template_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/local_template.json", allocator, .limited(64 * 1024));
+    const template_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/local_template.zon", allocator, .limited(64 * 1024));
     defer allocator.free(template_bytes);
     const template = try creation.local.open(allocator, template_bytes);
     defer template.deinit();
-    var operations = try party.open(allocator, operations_data.json);
+    var operations = try party.open(allocator, operations_data.zon);
     defer operations.deinit();
     const rules = content.value.characterRules();
     var owner = try bootOwner(.{ .rules = rules, .catalogue = catalogue.value, .sources = .{}, .template = template.value });
@@ -100,13 +100,13 @@ test "0x3C missing slot only rebuilds area order and keeps the initialized recor
     defer allocator.free(bytes);
     const content = try battle.load(allocator, bytes);
     defer content.deinit();
-    const catalogue = try party_session.catalogue.decode(allocator, @import("party_data").json);
+    const catalogue = try party_session.catalogue.decode(allocator, @import("party_data").zon);
     defer catalogue.deinit();
-    const template_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/local_template.json", allocator, .limited(64 * 1024));
+    const template_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/local_template.zon", allocator, .limited(64 * 1024));
     defer allocator.free(template_bytes);
     const template = try creation.local.open(allocator, template_bytes);
     defer template.deinit();
-    var operations = try party.open(allocator, operations_data.json);
+    var operations = try party.open(allocator, operations_data.zon);
     defer operations.deinit();
     const rules = content.value.characterRules();
     var owner = try bootOwner(.{ .rules = rules, .catalogue = catalogue.value, .sources = .{}, .template = template.value });
@@ -132,13 +132,13 @@ test "0x1F resolves VA1 entry 11 and atomically loads existing Viktor" {
     defer allocator.free(bytes);
     const content = try battle.load(allocator, bytes);
     defer content.deinit();
-    const catalogue = try party_session.catalogue.decode(allocator, @import("party_data").json);
+    const catalogue = try party_session.catalogue.decode(allocator, @import("party_data").zon);
     defer catalogue.deinit();
-    const template_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/local_template.json", allocator, .limited(64 * 1024));
+    const template_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/local_template.zon", allocator, .limited(64 * 1024));
     defer allocator.free(template_bytes);
     const template = try creation.local.open(allocator, template_bytes);
     defer template.deinit();
-    var operations = try party.open(allocator, operations_data.json);
+    var operations = try party.open(allocator, operations_data.zon);
     defer operations.deinit();
     const rules = content.value.characterRules();
     var owner = try bootOwner(.{ .rules = rules, .catalogue = catalogue.value, .sources = .{}, .template = template.value });

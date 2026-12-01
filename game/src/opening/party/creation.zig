@@ -155,7 +155,7 @@ pub const OpenedEntryResources = entry.OpenedEntryResources;
 pub const StandaloneEntryRequest = entry.StandaloneEntryRequest;
 pub const Entry = entry.Entry;
 pub const openEntryResources = entry.openEntryResources;
-pub const entry_resource_json = @import("opening_records").entry_resource_json;
+pub const entry_resource_zon = @import("opening_records").entry_resource_zon;
 
 fn sourceCharacter(catalogue: party.catalogue.Catalogue, id: []const u8) !party.catalogue.Character {
     const character = for (catalogue.characters) |candidate| {

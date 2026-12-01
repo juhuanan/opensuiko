@@ -187,11 +187,11 @@ fn drawDuelStage(context: *const ui.Context, scene: duel_presentation.Scene, atl
     }
 }
 
-fn drawDialogue(list: *const dialogue_presentation.List, atlas: rl.Texture2D, scale: f32, top: f32) void {
+fn drawDialogue(list: *const dialogue_presentation.List, atlas: rl.Texture2D, field_font: ?rl.Texture2D, scale: f32, top: f32) void {
     for (list.pieces[0..list.length]) |piece| switch (piece) {
         .sprite => |sprite| {
             const rect = sprite.rect;
-            rl.drawTexturePro(atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = @floatFromInt(if (sprite.mirror) -rect.w else rect.w), .height = @floatFromInt(rect.h) }, .{
+            rl.drawTexturePro(if (sprite.field_font) field_font.? else atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = @floatFromInt(if (sprite.mirror) -rect.w else rect.w), .height = @floatFromInt(rect.h) }, .{
                 .x = @as(f32, @floatFromInt(sprite.x)) * scale,
                 .y = top + @as(f32, @floatFromInt(sprite.y)) * scale,
                 .width = @as(f32, @floatFromInt(sprite.width)) * scale,
@@ -301,7 +301,7 @@ fn prepareFieldCanvas(
     defer rl.endTextureMode();
     const hero_visible = if (state.field_event) |active| (if (active.session.instance) |instance| instance.heroVisible(active.binding.content) else true) else true;
     field_view.drawScene(context, state.field_state, package, res.atlas, res.scenery orelse res.atlas, collision, camera, extras[0 .. room_actors.len + party_actors.len], hero, hero_visible, wheel_layer, res.wheel_shadow_shader);
-    if (res.scripted_dialogue) |list| drawDialogue(list, res.atlas, 8.0 / 5.0, 24.0);
+    if (res.scripted_dialogue) |list| drawDialogue(list, res.atlas, res.field_font, 8.0 / 5.0, 24.0);
     if (state.field_event) |active| if (active.session.fadeOverlay()) |fade| {
         // Subtract the overlay from the field colour and keep the canvas alpha.
         rl.gl.rlSetBlendFactorsSeparate(1, 1, 0, 1, 0x800B, 0x8006);
@@ -349,7 +349,7 @@ fn drawDiceScene(context: *const ui.Context, boot_state: *const boot.Boot, state
         if (active.frame) |frame| dice_view.draw(model, frame.poses, res.dice_atlas.?);
         if (active.hud != null) dice_view.drawPortraits(model, res.dice_portraits.?);
         try dice_view.compose(active, model, context.source.?.font.*, res.scripted_dialogue.?);
-        drawDialogue(res.scripted_dialogue.?, res.atlas, 2, 0);
+        drawDialogue(res.scripted_dialogue.?, res.atlas, res.field_font, 2, 0);
     } else side_game_view.drawDice(context, state);
 }
 
@@ -388,7 +388,7 @@ fn drawPartySelectionScene(context: *const ui.Context, state: *const journey.Sta
         }
     };
     try journey.party_selector_view.compose(active.menu, active.windows, roster_view, .{ .characters = state.party_catalog.?.characters, .hero = hero_name, .profiles = state.combat.content.party, .details = details, .portrait = portrait }, context.source.?.font.*, res.scripted_dialogue.?);
-    drawDialogue(res.scripted_dialogue.?, res.atlas, 2, 0);
+    drawDialogue(res.scripted_dialogue.?, res.atlas, res.field_font, 2, 0);
 }
 
 fn drawCrossingScene(boot_state: *const boot.Boot, res: *resources_mod.Resources, motion: world.State) !void {

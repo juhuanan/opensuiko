@@ -43,12 +43,12 @@ pub const Kind = draws.Kind;
 /// the strings the `Resources` table borrows, so the caller keeps it alive for
 /// the lifetime of the plan/state it produces.
 pub fn loadManifest(allocator: std.mem.Allocator) !std.json.Parsed(draws.Manifest) {
-    return std.json.parseFromSlice(draws.Manifest, allocator, data.logical_draws_json, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    return @import("zon_load").document.parse(draws.Manifest, allocator, data.logical_draws_zon, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
 }
 
 /// Parse the embedded control contract.
 pub fn loadContract(allocator: std.mem.Allocator) !std.json.Parsed(contract.Contract) {
-    return contract.Contract.load(allocator, data.control_contract_json);
+    return contract.Contract.load(allocator, data.control_contract_zon);
 }
 
 pub fn resources(manifest: *const draws.Manifest) !draws.Resources {

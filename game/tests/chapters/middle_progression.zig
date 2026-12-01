@@ -6,14 +6,14 @@ const data = @import("middle_assets").battle_graph;
 const allocator = std.testing.allocator;
 
 fn load() !zon_load.Parsed(battles.Asset) {
-    return battles.open(allocator, data.json);
+    return battles.open(allocator, data.zon);
 }
 
 test "asset hash and complete battle census are pinned" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &actual);
+    try std.testing.expectEqualStrings(data.zon_sha256, &actual);
     var parsed = try load();
     defer parsed.deinit();
     try std.testing.expectEqual(@as(usize, 90), parsed.value.formations.len);

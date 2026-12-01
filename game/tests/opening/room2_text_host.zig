@@ -19,7 +19,7 @@ fn frame(opened: *const host.Opened, instance: *runtime.Instance, story: *runtim
 }
 
 test "synthetic isolated PC fixture retains source 12 batch until prefix finishes" {
-    var opened = try host.open(std.testing.allocator, native_data.slots_json, destination_data.json);
+    var opened = try host.open(std.testing.allocator, native_data.slots_zon, destination_data.zon);
     defer opened.deinit();
     var story = try runtime.StoryState.init(&.{content(&opened)});
     var instance = try host.start(&opened, &story);
@@ -48,7 +48,7 @@ test "synthetic isolated PC fixture retains source 12 batch until prefix finishe
 }
 
 test "forged pending effect and transition are atomic refusals" {
-    var opened = try host.open(std.testing.allocator, native_data.slots_json, destination_data.json);
+    var opened = try host.open(std.testing.allocator, native_data.slots_zon, destination_data.zon);
     defer opened.deinit();
     var story = try runtime.StoryState.init(&.{content(&opened)});
     var instance = try host.start(&opened, &story);
@@ -68,7 +68,7 @@ test "forged pending effect and transition are atomic refusals" {
 }
 
 test "unsupported preceding source effect refuses without state mutation" {
-    var opened = try host.open(std.testing.allocator, native_data.slots_json, destination_data.json);
+    var opened = try host.open(std.testing.allocator, native_data.slots_zon, destination_data.zon);
     defer opened.deinit();
     var story = try runtime.StoryState.init(&.{content(&opened)});
     var instance = try host.start(&opened, &story);
@@ -83,7 +83,7 @@ test "unsupported preceding source effect refuses without state mutation" {
 }
 
 test "synthetic fixed-box close01 retains image and FD awaits actual release" {
-    var opened = try host.open(std.testing.allocator, native_data.slots_json, destination_data.json);
+    var opened = try host.open(std.testing.allocator, native_data.slots_zon, destination_data.zon);
     defer opened.deinit();
     var story = try runtime.StoryState.init(&.{content(&opened)});
     var instance = try host.start(&opened, &story);
@@ -108,7 +108,7 @@ test "synthetic fixed-box close01 retains image and FD awaits actual release" {
 }
 
 test "synthetic layout close0c clears image without immediate object release" {
-    var opened = try host.open(std.testing.allocator, native_data.slots_json, destination_data.json);
+    var opened = try host.open(std.testing.allocator, native_data.slots_zon, destination_data.zon);
     defer opened.deinit();
     var story = try runtime.StoryState.init(&.{content(&opened)});
     var instance = try host.start(&opened, &story);
@@ -134,7 +134,7 @@ fn snapshot(opened: *const host.Opened, instance: *const runtime.Instance, story
 }
 
 test "synthetic source prefix snapshot binds pending receipt and PC" {
-    var opened = try host.open(std.testing.allocator, native_data.slots_json, destination_data.json);
+    var opened = try host.open(std.testing.allocator, native_data.slots_zon, destination_data.zon);
     defer opened.deinit();
     var story = try runtime.StoryState.init(&.{content(&opened)});
     var instance = try host.start(&opened, &story);
@@ -162,7 +162,7 @@ test "synthetic source prefix snapshot binds pending receipt and PC" {
 }
 
 test "synthetic body snapshot rejects wrong job and retained receipt" {
-    var opened = try host.open(std.testing.allocator, native_data.slots_json, destination_data.json);
+    var opened = try host.open(std.testing.allocator, native_data.slots_zon, destination_data.zon);
     defer opened.deinit();
     var story = try runtime.StoryState.init(&.{content(&opened)});
     var instance = try host.start(&opened, &story);

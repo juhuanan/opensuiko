@@ -173,15 +173,15 @@ test "journal replay validates selection, storage, restart and stale baseline" {
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
-    const facts = try party.catalogue.decode(allocator, @import("party_data").json);
+    const facts = try party.catalogue.decode(allocator, @import("party_data").zon);
     defer facts.deinit();
-    const bindings = try party.catalogue.decodeBindings(allocator, @embedFile("ownership_bindings.json"), @import("party_data").json);
+    const bindings = try party.catalogue.decodeBindings(allocator, @embedFile("ownership_bindings.json"), @import("party_data").zon);
     defer bindings.deinit();
     try std.testing.expectEqualStrings("masked_rune_32", bindings.value.ted.rune_id);
     var tampered = try allocator.dupe(u8, @embedFile("ownership_bindings.json"));
     defer allocator.free(tampered);
     tampered[0] ^= 1;
-    try std.testing.expectError(error.InvalidBindings, party.catalogue.decodeBindings(allocator, tampered, @import("party_data").json));
+    try std.testing.expectError(error.InvalidBindings, party.catalogue.decodeBindings(allocator, tampered, @import("party_data").zon));
 
     try std.testing.expectEqual(@as(usize, 78), facts.value.characters.len);
     var members: [6]battle.Member = undefined;
@@ -401,9 +401,9 @@ test "canonical Cleo and Ted profiles materialize with selector details and sour
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
-    const facts = try party.catalogue.decode(allocator, @import("party_data").json);
+    const facts = try party.catalogue.decode(allocator, @import("party_data").zon);
     defer facts.deinit();
-    const bindings = try party.catalogue.decodeBindings(allocator, @embedFile("ownership_bindings.json"), @import("party_data").json);
+    const bindings = try party.catalogue.decodeBindings(allocator, @embedFile("ownership_bindings.json"), @import("party_data").zon);
     defer bindings.deinit();
     var members: [6]battle.Member = undefined;
     const combat = try battle.State.init(content.value, rules.value, &members, 17);

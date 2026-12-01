@@ -8,7 +8,7 @@ test "all nine validate resources and render" {
     defer std.testing.allocator.free(manifest_bytes);
     const manifest = try content.load(std.testing.allocator, manifest_bytes);
     defer manifest.deinit();
-    const rules_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/scenarios.json", std.testing.allocator, .limited(war.max_json_bytes));
+    const rules_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/scenarios.zon", std.testing.allocator, .limited(war.max_json_bytes));
     defer std.testing.allocator.free(rules_bytes);
     const rules = try war.load(std.testing.allocator, rules_bytes);
     defer rules.deinit();

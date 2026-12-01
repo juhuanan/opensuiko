@@ -19,6 +19,7 @@ const item_ids = @import("item_ids.zig");
 const ps1 = @import("ps1_release.zig");
 const shop_layout = @import("shop_layout.zig");
 const Layout = shop_layout.Layout;
+const japanese_text = @import("japanese_text.zig");
 const text = @import("text.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -513,17 +514,66 @@ const ShopSite = struct {
     greeting_offset: usize,
 };
 
-const StockItem = struct { id: u8, record_address: u32, price: u32 };
+const NamedItem = struct { id: u8, record_address: u32, price: u32, name: []const u8 };
+const ItemDirectory = struct {
+    table: u32,
+    price_offset: u32,
+    release: ps1.Id,
+
+    fn from(exe: ps1.Executables) !ItemDirectory {
+        const id = exe.profile.id;
+        // Japan's purchase routine indexes this pointer at 0x800D7974
+        // and reads the price from record+0x10 at 0x800D7988.
+        if (id == .japan_1_1) {
+            const pair = try toOffset(main_base, 0x800D7970, exe.main.body.len);
+            return .{ .table = try @import("war_source.zig").address(exe.main.body, pair), .price_offset = 16, .release = id };
+        }
+        return .{ .table = (try Layout.forRelease(id)).address(item_ptr_table), .price_offset = item_price_off, .release = id };
+    }
+
+    fn read(self: ItemDirectory, allocator: std.mem.Allocator, body: []const u8, id: u8) !NamedItem {
+        const addr = try mword(body, self.table + 4 * @as(u32, id));
+        const off = try toOffset(main_base, addr, body.len);
+        const price = try readU32(body, off + self.price_offset);
+        const field = body[off..][0..self.price_offset];
+        const name = if (self.release == .japan_1_1)
+            try japanese_text.itemName(allocator, field[0..16])
+        else
+            try text.decodeText(allocator, field, 0);
+        return .{ .id = id, .record_address = addr, .price = price, .name = name };
+    }
+};
+
+pub fn namedItemForRelease(a: std.mem.Allocator, exe: ps1.Executables, id: u8) !NamedItem {
+    if (id == 0 or id > item_ptr_last) return error.InvalidItemId;
+    return (try ItemDirectory.from(exe)).read(a, exe.main.body, id);
+}
+
+pub fn inspectItems(arena: std.mem.Allocator, exe: ps1.Executables) ![]const u8 {
+    const dir = try ItemDirectory.from(exe);
+    var rows: [item_ptr_last]NamedItem = undefined;
+    for (&rows, 1..) |*row, id| row.* = try dir.read(arena, exe.main.body, @intCast(id));
+    return zon.stringifyAlloc(arena, .{
+        .schema = "suikoden-ps1-item-names/1",
+        .release = exe.profile.id,
+        .main_sha256 = exe.profile.main_sha256[0..],
+        .item_table_address = dir.table,
+        .price_field_offset = dir.price_offset,
+        .items = &rows,
+    });
+}
+
 const AppraisalFee = struct { check_address: u32, debit_address: u32, fee: u32 };
 const ShopReport = struct {
-    schema: []const u8 = "suikoden-ps1-shop-source/1",
+    schema: []const u8 = "suikoden-ps1-shop-source/2",
+    greeting: []const u8,
     release: ps1.Id,
     overlay: SourceRef,
     executable: SourceRef,
     site: ShopSite,
     item_table_address: u32,
     price_field_offset: u32,
-    stock: [stock_ids.len]StockItem,
+    stock: [stock_ids.len]NamedItem,
     appraisal: AppraisalFee,
 };
 
@@ -533,6 +583,8 @@ pub const DiscShop = struct {
     executable: []const u8,
 
     pub fn deinit(self: DiscShop, allocator: std.mem.Allocator) void {
+        allocator.free(self.report.greeting);
+        for (self.report.stock) |row| allocator.free(row.name);
         allocator.free(self.executable);
         allocator.free(self.overlay);
     }
@@ -548,24 +600,28 @@ pub fn readShop(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, en
     errdefer allocator.free(vb6.data);
     const body = exe.main.body;
     const site = try shopSite(vb6.data);
-    // The Japanese purchase consumer at 0x800D7974 indexes the item table
-    // and 0x800D7988 loads its price from record+0x10.
-    const japanese = profile.id == .japan_1_1;
-    const table: u32 = if (japanese) 0x80169C50 else (try Layout.forRelease(profile.id)).address(item_ptr_table);
-    const price_offset: u32 = if (japanese) 0x10 else item_price_off;
-    var stock: [stock_ids.len]StockItem = undefined;
+    const directory = try ItemDirectory.from(exe);
+    var stock: [stock_ids.len]NamedItem = undefined;
+    var named: usize = 0;
+    errdefer for (stock[0..named]) |row| allocator.free(row.name);
     for (vb6.data[site.stock_offset..][0..stock.len], &stock) |id, *row| {
-        const record = try mword(body, table + 4 * @as(u32, id));
-        const offset = try toOffset(main_base, record, body.len);
-        row.* = .{ .id = id, .record_address = record, .price = try readU32(body, offset + price_offset) };
+        row.* = try directory.read(allocator, body, id);
+        named += 1;
     }
+    const greeting_data = vb6.data[site.greeting_offset..];
+    const greeting = if (profile.id == .japan_1_1)
+        try japanese_text.decode(allocator, greeting_data, .little_endian_u16)
+    else
+        try text.decodeText(allocator, greeting_data, 0);
+    errdefer allocator.free(greeting);
     return .{ .overlay = vb6.data, .executable = exe.main.file, .report = .{
         .release = profile.id,
         .overlay = SourceRef.from(vb6, vb6_pin),
         .executable = .{ .path = "MAIN.EXE", .lba = exe.main.lba, .size = exe.main.size, .sha256 = profile.main_sha256 },
         .site = site,
-        .item_table_address = table,
-        .price_field_offset = price_offset,
+        .greeting = greeting,
+        .item_table_address = directory.table,
+        .price_field_offset = directory.price_offset,
         .stock = stock,
         .appraisal = try readAppraisalFee(body, profile.id),
     } };
@@ -634,7 +690,7 @@ fn compileFromSources(allocator: std.mem.Allocator, input: DiscShop, battle: ps1
         return error.UnsupportedFieldItemEffect;
     }
     const shop = Shop{
-        .greeting = try text.decodeText(allocator, input.overlay, input.report.site.greeting_offset),
+        .greeting = input.report.greeting,
         .medicine = medicine,
         .medicine_addr = input.report.stock[0].record_address,
         .field_effect = medicine_handler,

@@ -22,6 +22,7 @@ pub const hero_descriptor = @import("hero_descriptor");
 const data = @import("field_events_data");
 pub const ordinary = @import("field_actors");
 pub const village = @import("village_initializer.zig");
+pub const Localization = @import("field_dialogue").Localization;
 pub const TextState = @import("field_dialogue").TextState;
 pub const TextSpeed = enum { fast, normal, slow };
 const sources_mod = @import("field_events_sources.zig");
@@ -171,6 +172,8 @@ pub const ItemPresence = struct { carried: []const u16, equipped: []const u16 };
 pub const PreviousResidents = struct { packet: ordinary.Packet, animations: []const motion.Animation };
 
 pub const Binding = struct {
+    localized_texts: []const bool = &.{},
+    localized_timing: ?[3]@import("field_dialogue").Timing = null,
     resident_collision: ?ResidentCollision = null,
     field_effect_blend: ?FieldEffectBlend = null,
     scripted_motion: bool = false,
@@ -310,7 +313,7 @@ pub const Binding = struct {
         }
         const context = self.context;
         if (self.dialogue.usesPartySchema() and
-            (!self.content.hasPartyScene() or (self.dialogue.hasFollowerBindings() and (!self.queues.isRoom() or !context.party_queue)))) return error.InvalidFieldSceneContext;
+            self.dialogue.hasFollowerBindings() and (!self.queues.isRoom() or !context.party_queue)) return error.InvalidFieldSceneContext;
         if (!std.mem.eql(u8, context.schema, "suikoden-field-scene-context/1") or context.content_sha256.len != 64 or !std.mem.eql(u8, self.room, context.room) or !std.mem.eql(u8, self.content.id, context.event_id) or !std.mem.eql(u8, self.content.content_sha256, context.event_sha256) or !std.mem.eql(u8, self.population.id, context.population_id) or !std.mem.eql(u8, self.population.content_sha256, context.population_sha256) or !std.mem.eql(u8, self.dialogue.content_sha256, context.dialogue_sha256)) return error.InvalidFieldSceneContext;
         if ((self.ordinary != null) != (context.ordinary_sha256 != null)) return error.InvalidFieldSceneContext;
         if (self.dispatch) |policy| {
@@ -325,7 +328,7 @@ pub const Binding = struct {
             for (actors.actors) |actor| {
                 if (actor.entity >= self.population.entities.len) return error.InvalidFieldSceneContext;
                 if (actor.scene_owned) {
-                    if (!self.content.hasSceneActors() or self.content.actor(actor.id) == null) return error.InvalidFieldSceneContext;
+                    if (self.content.actor(actor.id) == null) return error.InvalidFieldSceneContext;
                     continue;
                 }
                 const definition = self.population.entities[actor.entity];

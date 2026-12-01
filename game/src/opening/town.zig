@@ -42,9 +42,10 @@ pub const Manifest = struct {
     coverage: Coverage,
 };
 
-pub fn loadManifest(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Manifest) {
-    const parsed = try std.json.parseFromSlice(Manifest, allocator, bytes, .{
-        .allocate = .alloc_always,
+pub const ParsedManifest = @import("zon_load").Parsed(Manifest);
+
+pub fn loadManifest(allocator: std.mem.Allocator, bytes: []const u8) !ParsedManifest {
+    const parsed = try @import("zon_load").parseWire(Manifest, allocator, bytes, .{
         .ignore_unknown_fields = true,
     });
     errdefer parsed.deinit();

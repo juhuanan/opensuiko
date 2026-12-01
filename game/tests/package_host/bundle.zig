@@ -8,7 +8,6 @@
 //! independently instead of trusting the Python output.
 const std = @import("std");
 const bundle_mod = @import("package_host").bundle;
-const data = @import("package_host_data").fixture;
 const manifest = bundle_mod.manifest;
 const signature = bundle_mod.signature;
 const state = bundle_mod.state;
@@ -17,9 +16,9 @@ const bundle = bundle_mod.bundle;
 const io = std.testing.io;
 const allocator = std.testing.allocator;
 
-const fixture_manifest = data.manifest_json;
-const fixture_signature = data.signature_json;
-const fixture_vectors = data.vectors_json;
+const fixture_manifest = @embedFile("../fixtures/package_host/manifest_fixture.json");
+const fixture_signature = @embedFile("../fixtures/package_host/signature_fixture.json");
+const fixture_vectors = @embedFile("../fixtures/package_host/port_vectors.zon");
 
 const VectorFile = struct {
     path: []const u8,
@@ -98,7 +97,7 @@ test "manifest fixture validates and carries the declared identity rules" {
 }
 
 test "port vectors recompute independently from the committed manifest" {
-    const vectors = try std.json.parseFromSlice(Vectors, allocator, fixture_vectors, .{ .ignore_unknown_fields = true });
+    const vectors = try @import("zon_load").parseFromSlice(Vectors, allocator, fixture_vectors, .{ .ignore_unknown_fields = true });
     defer vectors.deinit();
     for (vectors.value.identity_vectors) |vector| {
         const files = try allocator.alloc(manifest.File, vector.files.len);
@@ -128,7 +127,7 @@ test "port vectors recompute independently from the committed manifest" {
 }
 
 test "signature fixture verifies and refuses a tampered manifest or MAC" {
-    const vectors = try std.json.parseFromSlice(Vectors, allocator, fixture_vectors, .{ .ignore_unknown_fields = true });
+    const vectors = try @import("zon_load").parseFromSlice(Vectors, allocator, fixture_vectors, .{ .ignore_unknown_fields = true });
     defer vectors.deinit();
     const vector = vectors.value.signature_vectors[0];
     var envelope = try signature.parse(allocator, fixture_signature);
@@ -153,7 +152,7 @@ test "signature fixture verifies and refuses a tampered manifest or MAC" {
 }
 
 test "bundle verification accepts the real bytes and refuses tamper or a missing file" {
-    const vectors = try std.json.parseFromSlice(Vectors, allocator, fixture_vectors, .{ .ignore_unknown_fields = true });
+    const vectors = try @import("zon_load").parseFromSlice(Vectors, allocator, fixture_vectors, .{ .ignore_unknown_fields = true });
     defer vectors.deinit();
     var parsed = try parseFixture();
     defer parsed.deinit();

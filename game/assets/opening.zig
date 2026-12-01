@@ -1,1 +1,1 @@
-pub const json = @embedFile("opening.json");
+pub const zon = @embedFile("opening.zon");

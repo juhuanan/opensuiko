@@ -123,7 +123,7 @@ pub const State = struct {
                     }
                 },
                 .countdown => {},
-                .pace => return error.InvalidRoom2TextState,
+                .pace, .castle_name, .recruits_needed, .levels_needed, .timing => return error.InvalidRoom2TextState,
             }
         }
         if (self.text.page_wait and (self.text.cursor == 0 or body.tokens[self.text.cursor - 1].kind != .page)) return error.InvalidRoom2TextState;

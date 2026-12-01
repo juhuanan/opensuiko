@@ -1,2 +1,2 @@
-pub const json = @embedFile("world_art_b.json");
-pub const json_c = @embedFile("world_art_c.json");
+pub const zon = @embedFile("world_art_b.zon");
+pub const zon_c = @embedFile("world_art_c.zon");

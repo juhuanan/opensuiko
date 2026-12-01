@@ -9,7 +9,8 @@ const zon = @import("zon_fmt.zig");
 const text = @import("text.zig");
 const seed = @import("new_game_seed.zig");
 
-const PartyLayout = @import("ps1_release.zig").PartyLayout;
+const ps1 = @import("ps1_release.zig");
+const PartyLayout = ps1.PartyLayout;
 pub const record_stride: usize = 0x50;
 pub const record_count: usize = 78;
 
@@ -58,7 +59,31 @@ pub fn compileForLayout(
     play_resources: []const catalog.PlayResource,
     layout: PartyLayout,
 ) !Output {
-    const portrait_names = try characterNamesForLayout(allocator, main_body, layout);
+    const names = try characterNamesForLayout(allocator, main_body, layout);
+    return compileRoster(allocator, slus, play_resources, .{ .names = names });
+}
+
+const Portraits = union(enum) { names: []const []const u8, character_ids: []const u8 };
+
+pub fn compileForRelease(allocator: std.mem.Allocator, exe: ps1.Executables, resources: []const catalog.PlayResource) !Output {
+    if (exe.profile.id != .japan_1_1)
+        return compileForLayout(allocator, exe.boot, exe.main.body, resources, try PartyLayout.forRelease(exe.profile.id));
+    // The Japanese name consumer walks the ID list starting at entry 1.
+    // The preceding entry is the hero. The first 108 entries have FACE cells.
+    const body = exe.main.body;
+    const pair = try catalog.toOffset(catalog.main_base, 0x80145C88, body.len);
+    const second = try @import("war_source.zig").address(body, pair);
+    const off = try catalog.toOffset(catalog.main_base, second, body.len);
+    if (off == 0 or body.len - off < 107) return error.TruncatedPortraitOrder;
+    return compileRoster(allocator, exe.boot, resources, .{ .character_ids = body[off - 1 ..][0..108] });
+}
+
+fn compileRoster(
+    allocator: std.mem.Allocator,
+    slus: catalog.ExeImage,
+    play_resources: []const catalog.PlayResource,
+    portraits: Portraits,
+) !Output {
     const roster_offset = (try seed.locate(slus.body, catalog.slus_base)).data_offset + seed.roster_field;
 
     var by_cid = std.AutoHashMap(u32, catalog.PlayResource).init(allocator);
@@ -104,7 +129,10 @@ pub fn compileForLayout(
             .id = cid,
             .name = name,
             .sprite_file = sprite_file,
-            .portrait_index = unambiguousPortraitIndex(portrait_names, name),
+            .portrait_index = switch (portraits) {
+                .names => |names| unambiguousPortraitIndex(names, name),
+                .character_ids => |ids| if (std.mem.indexOfScalar(u8, ids, std.math.cast(u8, cid) orelse return error.InvalidCharacterId)) |index| @intCast(index) else null,
+            },
             .hp_max = try catalog.readU16(raw, 0x04),
             .hp_current = try catalog.readU16(raw, 0x06),
             .spell_index0 = raw[8],

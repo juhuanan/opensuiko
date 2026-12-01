@@ -11,7 +11,7 @@ pub const controller = @import("controller.zig");
 /// second copy of the file.
 pub const Output = controller.Output;
 pub const save_slots = @import("save_slots.zig");
-pub const settings = @import("settings.zig");
+pub const settings = @import("settings");
 pub const Value = settings.Value;
 const SoundTheme = field.game_state.event_runtime.SoundTheme;
 const audio_route = @import("audio_route");

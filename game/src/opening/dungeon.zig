@@ -53,9 +53,10 @@ pub const Asset = struct {
     coverage: Coverage,
 };
 
-pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Asset) {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{
-        .allocate = .alloc_always,
+pub const ParsedAsset = @import("zon_load").Parsed(Asset);
+
+pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !ParsedAsset {
+    const parsed = try @import("zon_load").parseWire(Asset, allocator, bytes, .{
         .ignore_unknown_fields = true,
     });
     errdefer parsed.deinit();
@@ -63,11 +64,8 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(As
     return parsed;
 }
 
-pub fn openPrograms(allocator: std.mem.Allocator) !std.json.Parsed(events.Content) {
-    return events.Content.load(allocator, data.programs_json, .{
-        .allocate = .alloc_always,
-        .ignore_unknown_fields = true,
-    });
+pub fn openPrograms(allocator: std.mem.Allocator) !events.Content.ParsedContent {
+    return events.Content.loadWire(allocator, data.programs_zon, .{ .ignore_unknown_fields = true });
 }
 
 pub fn startProgram(content: events.Content, story: *events.StoryState, id: []const u8) !events.Instance {

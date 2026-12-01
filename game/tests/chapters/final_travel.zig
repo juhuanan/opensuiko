@@ -2,7 +2,7 @@ const zon_load = @import("zon_load");
 const std = @import("std");
 const ch = @import("chapters");
 const travel = ch.middle_travel;
-const travel_data = @import("middle_assets").travel;
+const travel_json = @import("reference_fixtures").middle_travel;
 const final = ch.final_travel;
 const data = @import("final_assets").final_travel;
 
@@ -19,16 +19,16 @@ const Loaded = struct {
 };
 
 fn load() !Loaded {
-    const parent = try travel.open(allocator, travel_data.json);
+    const parent = try travel.open(allocator, travel_json);
     errdefer parent.deinit();
-    return .{ .parent = parent, .asset = try final.open(allocator, data.json, parent.value) };
+    return .{ .parent = parent, .asset = try final.open(allocator, data.zon, parent.value) };
 }
 
 test "asset hash and one-way final-region census validate every reference" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &actual);
+    try std.testing.expectEqualStrings(data.zon_sha256, &actual);
     var loaded = try load();
     defer loaded.deinit();
     try final.validate(loaded.asset.value, loaded.parent.value);

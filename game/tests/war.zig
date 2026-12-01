@@ -2,7 +2,7 @@ const std = @import("std");
 const war = @import("war");
 
 fn load() !war.ParsedPacket {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/scenarios.json", std.testing.allocator, .limited(war.max_json_bytes));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/assets/war/scenarios.zon", std.testing.allocator, .limited(war.max_json_bytes));
     defer std.testing.allocator.free(bytes);
     return war.load(std.testing.allocator, bytes);
 }

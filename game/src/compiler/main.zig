@@ -16,13 +16,7 @@ const battle_combat_actors = @import("battle_combat_actors.zig");
 const battle_core = @import("battle_core.zig");
 const battle_enemy_specials = @import("battle_enemy_specials.zig");
 const battle_unites = @import("battle_unites.zig");
-const field = @import("field.zig");
-const field_art_input = @import("field_art_input.zig");
-const field_ast = @import("field_ast.zig");
-const field_identity = @import("identity.zig");
-const field_events = @import("field_events");
 const zon_fmt = @import("zon_fmt.zig");
-const zon_load = @import("zon_load");
 const room_art_compose = @import("room_art_compose.zig");
 const world_encounter_package = @import("world_encounter_package.zig");
 const world_navigation = @import("world_navigation.zig");
@@ -71,15 +65,16 @@ pub fn main(init: std.process.Init) !void {
     if (args.len >= 2 and std.mem.eql(u8, args[1], "--duels")) {
         return compileDuelsFromDisc(init, arena, optionalPathArg(args));
     }
-    if (args.len >= 2 and std.mem.eql(u8, args[1], "--inspect-shop")) {
+    const inspect_items = args.len >= 2 and std.mem.eql(u8, args[1], "--inspect-items");
+    if (inspect_items or (args.len >= 2 and std.mem.eql(u8, args[1], "--inspect-shop"))) {
         if (args.len > 3) return error.InvalidArguments;
         const path = if (args.len == 3 and args[2].len != 0) args[2] else null;
-        return compileItemsFromDisc(init, arena, null, path);
+        return compileItemsFromDisc(init, arena, null, path, inspect_items);
     }
     if (args.len >= 2 and std.mem.eql(u8, args[1], "--items")) {
         if (args.len < 3 or args.len > 4) return error.InvalidArguments;
         const path = if (args.len == 4 and args[3].len != 0) args[3] else null;
-        return compileItemsFromDisc(init, arena, args[2], path);
+        return compileItemsFromDisc(init, arena, args[2], path, false);
     }
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--ledger")) {
         return compileLedgerFromDisc(init, arena, args[2], if (args.len >= 4) args[3] else null);
@@ -111,20 +106,14 @@ pub fn main(init: std.process.Init) !void {
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--canonical-audio")) {
         return compileCanonicalAudioFromDisc(init, arena, args[2..]);
     }
-    if (args.len == 4 and std.mem.eql(u8, args[1], "--field-zon")) {
-        return lowerFieldPacket(init, arena, args[2], args[3]);
-    }
-    if (args.len >= 3 and (std.mem.eql(u8, args[1], "--field") or std.mem.eql(u8, args[1], "--field-blockers"))) {
-        if (args.len > 5) return error.InvalidArguments;
-        return compileFieldFromDisc(init, arena, args[2], if (args.len >= 4) args[3] else null, if (args.len == 5) args[4] else null, std.mem.eql(u8, args[1], "--field-blockers"));
-    }
+    if (args.len >= 2 and (std.mem.eql(u8, args[1], "--field-zon") or std.mem.eql(u8, args[1], "--field") or std.mem.eql(u8, args[1], "--field-blockers"))) return @import("field_main.zig").run(init, arena, args);
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--room-art")) {
         return compileRoomArtFromDisc(init, arena, args[2..]);
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "--dice-art")) {
         const ctx = compilerContext(init, arena);
         const dir = std.Io.Dir.cwd();
-        const witness = try dir.readFileAlloc(ctx.io, "../kit/data/reports/dice_presentation.json", arena, .limited(256 * 1024));
+        const witness = try dir.readFileAlloc(ctx.io, "../kit/data/curated/dice_presentation.zon", arena, .limited(256 * 1024));
         var image = try disc.resolve(ctx, null);
         defer image.close(ctx.io);
         const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
@@ -181,14 +170,15 @@ pub fn main(init: std.process.Init) !void {
             "       {s} --inspect-inn [<image>]  report the release, verified inn source and rate\n" ++
             "       {s} --duels [<image>]        compile duel rules from the disc to ZON\n" ++
             "       {s} --items <out> [<image>]  compile shop rules and source evidence to ZON\n" ++
-            "       {s} --inspect-shop [<image>] report stock prices and appraisal source locations\n" ++
+            "       {s} --inspect-shop [<image>] report the greeting, stock and appraisal locations\n" ++
+            "       {s} --inspect-items [<image>] report item names and prices in disc ID order\n" ++
             "       {s} --ledger <out-dir> [<admission>]  compile the item identity packet\n" ++
             "       {s} --encounters [<image>]   emit world encounter ZON on stdout\n" ++
             "       {s} --battle-sections [<image>]  emit a candidate battle decode report\n" ++
             "       {s} --verify-encounters <zon>  validate and write the encounter report as ZON\n" ++
             "       {s} --verify-disc <manifest> check native extraction against the Python oracle\n" ++
             "       {s} --verify-lzss <fixtures> replay the golden LZSS fixtures\n",
-        .{ args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0] },
+        .{ args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0], args[0] },
     );
     std.process.exit(1);
 }
@@ -464,90 +454,6 @@ fn compileVabFromDisc(init: std.process.Init, arena: std.mem.Allocator, output_r
     try stdout.interface.flush();
 }
 
-const FieldPackagePolicy = struct {
-    opening_route: field_events.BattleRooms.OpeningRoute,
-    opening_battles: []const field_events.BattleRooms.ProgramRef,
-    opening_world_exits: []const field_events.BattleRooms.ProgramRef,
-};
-
-fn fieldPacketZon(arena: std.mem.Allocator, source: std.json.Value, policy: ?FieldPackagePolicy) ![]const u8 {
-    var packet = try field_ast.lower(field_events.BattleRooms.Packet, arena, source);
-    if (policy) |rules| {
-        for ([_][]const field_events.BattleRooms.ProgramRef{ rules.opening_battles, rules.opening_world_exits }) |refs| {
-            for (refs) |ref| {
-                for (packet.rooms) |room| {
-                    if (!std.mem.eql(u8, room.room, ref.room)) continue;
-                    for (room.content.programs) |program| {
-                        if (std.mem.eql(u8, program.id, ref.program)) break;
-                    } else return error.MissingFieldPolicyProgram;
-                    break;
-                } else return error.MissingFieldPolicyRoom;
-            }
-        }
-        packet.opening_route = rules.opening_route;
-        packet.opening_battles = rules.opening_battles;
-        packet.opening_world_exits = rules.opening_world_exits;
-    }
-    const zon = try zon_fmt.stringifyCompactAlloc(arena, packet);
-    const reparsed = try zon_load.parseWire(field_events.BattleRooms.Packet, arena, zon, .{});
-    defer reparsed.deinit();
-    if (reparsed.value.rooms.len != packet.rooms.len) return error.FieldZonRoundTrip;
-    return zon;
-}
-
-fn lowerFieldPacket(init: std.process.Init, arena: std.mem.Allocator, input: []const u8, output: []const u8) !void {
-    const ctx = compilerContext(init, arena);
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, input, arena, .limited(64 * 1024 * 1024));
-    const parsed = try std.json.parseFromSlice(std.json.Value, arena, bytes, .{});
-    defer parsed.deinit();
-    const zon = try fieldPacketZon(arena, parsed.value, null);
-    var file = try std.Io.Dir.cwd().createFile(ctx.io, output, .{});
-    defer file.close(ctx.io);
-    try file.writeStreamingAll(ctx.io, zon);
-    var buffer: [256]u8 = undefined;
-    var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
-    try stdout.interface.print("field packet lowered to ZON -> {s}\n", .{output});
-    try stdout.interface.flush();
-}
-
-fn compileFieldFromDisc(init: std.process.Init, arena: std.mem.Allocator, output_path: []const u8, art_path: ?[]const u8, policy_path: ?[]const u8, report_blockers: bool) !void {
-    const ctx = compilerContext(init, arena);
-    const art = art_path orelse "../kit/work/build/opening/canonical_field_art.json";
-    const art_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, art, arena, .limited(16 * 1024 * 1024));
-    const ledger_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/campaign_policies/item_shared_ledger.json", arena, .limited(16 * 1024 * 1024));
-    var image = try disc.resolve(ctx, null);
-    defer image.close(ctx.io);
-    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
-    const wheel_root = if (art_path != null) std.fs.path.dirname(art) orelse "../kit/work/build/canonical" else "../kit/work/build/canonical";
-    const wheel = try field.loadWheelMedia(ctx.io, arena, wheel_root);
-    const art_index = try field_art_input.load(arena, art_bytes, std.mem.endsWith(u8, art, ".zon"));
-    const source = try field.compile(ctx.io, arena, &image, entries, art_index, ledger_bytes, wheel, report_blockers);
-    const zon_only = std.mem.endsWith(u8, output_path, ".zon");
-    if (policy_path != null and !zon_only) return error.FieldPolicyRequiresZonOutput;
-    const policy = if (policy_path) |path| try zon_load.parseFromSliceLeaky(
-        FieldPackagePolicy,
-        arena,
-        try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, arena, .limited(64 * 1024)),
-        .{},
-    ) else null;
-    const payload = if (zon_only) try fieldPacketZon(arena, source, policy) else try field_identity.emitCompact(arena, source);
-    var file = try std.Io.Dir.cwd().createFile(ctx.io, output_path, .{});
-    defer file.close(ctx.io);
-    try file.writeStreamingAll(ctx.io, payload);
-    if (!zon_only) try file.writeStreamingAll(ctx.io, "\n");
-    if (std.mem.endsWith(u8, output_path, ".json")) {
-        const zon = try fieldPacketZon(arena, source, null);
-        const zon_path = try std.fmt.allocPrint(arena, "{s}.zon", .{output_path[0 .. output_path.len - 5]});
-        var zon_file = try std.Io.Dir.cwd().createFile(ctx.io, zon_path, .{});
-        defer zon_file.close(ctx.io);
-        try zon_file.writeStreamingAll(ctx.io, zon);
-    }
-    var buffer: [256]u8 = undefined;
-    var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
-    try stdout.interface.print("field event packet compiled from the disc -> {s}\n", .{output_path});
-    try stdout.interface.flush();
-}
-
 fn compileRoomArtFromDisc(init: std.process.Init, arena: std.mem.Allocator, tail: []const []const u8) !void {
     const output_dir = tail[0];
     if (std.mem.indexOf(u8, output_dir, "kit/work/accepted") != null) {
@@ -635,7 +541,7 @@ fn compileBattleFromDisc(init: std.process.Init, arena: std.mem.Allocator, tail:
     const disc_path: ?[]const u8 = if (tail.len == 2) tail[1] else null;
     const ctx = compilerContext(init, arena);
     const pose_families_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/combat_systems/pose_families.zon", arena, .limited(64 * 1024 * 1024));
-    const magic_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/magic_actions/catalogue.json", arena, .limited(16 * 1024 * 1024));
+    const magic_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/magic_actions/catalogue.zon", arena, .limited(16 * 1024 * 1024));
     var image = try disc.resolve(ctx, disc_path);
     defer image.close(ctx.io);
     const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
@@ -783,12 +689,7 @@ fn compileInnFromDisc(init: std.process.Init, arena: std.mem.Allocator, image_pa
         }, .{})});
         return stdout.interface.flush();
     }
-    const rules = inn.rulesForText(arena, source.data, source.layout, source.text) catch |err| {
-        if (err == error.UnsupportedJapaneseInnText)
-            std.log.err("Japanese inn text needs a verified glyph decoder. Use --inspect-inn for the source and rate.", .{});
-        return err;
-    };
-    try printRules(init, rules);
+    try printRules(init, try inn.rulesForText(arena, source.data, source.layout, source.text));
 }
 
 fn printRules(init: std.process.Init, rules: Rules) !void {
@@ -810,12 +711,17 @@ fn compileDuelsFromDisc(init: std.process.Init, arena: std.mem.Allocator, image_
     try stdout.interface.flush();
 }
 
-fn compileItemsFromDisc(init: std.process.Init, arena: std.mem.Allocator, output_dir: ?[]const u8, image_path: ?[]const u8) !void {
+fn compileItemsFromDisc(init: std.process.Init, arena: std.mem.Allocator, output_dir: ?[]const u8, image_path: ?[]const u8, inspect_items: bool) !void {
     const ctx = compilerContext(init, arena);
     var image = try disc.resolve(ctx, image_path);
     defer image.close(ctx.io);
     const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
     defer catalog_reader.freeCatalog(arena, entries);
+    if (inspect_items) {
+        const exe = try @import("ps1_release.zig").executables(ctx.io, arena, &image, entries);
+        defer exe.deinit(arena);
+        return std.Io.File.stdout().writeStreamingAll(ctx.io, try items.inspectItems(arena, exe));
+    }
     const destination = output_dir orelse {
         const source = try items.readShop(ctx.io, arena, &image, entries);
         defer source.deinit(arena);
@@ -826,7 +732,7 @@ fn compileItemsFromDisc(init: std.process.Init, arena: std.mem.Allocator, output
     };
     if (std.mem.indexOf(u8, destination, "kit/work/accepted") != null) return error.RefusedStagingWrite;
     const output = items.compile(ctx.io, arena, &image, entries) catch |err| {
-        if (err == error.UnsupportedJapaneseShopRules) std.log.err("Japanese shop rules need a verified item text decoder and effect tables. Use --inspect-shop for prices and the appraisal fee.", .{});
+        if (err == error.UnsupportedJapaneseShopRules) std.log.err("Japanese shop rules still need verified effect tables. Use --inspect-shop for the greeting, stock names, prices and appraisal fee.", .{});
         return err;
     };
     var dir = try std.Io.Dir.cwd().createDirPathOpen(ctx.io, destination, .{});
@@ -845,7 +751,7 @@ fn compileLedgerFromDisc(init: std.process.Init, arena: std.mem.Allocator, outpu
         std.process.exit(1);
     }
     const ctx = compilerContext(init, arena);
-    const path = admission_path orelse "../kit/data/curated/item_runtime_admission.json";
+    const path = admission_path orelse "../kit/data/curated/item_runtime_admission.zon";
     const admission_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, arena, .limited(8 * 1024 * 1024));
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);

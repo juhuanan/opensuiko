@@ -1,17 +1,19 @@
+const zon_load = @import("zon_load");
 const std = @import("std");
 const ch = @import("chapters");
 const events = @import("event_runtime");
 const story = ch.middle_story;
 const story_data = @import("middle_assets").dialogue;
+const manifest_json = @import("reference_fixtures").middle_dialogue;
 const final = ch.final_story;
 const data = @import("final_assets").final_story;
 
 const allocator = std.testing.allocator;
 
 const Loaded = struct {
-    manifest: std.json.Parsed(story.Manifest),
-    asset: std.json.Parsed(final.Asset),
-    parsed: []std.json.Parsed(events.Content),
+    manifest: zon_load.Parsed(story.Manifest),
+    asset: zon_load.Parsed(final.Asset),
+    parsed: []events.Content.ParsedContent,
     contents: []events.Content,
 
     fn deinit(self: *Loaded) void {
@@ -24,22 +26,21 @@ const Loaded = struct {
 };
 
 fn load() !Loaded {
-    const manifest = try story.loadManifest(allocator, story_data.manifest_json);
+    const manifest = try story.loadManifest(allocator, manifest_json);
     errdefer manifest.deinit();
-    const asset = try final.open(allocator, data.json, manifest.value);
+    const asset = try final.open(allocator, data.zon, manifest.value);
     errdefer asset.deinit();
-    const parsed = try allocator.alloc(std.json.Parsed(events.Content), story_data.content_json.len);
-    const contents = try allocator.alloc(events.Content, story_data.content_json.len);
+    const parsed = try allocator.alloc(events.Content.ParsedContent, story_data.content_zon.len);
+    const contents = try allocator.alloc(events.Content, story_data.content_zon.len);
     var count: usize = 0;
     errdefer {
         for (0..count) |index| parsed[index].deinit();
         allocator.free(parsed);
         allocator.free(contents);
     }
-    for (story_data.content_json, 0..) |raw, index| {
-        parsed[index] = try events.Content.load(allocator, raw, .{ .allocate = .alloc_always });
+    for (story_data.content_zon, 0..) |raw, index| {
+        parsed[index] = try events.Content.loadWire(allocator, raw, .{});
         count += 1;
-        try parsed[index].value.validate();
         contents[index] = parsed[index].value;
     }
     return .{ .manifest = manifest, .asset = asset, .parsed = parsed, .contents = contents };
@@ -74,9 +75,9 @@ fn runProgram(content: events.Content, story_state: *events.StoryState, program_
 
 test "asset pins 144 compiled programs and 293 exact blockers" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &actual);
+    try std.testing.expectEqualStrings(data.zon_sha256, &actual);
     var loaded = try load();
     defer loaded.deinit();
     try final.validate(loaded.asset.value, loaded.manifest.value);

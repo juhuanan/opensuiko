@@ -304,7 +304,7 @@ test "source and legacy archer rounds retain sleep and suppress protected HP los
     defer fixture.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
-    const legacy = try h.world_battle.load(allocator, h.world_battle.json_c);
+    const legacy = try h.world_battle.load(allocator, h.world_battle.zon_c);
     defer legacy.deinit();
     const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
     defer world.deinit();

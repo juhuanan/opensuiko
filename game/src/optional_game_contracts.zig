@@ -17,7 +17,7 @@ const draws_mod = @import("battle_rules");
 
 pub const schema = "suikoden.optional-games.v1";
 
-/// Exact-file SHA-256 of `game/assets/optional_game_contracts.json`.
+/// Exact-file SHA-256 of `kit/data/reports/game_reference/optional_game_contracts.json`.
 pub const asset_sha256 = [32]u8{
     0xad, 0x0b, 0x2e, 0x2f, 0xf1, 0x10, 0x0b, 0xb2,
     0x22, 0x7e, 0xa6, 0xab, 0x0b, 0xac, 0xea, 0x1d,
@@ -121,7 +121,7 @@ pub const Contracts = struct {
     };
 
     /// Parse and verify the pinned asset bytes. The digest is the exact-file
-    /// identity of `game/assets/optional_game_contracts.json`; a regenerated
+    /// identity of `kit/data/reports/game_reference/optional_game_contracts.json`; a regenerated
     /// asset must update it deliberately.
     pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) !Contracts {
         var digest: [32]u8 = undefined;

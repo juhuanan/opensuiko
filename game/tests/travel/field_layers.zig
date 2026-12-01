@@ -18,7 +18,7 @@ const composer_mod = @import("travel").composer;
 const data = @import("travel_data").field_layers;
 
 fn openPacket() !composer_mod.Opened {
-    return composer_mod.open(std.testing.allocator, data.json);
+    return composer_mod.open(std.testing.allocator, data.zon);
 }
 
 fn room(asset: *const composer_mod.Asset, id: []const u8) *const composer_mod.Room {
@@ -391,16 +391,16 @@ test "tampered packets are rejected with typed errors" {
     opened.deinit();
 
     const cases = [_]struct { from: []const u8, to: []const u8, expected: anyerror }{
-        .{ .from = "\"pixels_x\":304,", .to = "\"pixels_x\":305,", .expected = error.InvalidRoom },
-        .{ .from = "\"raw_x\":112", .to = "\"raw_x\":113", .expected = error.CameraProbeMismatch },
-        .{ .from = "\"primary_depth\":-254", .to = "\"primary_depth\":-253", .expected = error.InvalidRoom },
-        .{ .from = "\"room_byte7\":24,\"room_byte8\":16", .to = "\"room_byte7\":26,\"room_byte8\":16", .expected = error.InvalidRoom },
-        .{ .from = "\"schema\":\"suikoden-field-layers/1\"", .to = "\"schema\":\"suikoden-field-layers/2\"", .expected = error.UnsupportedSchema },
+        .{ .from = ".pixels_x = 304,", .to = ".pixels_x = 305,", .expected = error.InvalidRoom },
+        .{ .from = ".raw_x = 112", .to = ".raw_x = 113", .expected = error.CameraProbeMismatch },
+        .{ .from = ".primary_depth = -254", .to = ".primary_depth = -253", .expected = error.InvalidRoom },
+        .{ .from = ".room_byte7 = 24,", .to = ".room_byte7 = 26,", .expected = error.InvalidRoom },
+        .{ .from = ".schema = \"suikoden-field-layers/1\"", .to = ".schema = \"suikoden-field-layers/2\"", .expected = error.UnsupportedSchema },
     };
     for (cases) |case| {
-        const bytes = try std.mem.replaceOwned(u8, allocator, data.json, case.from, case.to);
+        const bytes = try std.mem.replaceOwned(u8, allocator, data.zon, case.from, case.to);
         defer allocator.free(bytes);
-        try std.testing.expect(bytes.len != data.json.len or !std.mem.eql(u8, bytes, data.json));
+        try std.testing.expect(bytes.len != data.zon.len or !std.mem.eql(u8, bytes, data.zon));
         try std.testing.expectError(case.expected, composer_mod.open(allocator, bytes));
     }
 }

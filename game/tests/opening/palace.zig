@@ -4,11 +4,11 @@ const routes = @import("opening_routes");
 const data = @import("opening_assets").palace_routes;
 
 const allocator = std.testing.allocator;
-const bytes = [4][]const u8{ data.room0_json, data.room1_json, data.room2_json, data.room10_json };
+const bytes = [4][]const u8{ data.room0_zon, data.room1_zon, data.room2_zon, data.room10_zon };
 
 const Loaded = struct {
-    parsed: [4]std.json.Parsed(events.Content),
-    manifest: std.json.Parsed(routes.Manifest),
+    parsed: [4]events.Content.ParsedContent,
+    manifest: routes.ParsedManifest,
     contents: [4]events.Content,
 
     fn deinit(self: *Loaded) void {
@@ -22,12 +22,11 @@ fn load() !Loaded {
     var count: usize = 0;
     errdefer for (0..count) |index| result.parsed[index].deinit();
     for (bytes, 0..) |raw, index| {
-        result.parsed[index] = try events.Content.load(allocator, raw, .{ .allocate = .alloc_always });
+        result.parsed[index] = try events.Content.loadWire(allocator, raw, .{});
         count += 1;
-        try result.parsed[index].value.validate();
         result.contents[index] = result.parsed[index].value;
     }
-    result.manifest = try routes.loadManifest(allocator, data.manifest_json);
+    result.manifest = try routes.loadManifest(allocator, data.manifest_zon);
     return result;
 }
 
@@ -67,7 +66,7 @@ fn expectTransition(contents: [4]events.Content, case: Case) !void {
 
 test "generated identities and all eight programs validate" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.manifest_json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.manifest_zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
     try std.testing.expectEqualStrings(data.manifest_sha256, &actual);
     var loaded = try load();
@@ -183,7 +182,7 @@ test "source fade holds the onward suffix and survives an active checkpoint" {
     const legacy = try std.json.Stringify.valueAlloc(allocator, overlay, .{});
     defer allocator.free(legacy);
     try std.testing.expect(std.mem.indexOf(u8, legacy, "direction") == null);
-    const raw_fade_script: events.Content = .{ .schema = events.fade_in_schema, .id = "krin_fade", .content_sha256 = "0000000000000000000000000000000000000000000000000000000000000000", .programs = &.{.{ .id = "krin_fade", .entry = .ordinary, .entity = 5, .trigger = .none, .commands = &.{
+    const raw_fade_script: events.Content = .{ .schema = events.schema, .id = "krin_fade", .content_sha256 = "0000000000000000000000000000000000000000000000000000000000000000", .programs = &.{.{ .id = "krin_fade", .entry = .ordinary, .entity = 5, .trigger = .none, .commands = &.{
         .{ .kind = .fade_in, .wait = .{ .kind = .fade, .id = "fade" } }, .{ .kind = .end_stream },
     } }} };
     var fade_arena = std.heap.ArenaAllocator.init(allocator);

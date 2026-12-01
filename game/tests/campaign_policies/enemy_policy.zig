@@ -13,7 +13,7 @@ const packet = adapter.policy_data;
 const data = @import("campaign_policies_data").enemy_policy;
 
 const allocator = std.testing.allocator;
-const vectors_json = data.conformance_vectors_json;
+const vectors_zon = data.conformance_vectors_zon;
 
 const Vectors = struct {
     schema: []const u8,
@@ -214,7 +214,7 @@ test "decision vectors replay the independent reference planner" {
     const parsed_packet = try adapter.load(allocator);
     defer parsed_packet.deinit();
     const catalogue = &parsed_packet.value;
-    const parsed_vectors = try std.json.parseFromSlice(Vectors, allocator, vectors_json, .{ .allocate = .alloc_always });
+    const parsed_vectors = try @import("zon_load").document.parse(Vectors, allocator, vectors_zon, .{ .allocate = .alloc_always });
     defer parsed_vectors.deinit();
     const vectors = parsed_vectors.value;
     try std.testing.expectEqualStrings("suikoden-enemy-policy-conformance-vectors/1", vectors.schema);
@@ -295,7 +295,7 @@ test "settlement vectors replay the independent reference planner" {
     const parsed_packet = try adapter.load(allocator);
     defer parsed_packet.deinit();
     const catalogue = &parsed_packet.value;
-    const parsed_vectors = try std.json.parseFromSlice(Vectors, allocator, vectors_json, .{ .allocate = .alloc_always });
+    const parsed_vectors = try @import("zon_load").document.parse(Vectors, allocator, vectors_zon, .{ .allocate = .alloc_always });
     defer parsed_vectors.deinit();
 
     for (parsed_vectors.value.settlements, 0..) |case, index| {

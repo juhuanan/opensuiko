@@ -4,6 +4,7 @@
 //! media, no save file. The real dispatch packet, population and event contents
 //! are read from the repository root, so a content or type change breaks this
 //! gate instead of silently drifting from the packet.
+const zon_load = @import("zon_load");
 
 const std = @import("std");
 const admission_mod = @import("travel").admission;
@@ -20,17 +21,17 @@ fn readFile(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
     return std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, finite);
 }
 
-fn loadDispatch(allocator: std.mem.Allocator) !std.json.Parsed(dispatch.Packet) {
-    const bytes = try readFile(allocator, "game/assets/scenes/dispatch/vaa_vb6.json");
+fn loadDispatch(allocator: std.mem.Allocator) !zon_load.Parsed(dispatch.Packet) {
+    const bytes = try readFile(allocator, "game/assets/scenes/dispatch/vaa_vb6.zon");
     defer allocator.free(bytes);
     return dispatch.load(allocator, bytes);
 }
 
-fn loadPopulation(allocator: std.mem.Allocator, scene_id: []const u8) !std.json.Parsed(population.Packet) {
+fn loadPopulation(allocator: std.mem.Allocator, scene_id: []const u8) !population.ParsedPacket {
     const path = if (std.mem.eql(u8, scene_id, "vaa_room2"))
-        "game/assets/scenes/population/vaa_room2.json"
+        "game/assets/scenes/population/vaa_room2.zon"
     else
-        "game/assets/scenes/population/vb6_room6.json";
+        "game/assets/scenes/population/vb6_room6.zon";
     const bytes = try readFile(allocator, path);
     defer allocator.free(bytes);
     return population.load(allocator, bytes);
@@ -38,8 +39,8 @@ fn loadPopulation(allocator: std.mem.Allocator, scene_id: []const u8) !std.json.
 
 const LinkedBundle = struct { contents: []const struct { content: ?runtime.Content = null } };
 const Contents = struct {
-    bundle: std.json.Parsed(LinkedBundle),
-    external: std.json.Parsed(runtime.Content),
+    bundle: @import("zon_load").Parsed(LinkedBundle),
+    external: runtime.Content.ParsedContent,
     values: [8]runtime.Content = undefined,
     count: usize = 0,
     fn slice(self: *const Contents) []const runtime.Content {
@@ -53,13 +54,13 @@ const Contents = struct {
 
 fn loadContents(allocator: std.mem.Allocator, scene_id: []const u8) !Contents {
     const path = if (std.mem.eql(u8, scene_id, "vaa_room2"))
-        "game/assets/scenes/events/vaa_room2.json"
+        "game/assets/scenes/events/vaa_room2.zon"
     else
-        "game/assets/scenes/events/vb6_room6.json";
+        "game/assets/scenes/events/vb6_room6.zon";
     const bytes = try readFile(allocator, path);
     defer allocator.free(bytes);
     var result: Contents = .{
-        .bundle = try std.json.parseFromSlice(LinkedBundle, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true }),
+        .bundle = try @import("zon_load").parseFromSlice(LinkedBundle, allocator, bytes, .{ .ignore_unknown_fields = true }),
         .external = undefined,
     };
     errdefer result.bundle.deinit();
@@ -67,9 +68,9 @@ fn loadContents(allocator: std.mem.Allocator, scene_id: []const u8) !Contents {
         result.values[result.count] = try content.prepare(result.bundle.arena.allocator());
         result.count += 1;
     };
-    const external = try readFile(allocator, "game/assets/events/vb6_room6_field_host.json");
+    const external = try readFile(allocator, "game/assets/events/vb6_room6_field_host.zon");
     defer allocator.free(external);
-    result.external = try runtime.Content.load(allocator, external, .{ .allocate = .alloc_always });
+    result.external = try runtime.Content.loadWire(allocator, external, .{});
     result.values[result.count] = result.external.value;
     result.count += 1;
     return result;
@@ -174,10 +175,11 @@ const ExpectJson = struct {
     owner_state: ?[]const u8 = null,
     @"error": ?[]const u8 = null,
 };
+const StoryByte = struct { byte_index: u8, value: u8 };
 const Case = struct {
     id: []const u8,
     scene: []const u8,
-    story: std.json.Value,
+    story: []const StoryByte,
     host: HostJson,
     owner: ?OwnerJson = null,
     frame: FrameJson,
@@ -234,14 +236,11 @@ const PredicateStorage = struct {
     }
 };
 
-fn buildStory(value: std.json.Value) !runtime.StoryState {
+fn buildStory(bytes: []const StoryByte) !runtime.StoryState {
     var story: runtime.StoryState = .{};
-    if (value != .object) return error.InvalidStoryValue;
-    var iterator = value.object.iterator();
-    while (iterator.next()) |entry| {
-        if (entry.key_ptr.*.len != 13 or !std.mem.startsWith(u8, entry.key_ptr.*, "scenario_")) return error.InvalidStoryValue;
-        const index = try std.fmt.parseInt(u8, entry.key_ptr.*[9..], 10);
-        story.scenario[index] = @intCast(entry.value_ptr.integer);
+    for (bytes) |byte| {
+        if (byte.byte_index >= story.scenario.len) return error.InvalidStoryValue;
+        story.scenario[byte.byte_index] = byte.value;
     }
     return story;
 }
@@ -421,7 +420,7 @@ fn expectedError(name: ?[]const u8) ?anyerror {
 test "embedded admission packet is the generated one" {
     const allocator = std.testing.allocator;
     var digest = std.crypto.hash.sha2.Sha256.init(.{});
-    digest.update(data.event_admission_json);
+    digest.update(data.event_admission_zon);
     var actual: [32]u8 = undefined;
     digest.final(&actual);
     var hex: [64]u8 = undefined;
@@ -433,7 +432,7 @@ test "embedded admission packet is the generated one" {
     try std.testing.expectEqualStrings(data.event_admission_file_sha256, &hex);
 
     var case_digest = std.crypto.hash.sha2.Sha256.init(.{});
-    case_digest.update(data.conformance_json);
+    case_digest.update(data.conformance_zon);
     case_digest.final(&actual);
     for (actual, 0..) |byte, index| {
         hex[index * 2] = alphabet[byte >> 4];
@@ -441,7 +440,7 @@ test "embedded admission packet is the generated one" {
     }
     try std.testing.expectEqualStrings(data.conformance_file_sha256, &hex);
 
-    const parsed = try std.json.parseFromSlice(Admission, allocator, data.event_admission_json, .{ .ignore_unknown_fields = true });
+    const parsed = try zon_load.document.parse(Admission, allocator, data.event_admission_zon, .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const doc = parsed.value;
     try std.testing.expectEqualStrings("suikoden-event-admission/1", doc.schema);
@@ -453,7 +452,7 @@ test "embedded admission packet is the generated one" {
     try std.testing.expectEqual(@as(usize, 64), doc.source.image_sha256.len);
     try std.testing.expectEqual(@as(usize, 755712), doc.source.image_bytes);
 
-    const cases = try std.json.parseFromSlice(Cases, allocator, data.conformance_json, .{ .ignore_unknown_fields = true });
+    const cases = try zon_load.document.parse(Cases, allocator, data.conformance_zon, .{ .ignore_unknown_fields = true });
     defer cases.deinit();
     try std.testing.expectEqualStrings("suikoden-event-admission-cases/1", cases.value.schema);
     try std.testing.expectEqual(@as(usize, 35), cases.value.cases.len);
@@ -476,7 +475,7 @@ test "hand-authored admission and completion cases replay" {
     defer pop.deinit();
     const contents = try loadContents(allocator, "vb6_room6");
     defer contents.deinit();
-    const cases = try std.json.parseFromSlice(Cases, allocator, data.conformance_json, .{ .ignore_unknown_fields = true });
+    const cases = try zon_load.document.parse(Cases, allocator, data.conformance_zon, .{ .ignore_unknown_fields = true });
     defer cases.deinit();
     for (cases.value.cases) |case| {
         runCase(&packet.value, &pop.value, contents.slice(), case) catch |err| {

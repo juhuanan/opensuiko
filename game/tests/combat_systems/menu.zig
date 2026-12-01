@@ -2,7 +2,7 @@
 //!
 //! Every case is port code only.  No original instruction, emulator, window,
 //! font frame or media playback is used.  The packet is the checked-in
-//! `menu_lists.json`; the roster catalogue and item ids are the same tracked
+//! `menu_lists.zon`; the roster catalogue and item ids are the same tracked
 //! inputs the world suite uses, so the count checks are independent of the
 //! packet's own summary.
 
@@ -123,7 +123,7 @@ test "packet loads, pins the base snapshot and refuses a forged one" {
     try expect(data.anchors.len >= 24);
     try expect(data.blocked.len > 0);
 
-    const forged = try allocator.dupe(u8, menu_mod.data.json);
+    const forged = try allocator.dupe(u8, menu_mod.data.zon);
     defer allocator.free(forged);
     const at = std.mem.indexOf(u8, forged, packet.base_snapshot).?;
     @memset(forged[at .. at + packet.base_snapshot.len], '0');
@@ -159,7 +159,7 @@ test "admitted roster matches the tracked catalogue in SLUS record order" {
     };
     const bytes = try std.Io.Dir.cwd().readFileAlloc(
         std.testing.io,
-        "game/assets/party_session/catalogue.json",
+        "kit/data/reports/game_reference/party_session/catalogue.json",
         allocator,
         .limited(1024 * 1024),
     );

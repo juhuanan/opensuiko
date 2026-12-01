@@ -20,6 +20,10 @@ const Room2Descriptor = fe.Room2Descriptor;
 const TextState = fe.TextState;
 const TextSpeed = fe.TextSpeed;
 
+fn oneGlyph(bytes: []const u8) bool {
+    return bytes.len > 0 and std.unicode.utf8ValidateSlice(bytes) and (std.unicode.utf8ByteSequenceLength(bytes[0]) catch return false) == bytes.len;
+}
+
 pub const DialogueData = struct {
     pub const room_portrait_schema = "suikoden-field-dialogue/8";
     pub const party_schema = "suikoden-field-dialogue/9";
@@ -54,9 +58,7 @@ pub const DialogueData = struct {
     }
 
     pub fn validate(self: DialogueData, content: runtime.Content) !void {
-        if (std.mem.eql(u8, self.schema, interaction_schema) and !content.hasActorOwners()) return error.InvalidFieldDialogue;
         const party = self.usesPartySchema();
-        if (party and !content.hasPartyScene()) return error.InvalidFieldDialogue;
         const room_portraits = party or std.mem.eql(u8, self.schema, room_portrait_schema);
         const room_anchors = room_portraits or std.mem.eql(u8, self.schema, "suikoden-field-dialogue/7");
         const extended = room_anchors or std.mem.eql(u8, self.schema, "suikoden-field-dialogue/6");
@@ -71,7 +73,7 @@ pub const DialogueData = struct {
             if (party) if (anchor.follower) |follower| {
                 const command = program.commands[anchor.command];
                 const index = runtime.partyActorIndex(command.actor orelse return error.InvalidFieldDialogue) orelse return error.InvalidFieldDialogue;
-                if (!content.hasPartyScene() or index != follower) return error.InvalidFieldDialogue;
+                if (index != follower) return error.InvalidFieldDialogue;
             };
             if (anchor.point) |point| {
                 if (!room_anchors or point.x < 0 or point.x > 2040 or point.y < 0 or point.y > 2040 or @mod(point.x, 8) != 0 or @mod(point.y, 8) != 0 or program.commands[anchor.command].actor != null) return error.InvalidFieldDialogue;
@@ -108,7 +110,9 @@ pub const DialogueData = struct {
             if (token.kind == .player_name and !self.allow_substitution) return error.UnsupportedFieldTextSubstitution;
             if (token.kind == .page and !self.allow_pages) return error.UnsupportedFieldTextSubstitution;
             switch (token.kind) {
-                .glyph => if (token.text == null or token.text.?.len != 1 or token.value != null) return error.InvalidFieldDialogue,
+                .glyph => if (token.text == null or !oneGlyph(token.text.?) or token.value != null) return error.InvalidFieldDialogue,
+                .timing => if (token.value == null or token.value.? > 15 or token.text != null) return error.InvalidFieldDialogue,
+                .castle_name, .recruits_needed, .levels_needed => if (token.text != null or token.value != null) return error.InvalidFieldDialogue,
                 .newline, .page, .player_name => if (token.text != null or token.value != null) return error.InvalidFieldDialogue,
                 .countdown, .pace => if (token.value == null or token.text != null) return error.InvalidFieldDialogue,
             }
@@ -325,7 +329,6 @@ pub const PartyQueue = struct {
         return self.tickTracks(packet, null);
     }
     pub fn startTrack(self: *PartyQueue, content: runtime.Content, id: []const u8) !bool {
-        if (!content.hasPartyTracks()) return error.UnsupportedFieldPartyQueue;
         const index = for (content.tracks, 0..) |track, index| {
             if (std.mem.eql(u8, track.id, id)) break index;
         } else return error.UnknownEventTrack;
@@ -351,7 +354,7 @@ pub const PartyQueue = struct {
             var commands: [64]motion.TrackCommand = undefined;
             const track = if (follower.custom_track) |custom| blk: {
                 const source = content orelse return error.MissingFieldPartyTrack;
-                if (!packet.isRoom() or !source.hasPartyTracks() or custom >= source.tracks.len) return error.InvalidFieldPartyQueue;
+                if (!packet.isRoom() or custom >= source.tracks.len) return error.InvalidFieldPartyQueue;
                 const target = runtime.partyActorIndex(source.tracks[custom].actor) orelse return error.InvalidFieldPartyQueue;
                 if (target != index) return error.InvalidFieldPartyQueue;
                 break :blk try ordinary.TrackJob.trackData(source.tracks[custom], &commands);

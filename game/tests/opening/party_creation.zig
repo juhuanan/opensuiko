@@ -58,7 +58,7 @@ test "Pahn's NewGame template materializes from the source fixture without roste
     defer allocator.free(bytes);
     const content = try battle.load(allocator, bytes);
     defer content.deinit();
-    const catalogue = try party.catalogue.decode(allocator, @import("party_data").json);
+    const catalogue = try party.catalogue.decode(allocator, @import("party_data").zon);
     defer catalogue.deinit();
     const rules = content.value.characterRules();
     const pahn_source = try creation.initialTemplate(rules, catalogue.value, 6);
@@ -91,9 +91,9 @@ test "party owner replays source additions and rejects forged or stale proposals
     defer allocator.free(bytes);
     const content = try battle.load(allocator, bytes);
     defer content.deinit();
-    const catalogue = try party.catalogue.decode(allocator, @import("party_data").json);
+    const catalogue = try party.catalogue.decode(allocator, @import("party_data").zon);
     defer catalogue.deinit();
-    const template_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/local_template.json", allocator, .limited(64 * 1024));
+    const template_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/local_template.zon", allocator, .limited(64 * 1024));
     defer allocator.free(template_bytes);
     const template = try creation.local.open(allocator, template_bytes);
     defer template.deinit();
@@ -107,7 +107,7 @@ test "party owner replays source additions and rejects forged or stale proposals
     const context: creation.Context = .{ .rules = rules, .catalogue = catalogue.value, .sources = .{}, .template = template.value };
     const guarded = try creation.Entry.init(.{ 8, 0xff, 0xff, 0xff, 0xff, 0xff }, .{ 0, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe }, 1, 0x80);
     try std.testing.expect((try guarded.propose(1)) == null);
-    const resource_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/entry_resources.json", allocator, .limited(64 * 1024));
+    const resource_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "assets/campaign/opening/party_setup/entry_resources.zon", allocator, .limited(64 * 1024));
     defer allocator.free(resource_bytes);
     var resources = try creation.openEntryResources(allocator, resource_bytes);
     defer resources.deinit();
@@ -231,7 +231,7 @@ test "initial-party caller refuses content without every required combat profile
     defer allocator.free(bytes);
     const content = try battle.load(allocator, bytes);
     defer content.deinit();
-    const catalogue = try party.catalogue.decode(allocator, @import("party_data").json);
+    const catalogue = try party.catalogue.decode(allocator, @import("party_data").zon);
     defer catalogue.deinit();
     const rules = content.value.characterRules();
     try std.testing.expect(content.value.partyProfile("cleo") == null);

@@ -25,8 +25,8 @@ const enemy_policy = @import("campaign_policies").enemy_policy;
 pub const catalogue = @import("catalogue.zig");
 const data = @import("battle_systems_data").enemy_effects;
 
-pub const json = data.enemy_effects_json;
-pub const vectors_json = data.vectors_json;
+pub const zon = data.enemy_effects_zon;
+pub const vectors_zon = data.vectors_zon;
 
 pub const Packet = catalogue.Packet;
 pub const Record = catalogue.Record;
@@ -59,7 +59,7 @@ pub const Outcome = union(enum) {
 };
 
 pub fn load(allocator: std.mem.Allocator) !std.json.Parsed(Packet) {
-    return catalogue.load(allocator, json);
+    return catalogue.load(allocator, zon);
 }
 
 pub fn loadBytes(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {

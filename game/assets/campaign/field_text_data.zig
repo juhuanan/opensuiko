@@ -1,10 +1,10 @@
 //! Byte-pinned witnesses for the reference-only field text adapter.
 pub const destination = struct {
-    pub const json = @embedFile("opening/palace_routes/destination.json");
-    pub const asset_sha256 = "11d7ba29dd38acd4b768e09fe6bacdc2d0d94c38c062d2503cbe4d14a7238042";
+    pub const zon = @embedFile("opening/palace_routes/destination.zon");
+    pub const asset_sha256 = "a1ffa5f23652413d1c87a66d79d677f93d677e839544c8d1663d58ce2bf83d0a";
 };
 
 pub const native_slots = struct {
-    pub const slots_json = @embedFile("opening/first_town/native_slots.json");
-    pub const slots_sha256 = "581f051751065fe61a5512f18fc32c9a8a005638cbe5f4707d1b3472c3e0a6a0";
+    pub const slots_zon = @embedFile("opening/first_town/native_slots.zon");
+    pub const slots_sha256 = "a30a7c43728a807916fdecc8f8a1ddb924d080a5017c6c8eb948cd2c0ac6e022";
 };

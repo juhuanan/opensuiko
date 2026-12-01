@@ -8,8 +8,8 @@ const field = @import("field");
 
 const allocator = std.testing.allocator;
 
-fn load() !std.json.Parsed(battle.Asset) {
-    return battle.open(allocator, data.json);
+fn load() !battle.ParsedAsset {
+    return battle.open(allocator, data.zon);
 }
 
 fn admittedStory() events.StoryState {
@@ -20,7 +20,7 @@ fn admittedStory() events.StoryState {
 
 test "asset hash and one-BonBon formation are source pinned" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
     try std.testing.expectEqualStrings(data.asset_sha256, &actual);
     var parsed = try load();
@@ -164,10 +164,6 @@ const Fixture = struct {
 const DriveMode = enum { attack, defend, escape };
 
 fn queueRound(state: *engine.State, attack: bool) !void {
-    const first = for (0..state.partyCount()) |index| {
-        if (state.participates(index)) break index;
-    } else return error.NoLivingPartyMember;
-    state.choose(first);
     var guard: usize = 0;
     while (state.phase == .command and guard < 12) : (guard += 1) {
         if (attack and state.canAttackTarget(state.actor, 0)) {

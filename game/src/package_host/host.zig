@@ -267,7 +267,7 @@ pub fn warehouseAdmission(revision: u64) WarehouseAdmission {
 
 test "a default slot label is not accepted as a save identity" {
     var items: [3]summaries.Summary = summaries.emptySummaries();
-    items[0] = .{ .status = .ready, .name = summaries.defaultLabel(0), .scene = "village", .leader = "Hero", .level = 1 };
+    items[0] = .{ .status = .ready, .name = summaries.defaultLabel(0), .scene = "village", .level = 1 };
     var buffer: [3]entry_mod.slots.SlotInfo = undefined;
     const infos = slotInfos(&buffer, items);
     try std.testing.expectEqual(entry_mod.slots.Status.damaged, infos[0].status);

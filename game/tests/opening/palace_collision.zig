@@ -33,7 +33,7 @@ fn actorTriggerSnapshot(state: field_actors.State, packet: field_actors.Packet, 
 }
 
 test "room2 observation samples retained fixture and rejects omitted trigger actor" {
-    var opened = try destination.open(std.testing.allocator, data.json, data.ground_json);
+    var opened = try destination.open(std.testing.allocator, data.zon, data.ground_zon);
     defer opened.deinit();
     const asset = opened.parsed.value;
     const room2 = asset.constructor.va1_room2;

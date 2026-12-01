@@ -10,7 +10,6 @@ const zon_load = @import("zon_load");
 
 const std = @import("std");
 const dialogue_mod = @import("combat_systems").dialogue;
-const data = @import("combat_systems_data").pipeline;
 
 const model = dialogue_mod.model;
 const text = dialogue_mod.text;
@@ -24,7 +23,7 @@ fn load() !zon_load.Parsed(model.Pipeline) {
 
 fn assetSha() [32]u8 {
     var sha: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &sha, .{});
+    std.crypto.hash.sha2.Sha256.hash(@import("reference_fixtures").pipeline, &sha, .{});
     return sha;
 }
 

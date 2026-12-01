@@ -80,7 +80,7 @@ fn checkName(name: slots.Name) !void {
 }
 
 pub const Opened = struct {
-    native: std.json.Parsed(slots.Asset),
+    native: slots.ParsedAsset,
     packet: std.json.Parsed(Packet),
     body_identity: [32]u8,
 
@@ -128,7 +128,7 @@ pub fn open(allocator: std.mem.Allocator, native_bytes: []const u8, packet_bytes
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(packet_bytes, &digest, .{});
     if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), destination_data.asset_sha256)) return error.InvalidRoom2PacketDigest;
-    const packet = try std.json.parseFromSlice(Packet, allocator, packet_bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const packet = try @import("zon_load").document.parse(Packet, allocator, packet_bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer packet.deinit();
     const room2 = packet.value.constructor.va1_room2;
     if (!std.mem.eql(u8, packet.value.va1_source.sha256, "dcca6119f28f3863250f31be8cd164d4795eaa493aeec5b51ca0737690979fed") or

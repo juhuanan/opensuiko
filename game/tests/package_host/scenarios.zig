@@ -8,15 +8,15 @@ const scenarios_data = @import("package_host_data").scenarios;
 const summaries = @import("pause_menu").save_slots;
 
 test "the packaged opening bytes match the opening canonical start seed" {
-    const check = host.verifyStartSeed(@import("opening_data").json);
+    const check = host.verifyStartSeed(@import("reference_fixtures").opening_start);
     try std.testing.expect(check.ok);
     try std.testing.expectEqualSlices(u8, &host.entry.policy.start_seed_sha256, &check.digest);
 }
 
 test "a prototype slot label is not presented as a stored save name" {
     var items: [3]summaries.Summary = summaries.emptySummaries();
-    items[0] = .{ .status = .ready, .name = summaries.defaultLabel(0), .scene = "vb6_village", .leader = "Hero", .level = 3 };
-    items[1] = .{ .status = .ready, .name = try summaries.Label.init("Tir"), .scene = "vb6_forest_edge", .leader = "Tir", .level = 4 };
+    items[0] = .{ .status = .ready, .name = summaries.defaultLabel(0), .scene = "vb6_village", .level = 3 };
+    items[1] = .{ .status = .ready, .name = try summaries.Label.init("Tir"), .scene = "vb6_forest_edge", .level = 4 };
     var buffer: [3]host.entry.slots.SlotInfo = undefined;
     const infos = host.slotInfos(&buffer, &items);
     try std.testing.expectEqual(host.entry.slots.Status.damaged, infos[0].status);
@@ -46,10 +46,10 @@ test "the warehouse caller stays closed for ordinary play" {
 test "the generated data pins the checked-in scenario and review bytes" {
     try std.testing.expectEqualStrings(scenarios_data.schema, "suikoden-scenario-deck/1");
     var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(scenarios_data.scenarios_json, &digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(scenarios_data.scenarios_zon, &digest, .{});
     const scenarios_hex = std.fmt.bytesToHex(digest, .lower);
     try std.testing.expectEqualStrings(scenarios_data.scenarios_sha256, &scenarios_hex);
-    std.crypto.hash.sha2.Sha256.hash(scenarios_data.human_review_json, &digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(scenarios_data.human_review_zon, &digest, .{});
     const human_hex = std.fmt.bytesToHex(digest, .lower);
     try std.testing.expectEqualStrings(scenarios_data.human_review_sha256, &human_hex);
 }
@@ -57,7 +57,7 @@ test "the generated data pins the checked-in scenario and review bytes" {
 test "the scenario deck keeps canonical, optional and ending rows distinct" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const parsed = try std.json.parseFromSlice(std.json.Value, arena.allocator(), scenarios_data.scenarios_json, .{});
+    const parsed = try @import("zon_load").document.parse(std.json.Value, arena.allocator(), scenarios_data.scenarios_zon, .{});
     const root = parsed.value.object;
     try std.testing.expectEqualStrings("suikoden-scenario-deck/1", root.get("schema").?.string);
     try std.testing.expect(root.get("private_candidate_only").?.bool);
@@ -76,7 +76,7 @@ test "the scenario deck keeps canonical, optional and ending rows distinct" {
 test "the human review package defers every native/media gate" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const parsed = try std.json.parseFromSlice(std.json.Value, arena.allocator(), scenarios_data.human_review_json, .{});
+    const parsed = try @import("zon_load").document.parse(std.json.Value, arena.allocator(), scenarios_data.human_review_zon, .{});
     const root = parsed.value.object;
     try std.testing.expectEqualStrings("deferred", root.get("status").?.string);
     try std.testing.expect(root.get("gates").?.array.items.len >= 6);

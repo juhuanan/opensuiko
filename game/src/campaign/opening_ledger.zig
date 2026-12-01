@@ -81,10 +81,12 @@ pub const Blocker = struct {
     evidence: ?Evidence = null,
 };
 
+const Size = struct { width: u16, height: u16 };
+
 pub const Start = struct {
     asset: Evidence,
-    location: std.json.Value,
-    field_entry: std.json.Value,
+    location: struct { area_group: u8, overlay_slot: u8, room_slot: u8, source_coordinates: struct { units: []const u8, x: u16, y: u16 }, source_file: []const u8 },
+    field_entry: struct { camera: Point, camera_bias: Point, position: Point, room_size: Size, viewport: Size },
     money: u32,
     party_count: u8,
     party_slot_order: []const u8,
@@ -98,7 +100,7 @@ pub const Boundary = struct {
     id: []const u8,
     status: BoundaryStatus,
     requires: []const []const u8,
-    source_state: std.json.Value,
+    source_state: struct { bios_seed: u32, money: u32, party_slot_order: []const u8, scenario_sha256: []const u8 },
     refusal: ?[]const u8 = null,
 };
 
@@ -111,7 +113,7 @@ pub const Ledger = struct {
     stages: []const Stage,
     blockers: []const Blocker,
     boundary: Boundary,
-    conventions: std.json.Value,
+    conventions: struct { evidence: []const u8, hash: []const u8, no_invention: []const u8, units: []const u8 },
 
     pub fn stageById(self: Ledger, id: []const u8) ?*const Stage {
         for (self.stages) |*stage| if (std.mem.eql(u8, stage.id, id)) return stage;
@@ -169,13 +171,13 @@ pub const Ledger = struct {
 
 /// Decode the embedded ledger.  The digest is checked before parsing, so a
 /// substituted ledger cannot arrive as a plausible-but-different route.
-pub fn open(allocator: std.mem.Allocator) !std.json.Parsed(Ledger) {
+pub fn open(allocator: std.mem.Allocator) !@import("zon_load").Parsed(Ledger) {
     var hash: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &hash, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &hash, .{});
     const hex = std.fmt.bytesToHex(hash, .lower);
     if (!std.mem.eql(u8, &hex, ledger_sha256)) return error.InvalidLedgerDigest;
-    if (data.json.len > max_bytes) return error.LedgerTooLarge;
-    const parsed = try std.json.parseFromSlice(Ledger, allocator, data.json, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    if (data.zon.len > max_bytes) return error.LedgerTooLarge;
+    const parsed = try @import("zon_load").parseFromSlice(Ledger, allocator, data.zon, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

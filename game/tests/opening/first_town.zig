@@ -5,12 +5,12 @@ const data = @import("opening_assets").first_town;
 const draw = @import("draw_record_queue");
 
 const allocator = std.testing.allocator;
-const raw_contents = data.content_json;
+const raw_contents = data.content_zon;
 const content_count = raw_contents.len;
 
 const Loaded = struct {
-    parsed: [content_count]std.json.Parsed(events.Content),
-    manifest: std.json.Parsed(town.Manifest),
+    parsed: [content_count]events.Content.ParsedContent,
+    manifest: town.ParsedManifest,
     contents: [content_count]events.Content,
 
     fn deinit(self: *Loaded) void {
@@ -24,12 +24,11 @@ fn load() !Loaded {
     var count: usize = 0;
     errdefer for (0..count) |index| result.parsed[index].deinit();
     for (raw_contents, 0..) |raw, index| {
-        result.parsed[index] = try events.Content.load(allocator, raw, .{ .allocate = .alloc_always });
+        result.parsed[index] = try events.Content.loadWire(allocator, raw, .{});
         count += 1;
-        try result.parsed[index].value.validate();
         result.contents[index] = result.parsed[index].value;
     }
-    result.manifest = try town.loadManifest(allocator, data.manifest_json);
+    result.manifest = try town.loadManifest(allocator, data.manifest_zon);
     return result;
 }
 
@@ -93,14 +92,43 @@ fn programFor(loaded: *const Loaded, id: []const u8) !struct { content: events.C
     return error.MissingTestProgram;
 }
 
+test "first town programs contain no choice or choice branch" {
+    for (raw_contents) |raw| {
+        const parsed = try @import("zon_load").parseFromSlice(events.Content, allocator, raw, .{});
+        defer parsed.deinit();
+        const content = parsed.value;
+        for (content.programs) |program| {
+            for (program.commands) |command|
+                try std.testing.expect(command.kind != .choice and command.kind != .branch_choice);
+        }
+    }
+}
+
 test "manifest identity and all 27 content bundles validate" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.manifest_json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.manifest_zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
     try std.testing.expectEqualStrings(data.manifest_sha256, &actual);
     var loaded = try load();
     defer loaded.deinit();
     try town.validateContents(loaded.manifest.value, &loaded.contents);
+}
+
+test "VA1 room two repositions a descriptor between two 0x3A releases" {
+    var loaded = try load();
+    defer loaded.deinit();
+    const selected = try programFor(&loaded, "va1_r02_e22_ordinary");
+    const ops = try selected.program.instructions();
+    const id = "scene_actor_2";
+    for ([_]usize{ 0, 23 }) |pc| {
+        try std.testing.expect(ops[pc].operation == .release_actor_descriptor);
+        try std.testing.expectEqualStrings(id, ops[pc].operation.release_actor_descriptor);
+    }
+    try std.testing.expect(ops[7].operation == .actor_x and ops[8].operation == .actor_y);
+    try std.testing.expectEqualStrings(id, ops[7].operation.actor_x.actor);
+    try std.testing.expectEqualStrings(id, ops[8].operation.actor_y.actor);
+    try std.testing.expectEqual(27, ops[7].operation.actor_x.value);
+    try std.testing.expectEqual(36, ops[8].operation.actor_y.value);
 }
 
 test "ordinary source dialogue completes through the shared VM" {

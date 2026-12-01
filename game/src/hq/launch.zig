@@ -31,7 +31,7 @@ pub fn rosterFrom(
     snapshot: party.Snapshot,
     noncombatants: []const roster_mod.roster.NoncombatantState,
 ) !roster_mod.roster.Roster {
-    var packet = try roster_mod.source.load(allocator, roster_data.json);
+    var packet = try roster_mod.source.load(allocator, roster_data.zon);
     defer packet.deinit();
     return roster_mod.roster.Roster.init(packet.value, snapshot, noncombatants);
 }
@@ -61,7 +61,7 @@ pub fn open(allocator: std.mem.Allocator, context: Context) !*hq.Host {
         .missing_roster => error.MissingRosterContext,
         .missing_recruit => error.MissingRecruitContext,
         .from_saved => |saved| {
-            var packet = try roster_mod.source.load(allocator, roster_data.json);
+            var packet = try roster_mod.source.load(allocator, roster_data.zon);
             defer packet.deinit();
             const roster = try roster_mod.roster.Roster.restore(allocator, packet.value, saved.snapshot.roster_json);
             const host = try hq.Host.init(allocator, .{

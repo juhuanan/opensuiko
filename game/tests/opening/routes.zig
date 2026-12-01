@@ -59,6 +59,83 @@ test "the shared field-event Session declares every Opening route method" {
     }
 }
 
+test "field music is emitted on its issuing tick and blocks until acknowledged" {
+    const allocator = std.testing.allocator;
+    const package = try field.load(allocator, @embedFile("../fixtures/journey_room.json"));
+    defer package.deinit();
+    const content = try battle.load(allocator, @embedFile("../fixtures/journey_battle.json"));
+    defer content.deinit();
+    const data = try journey.load(allocator, @embedFile("../fixtures/journey.json"), package.value, content.value);
+    defer data.deinit();
+    const items = try field.items.load(allocator, field.items.zon);
+    defer items.deinit();
+    const inn = field.inn.embedded();
+    var party: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try journey.State.init(package.value, data.value, content.value, items.value, inn, &party, .episode);
+    const assets = try field_events.Owned.load(allocator, party[0..6]);
+    defer assets.deinit();
+    var binding = assets.binding();
+    const commands = [_]runtime.Command{
+        .{ .kind = .field_music, .music = .wheel },
+        .{ .kind = .story_or, .flag = .{ .id = "scenario_0001", .mask = 2 } },
+        .{ .kind = .end_stream },
+    };
+    binding.content = .{
+        .schema = runtime.schema,
+        .id = "music_test",
+        .content_sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
+        .story_values = &.{.{ .id = "scenario_0001", .storage = .scenario, .byte_index = 1, .initial = 0 }},
+        .programs = &.{.{ .id = "music_test", .entry = .ordinary, .entity = 0, .trigger = .none, .commands = &commands }},
+    };
+    binding.context.event_id = binding.content.id;
+    binding.context.event_sha256 = binding.content.content_sha256;
+    binding.dispatch = null;
+    binding.population.schema = "suikoden-scene-population/3";
+    binding.population.story_values = &.{.{ .id = "scenario_0001", .storage = .scenario, .byte_index = 1 }};
+    binding.population.programs = &.{.{ .id = "music_test", .namespace = binding.content.schema, .content_id = binding.content.id }};
+    binding.population.entities = &.{.{
+        .id = "music",
+        .source_order = 0,
+        .record_role = .event,
+        .population_candidate = false,
+        .source_character_id = null,
+        .resource_id = null,
+        .resource_domain = null,
+        .position = .{ .source_x = 0, .source_y = 0, .x = 0, .y = 0, .placement = .not_applicable },
+        .classification = .{ .pointer_state = .null, .terms = &.{} },
+        .event_selection = .{ .pointer_state = .present, .terms = &.{} },
+        .trigger = .ordinary,
+        .initialization_order = null,
+        .event = .{ .reference = "music_stream", .status = .resolved, .program_id = "music_test" },
+    }};
+    var event_arena = std.heap.ArenaAllocator.init(allocator);
+    defer event_arena.deinit();
+    binding.content = try binding.content.prepare(event_arena.allocator());
+    state.field_state.enterRoom(package.value.roomIndex(binding.room).?, .{ .x = 216, .y = 200 });
+    state.setScenarioStory(try runtime.StoryState.init(&.{binding.content}));
+    var session: field_events.Session = undefined;
+    try std.testing.expect(try session.beginOrdinary(binding, state.field_state, 1, null));
+    try state.attachFieldEvent(&session, &binding);
+    state.menu.pending_sound = 0x501;
+
+    const issuing = try state.advanceSimulation(.{});
+    try std.testing.expectEqual(.wheel, issuing.field_music.?);
+    try std.testing.expectEqual(@as(?u16, 0x501), issuing.sounds.field);
+    const elapsed = state.elapsed_ticks;
+    const waiting = try state.advanceSimulation(.{});
+    try std.testing.expectEqual(issuing.field_music, waiting.field_music);
+    try std.testing.expect(waiting.sounds.field == null);
+    try std.testing.expectEqual(elapsed, state.elapsed_ticks);
+    try std.testing.expect(state.field_state.music == null);
+    try std.testing.expectError(error.InvalidFieldMusicReceipt, state.completeFieldMusic(.stop));
+    try state.completeFieldMusic(waiting.field_music.?);
+    try std.testing.expectEqual(.wheel, state.field_state.music.?);
+    try std.testing.expectEqual(@as(u8, 0), state.field_state.progress.story.scenario.?.scenario[1]);
+    const resumed = try state.advanceSimulation(.{});
+    try std.testing.expect(resumed.field_music == null);
+    try std.testing.expectEqual(@as(u8, 2), state.field_state.progress.story.scenario.?.scenario[1]);
+}
+
 test "scripted battle retries defeat and resumes the field event through the Journey frame clock" {
     const allocator = std.testing.allocator;
     const package = try field.load(allocator, @embedFile("../fixtures/journey_room.json"));

@@ -24,12 +24,6 @@ const status = status_mod.status;
 const interaction = status_mod.interaction;
 const coordinator = status_mod.coordinator;
 
-const finite = std.Io.Limit.limited(4 * 1024 * 1024);
-
-fn readFile(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
-    return std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, finite);
-}
-
 fn partyMember(native_id: u8, slot: u8, hp: u16, defense: u16) interaction.Combatant {
     return .{
         .native_id = native_id,
@@ -64,8 +58,7 @@ fn drawSteps(outcome: *const interaction.Outcome, buffer: *[8]rules.DrawStep) []
 }
 
 test "generated data is in sync with the interactions packet" {
-    const bytes = try readFile(std.testing.allocator, "game/assets/battle_systems/interactions.json");
-    defer std.testing.allocator.free(bytes);
+    const bytes = @import("reference_fixtures").interactions;
     var identity: [128]u8 = undefined;
     const needle = try std.fmt.bufPrint(&identity, "\"content_sha256\": \"{s}\"", .{data.interactions_sha256});
     try std.testing.expect(std.mem.indexOf(u8, bytes, needle) != null);

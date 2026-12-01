@@ -20,19 +20,15 @@ const data = @import("final_assets").roster_progression;
 const allocator = std.testing.allocator;
 
 const Fixture = struct {
-    roster_source: std.json.Parsed(roster_mod.source.Packet),
+    roster_source: roster_mod.source.ParsedPacket,
     packet: roster_chapters.Loaded,
     equipment: [58][]const u8 = undefined,
     runes: [33][]const u8 = undefined,
 
     fn init() !Fixture {
-        const roster_source = try std.json.parseFromSlice(roster_mod.source.Packet, allocator, roster_data.json, .{
-            .allocate = .alloc_always,
-            .ignore_unknown_fields = true,
-        });
+        const roster_source = try roster_mod.source.load(allocator, roster_data.zon);
         errdefer roster_source.deinit();
-        try roster_source.value.validate();
-        var packet = try roster_chapters.open(allocator, data.json);
+        var packet = try roster_chapters.open(allocator, data.zon);
         errdefer packet.deinit();
         var result = Fixture{ .roster_source = roster_source, .packet = packet };
         for (result.packet.parsed.value.equipment, 0..) |entry, i| result.equipment[i] = entry.id;
@@ -77,9 +73,9 @@ fn replaceValue(allocator_: std.mem.Allocator, bytes: []const u8, value: []const
 
 test "asset hash and campaign census are pinned" {
     var raw: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw, .{});
     const actual = std.fmt.bytesToHex(raw, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &actual);
+    try std.testing.expectEqualStrings(data.zon_sha256, &actual);
 
     var f = try Fixture.init();
     defer f.deinit();

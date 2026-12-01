@@ -27,7 +27,7 @@ fn expectSelectFailure(packet: population.Packet, story: *const event_runtime.St
 test "VAA validates and selects source-ordered population across audience states" {
     const fixture = try load("game/tests/fixtures/scene_population/vaa_room2.json");
     defer fixture.deinit();
-    const production = try load("game/assets/scenes/population/vaa_room2.json");
+    const production = try load("game/assets/scenes/population/vaa_room2.zon");
     defer production.deinit();
     try std.testing.expectEqualStrings(fixture.value.content_sha256, production.value.content_sha256);
     try std.testing.expectEqual(@as(usize, 26), fixture.value.entities.len);

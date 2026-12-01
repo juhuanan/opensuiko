@@ -5,14 +5,14 @@ const data = @import("final_assets").recruitment_map;
 const allocator = std.testing.allocator;
 
 fn load() !campaign.Loaded {
-    return campaign.open(allocator, data.json);
+    return campaign.open(allocator, data.zon);
 }
 
 test "asset hash and complete Star alias census are pinned" {
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data.json, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(data.zon, &raw_digest, .{});
     const actual = std.fmt.bytesToHex(raw_digest, .lower);
-    try std.testing.expectEqualStrings(data.asset_sha256, &actual);
+    try std.testing.expectEqualStrings(data.zon_sha256, &actual);
 
     var loaded = try load();
     defer loaded.deinit();

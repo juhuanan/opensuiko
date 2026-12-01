@@ -20,9 +20,6 @@ RAYLIB_FILES = frozenset("""
     side_game_view.zig title_view.zig ui.zig war_audio_platform.zig
     war_mode.zig war_view_platform.zig
 """.split())
-OPENING_ASSEMBLY = frozenset({
-    'package_assembler.zig', 'campaign/opening_package.zig', 'campaign/opening_launch.zig',
-})
 
 # Skip comments and quoted literals so source examples cannot introduce a dependency.
 IMPORT_TOKEN = re.compile(r'''//[^\n]*|\\\\[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|@import\b|[()]''')
@@ -101,12 +98,11 @@ def test_headless_runtime_cannot_reach_the_platform() -> None:
 
 def test_runtime_cannot_reach_build_tools() -> None:
     modules = registered_modules()
-    assembly = {RUNTIME / name for name in OPENING_ASSEMBLY}
     entries = [RUNTIME / 'journey_main.zig', *(modules[name] for name in ('journey_boot', 'journey_frame', 'journey_persistence', 'war_mode'))]
     for entry in entries:
         for chain in dependency_paths(entry, modules):
             target = chain[-1]
-            assert target not in assembly and not target.is_relative_to(RUNTIME / 'compiler'), show_chain(chain)
+            assert not target.is_relative_to(RUNTIME / 'compiler') and not target.is_relative_to(GAME / 'tests/reference'), show_chain(chain)
 
 
 def test_native_compiler_uses_only_compiler_and_content_schema_code() -> None:
@@ -126,7 +122,7 @@ def test_launcher_cannot_reach_chapter_evidence() -> None:
 
 def test_campaign_runtime_cannot_reach_legacy_opening_scene() -> None:
     modules = registered_modules()
-    forbidden = {modules[name] for name in ('opening', 'opening_assets', 'opening_audience', 'opening_events', 'opening_data', 'opening_records', 'opening_launch', 'opening_package')}
+    forbidden = {modules[name] for name in ('opening', 'opening_assets', 'opening_audience', 'opening_events', 'opening_data', 'opening_records')}
     for entry in (RUNTIME / 'journey_main.zig', modules['engine'], modules['journey_boot']):
         for chain in dependency_paths(entry, modules):
             assert chain[-1] not in forbidden and not chain[-1].is_relative_to(RUNTIME / 'opening'), show_chain(chain)
@@ -147,8 +143,10 @@ def test_canonical_setup_does_not_use_legacy_json_inputs() -> None:
         'combat_systems/host.zig': ('.json',),
         'battle_systems/host.zig': ('spells_mod.asset.json', 'outcomes_data.json'),
         'battle_systems/unite/root.zig': ('data.unite_catalogue_json)',),
+        'hq/host.zig': ('stages_data.stages_json', 'windows_data.json', 'roster_data.json', 'services_data.json'),
+        'hq/launch.zig': ('roster_data.json',),
         'field_battle_rooms/loader.zig': ('data.queues_json',),
-        'compiler/main.zig': ('combat_systems/pose_families.json',),
+        'compiler/main.zig': ('combat_systems/pose_families.json', 'item_shared_ledger.json'),
         'settings.zig': ('std.json',),
     }
     for path, disallowed in owners.items():
@@ -178,13 +176,6 @@ def test_launcher_has_no_runtime_merge_fallback() -> None:
     text = (RUNTIME / "journey_main.zig").read_text()
     assert "mergeOpeningRooms" not in text
     assert "opening/scene.json" not in text
-
-
-def test_package_assembler_does_not_reach_the_platform() -> None:
-    modules = registered_modules()
-    platform = {RUNTIME / name for name in RAYLIB_FILES} | {GAME / 'raylib'}
-    for chain in dependency_paths(RUNTIME / 'package_assembler.zig', modules):
-        assert chain[-1] not in platform, show_chain(chain)
 
 
 def test_menus_use_the_source_window_not_the_prototype_panel() -> None:

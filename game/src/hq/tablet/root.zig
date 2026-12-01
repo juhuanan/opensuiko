@@ -36,7 +36,7 @@ pub fn loadView(flags: [data.entry_count]u8) View {
 }
 
 pub fn tabletDocument() []const u8 {
-    return data.tablet_json;
+    return data.tablet_zon;
 }
 
 pub fn header() []const u8 {

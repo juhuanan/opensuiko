@@ -378,7 +378,7 @@ pub const Graph = struct {
         errdefer self.arena.deinit();
         const arena = self.arena.allocator();
 
-        const raw = try std.json.parseFromSliceLeaky(RawGraph, arena, bytes, .{
+        const raw = try @import("zon_load").document.parseLeaky(RawGraph, arena, bytes, .{
             .ignore_unknown_fields = true,
             .allocate = .alloc_always,
         });

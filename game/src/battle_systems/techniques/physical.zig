@@ -76,7 +76,7 @@ pub fn techniqueForRune(rune_byte: RuneByte) ?Technique {
 /// The accepted magic catalogue inserts True Holy at index 20 and omits
 /// Soul Eater / masked 32, so the catalogue id is **not** a constant shift.
 /// This table is catalogue index -> source rune byte and is cross-checked
-/// against `game/assets/magic_actions/catalogue.json`.
+/// against `kit/data/reports/game_reference/magic_actions/catalogue.json`.
 pub const catalogue_to_rune = [_]u8{
     2,  3,  4,  5,  6,  7,  8,  9,  10, 11,
     12, 13, 14, 15, 16, 17, 18, 19, 20, 21,

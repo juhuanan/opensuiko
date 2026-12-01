@@ -1,7 +1,6 @@
 //! Static validation for event IR content, commands, selections, and branch actor paths.
 const std = @import("std");
 const runtime = @import("../event_runtime.zig");
-const schema = @import("schema.zig");
 const story_mod = @import("story.zig");
 const vm = @import("vm.zig");
 
@@ -11,19 +10,21 @@ const Program = runtime.Program;
 
 pub fn semanticEqual(a: anytype, b: @TypeOf(a)) bool {
     return switch (@typeInfo(@TypeOf(a))) {
-        .@"struct" => blk: {
-            inline for (comptime std.meta.fieldNames(@TypeOf(a))) |name| {
-                if (!semanticEqual(@field(a, name), @field(b, name))) break :blk false;
-            }
+        .@"struct" => |info| blk: {
+            inline for (info.field_names) |name| if (!semanticEqual(@field(a, name), @field(b, name))) break :blk false;
             break :blk true;
         },
         .optional => if (a) |value| (if (b) |other| semanticEqual(value, other) else false) else b == null,
+        .array => blk: {
+            for (a, b) |value, other| if (!semanticEqual(value, other)) break :blk false;
+            break :blk true;
+        },
         .pointer => |info| if (info.size == .slice) blk: {
             if (a.len != b.len) break :blk false;
-            for (a, b) |x, y| if (!semanticEqual(x, y)) break :blk false;
+            for (a, b) |value, other| if (!semanticEqual(value, other)) break :blk false;
             break :blk true;
         } else a == b,
-        else => a == b,
+        else => std.meta.eql(a, b),
     };
 }
 
@@ -108,7 +109,6 @@ pub fn validateWait(wait: runtime.Wait) !void {
 }
 
 pub fn validateCommand(self: Content, command: Command, count: usize, index: usize) !void {
-    const version = schema.parseVersion(self.schema) orelse 0;
     if (command.actor) |id| if (!self.knownActor(id)) return error.UnknownEventActor;
     if (command.text) |id| if (self.text(id) == null) return error.UnknownEventText;
     if (command.track) |id| if (self.track(id) == null) return error.UnknownEventTrack;
@@ -144,7 +144,7 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
     if (command.kind == .item_overload) try validId(command.item_name orelse return error.InvalidEventCommand);
     if (command.side != null and command.kind != .branch_actor_side) return error.InvalidEventCommand;
     if (command.kind != .room_transition and command.arrival_facing != null) return error.InvalidEventCommand;
-    if (command.source_arrival and (command.kind != .room_transition or !self.hasQueuedMusic())) return error.InvalidEventCommand;
+    if (command.source_arrival and (command.kind != .room_transition)) return error.InvalidEventCommand;
     if (command.kind != .field_music and command.music != null) return error.InvalidEventCommand;
     if (command.kind != .field_effect and command.effect != null) return error.InvalidEventCommand;
     if (command.kind != .party_select and command.required_party != null) return error.InvalidEventCommand;
@@ -159,16 +159,15 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
     const valid = switch (command.kind) {
         .choice => command.box != null and command.box.? <= 1 and command.options != null and command.options.? >= 2 and command.options.? <= 4,
         .story_or, .story_andnot => command.flag != null,
-        .show_prop => self.hasProps() and command.prop != null and semanticEqual(command, Command{ .kind = .show_prop, .prop = command.prop, .origin = command.origin }),
+        .show_prop => command.prop != null and semanticEqual(command, Command{ .kind = .show_prop, .prop = command.prop, .origin = command.origin }),
         .dialogue_cleanup => true,
         .area_action => command.area != null and validAreaAction(command.area.?) and
-            (!command.area.?.isAuxiliaryPartyEdit() or (self.hasFieldEffects() and
-                semanticEqual(command, Command{ .kind = .area_action, .area = command.area, .origin = command.origin }))),
+            (!command.area.?.isAuxiliaryPartyEdit() or (semanticEqual(command, Command{ .kind = .area_action, .area = command.area, .origin = command.origin }))),
         .request_area_party_prefix => command.requested_prefix != null and command.requested_prefix.?.len > 0 and command.requested_prefix.?.len <= 6 and command.scope != null and std.mem.eql(u8, command.scope.?, "area_transient"),
         .descriptor_flags => command.selector != null and command.parameter != null and command.mask != null,
         .descriptor_display => command.selector != null and command.selector.? < 64 and command.parameter != null and command.parameter.? <= 2 and command.value != null,
         .spatial_object_probe => command.selector == 0x80,
-        .open_fixed_box => self.hasFixedBoxes() and command.box != null and command.box.? <= 1 and
+        .open_fixed_box => command.box != null and command.box.? <= 1 and
             command.x != null and command.y != null and command.width != null and command.height != null and
             command.x.? >= 8 and command.y.? >= 8 and command.width.? >= 16 and command.height.? >= 12 and
             command.x.? <= 312 - @as(i32, command.width.?) and command.y.? <= 232 - @as(i32, command.height.?) and
@@ -179,57 +178,50 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         .queue_track => command.track != null,
         .queue_draw_record => command.selector != null and command.glyph_bytes != null and
             command.countdown != null and command.flags != null and validDrawRecordBytes(command.glyph_bytes.?),
-        .fade_in => self.hasFadeIn() and command.wait != null and command.wait.?.kind == .fade and std.mem.eql(u8, command.wait.?.id, "fade") and
+        .fade_in => command.wait != null and command.wait.?.kind == .fade and std.mem.eql(u8, command.wait.?.id, "fade") and
             semanticEqual(command, Command{ .kind = .fade_in, .wait = command.wait, .origin = command.origin }),
         .fade_out => command.blend_mode == 2 and command.draw_slot == 10 and command.updates == null and command.wait != null and command.wait.?.kind == .fade and std.mem.eql(u8, command.wait.?.id, "fade"),
         .delay => command.updates != null,
         .pan => command.dx != null and command.dy != null and command.updates != null,
         .cue => command.cue != null,
         .play_sound => command.cue != null and ((command.cue.? >= 0x500 and command.cue.? <= 0x5ff) or
-            (self.hasFieldEffects() and command.cue.? == 0x813 and semanticEqual(command, Command{ .kind = .play_sound, .cue = 0x813, .origin = command.origin }))) and command.wait == null,
-        .field_music => self.hasFieldMusic() and command.music != null and (command.music.? != .area_b or self.hasMansionMusic()) and
-            (command.music.? != .fade or self.hasQueuedMusic()) and
-            (command.music.? != .founding or self.hasFieldEffects()) and
-            (command.music.? != .infiltration or self.hasFadeIn()) and
-            (command.music.? != .mansion or self.hasMansionMusic()) and
-            (command.music.? != .wheel or self.hasWheelMusic()) and
-            (command.music.? != .headquarters or version >= 13) and command.wait == null,
-        .hide_hero => self.hasHeroVisibility() and semanticEqual(command, Command{ .kind = .hide_hero, .origin = command.origin }),
-        .item_overload => self.hasItemOverload() and command.item_name != null and
+            (command.cue.? == 0x813 and semanticEqual(command, Command{ .kind = .play_sound, .cue = 0x813, .origin = command.origin }))) and command.wait == null,
+        .field_music => command.music != null and command.wait == null,
+        .hide_hero => semanticEqual(command, Command{ .kind = .hide_hero, .origin = command.origin }),
+        .item_overload => command.item_name != null and
             semanticEqual(command, Command{ .kind = .item_overload, .item_name = command.item_name, .origin = command.origin }),
-        .wheel_spin, .wheel_restore, .wheel_align => self.hasWheelMotion() and
-            semanticEqual(command, Command{ .kind = command.kind, .origin = command.origin }),
-        .wheel_turn => self.hasWheelMotion() and command.updates != null and command.updates.? <= 255 and
+        .wheel_spin, .wheel_restore, .wheel_align => semanticEqual(command, Command{ .kind = command.kind, .origin = command.origin }),
+        .wheel_turn => command.updates != null and command.updates.? <= 255 and
             semanticEqual(command, Command{ .kind = .wheel_turn, .updates = command.updates, .origin = command.origin }),
-        .branch_wheel => self.hasWheelMotion() and command.targets != null and
+        .branch_wheel => command.targets != null and
             semanticEqual(command, Command{ .kind = .branch_wheel, .targets = command.targets, .origin = command.origin }),
-        .branch_castle_tier => (self.hasBranchHistory() or self.hasActorOwners()) and command.targets != null and
+        .branch_castle_tier => command.targets != null and
             (command.parameter == null or command.parameter == 1) and
             semanticEqual(command, Command{ .kind = .branch_castle_tier, .targets = command.targets, .parameter = command.parameter, .origin = command.origin }),
-        .branch_funds => self.isCampaign() and command.amount != null and command.amount.? > 0 and command.targets != null and
+        .branch_funds => command.amount != null and command.amount.? > 0 and command.targets != null and
             semanticEqual(command, Command{ .kind = .branch_funds, .amount = command.amount, .targets = command.targets, .origin = command.origin }),
-        .branch_party_full => self.hasActorOwners() and command.targets != null and
+        .branch_party_full => command.targets != null and
             semanticEqual(command, Command{ .kind = .branch_party_full, .targets = command.targets, .origin = command.origin }),
-        .branch_party_size => version >= 30 and semanticEqual(command, Command{ .kind = command.kind, .targets = command.targets, .origin = command.origin }),
-        .branch_story_mask => version >= 31 and command.flag != null and command.flag.?.scenarioIndex() != null and
+        .branch_party_size => semanticEqual(command, Command{ .kind = command.kind, .targets = command.targets, .origin = command.origin }),
+        .branch_story_mask => command.flag != null and command.flag.?.scenarioIndex() != null and
             semanticEqual(command, Command{ .kind = command.kind, .flag = command.flag, .targets = command.targets, .origin = command.origin }),
-        .branch_recruit_dead => version >= 30 and command.index != null and command.index.? < 108 and
+        .branch_recruit_dead => command.index != null and command.index.? < 108 and
             semanticEqual(command, Command{ .kind = command.kind, .index = command.index, .targets = command.targets, .origin = command.origin }),
-        .branch_actor_side => version >= 30 and command.side != null and
+        .branch_actor_side => command.side != null and
             semanticEqual(command, Command{ .kind = command.kind, .side = command.side, .targets = command.targets, .origin = command.origin }),
-        .branch_party => self.hasActorOwners() and command.index != null and command.index.? < 108 and command.targets != null and
+        .branch_party => command.index != null and command.index.? < 108 and command.targets != null and
             semanticEqual(command, Command{ .kind = .branch_party, .index = command.index, .targets = command.targets, .origin = command.origin }),
-        .field_effect => self.hasFieldEffects() and command.effect != null and command.x != null and command.y != null and
+        .field_effect => command.effect != null and command.x != null and command.y != null and
             command.x.? >= 0 and command.x.? <= 2040 and @mod(command.x.?, 8) == 0 and
             command.y.? >= 0 and command.y.? <= 2040 and @mod(command.y.?, 8) == 0 and command.wait == null and command.requires == null,
-        .wait_field_effect => self.hasFieldEffects() and command.wait == null and command.requires == null,
-        .camera_push => self.hasCameraPush() and command.push != null and push_valid: {
+        .wait_field_effect => command.wait == null and command.requires == null,
+        .camera_push => command.push != null and push_valid: {
             command.push.?.validate() catch break :push_valid false;
             break :push_valid semanticEqual(command, Command{ .kind = .camera_push, .push = command.push, .wait = .{ .kind = .camera_push, .id = "camera_push" }, .origin = command.origin });
         },
-        .scenery_stage, .scenery_restore, .scenery_append => self.hasSceneryMutations() and command.scenery_object != null and
+        .scenery_stage, .scenery_restore, .scenery_append => command.scenery_object != null and
             semanticEqual(command, Command{ .kind = command.kind, .scenery_object = command.scenery_object, .origin = command.origin }),
-        .sequence_input => self.hasSceneryMutations() and command.flag != null and command.flag.?.mask == 255 and
+        .sequence_input => command.flag != null and command.flag.?.mask == 255 and
             command.parameter != null and command.value != null and command.value.? <= 1 and
             semanticEqual(command, Command{ .kind = .sequence_input, .flag = command.flag, .parameter = command.parameter, .value = command.value, .origin = command.origin }),
         .align_hero => command.x != null and command.y != null,
@@ -237,34 +229,33 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         .set_camera, .set_hero_display => command.x != null and command.y != null and command.wait == null and
             command.x.? >= 0 and command.x.? <= 2040 and command.y.? >= 0 and command.y.? <= 2040,
         .battle => command.battle != null and command.battle.?.len > 0 and command.battle.?.len <= 96,
-        .party_load => self.hasCharacters() and command.character != null and command.level_advances == null and command.wait == null,
-        .advance_character => self.hasCharacters() and command.character != null and command.level_advances != null and command.wait == null,
-        .party_gain_experience, .party_lose_experience => self.hasPartyExperience() and
-            semanticEqual(command, Command{ .kind = command.kind, .origin = command.origin }),
+        .party_load => command.character != null and command.level_advances == null and command.wait == null,
+        .advance_character => command.character != null and command.level_advances != null and command.wait == null,
+        .party_gain_experience, .party_lose_experience => semanticEqual(command, Command{ .kind = command.kind, .origin = command.origin }),
         .party_join => command.character != null and command.wait == null,
         .party_leave => command.character != null and command.wait == null and (command.value == null or command.value == 1),
-        .party_restore => (version == 2 or version >= 14) and
-            semanticEqual(command, Command{ .kind = .party_restore, .hp_only = command.hp_only, .origin = command.origin }),
-        .party_dismiss => self.hasFieldEffects() and semanticEqual(command, Command{ .kind = .party_dismiss, .origin = command.origin }),
+        .party_restore => semanticEqual(command, Command{ .kind = .party_restore, .hp_only = command.hp_only, .origin = command.origin }),
+        .party_dismiss => semanticEqual(command, Command{ .kind = .party_dismiss, .origin = command.origin }),
         .rune_grant => command.character != null and command.rune != null and command.wait == null,
         .inventory_edit => command.character != null and command.inventory != null and command.wait == null,
-        .warehouse_deposit => self.hasCharacters() and command.character != null and
+        .warehouse_deposit => command.character != null and
             semanticEqual(command, Command{ .kind = .warehouse_deposit, .character = command.character, .origin = command.origin }),
         .shared_inventory_edit => command.character == null and command.inventory != null and command.wait == null,
         .room_transition => command.destination != null and command.x != null and command.y != null and
             command.x.? >= 0 and command.x.? <= 2040 and @mod(command.x.?, 8) == 0 and
             command.y.? >= 0 and command.y.? <= 2040 and @mod(command.y.?, 8) == 0,
         .world_transition => if (command.return_to_entry)
-            self.hasWorldEntries() and command.destination == null and command.x == null and command.y == null
+            command.destination == null and command.x == null and command.y == null
         else
-            (command.destination != null or (self.hasWorldEntries() and command.retain_world_region)) and command.x != null and command.y != null and
+            (command.destination != null or command.retain_world_region) and command.x != null and command.y != null and
                 command.x.? >= 0 and command.x.? <= 255 and command.y.? >= 0 and command.y.? <= 255,
         .actor_transition => command.actor != null and command.transition != null,
+        .release_actor_descriptor => command.actor != null and semanticEqual(command, Command{ .kind = .release_actor_descriptor, .actor = command.actor, .origin = command.origin }),
         .next_variant, .previous_variant, .wait_variant, .release_actor => command.actor != null,
         .set_variant => command.actor != null and command.variant != null,
-        .place_actor => self.hasActorPositions() and command.actor != null and self.actor(command.actor.?) != null and
+        .place_actor => command.actor != null and self.actor(command.actor.?) != null and
             (command.x != null or command.y != null) and command.wait == null and command.requires == null and
-            (command.x == null or command.y == null or (self.hasFieldEffects() and semanticEqual(command, Command{
+            (command.x == null or command.y == null or (semanticEqual(command, Command{
                 .kind = .place_actor,
                 .actor = command.actor,
                 .x = command.x,
@@ -275,7 +266,7 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
             (if (command.x) |x| x >= 0 and x <= 2040 and @mod(x, 8) == 0 else true) and
             (if (command.y) |y| y >= 0 and y <= 2040 and @mod(y, 8) == 0 else true),
         .actor_motion, .actor_x, .actor_y => command.actor != null and command.value != null,
-        .spawn_actor => self.hasSceneActors() and command.actor != null and self.actor(command.actor.?) != null and
+        .spawn_actor => command.actor != null and self.actor(command.actor.?) != null and
             semanticEqual(command, Command{ .kind = .spawn_actor, .actor = command.actor, .origin = command.origin }),
         .create_double => command.actor != null and command.character != null and command.x != null and command.y != null,
         .follow_character => command.character != null,
@@ -323,7 +314,6 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         .special_checkpoint => command.selector != null,
         .fixed_dice => command.wait == null and command.requires == null,
         .party_select => blk: {
-            if (version < 15) break :blk false;
             if (command.parameter != null and command.parameter != 5) break :blk false;
             if (command.index) |requested| {
                 const required = command.required_party orelse break :blk false;
@@ -344,15 +334,14 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         else => true,
     };
     if (!valid) return error.InvalidEventCommand;
-    if (command.return_to_entry and (!self.hasWorldEntries() or command.kind != .world_transition)) return error.InvalidEventCommand;
-    if (command.retain_world_region and (!self.hasWorldEntries() or command.kind != .world_transition or command.return_to_entry or command.destination != null)) return error.InvalidEventCommand;
-    if (command.world_point != null and (!self.hasWorldEntries() or command.kind != .room_transition)) return error.InvalidEventCommand;
+    if (command.return_to_entry and (command.kind != .world_transition)) return error.InvalidEventCommand;
+    if (command.retain_world_region and (command.kind != .world_transition or command.return_to_entry or command.destination != null)) return error.InvalidEventCommand;
+    if (command.world_point != null and (command.kind != .room_transition)) return error.InvalidEventCommand;
     if (command.world_entry) |entry| {
-        if (!self.hasWorldEntries() or command.kind != .room_transition or command.world_point != null) return error.InvalidEventCommand;
+        if (command.kind != .room_transition or command.world_point != null) return error.InvalidEventCommand;
         try validId(entry);
     }
     if (command.kind != .service and (command.shop_items != null or command.facility != null)) return error.InvalidEventCommand;
-    if (!self.isCampaign() and @backingInt(command.kind) >= @backingInt(@FieldType(Command, "kind").room_flag_clear)) return error.InvalidEventCommand;
     if (command.source_offset != null and !std.mem.eql(u8, self.id, "va1_room2_field_events")) return error.InvalidEventCommand;
     if ((command.kind == .room_transition or command.kind == .world_transition) and !command.retainsWorldRegion()) try validId(command.destination.?);
     if (vm.isPartyMutation(command.kind) and command.kind != .party_dismiss and command.kind != .party_gain_experience and command.kind != .party_lose_experience) try validId(command.character orelse return error.InvalidEventCommand);
@@ -366,7 +355,7 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         if (edit.give) |id| try validId(id);
         if (edit.take) |id| try validId(id);
     }
-    if ((command.kind == .world_transition or (command.kind == .room_transition and !self.isCampaign())) and index + 1 != count) return error.InvalidEventEnd;
+    if ((command.kind == .world_transition) and index + 1 != count) return error.InvalidEventEnd;
 }
 
 pub fn forwardGraph(self: Content) bool {
@@ -380,17 +369,10 @@ pub fn forwardProgram(entry: runtime.Program) bool {
 }
 
 pub fn validateContent(self: Content) !void {
-    if (!schema.isKnown(self.schema)) return error.UnsupportedEventSchema;
-    if (self.hasActorOwners()) {
-        if (self.forward_branches == null or self.forward_branches.? != forwardGraph(self)) return error.InvalidEventBranch;
-    } else if (self.forward_branches != null) return error.InvalidEventBranch;
-    const is_campaign = self.isCampaign();
+    if (!std.mem.eql(u8, self.schema, runtime.schema)) return error.UnsupportedEventSchema;
+    if (self.forward_branches) |forward| if (forward != forwardGraph(self)) return error.InvalidEventBranch;
     try validId(self.id);
-    const program_cap: usize = if (is_campaign) runtime.campaign_max_programs else runtime.max_programs;
-    const actor_cap: usize = if (is_campaign) 255 else 64;
-    const text_cap: usize = if (is_campaign) 1024 else 254;
-    const command_cap: usize = if (is_campaign) 2048 else 512;
-    if (self.content_sha256.len != 64 or self.story_values.len > 240 or (self.programs.len == 0 and !is_campaign and !std.mem.eql(u8, self.id, "va1_room2_field_events")) or self.programs.len > program_cap) return error.InvalidEventContent;
+    if (self.content_sha256.len != 64 or self.story_values.len > 240 or self.programs.len > runtime.campaign_max_programs) return error.InvalidEventContent;
     for (self.content_sha256) |byte| if (!std.ascii.isHex(byte)) return error.InvalidEventIdentity;
     for (self.story_values, 0..) |entry, i| {
         try validId(entry.id);
@@ -398,7 +380,7 @@ pub fn validateContent(self: Content) !void {
         if (index >= 240 or index != entry.byte_index) return error.InvalidStoryValue;
         for (self.story_values[0..i]) |other| if (std.mem.eql(u8, entry.id, other.id) or entry.byte_index == other.byte_index) return error.DuplicateStoryValue;
     }
-    if (self.actors.len > actor_cap or self.texts.len > text_cap or self.tracks.len > actor_cap) return error.InvalidEventContent;
+    if (self.actors.len > 255 or self.texts.len > 1024 or self.tracks.len > 255) return error.InvalidEventContent;
     for (self.actors, 0..) |entry, i| {
         try validId(entry.id);
         if (runtime.partyActorIndex(entry.id) != null) return error.ReservedEventActor;
@@ -411,16 +393,15 @@ pub fn validateContent(self: Content) !void {
         for (self.texts[0..i]) |other| if (std.mem.eql(u8, entry.id, other.id)) return error.DuplicateEventText;
         for (entry.tokens) |token| if (token.text) |glyph| if (!std.unicode.utf8ValidateSlice(glyph)) return error.InvalidEventText;
     }
-    const version = schema.parseVersion(self.schema) orelse 0;
     for (self.tracks, 0..) |entry, i| {
         try validId(entry.id);
-        const party_actor = self.hasPartyTracks() and runtime.partyActorIndex(entry.actor) != null;
+        const party_actor = runtime.partyActorIndex(entry.actor) != null;
         if ((!self.knownActor(entry.actor) and !party_actor) or entry.commands.len == 0 or entry.commands.len > 64) return error.InvalidEventTrack;
         for (self.tracks[0..i]) |other| if (std.mem.eql(u8, entry.id, other.id)) return error.DuplicateEventTrack;
         for (entry.commands) |command| {
             if ((command.kind == .hold) != (command.updates != null)) return error.InvalidEventTrack;
-            if (command.updates) |updates| if (version < 4 or updates == 0 or updates > 1275 or updates % 5 != 0 or command.direction != null or command.cells != null or command.motion != null) return error.InvalidEventTrack;
-            if (command.kind == .hop and (version < 5 or command.direction != null or command.cells != null or command.motion != null)) return error.InvalidEventTrack;
+            if (command.updates) |updates| if (updates == 0 or updates > 1275 or updates % 5 != 0 or command.direction != null or command.cells != null or command.motion != null) return error.InvalidEventTrack;
+            if (command.kind == .hop and (command.direction != null or command.cells != null or command.motion != null)) return error.InvalidEventTrack;
         }
     }
     for (self.programs, 0..) |entry, i| {
@@ -428,12 +409,12 @@ pub fn validateContent(self: Content) !void {
         try validId(entry.id);
         try validateConditions(self, entry.conditions);
         try validateSelection(entry.selection);
-        if (entry.commands.len == 0 or entry.commands.len > command_cap or
+        if (entry.commands.len == 0 or entry.commands.len > 2048 or
             !vm.endsEvent(entry.commands[entry.commands.len - 1].kind)) return error.InvalidEventProgram;
         for (self.programs[0..i]) |other| if (std.mem.eql(u8, entry.id, other.id)) return error.DuplicateEventProgram;
-        if (entry.owner_actor) |owner| if (!self.hasFadeIn() or entry.entry != .ordinary or entry.trigger != .interaction or self.actor(owner) == null) return error.InvalidEventActor;
+        if (entry.owner_actor) |owner| if (entry.entry != .ordinary or entry.trigger != .interaction or self.actor(owner) == null) return error.InvalidEventActor;
         if (entry.owner_actors) |owners| {
-            if (!self.hasActorOwners() or entry.owner_actor != null or entry.entry != .ordinary or entry.trigger != .interaction or owners.len != 1) return error.InvalidEventActor;
+            if (entry.owner_actor != null or entry.entry != .ordinary or entry.trigger != .interaction or owners.len != 1) return error.InvalidEventActor;
             for (owners, 0..) |owner, index| {
                 if (self.actor(owner) == null) return error.InvalidEventActor;
                 for (owners[0..index]) |prior| if (std.mem.eql(u8, owner, prior)) return error.InvalidEventActor;
@@ -469,7 +450,7 @@ pub fn validateContent(self: Content) !void {
             if (command.kind == .area_action and command.area != null and command.area.?.isAuxiliaryPartyEdit() and entry.entry != .ordinary) return error.InvalidEventCommand;
             if ((command.kind == .field_effect or command.kind == .wait_field_effect or command.kind == .party_restore or command.kind == .party_dismiss or command.kind == .fade_in or command.kind == .party_gain_experience or command.kind == .party_lose_experience or vm.isWheelControl(command.kind) or command.kind == .item_overload or command.kind == .warehouse_deposit or command.kind == .branch_castle_tier) and entry.entry != .ordinary) return error.InvalidEventCommand;
             if ((command.kind == .set_camera or command.kind == .set_hero_display) and
-                ((!self.isScene()) or (entry.entry != .initialization and !(self.hasFadeIn() and entry.entry == .ordinary and command.kind == .set_camera)))) return error.InvalidEventCommand;
+                (entry.entry != .initialization and !(entry.entry == .ordinary and command.kind == .set_camera))) return error.InvalidEventCommand;
             try validateCommand(self, command, entry.commands.len, command_index);
             if (vm.isFieldQuery(command.kind) and (entry.entry != .ordinary or (entry.trigger != .none and entry.trigger != .interaction))) return error.InvalidEventCommand;
             if (command.kind == .branch_actor_side and entry.trigger != .interaction) return error.InvalidEventCommand;
@@ -491,7 +472,7 @@ pub fn validateContent(self: Content) !void {
                 const music_entry = command.kind == .field_music and command.music == .headquarters and entry.entry == .initialization;
                 if (music_entry) {
                     if (entry.commands.len != 2 or command_index != 0 or entry.commands[1].kind != .end_stream) return error.InvalidEventCommand;
-                } else if (entry.entry != .ordinary or (command.kind == .field_music and command.music == .headquarters and !self.hasFieldEffects())) return error.InvalidEventCommand;
+                } else if (entry.entry != .ordinary) return error.InvalidEventCommand;
                 if (!music_entry and command.kind == .field_music and (command.music == .headquarters or command.music == .founding)) {
                     if (!semanticEqual(command, Command{ .kind = .field_music, .music = command.music, .origin = command.origin })) return error.InvalidEventCommand;
                     for (entry.commands) |other| if (vm.isBranch(other.kind) or other.kind == .choice or
@@ -507,19 +488,19 @@ pub fn validateContent(self: Content) !void {
                 const target = if (prior.kind == .queue_track) self.track(prior.track.?).?.actor else prior.actor orelse continue;
                 if (std.mem.eql(u8, target, command.actor.?)) return error.InvalidEventCommand;
             };
-            if (self.hasActorPositions() and !track_branches) for (entry.commands[0..command_index]) |prior| {
-                if (prior.kind != .release_actor) continue;
+            if (!track_branches) for (entry.commands[0..command_index]) |prior| {
+                if (prior.kind != .release_actor or attachedActor(self, prior.actor)) continue;
                 const target = if (command.kind == .queue_track) self.track(command.track.?).?.actor else command.actor orelse continue;
                 if (std.mem.eql(u8, target, prior.actor.?)) return error.InvalidEventCommand;
             };
-            if (command.kind == .spawn_actor or command.kind == .place_actor or command.kind == .open_fixed_box or (command.kind == .release_actor and self.hasActorPositions())) {
+            if (command.kind == .spawn_actor or command.kind == .place_actor or command.kind == .open_fixed_box or (command.kind == .release_actor and entry.entry == .ordinary and !attachedActor(self, command.actor))) {
                 if (command.kind != .open_fixed_box and (command.actor == null or self.actor(command.actor.?) == null)) return error.InvalidEventCommand;
                 if (entry.entry != .ordinary and !(command.kind == .place_actor and self.actorInitialization(entry))) return error.InvalidEventCommand;
                 if (command.kind == .release_actor and (command.wait != null or command.requires != null)) return error.InvalidEventCommand;
                 // Older packets reconstruct the committed linear prefix.
                 if (!track_branches) for (entry.commands, 0..) |other, prior| {
                     if (vm.isBranch(other.kind)) {
-                        if (!self.hasFadeIn() or command.kind == .open_fixed_box or prior >= actor_suffix) return error.InvalidEventCommand;
+                        if (command.kind == .open_fixed_box or prior >= actor_suffix) return error.InvalidEventCommand;
                         if (other.targets) |targets| {
                             for (targets) |target| if (target > actor_suffix) return error.InvalidEventCommand;
                         } else if ((other.target orelse return error.InvalidEventBranch) > actor_suffix) return error.InvalidEventCommand;
@@ -527,9 +508,9 @@ pub fn validateContent(self: Content) !void {
                     if ((command.kind == .open_fixed_box and other.kind == .choice) or other.escape_target != null or other.defeat_target != null or other.failure_target != null or other.inventory != null) return error.InvalidEventCommand;
                     if (command.kind == .place_actor and prior < command_index and other.kind == .queue_track and std.mem.eql(u8, self.track(other.track.?).?.actor, command.actor.?)) {
                         var waited = false;
-                        if (self.hasHeroVisibility()) for (entry.commands[prior + 1 .. command_index]) |between| {
+                        for (entry.commands[prior + 1 .. command_index]) |between| {
                             if (between.kind == .wait_tracks) waited = true;
-                        };
+                        }
                         if (!waited) return error.InvalidEventCommand;
                     }
                 };
@@ -537,6 +518,12 @@ pub fn validateContent(self: Content) !void {
         }
         if (track_branches) try validateActorPaths(self, entry);
     }
+}
+
+// Attached scene sprites remain addressable by descriptor commands after release.
+fn attachedActor(content: Content, id: ?[]const u8) bool {
+    const actor = content.actor(id orelse return false) orelse return false;
+    return actor.attached;
 }
 
 fn validateActorPaths(self: Content, entry_program: Program) !void {
@@ -567,7 +554,7 @@ fn validateActorPaths(self: Content, entry_program: Program) !void {
                 } else {
                     if (path.actors[i] != .active) return error.InvalidEventActorLifetime;
                     if ((command.kind == .place_actor or command.kind == .release_actor) and path.queued[i]) return error.InvalidEventActorLifetime;
-                    if (command.kind == .release_actor) path.actors[i] = .released;
+                    if (command.kind == .release_actor and !definition.attached) path.actors[i] = .released;
                     if (command.kind == .queue_track) path.queued[i] = true;
                 }
             };

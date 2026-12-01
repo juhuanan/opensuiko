@@ -16,7 +16,7 @@ fn normalizedText(bytes: []const u8, output: []u8) []const u8 {
 }
 
 test "all22 audience texts match7616 original widget updates including names, pages and fast-forward countdowns" {
-    const content = try audience.load(allocator, audience.json);
+    const content = try audience.load(allocator, audience.zon);
     defer content.deinit();
     const Checkpoint = struct { tick: u32, visible: []const u8, page_wait: bool, done: bool, countdown: u8, pace: u8, fast: bool };
     const Case = struct { text: []const u8, accelerated: bool, updates: u32, acknowledgements: []const u32, checkpoints: []const Checkpoint };
@@ -53,7 +53,7 @@ test "all22 audience texts match7616 original widget updates including names, pa
 }
 
 test "audience controller completes both source choice arms with Hero movement and final story write" {
-    const content = try audience.load(allocator, audience.json);
+    const content = try audience.load(allocator, audience.zon);
     defer content.deinit();
     for (0..2) |choice| {
         var state = try audience.State.start(content.value, .{ .hero = .{ .x = 512, .y = 584 }, .camera = .{ .x = 320, .y = 472 }, .width = 640, .height = 896, .player_name = "Tir" });
@@ -108,7 +108,7 @@ test "audience actor motion matches51 original signed interpolation cases" {
 }
 
 test "all19 audience actor tracks match344 original queue-consumer updates" {
-    const content = try audience.load(allocator, audience.json);
+    const content = try audience.load(allocator, audience.zon);
     defer content.deinit();
     const Update = struct { effects: []const audience.Effect, motion: u8, active: bool };
     const Case = struct { track: []const u8, updates: []const Update };
@@ -138,7 +138,7 @@ test "all19 audience actor tracks match344 original queue-consumer updates" {
 }
 
 test "audience tracks retain their cursor while an actor moves and reject malformed content" {
-    const content = try audience.load(allocator, audience.json);
+    const content = try audience.load(allocator, audience.zon);
     defer content.deinit();
     const track = content.value.tracks[0];
     var state = try audience.TrackState.start(track, 1);
@@ -161,7 +161,7 @@ test "audience tracks retain their cursor while an actor moves and reject malfor
 }
 
 test "follower position history, signed offsets and orientation match196 original ground-path cases" {
-    const content = try audience.load(allocator, audience.json);
+    const content = try audience.load(allocator, audience.zon);
     defer content.deinit();
     const Case = struct { flags: u2, x: i32, y: i32, direction: ?u8, next_x: i32, next_y: i32, offset_x: i16, offset_y: i16, next_flags: u2, previous_x: i32, previous_y: i32 };
     const cases = try std.json.parseFromSlice([]const Case, allocator, @embedFile("fixtures/opening_follower.json"), .{});
@@ -236,7 +236,7 @@ test "selection highlight matches63 original updates including interrupted motio
 }
 
 test "complete ground field passes match2304 original clock, pose and interpolation cases" {
-    const parsed = try audience.load(allocator, audience.json);
+    const parsed = try audience.load(allocator, audience.zon);
     defer parsed.deinit();
     const Case = struct {
         role: enum { hero, follower, npc },
@@ -279,7 +279,7 @@ test "complete ground field passes match2304 original clock, pose and interpolat
 }
 
 test "all19 audience queues preserve38 original pre-field animation clock cases" {
-    const parsed = try audience.load(allocator, audience.json);
+    const parsed = try audience.load(allocator, audience.zon);
     defer parsed.deinit();
     const Case = struct { track: []const u8, moving: bool, sprite_ticks: usize };
     const cases = try std.json.parseFromSlice([]const Case, allocator, @embedFile("fixtures/opening_queue_clocks.json"), .{});

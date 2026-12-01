@@ -23,7 +23,7 @@ const streams_mod = @import("combat_systems").streams;
 const data = @import("combat_systems_data").streams;
 
 fn openPacket() !streams_mod.Opened {
-    return streams_mod.open(std.testing.allocator, data.json);
+    return streams_mod.open(std.testing.allocator, data.zon);
 }
 
 fn streamOf(asset: *const streams_mod.Asset, id: []const u8) *const streams_mod.Stream {
@@ -66,12 +66,12 @@ fn runToFinish(session: *streams_mod.Session, dt_us: u64, guard: usize) !Drained
     return error.GuardTripped;
 }
 
-fn replaced(allocator: std.mem.Allocator, json: []const u8, needle: []const u8, replacement: []const u8) ![]u8 {
-    const at = std.mem.indexOf(u8, json, needle) orelse return error.NeedleMissing;
-    const out = try allocator.alloc(u8, json.len - needle.len + replacement.len);
-    @memcpy(out[0..at], json[0..at]);
+fn replaced(allocator: std.mem.Allocator, bytes: []const u8, needle: []const u8, replacement: []const u8) ![]u8 {
+    const at = std.mem.indexOf(u8, bytes, needle) orelse return error.NeedleMissing;
+    const out = try allocator.alloc(u8, bytes.len - needle.len + replacement.len);
+    @memcpy(out[0..at], bytes[0..at]);
     @memcpy(out[at .. at + replacement.len], replacement);
-    @memcpy(out[at + replacement.len ..], json[at + needle.len ..]);
+    @memcpy(out[at + replacement.len ..], bytes[at + needle.len ..]);
     return out;
 }
 
@@ -311,31 +311,32 @@ test "a torn packet is refused instead of trusted" {
     const allocator = std.testing.allocator;
 
     {
-        const json = try replaced(allocator, data.json, "suikoden-combat-streams/1", "bogus");
-        defer allocator.free(json);
-        try std.testing.expectError(error.UnsupportedSchema, streams_mod.open(allocator, json));
+        const bytes = try replaced(allocator, data.zon, "suikoden-combat-streams/1", "bogus");
+        defer allocator.free(bytes);
+        try std.testing.expectError(error.UnsupportedSchema, streams_mod.open(allocator, bytes));
     }
     {
-        const json = try replaced(allocator, data.json, "\"blocks_per_second\": 150", "\"blocks_per_second\": 120");
-        defer allocator.free(json);
-        try std.testing.expectError(error.InvalidClock, streams_mod.open(allocator, json));
+        const bytes = try replaced(allocator, data.zon, ".blocks_per_second = 150", ".blocks_per_second = 120");
+        defer allocator.free(bytes);
+        try std.testing.expectError(error.InvalidClock, streams_mod.open(allocator, bytes));
     }
     {
         // The first stream's frame count is torn out of agreement with its arrays.
-        const json = try replaced(allocator, data.json, "\"frames\": 143", "\"frames\": 142");
-        defer allocator.free(json);
-        try std.testing.expectError(error.InvalidFrameRange, streams_mod.open(allocator, json));
+        const bytes = try replaced(allocator, data.zon, ".frames = 143", ".frames = 142");
+        defer allocator.free(bytes);
+        try std.testing.expectError(error.InvalidFrameRange, streams_mod.open(allocator, bytes));
     }
     {
         // A blocked row is not optional evidence.
-        const json = try replaced(allocator, data.json, "stream_caller_mapping", "stream_caller_mapping_x");
-        defer allocator.free(json);
-        try std.testing.expectError(error.BlockedRowMissing, streams_mod.open(allocator, json));
+        const bytes = try replaced(allocator, data.zon, "stream_caller_mapping", "stream_caller_mapping_x");
+        defer allocator.free(bytes);
+        try std.testing.expectError(error.BlockedRowMissing, streams_mod.open(allocator, bytes));
     }
     {
         // Truncation is a parse error, never a partial success.
-        const json = data.json[0 .. data.json.len / 2];
-        if (streams_mod.open(allocator, json)) |opened| {
+        const reference = @import("reference_fixtures").streams;
+        const bytes = reference[0 .. reference.len / 2];
+        if (streams_mod.open(allocator, bytes)) |opened| {
             var value = opened;
             value.deinit();
             return error.TruncatedPacketAccepted;

@@ -589,10 +589,16 @@ pub fn compileToDir(
         .pixels = @constCast(cropped_open.pixels),
     }, 0, 0);
 
-    // 3. Discover all 585 field rooms in exact AREA_ENTRIES order
+    // 3. Preserve existing room indices and atlas rectangles when adding scripted entrances.
     const discovered = try region.discoverAreaRooms(arena, image, io, entries);
 
-    // Prepare final rooms list in canonical order: 7 opening + 11 world + 578 remaining field
+    std.sort.block(region.RoomRef, discovered, {}, struct {
+        fn less(_: void, left: region.RoomRef, right: region.RoomRef) bool {
+            return !left.scripted_entry and right.scripted_entry;
+        }
+    }.less);
+
+    // The opening and world rooms precede the rest of the field rooms.
     var room_list: std.ArrayList(Room) = .empty;
     var room_index_by_id = std.StringHashMap(usize).init(arena);
     for (opening_room_order) |oid| {

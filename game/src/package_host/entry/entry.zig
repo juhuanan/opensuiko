@@ -90,9 +90,8 @@ pub fn noticeText(notice: Notice) []const u8 {
 
 pub const StartOrigin = enum { canonical_packaged, prototype_authored };
 
-/// The packaged canonical start, supplied by the host from
-/// `game/assets/opening.json`.  The module checks the identity fields as well as
-/// the digest so a fabricated "canonical" seed cannot slip through.
+/// Canonical opening data with the original start-seed identity from the signed
+/// package. The host checks the seed digest, party, room and starting money.
 pub const StartSeed = struct {
     origin: StartOrigin = .canonical_packaged,
     content_sha256: [32]u8 = policy.start_seed_sha256,

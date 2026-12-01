@@ -193,12 +193,12 @@ test "packet identity, coverage and all 78 records validate" {
     try std.testing.expectEqual(@as(usize, 74), content.coverage.admitted_ids.len);
 
     // The embeds are pinned to the exact bytes the report publishes.
-    try packet.verifyAssetDigest(party_actions_mod.data.json);
-    const forged = try std.testing.allocator.dupe(u8, party_actions_mod.data.json);
+    try packet.verifyAssetDigest(party_actions_mod.data.zon);
+    const forged = try std.testing.allocator.dupe(u8, party_actions_mod.data.zon);
     defer std.testing.allocator.free(forged);
     forged[forged.len / 2] ^= 0x01;
     try std.testing.expectError(error.ContentMismatch, packet.verifyAssetDigest(forged));
-    try std.testing.expectEqualStrings("cb07915d893a53fdeedd434248c5091854e7504f48472e518700b6f6f3a05efe", party_actions_mod.data.asset_sha256);
+    try std.testing.expectEqualStrings("e5970076a64d4e1dd320a62e1dc7e96389cd3066910ec3261d3724590cbedcb4", party_actions_mod.data.asset_sha256);
     try std.testing.expectEqualStrings("2599058d4581f3b5349027d16be34077460d4f2735558462ac893baea1cea38f", party_actions_mod.data.sprite_residency_manifest_sha256);
     try std.testing.expectEqualStrings("9762265f75efcfdbb7b6db3c1aa9ae056a4462b380f851ca83513ae7624f218d", party_actions_mod.data.party_actions_asset_sha256);
 }

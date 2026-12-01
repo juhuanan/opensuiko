@@ -10,7 +10,7 @@ pub const main_sha256 = hq_data.main_sha256;
 pub const slus_sha256 = hq_data.slus_sha256;
 pub const face_listing_sha256 = hq_data.face_listing_sha256;
 pub const portrait_review = hq_data.portrait_review;
-pub const tablet_json = hq_data.tablet_json;
+pub const tablet_zon = hq_data.tablet_zon;
 
 pub const entry_count: u8 = 108;
 pub const page_count: u8 = 7;

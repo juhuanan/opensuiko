@@ -165,3 +165,5 @@ game/zig-out
 /game/assets/**/*.json
 /game/assets/**/*.zon
 /game/tests/fixtures/**
+/game/tests/party_session/*.json
+/game/tests/reference/**/*.json

@@ -156,10 +156,10 @@ pub const State = struct {
     item_overload_sound: ?u16 = null,
     auto_travel: ?travel.Active = null,
     boat_travel: ?travel.Boat = null,
+    save_content_hashes: ?*SaveContentHashes = null,
     boat_data: ?*const travel.BoatData = null,
     active_duel: ?ActiveDuel = null,
     active_war: ?ActiveWar = null,
-    save_content_hashes: ?*SaveContentHashes = null,
     active_ending: ?ActiveEnding = null,
     scripted_battle: ?struct { owner: *field_events.Session, request: field_events.BattleRequest, opening: bool = false, confirmed: ?ScriptedBattleResult = null } = null,
     suppressed_trigger: ?usize = null,
@@ -553,7 +553,7 @@ pub const State = struct {
         if (self.mode != .field) return;
         const owner = self.field_event orelse return;
         const choice_box = if (owner.session.instance) |*instance| instance.choiceBox(owner.binding.content) else null;
-        try field_dialogue_view.compose(font, owner.session, owner.binding.dialogue, self.fieldCamera(), list, choice_box);
+        try field_dialogue_view.compose(font, owner.session, owner.binding.dialogue, self.fieldCamera(), list, choice_box, owner.binding.localized_texts);
     }
 
     pub fn takeTickSounds(self: *State) TickSounds {
@@ -674,8 +674,8 @@ pub const State = struct {
     }
 };
 
-pub const SaveContentHashes = @import("journey_save").ContentHashes;
 pub const Snapshot = @import("journey_save").Snapshot;
+pub const SaveContentHashes = @import("journey_save").ContentHashes;
 
 pub const filename = @import("journey_save").filename;
 pub const backup_filename = @import("journey_save").backup_filename;

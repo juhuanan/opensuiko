@@ -33,12 +33,14 @@ pub const Asset = struct {
         return error.NativeRoomResourcesRequired;
     }
 };
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Asset) {
+pub const ParsedAsset = @import("zon_load").Parsed(Asset);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedAsset {
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
     const actual = std.fmt.bytesToHex(digest, .lower);
     if (!std.mem.eql(u8, &actual, source_data.slots_sha256)) return error.StaleNativeSlotAsset;
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").parseWire(Asset, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     const asset = parsed.value;
     if (!std.mem.eql(u8, asset.schema, "suikoden-opening-native-slots/1") or asset.content_sha256.len != 64 or

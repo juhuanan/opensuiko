@@ -1,4 +1,6 @@
 //! VA1 entry resources: standalone state and source-pinned metadata.
+const zon = @import("zon_load");
+const entry_sha256 = "246dd3fd4069887b82d87d466f90f4a4373416f551291ed7b5ee1a8ca482a0d0";
 const std = @import("std");
 const facts = @import("sources.zig");
 pub const Source = facts.Source;
@@ -42,7 +44,7 @@ pub const EntryResources = struct { schema: []const u8, initial_config: u8, reso
 /// Input metadata bytes and the parsed owner must remain alive through acknowledgement.
 pub const OpenedEntryResources = struct {
     bytes: []const u8,
-    parsed: std.json.Parsed(EntryResources),
+    parsed: zon.Parsed(EntryResources),
     pub fn deinit(self: *OpenedEntryResources) void {
         self.parsed.deinit();
     }
@@ -50,8 +52,8 @@ pub const OpenedEntryResources = struct {
 pub fn openEntryResources(allocator: std.mem.Allocator, bytes: []const u8) !OpenedEntryResources {
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-    if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "7ae802773855273267cc8e2da18780345148fb7ea4a571371f167637788f8c9c")) return error.UntrustedEntryResources;
-    const parsed = try std.json.parseFromSlice(EntryResources, allocator, bytes, .{ .allocate = .alloc_always });
+    if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), entry_sha256)) return error.UntrustedEntryResources;
+    const parsed = try zon.parseFromSlice(EntryResources, allocator, bytes, .{});
     errdefer parsed.deinit();
     if (!std.mem.eql(u8, parsed.value.schema, "suikoden-va1-entry-resources/1") or parsed.value.initial_config != 0) return error.UntrustedEntryResources;
     for (parsed.value.resources, [_]u8{ 108, 6, 1, 2 }) |record, id| {
@@ -139,8 +141,8 @@ pub const Entry = struct {
         const source = try sourceFor(pending.source_id);
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(resources.bytes, &digest, .{});
-        if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "7ae802773855273267cc8e2da18780345148fb7ea4a571371f167637788f8c9c")) return error.UntrustedEntryResources;
-        const canonical = try std.json.parseFromSlice(EntryResources, std.heap.page_allocator, resources.bytes, .{ .allocate = .alloc_always });
+        if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), entry_sha256)) return error.UntrustedEntryResources;
+        const canonical = try zon.parseFromSlice(EntryResources, std.heap.page_allocator, resources.bytes, .{});
         defer canonical.deinit();
         if (!same(canonical.value, resources.parsed.value)) return error.UntrustedEntryResources;
         const record = for (resources.parsed.value.resources) |candidate| {

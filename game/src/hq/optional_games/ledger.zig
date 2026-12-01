@@ -274,7 +274,7 @@ fn comptimeNibble(c: u8) u8 {
 // Wire projection (only the fields this consumer needs; the digest pins the rest)
 // ---------------------------------------------------------------------------
 
-const Wire = struct {
+pub const Wire = struct {
     schema: []const u8,
     base: []const u8,
     rules_contract: struct {
@@ -381,9 +381,6 @@ test "ledger: the pinned ZON matches the source and parses its proven caller sit
     const allocator = std.testing.allocator;
     const native = try zon.parseFromSlice(Wire, allocator, data.zon, .{ .ignore_unknown_fields = true });
     defer native.deinit();
-    const reference = try std.json.parseFromSlice(Wire, allocator, data.json, .{ .ignore_unknown_fields = true });
-    defer reference.deinit();
-    try std.testing.expectEqualDeep(reference.value, native.value);
     var ledger = try Ledger.load(allocator, data.zon);
     defer ledger.deinit();
     try std.testing.expectEqualStrings(schema, ledger.schema);

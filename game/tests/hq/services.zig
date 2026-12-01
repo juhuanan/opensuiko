@@ -107,7 +107,7 @@ fn expectBlocked(result: services_mod.OpenResult) services_mod.Blocked {
 }
 
 test "packet is the source caller projection, not a second catalogue" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     try std.testing.expectEqualStrings("suikoden-service-callers/1", p.schema);
@@ -133,7 +133,7 @@ test "packet is the source caller projection, not a second catalogue" {
 }
 
 test "supported families open at their real callers and return to the same actor" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     inline for (.{ .shop, .blacksmith, .rune, .appraisal }) |family| {
@@ -146,7 +146,7 @@ test "supported families open at their real callers and return to the same actor
 }
 
 test "missing, locked, wrong-area, non-canonical and stale-revision admission" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     const caller = callerOf(p, .shop, true);
@@ -173,7 +173,7 @@ test "missing, locked, wrong-area, non-canonical and stale-revision admission" {
 }
 
 test "cancel preserves ownership and returns to the caller menu" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     const caller = callerOf(p, .shop, true);
@@ -188,7 +188,7 @@ test "cancel preserves ownership and returns to the caller menu" {
 }
 
 test "successful shop purchase commits through the current engine" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     const caller = callerOf(p, .shop, true);
@@ -206,7 +206,7 @@ test "successful shop purchase commits through the current engine" {
 }
 
 test "insufficient funds and full bag leave money and bag untouched" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     const caller = callerOf(p, .shop, true);
@@ -237,7 +237,7 @@ test "insufficient funds and full bag leave money and bag untouched" {
 }
 
 test "stock is caller-specific: an item sold by one shop is refused by another" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     var with_item: ?*const services_mod.Caller = null;
@@ -263,7 +263,7 @@ test "stock is caller-specific: an item sold by one shop is refused by another" 
 }
 
 test "replay re-runs caller access and refuses a moved revision or a closed caller" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     const caller = callerOf(p, .shop, true);
@@ -286,7 +286,7 @@ test "replay re-runs caller access and refuses a moved revision or a closed call
 }
 
 test "appraisal funds failure preserves the unidentified slot; success reveals it" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     const caller = callerOf(p, .appraisal, false);
@@ -315,7 +315,7 @@ test "appraisal funds failure preserves the unidentified slot; success reveals i
 }
 
 test "warehouse deposit/withdraw full failures preserve both owners and stay module-only" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     const entry = p.overlay_entries[0];
@@ -350,7 +350,7 @@ test "warehouse deposit/withdraw full failures preserve both owners and stay mod
 }
 
 test "blacksmith and rune admission stays locked until their required facts exist" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     const smith = callerOf(p, .blacksmith, false);
@@ -382,7 +382,7 @@ test "blacksmith and rune admission stays locked until their required facts exis
 }
 
 test "return flow and close never reselect a different screen" {
-    var parsed = try services_mod.load(std.testing.allocator, services_data.json);
+    var parsed = try services_mod.load(std.testing.allocator, services_data.zon);
     defer parsed.deinit();
     const p = &parsed.value;
     const caller = callerOf(p, .shop, true);

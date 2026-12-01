@@ -293,14 +293,14 @@ pub fn verifyAssetDigest(bytes: []const u8) !void {
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Content) {
     try verifyAssetDigest(bytes);
-    const parsed = try std.json.parseFromSlice(Content, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(Content, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validate(&parsed.value);
     return parsed;
 }
 
 pub fn loadEmbedded(allocator: std.mem.Allocator) !std.json.Parsed(Content) {
-    return load(allocator, data.json);
+    return load(allocator, data.zon);
 }
 
 fn hexDigest(bytes: []const u8) bool {

@@ -519,7 +519,6 @@ pub const Session = struct {
     }
 
     pub fn advanceWheelGraphics(self: *Session, binding: Binding, state: field.State) !void {
-        if (!binding.content.hasWheelMotion()) return;
         const controls_wheel = controls: {
             for (binding.content.programs) |program| for (program.commands) |command|
                 if (command.kind == .wheel_spin or command.kind == .wheel_turn) break :controls true;

@@ -12,7 +12,7 @@ pub const adapter = @import("adapter.zig");
 pub const view = @import("view.zig");
 
 pub const data = @import("combat_systems_data").menu_lists;
-pub const json = data.json;
+pub const zon = data.zon;
 pub const schema = vocabulary.schema;
 pub const base_snapshot = vocabulary.base_snapshot;
 

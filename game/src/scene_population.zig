@@ -340,9 +340,7 @@ pub fn validate(packet: Packet) !void {
     for (packet.programs, 0..) |program, index| {
         try validId(program.id);
         try validId(program.content_id);
-        const valid_namespace = std.mem.eql(u8, program.namespace, event_runtime.schema) or
-            (is_extended and event_runtime.schema_versions.isCampaignNamespace(program.namespace));
-        if (!valid_namespace) return error.UnsupportedPopulationProgramNamespace;
+        if (!std.mem.eql(u8, program.namespace, event_runtime.schema)) return error.UnsupportedPopulationProgramNamespace;
         for (packet.programs[0..index]) |other| if (std.mem.eql(u8, program.id, other.id)) return error.DuplicatePopulationProgram;
     }
 

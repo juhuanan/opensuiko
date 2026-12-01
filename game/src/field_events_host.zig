@@ -123,7 +123,7 @@ fn acknowledgeChange(self: *Session, binding: Binding, slot: usize, next_party: 
 }
 
 pub fn pendingWheelSpin(self: *const Session, binding: Binding) !bool {
-    if (binding.room_package == null or !binding.content.hasWheelMotion()) return false;
+    if (binding.room_package == null) return false;
     const owner = self.instance orelse return false;
     const effect = owner.pendingEffect(binding.content) orelse return false;
     if (effect.operation != .wheel_spin) return false;

@@ -13,7 +13,6 @@ const Session = events.Session;
 const Binding = events.Binding;
 
 pub fn applySpawnActor(self: *Session, binding: Binding, actor: []const u8) !bool {
-    if (!binding.content.hasSceneActors()) return false;
     const packet = binding.ordinary orelse return false;
     const actors = if (self.ordinary_actors) |*value| value else return false;
     try actors.spawn(packet, binding.animations, actor);
@@ -22,7 +21,6 @@ pub fn applySpawnActor(self: *Session, binding: Binding, actor: []const u8) !boo
 
 pub fn applyReleaseActor(self: *Session, binding: Binding, actor: []const u8) !bool {
     // Ordinary and scene-owned actors share animation and movement ownership.
-    if (!binding.content.hasActorPositions()) return false;
     const packet = binding.ordinary orelse return false;
     const actors = if (self.ordinary_actors) |*value| value else return false;
     const avatar = actors.actor(packet, actor) catch return false;
@@ -34,7 +32,6 @@ pub fn applyReleaseActor(self: *Session, binding: Binding, actor: []const u8) !b
 }
 
 pub fn applyPlaceActor(self: *Session, binding: Binding, command: native.ActorPlacement) !bool {
-    if (!binding.content.hasActorPositions()) return false;
     const packet = binding.ordinary orelse return false;
     const actors = if (self.ordinary_actors) |*value| value else return false;
     const jobs = self.tracks();
@@ -79,7 +76,7 @@ pub fn applyActorAxis(self: *Session, binding: Binding, command: native.ActorVal
 pub fn applyActorTransition(self: *Session, binding: Binding, actor: []const u8, transition: u2) !bool {
     if (!std.mem.eql(u8, actor, "hero")) {
         if (runtime.partyActorIndex(actor)) |index| {
-            if (!binding.content.hasPartyScene() or !std.mem.eql(u8, binding.dialogue.schema, events.DialogueData.party_schema) or !binding.queues.isRoom()) return false;
+            if (!std.mem.eql(u8, binding.dialogue.schema, events.DialogueData.party_schema) or !binding.queues.isRoom()) return false;
             const queue = if (self.party_queue) |*value| value else return false;
             if (index >= queue.count) return false;
             const direction = ([_]motion.Direction{ .down, .up, .left, .right })[transition];

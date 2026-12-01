@@ -27,7 +27,7 @@ const systems = @import("battle_rules");
 pub const policy_data = @import("policy.zig");
 const data = @import("campaign_policies_data").enemy_policy;
 
-pub const json = data.enemy_policy_json;
+pub const zon = data.enemy_policy_zon;
 
 pub const Packet = policy_data.Packet;
 pub const Record = policy_data.Record;
@@ -42,7 +42,7 @@ pub const money_cap = policy_data.money_cap;
 pub const money_rune = policy_data.money_rune;
 
 pub fn load(allocator: std.mem.Allocator) !std.json.Parsed(Packet) {
-    return policy_data.load(allocator, json);
+    return policy_data.load(allocator, zon);
 }
 
 pub fn loadBytes(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {

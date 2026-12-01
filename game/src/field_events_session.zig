@@ -268,7 +268,13 @@ pub noinline fn tickPad(self: *Session, binding: Binding, state: *field.State, p
             if (player_name.len == 0) for (text.tokens) |token| {
                 if (token.kind == .player_name) return error.MissingSourcePartyIdentity;
             };
-            try job.state.tick(text, player_name);
+            if (binding.localized_timing) |timing| try job.state.tickField(text, .{
+                .player = player_name,
+                .castle = next_state.progress.story.castleName(),
+                .recruits = story.recruitCount(),
+                .level = if (binding.character_levels) |levels| levels[8] else 0,
+                .timing = timing[@backingInt(next.text_speed)],
+            }) else try job.state.tick(text, player_name);
         };
         if (next.alignment) |*alignment| {
             if (alignment.tick()) |direction| {

@@ -1,153 +1,118 @@
-//! Typed command builder with insertion order.
-//!
-//! The field compiler historically wrote commands into `std.json.ObjectMap`,
-//! so byte order follows the order of `put` calls. The builder assigns the
-//! same values to the runtime `Command` struct and records the key order;
-//! projection reproduces the legacy object exactly.
+//! Runtime command fields plus the field presence needed by the historical digest.
 const std = @import("std");
-const field_ast = @import("field_ast.zig");
+const ast = @import("field_ast.zig");
 const identity = @import("identity.zig");
 
-pub const Builder = struct {
-    node: field_ast.Node,
-    order: std.ArrayList([]const u8) = .empty,
-    array_keys: std.ArrayList([]const u8) = .empty,
+pub const Builder = Record(ast.Command);
 
-    pub fn deinit(self: *Builder, allocator: std.mem.Allocator) void {
-        self.order.deinit(allocator);
-        self.array_keys.deinit(allocator);
-    }
-
-    pub fn set(self: *Builder, allocator: std.mem.Allocator, comptime key: []const u8, value: anytype) !void {
-        if (!field_ast.hasField(self.node, key)) return error.UnknownCommandField;
-        var present = false;
-        for (self.order.items) |existing| {
-            if (std.mem.eql(u8, existing, key)) {
-                present = true;
-                break;
-            }
-        }
-        if (!present) try self.order.append(allocator, key);
-        if (comptime @typeInfo(@TypeOf(value)) == .@"struct") {
-            const is_array = @hasField(@TypeOf(value), "array");
-            var recorded = false;
-            for (self.array_keys.items, 0..) |existing, index| {
-                if (!std.mem.eql(u8, existing, key)) continue;
-                if (!is_array) _ = self.array_keys.orderedRemove(index);
-                recorded = true;
-                break;
-            }
-            if (is_array and !recorded) try self.array_keys.append(allocator, key);
-        }
-        try field_ast.set(&self.node, key, allocator, value);
-    }
-
-    pub fn kindName(self: Builder) []const u8 {
-        return self.node.kindName();
-    }
-};
-
-pub fn initWait(allocator: std.mem.Allocator, kind: []const u8) !Builder {
-    var order: std.ArrayList([]const u8) = .empty;
-    try order.append(allocator, "kind");
-    return .{ .node = try field_ast.waitNode(kind), .order = order };
+pub fn command(kind: ast.CommandKind) Builder {
+    return .from(.{ .kind = kind });
 }
 
-pub fn init(allocator: std.mem.Allocator, kind: []const u8) !Builder {
-    var order: std.ArrayList([]const u8) = .empty;
-    try order.append(allocator, "kind");
-    return .{ .node = try field_ast.node(kind), .order = order };
+fn Payload(comptime T: type, comptime name: []const u8) type {
+    return @typeInfo(@FieldType(T, name)).optional.child;
 }
 
-pub fn builderValue(allocator: std.mem.Allocator, builder: Builder) !std.json.Value {
-    var object: std.json.ObjectMap = .{};
-    switch (builder.node) {
-        inline else => |payload| {
-            const T = @TypeOf(payload);
-            for (builder.order.items) |key| {
-                inline for (@typeInfo(T).@"struct".field_names) |name| {
-                    if (std.mem.eql(u8, name, key)) {
-                        const field_value = @field(payload, name);
-                        const FT = @FieldType(T, name);
-                        const Inner = if (@typeInfo(FT) == .optional) @typeInfo(FT).optional.child else FT;
-                        var as_array = false;
-                        for (builder.array_keys.items) |array_key| {
-                            if (std.mem.eql(u8, array_key, name)) {
-                                as_array = true;
-                                break;
-                            }
-                        }
-                        if (as_array and comptime @typeInfo(Inner) == .pointer and @typeInfo(Inner).pointer.child == u8) {
-                            var bytes = std.json.Array.init(allocator);
-                            if (@typeInfo(FT) == .optional) {
-                                if (field_value) |text_bytes| for (text_bytes) |byte| try bytes.append(.{ .integer = byte });
-                            } else for (field_value) |byte| try bytes.append(.{ .integer = byte });
-                            try object.put(allocator, name, .{ .array = bytes });
-                        } else {
-                            try object.put(allocator, name, try typedValue(allocator, FT, field_value));
-                        }
-                    }
-                }
-            }
-        },
-    }
-    return .{ .object = object };
-}
-
-pub fn typedValue(allocator: std.mem.Allocator, comptime T: type, value: T) !std.json.Value {
-    return switch (@typeInfo(T)) {
-        .int => .{ .integer = @intCast(value) },
-        .bool => .{ .bool = value },
-        .@"enum" => .{ .string = try allocator.dupe(u8, @tagName(value)) },
-        .optional => if (value) |present| try typedValue(allocator, @typeInfo(T).optional.child, present) else .{ .null = {} },
-        .pointer => |pointer| switch (pointer.size) {
-            .slice => if (pointer.child == u8)
-                .{ .string = try allocator.dupe(u8, value) }
-            else blk: {
-                var array = std.json.Array.init(allocator);
-                for (value) |item| try array.append(try typedValue(allocator, pointer.child, item));
-                break :blk .{ .array = array };
-            },
-            else => .{ .string = try allocator.dupe(u8, value) },
-        },
-        .@"struct" => blk: {
-            var object: std.json.ObjectMap = .{};
-            inline for (@typeInfo(T).@"struct".field_names, 0..) |name, index| {
-                const FT = @FieldType(T, name);
-                const skip = if (@typeInfo(T).@"struct".field_attrs[index].defaultValue(FT)) |default|
-                    std.meta.eql(@field(value, name), default)
-                else
-                    false;
-                if (!skip) try object.put(allocator, name, try typedValue(allocator, FT, @field(value, name)));
-            }
-            break :blk .{ .object = object };
-        },
-        else => error.UnsupportedCommandValue,
+fn Presence(comptime T: type) type {
+    const Field = std.meta.FieldEnum(T);
+    return struct {
+        present: std.EnumSet(Field) = .empty,
+        byte_arrays: std.EnumSet(Field) = .empty,
+        children: if (T == ast.Command) struct {
+            wait: Presence(ast.Wait) = .{},
+            requires: Presence(ast.Wait) = .{},
+            area: Presence(Payload(T, "area")) = .{},
+            inventory: Presence(ast.InventoryEdit) = .{},
+            flag: Presence(ast.Flag) = .{},
+            push: Presence(Payload(T, "push")) = .{},
+        } else struct {} = .{},
     };
 }
 
-test "typed command projection matches legacy JSON byte order" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
+pub fn Record(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        const Field = std.meta.FieldEnum(T);
 
-    var typed = try init(allocator, "text");
-    try typed.set(allocator, "box", 0);
-    try typed.set(allocator, "text", "vaa_room_0_txt_0");
-    var wait = try initWait(allocator, "text");
-    try wait.set(allocator, "id", "vaa_room_0_txt_0");
-    try typed.set(allocator, "wait", wait.node);
+        value: T,
+        presence: Presence(T) = .{},
 
-    var legacy = std.json.ObjectMap{};
-    try legacy.put(allocator, "kind", .{ .string = "text" });
-    try legacy.put(allocator, "box", .{ .integer = 0 });
-    try legacy.put(allocator, "text", .{ .string = "vaa_room_0_txt_0" });
-    var wait_obj = std.json.ObjectMap{};
-    try wait_obj.put(allocator, "kind", .{ .string = "text" });
-    try wait_obj.put(allocator, "id", .{ .string = "vaa_room_0_txt_0" });
-    try legacy.put(allocator, "wait", .{ .object = wait_obj });
+        /// The initializer's field names survive coercion to the runtime type.
+        pub fn from(fields: anytype) Self {
+            var record: Self = .{ .value = undefined };
+            inline for (@typeInfo(T).@"struct".field_names, 0..) |name, i| {
+                if (@hasField(@TypeOf(fields), name)) {
+                    record.set(@field(Field, name), @field(fields, name));
+                } else {
+                    @field(record.value, name) = @typeInfo(T).@"struct".field_attrs[i].defaultValue(@FieldType(T, name)) orelse
+                        @compileError("missing payload field " ++ name);
+                }
+            }
+            inline for (@typeInfo(@TypeOf(fields)).@"struct".field_names) |name| {
+                if (!@hasField(T, name)) @compileError("unknown payload field " ++ name);
+            }
+            return record;
+        }
 
-    const typed_bytes = try identity.emitCompact(allocator, try builderValue(allocator, typed));
-    const legacy_bytes = try identity.emitCompact(allocator, .{ .object = legacy });
-    try std.testing.expectEqualStrings(legacy_bytes, typed_bytes);
+        pub fn set(self: *Self, comptime field: Field, value: @FieldType(T, @tagName(field))) void {
+            const name = @tagName(field);
+            @field(self.value, name) = value;
+            self.presence.present.insert(field);
+            self.presence.byte_arrays.remove(field);
+            if (comptime @hasField(@TypeOf(self.presence.children), name)) {
+                // A complete typed payload writes all of its fields. A sparse
+                // payload supplies its own presence through setRecord.
+                @field(self.presence.children, name) = .{ .present = .full };
+            }
+        }
+
+        pub fn setRecord(self: *Self, comptime field: Field, child: Record(Payload(T, @tagName(field)))) void {
+            self.set(field, child.value);
+            @field(self.presence.children, @tagName(field)) = child.presence;
+        }
+
+        /// Byte slices can represent either text or an array of byte values.
+        pub fn setBytes(self: *Self, comptime field: Field, bytes: []const u8) void {
+            self.set(field, bytes);
+            self.presence.byte_arrays.insert(field);
+        }
+
+        pub fn canonicalProjection(self: *const Self) Presence(T) {
+            return self.presence;
+        }
+    };
+}
+
+test "typed command identity preserves explicit defaults and nested and array presence" {
+    const a = std.testing.allocator;
+    var cmd = Builder.from(.{ .kind = .party_select });
+    cmd.set(.origin, 0);
+    cmd.set(.hp_only, false);
+    cmd.set(.target, null);
+    cmd.setBytes(.required_party, &.{});
+    cmd.setRecord(.wait, .from(.{ .kind = .delay, .command_index = 0 }));
+    cmd.setRecord(.inventory, .from(.{ .give = null, .failure_target = 0 }));
+    const area_kind = Payload(ast.Command, "area");
+    var area = Record(area_kind).from(.{ .kind = .sprite_upload, .id = 0 });
+    area.setBytes(.upload, &.{ 0, 255 });
+    cmd.setRecord(.area, area);
+    const include = struct {
+        fn all(_: anytype, comptime _: []const u8) bool {
+            return true;
+        }
+    }.all;
+    const bytes = try identity.typedCanonicalBytes(a, cmd, include);
+    defer a.free(bytes);
+    try std.testing.expectEqualStrings(
+        \\{"area":{"id":0,"kind":"sprite_upload","upload":[0,255]},"hp_only":false,"inventory":{"failure_target":0,"give":null},"kind":"party_select","origin":0,"required_party":[],"target":null,"wait":{"command_index":0,"kind":"delay"}}
+        \\
+    , bytes);
+
+    var other = Builder.from(.{ .kind = .party_select });
+    other.setBytes(.required_party, &.{1});
+    other.set(.required_party, "");
+    other.setRecord(.wait, .from(.{ .kind = .delay }));
+    const replaced = try identity.typedCanonicalBytes(a, other, include);
+    defer a.free(replaced);
+    try std.testing.expectEqualStrings("{\"kind\":\"party_select\",\"required_party\":\"\",\"wait\":{\"kind\":\"delay\"}}\n", replaced);
 }

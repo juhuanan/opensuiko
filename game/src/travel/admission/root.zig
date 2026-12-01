@@ -51,9 +51,9 @@ pub fn loadHost(binding: Binding) !Host {
 }
 
 pub fn admissionDocument() []const u8 {
-    return data.event_admission_json;
+    return data.event_admission_zon;
 }
 
 pub fn conformanceDocument() []const u8 {
-    return data.conformance_json;
+    return data.conformance_zon;
 }

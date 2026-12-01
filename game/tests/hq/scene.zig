@@ -60,7 +60,7 @@ fn expectRoomIndexes(result: *const Run, expected: []const u8) !void {
 // --- the compiled catalogue -------------------------------------------------
 
 test "the compiled catalogue validates and binds the five accepted stages" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     defer parsed.deinit();
     const catalogue = parsed.value;
 
@@ -87,7 +87,7 @@ test "the compiled catalogue validates and binds the five accepted stages" {
 }
 
 test "every stage reconstructs its landing and proved rooms from source rooms" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
 
@@ -119,7 +119,7 @@ test "every stage reconstructs its landing and proved rooms from source rooms" {
 }
 
 test "every doorway destination is a materialized room of the same stage" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
     for (catalogue.stages) |entry| {
@@ -149,7 +149,7 @@ fn countUnproved(terms: []const scene.Term) usize {
 }
 
 test "the shared actor pipeline accepts every compiled population packet" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
     var checked: usize = 0;
@@ -168,7 +168,7 @@ test "the shared actor pipeline accepts every compiled population packet" {
 }
 
 test "the shared ground asset carries every materialized room id" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
 
@@ -176,9 +176,8 @@ test "the shared ground asset carries every materialized room id" {
         schema: []const u8,
         rooms: []const struct { id: []const u8 },
     };
-    const ground = try std.json.parseFromSlice(GroundAsset, allocator, data.ground_json, .{
+    const ground = try @import("zon_load").parseFromSlice(GroundAsset, allocator, data.ground_zon, .{
         .ignore_unknown_fields = true,
-        .allocate = .alloc_always,
     });
     defer ground.deinit();
     try std.testing.expectEqualStrings("suikoden-field-ground-geometry/1", ground.value.schema);
@@ -199,7 +198,7 @@ test "the shared ground asset carries every materialized room id" {
 // --- story and roster -------------------------------------------------------
 
 test "stage 1 hall actors appear only under their source story masks" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
 
@@ -228,7 +227,7 @@ test "stage 1 hall actors appear only under their source story masks" {
 }
 
 test "recruit bytes use bit0 recruited and bit1 removed, and party order gates staffing" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
 
@@ -258,7 +257,7 @@ test "recruit bytes use bit0 recruited and bit1 removed, and party order gates s
 }
 
 test "stage 2 ties a staff record to the story bit and a recruit-absence bit" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
 
@@ -292,7 +291,7 @@ test "stage 2 ties a staff record to the story bit and a recruit-absence bit" {
 }
 
 test "stage 4 reconstructs exactly like stage 3 (same accepted area)" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
 
@@ -517,7 +516,7 @@ test "a character actor without its resource is refused at validation" {
 }
 
 test "an output buffer that cannot hold the actors is an error, not a truncation" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
 
@@ -554,7 +553,7 @@ test "an unknown stage is refused" {
 // --- save / rebuild ---------------------------------------------------------
 
 test "save and rebuild preserve stage, conditions and actor identity" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
 
@@ -637,7 +636,7 @@ test "tampered or out-of-domain snapshots are rejected" {
 }
 
 test "reconstruction is deterministic for identical facts" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
 
@@ -655,7 +654,7 @@ test "reconstruction is deterministic for identical facts" {
 }
 
 test "service actors are recorded as unbound headquarters interaction actors" {
-    const parsed = try scene.load(allocator, data.stages_json);
+    const parsed = try scene.load(allocator, data.zon);
     const catalogue = &parsed.value;
     defer parsed.deinit();
 

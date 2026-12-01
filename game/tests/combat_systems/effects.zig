@@ -19,7 +19,7 @@ const attack_contact: u16 = 20;
 const attack_finish: u16 = 52;
 
 fn load(allocator: std.mem.Allocator) !zon_load.Parsed(effects_mod.Packet) {
-    return effects_mod.load(allocator, data.effect_composition_json);
+    return effects_mod.load(allocator, data.zon);
 }
 
 fn hexDigest(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
@@ -63,7 +63,7 @@ test "asset loads the accepted 33/7/2 join and the presentation typed dependency
     try std.testing.expectEqualStrings("presentation_correction_unavailable", packet.presentation.reviewed_correction_code);
     try std.testing.expectEqualStrings("spell_identity_to_presentation_frames_and_audio", packet.presentation.required_interface);
 
-    const actual = try hexDigest(std.testing.allocator, data.effect_composition_json);
+    const actual = try hexDigest(std.testing.allocator, @import("reference_fixtures").effect_composition);
     defer std.testing.allocator.free(actual);
     try std.testing.expectEqualStrings(data.effect_composition_file_sha256, actual);
 }
@@ -71,28 +71,28 @@ test "asset loads the accepted 33/7/2 join and the presentation typed dependency
 test "a wrong schema, coverage or forged readiness is refused" {
     const allocator = std.testing.allocator;
     {
-        const bytes = try replaceAll(allocator, data.effect_composition_json, "suikoden-effect-composition/1", "suikoden-effect-composition/2");
+        const bytes = try replaceAll(allocator, data.zon, "suikoden-effect-composition/1", "suikoden-effect-composition/2");
         defer allocator.free(bytes);
         try std.testing.expectError(error.InvalidPacket, effects_mod.load(allocator, bytes));
     }
     {
-        const bytes = try replaceAll(allocator, data.effect_composition_json, "\"presentation_blocked\": 33", "\"presentation_blocked\": 32");
+        const bytes = try replaceAll(allocator, data.zon, ".presentation_blocked = 33", ".presentation_blocked = 32");
         defer allocator.free(bytes);
         try std.testing.expectError(error.InvalidPacket, effects_mod.load(allocator, bytes));
     }
     {
         // Every blocked record claims readiness while still carrying blockers.
-        const bytes = try replaceAll(allocator, data.effect_composition_json, "\"presentation_status\": \"blocked\"", "\"presentation_status\": \"ready\"");
+        const bytes = try replaceAll(allocator, data.zon, ".presentation_status = \"blocked\"", ".presentation_status = \"ready\"");
         defer allocator.free(bytes);
         try std.testing.expectError(error.ForgedPresentation, effects_mod.load(allocator, bytes));
     }
     {
-        const bytes = try replaceAll(allocator, data.effect_composition_json, "\"upload_ticks\": 10", "\"upload_ticks\": 9");
+        const bytes = try replaceAll(allocator, data.zon, ".upload_ticks = 10", ".upload_ticks = 9");
         defer allocator.free(bytes);
         try std.testing.expectError(error.InvalidPacket, effects_mod.load(allocator, bytes));
     }
     {
-        const bytes = try replaceAll(allocator, data.effect_composition_json, "palette_data_carrier", "palette_missing");
+        const bytes = try replaceAll(allocator, data.zon, "palette_data_carrier", "palette_missing");
         defer allocator.free(bytes);
         try std.testing.expectError(error.InvalidPacket, effects_mod.load(allocator, bytes));
     }

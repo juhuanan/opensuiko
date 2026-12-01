@@ -1,8 +1,6 @@
-//! Native item identity packet compiler -- the Zig counterpart of the
-//! ledger output of `kit/tools/generate_item_ledger.py` (the packet that
-//! `game/assets/campaign_policies/item_shared_ledger.json` tracks). The
-//! Python tool stays the reference oracle; `make test-ledger-compiler`
-//! cmps this output against the tracked packet byte-for-byte.
+//! Native compiler for the item identity packet. The Python reference is
+//! `kit/tools/generate_item_ledger.py`. The `test-ledger-compiler` target
+//! compares the emitted ZON bytes to `game/assets/campaign_policies/item_shared_ledger.zon`.
 //!
 //! The identity layer is the point of this exporter: the disc-derived
 //! item rows are validated against the reviewed admission fingerprint
@@ -18,6 +16,7 @@
 //! with the Python tool.
 
 const std = @import("std");
+const source_input = @import("source_input.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const catalog = @import("catalog.zig");
@@ -26,6 +25,11 @@ const zon = @import("zon_fmt.zig");
 
 const schema_name = "suikoden-item-shared-ledger/1";
 const admission_schema = "suikoden-item-runtime-admission/1";
+
+pub const admission_pin: source_input.Witness = .{
+    .zon_sha256 = "26144216cd26a60469815227649572f6042e1455a3adaa291da400d424c0e1c5".*,
+    .historical_sha256 = "4e6e3bd54afc74508e7b4fc848673a406e78f4360fbbf51cacedbf81d7aa8196".*,
+};
 
 const categories = [10][]const u8{
     "equipment_head",       "equipment_body",  "equipment_shield", "equipment_feet_or_accessory",
@@ -217,7 +221,7 @@ const Admission = struct {
     blockers: []const BlockerDoc,
 };
 
-fn parseAdmission(allocator: std.mem.Allocator, bytes: []const u8) !Admission {
+pub fn parseAdmission(allocator: std.mem.Allocator, bytes: []const u8) !Admission {
     const RawAdmission = struct {
         schema: []const u8,
         source: SourceDoc,
@@ -227,7 +231,7 @@ fn parseAdmission(allocator: std.mem.Allocator, bytes: []const u8) !Admission {
         blockers: []const BlockerDoc,
         identity_metadata_sha256: []const u8,
     };
-    const doc = std.json.parseFromSliceLeaky(RawAdmission, allocator, bytes, .{ .ignore_unknown_fields = true }) catch return error.AdmissionFieldInvalid;
+    const doc = source_input.read(RawAdmission, allocator, bytes) catch return error.AdmissionFieldInvalid;
     if (!std.mem.eql(u8, doc.schema, admission_schema)) return error.UnsupportedAdmissionSchema;
     const ops = try allocator.alloc(WireOperation, doc.engine.source_operations.len);
     for (doc.engine.source_operations, ops) |op, *dst| {
@@ -773,7 +777,19 @@ fn parseItemsEnumTags(allocator: std.mem.Allocator, items_zig_bytes: []const u8)
     return tags.toOwnedSlice(allocator);
 }
 
-/// Verify curated admission, `items.zig` enum ordering, `menu_lists.json` capacities,
+pub const MenuListsDoc = struct {
+    capacities: struct {
+        admitted_items: usize,
+        source_item_records: usize,
+    },
+};
+pub const ProgressionDoc = struct {
+    item_source: struct {
+        sha256: []const u8,
+    },
+};
+
+/// Verify curated admission, `items.zig` enum ordering, `menu_lists.zon` capacities,
 /// and `item_progression.json` ledger digest against the natively compiled ledger.
 pub fn verifyAdmissionCoverage(
     allocator: std.mem.Allocator,
@@ -796,22 +812,10 @@ pub fn verifyAdmissionCoverage(
         schema: []const u8,
         runtime_source_ids: []const u16,
     };
-    const MenuListsDoc = struct {
-        capacities: struct {
-            admitted_items: usize,
-            source_item_records: usize,
-        },
-    };
-    const ProgressionDoc = struct {
-        item_source: struct {
-            sha256: []const u8,
-        },
-    };
-
     const parsed_ledger = try zon.parseFromSliceLeaky(LedgerDoc, allocator, ledger_bytes, .{ .ignore_unknown_fields = true });
-    const parsed_admission = try std.json.parseFromSliceLeaky(AdmissionDoc, allocator, admission_bytes, .{ .ignore_unknown_fields = true });
-    const parsed_menu = try std.json.parseFromSliceLeaky(MenuListsDoc, allocator, menu_lists_bytes, .{ .ignore_unknown_fields = true });
-    const parsed_prog = try std.json.parseFromSliceLeaky(ProgressionDoc, allocator, item_progression_bytes, .{ .ignore_unknown_fields = true });
+    const parsed_admission = try source_input.read(AdmissionDoc, allocator, admission_bytes);
+    const parsed_menu = try source_input.read(MenuListsDoc, allocator, menu_lists_bytes);
+    const parsed_prog = try source_input.read(ProgressionDoc, allocator, item_progression_bytes);
 
     if (parsed_ledger.items.len != parsed_admission.runtime_source_ids.len) return error.InvalidRuntimeAdmission;
     var by_source_id = std.AutoHashMap(u16, []const u8).init(allocator);
@@ -847,7 +851,7 @@ pub fn verifyAdmissionCoverage(
         .admitted_count = parsed_ledger.items.len,
         .enum_tag_count = enum_tags.len,
         .ledger_sha256 = ledger_sha,
-        .admission_sha256 = identity.sha256Hex(admission_bytes),
+        .admission_sha256 = admission_pin.sourceDigest(admission_bytes),
         .identity_digest = parsed_ledger.source.identity_digest,
     };
 }

@@ -198,7 +198,7 @@ pub const Instance = struct {
         const program = content.program(self.program_id) orelse return error.UnknownEventProgram;
         const instructions = try program.instructions();
         const track_branches = program.compiled.?.tracks_branches;
-        if (!std.mem.eql(u8, self.schema, if (track_branches) schema.branch_state_schema else schema.state_schema)) return error.EventContentIdentityMismatch;
+        if (!std.mem.eql(u8, self.schema, schema.state_schema)) return error.EventContentIdentityMismatch;
         if ((self.execution.path != null) != track_branches) return error.InvalidEventBranchHistory;
         try validateExecution(self.execution, program.commands, instructions);
         if (self.pending) |pending| {
@@ -290,7 +290,7 @@ pub fn start(content: Content, story: *const StoryState, program_id: []const u8)
     _ = try program.instructions();
     if (!story.matches(program.conditions)) return error.EventConditionFalse;
     const track_branches = program.compiled.?.tracks_branches;
-    return .{ .schema = if (track_branches) schema.branch_state_schema else schema.state_schema, .execution = .{ .path = if (track_branches) .{} else null }, .content_id = content.id, .content_sha256 = content.content_sha256, .program_id = program.id };
+    return .{ .schema = schema.state_schema, .execution = .{ .path = if (track_branches) .{} else null }, .content_id = content.id, .content_sha256 = content.content_sha256, .program_id = program.id };
 }
 
 pub const StepResult = struct { status: Status, batch: ?EventBatch = null };

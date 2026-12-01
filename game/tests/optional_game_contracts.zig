@@ -4,9 +4,8 @@ const allocator = std.testing.allocator;
 
 fn readAsset() ![]u8 {
     const paths = [_][]const u8{
-        "game/assets/optional_game_contracts.json",
-        "assets/optional_game_contracts.json",
-        "../assets/optional_game_contracts.json",
+        "kit/data/reports/game_reference/optional_game_contracts.json",
+        "../kit/data/reports/game_reference/optional_game_contracts.json",
     };
     for (paths) |path| {
         return std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, .limited(1 << 20)) catch continue;

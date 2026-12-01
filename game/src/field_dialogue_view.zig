@@ -109,7 +109,7 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Ar
 }
 
 // shortcut: project the existing prototype field camera into the source UI viewport; canonical field camera integration is separate.
-pub fn compose(art: anytype, scene: anytype, data: anytype, camera: field.CameraOffset, list: *presentation.List, choice_box: ?u8) !void {
+pub fn compose(art: anytype, scene: anytype, data: anytype, camera: field.CameraOffset, list: *presentation.List, choice_box: ?u8, localized: []const bool) !void {
     list.length = 0;
     for (scene.boxes, 0..) |source, slot| {
         if (source.phase == .closed) continue;
@@ -120,10 +120,12 @@ pub fn compose(art: anytype, scene: anytype, data: anytype, camera: field.Camera
             .origin = .{ .x = @divTrunc((anchor.x + @as(i32, @intFromFloat(camera.x))) * 5, 8), .y = @divTrunc((anchor.y + @as(i32, @intFromFloat(camera.y)) - 24) * 5, 8) },
             .image = source.image,
         };
+        var fonts: presentation.FontSelection = .{};
         var name: [4096]u8 = undefined;
         var name_len: usize = 0;
         if (source.speaker) |speaker| {
             if (speaker >= data.texts.len) return error.InvalidFieldDialogueArt;
+            fonts.speaker = localized.len != 0 and localized[speaker];
             for (data.texts[speaker].tokens, 0..) |token, i| {
                 if (token.kind == .newline and i + 1 == data.texts[speaker].tokens.len) continue;
                 if (token.kind != .glyph or token.text == null) return error.InvalidFieldDialogueArt;
@@ -139,7 +141,10 @@ pub fn compose(art: anytype, scene: anytype, data: anytype, camera: field.Camera
             switch (job.kind) {
                 .prefix => box.prefix_visible = job.state.length,
                 .body_staged => {},
-                .body, .body_done => box.text = job.state,
+                .body, .body_done => {
+                    box.text = job.state;
+                    fonts.body = localized.len != 0 and localized[job.text];
+                },
             }
         };
         const portrait = if (source.image) |image| blk: {
@@ -147,7 +152,7 @@ pub fn compose(art: anytype, scene: anytype, data: anytype, camera: field.Camera
             break :blk data.images[image].atlas_rect;
         } else null;
         const selected: ?u8 = if (choice_box != null and choice_box.? == slot) scene.instance.?.execution.choice else null;
-        try presentation.dialogue(list, art, box, slot, selected, portrait, source.fixed);
+        try presentation.fieldDialogue(list, art, box, slot, selected, portrait, source.fixed, fonts);
         if (selected) |row| {
             // shortcut: settled highlight until the room cursor motion is qualified.
             const y: i32 = (if (box.text.page == 0 and name_len != 0) @as(i32, 168) else 156) + @as(i32, row) * 12;

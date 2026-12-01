@@ -62,9 +62,10 @@ pub const Decision = union(enum) {
     resource_join: ResourceJoin,
 };
 
-pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Asset) {
-    const parsed = try std.json.parseFromSlice(Asset, allocator, bytes, .{
-        .allocate = .alloc_always,
+pub const ParsedAsset = @import("zon_load").Parsed(Asset);
+
+pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !ParsedAsset {
+    const parsed = try @import("zon_load").parseWire(Asset, allocator, bytes, .{
         .ignore_unknown_fields = true,
     });
     errdefer parsed.deinit();

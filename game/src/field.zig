@@ -5,7 +5,6 @@ const movement = @import("field_movement");
 const services = @import("field_services");
 const interaction = @import("field_interaction");
 const coordinates = @import("route_coordinates");
-pub const pixelsToHalfCells = coordinates.pixelsToHalfCells;
 pub const game_state = @import("game_state");
 pub const inn = @import("inn.zig");
 pub const items = game_state.items;
@@ -39,6 +38,7 @@ pub fn editAuxiliaryParty(list: *[6]u8, add: bool, character: u8) void {
 pub const Point = coordinates.FieldPixel;
 pub const HalfCell = coordinates.HalfCell;
 pub const halfCellsToPixels = coordinates.halfCellsToPixels;
+pub const pixelsToHalfCells = coordinates.pixelsToHalfCells;
 pub const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
 pub const ShadowDraw = struct { rect: Rect, points: [4]wheel.MapPoint };
 pub const Frame = struct { rect: Rect, anchor_x: i32, anchor_y: i32, ticks: u16 };

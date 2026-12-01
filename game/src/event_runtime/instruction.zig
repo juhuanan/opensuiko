@@ -190,6 +190,8 @@ pub const Operation = union(enum) {
     fixed_dice,
     wheel_spin,
     wheel: WheelAction,
+    /// VA1 opcode 0x3A releases the selected descriptor. The script can select it again.
+    release_actor_descriptor: Id,
 };
 
 pub const WaitFor = struct { condition: runtime.Wait, release_party_queue: bool = false };
@@ -289,6 +291,7 @@ fn lowerOperation(command: runtime.Command) Operation {
         .actor_y => .{ .actor_y = .{ .actor = command.actor.?, .value = command.value.? } },
         .place_actor => .{ .place_actor = .{ .actor = command.actor.?, .x = command.x, .y = command.y, .if_actor_constructed = command.if_actor_constructed } },
         .release_actor => .{ .release_actor = command.actor.? },
+        .release_actor_descriptor => .{ .release_actor_descriptor = command.actor.? },
         .create_double => .{ .create_double = .{ .actor = command.actor.?, .character = command.character.?, .x = command.x.?, .y = command.y.? } },
         .spawn_actor => .{ .spawn_actor = command.actor.? },
         .free_double => .free_double,

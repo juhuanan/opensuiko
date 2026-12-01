@@ -20,11 +20,11 @@ const services = @import("services.zig");
 const Options = struct {
     disc_path: ?[]const u8 = null,
     catalog_path: ?[]const u8 = null,
-    admission_path: []const u8 = "../kit/data/curated/item_runtime_admission.json",
-    magic_catalogue_path: []const u8 = "assets/magic_actions/catalogue.json",
+    admission_path: []const u8 = "../kit/data/curated/item_runtime_admission.zon",
+    magic_catalogue_path: []const u8 = "assets/magic_actions/catalogue.zon",
     items_zig_path: []const u8 = "src/items.zig",
-    menu_lists_path: []const u8 = "assets/combat_systems/menu_lists.json",
-    item_progression_path: []const u8 = "assets/campaign/middle/item_progression.json",
+    menu_lists_path: []const u8 = "assets/combat_systems/menu_lists.zon",
+    item_progression_path: []const u8 = "assets/campaign/middle/item_progression.zon",
 
     characters_dir: ?[]const u8 = null,
     item_tables_dir: ?[]const u8 = null,
@@ -118,30 +118,30 @@ pub fn main(init: std.process.Init) !void {
     const entries = try catalog.inputCatalog(init.io, arena, &image, opts.catalog_path);
     const executable = try ps1.executables(init.io, arena, &image, entries);
     defer executable.deinit(arena);
-    const layout = try ps1.PartyLayout.forRelease(executable.profile.id);
     const main_exe = executable.main;
     if (executable.profile.id != .north_america_1_1 and
         (opts.all_dir != null or opts.growth_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.ledger_dir != null))
     {
-        std.log.err("{t} supports --characters, --item-tables, --party-catalogue and --services. Growth, preparation, magic and ledger still require the NA 1.1 executable layout.", .{executable.profile.id});
+        std.log.err("Growth, preparation, magic and ledger still require the NA 1.1 executable layout. Selected {t}.", .{executable.profile.id});
         return error.UnsupportedGameplayLayout;
     }
 
     // Lazy shared stages compiled once per invocation as required.
     const play_resources = if (opts.all_dir != null or opts.characters_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.party_catalogue_dir != null)
-        try catalog.loadPlayResources(init.io, arena, &image, entries)
+        try catalog.loadPlayResourcesForRelease(init.io, arena, &image, entries, executable.profile.id)
     else
         null;
 
     const roster_out = if (opts.all_dir != null or opts.characters_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.party_catalogue_dir != null)
-        try characters.compileForLayout(arena, executable.boot, main_exe.body, play_resources.?, layout)
+        try characters.compileForRelease(arena, executable, play_resources.?)
     else
         null;
 
-    const tables_out = if (opts.all_dir != null or opts.item_tables_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.party_catalogue_dir != null or opts.services_dir != null)
-        try item_tables.compileForLayout(arena, main_exe.body, layout)
+    const table_layout: ?ps1.PartyLayout = if (opts.all_dir != null or opts.item_tables_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.party_catalogue_dir != null or opts.services_dir != null)
+        try ps1.PartyLayout.forRelease(executable.profile.id)
     else
         null;
+    const tables_out = if (table_layout) |layout| try item_tables.compileForLayout(arena, main_exe.body, layout) else null;
 
     const prep_data = if (opts.all_dir != null or opts.preparation_dir != null or opts.magic_dir != null)
         try preparation.compile(arena, main_exe.body, roster_out.?.templates, tables_out.?, play_resources.?)
@@ -183,7 +183,7 @@ pub fn main(init: std.process.Init) !void {
 
     // C6: Character catalogue
     if (opts.party_catalogue_dir orelse opts.all_dir) |out_dir| {
-        const facts = try party_catalogue.build(arena, main_exe.body, roster_out.?.templates, tables_out.?, play_resources.?, layout);
+        const facts = try party_catalogue.build(arena, main_exe.body, roster_out.?.templates, tables_out.?, play_resources.?, table_layout.?);
         try writeCandidate(init.io, out_dir, "catalogue.zon", try party_catalogue.emitZon(arena, facts));
     }
 

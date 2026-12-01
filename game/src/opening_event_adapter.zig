@@ -156,7 +156,7 @@ pub fn initializeRoom(content: runtime.Content, stage: *audience.State, story: *
                     stage.cue = cue;
                     if (cue >= 0x201 and cue <= 0x445) stage.cached_cue = cue;
                 },
-                .release_actor => |id| {
+                .release_actor, .release_actor_descriptor => |id| {
                     const actor = try stage.avatar(id);
                     if (actor.attached and !actor.released) {
                         actor.motion.speed = 0;

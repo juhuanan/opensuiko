@@ -620,13 +620,21 @@ pub fn tickActiveFieldEvent(state: *journey.State, owner: journey.ActiveFieldEve
         };
         state.field_event = null;
     }
-    if (state.field_event == null and state.menu.phase == .closed and state.field_state.pending_service != null) {
+    if (state.menu.phase == .closed and state.field_state.pending_service != null) {
         const service = state.field_state.pending_service.?.kind;
         if (service == .cup_game or service == .card_game) {
+            // A terminal caller finishes its interaction before handing off.
+            // A caller with a return warp resumes that instruction after play.
+            if (state.field_event != null) {
+                const instance = owner.session.instance orelse return error.MissingFieldGameRequest;
+                const program = binding.content.program(instance.program_id) orelse return error.UnknownEventProgram;
+                if (instance.execution.pc >= program.commands.len or program.commands[instance.execution.pc].kind != .room_transition) return .none;
+            }
             try journey.side_games.begin(state, binding, owner.session.receipt orelse return error.MissingFieldGameRequest, service);
             state.field_state.pending_service = null;
             return .none;
         }
+        if (state.field_event != null) return .none;
         if (service == .teleport) {
             const catalogue = state.teleport_catalogue orelse return error.MissingTeleportCatalogue;
             const story = state.combat.progress.story.scenario orelse return error.MissingSourceStoryState;

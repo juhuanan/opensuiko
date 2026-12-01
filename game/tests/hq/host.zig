@@ -89,7 +89,7 @@ const Fixture = struct {
     recruit: [hq_mod.flag_slots]u8,
 
     fn initInPlace(self: *Fixture, stage_byte: u8) !void {
-        self.packet = try roster_mod.source.load(allocator, @import("hq_data").roster.json);
+        self.packet = try roster_mod.source.load(allocator, @import("hq_data").roster.zon);
         self.rules = try field.items.load(allocator, field.items.zon);
         self.story = .{};
         self.story.scenario[sonya_story_byte] |= sonya_story_mask;
@@ -419,7 +419,7 @@ test "every unproved canonical entry is disclosed instead of faked" {
 }
 
 test "the committed package packets are the ones the host binds" {
-    const parsed = try scene_mod.load(allocator, stages_data.stages_json);
+    const parsed = try scene_mod.load(allocator, stages_data.zon);
     defer parsed.deinit();
     var checked: usize = 0;
     for (parsed.value.stages) |entry| {
@@ -429,7 +429,7 @@ test "the committed package packets are the ones the host binds" {
         }
     }
     try std.testing.expect(checked >= 20);
-    var loaded = try windows_mod.open(allocator, windows_data.json);
+    var loaded = try windows_mod.open(allocator, windows_data.zon);
     defer loaded.deinit();
     try std.testing.expect(loaded.asset().windows.len > 0);
     try std.testing.expect(services_mod.schema_id.len > 0);

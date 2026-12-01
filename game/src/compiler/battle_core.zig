@@ -1356,6 +1356,11 @@ fn compileBattleToDir(
     var dir_enc_ids = std.StringHashMap([]const []const u8).init(arena);
     var room_entries: std.ArrayList(struct { id: []const u8, rate: u8, thr: u8, dir_key: []const u8 }) = .empty;
 
+    // This directory has a named, scripted withdrawal encounter below.
+    const vb5a2 = try files.get("DATA/02_AREA.B/VB5A2.BIN");
+    const intruder_record = area_art.roomRecord(vb5a2, 4).?;
+    const intruder_section = area_art.sectionOffset(vb5a2, intruder_record.section).?;
+    const intruder_directory = try battle_ground.scriptedDirectory(vb5a2, intruder_section, 0, room_base);
     var dir_paths = std.StringHashMap(DiscDirItem).init(arena);
     var discovered_rooms = try region.discoverAreaRooms(arena, image, io, entries);
     _ = &discovered_rooms;
@@ -1379,6 +1384,7 @@ fn compileBattleToDir(
                 if (in_row.op == 0x47 and in_row.operands.len > 0 and in_row.operands[0] < 0xFE) {
                     if (battle_ground.scriptedDirectory(raw, sec_off, in_row.operands[0], room_base)) |sdir| {
                         if (!(std.mem.eql(u8, bname, "VA2.BIN") and sdir == va2_dir_off) and
+                            !(std.mem.eql(u8, ref.file, "DATA/02_AREA.B/VB5A2.BIN") and sdir == intruder_directory) and
                             sdir + 4 <= raw.len)
                         {
                             const w = readU32(raw, sdir);
@@ -2065,11 +2071,7 @@ fn compileBattleToDir(
     // 5k. toran_intruder (133, last encounter 422)
     {
         const donor = enemy_by_id.get("vh1_ninja_63074").?;
-        const vb5a2 = try files.get("DATA/02_AREA.B/VB5A2.BIN");
-        const rec = area_art.roomRecord(vb5a2, 4).?;
-        const sec = area_art.sectionOffset(vb5a2, rec.section).?;
-        const sdir = try battle_ground.scriptedDirectory(vb5a2, sec, 0, room_base);
-        const formations = try battle_ground.directoryEncounters(arena, vb5a2, sdir, room_base);
+        const formations = try battle_ground.directoryEncounters(arena, vb5a2, intruder_directory, room_base);
         const slot = formations[0].slots[0];
         const off = slot.stats_offset;
         const flags = readU16(vb5a2, off + 38);

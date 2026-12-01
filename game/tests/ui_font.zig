@@ -16,7 +16,7 @@ test "selector fixed prompts use their own window and selection width" {
         .{ .id = "cleo", .recruited = true, .blocked = false },
     };
     const roster: selector.Roster = .{ .characters = &characters, .active = &.{ "hero", "gremio", "cleo" }, .forced = &.{"gremio"} };
-    const catalogue = try @import("party_session").catalogue.decode(std.testing.allocator, @import("party_data").json);
+    const catalogue = try @import("party_session").catalogue.decode(std.testing.allocator, @import("party_data").zon);
     defer catalogue.deinit();
     const trial = try @import("battle").load(std.testing.allocator, @embedFile("fixtures/opening_trial.json"));
     defer trial.deinit();
