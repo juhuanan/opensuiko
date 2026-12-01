@@ -257,6 +257,4 @@ pub fn digest(packet: Packet) [32]u8 {
     return out;
 }
 
-pub fn isHex64(text: []const u8) bool {
-    return validation.isHex64(text);
-}
+pub const isHex64 = validation.isHex64;

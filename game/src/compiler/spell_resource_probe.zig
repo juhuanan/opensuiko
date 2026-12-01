@@ -8,11 +8,7 @@ const spell_bindings = @import("spell_bindings.zig");
 const lba = 18698;
 const size = 91451;
 
-fn sha256(bytes: []const u8) [64]u8 {
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-    return std.fmt.bytesToHex(digest, .lower);
-}
+const sha256 = @import("identity.zig").sha256Hex;
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();

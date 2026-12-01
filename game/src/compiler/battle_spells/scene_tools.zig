@@ -110,9 +110,7 @@ pub fn transformPoint(main_body: []const u8, point: [3]i32, angles: [3]i32, scal
 
 pub fn checkHash(image: source.Image, start: u32, stop: u32, expected_hex: []const u8) !void {
     const slice = image.body[start - image.base .. stop - image.base];
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(slice, &digest, .{});
-    const hex = std.fmt.bytesToHex(digest, .lower);
+    const hex = @import("../identity.zig").sha256Hex(slice);
     if (!std.mem.eql(u8, &hex, expected_hex)) return error.SpellSourceHashMismatch;
 }
 

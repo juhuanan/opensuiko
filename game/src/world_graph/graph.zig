@@ -248,9 +248,7 @@ fn parseScope(text: []const u8) Error!Scope {
     return std.meta.stringToEnum(Scope, text) orelse error.UnknownBlockerScope;
 }
 
-fn isHex64(text: []const u8) bool {
-    return validation.isHex64(text);
-}
+const isHex64 = validation.isHex64;
 
 pub fn parseSuffix(text: []const u8) ?u32 {
     const colon = std.mem.lastIndexOfScalar(u8, text, ':') orelse return null;
@@ -356,9 +354,7 @@ pub const Graph = struct {
     /// returned graph borrows its own arena and must be freed through `deinit`.
     pub fn load(backing: std.mem.Allocator, bytes: []const u8, expected_file_sha256: []const u8, expected_body_sha256: []const u8) !*Graph {
         if (bytes.len > max_bytes) return error.ContentTooLarge;
-        var file_digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(bytes, &file_digest, .{});
-        if (!std.mem.eql(u8, &std.fmt.bytesToHex(file_digest, .lower), expected_file_sha256)) return error.ContentFileDigestMismatch;
+        if (!std.mem.eql(u8, &validation.sha256Hex(bytes), expected_file_sha256)) return error.ContentFileDigestMismatch;
 
         const self = try backing.create(Graph);
         errdefer backing.destroy(self);
@@ -783,9 +779,7 @@ pub const Graph = struct {
             self.counts.blockers,
             self.counts.joins,
         });
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(list.items, &digest, .{});
-        if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), self.body_sha256)) return error.BodyDigestMismatch;
+        if (!std.mem.eql(u8, &validation.sha256Hex(list.items), self.body_sha256)) return error.BodyDigestMismatch;
     }
 
     fn appendLine(self: *const Graph, allocator: std.mem.Allocator, list: *std.ArrayList(u8), first: *bool, comptime format: []const u8, args: anytype) Error!void {

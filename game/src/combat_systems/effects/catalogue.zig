@@ -229,9 +229,7 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Pa
     return parsed;
 }
 
-fn isHex64(value: []const u8) bool {
-    return validation.isHex64(value);
-}
+const isHex64 = validation.isHex64;
 
 pub fn findFamily(packet: *const Packet, id: []const u8) ?Family {
     for (packet.families) |family| if (std.mem.eql(u8, family.id, id)) return family;

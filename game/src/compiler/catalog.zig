@@ -1,6 +1,7 @@
 //! Shared ISO catalog, PS-X EXE loader, 04_PLAY resource loader, and binary/text readers.
 const std = @import("std");
 const disc = @import("disc.zig");
+const identity = @import("identity.zig");
 const ps1 = @import("ps1_release.zig");
 const ps1_reader = @import("ps1_reader.zig");
 const text = @import("text.zig");
@@ -139,11 +140,7 @@ pub fn findEntry(entries: []const CatalogEntry, path: []const u8) !CatalogEntry 
     return found orelse error.CatalogEntryMissing;
 }
 
-pub fn sha256Hex(data: []const u8) [64]u8 {
-    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data, &digest, .{});
-    return std.fmt.bytesToHex(digest, .lower);
-}
+pub const sha256Hex = identity.sha256Hex;
 
 pub fn loadExe(io: std.Io, allocator: std.mem.Allocator, image: anytype, entry: CatalogEntry, load_base: u32) !ExeImage {
     const file = try image.extract(io, allocator, entry.lba, entry.size);

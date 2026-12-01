@@ -189,9 +189,7 @@ pub const Catalogue = struct {
     }
 };
 
-fn isHex64(value: []const u8) bool {
-    return validation.isHex64(value);
-}
+const isHex64 = validation.isHex64;
 
 fn validatePacket(packet: *const Packet) LoadError!void {
     if (!std.mem.eql(u8, packet.schema, schema)) return error.UnsupportedSchema;

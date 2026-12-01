@@ -1,5 +1,6 @@
 //! Shared ZON serialization and parsing helpers for compiler tools.
 const std = @import("std");
+const identity = @import("identity.zig");
 
 pub fn Parsed(comptime T: type) type {
     return struct {
@@ -77,9 +78,7 @@ fn stringifyOmittingDefaults(allocator: std.mem.Allocator, value: anytype, white
 }
 
 pub fn sha256HexAlloc(allocator: std.mem.Allocator, data: []const u8) ![]const u8 {
-    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data, &digest, .{});
-    const hex = std.fmt.bytesToHex(digest, .lower);
+    const hex = identity.sha256Hex(data);
     return allocator.dupe(u8, &hex);
 }
 

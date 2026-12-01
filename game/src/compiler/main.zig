@@ -8,6 +8,7 @@ const dice_audio = @import("dice_audio.zig");
 const dice_art = @import("dice_art.zig");
 const audio_route = @import("audio_route");
 const disc = @import("disc.zig");
+const identity = @import("identity.zig");
 const catalog_reader = @import("catalog.zig");
 const encounters = @import("encounters.zig");
 const region = @import("region.zig");
@@ -887,8 +888,4 @@ fn verifyLzss(init: std.process.Init, arena: std.mem.Allocator, fixtures_dir: []
     if (failures != 0) std.process.exit(1);
 }
 
-fn sha256Hex(data: []const u8) [std.crypto.hash.sha2.Sha256.digest_length * 2]u8 {
-    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data, &digest, .{});
-    return std.fmt.bytesToHex(digest, .lower);
-}
+const sha256Hex = identity.sha256Hex;

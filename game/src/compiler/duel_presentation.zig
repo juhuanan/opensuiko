@@ -4,6 +4,7 @@ const std = @import("std");
 const catalog = @import("catalog.zig");
 const art = @import("duel_art.zig");
 const duels = @import("duels.zig");
+const identity = @import("identity.zig");
 const png = @import("rgba_png.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -129,9 +130,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype) !Candid
         }
     }
     const atlas = try png.encode(allocator, atlas_width, atlas_height, atlas_pixels);
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(atlas, &digest, .{});
-    const hash = std.fmt.bytesToHex(digest, .lower);
+    const hash = identity.sha256Hex(atlas);
     const packet: Packet = .{ .atlas_sha256 = &hash, .scenes = &scenes };
     const presentation = try zon.stringifyAlloc(allocator, packet);
     return .{
