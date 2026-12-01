@@ -153,7 +153,7 @@ const appendInventoryTake = story_scenes_mod.appendInventoryTake;
 const discoveredInteraction = story_scenes_mod.discoveredInteraction;
 const resolveBoatTarget = story_scenes_mod.resolveBoatTarget;
 const resolveMenuTarget = story_scenes_mod.resolveMenuTarget;
-const clampedTravelSpawn = story_scenes_mod.clampedTravelSpawn;
+const ArrivalCoordinates = story_scenes_mod.ArrivalCoordinates;
 const constructorReload = story_scenes_mod.constructorReload;
 const terminalSelfAlign = story_scenes_mod.terminalSelfAlign;
 const primitives_mod = @import("field/primitives.zig");
@@ -1175,9 +1175,10 @@ test "terminal handoff identity includes its world point" {
 test "travel sentinels center only the specified axis before the walkable search" {
     var cells = [_]u8{ 0, 0, 0, 1, 0, 1, 0, 0, 0 };
     const grid: collision.Grid = .{ .width = 3, .height = 3, .cells = &cells };
-    try std.testing.expectEqual(collision.Point{ .x = 0, .y = 12 }, clampedTravelSpawn(grid, 0, 254).?);
-    try std.testing.expectEqual(collision.Point{ .x = 0, .y = 8 }, clampedTravelSpawn(grid, 255, 1).?);
-    try std.testing.expectEqual(collision.Point{ .x = 16, .y = 12 }, clampedTravelSpawn(grid, 2, 255).?);
+    try std.testing.expectEqual(collision.Point{ .x = 0, .y = 8 }, ArrivalCoordinates.source_cell.spawn(grid, 0, 254).?);
+    try std.testing.expectEqual(collision.Point{ .x = 0, .y = 12 }, ArrivalCoordinates.travel_sentinels.spawn(grid, 0, 254).?);
+    try std.testing.expectEqual(collision.Point{ .x = 0, .y = 8 }, ArrivalCoordinates.travel_sentinels.spawn(grid, 255, 1).?);
+    try std.testing.expectEqual(collision.Point{ .x = 16, .y = 12 }, ArrivalCoordinates.travel_sentinels.spawn(grid, 2, 255).?);
 }
 
 test "closed inn reply requires the terminal save call and matching dialogue form" {

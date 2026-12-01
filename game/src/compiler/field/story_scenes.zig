@@ -1852,21 +1852,11 @@ pub fn sameGraphTransition(a: std.json.Value, b: std.json.Value) bool {
         (if (a.object.get("world_point")) |p| p.integer else null) == (if (b.object.get("world_point")) |p| p.integer else null);
 }
 
-pub fn graphBranchesForward(programs: []const std.json.Value) bool {
+pub fn graphBranchesForward(allocator: std.mem.Allocator, programs: []const std.json.Value) !bool {
     for (programs) |program| {
-        const cmds = program.object.get("commands").?.array.items;
-        for (cmds, 0..) |cmd, i| {
-            for ([_][]const u8{ "target", "escape_target", "defeat_target", "failure_target" }) |key| {
-                if (cmd.object.get(key)) |target| {
-                    if (target == .integer and target.integer <= i) return false;
-                }
-            }
-            if (cmd.object.get("targets")) |targets| {
-                for (targets.array.items) |target| if (target.integer <= i) return false;
-            }
-            if (cmd.object.get("inventory")) |inventory| {
-                if (inventory.object.get("failure_target")) |target| if (target.integer <= i) return false;
-            }
+        for (program.object.get("commands").?.array.items, 0..) |value, index| {
+            const cmd = try field_ast.lower(field_ast.Command, allocator, value);
+            if (!cmd.targetsAreForward(index)) return false;
         }
     }
     return true;
@@ -3890,17 +3880,30 @@ pub fn resolveBoatTarget(io: std.Io, allocator: std.mem.Allocator, image: anytyp
 
 pub fn resolveMenuTarget(io: std.Io, allocator: std.mem.Allocator, image: anytype, directories: world_points.Directories, rooms: []const region.RoomRef, file: []const u8, warp: DirectWarp) !?MenuTarget {
     const dest = crossAreaSource(directories, file, warp.point.?) orelse return null;
+    return roomArrival(io, allocator, image, rooms, dest, warp.room, warp.x, warp.y, .source_cell);
+}
+
+pub const ArrivalCoordinates = enum {
+    source_cell,
+    travel_sentinels,
+
+    pub fn spawn(self: ArrivalCoordinates, grid: collision.Grid, x: u8, y: u8) ?collision.Point {
+        if (self == .source_cell) return grid.nearestWalkable(x, y);
+        const px = if (x >= 254) @as(i64, @intCast(grid.width)) * 4 else @as(i64, x) * 8;
+        const py = if (y >= 254) @as(i64, @intCast(grid.height)) * 4 else @as(i64, y) * 8;
+        return grid.nearestWalkablePixels(px, py);
+    }
+};
+
+fn roomArrival(io: std.Io, allocator: std.mem.Allocator, image: anytype, rooms: []const region.RoomRef, dest: catalog_reader.CatalogEntry, number: u8, x: u8, y: u8, coordinates: ArrivalCoordinates) !?MenuTarget {
     const target = for (rooms) |ref| {
-        if (ref.room == warp.room and std.mem.eql(u8, ref.file, dest.path)) break ref;
+        if (ref.room == number and std.mem.eql(u8, ref.file, dest.path)) break ref;
     } else return null;
     const data = try image.extract(io, allocator, dest.lba, dest.size);
     defer allocator.free(data);
-    const grid = (try destinationGrid(allocator, data, warp.room)) orelse return null;
+    const grid = (try destinationGrid(allocator, data, number)) orelse return null;
     defer grid.deinit(allocator);
-    return .{
-        .destination = target.id,
-        .spawn = grid.nearestWalkable(warp.x, warp.y) orelse return null,
-    };
+    return .{ .destination = target.id, .spawn = coordinates.spawn(grid, x, y) orelse return null };
 }
 
 pub fn resolveGraphWorldTarget(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog_reader.CatalogEntry, operands: []const u8) !?MenuTarget {
@@ -3944,25 +3947,13 @@ pub fn resolveGraphPointExit(io: std.Io, allocator: std.mem.Allocator, image: an
     const point = operands[2];
     if (point >= directory.field_sources.len or (world != null and point >= directory.points.len)) return null;
     const dest = directory.field_sources[point] orelse return null;
-    const target = for (rooms) |ref| {
-        if (ref.room == operands[3] and std.mem.eql(u8, ref.file, dest.path)) break ref;
-    } else return null;
-    const data = try image.extract(io, allocator, dest.lba, dest.size);
-    defer allocator.free(data);
-    const grid = (try destinationGrid(allocator, data, target.room)) orelse return null;
-    defer grid.deinit(allocator);
+    const target = (try roomArrival(io, allocator, image, rooms, dest, operands[3], operands[4], operands[5], .travel_sentinels)) orelse return null;
     return .{
         .pc = pc,
         .point = null,
         .world_entry = if (world) |map| try std.fmt.allocPrint(allocator, "{s}_point_{d}", .{ map.roomId(), point }) else null,
-        .target = .{ .destination = target.id, .spawn = clampedTravelSpawn(grid, operands[4], operands[5]) orelse return null },
+        .target = target,
     };
-}
-
-pub fn clampedTravelSpawn(grid: collision.Grid, x: u8, y: u8) ?collision.Point {
-    const px = if (x >= 254) @as(i64, @intCast(grid.width)) * 4 else @as(i64, x) * 8;
-    const py = if (y >= 254) @as(i64, @intCast(grid.height)) * 4 else @as(i64, y) * 8;
-    return grid.nearestWalkablePixels(px, py);
 }
 
 pub fn tierDeparturePrelude(data: []const u8, graph: region.FieldGraph) bool {

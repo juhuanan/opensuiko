@@ -427,6 +427,17 @@ pub const Command = struct {
     if_actor_constructed: ?bool = null,
     origin: u16 = 0,
 
+    pub fn targetsAreForward(self: Command, index: usize) bool {
+        for ([_]?u16{ self.target, self.escape_target, self.defeat_target, self.failure_target }) |target| {
+            if (target) |pc| if (pc <= index) return false;
+        }
+        if (self.targets) |targets| for (targets) |pc| {
+            if (pc <= index) return false;
+        };
+        if (self.inventory) |edit| if (edit.failure_target <= index) return false;
+        return true;
+    }
+
     pub fn category(self: Command) Category {
         return switch (self.kind) {
             .choice, .jump, .branch_choice, .label, .dialogue_cleanup, .area_action, .wait_boxes, .continue_tick, .yield_tick, .end_stream, .branch_wheel, .branch_castle_tier, .branch_party, .branch_party_full, .branch_party_size, .branch_story_mask, .branch_recruit_dead, .branch_actor_side, .branch_funds => .control_flow,

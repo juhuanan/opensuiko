@@ -375,15 +375,7 @@ pub fn forwardGraph(self: Content) bool {
 }
 
 pub fn forwardProgram(entry: runtime.Program) bool {
-    for (entry.commands, 0..) |command, index| {
-        if (command.target) |target| if (target <= index) return false;
-        if (command.targets) |targets| for (targets) |target| {
-            if (target <= index) return false;
-        };
-        for ([_]?u16{ command.escape_target, command.defeat_target, command.failure_target, if (command.inventory) |edit| edit.failure_target else null }) |target| {
-            if (target != null and target.? <= index) return false;
-        }
-    }
+    for (entry.commands, 0..) |command, index| if (!command.targetsAreForward(index)) return false;
     return true;
 }
 
@@ -467,15 +459,7 @@ pub fn validateContent(self: Content) !void {
                     other.escape_target != null or other.defeat_target != null or other.failure_target != null or other.inventory != null) return error.InvalidEventCommand;
             }
             if (command.kind == .hide_hero and entry.entry != .ordinary) return error.InvalidEventCommand;
-            if (track_branches) {
-                if (command.target) |target| if (target <= command_index) return error.InvalidEventBranch;
-                if (command.targets) |targets| for (targets) |target| {
-                    if (target <= command_index) return error.InvalidEventBranch;
-                };
-                for ([_]?u16{ command.escape_target, command.defeat_target, command.failure_target, if (command.inventory) |edit| edit.failure_target else null }) |target| {
-                    if (target) |value| if (value <= command_index) return error.InvalidEventBranch;
-                }
-            }
+            if (track_branches and !command.targetsAreForward(command_index)) return error.InvalidEventBranch;
             if (command.prop != null and command.kind != .show_prop) return error.InvalidEventCommand;
             if (command.kind == .camera_push) {
                 if (entry.entry != .ordinary) return error.InvalidEventCommand;

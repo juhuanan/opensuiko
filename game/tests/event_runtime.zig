@@ -5,6 +5,22 @@ const audience = @import("opening_audience");
 
 const allocator = std.testing.allocator;
 
+test "explicit targets must be strictly forward including choice and inventory failures" {
+    const commands = [_]runtime.Command{
+        .{ .kind = .jump, .target = 4 },
+        .{ .kind = .branch_choice, .targets = &.{ 6, 4 } },
+        .{ .kind = .battle, .escape_target = 4 },
+        .{ .kind = .battle, .defeat_target = 4 },
+        .{ .kind = .chest_grant, .failure_target = 4 },
+        .{ .kind = .inventory_edit, .inventory = .{ .give = "medicine", .failure_target = 4 } },
+    };
+    for (commands) |command| {
+        try std.testing.expect(command.targetsAreForward(3));
+        try std.testing.expect(!command.targetsAreForward(4));
+        try std.testing.expect(!command.targetsAreForward(5));
+    }
+}
+
 test "wandering residents use the field roll thresholds and turn inside their home range" {
     const actors = @import("field_actors");
     const Rolls = struct {

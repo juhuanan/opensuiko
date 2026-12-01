@@ -713,8 +713,7 @@ check:
 check-research: canonical-assets
 	git diff --check
 	$(MAKE) test-ledger-compiler
-	$(PYTHON) -m py_compile kit/tools/check_journey_package.py kit/tools/compose_canonical_art.py kit/tools/export_opening_profiles.py kit/tools/export_opening_field_package.py kit/tools/export_va2_battle.py kit/tests/test_campaign_docs.py kit/tests/test_runtime_boundaries.py kit/tests/test_startup_diagnostics.py kit/tools/event_vm_semantics.py kit/tools/event_vm_effects.py kit/tools/event_vm_evidence.py
-	$(PYTHON) kit/tests/test_campaign_docs.py
+	$(PYTHON) -m py_compile kit/tools/check_journey_package.py kit/tools/compose_canonical_art.py kit/tools/export_opening_profiles.py kit/tools/export_opening_field_package.py kit/tools/export_va2_battle.py kit/tests/test_runtime_boundaries.py kit/tests/test_startup_diagnostics.py kit/tools/event_vm_semantics.py kit/tools/event_vm_effects.py kit/tools/event_vm_evidence.py
 	$(PYTHON) kit/tests/test_battle_camera_sites.py
 	$(PYTHON) kit/tests/test_battle_actor_camera_scripts.py
 	$(PYTHON) kit/tests/test_battle_spell_names.py

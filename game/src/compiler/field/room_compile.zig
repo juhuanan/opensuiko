@@ -1179,7 +1179,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
     try put(allocator, &content, "tracks", .{ .array = content_tracks });
     try put(allocator, &content, "programs", .{ .array = content_programs });
     if (versions.atLeast(emitted_schema, 27)) {
-        try put(allocator, &content, "forward_branches", boolean(graphBranchesForward(content_programs.items)));
+        try put(allocator, &content, "forward_branches", boolean(try graphBranchesForward(allocator, content_programs.items)));
     }
     try identify(allocator, &content);
 

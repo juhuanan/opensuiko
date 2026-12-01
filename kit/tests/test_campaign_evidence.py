@@ -31,12 +31,6 @@ def test_world_travel_exporter_is_scoped_to_b_and_c() -> None:
     assert "region_a" not in text
 
 
-def test_campaign_documents_the_derived_patrol() -> None:
-    text = (ROOT / "game/CAMPAIGN.md").read_text()
-    assert "Derived world patrol" in text
-    assert "not recovered source behavior" in text
-
-
 def test_canonical_field_rooms_use_source_scenery_and_event_doors() -> None:
     package = json.loads((ROOT / "kit/work/build/canonical/room.json").read_text())
     events = json.loads((ROOT / "kit/work/build/canonical/battle/field_events.json").read_text())

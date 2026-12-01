@@ -2129,7 +2129,8 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, reco
                 }
             },
             0x05 => {
-                const count = if (inn) @min(args[1], 2) else args[1];
+                const policy: tokens_mod.MenuPolicy = if (inn) .inn else .ordinary;
+                const count = policy.displayedCount(args[1]);
                 if (count == 0 or count > 4 or pending_len == 0) return error.UnsupportedScript;
                 if (count == 1) {
                     for (pending_rows[0..pending_len]) |tokens| {
@@ -2137,7 +2138,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, reco
                         try dialogue.emit(allocator, room, id, point, text_id, pending_speaker, null, &cmds, &anchors);
                     }
                 } else {
-                    const options = try mergeGraphMenu(allocator, pending_rows[0..pending_len], count, inn);
+                    const options = try mergeGraphMenu(allocator, pending_rows[0..pending_len], count, count < args[1]);
                     const text_id = try internBodyText(allocator, dialogue.texts, room, try tokensValue(allocator, options));
                     try dialogue.emit(allocator, room, id, point, text_id, if (pending_speaker != 0) pending_speaker else speaker, count, &cmds, &anchors);
                     // The original scene's choice is displayed, but this

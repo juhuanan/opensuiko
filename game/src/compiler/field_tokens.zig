@@ -68,6 +68,23 @@ pub fn tokensValue(allocator: std.mem.Allocator, tokens: []const field_ast.Token
     return .{ .array = values };
 }
 
+pub const MenuPolicy = enum {
+    ordinary,
+    inn,
+
+    /// Journey offers staying and declining at the inn. The third source arm saves.
+    pub fn displayedCount(self: MenuPolicy, source_count: u8) u8 {
+        return if (self == .inn and source_count == 3) 2 else source_count;
+    }
+};
+
+test "only an inn projects a three-option menu to two choices" {
+    try std.testing.expectEqual(2, MenuPolicy.inn.displayedCount(3));
+    try std.testing.expectEqual(3, MenuPolicy.ordinary.displayedCount(3));
+    try std.testing.expectEqual(2, MenuPolicy.inn.displayedCount(2));
+    try std.testing.expectEqual(1, MenuPolicy.ordinary.displayedCount(1));
+}
+
 pub fn normalizeMenuText(allocator: std.mem.Allocator, tokens: []const field_ast.Token, count: usize, omit_save: bool) ![]field_ast.Token {
     var flat: std.ArrayList(field_ast.Token) = .empty;
     defer flat.deinit(allocator);
