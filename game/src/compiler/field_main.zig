@@ -117,7 +117,7 @@ fn compileFieldFromDisc(init: std.process.Init, arena: std.mem.Allocator, output
     const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
     const wheel_root = if (art_path != null) std.fs.path.dirname(art) orelse "../kit/work/build/canonical" else "../kit/work/build/canonical";
     const wheel = try field.loadWheelMedia(ctx.io, arena, wheel_root);
-    const art_index = try field_art_input.load(arena, art_bytes, true);
+    const art_index = try field_art_input.load(arena, art_bytes);
     const policy = if (policy_path) |path| try zon_load.parseFromSliceLeaky(
         FieldPackagePolicy,
         arena,

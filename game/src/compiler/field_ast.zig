@@ -83,60 +83,6 @@ pub fn node(kind: []const u8) !Node {
     return error.UnknownFieldNodeKind;
 }
 
-fn coerceArray(comptime T: type, allocator: std.mem.Allocator, array: std.json.Array) !T {
-    switch (@typeInfo(T)) {
-        .pointer => |pointer| {
-            if (pointer.size != .slice) return error.UnsupportedFieldValue;
-            const out = try allocator.alloc(pointer.child, array.items.len);
-            for (array.items, out) |item, *slot| slot.* = try lowerValue(pointer.child, allocator, item);
-            return out;
-        },
-        .array => |info| {
-            if (array.items.len != info.len) return error.InvalidArrayLength;
-            var out: T = undefined;
-            for (array.items, 0..) |item, index| out[index] = try lowerValue(info.child, allocator, item);
-            return out;
-        },
-        else => {
-            std.debug.print("lower array -> {s}\n", .{@typeName(T)});
-            return error.UnsupportedFieldValue;
-        },
-    }
-}
-
-fn coerceObject(comptime T: type, allocator: std.mem.Allocator, object: std.json.ObjectMap) !T {
-    if (@typeInfo(T) == .@"union") {
-        const tag_type = @typeInfo(T).@"union".tag_type orelse return error.UntaggedUnion;
-        const kind_value = object.get("kind") orelse return error.MissingFieldValue;
-        const kind_text = switch (kind_value) {
-            .string => |text| text,
-            else => return error.UnsupportedFieldValue,
-        };
-        const tag = std.meta.stringToEnum(tag_type, kind_text) orelse return error.UnknownEnumFieldValue;
-        inline for (@typeInfo(tag_type).@"enum".field_names) |field_name| {
-            if (tag == @field(tag_type, field_name)) {
-                const Payload = @FieldType(T, field_name);
-                if (Payload == void) return @unionInit(T, field_name, {});
-                return @unionInit(T, field_name, try coerceObject(Payload, allocator, object));
-            }
-        }
-        return error.UnknownEnumFieldValue;
-    }
-    if (@typeInfo(T) != .@"struct") {
-        std.debug.print("lower unsupported object -> {s}\n", .{@typeName(T)});
-        return error.UnsupportedFieldValue;
-    }
-    var out: T = undefined;
-    inline for (@typeInfo(T).@"struct".field_names, 0..) |name, index| {
-        if (object.get(name)) |value| {
-            @field(out, name) = try lowerValue(@FieldType(T, name), allocator, value);
-        } else if (@typeInfo(T).@"struct".field_attrs[index].defaultValue(@FieldType(T, name))) |default| {
-            @field(out, name) = default;
-        } else return error.MissingFieldValue;
-    }
-    return out;
-}
-
 fn isStringLike(comptime T: type) bool {
     if (@typeInfo(T) != .pointer) return false;
     const child = @typeInfo(T).pointer.child;
@@ -155,43 +101,6 @@ fn hasAllFields(comptime T: type, comptime V: type) bool {
     if (@typeInfo(V) != .@"struct") return false;
     for (@typeInfo(T).@"struct".field_names) |name| if (!@hasField(V, name)) return false;
     return true;
-}
-
-fn coerceText(comptime T: type, allocator: std.mem.Allocator, text: []const u8) !T {
-    return switch (@typeInfo(T)) {
-        .pointer => if (comptime isStringLike(T)) try allocator.dupe(u8, text) else error.UnsupportedFieldValue,
-        .@"enum" => std.meta.stringToEnum(T, text) orelse error.UnknownEnumFieldValue,
-        else => {
-            std.debug.print("lower text -> {s}\n", .{@typeName(T)});
-            return error.UnsupportedFieldValue;
-        },
-    };
-}
-
-fn coerceInt(comptime T: type, number: i64) !T {
-    return switch (@typeInfo(T)) {
-        .int => @intCast(number),
-        .float => @floatFromInt(number),
-        else => {
-            std.debug.print("lower int -> {s}\n", .{@typeName(T)});
-            return error.UnsupportedFieldValue;
-        },
-    };
-}
-
-fn coerceFloat(comptime T: type, number: f64) !T {
-    return switch (@typeInfo(T)) {
-        .int => @intFromFloat(number),
-        .float => @floatCast(number),
-        else => error.UnsupportedFieldValue,
-    };
-}
-
-fn coerceBool(comptime T: type, flag: bool) !T {
-    return switch (@typeInfo(T)) {
-        .bool => flag,
-        else => error.UnsupportedFieldValue,
-    };
 }
 
 fn coerce(comptime T: type, allocator: std.mem.Allocator, value: anytype) !T {
@@ -248,30 +157,6 @@ fn coerce(comptime T: type, allocator: std.mem.Allocator, value: anytype) !T {
             },
         };
     }
-}
-// The historical packet importer accepts the original kind-tagged unions.
-fn lowerValue(comptime T: type, allocator: std.mem.Allocator, value: std.json.Value) !T {
-    if (T == std.json.Value) return value;
-    if (@typeInfo(T) == .optional) {
-        if (value == .null) return null;
-        return try lowerValue(@typeInfo(T).optional.child, allocator, value);
-    }
-    return switch (value) {
-        .string => |text| coerceText(T, allocator, text),
-        .integer => |number| coerceInt(T, number),
-        .float => |number| coerceFloat(T, number),
-        .bool => |flag| coerceBool(T, flag),
-        .null => error.UnexpectedNullField,
-        .object => |object| coerceObject(T, allocator, object),
-        .array => |array| coerceArray(T, allocator, array),
-        else => error.UnsupportedFieldValue,
-    };
-}
-
-/// Import an explicitly supplied historical JSON packet.
-pub fn lower(comptime T: type, allocator: std.mem.Allocator, value: std.json.Value) !T {
-    if (value != .object) return error.InvalidTypedDocument;
-    return coerceObject(T, allocator, value.object);
 }
 
 /// Writes one typed field by wire name. Keys not present on the active

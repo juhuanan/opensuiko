@@ -39,27 +39,7 @@ fn atlasFrame(src: anytype) !field.Frame {
     }, .anchor_x = src.anchor_x, .anchor_y = src.anchor_y, .ticks = src.ticks };
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8, native: bool) !Index {
-    if (!native) {
-        const art = try std.json.parseFromSliceLeaky(struct {
-            character_clips: std.json.Value,
-            portraits: std.json.Value,
-        }, allocator, bytes, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
-        if (art.character_clips != .object) return error.ArtClipMissing;
-        if (art.portraits != .object) return error.PortraitMissing;
-        var clips: ClipIndex = .empty;
-        for (art.character_clips.object.keys(), art.character_clips.object.values()) |id, value| {
-            try clips.put(allocator, id, .{ .poses = try std.json.innerParseFromValue([4]field.Frame, allocator, value, .{}), .legacy_idle_only = true });
-        }
-        var portraits: PortraitIndex = .empty;
-        for (art.portraits.object.keys(), art.portraits.object.values()) |key, value| {
-            const code = std.fmt.parseInt(u8, key, 10) catch return error.InvalidFieldArtPortrait;
-            const portrait = try std.json.innerParseFromValue(Portrait, allocator, value, .{ .ignore_unknown_fields = true });
-            if (portrait.character != code or portraits.contains(code)) return error.InvalidFieldArtPortrait;
-            try portraits.put(allocator, code, portrait);
-        }
-        return .{ .clips = clips, .portraits = portraits };
-    }
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !Index {
     const art = try zon_load.parseFromSliceLeaky(schema.FieldArtDocument, allocator, bytes, .{});
     const resident_animations = std.mem.eql(u8, art.schema, "suikoden-canonical-field-art/3");
     const walking_art = resident_animations or std.mem.eql(u8, art.schema, "suikoden-canonical-field-art/2");
@@ -140,7 +120,7 @@ test "field art ZON preserves portrait identity and ordered actor poses" {
     defer arena.deinit();
     const allocator = arena.allocator();
     const bytes = try @import("zon_fmt.zig").stringifyCompactAlloc(allocator, document);
-    const index = try load(allocator, bytes, true);
+    const index = try load(allocator, bytes);
     const portrait = index.portraits.get(8).?;
     try std.testing.expectEqualStrings("portrait_008_hero", portrait.id);
     try std.testing.expectEqualStrings(&portraits[0].plane_sha256, portrait.plane_sha256);
