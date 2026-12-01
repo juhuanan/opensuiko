@@ -112,7 +112,7 @@ oracle-field:
 .PHONY: field-blocker-report
 field-blocker-report:
 	@mkdir -p kit/work/scratch/field-blockers
-	@( $(ZIG_BUILD) compile-field -- --field-blockers ../kit/work/scratch/field-blockers/field_events.json ) \
+	@( $(ZIG_BUILD) compile-field -- --field-blockers ../kit/work/scratch/field-blockers/field_events.zon ) \
 		2>kit/work/scratch/field-blockers/native.log || { cat kit/work/scratch/field-blockers/native.log; exit 1; }
 	$(PYTHON) kit/tools/field_blocker_report.py
 

@@ -84,7 +84,6 @@ const FloorMenu = types_mod.FloorMenu;
 const GraphMotion = types_mod.GraphMotion;
 const InitEffect = types_mod.InitEffect;
 const ItemBindings = types_mod.ItemBindings;
-const LegacyOutput = types_mod.LegacyOutput;
 const MenuTarget = types_mod.MenuTarget;
 const Packet = types_mod.Packet;
 const PopulationEntities = types_mod.PopulationEntities;
@@ -299,8 +298,6 @@ pub fn populationIdentityField(value: anytype, comptime name: []const u8) bool {
     }
     return true;
 }
-pub const CompiledRoom = struct { room: FieldRoom, legacy: ?std.json.Value = null };
-
 pub fn residentCollision(allocator: std.mem.Allocator, data: []const u8, entities: []const region.Entity) !runtime_events.ResidentCollision {
     const Blocker = std.meta.Child(@FieldType(runtime_events.ResidentCollision, "fixed"));
     var fixed: std.ArrayList(Blocker) = .empty;
@@ -322,12 +319,11 @@ pub fn residentCollision(allocator: std.mem.Allocator, data: []const u8, entitie
     return .{ .live_actors = live_actors, .fixed = try fixed.toOwnedSlice(allocator) };
 }
 
-pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const u8, clips: field_art.ClipIndex, portraits: field_art.PortraitIndex, bindings: *const ItemBindings, main_body: []const u8, spec: RoomSpec, emit_legacy: bool) !CompiledRoom {
-    const lowered = try lowerRoom(allocator, source, data, clips, portraits, bindings, main_body, spec, !emit_legacy);
-    return lowered.finish(allocator, emit_legacy);
+pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const u8, clips: field_art.ClipIndex, portraits: field_art.PortraitIndex, bindings: *const ItemBindings, main_body: []const u8, spec: RoomSpec) !FieldRoom {
+    return lowerRoom(allocator, source, data, clips, portraits, bindings, main_body, spec);
 }
 
-pub fn lowerRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const u8, clips: field_art.ClipIndex, portraits: field_art.PortraitIndex, bindings: *const ItemBindings, main_body: []const u8, spec: RoomSpec, include_collision: bool) !LoweredRoom {
+pub fn lowerRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const u8, clips: field_art.ClipIndex, portraits: field_art.PortraitIndex, bindings: *const ItemBindings, main_body: []const u8, spec: RoomSpec) !FieldRoom {
     const record = (try region.roomRecord(data, spec.number)) orelse return error.UnsupportedRoom;
     const section = (try region.sectionOffset(data, record.section)) orelse return error.UnsupportedRoom;
     const half_width = try readU16(data, section) * 2;
@@ -1275,42 +1271,16 @@ pub fn lowerRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []con
     // Keep an explicit empty actor array on the canonical wire, distinct
     // from the runtime default omitted by the ZON writer.
     const room_actors = if (actors.items.len == 0) try allocator.alloc(RoomActor, 0) else try actors.toOwnedSlice(allocator);
-    return .{ .event_identity = event_identity, .room = .{
+    return .{
         .room = spec.id,
         .population = population,
         .content = content,
         .dialogue = dialogue,
         .actors = room_actors,
-        .resident_collision = if (include_collision) try residentCollision(allocator, data, entities) else null,
+        .resident_collision = try residentCollision(allocator, data, entities),
         .previous_actor_omissions = try previous_actor_omissions.toOwnedSlice(allocator),
-    } };
+    };
 }
-
-pub const LoweredRoom = struct {
-    room: FieldRoom,
-    event_identity: EventIdentity,
-
-    pub fn finish(self: LoweredRoom, allocator: std.mem.Allocator, emit_legacy: bool) !CompiledRoom {
-        if (!emit_legacy) return .{ .room = self.room };
-        var room = self.room;
-        room.resident_collision = null;
-        var binding: std.json.ObjectMap = .{};
-        try binding.put(allocator, "room", .{ .string = room.room });
-        const population_json = try identity.typedCanonicalBytes(allocator, room.population, populationIdentityField);
-        defer allocator.free(population_json);
-        try binding.put(allocator, "population", try std.json.parseFromSliceLeaky(std.json.Value, allocator, population_json, .{ .allocate = .alloc_always }));
-        const content_json = try identity.typedCanonicalBytes(allocator, self.event_identity, eventIdentityField);
-        defer allocator.free(content_json);
-        try binding.put(allocator, "content", try std.json.parseFromSliceLeaky(std.json.Value, allocator, content_json, .{ .allocate = .alloc_always }));
-        const dialogue_json = try identity.typedCanonicalBytes(allocator, room.dialogue.?, dialogueIdentityField);
-        defer allocator.free(dialogue_json);
-        try binding.put(allocator, "dialogue", try std.json.parseFromSliceLeaky(std.json.Value, allocator, dialogue_json, .{ .allocate = .alloc_always }));
-        const actor_json = try std.json.Stringify.valueAlloc(allocator, room.actors, .{});
-        defer allocator.free(actor_json);
-        try binding.put(allocator, "actors", try std.json.parseFromSliceLeaky(std.json.Value, allocator, actor_json, .{ .allocate = .alloc_always }));
-        return .{ .room = room, .legacy = .{ .object = binding } };
-    }
-};
 
 pub fn loadGraphFacilities(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog: []const catalog_reader.CatalogEntry) !FacilitySet {
     var available: FacilitySet = .{};
@@ -1341,40 +1311,27 @@ pub fn loadGraphFacilities(io: std.Io, allocator: std.mem.Allocator, image: anyt
 
 pub const CompiledRooms = struct {
     typed: std.ArrayList(FieldRoom) = .empty,
-    legacy: ?std.json.Array,
 
-    pub fn appendGraphCandidate(self: *CompiledRooms, allocator: std.mem.Allocator, candidate: std.mem.Allocator, attempt: anyerror!LoweredRoom, required: bool, trace: *BlockerTrace) !bool {
-        const lowered = attempt catch |err| {
+    pub fn appendGraphCandidate(self: *CompiledRooms, allocator: std.mem.Allocator, attempt: anyerror!FieldRoom, required: bool, trace: *BlockerTrace) !bool {
+        const room = attempt catch |err| {
             try trace.candidateFailed(err, required);
             return false;
         };
-        try self.append(allocator, try lowered.finish(candidate, self.legacy != null));
+        try self.append(allocator, room);
         return true;
     }
 
-    pub fn append(self: *CompiledRooms, allocator: std.mem.Allocator, result: CompiledRoom) !void {
-        try self.typed.append(allocator, result.room);
-        if (self.legacy) |*legacy| try legacy.append(result.legacy.?);
+    pub fn append(self: *CompiledRooms, allocator: std.mem.Allocator, room: FieldRoom) !void {
+        try self.typed.append(allocator, room);
     }
 };
 
 pub fn compile(io: std.Io, allocator: std.mem.Allocator, room_storage: *RoomStorage, image: anytype, catalog: []const catalog_reader.CatalogEntry, art: field_art.Index, ledger_bytes: []const u8, wheel: ?WheelMedia, toran_media: bool, report_blockers: bool) !Packet {
-    var rooms = try compileRooms(io, allocator, room_storage, image, catalog, art, ledger_bytes, wheel, toran_media, report_blockers, false);
+    var rooms = try compileRooms(io, allocator, room_storage, image, catalog, art, ledger_bytes, wheel, toran_media, report_blockers);
     return .{ .schema = runtime_events.BattleRooms.current_schema, .rooms = try rooms.typed.toOwnedSlice(allocator) };
 }
 
-pub fn compileLegacy(io: std.Io, allocator: std.mem.Allocator, room_storage: *RoomStorage, image: anytype, catalog: []const catalog_reader.CatalogEntry, art: field_art.Index, ledger_bytes: []const u8, wheel: ?WheelMedia, report_blockers: bool) !LegacyOutput {
-    var rooms = try compileRooms(io, allocator, room_storage, image, catalog, art, ledger_bytes, wheel, false, report_blockers, true);
-    var root: std.json.ObjectMap = .{};
-    try root.put(allocator, "schema", .{ .string = runtime_events.BattleRooms.current_schema });
-    try root.put(allocator, "rooms", .{ .array = rooms.legacy.? });
-    return .{
-        .packet = .{ .schema = runtime_events.BattleRooms.current_schema, .rooms = try rooms.typed.toOwnedSlice(allocator) },
-        .json = try identity.emitCompact(allocator, .{ .object = root }),
-    };
-}
-
-pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *RoomStorage, image: anytype, catalog: []const catalog_reader.CatalogEntry, art: field_art.Index, ledger_bytes: []const u8, wheel: ?WheelMedia, toran_media: bool, report_blockers: bool, legacy_json: bool) !CompiledRooms {
+pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *RoomStorage, image: anytype, catalog: []const catalog_reader.CatalogEntry, art: field_art.Index, ledger_bytes: []const u8, wheel: ?WheelMedia, toran_media: bool, report_blockers: bool) !CompiledRooms {
     const clips = art.clips;
     const portraits = art.portraits;
     const bindings = try loadItemBindings(allocator, ledger_bytes);
@@ -1392,7 +1349,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
         if (books.len < 0x3DF8 or !callbackWords(books, 0x3DCC, &.{ 106, 107, 108, 109, 110, 111, 112, 113, 0 }) or
             !std.mem.startsWith(u8, books[0x3DF0..], &.{ 1, 2, 4, 8, 16, 32, 64, 128 })) return error.UnsupportedScript;
     }
-    var rooms: CompiledRooms = .{ .legacy = if (legacy_json) std.json.Array.init(allocator) else null };
+    var rooms: CompiledRooms = .{};
     var explicit = std.StringHashMap(void).init(allocator);
     defer explicit.deinit();
     const directory_start = std.Io.Clock.awake.now(io);
@@ -1469,7 +1426,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
             }
             spec.companion_warps = companion_warps[0..entities.len];
         }
-        try rooms.append(allocator, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec, legacy_json));
+        try rooms.append(allocator, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec));
     }
     const graph_party_ids = party_ids[0..108];
     var first: usize = 0;
@@ -1538,7 +1495,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                     .kind = .transition,
                     .direct_warps = &warps,
                     .wheel = media,
-                }, legacy_json));
+                }));
                 admitted[10] += 1;
                 continue :next_room;
             };
@@ -1548,7 +1505,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                     .number = ref.room,
                     .id = ref.id,
                     .kind = .conversation,
-                }, legacy_json));
+                }));
                 continue;
             }
             graph_room: {
@@ -1574,8 +1531,8 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                     break :graph_room;
                 }
                 graph_trace.locate("lower_room", null, null, null);
-                const attempt = lowerRoom(candidate, source, data, clips, portraits, &bindings, main_body, spec, true);
-                accepted = try rooms.appendGraphCandidate(allocator, candidate, attempt, required, &graph_trace);
+                const attempt = lowerRoom(candidate, source, data, clips, portraits, &bindings, main_body, spec);
+                accepted = try rooms.appendGraphCandidate(allocator, attempt, required, &graph_trace);
                 if (!accepted) break :graph_room;
                 admitted[10] += 1;
                 continue :next_room;
@@ -1611,7 +1568,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                     .kind = .floor_menu,
                     .floor_menus = menus[0..entities.len],
                 };
-                try rooms.append(allocator, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec, legacy_json));
+                try rooms.append(allocator, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec));
                 admitted[5] += 1;
                 continue :next_room;
             }
@@ -1663,7 +1620,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                     .direct_warps = local_warps[0..entities.len],
                     .boat = .{ .index = choice.index, .menu = choice.menu, .target = target, .alignment = alignment },
                 };
-                try rooms.append(allocator, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec, legacy_json));
+                try rooms.append(allocator, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec));
                 admitted[9] += 1;
                 continue :next_room;
             }
@@ -1928,7 +1885,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                 spec.qualified_entities = talkers[0..talker_count];
                 break :blk 1;
             } else 0;
-            try rooms.append(allocator, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec, legacy_json));
+            try rooms.append(allocator, try compileRoom(allocator, source, data, clips, portraits, &bindings, main_body, spec));
             admitted[family] += 1;
         }
         first = last;

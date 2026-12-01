@@ -4,7 +4,6 @@ const disc = @import("disc.zig");
 const catalog_reader = @import("catalog.zig");
 const field = @import("field.zig");
 const field_art_input = @import("field_art_input.zig");
-const field_ast = @import("field_ast.zig");
 const field_events = @import("field_events");
 const zon_fmt = @import("zon_fmt.zig");
 const zon_load = @import("zon_load");
@@ -34,9 +33,6 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
         const result = try writeFieldZon(ctx.io, args[2], try zon_fmt.stringifyCompactAlloc(arena, packet));
         std.log.info("{t} field dialogue from {d} overlays at {s}", .{ result, packet.overlays.len, args[2] });
         return;
-    }
-    if (args.len == 4 and std.mem.eql(u8, args[1], "--field-zon")) {
-        return lowerFieldPacket(init, arena, args[2], args[3]);
     }
     if (args.len >= 3 and (std.mem.eql(u8, args[1], "--field") or std.mem.eql(u8, args[1], "--field-blockers"))) {
         if (args.len > 5) return error.InvalidArguments;
@@ -109,37 +105,19 @@ fn writeFieldZon(io: std.Io, path: []const u8, payload: []const u8) !enum { reus
     return .wrote;
 }
 
-fn lowerFieldPacket(init: std.process.Init, arena: std.mem.Allocator, input: []const u8, output: []const u8) !void {
-    const ctx: disc.Context = .{ .io = init.io, .allocator = arena, .environ = init.environ_map };
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, input, arena, .limited(64 * 1024 * 1024));
-    const parsed = try std.json.parseFromSlice(std.json.Value, arena, bytes, .{});
-    defer parsed.deinit();
-    const packet = try field_ast.lower(field_events.BattleRooms.Packet, arena, parsed.value);
-    const zon = try fieldPacketZon(arena, packet, null);
-    var file = try std.Io.Dir.cwd().createFile(ctx.io, output, .{});
-    defer file.close(ctx.io);
-    try file.writeStreamingAll(ctx.io, zon);
-    var buffer: [256]u8 = undefined;
-    var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
-    try stdout.interface.print("field packet lowered to ZON -> {s}\n", .{output});
-    try stdout.interface.flush();
-}
-
 fn compileFieldFromDisc(init: std.process.Init, arena: std.mem.Allocator, output_path: []const u8, art_path: ?[]const u8, policy_path: ?[]const u8, report_blockers: bool) !void {
     const ctx: disc.Context = .{ .io = init.io, .allocator = arena, .environ = init.environ_map };
-    const zon_only = std.mem.endsWith(u8, output_path, ".zon");
-    const art = art_path orelse if (zon_only) "../kit/work/build/canonical/canonical_field_art.zon" else "../kit/work/build/opening/canonical_field_art.json";
-    const native_art = std.mem.endsWith(u8, art, ".zon");
-    if (zon_only and !native_art) return error.FieldNativeOutputRequiresZonArt;
+    if (!std.mem.endsWith(u8, output_path, ".zon")) return error.FieldNativeOutputRequiresZonPath;
+    const art = art_path orelse "../kit/work/build/canonical/canonical_field_art.zon";
+    if (!std.mem.endsWith(u8, art, ".zon")) return error.FieldNativeOutputRequiresZonArt;
     const art_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, art, arena, .limited(16 * 1024 * 1024));
     const ledger_bytes = try std.Io.Dir.cwd().readFileAlloc(ctx.io, "assets/campaign_policies/item_shared_ledger.zon", arena, .limited(16 * 1024 * 1024));
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
     const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
     const wheel_root = if (art_path != null) std.fs.path.dirname(art) orelse "../kit/work/build/canonical" else "../kit/work/build/canonical";
-    const wheel = try field.loadWheelMedia(ctx.io, arena, wheel_root, !zon_only);
-    const art_index = try field_art_input.load(arena, art_bytes, native_art);
-    if (policy_path != null and !zon_only) return error.FieldPolicyRequiresZonOutput;
+    const wheel = try field.loadWheelMedia(ctx.io, arena, wheel_root);
+    const art_index = try field_art_input.load(arena, art_bytes, true);
     const policy = if (policy_path) |path| try zon_load.parseFromSliceLeaky(
         FieldPackagePolicy,
         arena,
@@ -151,30 +129,15 @@ fn compileFieldFromDisc(init: std.process.Init, arena: std.mem.Allocator, output
     const compile_start = std.Io.Clock.awake.now(ctx.io);
     var room_storage: field.RoomStorage = .{ .gpa = init.gpa };
     defer room_storage.deinit();
-    const legacy = if (!zon_only) try field.compileLegacy(ctx.io, arena, &room_storage, &image, entries, art_index, ledger_bytes, wheel, report_blockers) else null;
-    const packet = if (legacy) |output| output.packet else try field.compile(ctx.io, arena, &room_storage, &image, entries, art_index, ledger_bytes, wheel, toran_media, report_blockers);
+    const packet = try field.compile(ctx.io, arena, &room_storage, &image, entries, art_index, ledger_bytes, wheel, toran_media, report_blockers);
     const encode_start = std.Io.Clock.awake.now(ctx.io);
-    const payload = if (legacy) |output| output.json else try fieldPacketZon(arena, packet, policy);
+    const payload = try fieldPacketZon(arena, packet, policy);
     const write_start = std.Io.Clock.awake.now(ctx.io);
-    if (zon_only) {
-        const result = try writeFieldZon(ctx.io, output_path, payload);
-        std.debug.print("Field packet ({d} rooms): compile {d} ms, ZON encoding and validation {d} ms, {s} {d} bytes in {d} ms\n", .{
-            packet.rooms.len, compile_start.durationTo(encode_start).toMilliseconds(), encode_start.durationTo(write_start).toMilliseconds(),
-            @tagName(result), payload.len,                                             write_start.durationTo(std.Io.Clock.awake.now(ctx.io)).toMilliseconds(),
-        });
-    } else {
-        const file = try std.Io.Dir.cwd().createFile(ctx.io, output_path, .{});
-        defer file.close(ctx.io);
-        try file.writeStreamingAll(ctx.io, payload);
-        try file.writeStreamingAll(ctx.io, "\n");
-    }
-    if (std.mem.endsWith(u8, output_path, ".json")) {
-        const zon = try fieldPacketZon(arena, packet, null);
-        const zon_path = try std.fmt.allocPrint(arena, "{s}.zon", .{output_path[0 .. output_path.len - 5]});
-        var zon_file = try std.Io.Dir.cwd().createFile(ctx.io, zon_path, .{});
-        defer zon_file.close(ctx.io);
-        try zon_file.writeStreamingAll(ctx.io, zon);
-    }
+    const result = try writeFieldZon(ctx.io, output_path, payload);
+    std.debug.print("Field packet ({d} rooms): compile {d} ms, ZON encoding and validation {d} ms, {s} {d} bytes in {d} ms\n", .{
+        packet.rooms.len, compile_start.durationTo(encode_start).toMilliseconds(), encode_start.durationTo(write_start).toMilliseconds(),
+        @tagName(result), payload.len,                                             write_start.durationTo(std.Io.Clock.awake.now(ctx.io)).toMilliseconds(),
+    });
     var buffer: [256]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
     try stdout.interface.print("field event packet compiled from the disc -> {s}\n", .{output_path});

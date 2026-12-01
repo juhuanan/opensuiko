@@ -106,7 +106,7 @@ pub fn main(init: std.process.Init) !void {
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--canonical-audio")) {
         return compileCanonicalAudioFromDisc(init, arena, args[2..]);
     }
-    if (args.len >= 2 and (std.mem.eql(u8, args[1], "--field-zon") or std.mem.eql(u8, args[1], "--field") or std.mem.eql(u8, args[1], "--field-blockers"))) return @import("field_main.zig").run(init, arena, args);
+    if (args.len >= 2 and (std.mem.eql(u8, args[1], "--field") or std.mem.eql(u8, args[1], "--field-blockers"))) return @import("field_main.zig").run(init, arena, args);
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--room-art")) {
         return compileRoomArtFromDisc(init, arena, args[2..]);
     }

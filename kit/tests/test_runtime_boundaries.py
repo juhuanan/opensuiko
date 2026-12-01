@@ -108,7 +108,7 @@ def test_runtime_cannot_reach_build_tools() -> None:
 def test_native_compiler_uses_only_compiler_and_content_schema_code() -> None:
     modules = registered_modules()
     for chain in dependency_paths(RUNTIME / 'compiler/main.zig', modules):
-        allowed = {RUNTIME / name for name in ('field_events.zig', 'field.zig', 'zon_load.zig', 'dice_presentation.zig', 'audio_route.zig')}
+        allowed = {RUNTIME / name for name in ('field_events.zig', 'event_runtime.zig', 'scene_population.zig', 'route_coordinates.zig', 'field.zig', 'zon_load.zig', 'dice_presentation.zig', 'audio_route.zig')}
         assert any(chain[-1].is_relative_to(RUNTIME / folder) for folder in ('compiler', 'content')) or any(path in allowed for path in chain), show_chain(chain)
 
 

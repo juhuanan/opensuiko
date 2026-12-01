@@ -46,48 +46,29 @@ const reviewedWarpRequest = exits_mod.reviewedWarpRequest;
 
 /// Only the wheel needs canonical room and sound metadata. Absent package
 /// metadata does not qualify it; other rooms keep using opening art as before.
-pub fn loadWheelMedia(io: std.Io, allocator: std.mem.Allocator, canonical: []const u8, legacy_allowed: bool) !?WheelMedia {
+pub fn loadWheelMedia(io: std.Io, allocator: std.mem.Allocator, canonical: []const u8) !?WheelMedia {
     var dir = std.Io.Dir.cwd().openDir(io, canonical, .{}) catch |err| switch (err) {
         error.FileNotFound => return null,
         else => return err,
     };
     defer dir.close(io);
-    const room_zon = try readOptionalMetadata(dir, io, allocator, "room.zon", 32 * 1024 * 1024);
-    const clips = if (room_zon) |bytes| blk: {
-        const RoomMedia = struct {
-            rooms: []const struct { id: []const u8, wheel_map: ?u32 = null },
-            player_clips: []const @import("field").Clip,
-        };
-        const room = try zon_load.parseFromSliceLeaky(RoomMedia, allocator, bytes, .{ .ignore_unknown_fields = true });
-        for (room.rooms) |row| {
-            if (std.mem.eql(u8, row.id, "vb3_room_28") and row.wheel_map != null) break;
-        } else return null;
-        break :blk room.player_clips;
-    } else blk: {
-        if (!legacy_allowed) return null;
-        const bytes = (try readOptionalMetadata(dir, io, allocator, "room.json", 32 * 1024 * 1024)) orelse return null;
-        const RoomMedia = struct {
-            rooms: []const struct { id: []const u8, wheel_map: ?std.json.Value = null },
-            player_clips: ?[]const @import("field").Clip = null,
-        };
-        const room = try std.json.parseFromSliceLeaky(RoomMedia, allocator, bytes, .{ .ignore_unknown_fields = true });
-        for (room.rooms) |row| {
-            if (std.mem.eql(u8, row.id, "vb3_room_28") and row.wheel_map != null) break;
-        } else return null;
-        break :blk room.player_clips orelse return null;
+    const room_zon = (try readOptionalMetadata(dir, io, allocator, "room.zon", 32 * 1024 * 1024)) orelse return null;
+    const RoomMedia = struct {
+        rooms: []const struct { id: []const u8, wheel_map: ?u32 = null },
+        player_clips: []const @import("field").Clip,
     };
+    const room = try zon_load.parseFromSliceLeaky(RoomMedia, allocator, room_zon, .{ .ignore_unknown_fields = true });
+    for (room.rooms) |row| {
+        if (std.mem.eql(u8, row.id, "vb3_room_28") and row.wheel_map != null) break;
+    } else return null;
+    const clips = room.player_clips;
     if (clips.len == 0) return null;
     if (clips.len != 4) return error.ArtClipMissing;
 
     var result: WheelMedia = .{ .clips = clips[0..4].* };
     const AudioMedia = struct { cues: []const struct { id: u16 } };
-    const audio = if (try readOptionalMetadata(dir, io, allocator, "audio/sfx/battle_sfx.zon", 1024 * 1024)) |bytes|
-        try zon_load.parseFromSliceLeaky(AudioMedia, allocator, bytes, .{ .ignore_unknown_fields = true })
-    else legacy: {
-        if (!legacy_allowed) return result;
-        const bytes = (try readOptionalMetadata(dir, io, allocator, "audio/sfx/battle_sfx.json", 1024 * 1024)) orelse return result;
-        break :legacy try std.json.parseFromSliceLeaky(AudioMedia, allocator, bytes, .{ .ignore_unknown_fields = true });
-    };
+    const audio_zon = (try readOptionalMetadata(dir, io, allocator, "audio/sfx/battle_sfx.zon", 1024 * 1024)) orelse return result;
+    const audio = try zon_load.parseFromSliceLeaky(AudioMedia, allocator, audio_zon, .{ .ignore_unknown_fields = true });
     for (audio.cues) |row| {
         if (std.mem.indexOfScalar(u16, &wheel_cues, row.id)) |slot| result.cues[slot] = true;
     }

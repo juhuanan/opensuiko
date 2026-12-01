@@ -67,10 +67,8 @@ pub const hasToranIntruderMedia = story_scenes_mod.hasToranIntruderMedia;
 pub const WheelMedia = wheel_mod.WheelMedia;
 pub const loadWheelMedia = wheel_mod.loadWheelMedia;
 pub const Packet = types_mod.Packet;
-pub const LegacyOutput = types_mod.LegacyOutput;
 pub const RoomStorage = types_mod.RoomStorage;
 pub const compile = room_compile_mod.compile;
-pub const compileLegacy = room_compile_mod.compileLegacy;
 
 // Internal bindings exercised by the unit tests below
 const ActionRoom = types_mod.ActionRoom;
@@ -403,7 +401,7 @@ test "unsupported graph lowering falls back without publishing a partial room" {
     var packet = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer packet.deinit();
     const output = packet.allocator();
-    var rooms: CompiledRooms = .{ .legacy = null };
+    var rooms: CompiledRooms = .{};
     var trace: BlockerTrace = .{};
     const bindings = ItemBindings.init(output);
 
@@ -420,16 +418,16 @@ test "unsupported graph lowering falls back without publishing a partial room" {
     {
         const candidate = try storage.begin();
         defer storage.discardLast();
-        const attempt = lowerRoom(candidate, source, &data, .empty, .empty, &bindings, &.{}, spec, true);
-        try std.testing.expect(!try rooms.appendGraphCandidate(output, candidate, attempt, false, &trace));
+        const attempt = lowerRoom(candidate, source, &data, .empty, .empty, &bindings, &.{}, spec);
+        try std.testing.expect(!try rooms.appendGraphCandidate(output, attempt, false, &trace));
         try std.testing.expectEqualStrings("UnsupportedRoom", trace.result);
-        try std.testing.expectError(error.UnsupportedRoom, rooms.appendGraphCandidate(output, candidate, attempt, true, &trace));
-        try std.testing.expectError(error.OutOfMemory, rooms.appendGraphCandidate(output, candidate, error.OutOfMemory, false, &trace));
+        try std.testing.expectError(error.UnsupportedRoom, rooms.appendGraphCandidate(output, attempt, true, &trace));
+        try std.testing.expectError(error.OutOfMemory, rooms.appendGraphCandidate(output, error.OutOfMemory, false, &trace));
         try std.testing.expectEqual(0, rooms.typed.items.len);
     }
     try std.testing.expectEqualStrings("earlier room", marker);
     spec.kind = .conversation;
-    try rooms.append(output, try compileRoom(output, source, &data, .empty, .empty, &bindings, &.{}, spec, false));
+    try rooms.append(output, try compileRoom(output, source, &data, .empty, .empty, &bindings, &.{}, spec));
     try std.testing.expectEqual(1, rooms.typed.items.len);
     try std.testing.expectEqualStrings(spec.id, rooms.typed.items[0].room);
 }

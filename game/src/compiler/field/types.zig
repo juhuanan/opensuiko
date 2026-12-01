@@ -730,7 +730,6 @@ pub const PopulationEntities = std.ArrayList(population_types.Entity);
 pub const PopulationPrograms = std.ArrayList(population_types.Program);
 
 pub const Packet = @import("field_events").BattleRooms.Packet;
-pub const LegacyOutput = struct { packet: Packet, json: []const u8 };
 
 /// Graph candidates own their decoded inputs and lowered output until the packet
 /// is written. Rejected candidates release their allocations before fallback.
