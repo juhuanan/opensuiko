@@ -13,6 +13,7 @@ const inn_content = @import("inn_content");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const sort = @import("sort.zig");
 const text = @import("text.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -257,12 +258,7 @@ pub fn compile(
         try area_entries.append(allocator, entry);
     }
     const sorted_areas = try area_entries.toOwnedSlice(allocator);
-    const Less = struct {
-        fn less(_: void, a: catalog.CatalogEntry, b: catalog.CatalogEntry) bool {
-            return std.mem.lessThan(u8, a.path, b.path);
-        }
-    };
-    std.mem.sort(catalog.CatalogEntry, sorted_areas, {}, Less.less);
+    sort.byField(catalog.CatalogEntry, "path", sorted_areas);
 
     var shops: std.ArrayList(content.AreaShop) = .empty;
     var blacksmiths: std.ArrayList(content.AreaBlacksmith) = .empty;

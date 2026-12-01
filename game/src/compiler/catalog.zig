@@ -4,6 +4,7 @@ const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const ps1 = @import("ps1_release.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const sort = @import("sort.zig");
 const text = @import("text.zig");
 
 pub const slus_path = "SLUS_002.92";
@@ -231,12 +232,7 @@ pub fn loadPlayResourcesForRelease(io: std.Io, allocator: std.mem.Allocator, ima
         }
     }
     const sorted = try selected.toOwnedSlice(allocator);
-    const Less = struct {
-        fn less(_: void, a: CatalogEntry, b: CatalogEntry) bool {
-            return std.mem.lessThan(u8, a.path, b.path);
-        }
-    };
-    std.mem.sort(CatalogEntry, sorted, {}, Less.less);
+    sort.byField(CatalogEntry, "path", sorted);
 
     var out: std.ArrayList(PlayResource) = .empty;
     for (sorted) |entry| {

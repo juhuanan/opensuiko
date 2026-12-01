@@ -24,6 +24,7 @@ const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const items = @import("items.zig");
 const jukebox = @import("jukebox.zig");
+const sort = @import("sort.zig");
 const zon = @import("zon_fmt.zig");
 
 const schema_name = "suikoden-region-bgm/1";
@@ -1370,11 +1371,7 @@ fn resolveAreaAssignments(
         var area_it = area_rooms.iterator();
         while (area_it.next()) |entry| try area_names.append(allocator, entry.key_ptr.*);
     }
-    std.mem.sort([]const u8, area_names.items, {}, struct {
-        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
-        }
-    }.lessThan);
+    sort.strings(area_names.items);
 
     var room_assignments: std.ArrayList(RoomAssignment) = .empty;
     errdefer {

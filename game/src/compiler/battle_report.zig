@@ -5,6 +5,7 @@ const std = @import("std");
 const battle = @import("battle_sections.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
+const sort = @import("sort.zig");
 
 pub const schema = "suikoden-battle-sections/2";
 const party = @import("party_catalogue.zig");
@@ -130,12 +131,7 @@ pub fn write(
     if (!std.mem.eql(u8, &catalog.sha256Hex(native), "da22fdfc38c3add3491ae65bf79579d7d1e7c67e88a5555b50e12de152531ab5")) return error.InvalidPartyCatalogue;
     const roster = try alloc.alloc(Character, facts.len);
     for (facts, roster) |row, *out| out.* = .{ .id = row.id, .resource = row.resource, .resource_sha256 = row.resource_sha256 };
-    const Order = struct {
-        fn less(_: void, a: Character, b: Character) bool {
-            return std.mem.lessThan(u8, a.id, b.id);
-        }
-    };
-    std.mem.sort(Character, roster, {}, Order.less);
+    sort.byField(Character, "id", roster);
     for (roster, 0..) |row, i| {
         if (row.id.len == 0 or (i > 0 and std.mem.eql(u8, row.id, roster[i - 1].id))) return error.InvalidPartyCatalogue;
     }

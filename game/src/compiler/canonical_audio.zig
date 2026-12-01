@@ -17,6 +17,7 @@ const dice_audio = @import("dice_audio.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const region = @import("region.zig");
+const sort = @import("sort.zig");
 const zon = @import("zon_fmt.zig");
 
 pub const window_cue_id: u16 = 0x501;
@@ -70,10 +71,6 @@ pub fn validateOutputPath(output_dir: []const u8) Error!void {
     {
         return error.AcceptedStagingForbidden;
     }
-}
-
-fn cueIdLessThan(_: void, a: battle_sfx.CueEntry, b: battle_sfx.CueEntry) bool {
-    return a.id < b.id;
 }
 
 fn isCrossingCue(id: u16) bool {
@@ -157,7 +154,7 @@ pub fn emitCrossingSfxZon(allocator: std.mem.Allocator, sounds: *const dice_audi
         count += 1;
     }
     if (count != crossing_cue_ids.len) return error.MissingCrossingCue;
-    std.mem.sort(battle_sfx.CueEntry, &selected, {}, cueIdLessThan);
+    sort.byField(battle_sfx.CueEntry, "id", &selected);
 
     var zon_cues: [crossing_cue_ids.len]battle_sfx.ZonCue = undefined;
     for (selected, &zon_cues) |cue, *dst| dst.* = try battle_sfx.cueZon(a, cue);

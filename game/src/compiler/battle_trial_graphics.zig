@@ -19,6 +19,7 @@ const char_content = @import("character_content");
 const items = @import("items.zig");
 const preparation = @import("preparation.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const sort = @import("sort.zig");
 const zon = @import("zon_fmt.zig");
 
 pub const main_base: u32 = battle_unites.main_base;
@@ -1518,11 +1519,7 @@ pub fn buildUniteGraphics(
     for (early_ids) |id| try rec_null_ids.append(arena, id);
     for (late_ids) |id| try rec_null_ids.append(arena, id);
     for (enemy_art_sources) |es| try rec_null_ids.append(arena, es.id);
-    std.mem.sort([]const u8, rec_null_ids.items, {}, struct {
-        fn less(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
-        }
-    }.less);
+    sort.strings(rec_null_ids.items);
 
     for (rec_null_ids.items) |ident| {
         const ac = try getCache(arena, &caches, files, &party_play, &enemy_loc, &res_map, packet, cast_ops, ret_unite_ops, ret_fish_ops, ident);

@@ -13,6 +13,7 @@ const ir = @import("battle_actor_ir.zig");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const sort = @import("sort.zig");
 const zon = @import("zon_fmt.zig");
 const preparation = @import("preparation.zig");
 
@@ -1288,16 +1289,8 @@ fn buildPartyRangedOrMelee(
     const shared_res = try ir.animationResource(arena, "shared_impacts", battle_bin, shared_anims.items, sec0, battle_bin_base, pose_end, null);
     try lib.mergeResource(shared_res);
 
-    std.mem.sort(AttackerBinding, bindings.items, {}, struct {
-        fn less(_: void, a: AttackerBinding, b: AttackerBinding) bool {
-            return std.mem.order(u8, a.id, b.id) == .lt;
-        }
-    }.less);
-    std.mem.sort(DodgeBinding, dodges.items, {}, struct {
-        fn less(_: void, a: DodgeBinding, b: DodgeBinding) bool {
-            return std.mem.order(u8, a.id, b.id) == .lt;
-        }
-    }.less);
+    sort.byField(AttackerBinding, "id", bindings.items);
+    sort.byField(DodgeBinding, "id", dodges.items);
 
     return .{
         .attackers = try bindings.toOwnedSlice(arena),

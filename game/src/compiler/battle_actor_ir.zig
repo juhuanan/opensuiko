@@ -9,6 +9,7 @@ const std = @import("std");
 const actor_script = @import("actor_script.zig");
 const battle_art = @import("battle_art.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const sort = @import("sort.zig");
 const zon = @import("zon_fmt.zig");
 
 pub const main_base: u32 = 0x800C0800;
@@ -561,11 +562,7 @@ pub fn compileOperations(
         unsupported = true;
     }
 
-    std.mem.sort([]const u8, effect_list.items, {}, struct {
-        fn less(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.order(u8, a, b) == .lt;
-        }
-    }.less);
+    sort.strings(effect_list.items);
 
     return .{
         .instructions = if (unsupported) null else try instructions.toOwnedSlice(allocator),
@@ -741,11 +738,7 @@ pub const ActorLibrary = struct {
             var merged: std.ArrayList(AnimClip) = .empty;
             var it = clip_map.valueIterator();
             while (it.next()) |c| try merged.append(self.allocator, c.*);
-            std.mem.sort(AnimClip, merged.items, {}, struct {
-                fn less(_: void, a: AnimClip, b: AnimClip) bool {
-                    return a.id < b.id;
-                }
-            }.less);
+            sort.byField(AnimClip, "id", merged.items);
             existing.clips = try merged.toOwnedSlice(self.allocator);
         } else {
             try self.resources.put(incoming.id, incoming);
@@ -756,11 +749,7 @@ pub const ActorLibrary = struct {
         var out: std.ArrayList(Program) = .empty;
         var it = self.programs.valueIterator();
         while (it.next()) |p| try out.append(self.allocator, p.*);
-        std.mem.sort(Program, out.items, {}, struct {
-            fn less(_: void, a: Program, b: Program) bool {
-                return std.mem.order(u8, a.id, b.id) == .lt;
-            }
-        }.less);
+        sort.byField(Program, "id", out.items);
         return out.toOwnedSlice(self.allocator);
     }
 
@@ -768,11 +757,7 @@ pub const ActorLibrary = struct {
         var out: std.ArrayList(AnimResource) = .empty;
         var it = self.resources.valueIterator();
         while (it.next()) |r| try out.append(self.allocator, r.*);
-        std.mem.sort(AnimResource, out.items, {}, struct {
-            fn less(_: void, a: AnimResource, b: AnimResource) bool {
-                return std.mem.order(u8, a.id, b.id) == .lt;
-            }
-        }.less);
+        sort.byField(AnimResource, "id", out.items);
         return out.toOwnedSlice(self.allocator);
     }
 };
