@@ -320,10 +320,6 @@ pub fn residentCollision(allocator: std.mem.Allocator, data: []const u8, entitie
 }
 
 pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const u8, clips: field_art.ClipIndex, portraits: field_art.PortraitIndex, bindings: *const ItemBindings, main_body: []const u8, spec: RoomSpec) !FieldRoom {
-    return lowerRoom(allocator, source, data, clips, portraits, bindings, main_body, spec);
-}
-
-pub fn lowerRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []const u8, clips: field_art.ClipIndex, portraits: field_art.PortraitIndex, bindings: *const ItemBindings, main_body: []const u8, spec: RoomSpec) !FieldRoom {
     const record = (try region.roomRecord(data, spec.number)) orelse return error.UnsupportedRoom;
     const section = (try region.sectionOffset(data, record.section)) orelse return error.UnsupportedRoom;
     const half_width = try readU16(data, section) * 2;
@@ -1531,7 +1527,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                     break :graph_room;
                 }
                 graph_trace.locate("lower_room", null, null, null);
-                const attempt = lowerRoom(candidate, source, data, clips, portraits, &bindings, main_body, spec);
+                const attempt = compileRoom(candidate, source, data, clips, portraits, &bindings, main_body, spec);
                 accepted = try rooms.appendGraphCandidate(allocator, attempt, required, &graph_trace);
                 if (!accepted) break :graph_room;
                 admitted[10] += 1;

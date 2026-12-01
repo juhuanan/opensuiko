@@ -142,7 +142,6 @@ const joinGraphTransitions = common_mod.joinGraphTransitions;
 const loadItemBindings = common_mod.loadItemBindings;
 const localChoiceSource = common_mod.localChoiceSource;
 const localWarpPrefix = exits_mod.localWarpPrefix;
-const lowerRoom = room_compile_mod.lowerRoom;
 const makeProgram = common_mod.makeProgram;
 const pairedPlacement = story_scenes_mod.pairedPlacement;
 const partyJoin = common_mod.partyJoin;
@@ -408,7 +407,7 @@ test "unsupported graph lowering falls back without publishing a partial room" {
     {
         const candidate = try storage.begin();
         defer storage.discardLast();
-        const attempt = lowerRoom(candidate, source, &data, .empty, .empty, &bindings, &.{}, spec);
+        const attempt = compileRoom(candidate, source, &data, .empty, .empty, &bindings, &.{}, spec);
         try std.testing.expect(!try rooms.appendGraphCandidate(output, attempt, false, &trace));
         try std.testing.expectEqualStrings("UnsupportedRoom", trace.result);
         try std.testing.expectError(error.UnsupportedRoom, rooms.appendGraphCandidate(output, attempt, true, &trace));

@@ -148,13 +148,11 @@ pub fn scoutingSourceOnly(data: []const u8, entity: region.Entity) bool {
     const raw = sourceTail(data, entity.stream_offsets[2]);
     const guard = sourceTail(data, entity.stream_offsets[1]);
     if (gateInitializer(entity)) {
-        if (std.mem.startsWith(u8, guard, &.{ 7, 0xC6, 4, 8, 0xC6, 2, 8, 0xC6, 8, 6 })) {
-            return matchesGuardDigest(guard, raw, &.{
-                .{ .guard = &.{ 7, 0xC6, 4, 8, 0xC6, 2, 8, 0xC6, 8, 6 }, .len = 0x53, .digest = "ce3de83e879dd194a413add3f4aa44138a8d90485beff250557f7befba0a0bf9" },
-            });
-        }
-        return std.mem.startsWith(u8, guard, &.{ 7, 0xC6, 1, 8, 0xC6, 2, 6 }) and
-            std.mem.startsWith(u8, raw, &.{ 0x30, 7, 8, 1, 0xFE, 7, 8, 2, 0xFE, 7, 9, 1, 0xFE, 7, 9, 2, 0xFE, 0x31, 0xFD });
+        return matchesGuardDigest(guard, raw, &.{
+            .{ .guard = &.{ 7, 0xC6, 4, 8, 0xC6, 2, 8, 0xC6, 8, 6 }, .len = 0x53, .digest = "ce3de83e879dd194a413add3f4aa44138a8d90485beff250557f7befba0a0bf9" },
+        }) or matchesGuardRaw(guard, raw, &.{
+            .{ .guard = &.{ 7, 0xC6, 1, 8, 0xC6, 2, 6 }, .raw = &.{ 0x30, 7, 8, 1, 0xFE, 7, 8, 2, 0xFE, 7, 9, 1, 0xFE, 7, 9, 2, 0xFE, 0x31, 0xFD } },
+        });
     }
     return entity.flags == 0 and entity.id == 0 and startsWithAny(raw, &.{
         &.{ 0x32, 0x80, 1, 2, 5, 0x33, 0xFD },
@@ -231,9 +229,9 @@ pub fn coordinateSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
     if (!gateInitializer(entity)) return false;
     const guard = sourceTail(data, entity.stream_offsets[1]);
     const raw = sourceTail(data, entity.stream_offsets[2]);
-    if (std.mem.startsWith(u8, guard, &.{ 7, 0xD6, 0x20, 8, 0xD6, 0x10, 0x0B, 20, 20, 0x0C, 24, 24, 6 }))
-        return std.mem.startsWith(u8, raw, &.{ 0x42, 0x18, 0xFD });
-    return matchesGuardDigest(guard, raw, &.{
+    return matchesGuardRaw(guard, raw, &.{
+        .{ .guard = &.{ 7, 0xD6, 0x20, 8, 0xD6, 0x10, 0x0B, 20, 20, 0x0C, 24, 24, 6 }, .raw = &.{ 0x42, 0x18, 0xFD } },
+    }) or matchesGuardDigest(guard, raw, &.{
         .{ .guard = &.{ 7, 3, 0x20, 0x0B, 31, 31, 0x0C, 23, 23, 8, 3, 0x80, 6 }, .len = 0x2D, .digest = "1ff6c988727871bfe6161c6a4ae658a080a2e31a281426b01f134fa84508b3c8" },
         .{ .guard = &.{ 7, 3, 0x20, 0x0B, 27, 27, 0x0C, 29, 29, 8, 4, 1, 6 }, .len = 0x2B, .digest = "5ef7d0970475a38ea3f379841df67eac7749090d2ce5e7afd640cad89bd47d35" },
         .{ .guard = &.{ 7, 3, 0x20, 0x0B, 27, 27, 0x0C, 27, 27, 8, 4, 1, 6 }, .len = 0x3B, .digest = "84c01911a6e5d636124763d88d250a99d0fb6b5ff0f9416056d7aa1d60143788" },
