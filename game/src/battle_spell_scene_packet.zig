@@ -1,4 +1,5 @@
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 const types = @import("battle_spell_scene_types.zig");
 const Entry = types.Entry;
@@ -189,7 +190,7 @@ pub const Packet = struct {
             };
             if (pose.idle_center) |center| for (center) |v| if (@abs(v) > 255) return error.InvalidSpellScenes;
             if (pose.center) |center| for (center) |v| if (@abs(v) > 255) return error.InvalidSpellScenes;
-            for (self.hurt_poses[0..i]) |prior| if (std.mem.eql(u8, prior.id, pose.id)) return error.InvalidSpellScenes;
+            if (validation.containsId(HurtPose, self.hurt_poses[0..i], pose.id)) return error.InvalidSpellScenes;
         }
     }
 
@@ -375,18 +376,18 @@ pub const Packet = struct {
             (self.status_icons.len == 0) != (self.status_anchors.len == 0)) return error.InvalidSpellScenes;
         for (self.status_icons, 0..) |icon, i| {
             if (icon.frames.len == 0 or icon.frames.len > 32) return error.InvalidSpellScenes;
-            for (self.status_icons[0..i]) |prior| if (prior.status == icon.status) return error.InvalidSpellScenes;
+            if (validation.containsScalar(types.StatusIcon, "status", self.status_icons[0..i], icon.status)) return error.InvalidSpellScenes;
             for (icon.frames) |frame| if (frame.entry >= self.entries.len or frame.ticks == 0 or frame.ticks > 256) return error.InvalidSpellScenes;
         }
         for (self.status_anchors, 0..) |anchor, i| {
             if (anchor.id.len == 0 or anchor.id.len > 128 or anchor.offsets.len == 0 or anchor.offsets.len > 256 or anchor.idle_pose >= anchor.offsets.len or anchor.hurt_pose >= anchor.offsets.len) return error.InvalidSpellScenes;
-            for (self.status_anchors[0..i]) |prior| if (std.mem.eql(u8, prior.id, anchor.id)) return error.InvalidSpellScenes;
+            if (validation.containsId(types.StatusAnchors, self.status_anchors[0..i], anchor.id)) return error.InvalidSpellScenes;
             for (anchor.offsets) |offset| for (offset) |value| if (value < -255 or value > 255) return error.InvalidSpellScenes;
         }
         if ((version < 39 and self.physical_white_poses.len != 0) or self.physical_white_poses.len > 256) return error.InvalidSpellScenes;
         for (self.physical_white_poses, 0..) |pose, i| {
             if (pose.id.len == 0 or pose.entry >= self.entries.len) return error.InvalidSpellScenes;
-            for (self.physical_white_poses[0..i]) |prior| if (std.mem.eql(u8, pose.id, prior.id)) return error.InvalidSpellScenes;
+            if (validation.containsId(@TypeOf(pose), self.physical_white_poses[0..i], pose.id)) return error.InvalidSpellScenes;
         }
 
         if (self.unite_scenes.len > 32 or (version < 37 and self.unite_scenes.len != 0)) return error.InvalidSpellScenes;
@@ -403,7 +404,7 @@ pub const Packet = struct {
 
         for ([_][]const Spell{ self.spells, self.unite_scenes }) |scenes| for (scenes, 0..) |spell, i| {
             if (spell.id.len == 0 or spell.id.len > 40 or spell.name.len == 0 or spell.name.len > 80) return error.InvalidSpellScenes;
-            for (scenes[0..i]) |prior| if (std.mem.eql(u8, spell.id, prior.id)) return error.InvalidSpellScenes;
+            if (validation.containsId(Spell, scenes[0..i], spell.id)) return error.InvalidSpellScenes;
             if (spell.program) |program| {
                 const max_initial: u16 = if (version >= 37 and program.emitter != null and program.emitter.?.kind == .seeded_spheres) 150 else 128;
                 const max_objects: usize = if (version >= 24) 160 else 128;

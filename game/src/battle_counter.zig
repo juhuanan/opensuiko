@@ -1,5 +1,6 @@
 //! Counter callbacks over the shared actor VM; gameplay owns eligibility, HP and KO.
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 const host = @import("battle_actor_host.zig");
 const vm = @import("battle_actor_program.zig");
@@ -375,14 +376,14 @@ pub const Packet = struct {
         if (self.parries) |parries| {
             if (parries.attackers.len != self.defenders.len or parries.defenders.len == 0 or parries.defenders.len > self.enemies.len) return error.InvalidCounterBindings;
             for (parries.attackers, 0..) |binding, index| {
-                for (parries.attackers[0..index]) |prior| if (std.mem.eql(u8, prior.id, binding.id)) return error.InvalidCounterBindings;
+                if (validation.containsId(Attacker, parries.attackers[0..index], binding.id)) return error.InvalidCounterBindings;
                 if (self.defender(binding.id) == null) return error.InvalidCounterBindings;
                 const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
                 try self.validateProgram(binding.attack_program, resource);
                 try self.validateProgram(binding.return_program, resource);
             }
             for (parries.defenders, 0..) |binding, index| {
-                for (parries.defenders[0..index]) |prior| if (std.mem.eql(u8, prior.id, binding.id)) return error.InvalidCounterBindings;
+                if (validation.containsId(Defender, parries.defenders[0..index], binding.id)) return error.InvalidCounterBindings;
                 if (self.enemy(binding.id) == null) return error.InvalidCounterBindings;
                 const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
                 inline for (.{ "response_program", "strike_program", "hurt_program" }) |name| try self.validateProgram(@field(binding, name), resource);
@@ -392,13 +393,13 @@ pub const Packet = struct {
         if (self.melee) |melee| {
             if (melee.enemies.len == 0 or melee.enemies.len > self.enemies.len or melee.party_reactions.len == 0 or melee.party_reactions.len > 78) return error.InvalidCounterBindings;
             for (melee.party_reactions, 0..) |binding, index| {
-                for (melee.party_reactions[0..index]) |prior| if (std.mem.eql(u8, prior.id, binding.id)) return error.InvalidCounterBindings;
+                if (validation.containsId(PartyReaction, melee.party_reactions[0..index], binding.id)) return error.InvalidCounterBindings;
                 if (self.enemy(binding.id) != null) return error.InvalidCounterBindings;
                 const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
                 try self.validateProgram(binding.response_program, resource);
             }
             for (melee.enemies, 0..) |binding, index| {
-                for (melee.enemies[0..index]) |prior| if (std.mem.eql(u8, prior.id, binding.id)) return error.InvalidCounterBindings;
+                if (validation.containsId(MeleeEnemy, melee.enemies[0..index], binding.id)) return error.InvalidCounterBindings;
                 if (self.enemy(binding.id) == null) return error.InvalidCounterBindings;
                 const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
                 if (binding.vine_art) |art| {
@@ -440,7 +441,7 @@ pub const Packet = struct {
             if (self.meleeEnemy(binding.id) == null or binding.allies.len == 0 or binding.allies.len > self.enemies.len) return error.InvalidCounterBindings;
             try self.validateProgram(binding.fallback_program, self.animations.find(binding.id).?);
             for (binding.allies, 0..) |id, index| {
-                for (binding.allies[0..index]) |prior| if (std.mem.eql(u8, prior, id)) return error.InvalidCounterBindings;
+                if (validation.containsString(binding.allies[0..index], id)) return error.InvalidCounterBindings;
                 if (self.enemy(id) == null) return error.InvalidCounterBindings;
                 const resource = self.animations.find(id) orelse return error.MissingActorResource;
                 inline for (.{ "approach_program", "lift_program", "launch_program" }) |name| try self.validateProgram(@field(binding, name), resource);

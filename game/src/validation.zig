@@ -1,10 +1,15 @@
 const std = @import("std");
 
-/// Return true when `text` is a 64-character hexadecimal string.
-pub fn isHex64(text: []const u8) bool {
-    if (text.len != 64) return false;
+/// Return true when `text` is a `len`-character hexadecimal string.
+pub fn isHex(text: []const u8, len: usize) bool {
+    if (text.len != len) return false;
     for (text) |byte| if (!std.ascii.isHex(byte)) return false;
     return true;
+}
+
+/// Return true when `text` is a 64-character hexadecimal string.
+pub fn isHex64(text: []const u8) bool {
+    return isHex(text, 64);
 }
 
 /// Return true when `text` is a 64-character lowercase hexadecimal string.
@@ -96,12 +101,54 @@ pub fn hasDuplicateId(comptime T: type, items: []const T) bool {
     return hasDuplicateField(T, "id", items);
 }
 
+/// Return true when `value` appears in `items`.
+pub fn containsString(items: []const []const u8, value: []const u8) bool {
+    for (items) |item| {
+        if (std.mem.eql(u8, item, value)) return true;
+    }
+    return false;
+}
+
+/// Return true when any string appears more than once in `items`.
+pub fn hasDuplicateString(items: []const []const u8) bool {
+    for (items, 0..) |item, i| {
+        if (containsString(items[0..i], item)) return true;
+    }
+    return false;
+}
+
+/// Return true when any entry in `items` has scalar `field_name` equal to `value`.
+pub fn containsScalar(comptime T: type, comptime field_name: []const u8, items: []const T, value: @FieldType(T, field_name)) bool {
+    for (items) |item| {
+        if (@field(item, field_name) == value) return true;
+    }
+    return false;
+}
+
+/// Return true when any two entries in `items` share the same scalar `field_name` value.
+pub fn hasDuplicateScalar(comptime T: type, comptime field_name: []const u8, items: []const T) bool {
+    for (items, 0..) |item, i| {
+        if (containsScalar(T, field_name, items[0..i], @field(item, field_name))) return true;
+    }
+    return false;
+}
+
 test "containsId and hasDuplicateId detect matching or repeated ids" {
-    const Row = struct { id: []const u8 };
-    const unique = [_]Row{ .{ .id = "viktor" }, .{ .id = "flak" } };
-    const dup = [_]Row{ .{ .id = "viktor" }, .{ .id = "flak" }, .{ .id = "viktor" } };
+    const Row = struct { id: []const u8, slot: u8 = 0 };
+    const unique = [_]Row{ .{ .id = "viktor", .slot = 1 }, .{ .id = "flak", .slot = 2 } };
+    const dup = [_]Row{ .{ .id = "viktor", .slot = 1 }, .{ .id = "flak", .slot = 2 }, .{ .id = "viktor", .slot = 1 } };
+    try std.testing.expect(isHex("0a1B2c", 6));
+    try std.testing.expect(!isHex("0a1B2g", 6));
+    try std.testing.expect(!isHex("0a1B2c", 4));
     try std.testing.expect(containsId(Row, &unique, "flak"));
     try std.testing.expect(!containsId(Row, &unique, "gremio"));
     try std.testing.expect(!hasDuplicateId(Row, &unique));
     try std.testing.expect(hasDuplicateId(Row, &dup));
+    try std.testing.expect(containsString(&.{ "a", "b" }, "b"));
+    try std.testing.expect(!containsString(&.{ "a", "b" }, "c"));
+    try std.testing.expect(!hasDuplicateString(&.{ "a", "b" }));
+    try std.testing.expect(hasDuplicateString(&.{ "a", "b", "a" }));
+    try std.testing.expect(containsScalar(Row, "slot", &unique, 2));
+    try std.testing.expect(!hasDuplicateScalar(Row, "slot", &unique));
+    try std.testing.expect(hasDuplicateScalar(Row, "slot", &dup));
 }

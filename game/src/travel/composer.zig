@@ -582,7 +582,7 @@ pub fn validate(asset: *const Asset) !void {
     var scenery: u32 = 0;
     var entities: u16 = 0;
     for (asset.rooms, 0..) |room, index| {
-        for (asset.rooms[0..index]) |prior| if (std.mem.eql(u8, prior.id, room.id)) return error.DuplicateRoom;
+        if (validation.containsId(Room, asset.rooms[0..index], room.id)) return error.DuplicateRoom;
         try validateRoom(asset, &room);
         scenery += @intCast(room.scenery.len);
         entities += @intCast(room.entities.len);

@@ -318,7 +318,7 @@ pub fn validate(packet: Packet) !void {
         if (point.x < 0 or point.y < 0 or point.x >= water.width or point.y >= water.height) return error.InvalidBoatPoint;
         if (point.spawn_x > 2047 or point.spawn_y > 2047) return error.InvalidBoatPoint;
         if (point.destination) |destination| if (!validIdentifier(destination)) return error.InvalidBoatPoint;
-        for (packet.points.rows[0..index]) |other| if (std.mem.eql(u8, other.id, point.id)) return error.DuplicateBoatPoint;
+        if (validation.containsId(@TypeOf(point), packet.points.rows[0..index], point.id)) return error.DuplicateBoatPoint;
     }
     if (packet.point_rules.len == 0 or packet.point_rules.len > 12) return error.InvalidBoatPointRule;
     var previous_kind: i16 = -1;
@@ -356,7 +356,7 @@ pub fn validate(packet: Packet) !void {
             .hero_x_range, .hero_y_range => if (term.lower > term.upper) return error.InvalidBoatBoard,
             .input_mask => if (term.input == 0 or (term.input & 0xF000) != term.input) return error.InvalidBoatBoard,
         };
-        for (packet.boards[0..index]) |other| if (std.mem.eql(u8, other.id, entry.id)) return error.DuplicateBoatBoard;
+        if (validation.containsId(@TypeOf(entry), packet.boards[0..index], entry.id)) return error.DuplicateBoatBoard;
     }
     if (packet.mode.values.len != 3) return error.InvalidBoatMode;
     for (packet.mode.values, 0..) |value, index| {

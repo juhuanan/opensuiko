@@ -1,4 +1,5 @@
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 pub const event_runtime = @import("event_runtime");
 pub const items = @import("items.zig");
@@ -61,7 +62,7 @@ pub const Member = struct {
 
     pub fn validate(member: Member) !void {
         try member.inventory.validate();
-        if (!validName(member.id) or !validName(member.name) or member.max_hp == 0 or member.hp > member.max_hp or member.balloons > 3) return error.InvalidMember;
+        if (!validation.isPrintableUtf8(member.id, Member.max_name_bytes) or !validation.isPrintableUtf8(member.name, Member.max_name_bytes) or member.max_hp == 0 or member.hp > member.max_hp or member.balloons > 3) return error.InvalidMember;
         for (member.rune_charges, member.max_rune_charges) |current, maximum| {
             if (current > maximum) return error.InvalidMember;
         }
@@ -345,8 +346,3 @@ pub const Progress = struct {
         }
     }
 };
-fn validName(value: []const u8) bool {
-    if (value.len == 0 or value.len > Member.max_name_bytes or !std.unicode.utf8ValidateSlice(value)) return false;
-    for (value) |byte| if (byte < 32 or byte == 127) return false;
-    return true;
-}

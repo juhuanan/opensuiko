@@ -387,8 +387,8 @@ pub const Graph = struct {
         if (raw.packs.len == 0 or raw.packs.len > 32) return error.InvalidPack;
         self.packs = try arena.alloc(Pack, raw.packs.len);
         for (raw.packs, 0..) |source, index| {
-            if (source.id.len == 0 or source.version.len == 0 or source.rows == 0 or !isHex64(source.digest)) return error.InvalidPack;
-            for (self.packs[0..index]) |prior| if (std.mem.eql(u8, prior.id, source.id)) return error.InvalidPack;
+            if (source.id.len == 0 or source.version.len == 0 or source.rows == 0 or !validation.isHex64(source.digest)) return error.InvalidPack;
+            if (validation.containsId(Pack, self.packs[0..index], source.id)) return error.InvalidPack;
             self.packs[index] = .{
                 .id = try arena.dupe(u8, source.id),
                 .version = try arena.dupe(u8, source.version),
@@ -494,7 +494,7 @@ pub const Graph = struct {
         self.blockers = try arena.alloc(Blocker, raw.blockers.len);
         for (raw.blockers, 0..) |source, index| {
             if (source.id.len == 0 or source.code.len == 0 or source.detail.len > 512) return error.InvalidBlocker;
-            for (self.blockers[0..index]) |prior| if (std.mem.eql(u8, prior.id, source.id)) return error.DuplicateBlocker;
+            if (validation.containsId(Blocker, self.blockers[0..index], source.id)) return error.DuplicateBlocker;
             self.blockers[index] = .{
                 .id = try arena.dupe(u8, source.id),
                 .code = try arena.dupe(u8, source.code),

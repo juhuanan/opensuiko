@@ -1,4 +1,5 @@
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 // BIOS A0/2F recurrence; seed ownership and unported consumers remain outside this stream.
 pub const Draws = struct {
@@ -148,7 +149,7 @@ pub const Systems = struct {
             if (spell.kind == .protection and spell.power > 10) return error.InvalidSpell;
             if ((spell.kind == .skill_bonus_scale or spell.kind == .defense_bonus_scale) and spell.power > 200) return error.InvalidSpell;
             if (spell.sleep_failure_percent) |percent| if (spell.kind != .sleep or percent > 100) return error.InvalidSpell;
-            for (self.spells[0..i]) |other| if (std.mem.eql(u8, spell.id, other.id)) return error.InvalidSpell;
+            if (validation.containsId(Spell, self.spells[0..i], spell.id)) return error.InvalidSpell;
         }
         if (self.runes.len == 0 or self.runes.len > 33) return error.InvalidRune;
         for (self.runes, 0..) |rune, i| {
@@ -160,10 +161,8 @@ pub const Systems = struct {
             }
             if (rune.allowed_members) |members| {
                 if (members.len > 78) return error.InvalidRune;
-                for (members, 0..) |id, j| {
-                    try validName(id);
-                    for (members[0..j]) |previous| if (std.mem.eql(u8, previous, id)) return error.InvalidRune;
-                }
+                for (members) |id| try validName(id);
+                if (validation.hasDuplicateString(members)) return error.InvalidRune;
             }
             if (rune.physical) |technique| {
                 if (technique.power == 0 or technique.power > 4 or technique.recovery_rounds > 3) return error.InvalidRune;
@@ -173,7 +172,7 @@ pub const Systems = struct {
             for (rune.spells, rune.spell_names) |slot, name| if (slot) |spell| {
                 if (spell >= self.spells.len or !std.mem.eql(u8, name, self.spells[spell].name)) return error.InvalidRune;
             };
-            for (self.runes[0..i]) |other| if (std.mem.eql(u8, rune.id, other.id)) return error.InvalidRune;
+            if (validation.containsId(Rune, self.runes[0..i], rune.id)) return error.InvalidRune;
         }
         for (self.magic_thresholds) |row| for (row, 0..) |threshold, i| {
             if (i > 0 and threshold <= row[i - 1]) return error.InvalidMagicThresholds;
@@ -183,12 +182,10 @@ pub const Systems = struct {
             try validName(item.name);
             if (item.allowed_members) |members| {
                 if (members.len > 78) return error.InvalidEquipment;
-                for (members, 0..) |id, j| {
-                    try validName(id);
-                    for (members[0..j]) |previous| if (std.mem.eql(u8, previous, id)) return error.InvalidEquipment;
-                }
+                for (members) |id| try validName(id);
+                if (validation.hasDuplicateString(members)) return error.InvalidEquipment;
             }
-            for (self.equipment[0..i]) |other| if (std.mem.eql(u8, item.id, other.id)) return error.InvalidEquipment;
+            if (validation.containsId(Equipment, self.equipment[0..i], item.id)) return error.InvalidEquipment;
         }
         for (self.stat_growth ++ self.hp_growth) |value| if (value > 32768) return error.InvalidGrowth;
         for (self.experience) |value| if (value > 1000000) return error.InvalidGrowth;
@@ -219,8 +216,7 @@ pub const Systems = struct {
     }
 };
 fn validName(value: []const u8) !void {
-    if (value.len == 0 or value.len > 64 or !std.unicode.utf8ValidateSlice(value)) return error.InvalidSystems;
-    for (value) |c| if (c < 32 or c == 127) return error.InvalidSystems;
+    if (!validation.isPrintableUtf8(value, 64)) return error.InvalidSystems;
 }
 pub fn statIndex(level: u8, rate: u4) usize {
     const first: u8 = if (rate == 14) 60 else if (rate == 9 or rate == 10) 15 else 20;

@@ -1,6 +1,7 @@
 const std = @import("std");
 const field = @import("field");
 const rules = @import("battle_rules");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 pub const zon = @import("world_data").zon;
 pub const zon_c = @import("world_data").zon_c;
@@ -53,11 +54,11 @@ pub const Content = struct {
         if (self.field_exit.x < 0 or self.field_exit.y < 0 or self.field_exit.w <= 0 or self.field_exit.h <= 0 or self.field_exit.x > 2048 or self.field_exit.y > 2048 or self.field_exit.w > 2048 or self.field_exit.h > 2048 or self.field_exit.x + self.field_exit.w > 2048 or self.field_exit.y + self.field_exit.h > 2048) return error.InvalidWorldEntrance;
         for (self.enemies, 0..) |enemy, i| {
             if (enemy.id.len == 0 or enemy.id.len > 64 or enemy.name.len == 0 or enemy.name.len > 64 or enemy.level == 0 or enemy.level > 99) return error.InvalidWorldEnemy;
-            for (self.enemies[0..i]) |old| if (std.mem.eql(u8, old.id, enemy.id)) return error.InvalidWorldEnemy;
+            if (validation.containsId(Enemy, self.enemies[0..i], enemy.id)) return error.InvalidWorldEnemy;
         }
         for (self.encounters, 0..) |entry, i| {
             if (entry.id.len == 0 or entry.id.len > 64) return error.InvalidWorldEncounter;
-            for (self.encounters[0..i]) |old| if (std.mem.eql(u8, old.id, entry.id)) return error.InvalidWorldEncounter;
+            if (validation.containsId(Encounter, self.encounters[0..i], entry.id)) return error.InvalidWorldEncounter;
             var sum: u16 = 0;
             for (entry.enemies) |id| if (id) |enemy_id| {
                 const level = for (self.enemies) |enemy| {
@@ -69,7 +70,7 @@ pub const Content = struct {
         }
         for (self.points, 0..) |point, i| {
             if (point.id.len == 0 or point.id.len > 64 or point.x < 0 or point.y < 0 or point.x >= self.width or point.y >= self.height) return error.InvalidWorldEntrance;
-            for (self.points[0..i]) |old| if (std.mem.eql(u8, old.id, point.id)) return error.InvalidWorldEntrance;
+            if (validation.containsId(Entrance, self.points[0..i], point.id)) return error.InvalidWorldEntrance;
             if (point.destination) |destination| {
                 if (region_c) {
                     if (!std.mem.eql(u8, destination, self.field_room) or point.spawn_x != 352 or point.spawn_y != 216) return error.UnsupportedWorldEntrance;

@@ -395,13 +395,6 @@ pub const CommandKind = enum {
     finish,
 };
 
-fn isHex(bytes: []const u8) bool {
-    for (bytes) |byte| {
-        if (!std.ascii.isHex(byte)) return false;
-    }
-    return true;
-}
-
 fn validId(id: []const u8) !void {
     if (!validation.isAsciiId(id, 64, "_-")) return error.InvalidId;
 }
@@ -418,7 +411,7 @@ fn validate(self: Pipeline) !void {
     if (!std.mem.eql(u8, self.schema, schema) or !std.mem.eql(u8, self.pack, pack)) return error.UnsupportedSchema;
     if (self.asserted_instructions < 64) return error.InvalidSource;
     if (self.source.main_exe.lba != 17976 or self.source.main_exe.header != 2048) return error.InvalidSource;
-    if (self.source.main_exe.body_sha256.len != 64 or !isHex(self.source.main_exe.body_sha256)) return error.InvalidSource;
+    if (!validation.isHex(self.source.main_exe.body_sha256, 64)) return error.InvalidSource;
 
     // Pacing: exactly the three source rows and the selected normal row.
     if (self.pacing.rows.len != 3 or self.pacing.stride != 4) return error.InvalidPacing;
@@ -545,8 +538,8 @@ fn validate(self: Pipeline) !void {
         for (scene.texts) |text| {
             try validId(text.id);
             if (text.bytes_len == 0 or text.bytes_len > 0x385) return error.InvalidText;
-            if (text.bytes_hex.len != @as(usize, text.bytes_len) * 2 or !isHex(text.bytes_hex)) return error.InvalidText;
-            if (text.sha256.len != 64 or !isHex(text.sha256)) return error.InvalidText;
+            if (!validation.isHex(text.bytes_hex, @as(usize, text.bytes_len) * 2)) return error.InvalidText;
+            if (!validation.isHex(text.sha256, 64)) return error.InvalidText;
             if (text.pages.len == 0 or text.pages.len > 8) return error.InvalidText;
             if (text.widest_line > self.grid.columns) return error.InvalidText;
             for (text.pages) |page| {

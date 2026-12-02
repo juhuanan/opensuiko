@@ -5,6 +5,7 @@
 //! limits and explicit blockers.  No original address, LBA or offset reaches
 //! gameplay code.
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 
 pub const schema_id = "suikoden-service-callers/1";
@@ -177,7 +178,7 @@ pub const Packet = struct {
             if (caller.service == .shop and std.mem.eql(u8, caller.stock_source, "static_entry_list") and caller.stock.len == 0) {
                 return error.InvalidServiceCallers;
             }
-            for (self.callers[0..index]) |previous| if (std.mem.eql(u8, previous.id, caller.id)) return error.InvalidServiceCallers;
+            if (validation.containsId(Caller, self.callers[0..index], caller.id)) return error.InvalidServiceCallers;
         }
         for (self.overlay_entries) |entry| {
             if (entry.canonical) return error.InvalidServiceCallers;

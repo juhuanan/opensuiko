@@ -1,4 +1,5 @@
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 const host = @import("../battle_actor_host.zig");
 const vm = @import("../battle_actor_program.zig");
@@ -161,7 +162,7 @@ pub const Bundle = struct {
             if (schema_version < 39 or bindings.len != 3) return error.InvalidEnemyMagicBinding;
             for (bindings, 0..) |binding, i| {
                 try binding.validate();
-                for (bindings[0..i]) |prior| if (std.mem.eql(u8, prior.id, binding.id)) return error.InvalidEnemyMagicBinding;
+                if (validation.containsId(@TypeOf(binding), bindings[0..i], binding.id)) return error.InvalidEnemyMagicBinding;
                 const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
                 try self.validateProgram(resource, binding.owner_program);
                 if (self.programs.find(binding.recipient_program) == null) return error.MissingUniteProgram;
@@ -202,14 +203,9 @@ pub const Bundle = struct {
                         visual.crop[2] == 0 or visual.crop[3] == 0 or visual.modulation == 0 or visual.modulation > 128 or
                         visual.spread_step_q12 == 0 or visual.spread_step_q12 > 4096) return error.InvalidUniteBindings;
                 }
-                for (bindings[0..i]) |prior| if (std.mem.eql(u8, prior.id, binding.id)) return error.InvalidUniteBindings;
+                if (validation.containsId(host.RegionalBinding, bindings[0..i], binding.id)) return error.InvalidUniteBindings;
                 _ = self.animations.find(binding.id) orelse return error.MissingActorResource;
-                var found_melee = false;
-                for (self.counter.?.melee.?.enemies) |melee| if (std.mem.eql(u8, melee.id, binding.id)) {
-                    found_melee = true;
-                    break;
-                };
-                if (!found_melee) return error.InvalidCounterBindings;
+                if (!validation.containsId(counter_mod.MeleeEnemy, self.counter.?.melee.?.enemies, binding.id)) return error.InvalidCounterBindings;
                 if (binding.special_recipient_return) |ret| {
                     if (self.programs.find(ret) == null) return error.MissingUniteProgram;
                     for (self.counter.?.melee.?.party_reactions) |party| try self.validateProgram(self.animations.find(party.id).?, ret);
@@ -234,7 +230,7 @@ pub const Bundle = struct {
                 if (!target_signals or @popCount(signal) != 1 or unite.damage_member != null or unite.controller != null or unite.dispatch_after == null or unite.damage_signal != 2) return error.InvalidUniteBindings;
             }
             if (unite.controller) |spec| try validateUniteController(schema_version, unite, spec);
-            for (self.unites[0..index]) |prior| if (prior.record == unite.record) return error.InvalidUniteBindings;
+            if (validation.containsScalar(host.UniteBinding, "record", self.unites[0..index], unite.record)) return error.InvalidUniteBindings;
             if (@popCount(unite.damage_signal) != 1 or (unite.damage_signal != 2 and (!signals or unite.damage_member == null))) return error.InvalidUniteBindings;
             if (unite.damage_member) |member| if (!grouped or member >= unite.members.len or (unite.damage_signal == 2 and unite.members[member].reaction_on_hit)) return error.InvalidUniteBindings;
             if (unite.embedded_returns and (!phased or unite.return_program != null)) return error.InvalidUniteBindings;

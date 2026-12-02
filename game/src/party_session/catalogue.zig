@@ -1,6 +1,7 @@
 //! Maps source seed facts into persistent character records only when every named
 //! item, rune and profile has an explicit, compatible runtime representation.
 const std = @import("std");
+const validation = @import("validation");
 const character_domain = @import("character");
 const items = @import("game_state").items;
 
@@ -76,7 +77,7 @@ pub fn validateCatalogue(value: Catalogue) !void {
     if (!std.mem.eql(u8, value.schema, "suikoden-party-source-facts/1") or value.characters.len != character_domain.max_owned) return error.InvalidCatalogue;
     for (value.characters, 0..) |character, i| {
         if (character.id.len == 0 or character.name.len == 0) return error.InvalidCatalogue;
-        for (value.characters[0..i]) |other| if (std.mem.eql(u8, character.id, other.id)) return error.InvalidCatalogue;
+        if (validation.containsId(Character, value.characters[0..i], character.id)) return error.InvalidCatalogue;
     }
 }
 

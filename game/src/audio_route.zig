@@ -1,5 +1,6 @@
 //! Pure room/battle routing and the optional source stream manifest.
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 
 pub const Track = enum { none, palace, audience, battle, boss, victory, defeat, area_b, dice, ruins, lakeshore, headquarters, founding, infiltration, mansion, wheel };
@@ -453,17 +454,17 @@ pub const RegionBgmContent = struct {
                 track.sample_rate < 8000 or track.sample_rate > 48000 or
                 track.frames == 0 or track.frames > 48000 * 600 or track.loop_start_frame >= track.frames or track.volume > 127)
                 return error.InvalidRegionBgm;
-            if (track.title) |title| if (title.len == 0 or title.len > 64 or !std.unicode.utf8ValidateSlice(title)) return error.InvalidRegionBgm;
-            for (self.tracks[0..index]) |prior| if (std.mem.eql(u8, prior.id, track.id)) return error.InvalidRegionBgm;
+            if (track.title) |title| if (!validation.isUtf8Text(title, 1, 64)) return error.InvalidRegionBgm;
+            if (validation.containsId(@TypeOf(track), self.tracks[0..index], track.id)) return error.InvalidRegionBgm;
         }
         for (self.rooms, 0..) |entry, index| {
             if (entry.room.len == 0 or self.trackById(entry.track) == null) return error.InvalidRegionBgm;
-            for (self.rooms[0..index]) |prior| if (std.mem.eql(u8, prior.room, entry.room)) return error.InvalidRegionBgm;
+            if (validation.containsField(@TypeOf(entry), "room", self.rooms[0..index], entry.room)) return error.InvalidRegionBgm;
         }
         if (self.jukebox.len != 0 and self.jukebox.len != jukebox_size) return error.InvalidRegionBgm;
         for (self.jukebox, 0..) |id, index| {
             if (self.trackById(id) == null) return error.InvalidRegionBgm;
-            for (self.jukebox[0..index]) |prior| if (std.mem.eql(u8, prior, id)) return error.InvalidRegionBgm;
+            if (validation.containsString(self.jukebox[0..index], id)) return error.InvalidRegionBgm;
         }
     }
 };

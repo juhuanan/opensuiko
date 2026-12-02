@@ -1,5 +1,6 @@
 const std = @import("std");
 const zon_load = @import("zon_load");
+const validation = @import("validation");
 const event_runtime = @import("event_runtime");
 
 pub const schema = "suikoden-scene-population/1";
@@ -242,13 +243,11 @@ pub fn eventTermMatches(term: Term, story: *const event_runtime.StoryState, inte
 }
 
 fn validId(id: []const u8) !void {
-    if (id.len == 0 or id.len > 96) return error.InvalidPopulationId;
-    for (id) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '_') return error.InvalidPopulationId;
+    if (!validation.isAsciiId(id, 96, "_")) return error.InvalidPopulationId;
 }
 
 fn validHash(hash: []const u8) !void {
-    if (hash.len != 64) return error.InvalidPopulationIdentity;
-    for (hash) |byte| if (!std.ascii.isHex(byte)) return error.InvalidPopulationIdentity;
+    if (!validation.isHex64(hash)) return error.InvalidPopulationIdentity;
 }
 
 fn parseScenarioId(id: []const u8) ?u16 {

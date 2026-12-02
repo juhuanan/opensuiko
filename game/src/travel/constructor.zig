@@ -373,19 +373,16 @@ fn validateScene(scene_data: *const SceneData) !void {
     if (scene_data.area_resources.len > 255 or scene_data.loaded_requirements.len > 255) return error.InvalidPopulationBinding;
     for (scene_data.area_resources, 0..) |entry, index| {
         if (!validId(entry.id) or entry.character_id == 0 or entry.context == 0) return error.InvalidPopulationResource;
-        for (scene_data.area_resources[0..index]) |prior| {
-            if (std.mem.eql(u8, entry.id, prior.id) or entry.character_id == prior.character_id) return error.DuplicatePopulationResource;
-        }
+        if (validation.containsId(@TypeOf(entry), scene_data.area_resources[0..index], entry.id) or
+            validation.containsScalar(@TypeOf(entry), "character_id", scene_data.area_resources[0..index], entry.character_id)) return error.DuplicatePopulationResource;
     }
     for (scene_data.loaded_requirements, 0..) |entry, index| {
         if (entry.character_id == 0 or entry.resource.len == 0 or entry.graphic.len == 0) return error.InvalidPopulationLoadedRequirement;
-        for (scene_data.loaded_requirements[0..index]) |prior| {
-            if (entry.character_id == prior.character_id) return error.DuplicatePopulationLoadedRequirement;
-        }
+        if (validation.containsScalar(@TypeOf(entry), "character_id", scene_data.loaded_requirements[0..index], entry.character_id)) return error.DuplicatePopulationLoadedRequirement;
     }
     for (scene_data.animations, 0..) |animation, index| {
         if (animation.graphic.len == 0) return error.InvalidPopulationAnimations;
-        for (scene_data.animations[0..index]) |prior| if (std.mem.eql(u8, animation.graphic, prior.graphic)) return error.DuplicatePopulationAnimation;
+        if (validation.containsField(@TypeOf(animation), "graphic", scene_data.animations[0..index], animation.graphic)) return error.DuplicatePopulationAnimation;
     }
 
     var slot: u16 = 0;
@@ -446,7 +443,7 @@ pub fn validateAsset(asset: *const Asset) !void {
     if (!validHash(asset.content_sha256) or !validHash(asset.source.main_image_sha256)) return error.InvalidPopulationIdentity;
     if (asset.scenes.len == 0 or asset.scenes.len > max_scenes) return error.InvalidPopulationScene;
     for (asset.scenes, 0..) |scene_data, index| {
-        for (asset.scenes[0..index]) |prior| if (std.mem.eql(u8, prior.id, scene_data.id)) return error.DuplicatePopulationScene;
+        if (validation.containsId(SceneData, asset.scenes[0..index], scene_data.id)) return error.DuplicatePopulationScene;
         try validateScene(&scene_data);
     }
 }

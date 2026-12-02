@@ -7,6 +7,7 @@
 //! validated runtime state admits.
 
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-menu-lists/1";
@@ -221,17 +222,12 @@ fn nonEmpty(value: []const u8) bool {
 }
 
 fn digestOk(value: []const u8) bool {
-    if (value.len != 64) return false;
-    for (value) |byte| if (!std.ascii.isHex(byte)) return false;
-    return true;
+    return validation.isHex64(value);
 }
 
 fn uniqueKeys(lists: []const List) bool {
-    for (lists, 0..) |list, index| {
-        if (!nonEmpty(list.key)) return false;
-        for (lists[0..index]) |prior| if (std.mem.eql(u8, prior.key, list.key)) return false;
-    }
-    return true;
+    for (lists) |list| if (!nonEmpty(list.key)) return false;
+    return !validation.hasDuplicateField(List, "key", lists);
 }
 
 fn checkRows(list: List) Error!void {

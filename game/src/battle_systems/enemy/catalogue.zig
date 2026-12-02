@@ -11,6 +11,7 @@
 //! record's policy: an unknown id, family or callback is an error.
 
 const std = @import("std");
+const validation = @import("validation");
 
 pub const schema = "suikoden-battle-enemy-effects/1";
 
@@ -275,8 +276,7 @@ pub fn knownEffectFamily(family: []const u8) bool {
 }
 
 fn validHex(value: []const u8, length: usize) !void {
-    if (value.len != length) return error.InvalidCataloguePin;
-    for (value) |c| if (!std.ascii.isHex(c)) return error.InvalidCataloguePin;
+    if (!validation.isHex(value, length)) return error.InvalidCataloguePin;
 }
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {

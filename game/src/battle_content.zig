@@ -190,11 +190,11 @@ pub const Content = struct {
         for (self.medicine_timings, 0..) |timing, index| {
             try timing.validate();
             if (self.partyProfile(timing.id) == null) return error.InvalidMedicineTiming;
-            for (self.medicine_timings[0..index]) |other| if (std.mem.eql(u8, timing.id, other.id)) return error.InvalidMedicineTiming;
+            if (validation.containsId(types_mod.MedicineTiming, self.medicine_timings[0..index], timing.id)) return error.InvalidMedicineTiming;
         }
         for (self.party_attacks, 0..) |timing, i| {
             try timing.validate();
-            for (self.party_attacks[0..i]) |previous| if (std.mem.eql(u8, previous.id, timing.id)) return error.InvalidPartyAttackTiming;
+            if (validation.containsId(types_mod.PartyAttackTiming, self.party_attacks[0..i], timing.id)) return error.InvalidPartyAttackTiming;
             if (self.partyProfile(timing.id) == null) return error.InvalidPartyAttackTiming;
         }
         if (self.protection) |data| try data.validate();
@@ -224,7 +224,7 @@ pub const Content = struct {
         if (schema_version >= 15 and self.initial_party == null) return error.MissingInitialParty;
         if (self.initial_party) |ids| for (ids, 0..) |id, i| {
             if (self.partyProfile(id) == null) return error.UnknownPartyMember;
-            for (ids[0..i]) |other| if (std.mem.eql(u8, id, other)) return error.DuplicateFighter;
+            if (validation.containsString(ids[0..i], id)) return error.DuplicateFighter;
         };
         if (!std.math.isFinite(self.sprite_scale) or self.sprite_scale < 0.25 or self.sprite_scale > 4) return error.InvalidBattleAssets;
         for (self.camera.transform) |row| for (row) |value| {
@@ -241,7 +241,7 @@ pub const Content = struct {
             try validText(entry.id);
             try entry.ground.validate();
             try validateScenery(entry.scenery, 4096, 4096);
-            for (self.battlefields[0..i]) |other| if (std.mem.eql(u8, entry.id, other.id)) return error.DuplicateBattlefield;
+            if (validation.containsId(Battlefield, self.battlefields[0..i], entry.id)) return error.DuplicateBattlefield;
         }
         try self.validateGroundAtlas(4096, 4096);
         for ([_][]const Profile{ self.party, self.enemies }) |profiles| for (profiles) |profile| {
@@ -279,9 +279,7 @@ pub const Content = struct {
             if (self.systems != null and profile.weapon_range == null) return error.MissingWeaponRange;
             if (profile.rune) |id| if (self.systems == null or self.systems.?.runeIndex(id) == null) return error.InvalidRune;
         }
-        for (self.party, 0..) |profile, index| {
-            for (self.party[0..index]) |other| if (std.mem.eql(u8, profile.id, other.id)) return error.DuplicateFighter;
-        }
+        if (validation.hasDuplicateId(Profile, self.party)) return error.DuplicateFighter;
         for (self.enemies, 0..) |profile, i| {
             try validateProfile(profile);
             if (schema_version >= 33 and profile.affinities == null) return error.MissingElementalAffinities;

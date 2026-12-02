@@ -1,5 +1,6 @@
 //! Static validation for event IR content, commands, selections, and branch actor paths.
 const std = @import("std");
+const validation = @import("validation");
 const runtime = @import("../event_runtime.zig");
 const story_mod = @import("story.zig");
 const vm = @import("vm.zig");
@@ -41,8 +42,7 @@ pub fn validDrawRecordBytes(bytes: []const u8) bool {
 }
 
 pub fn validId(id: []const u8) !void {
-    if (id.len == 0 or id.len > 96) return error.InvalidEventId;
-    for (id) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '_') return error.InvalidEventId;
+    if (!validation.isAsciiId(id, 96, "_")) return error.InvalidEventId;
 }
 
 pub fn validateFlag(content: Content, value: story_mod.Flag) !void {
@@ -346,7 +346,7 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
     if ((command.kind == .room_transition or command.kind == .world_transition) and !command.retainsWorldRegion()) try validId(command.destination.?);
     if (vm.isPartyMutation(command.kind) and command.kind != .party_dismiss and command.kind != .party_gain_experience and command.kind != .party_lose_experience) try validId(command.character orelse return error.InvalidEventCommand);
     if (command.rune) |rune| {
-        if (command.kind != .rune_grant or rune.len == 0 or rune.len > 96 or !std.unicode.utf8ValidateSlice(rune)) return error.InvalidEventId;
+        if (command.kind != .rune_grant or !validation.isUtf8Text(rune, 1, 96)) return error.InvalidEventId;
     }
     if (command.inventory) |edit| {
         if ((command.kind != .inventory_edit and command.kind != .shared_inventory_edit) or
@@ -372,32 +372,33 @@ pub fn validateContent(self: Content) !void {
     if (!std.mem.eql(u8, self.schema, runtime.schema)) return error.UnsupportedEventSchema;
     if (self.forward_branches) |forward| if (forward != forwardGraph(self)) return error.InvalidEventBranch;
     try validId(self.id);
-    if (self.content_sha256.len != 64 or self.story_values.len > 240 or self.programs.len > runtime.campaign_max_programs) return error.InvalidEventContent;
-    for (self.content_sha256) |byte| if (!std.ascii.isHex(byte)) return error.InvalidEventIdentity;
+    if (self.story_values.len > 240 or self.programs.len > runtime.campaign_max_programs) return error.InvalidEventContent;
+    if (!validation.isHex64(self.content_sha256)) return error.InvalidEventIdentity;
     for (self.story_values, 0..) |entry, i| {
         try validId(entry.id);
         const index = story_mod.parseScenarioId(entry.id) orelse return error.InvalidStoryValue;
         if (index >= 240 or index != entry.byte_index) return error.InvalidStoryValue;
-        for (self.story_values[0..i]) |other| if (std.mem.eql(u8, entry.id, other.id) or entry.byte_index == other.byte_index) return error.DuplicateStoryValue;
+        if (validation.containsId(@TypeOf(entry), self.story_values[0..i], entry.id) or
+            validation.containsScalar(@TypeOf(entry), "byte_index", self.story_values[0..i], entry.byte_index)) return error.DuplicateStoryValue;
     }
     if (self.actors.len > 255 or self.texts.len > 1024 or self.tracks.len > 255) return error.InvalidEventContent;
     for (self.actors, 0..) |entry, i| {
         try validId(entry.id);
         if (runtime.partyActorIndex(entry.id) != null) return error.ReservedEventActor;
         try validateConditions(self, entry.conditions);
-        for (self.actors[0..i]) |other| if (std.mem.eql(u8, entry.id, other.id)) return error.DuplicateEventActor;
+        if (validation.containsId(@TypeOf(entry), self.actors[0..i], entry.id)) return error.DuplicateEventActor;
     }
     for (self.texts, 0..) |entry, i| {
         try validId(entry.id);
         if (entry.tokens.len == 0 or entry.tokens.len > 4096) return error.InvalidEventText;
-        for (self.texts[0..i]) |other| if (std.mem.eql(u8, entry.id, other.id)) return error.DuplicateEventText;
+        if (validation.containsId(@TypeOf(entry), self.texts[0..i], entry.id)) return error.DuplicateEventText;
         for (entry.tokens) |token| if (token.text) |glyph| if (!std.unicode.utf8ValidateSlice(glyph)) return error.InvalidEventText;
     }
     for (self.tracks, 0..) |entry, i| {
         try validId(entry.id);
         const party_actor = runtime.partyActorIndex(entry.actor) != null;
         if ((!self.knownActor(entry.actor) and !party_actor) or entry.commands.len == 0 or entry.commands.len > 64) return error.InvalidEventTrack;
-        for (self.tracks[0..i]) |other| if (std.mem.eql(u8, entry.id, other.id)) return error.DuplicateEventTrack;
+        if (validation.containsId(@TypeOf(entry), self.tracks[0..i], entry.id)) return error.DuplicateEventTrack;
         for (entry.commands) |command| {
             if ((command.kind == .hold) != (command.updates != null)) return error.InvalidEventTrack;
             if (command.updates) |updates| if (updates == 0 or updates > 1275 or updates % 5 != 0 or command.direction != null or command.cells != null or command.motion != null) return error.InvalidEventTrack;
@@ -411,13 +412,13 @@ pub fn validateContent(self: Content) !void {
         try validateSelection(entry.selection);
         if (entry.commands.len == 0 or entry.commands.len > 2048 or
             !vm.endsEvent(entry.commands[entry.commands.len - 1].kind)) return error.InvalidEventProgram;
-        for (self.programs[0..i]) |other| if (std.mem.eql(u8, entry.id, other.id)) return error.DuplicateEventProgram;
+        if (validation.containsId(Program, self.programs[0..i], entry.id)) return error.DuplicateEventProgram;
         if (entry.owner_actor) |owner| if (entry.entry != .ordinary or entry.trigger != .interaction or self.actor(owner) == null) return error.InvalidEventActor;
         if (entry.owner_actors) |owners| {
             if (entry.owner_actor != null or entry.entry != .ordinary or entry.trigger != .interaction or owners.len != 1) return error.InvalidEventActor;
             for (owners, 0..) |owner, index| {
                 if (self.actor(owner) == null) return error.InvalidEventActor;
-                for (owners[0..index]) |prior| if (std.mem.eql(u8, owner, prior)) return error.InvalidEventActor;
+                if (validation.containsString(owners[0..index], owner)) return error.InvalidEventActor;
             }
         }
         const actor_suffix = for (entry.commands, 0..) |command, index| {

@@ -17,6 +17,7 @@
 //! session commits a change only after the matching join succeeded.
 
 const std = @import("std");
+const validation = @import("validation");
 pub const schema = @import("schema.zig");
 const digest = @import("digest.zig");
 
@@ -163,11 +164,7 @@ fn contains(comptime set: []const []const u8, value: []const u8) bool {
 }
 
 fn isHex(text: []const u8, comptime length: usize) bool {
-    if (text.len != length) return false;
-    for (text) |byte| {
-        if (!std.ascii.isHex(byte)) return false;
-    }
-    return true;
+    return validation.isHex(text, length);
 }
 
 fn findPage(pages: []const schema.Page, index: u32) ?*const schema.Page {

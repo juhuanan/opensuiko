@@ -1,5 +1,6 @@
 //! Loader and static validator for package-owned ordinary field event bundles.
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 const field = @import("field");
 const events = @import("../field_events.zig");
@@ -27,7 +28,7 @@ pub fn fromPacket(allocator: std.mem.Allocator, packet_allocator: std.mem.Alloca
             package.roomIndex(route.first_town) == null or route.initial_party.len > 6) return error.InvalidOpeningRoute;
         for (route.initial_party, 0..) |id, i| {
             if (id.len == 0) return error.InvalidOpeningRoute;
-            for (route.initial_party[0..i]) |prior| if (std.mem.eql(u8, prior, id)) return error.InvalidOpeningRoute;
+            if (validation.containsString(route.initial_party[0..i], id)) return error.InvalidOpeningRoute;
         }
     }
     const exits = if (packet.opening_world_exit) |exit| try allocator.dupe(BattleRooms.ProgramRef, &.{exit}) else packet.opening_world_exits;
@@ -137,7 +138,7 @@ pub fn fromPacket(allocator: std.mem.Allocator, packet_allocator: std.mem.Alloca
             for (dialogue.texts, 0..) |entry, i| {
                 const source = room.content.text(entry.id) orelse return error.MissingBattleFieldText;
                 if (source.tokens.len != entry.tokens.len) return error.InvalidFieldDialogue;
-                for (dialogue.texts[0..i]) |prior| if (std.mem.eql(u8, prior.id, entry.id)) return error.InvalidFieldDialogue;
+                if (validation.containsId(@TypeOf(entry), dialogue.texts[0..i], entry.id)) return error.InvalidFieldDialogue;
                 for (source.tokens, entry.tokens) |expected, actual| {
                     if (!std.mem.eql(u8, @tagName(expected.kind), @tagName(actual.kind)) or expected.value != actual.value or
                         !std.mem.eql(u8, expected.text orelse "", actual.text orelse "")) return error.InvalidFieldDialogue;

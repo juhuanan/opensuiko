@@ -10,6 +10,7 @@
 //! the adapter never substitutes another rule for it.
 
 const std = @import("std");
+const validation = @import("validation");
 
 pub const schema = "suikoden-enemy-policy/1";
 pub const slot_count: usize = 6;
@@ -323,8 +324,7 @@ fn validateSpecial(special: Special) !void {
 }
 
 fn validHex(value: []const u8, length: usize) !void {
-    if (value.len != length) return error.InvalidCataloguePin;
-    for (value) |c| if (!std.ascii.isHex(c)) return error.InvalidCataloguePin;
+    if (!validation.isHex(value, length)) return error.InvalidCataloguePin;
 }
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
