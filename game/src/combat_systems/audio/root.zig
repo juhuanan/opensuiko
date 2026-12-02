@@ -8,10 +8,9 @@ pub const plan = @import("plan.zig");
 pub const events = @import("events.zig");
 pub const trace = @import("trace.zig");
 pub const host = @import("host.zig");
-pub const planner_double = @import("planner_double.zig");
+pub const unbound = @import("unbound.zig");
 
-pub const Unbound = planner_double.Unbound;
-pub const Double = planner_double.Double;
+pub const Unbound = unbound.Unbound;
 
 pub const Request = host.Request;
 pub const Receipt = host.Receipt;

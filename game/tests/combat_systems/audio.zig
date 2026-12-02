@@ -24,6 +24,7 @@
 
 const std = @import("std");
 const audio_mod = @import("combat_systems").audio;
+const planner_double = @import("audio_planner_double.zig");
 const data = @import("combat_systems_data").audio_integration;
 
 const Scene = struct {
@@ -73,8 +74,8 @@ fn runScenario(
     const init = scenario.steps[0];
     const port = audio_mod.Port{ .available = std.mem.eql(u8, init.port, "recording") };
     if (std.mem.eql(u8, init.planner, "double")) {
-        const planner = audio_mod.Double.init(&content.plan);
-        return runWith(audio_mod.Double, content, planner, port, trace, scene, scenario);
+        const planner = planner_double.Double.init(&content.plan);
+        return runWith(planner_double.Double, content, planner, port, trace, scene, scenario);
     }
     return runWith(audio_mod.Unbound, content, audio_mod.Unbound{}, port, trace, scene, scenario);
 }
@@ -336,8 +337,8 @@ test "a missing completion stays pending across frames and a restart" {
     var trace = audio_mod.trace.Trace{};
     var scene = Scene{};
 
-    const planner = audio_mod.Double.init(&content.plan);
-    var host = audio_mod.Host(audio_mod.Double).init(content, planner, .{ .available = true }, &trace, scene.sink());
+    const planner = planner_double.Double.init(&content.plan);
+    var host = audio_mod.Host(planner_double.Double).init(content, planner, .{ .available = true }, &trace, scene.sink());
     const receipt = try host.commit(.{ .batch = 21, .command = 0x0021, .origin = 4 });
     try std.testing.expectEqual(audio_mod.Service.pending, receipt.service);
     try std.testing.expectEqual(audio_mod.Playback.not_attempted, receipt.playback);
@@ -360,7 +361,7 @@ test "a missing completion stays pending across frames and a restart" {
 
     // a restart keeps the same pending transfer and the same ledger.
     const snapshot = host.snapshot();
-    var fresh = audio_mod.Host(audio_mod.Double).init(content, host.planner, .{ .available = true }, &trace, scene.sink());
+    var fresh = audio_mod.Host(planner_double.Double).init(content, host.planner, .{ .available = true }, &trace, scene.sink());
     try fresh.restore(snapshot);
     try expectPendingEqual(pending, fresh.pendingRequest().?);
     try std.testing.expectEqual(audio_mod.Service.pending, fresh.serviceFor(21, 4).?);

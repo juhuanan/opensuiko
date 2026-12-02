@@ -1,0 +1,16 @@
+.{
+    .schema = "suikoden-simulation-replay/1",
+    .id = "script",
+    .steps = .{
+        .{
+            .ticks = 4,
+            .input = .{ .menu = .{ .field = .{ .direction = .left } } },
+            .checkpoint = "entered_workshop",
+        },
+        .{ .checkpoint = "arrival_admitted" },
+        .{ .input = .{ .menu = .{ .field = .{ .direction = .right }, .menu = true } }, .checkpoint = "script_blocks_player" },
+        .{ .ticks = 2, .checkpoint = "waiting_for_delay" },
+        .{ .ticks = 3, .checkpoint = "story_committed" },
+        .{ .checkpoint = "scripted_return" },
+    },
+}
