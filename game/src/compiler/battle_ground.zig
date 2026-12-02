@@ -69,20 +69,12 @@ const readU32 = ps1_reader.readU32;
 const readI32 = ps1_reader.readI32;
 
 pub fn ptr(data: []const u8, off: usize, base: u32) !usize {
-    const val = try readU32(data, off);
-    if (val < base) return error.PointerBeforeBase;
-    const rel: usize = @intCast(val - base);
-    if (rel >= data.len) return error.PointerOutsideFile;
-    return rel;
+    return ps1_reader.pointer(data, off, base);
 }
 
 pub fn ptrOpt(data: []const u8, off: usize, base: u32) !?usize {
-    const val = try readU32(data, off);
-    if (val == 0) return null;
-    if (val < base) return error.PointerBeforeBase;
-    const rel: usize = @intCast(val - base);
-    if (rel >= data.len) return error.PointerOutsideFile;
-    return rel;
+    if (try readU32(data, off) == 0) return null;
+    return try ptr(data, off, base);
 }
 
 /// 12-bit-turn (sin, cos) lookup reproducing 0x8014FCB4's even/odd fold.

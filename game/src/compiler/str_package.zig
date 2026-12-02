@@ -1,6 +1,7 @@
 //! Legacy-compatible SJV1 and WAV packaging. FFmpeg is the explicit
 //! psxstr/MDEC/XA presentation codec; no Python or playback is needed.
 const std = @import("std");
+const cli_paths = @import("cli_paths.zig");
 const ps1 = @import("ps1_release.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
@@ -149,14 +150,6 @@ fn sampleFrames(wav: []const u8) !usize {
     return data orelse error.InvalidStrWav;
 }
 
-fn writeZon(io: std.Io, allocator: Allocator, root: std.Io.Dir, name: []const u8, value: anytype) !void {
-    const raw = try zon.stringifyAlloc(allocator, value);
-    defer allocator.free(raw);
-    const file = try root.createFile(io, name, .{ .exclusive = true });
-    defer file.close(io);
-    try file.writeStreamingAll(io, raw);
-}
-
 /// Writes the exact legacy movie paths to a fresh candidate root. Temporary
 /// codec input and numbered PNGs are removed on both success and failure.
 pub fn compile(io: std.Io, allocator: Allocator, root: std.Io.Dir, image: *disc.Image, entries: []const catalog.CatalogEntry) !void {
@@ -209,13 +202,13 @@ pub fn compile(io: std.Io, allocator: Allocator, root: std.Io.Dir, image: *disc.
             .pcm_sample_frames = samples,
         };
     }
-    try writeZon(io, allocator, root, "video/movies.zon", .{
+    try cli_paths.writeZon(io, allocator, root, "video/movies.zon", .{
         .schema = "suikoden-movies/1",
         .decoder = "str_package.zig",
         .media_accepted = false,
         .movies = movies,
     });
-    try writeZon(io, allocator, root, "movies-source.zon", .{
+    try cli_paths.writeZon(io, allocator, root, "movies-source.zon", .{
         .schema = "suikoden-str-package-source/1",
         .qualification = "legacy package cuts; not full-disc movie extents",
         .codec_version = version,

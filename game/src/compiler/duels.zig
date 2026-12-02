@@ -23,6 +23,7 @@
 
 const std = @import("std");
 const catalog = @import("catalog.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const ps1 = @import("ps1_release.zig");
 const text = @import("text.zig");
 const zon = @import("zon_fmt.zig");
@@ -190,19 +191,18 @@ pub const CompiledOverlay = struct {
 };
 
 pub fn readU16(data: []const u8, offset: usize) !u16 {
-    if (offset + 2 > data.len) return error.OverlayShort;
-    return std.mem.readInt(u16, data[offset..][0..2], .little);
+    return ps1_reader.readU16(data, offset) catch error.OverlayShort;
 }
 
 pub fn word(data: []const u8, offset: usize) !u32 {
-    if (offset + 4 > data.len) return error.OverlayShort;
-    return std.mem.readInt(u32, data[offset..][0..4], .little);
+    return ps1_reader.readU32(data, offset) catch error.OverlayShort;
 }
 
 pub fn pointer(data: []const u8, offset: usize) !usize {
-    const target = try word(data, offset) -% overlay_base;
-    if (target >= data.len) return error.PointerOutsideOverlay;
-    return @intCast(target);
+    return ps1_reader.pointer(data, offset, overlay_base) catch |err| switch (err) {
+        error.SourceShort => error.OverlayShort,
+        error.PointerOutsideSource => error.PointerOutsideOverlay,
+    };
 }
 
 /// The observed lui/addiu idiom, including the signed low halfword.

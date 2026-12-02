@@ -39,8 +39,7 @@ pub fn main(init: std.process.Init) !void {
         const result = try ending_source.compile(io, allocator, &image, entries);
         var root = try cli_paths.createCandidateDir(cwd, io, output);
         defer root.close(io);
-        const bytes = try zon.stringifyAlloc(allocator, result);
-        return root.writeFile(io, .{ .sub_path = "ending-source.zon", .data = bytes });
+        return cli_paths.writeZon(io, allocator, root, "ending-source.zon", result);
     }
     if (mode != .title) return writeStreams(io, allocator, output, &image, entries, mode == .str_attract);
     const exe = try ps1.executables(io, allocator, &image, entries);
@@ -55,15 +54,17 @@ pub fn main(init: std.process.Init) !void {
     var root = try cli_paths.createCandidateDir(cwd, io, output);
     defer root.close(io);
     try root.createDir(io, "title", .default_dir);
-    try root.writeFile(io, .{ .sub_path = "title/water.png", .data = art.water });
-    try root.writeFile(io, .{ .sub_path = "title/clouds.png", .data = art.clouds });
-    try root.writeFile(io, .{ .sub_path = "title/hero_spin.png", .data = art.hero_spin });
-    try root.writeFile(io, .{ .sub_path = "title/logo.png", .data = art.logo });
-    try root.writeFile(io, .{ .sub_path = "title/push_start.png", .data = art.push_start });
-    try root.writeFile(io, .{ .sub_path = "title/copyright.png", .data = art.copyright });
-    try root.writeFile(io, .{ .sub_path = "title/title.wav", .data = music.wav_bytes });
-    try root.writeFile(io, .{ .sub_path = "title/title.zon", .data = manifest });
-    try root.writeFile(io, .{ .sub_path = "title-source.zon", .data = art.provenance });
+    try cli_paths.writeFiles(io, root, &.{
+        .{ "title/water.png", art.water },
+        .{ "title/clouds.png", art.clouds },
+        .{ "title/hero_spin.png", art.hero_spin },
+        .{ "title/logo.png", art.logo },
+        .{ "title/push_start.png", art.push_start },
+        .{ "title/copyright.png", art.copyright },
+        .{ "title/title.wav", music.wav_bytes },
+        .{ "title/title.zon", manifest },
+        .{ "title-source.zon", art.provenance },
+    });
 }
 
 const PortraitRow = struct {
@@ -138,12 +139,11 @@ fn writePortraits(io: std.Io, allocator: std.mem.Allocator, output: []const u8, 
                 .image = path,
             };
         }
-        const bytes = try zon.stringifyAlloc(allocator, .{
+        try cli_paths.writeZon(io, allocator, root, "face-contribution.zon", .{
             .schema = "suikoden-face-contribution/1",
             .media_accepted = false,
             .faces = rows,
         });
-        try root.writeFile(io, .{ .sub_path = "face-contribution.zon", .data = bytes });
         return;
     }
     const art = try portraits.compileRooms(io, allocator, image, entries);
@@ -153,14 +153,13 @@ fn writePortraits(io: std.Io, allocator: std.mem.Allocator, output: []const u8, 
     try writeRoomPortraits(io, allocator, root, "canonical", &art.canonical, &canonical);
     try writeRoomPortraits(io, allocator, root, "opening", &art.opening, &opening);
     try writeRoomPortraits(io, allocator, root, "crossing", &art.crossing, &crossing);
-    const bytes = try zon.stringifyAlloc(allocator, .{
+    try cli_paths.writeZon(io, allocator, root, "portrait-contribution.zon", .{
         .schema = "suikoden-room-portrait-contribution/1",
         .canonical = canonical,
         .opening = opening,
         .opening_missing = @backingInt(art.opening_missing),
         .crossing = crossing,
     });
-    try root.writeFile(io, .{ .sub_path = "portrait-contribution.zon", .data = bytes });
 }
 
 fn writeUi(io: std.Io, allocator: std.mem.Allocator, output: []const u8, image: *disc.Image, entries: []const catalog.CatalogEntry) !void {
@@ -191,12 +190,11 @@ fn writeUi(io: std.Io, allocator: std.mem.Allocator, output: []const u8, image: 
         try root.writeFile(io, .{ .sub_path = name, .data = try png.encode(allocator, 12, 12, &piece.pixels) });
         row.* = .{ .role = piece.role, .source_uv = .{ piece.uv.u, piece.uv.v }, .image = name };
     }
-    const bytes = try zon.stringifyAlloc(allocator, .{
+    try cli_paths.writeZon(io, allocator, root, "ui-contribution.zon", .{
         .schema = "suikoden-ui-atlas-contribution/1",
         .glyphs = glyphs,
         .window = window,
     });
-    try root.writeFile(io, .{ .sub_path = "ui-contribution.zon", .data = bytes });
     try root.writeFile(io, .{ .sub_path = "ui-source.zon", .data = art.provenance });
 }
 
@@ -210,7 +208,8 @@ fn writeStreams(io: std.Io, allocator: std.mem.Allocator, output: []const u8, im
         const basename = @tagName(spec.id);
         const name = try std.fmt.allocPrint(allocator, "{s}.str", .{basename});
         const provenance_name = try std.fmt.allocPrint(allocator, "{s}-source.zon", .{basename});
-        const bytes = try zon.stringifyAlloc(allocator, .{
+        try root.writeFile(io, .{ .sub_path = name, .data = stream.sectors });
+        try cli_paths.writeZon(io, allocator, root, provenance_name, .{
             .schema = "suikoden-str-source/1",
             .source = spec.path,
             .lba = stream.source.lba,
@@ -219,7 +218,5 @@ fn writeStreams(io: std.Io, allocator: std.mem.Allocator, output: []const u8, im
             .sha256 = try zon.sha256HexAlloc(allocator, stream.sectors),
             .inventory = stream.inventory,
         });
-        try root.writeFile(io, .{ .sub_path = name, .data = stream.sectors });
-        try root.writeFile(io, .{ .sub_path = provenance_name, .data = bytes });
     }
 }

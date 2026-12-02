@@ -1,5 +1,6 @@
 //! Native field-event compiler entry point.
 const std = @import("std");
+const cli_paths = @import("cli_paths.zig");
 const disc = @import("disc.zig");
 const catalog_reader = @import("catalog.zig");
 const field = @import("field.zig");
@@ -21,7 +22,7 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
         const source = try zon_load.parseWire(field_events.BattleRooms.Packet, arena, bytes, .{});
         defer source.deinit();
         const pack = try @import("japanese_field_binding.zig").compile(ctx, args[2], source.value, bytes);
-        _ = try writeFieldZon(init.io, args[4], try zon_fmt.stringifyCompactAlloc(arena, pack));
+        _ = try cli_paths.writeFileIfChanged(init.io, args[4], try zon_fmt.stringifyCompactAlloc(arena, pack));
         return;
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "--dialogue")) {
@@ -30,7 +31,7 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
         defer image.close(ctx.io);
         const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
         const packet = try @import("japanese_dialogue.zig").compile(ctx.io, arena, &image, entries);
-        const result = try writeFieldZon(ctx.io, args[2], try zon_fmt.stringifyCompactAlloc(arena, packet));
+        const result = try cli_paths.writeFileIfChanged(ctx.io, args[2], try zon_fmt.stringifyCompactAlloc(arena, packet));
         std.log.info("{t} field dialogue from {d} overlays at {s}", .{ result, packet.overlays.len, args[2] });
         return;
     }
@@ -80,31 +81,6 @@ fn fieldPacketZon(arena: std.mem.Allocator, compiled: field_events.BattleRooms.P
     return zon;
 }
 
-fn writeFieldZon(io: std.Io, path: []const u8, payload: []const u8) !enum { reused, wrote } {
-    const dir = std.Io.Dir.cwd();
-    const existing = dir.openFile(io, path, .{}) catch |err| switch (err) {
-        error.FileNotFound => null,
-        else => return err,
-    };
-    if (existing) |file| {
-        defer file.close(io);
-        if (try file.length(io) == payload.len) {
-            var buffer: [128 * 1024]u8 = undefined;
-            var pos: usize = 0;
-            while (pos < payload.len) {
-                const chunk = buffer[0..@min(buffer.len, payload.len - pos)];
-                if (try file.readPositionalAll(io, chunk, pos) != chunk.len or !std.mem.eql(u8, chunk, payload[pos..][0..chunk.len])) break;
-                pos += chunk.len;
-            } else return .reused;
-        }
-    }
-    var atomic = try dir.createFileAtomic(io, path, .{ .replace = true });
-    defer atomic.deinit(io);
-    try atomic.file.writeStreamingAll(io, payload);
-    try atomic.replace(io);
-    return .wrote;
-}
-
 fn compileFieldFromDisc(init: std.process.Init, arena: std.mem.Allocator, output_path: []const u8, art_path: ?[]const u8, policy_path: ?[]const u8, report_blockers: bool) !void {
     const ctx: disc.Context = .{ .io = init.io, .allocator = arena, .environ = init.environ_map };
     if (!std.mem.endsWith(u8, output_path, ".zon")) return error.FieldNativeOutputRequiresZonPath;
@@ -133,7 +109,7 @@ fn compileFieldFromDisc(init: std.process.Init, arena: std.mem.Allocator, output
     const encode_start = std.Io.Clock.awake.now(ctx.io);
     const payload = try fieldPacketZon(arena, packet, policy);
     const write_start = std.Io.Clock.awake.now(ctx.io);
-    const result = try writeFieldZon(ctx.io, output_path, payload);
+    const result = try cli_paths.writeFileIfChanged(ctx.io, output_path, payload);
     std.debug.print("Field packet ({d} rooms): compile {d} ms, ZON encoding and validation {d} ms, {s} {d} bytes in {d} ms\n", .{
         packet.rooms.len, compile_start.durationTo(encode_start).toMilliseconds(), encode_start.durationTo(write_start).toMilliseconds(),
         @tagName(result), payload.len,                                             write_start.durationTo(std.Io.Clock.awake.now(ctx.io)).toMilliseconds(),

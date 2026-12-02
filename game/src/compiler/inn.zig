@@ -3,6 +3,7 @@ const catalog = @import("catalog.zig");
 const japanese = @import("japanese_text.zig");
 const disc = @import("disc.zig");
 const ps1 = @import("ps1_release.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const Rules = @import("inn_content").Rules;
 
 pub const disc_path = ps1.vb6_path;
@@ -143,9 +144,10 @@ fn bytes(data: []const u8, offset: usize, count: usize) ![]const u8 {
 }
 
 fn pointer(data: []const u8, offset: usize) !usize {
-    const address = std.mem.readInt(u32, (try bytes(data, offset, 4))[0..4], .little);
-    if (address < overlay_base or address - overlay_base >= data.len) return error.InvalidOverlayPointer;
-    return address - overlay_base;
+    return ps1_reader.pointer(data, offset, overlay_base) catch |err| switch (err) {
+        error.SourceShort => error.TruncatedOverlay,
+        error.PointerOutsideSource => error.InvalidOverlayPointer,
+    };
 }
 
 // The inn fields use NUL-terminated plain text in the original glyph encoding.

@@ -149,11 +149,7 @@ const readI16 = ps1_reader.readI16;
 const readU32 = ps1_reader.readU32;
 
 fn ptr(data: []const u8, off: usize, base: u32) !usize {
-    const val = try readU32(data, off);
-    if (val < base) return error.PointerBeforeBase;
-    const rel: usize = @intCast(val - base);
-    if (rel >= data.len) return error.PointerOutsideSource;
-    return rel;
+    return ps1_reader.pointer(data, off, base);
 }
 
 pub fn decodeSectionArt(

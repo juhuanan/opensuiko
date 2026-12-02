@@ -60,44 +60,37 @@ pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     var opts: Options = .{};
 
+    const value_flags = [_]struct { []const u8, []const u8 }{
+        .{ "--disc", "disc_path" },
+        .{ "--catalog", "catalog_path" },
+        .{ "--admission", "admission_path" },
+        .{ "--magic-catalogue", "magic_catalogue_path" },
+        .{ "--items-zig", "items_zig_path" },
+        .{ "--menu-lists", "menu_lists_path" },
+        .{ "--item-progression", "item_progression_path" },
+        .{ "--characters", "characters_dir" },
+        .{ "--item-tables", "item_tables_dir" },
+        .{ "--growth", "growth_dir" },
+        .{ "--preparation", "preparation_dir" },
+        .{ "--magic", "magic_dir" },
+        .{ "--party-catalogue", "party_catalogue_dir" },
+        .{ "--ledger", "ledger_dir" },
+        .{ "--services", "services_dir" },
+        .{ "--all", "all_dir" },
+    };
+
     var args = try init.minimal.args.iterateAllocator(arena);
     _ = args.next();
     while (args.next()) |arg| {
-        if (std.mem.eql(u8, arg, "--disc")) {
-            opts.disc_path = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--catalog")) {
-            opts.catalog_path = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--admission")) {
-            opts.admission_path = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--magic-catalogue")) {
-            opts.magic_catalogue_path = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--items-zig")) {
-            opts.items_zig_path = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--menu-lists")) {
-            opts.menu_lists_path = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--item-progression")) {
-            opts.item_progression_path = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--characters")) {
-            opts.characters_dir = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--item-tables")) {
-            opts.item_tables_dir = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--growth")) {
-            opts.growth_dir = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--preparation")) {
-            opts.preparation_dir = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--magic")) {
-            opts.magic_dir = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--party-catalogue")) {
-            opts.party_catalogue_dir = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--ledger")) {
-            opts.ledger_dir = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--services")) {
-            opts.services_dir = args.next() orelse return error.InvalidArguments;
-        } else if (std.mem.eql(u8, arg, "--all")) {
-            opts.all_dir = args.next() orelse return error.InvalidArguments;
-        } else {
-            return error.InvalidArguments;
+        var matched = false;
+        inline for (value_flags) |flag| {
+            if (std.mem.eql(u8, arg, flag[0])) {
+                @field(opts, flag[1]) = args.next() orelse return error.InvalidArguments;
+                matched = true;
+                break;
+            }
         }
+        if (!matched) return error.InvalidArguments;
     }
 
     const need_any = opts.all_dir != null or opts.characters_dir != null or

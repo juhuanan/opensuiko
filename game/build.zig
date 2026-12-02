@@ -106,6 +106,59 @@ const Registry = struct {
         exe.root_module.linkLibrary(raylib.artifact("raylib"));
         return exe;
     }
+
+    fn addHostExe(
+        self: *const Registry,
+        name: []const u8,
+        source_path: []const u8,
+        dep_names: []const []const u8,
+    ) *std.Build.Step.Compile {
+        return self.b.addExecutable(.{
+            .name = name,
+            .root_module = self.b.createModule(.{
+                .root_source_file = self.b.path(source_path),
+                .target = self.b.graph.host,
+                .optimize = self.optimize,
+                .imports = self.imports(dep_names),
+            }),
+        });
+    }
+
+    fn addRunStep(
+        self: *const Registry,
+        step_name: []const u8,
+        description: []const u8,
+        exe: *std.Build.Step.Compile,
+        first_arg: ?[]const u8,
+    ) void {
+        const run = self.b.addRunArtifact(exe);
+        if (first_arg) |arg| run.addArg(arg);
+        run.addPassthruArgs();
+        self.b.step(step_name, description).dependOn(&run.step);
+    }
+
+    fn addHostTool(
+        self: *const Registry,
+        step_name: []const u8,
+        description: []const u8,
+        exe_name: []const u8,
+        source_path: []const u8,
+        dep_names: []const []const u8,
+    ) *std.Build.Step.Compile {
+        const exe = self.addHostExe(exe_name, source_path, dep_names);
+        self.addRunStep(step_name, description, exe, null);
+        return exe;
+    }
+
+    fn addTests(
+        self: *const Registry,
+        step: ?*std.Build.Step,
+        paths: []const []const u8,
+        dep_names: []const []const u8,
+        cwd_parent: bool,
+    ) void {
+        for (paths) |path| _ = self.addTest(step, path, dep_names, cwd_parent);
+    }
 };
 
 pub fn build(b: *std.Build) !void {
@@ -123,28 +176,16 @@ pub fn build(b: *std.Build) !void {
     };
     r.mods.put(b.allocator, "raylib", raylib.module("raylib")) catch @panic("OOM");
 
-    const special_battle_compiler = b.addExecutable(.{
-        .name = "suikoden-special-battle-compiler",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/compiler/special_battle_main.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-        }),
-    });
+    const special_battle_compiler = r.addHostExe("suikoden-special-battle-compiler", "src/compiler/special_battle_main.zig", &.{});
     r.addData("war_sound", b.path("src/war_sound.zig"));
-    const war_audio_compiler = b.addExecutable(.{ .name = "suikoden-war-audio", .root_module = b.createModule(.{
-        .root_source_file = b.path("src/compiler/war_playback.zig"),
-        .target = b.graph.host,
-        .optimize = optimize,
-        .imports = r.imports(&.{"war_sound"}),
-    }) });
-    const run_war_audio = b.addRunArtifact(war_audio_compiler);
-    run_war_audio.addPassthruArgs();
-    b.step("compile-war-audio", "Export war music and sound effects to WAV").dependOn(&run_war_audio.step);
-    const run_war_package = b.addRunArtifact(special_battle_compiler);
-    run_war_package.addArg("war-package");
-    run_war_package.addPassthruArgs();
-    b.step("compile-war-package", "Compile all war assets into a fresh candidate directory").dependOn(&run_war_package.step);
+    _ = r.addHostTool("compile-war-audio", "Export war music and sound effects to WAV", "suikoden-war-audio", "src/compiler/war_playback.zig", &.{"war_sound"});
+    for ([_][3][]const u8{
+        .{ "compile-war-package", "Compile all war assets into a fresh candidate directory", "war-package" },
+        .{ "compile-duel-presentation", "Compile duel rules and presentation into a fresh candidate directory", "duel-presentation" },
+        .{ "compile-war-rules", "Compile the nine war scenarios into a fresh candidate directory", "war-rules" },
+        .{ "verify-war-visual", "Emit a war visual decoder witness for the independent parity gate", "war-visual-witness" },
+        .{ "verify-war-text", "Emit a war text decoder witness for the independent parity gate", "war-text-witness" },
+    }) |spec| r.addRunStep(spec[0], spec[1], special_battle_compiler, spec[2]);
 
     // Opt in with an explicit build input so the disc bytes participate in
     // the generator's cache key. No host compiler import points back at the
@@ -350,51 +391,10 @@ pub fn build(b: *std.Build) !void {
     // Compile the native runtime and views during headless checks without executing a window loop.
     if (r.test_file == null and r.test_filter == null) test_step.dependOn(&journey_exe.step);
 
-    const prepare_layout = b.addRunArtifact(b.addExecutable(.{
-        .name = "prepare-layout",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/prepare_layout.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = r.imports(&.{"zon_load"}),
-        }),
-    }));
-    prepare_layout.addPassthruArgs();
-    b.step("prepare-layout", "Restore legacy extraction paths from the ZON map").dependOn(&prepare_layout.step);
-    const inspect_disc = b.addRunArtifact(b.addExecutable(.{
-        .name = "suikoden-package-disc",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/compiler/package_disc.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-        }),
-    }));
-    inspect_disc.addPassthruArgs();
-    b.step("inspect-disc", "Identify the selected PS1 source for native packaging").dependOn(&inspect_disc.step);
-    const party_packager = b.addRunArtifact(b.addExecutable(.{
-        .name = "suikoden-party-package",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/compiler/party_package_main.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = r.imports(&.{ "party_content", "character_content", "item_tables_content", "preparation_content" }),
-        }),
-    }));
-    party_packager.addPassthruArgs();
-    b.step("compile-party-package", "Compile the party catalogue and ownership bindings to package ZON").dependOn(&party_packager.step);
-
-    const bundle_tool = b.addExecutable(.{
-        .name = "suikoden-bundle-macos",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/bundle_macos.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = r.imports(&.{ "journey_manifest", "zon_load" }),
-        }),
-    });
-    const run_bundle_tool = b.addRunArtifact(bundle_tool);
-    run_bundle_tool.addPassthruArgs();
-    b.step("bundle-macos", "Assemble, sign and verify a private macOS candidate").dependOn(&run_bundle_tool.step);
+    _ = r.addHostTool("prepare-layout", "Restore legacy extraction paths from the ZON map", "prepare-layout", "src/prepare_layout.zig", &.{"zon_load"});
+    _ = r.addHostTool("inspect-disc", "Identify the selected PS1 source for native packaging", "suikoden-package-disc", "src/compiler/package_disc.zig", &.{});
+    _ = r.addHostTool("compile-party-package", "Compile the party catalogue and ownership bindings to package ZON", "suikoden-party-package", "src/compiler/party_package_main.zig", &.{ "party_content", "character_content", "item_tables_content", "preparation_content" });
+    _ = r.addHostTool("bundle-macos", "Assemble, sign and verify a private macOS candidate", "suikoden-bundle-macos", "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" });
     _ = r.addTest(test_step, "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" }, false);
 
     const replay_deps = &.{ "engine", "journey", "battle", "field", "field_events", "zon_load" };
@@ -555,27 +555,28 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(field_wire_tests, "tests/native_field_contract.zig", &.{ "field_events", "zon_load" }, false);
     compiler_tests.dependOn(field_wire_tests);
     _ = r.addTest(compiler_tests, "src/prepare_layout.zig", &.{"zon_load"}, false);
-    for ([_][]const u8{
+    r.addTests(compiler_tests, &.{
+        "src/compiler/cli_paths.zig",
         "src/compiler/rgba_png.zig",
         "src/compiler/japanese_dialogue.zig",
         "src/compiler/ps1_release.zig",
         "src/compiler/new_game_seed.zig",
         "src/compiler/lzss.zig",
         "src/compiler/zon_fmt.zig",
-    }) |path| _ = r.addTest(compiler_tests, path, &.{}, false);
+    }, &.{}, false);
     _ = r.addTest(compiler_tests, "src/compiler/field_ast.zig", &.{ "event_runtime", "route_coordinates", "scene_population" }, false);
     _ = r.addTest(compiler_tests, "src/compiler/field_command_builder.zig", &.{ "event_runtime", "route_coordinates", "scene_population" }, false);
-    for ([_][]const u8{
+    r.addTests(compiler_tests, &.{
         "src/compiler/duels.zig",
         "src/compiler/war_rules.zig",
         "src/compiler/war_visual.zig",
         "src/compiler/war_text.zig",
-    }) |path| _ = r.addTest(compiler_tests, path, &.{}, false);
+    }, &.{}, false);
     const battle_section_tests = b.step("test-battle-sections", "Check battle section framing, pose sampling and script references");
     _ = r.addTest(battle_section_tests, "src/compiler/battle_sections.zig", &.{}, false);
     compiler_tests.dependOn(battle_section_tests);
     const audio_compiler_tests = b.step("test-audio", "Check the native A1-A5 production audio compiler modules");
-    for ([_][]const u8{
+    r.addTests(audio_compiler_tests, &.{
         "src/compiler/audio.zig",
         "src/compiler/defeat.zig",
         "src/compiler/jukebox.zig",
@@ -586,11 +587,11 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/battle_sfx.zig",
         "src/compiler/dice_audio.zig",
         "src/compiler/canonical_audio.zig",
-    }) |path| _ = r.addTest(audio_compiler_tests, path, &.{}, false);
+    }, &.{}, false);
     compiler_tests.dependOn(audio_compiler_tests);
     _ = r.addTest(compiler_tests, "src/compiler/field.zig", &.{ "field", "field_events", "scene_population", "event_runtime", "route_coordinates", "zon_load" }, false);
     _ = r.addTest(compiler_tests, "src/compiler/field_art_input.zig", &.{ "field", "zon_load" }, false);
-    for ([_][]const u8{
+    r.addTests(compiler_tests, &.{
         "src/compiler/field_collision.zig",
         "src/compiler/psx_vram.zig",
         "src/compiler/area_art.zig",
@@ -598,13 +599,13 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/battle_ground.zig",
         "src/compiler/battle_art.zig",
         "src/compiler/battle_actor_ir.zig",
-    }) |path| _ = r.addTest(compiler_tests, path, &.{}, false);
-    for ([_][]const u8{
+    }, &.{}, false);
+    r.addTests(compiler_tests, &.{
         "src/compiler/battle_combat_actors.zig",
         "src/compiler/battle_unites.zig",
         "src/compiler/battle_enemy_specials.zig",
         "src/compiler/battle_trial_graphics.zig",
-    }) |path| _ = r.addTest(compiler_tests, path, &.{ "character_content", "item_tables_content", "preparation_content" }, false);
+    }, &.{ "character_content", "item_tables_content", "preparation_content" }, false);
     _ = r.addTest(compiler_tests, "src/compiler/battle_spell_source.zig", &.{}, false);
     _ = r.addTest(compiler_tests, "src/compiler/battle_spell_assets.zig", &.{ "battle_camera_content", "character_content", "item_tables_content", "preparation_content" }, false);
     _ = r.addTest(compiler_tests, "src/compiler/battle_spell_scenes.zig", &.{"battle_camera_content"}, false);
@@ -617,13 +618,13 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(null, "src/compiler/catalog_disc_test.zig", &.{}, true);
 
     const gameplay_tests = b.step("test-gameplay", "Check the native C1-C8 character and gameplay compiler modules and consumer conformance");
-    for ([_][]const u8{
+    r.addTests(gameplay_tests, &.{
         "src/compiler/disc.zig",
         "src/compiler/text.zig",
         "src/compiler/items.zig",
         "src/compiler/identity.zig",
         "src/compiler/catalog.zig",
-    }) |path| _ = r.addTest(gameplay_tests, path, &.{}, false);
+    }, &.{}, false);
     _ = r.addTest(gameplay_tests, "src/compiler/ledger.zig", &.{"compiler_provenance"}, false);
     _ = r.addTest(gameplay_tests, "src/compiler/characters.zig", &.{"character_content"}, false);
     _ = r.addTest(gameplay_tests, "src/compiler/item_tables.zig", &.{"item_tables_content"}, false);
@@ -636,157 +637,81 @@ pub fn build(b: *std.Build) !void {
 
     compiler_tests.dependOn(gameplay_tests);
 
-    const inn_compiler = b.addExecutable(.{
-        .name = "suikoden-compiler",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/compiler/main.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = r.imports(&.{
-                "battle_camera_content",
-                "compiler_provenance",
-                "field",
-                "field_ast",
-                "field_events",
-                "zon_load",
-                "scene_population",
-                "event_runtime",
-                "route_coordinates",
-                "inn_content",
-                "encounter_content",
-                "character_content",
-                "item_tables_content",
-                "growth_content",
-                "magic_content",
-                "preparation_content",
-                "dice_presentation",
-                "audio_route",
-            }),
-        }),
+    const inn_compiler = r.addHostExe("suikoden-compiler", "src/compiler/main.zig", &.{
+        "battle_camera_content",
+        "compiler_provenance",
+        "field",
+        "field_ast",
+        "field_events",
+        "zon_load",
+        "scene_population",
+        "event_runtime",
+        "route_coordinates",
+        "inn_content",
+        "encounter_content",
+        "character_content",
+        "item_tables_content",
+        "growth_content",
+        "magic_content",
+        "preparation_content",
+        "dice_presentation",
+        "audio_route",
     });
     const run_inn_compiler = b.addRunArtifact(inn_compiler);
-    const field_destinations = b.addExecutable(.{
-        .name = "audit-field-destinations",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/compiler/field_destinations.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = r.imports(&.{ "zon_load", "event_runtime" }),
-        }),
-    });
-    const run_field_destinations = b.addRunArtifact(field_destinations);
-    _ = r.addTest(compiler_tests, "src/compiler/field_destinations.zig", &.{ "zon_load", "event_runtime" }, false);
-    run_field_destinations.addPassthruArgs();
-    b.step("audit-field-destinations", "Check original field and world destinations against a native package").dependOn(&run_field_destinations.step);
-    b.step("build-native-compiler", "Compile the native extractor without running it").dependOn(&inn_compiler.step);
     run_inn_compiler.addPassthruArgs();
-    b.step("compile-inn", "Compile inn rules to ZON from the disc or an extracted overlay; also gates --verify-disc/--verify-lzss").dependOn(&run_inn_compiler.step);
-    b.step("compile-duels", "Compile duel rules from the disc and write ZON to stdout").dependOn(&run_inn_compiler.step);
-    const run_duel_compiler = b.addRunArtifact(special_battle_compiler);
-    run_duel_compiler.addArg("duel-presentation");
-    run_duel_compiler.addPassthruArgs();
-    b.step("compile-duel-presentation", "Compile duel rules and presentation into a fresh candidate directory").dependOn(&run_duel_compiler.step);
-    const run_war_rules_compiler = b.addRunArtifact(special_battle_compiler);
-    run_war_rules_compiler.addArg("war-rules");
-    run_war_rules_compiler.addPassthruArgs();
-    b.step("compile-war-rules", "Compile the nine war scenarios into a fresh candidate directory").dependOn(&run_war_rules_compiler.step);
-    const run_war_visual_witness = b.addRunArtifact(special_battle_compiler);
-    run_war_visual_witness.addArg("war-visual-witness");
-    run_war_visual_witness.addPassthruArgs();
-    b.step("verify-war-visual", "Emit a war visual decoder witness for the independent parity gate").dependOn(&run_war_visual_witness.step);
-    const run_war_text_witness = b.addRunArtifact(special_battle_compiler);
-    run_war_text_witness.addArg("war-text-witness");
-    run_war_text_witness.addPassthruArgs();
-    b.step("verify-war-text", "Emit a war text decoder witness for the independent parity gate").dependOn(&run_war_text_witness.step);
-    b.step("compile-items", "Compile shop rules and their provenance to ZON").dependOn(&run_inn_compiler.step);
-    b.step("compile-ledger", "Compile the item identity packet from the disc and the reviewed admission").dependOn(&run_inn_compiler.step);
-    b.step("compile-audio", "Compile the opening and battle audio candidates from the disc").dependOn(&run_inn_compiler.step);
-    b.step("compile-defeat", "Compile the game-over CD-XA candidate from the raw image").dependOn(&run_inn_compiler.step);
-    b.step("compile-region", "Compile the region BGM manifest and tracks from the disc").dependOn(&run_inn_compiler.step);
-    b.step("compile-vab", "Compile version-6 VAB banks to mono VAG WAVs from the disc").dependOn(&run_inn_compiler.step);
-    b.step("compile-sound-context", "Compile regional and point sound bank context to ZON").dependOn(&run_inn_compiler.step);
-    b.step("compile-battle-sfx", "Compile SPU battle SFX WAVs and manifest from the disc").dependOn(&run_inn_compiler.step);
-    b.step("compile-dice-audio", "Compile dice music and SFX candidates from the disc").dependOn(&run_inn_compiler.step);
-    b.step("compile-field-audio", "Compile canonical field music streams and founding CD-XA from the disc").dependOn(&run_inn_compiler.step);
-    b.step("compile-canonical-audio", "Compile the complete canonical audio directory from the disc").dependOn(&run_inn_compiler.step);
-    const field_compiler = b.addExecutable(.{
-        .name = "suikoden-field-compiler",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/compiler/field_main.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = r.imports(&.{ "field", "field_events", "scene_population", "event_runtime", "route_coordinates", "zon_load" }),
-        }),
-    });
-    const run_field_compiler = b.addRunArtifact(field_compiler);
-    run_field_compiler.addPassthruArgs();
-    b.step("compile-field", "Compile the qualified field-event packet from the disc and decoded art").dependOn(&run_field_compiler.step);
-    b.step("compile-room-art", "Compile canonical field/world PNGs, shared atlas and ZON room, UI and art metadata from the disc").dependOn(&run_inn_compiler.step);
-    b.step("compile-journey-encounters", "Join battle discovery and room metadata into journey.zon").dependOn(&run_inn_compiler.step);
-    b.step("compile-dice-art", "Compile pinned dice presentation and disc atlases").dependOn(&run_inn_compiler.step);
-    b.step("merge-sfx", "Join validated native sound cue manifests").dependOn(&run_inn_compiler.step);
-    b.step("compile-battle-core", "Compile battle core rules to ZON and floor, ground and actor images to PNG").dependOn(&run_inn_compiler.step);
-    b.step("compile-battle-full", "Compile the complete battle ZON data and PNG atlases from the disc").dependOn(&run_inn_compiler.step);
-    b.step("compile-battle-actors-2b1", "Compile Phase 2B-1 battle actor IR, physical runes, counter and ranged/melee bindings from the disc").dependOn(&run_inn_compiler.step);
-    b.step("compile-battle-unites-2b2a", "Compile Phase 2B-2a Unite attack controllers, programs and animations from the disc").dependOn(&run_inn_compiler.step);
-    b.step("compile-battle-unites", "Compile Unite attack data from the disc to unites.zon").dependOn(&run_inn_compiler.step);
-    b.step("compile-encounters", "Compile or inspect candidate world encounter ZON").dependOn(&run_inn_compiler.step);
-    b.step("compile-battle-sections", "Inspect native 04_PLAY battle sections and BATTLE.BIN blobs").dependOn(&run_inn_compiler.step);
+    b.step("build-native-compiler", "Compile the native extractor without running it").dependOn(&inn_compiler.step);
 
-    const ui_media_compiler = b.addExecutable(.{
-        .name = "suikoden-ui-media-compiler",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/compiler/ui_media_main.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = r.imports(&.{"character_content"}),
-        }),
-    });
-    const run_ui_media_compiler = b.addRunArtifact(ui_media_compiler);
-    run_ui_media_compiler.addPassthruArgs();
-    b.step("compile-ui-media", "Compile UI or cinematic resources into a fresh candidate").dependOn(&run_ui_media_compiler.step);
+    _ = r.addHostTool("audit-field-destinations", "Check original field and world destinations against a native package", "audit-field-destinations", "src/compiler/field_destinations.zig", &.{ "zon_load", "event_runtime" });
+    _ = r.addTest(compiler_tests, "src/compiler/field_destinations.zig", &.{ "zon_load", "event_runtime" }, false);
+
+    _ = r.addHostTool("compile-field", "Compile the qualified field-event packet from the disc and decoded art", "suikoden-field-compiler", "src/compiler/field_main.zig", &.{ "field", "field_events", "scene_population", "event_runtime", "route_coordinates", "zon_load" });
+
+    for ([_][2][]const u8{
+        .{ "compile-inn", "Compile inn rules to ZON from the disc or an extracted overlay; also gates --verify-disc/--verify-lzss" },
+        .{ "compile-duels", "Compile duel rules from the disc and write ZON to stdout" },
+        .{ "compile-items", "Compile shop rules and their provenance to ZON" },
+        .{ "compile-ledger", "Compile the item identity packet from the disc and the reviewed admission" },
+        .{ "compile-audio", "Compile the opening and battle audio candidates from the disc" },
+        .{ "compile-defeat", "Compile the game-over CD-XA candidate from the raw image" },
+        .{ "compile-region", "Compile the region BGM manifest and tracks from the disc" },
+        .{ "compile-vab", "Compile version-6 VAB banks to mono VAG WAVs from the disc" },
+        .{ "compile-sound-context", "Compile regional and point sound bank context to ZON" },
+        .{ "compile-battle-sfx", "Compile SPU battle SFX WAVs and manifest from the disc" },
+        .{ "compile-dice-audio", "Compile dice music and SFX candidates from the disc" },
+        .{ "compile-field-audio", "Compile canonical field music streams and founding CD-XA from the disc" },
+        .{ "compile-canonical-audio", "Compile the complete canonical audio directory from the disc" },
+        .{ "compile-room-art", "Compile canonical field/world PNGs, shared atlas and ZON room, UI and art metadata from the disc" },
+        .{ "compile-journey-encounters", "Join battle discovery and room metadata into journey.zon" },
+        .{ "compile-dice-art", "Compile pinned dice presentation and disc atlases" },
+        .{ "merge-sfx", "Join validated native sound cue manifests" },
+        .{ "compile-battle-core", "Compile battle core rules to ZON and floor, ground and actor images to PNG" },
+        .{ "compile-battle-full", "Compile the complete battle ZON data and PNG atlases from the disc" },
+        .{ "compile-battle-actors-2b1", "Compile Phase 2B-1 battle actor IR, physical runes, counter and ranged/melee bindings from the disc" },
+        .{ "compile-battle-unites-2b2a", "Compile Phase 2B-2a Unite attack controllers, programs and animations from the disc" },
+        .{ "compile-battle-unites", "Compile Unite attack data from the disc to unites.zon" },
+        .{ "compile-encounters", "Compile or inspect candidate world encounter ZON" },
+        .{ "compile-battle-sections", "Inspect native 04_PLAY battle sections and BATTLE.BIN blobs" },
+    }) |spec| b.step(spec[0], spec[1]).dependOn(&run_inn_compiler.step);
+
+    _ = r.addHostTool("compile-ui-media", "Compile UI or cinematic resources into a fresh candidate", "suikoden-ui-media-compiler", "src/compiler/ui_media_main.zig", &.{"character_content"});
     const ui_media_tests = b.step("test-ui-media", "Run focused native UI/media decoder tests");
-    for ([_][]const u8{
+    r.addTests(ui_media_tests, &.{
         "src/compiler/title_art.zig",
         "src/compiler/str_stream.zig",
         "src/compiler/str_package.zig",
         "src/compiler/ui_art.zig",
         "src/compiler/portrait_art.zig",
         "src/compiler/ending_source.zig",
-    }) |ui_test_path| {
-        _ = r.addTest(ui_media_tests, ui_test_path, &.{}, false);
-    }
+    }, &.{}, false);
     compiler_tests.dependOn(ui_media_tests);
 
-    const world_layer_compiler = b.addExecutable(.{
-        .name = "suikoden-world-compiler",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/compiler/world_main.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-        }),
-    });
-    const run_world_layer_compiler = b.addRunArtifact(world_layer_compiler);
-    run_world_layer_compiler.addPassthruArgs();
-    b.step("compile-world-layer", "Compile canonical world geography and travel layer into a fresh candidate").dependOn(&run_world_layer_compiler.step);
-
-    const gameplay_compiler = b.addExecutable(.{
-        .name = "suikoden-gameplay-compiler",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/compiler/gameplay_main.zig"),
-            .target = b.graph.host,
-            .optimize = optimize,
-            .imports = r.imports(&.{ "inn_content", "character_content", "item_tables_content", "growth_content", "preparation_content", "magic_content", "services_content", "compiler_provenance" }),
-        }),
-    });
-    const run_gameplay_compiler = b.addRunArtifact(gameplay_compiler);
-    run_gameplay_compiler.addPassthruArgs();
-    b.step("compile-gameplay", "Compile canonical character, item, growth, preparation, magic, catalogue, ledger and service data from the disc").dependOn(&run_gameplay_compiler.step);
+    _ = r.addHostTool("compile-world-layer", "Compile canonical world geography and travel layer into a fresh candidate", "suikoden-world-compiler", "src/compiler/world_main.zig", &.{});
+    _ = r.addHostTool("compile-gameplay", "Compile canonical character, item, growth, preparation, magic, catalogue, ledger and service data from the disc", "suikoden-gameplay-compiler", "src/compiler/gameplay_main.zig", &.{ "inn_content", "character_content", "item_tables_content", "growth_content", "preparation_content", "magic_content", "services_content", "compiler_provenance" });
     _ = r.addTest(b.step("test-hq-launch", "Check the production HQ context entry point"), "tests/hq/launch.zig", &.{"hq"}, false);
     _ = r.addTest(b.step("test-hq-session", "Check the production HQ constructor"), "tests/hq/session.zig", &.{"hq_session"}, false);
 
     const canonical_test_deps: []const []const u8 = &.{ "battle", "event_runtime", "field", "field_actors", "field_dialogue", "field_events", "journey", "journey_boot", "journey_content", "opening_data", "party_content", "party_data", "party_session", "pause_menu", "zon_load" };
-    for ([_][]const u8{
+    r.addTests(campaign_test, &.{
         "tests/canonical_battle.zig",
         "tests/canonical_field_actors.zig",
         "tests/canonical_field_events.zig",
@@ -797,9 +722,7 @@ pub fn build(b: *std.Build) !void {
         "tests/canonical_services.zig",
         "tests/canonical_story.zig",
         "tests/canonical_travel.zig",
-    }) |domain| {
-        _ = r.addTest(campaign_test, domain, canonical_test_deps, false);
-    }
+    }, canonical_test_deps, false);
 
     const replay_step = b.step("replay-campaign", "Play New Game through both endings on the existing package");
     const full_replay = r.addTest(replay_step, "tests/campaign_replay.zig", canonical_test_deps, false);

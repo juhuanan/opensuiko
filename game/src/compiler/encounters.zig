@@ -1,6 +1,7 @@
 const std = @import("std");
 const content = @import("encounter_content");
 const identity = @import("identity.zig");
+const ps1_reader = @import("ps1_reader.zig");
 const zon = @import("zon_fmt.zig");
 
 const base = 0x80080000;
@@ -45,15 +46,14 @@ fn catalogEntry(entries: []const CatalogEntry, path: []const u8) !CatalogEntry {
 }
 
 fn read(comptime T: type, data: []const u8, offset: usize) !T {
-    const size = @sizeOf(T);
-    if (offset > data.len or size > data.len - offset) return error.TruncatedEncounterSource;
-    return std.mem.readInt(T, data[offset..][0..size], .little);
+    return ps1_reader.readInt(T, data, offset) catch error.TruncatedEncounterSource;
 }
 
 fn pointer(data: []const u8, offset: usize) !usize {
-    const address = try read(u32, data, offset);
-    if (address < base or address - base >= data.len) return error.InvalidEncounterPointer;
-    return address - base;
+    return ps1_reader.pointer(data, offset, base) catch |err| switch (err) {
+        error.SourceShort => error.TruncatedEncounterSource,
+        error.PointerOutsideSource => error.InvalidEncounterPointer,
+    };
 }
 
 fn decodeRecord(data: []const u8, record: usize, roster: usize, roster_count: u32, selector: u8) !content.Encounter {
