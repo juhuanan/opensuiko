@@ -6,12 +6,10 @@ const ps1 = @import("ps1_release.zig");
 const seed = @import("new_game_seed.zig");
 const zon = @import("zon_fmt.zig");
 
-pub fn main(init: std.process.Init) !void {
-    const arena = init.arena.allocator();
+pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []const u8) !void {
     const io = init.io;
-    const args = try init.minimal.args.toSlice(arena);
-    const selecting = args.len == 3 and std.mem.eql(u8, args[1], "--select");
-    if (!selecting and args.len != 1) return error.ExpectedOptionalSelectAndReceiptPath;
+    const selecting = args.len == 2 and std.mem.eql(u8, args[0], "--select");
+    if (!selecting and args.len != 0) return error.ExpectedOptionalSelectAndReceiptPath;
     const ctx: disc.Context = .{ .io = io, .allocator = arena, .environ = init.environ_map };
     var image = if (selecting) try disc.resolveRaw(ctx, null) else try disc.resolve(ctx, null);
     defer image.close(io);
@@ -40,7 +38,7 @@ pub fn main(init: std.process.Init) !void {
     if (!selecting) return stdout.writeStreamingAll(io, receipt);
     const cwd = std.Io.Dir.cwd();
     const path = try cwd.realPathFileAlloc(io, image.path, arena);
-    const file = try cwd.createFile(io, args[2], .{ .exclusive = true });
+    const file = try cwd.createFile(io, args[1], .{ .exclusive = true });
     defer file.close(io);
     try file.writeStreamingAll(io, receipt);
     std.log.info("Building native package from {t} ({s})", .{ profile.?.id, path });

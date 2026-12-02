@@ -18,13 +18,17 @@ const zon = @import("zon_fmt.zig");
 pub fn main(init: std.process.Init) !void {
     const allocator = init.arena.allocator();
     const args = try init.minimal.args.toSlice(allocator);
-    if (args.len < 3 or args.len > 4) return error.ExpectedModeNewCandidateDirectoryAndOptionalDisc;
+    return run(init, allocator, args[1..]);
+}
+
+pub fn run(init: std.process.Init, allocator: std.mem.Allocator, args: []const []const u8) !void {
+    if (args.len < 2 or args.len > 3) return error.ExpectedModeNewCandidateDirectoryAndOptionalDisc;
     const io = init.io;
     const cwd = std.Io.Dir.cwd();
-    const output = try cli_paths.resolveCandidate(io, allocator, args[2], &.{ "../kit/work/accepted", "../kit/work/build/canonical" });
+    const output = try cli_paths.resolveCandidate(io, allocator, args[1], &.{ "../kit/work/accepted", "../kit/work/build/canonical" });
     const ctx: disc.Context = .{ .io = io, .allocator = allocator, .environ = init.environ_map };
-    const source = if (args.len == 4) args[3] else null;
-    const mode = std.meta.stringToEnum(enum { title, str, str_attract, movies, ui, portraits, faces, ending }, args[1]) orelse return error.UnknownUiMediaMode;
+    const source = if (args.len == 3) args[2] else null;
+    const mode = std.meta.stringToEnum(enum { title, str, str_attract, movies, ui, portraits, faces, ending }, args[0]) orelse return error.UnknownUiMediaMode;
     var image = if (mode == .str or mode == .movies) try disc.resolveRaw(ctx, source) else try disc.resolve(ctx, source);
     defer image.close(io);
     const entries = try catalog.readCatalog(io, allocator, &image);

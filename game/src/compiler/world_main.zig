@@ -13,22 +13,20 @@ const world = @import("world_package.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 
-pub fn main(init: std.process.Init) !void {
+pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []const u8) !void {
     const io = init.io;
-    const arena = init.arena.allocator();
-    const args = try init.minimal.args.toSlice(arena);
-    if (args.len != 5 and args.len != 6) return error.ExpectedRootUpstreamAtlasOutputAndOptionalDisc;
+    if (args.len != 4 and args.len != 5) return error.ExpectedRootUpstreamAtlasOutputAndOptionalDisc;
     const cwd = std.Io.Dir.cwd();
-    const repo = try cwd.openDir(io, args[1], .{});
+    const repo = try cwd.openDir(io, args[0], .{});
     defer repo.close(io);
-    const upstream = try cwd.openDir(io, args[2], .{});
+    const upstream = try cwd.openDir(io, args[1], .{});
     defer upstream.close(io);
-    const path = try candidatePath(io, arena, args[1], args[2], args[4]);
-    var image = try disc.resolve(.{ .io = io, .allocator = arena, .environ = init.environ_map }, if (args.len == 6) args[5] else null);
+    const path = try candidatePath(io, arena, args[0], args[1], args[3]);
+    var image = try disc.resolve(.{ .io = io, .allocator = arena, .environ = init.environ_map }, if (args.len == 5) args[4] else null);
     defer image.close(io);
     const entries = try catalog.readCatalog(io, arena, &image);
-    const atlas_bytes = try read(io, arena, cwd, args[3]);
-    const is_png = std.mem.endsWith(u8, args[3], ".png");
+    const atlas_bytes = try read(io, arena, cwd, args[2]);
+    const is_png = std.mem.endsWith(u8, args[2], ".png");
     const height: u32 = if (is_png and atlas_bytes.len >= 24) std.mem.readInt(u32, atlas_bytes[20..24], .big) else @intCast(atlas_bytes.len / (4096 * 4));
     if (height != 3572 and height != 4096) return error.InvalidWorldAtlasBytes;
     const pixels = if (is_png)

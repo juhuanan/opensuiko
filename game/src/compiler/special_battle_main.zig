@@ -8,22 +8,20 @@ const war_visual = @import("war_visual.zig");
 const war_text = @import("war_text.zig");
 const war_package = @import("war_package.zig");
 
-pub fn main(init: std.process.Init) !void {
-    const allocator = init.arena.allocator();
-    const args = try init.minimal.args.toSlice(allocator);
-    if (args.len < 3 or args.len > 4) return error.ExpectedModeNewCandidateDirectoryAndOptionalDisc;
+pub fn run(init: std.process.Init, allocator: std.mem.Allocator, args: []const []const u8) !void {
+    if (args.len < 2 or args.len > 3) return error.ExpectedModeNewCandidateDirectoryAndOptionalDisc;
     const io = init.io;
     const cwd = std.Io.Dir.cwd();
-    const output = args[2];
+    const output = args[1];
     const mode = std.meta.stringToEnum(enum {
         @"duel-presentation",
         @"war-rules",
         @"war-visual-witness",
         @"war-text-witness",
         @"war-package",
-    }, args[1]) orelse return error.UnknownSpecialBattleCandidateMode;
+    }, args[0]) orelse return error.UnknownSpecialBattleCandidateMode;
 
-    var image = try disc.resolve(.{ .io = io, .allocator = allocator, .environ = init.environ_map }, if (args.len == 4) args[3] else null);
+    var image = try disc.resolve(.{ .io = io, .allocator = allocator, .environ = init.environ_map }, if (args.len == 3) args[2] else null);
     defer image.close(io);
 
     switch (mode) {

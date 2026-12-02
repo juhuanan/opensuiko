@@ -411,7 +411,7 @@ fn checkStageAdmission(arena: Allocator, primary: []const u8) !void {
         return error.ChangedVikiAdmission;
 }
 
-fn vikiPacket(arena: Allocator, packet: *Viki, content: teleport.Catalogue, main: []const u8, file_entries: []const catalog.CatalogEntry, primary: []const u8) !void {
+fn vikiPacket(arena: Allocator, packet: *Viki, content: teleport.Catalogue, main: []const u8, file_entries: []const catalog.CatalogEntry, primary: []const u8, stage_hashes: [teleport.stages.len][]const u8) !void {
     if (!std.mem.eql(u8, packet.schema, schema_viki)) return error.InvalidTeleportQualification;
     const n = content.viki.len;
     try checkWords(packet.widget.words, primary, 0x80010000);
@@ -426,11 +426,11 @@ fn vikiPacket(arena: Allocator, packet: *Viki, content: teleport.Catalogue, main
             .file = entry.path,
             .lba = @intCast(entry.lba),
             .size = @intCast(entry.size),
-            .sha256 = stage.sha256,
+            .sha256 = stage_hashes[i],
         };
         if (i > 0) witnesses[i - 1] = .{
             .file = entry.path,
-            .sha256 = stage.sha256,
+            .sha256 = stage_hashes[i],
             .table_offset = @intCast(stage.records),
             .table_address = try hex(@intCast(0x80010000 + stage.records), arena),
             .labels_offset = @intCast(stage.labels),
@@ -687,9 +687,17 @@ pub fn compile(io: std.Io, arena: Allocator, image: *disc.Image, entries: []cons
     const main = try catalog.loadMain(io, arena, image, entries);
     const entry = try catalog.findEntry(entries, teleport.stages[0].path);
     const primary = try image.extract(io, arena, entry.lba, entry.size);
+    var stage_hashes: [teleport.stages.len][]const u8 = undefined;
+    for (teleport.stages, 0..) |stage, i| {
+        const data = if (i == 0) primary else blk: {
+            const stage_entry = try catalog.findEntry(entries, stage.path);
+            break :blk try image.extract(io, arena, stage_entry.lba, stage_entry.size);
+        };
+        stage_hashes[i] = try arena.dupe(u8, &catalog.sha256Hex(data));
+    }
     var viki = try nav.parseWire(Viki, arena, viki_qualification);
     var mirror = try nav.parseWire(Mirror, arena, mirror_qualification);
-    try vikiPacket(arena, &viki, content, main.body, entries, primary);
+    try vikiPacket(arena, &viki, content, main.body, entries, primary, stage_hashes);
     try mirrorPacket(arena, &mirror, content, main, primary);
     return .{
         .viki = try zon.stringifyCompactAlloc(arena, viki),

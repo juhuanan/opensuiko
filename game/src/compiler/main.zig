@@ -57,6 +57,30 @@ const Fixture = struct {
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
+    if (args.len >= 2) {
+        const sub = args[1];
+        if (std.mem.eql(u8, sub, "gameplay")) return @import("gameplay_main.zig").run(init, arena, args[2..]);
+        if (std.mem.eql(u8, sub, "world-layer")) return @import("world_main.zig").run(init, arena, args[2..]);
+        if (std.mem.eql(u8, sub, "ui-media")) return @import("ui_media_main.zig").run(init, arena, args[2..]);
+        if (std.mem.eql(u8, sub, "war-audio")) return @import("war_playback.zig").run(init, args[2..]);
+        if (std.mem.eql(u8, sub, "inspect-disc")) return @import("package_disc.zig").run(init, arena, args[2..]);
+        if (std.mem.eql(u8, sub, "audit-field-destinations")) return @import("field_destinations.zig").run(init, arena, args[2..]);
+        if (std.mem.eql(u8, sub, "duel-presentation") or
+            std.mem.eql(u8, sub, "war-rules") or
+            std.mem.eql(u8, sub, "war-visual-witness") or
+            std.mem.eql(u8, sub, "war-text-witness") or
+            std.mem.eql(u8, sub, "war-package"))
+        {
+            return @import("special_battle_main.zig").run(init, arena, args[1..]);
+        }
+        if (std.mem.eql(u8, sub, "--field") or
+            std.mem.eql(u8, sub, "--field-blockers") or
+            std.mem.eql(u8, sub, "--dialogue") or
+            std.mem.eql(u8, sub, "--bind-japanese-dialogue"))
+        {
+            return @import("field_main.zig").run(init, arena, args[1..]);
+        }
+    }
     const inspect_inn = args.len >= 2 and std.mem.eql(u8, args[1], "--inspect-inn");
     if (inspect_inn or (args.len >= 2 and std.mem.eql(u8, args[1], "--disc"))) {
         if (args.len > 3) return error.InvalidArguments;
@@ -107,7 +131,6 @@ pub fn main(init: std.process.Init) !void {
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--canonical-audio")) {
         return compileCanonicalAudioFromDisc(init, arena, args[2..]);
     }
-    if (args.len >= 2 and (std.mem.eql(u8, args[1], "--field") or std.mem.eql(u8, args[1], "--field-blockers"))) return @import("field_main.zig").run(init, arena, args);
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--room-art")) {
         return compileRoomArtFromDisc(init, arena, args[2..]);
     }

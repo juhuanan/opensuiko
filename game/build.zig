@@ -176,16 +176,7 @@ pub fn build(b: *std.Build) !void {
     };
     r.mods.put(b.allocator, "raylib", raylib.module("raylib")) catch @panic("OOM");
 
-    const special_battle_compiler = r.addHostExe("suikoden-special-battle-compiler", "src/compiler/special_battle_main.zig", &.{});
     r.addData("war_sound", b.path("src/war_sound.zig"));
-    _ = r.addHostTool("compile-war-audio", "Export war music and sound effects to WAV", "suikoden-war-audio", "src/compiler/war_playback.zig", &.{"war_sound"});
-    for ([_][3][]const u8{
-        .{ "compile-war-package", "Compile all war assets into a fresh candidate directory", "war-package" },
-        .{ "compile-duel-presentation", "Compile duel rules and presentation into a fresh candidate directory", "duel-presentation" },
-        .{ "compile-war-rules", "Compile the nine war scenarios into a fresh candidate directory", "war-rules" },
-        .{ "verify-war-visual", "Emit a war visual decoder witness for the independent parity gate", "war-visual-witness" },
-        .{ "verify-war-text", "Emit a war text decoder witness for the independent parity gate", "war-text-witness" },
-    }) |spec| r.addRunStep(spec[0], spec[1], special_battle_compiler, spec[2]);
 
     // Opt in with an explicit build input so the disc bytes participate in
     // the generator's cache key. No host compiler import points back at the
@@ -193,24 +184,6 @@ pub fn build(b: *std.Build) !void {
     const war_disc = b.option(std.Build.LazyPath, "war-disc", "Build runtime war assets from this disc image");
     const package_content = b.option(std.Build.LazyPath, "package-content", "Embed Journey rules and war resources from this native content package");
     if (war_disc != null and package_content != null) @panic("Select one war content source");
-    const war_assets_dir = if (war_disc) |disc_path| dir: {
-        const generate = b.addRunArtifact(special_battle_compiler);
-        generate.addArg("war-package");
-        const output = generate.addOutputDirectoryArg2("war-candidate", .{ .suffix = "/generated" });
-        generate.addFileArg(disc_path);
-        break :dir output.path(b, "generated/war");
-    } else if (package_content) |content| dir: {
-        const files = b.addWriteFiles();
-        inline for (.{ "resources.bin", "resources.zon", "scenarios.zon", "content_manifest.zon" }) |name|
-            _ = files.addCopyFile(content.path(b, "war/" ++ name), name);
-        _ = files.add("resources.zig", @embedFile("src/war/packaged_resources.zig"));
-        inline for (.{ "scenarios.zig", "content_manifest.zig" }) |name|
-            _ = files.addCopyFile(b.path("assets/war/" ++ name), name);
-        break :dir files.getDirectory();
-    } else b.path("assets/war");
-    r.addData("war_data", war_assets_dir.path(b, "resources.zig"));
-    r.addData("war_scenarios_data", war_assets_dir.path(b, "scenarios.zig"));
-    r.addData("war_manifest_data", war_assets_dir.path(b, "content_manifest.zig"));
 
     const receipt = b.addWriteFiles();
     if (package_content) |content| {
@@ -349,6 +322,48 @@ pub fn build(b: *std.Build) !void {
     r.bind("owner_state_hq", "hq_state");
     r.bind("palace_fade", "fade");
 
+    const compiler = r.addHostExe("suikoden-compiler", "src/compiler/main.zig", &.{
+        "battle_camera_content",
+        "compiler_provenance",
+        "field",
+        "field_ast",
+        "field_events",
+        "zon_load",
+        "scene_population",
+        "event_runtime",
+        "route_coordinates",
+        "inn_content",
+        "encounter_content",
+        "character_content",
+        "item_tables_content",
+        "growth_content",
+        "magic_content",
+        "preparation_content",
+        "services_content",
+        "dice_presentation",
+        "audio_route",
+        "war_sound",
+    });
+
+    const war_assets_dir = if (war_disc) |disc_path| dir: {
+        const generate = b.addRunArtifact(compiler);
+        generate.addArg("war-package");
+        const output = generate.addOutputDirectoryArg2("war-candidate", .{ .suffix = "/generated" });
+        generate.addFileArg(disc_path);
+        break :dir output.path(b, "generated/war");
+    } else if (package_content) |content| dir: {
+        const files = b.addWriteFiles();
+        inline for (.{ "resources.bin", "resources.zon", "scenarios.zon", "content_manifest.zon" }) |name|
+            _ = files.addCopyFile(content.path(b, "war/" ++ name), name);
+        _ = files.add("resources.zig", @embedFile("src/war/packaged_resources.zig"));
+        inline for (.{ "scenarios.zig", "content_manifest.zig" }) |name|
+            _ = files.addCopyFile(b.path("assets/war/" ++ name), name);
+        break :dir files.getDirectory();
+    } else b.path("assets/war");
+    r.addData("war_data", war_assets_dir.path(b, "resources.zig"));
+    r.addData("war_scenarios_data", war_assets_dir.path(b, "scenarios.zig"));
+    r.addData("war_manifest_data", war_assets_dir.path(b, "content_manifest.zig"));
+
     const top_modules = [_]ModSpec{
         .{ "hq", "src/hq/root.zig", &.{ "owner_state_hq", "battle", "field", "party_session", "event_runtime", "scene_population", "validation", "campaign_policies", "optional_game_contracts", "hq_data", "zon_load" } },
         .{ "platform_recovery", "src/platform_recovery/root.zig", &.{ "pause_menu", "field_audio", "field", "zon_load" } },
@@ -392,7 +407,6 @@ pub fn build(b: *std.Build) !void {
     if (r.test_file == null and r.test_filter == null) test_step.dependOn(&journey_exe.step);
 
     _ = r.addHostTool("prepare-layout", "Ensure local work directories and compatibility aliases", "prepare-layout", "src/prepare_layout.zig", &.{});
-    _ = r.addHostTool("inspect-disc", "Identify the selected PS1 source for native packaging", "suikoden-package-disc", "src/compiler/package_disc.zig", &.{});
     _ = r.addHostTool("compile-party-package", "Compile the party catalogue and ownership bindings to package ZON", "suikoden-party-package", "src/compiler/party_package_main.zig", &.{ "party_content", "character_content", "item_tables_content", "preparation_content" });
     _ = r.addHostTool("bundle-macos", "Assemble, sign and verify a private macOS candidate", "suikoden-bundle-macos", "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" });
     _ = r.addTest(test_step, "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" }, false);
@@ -637,34 +651,11 @@ pub fn build(b: *std.Build) !void {
 
     compiler_tests.dependOn(gameplay_tests);
 
-    const inn_compiler = r.addHostExe("suikoden-compiler", "src/compiler/main.zig", &.{
-        "battle_camera_content",
-        "compiler_provenance",
-        "field",
-        "field_ast",
-        "field_events",
-        "zon_load",
-        "scene_population",
-        "event_runtime",
-        "route_coordinates",
-        "inn_content",
-        "encounter_content",
-        "character_content",
-        "item_tables_content",
-        "growth_content",
-        "magic_content",
-        "preparation_content",
-        "dice_presentation",
-        "audio_route",
-    });
-    const run_inn_compiler = b.addRunArtifact(inn_compiler);
-    run_inn_compiler.addPassthruArgs();
-    b.step("build-native-compiler", "Compile the native extractor without running it").dependOn(&inn_compiler.step);
+    const run_compiler = b.addRunArtifact(compiler);
+    run_compiler.addPassthruArgs();
+    b.step("build-native-compiler", "Compile the native extractor without running it").dependOn(&compiler.step);
 
-    _ = r.addHostTool("audit-field-destinations", "Check original field and world destinations against a native package", "audit-field-destinations", "src/compiler/field_destinations.zig", &.{ "zon_load", "event_runtime" });
     _ = r.addTest(compiler_tests, "src/compiler/field_destinations.zig", &.{ "zon_load", "event_runtime" }, false);
-
-    _ = r.addHostTool("compile-field", "Compile the qualified field-event packet from the disc and decoded art", "suikoden-field-compiler", "src/compiler/field_main.zig", &.{ "field", "field_events", "scene_population", "event_runtime", "route_coordinates", "zon_load" });
 
     for ([_][2][]const u8{
         .{ "compile-inn", "Compile inn rules to ZON from the disc or an extracted overlay; also gates --verify-disc/--verify-lzss" },
@@ -691,9 +682,23 @@ pub fn build(b: *std.Build) !void {
         .{ "compile-battle-unites", "Compile Unite attack data from the disc to unites.zon" },
         .{ "compile-encounters", "Compile or inspect candidate world encounter ZON" },
         .{ "compile-battle-sections", "Inspect native 04_PLAY battle sections and BATTLE.BIN blobs" },
-    }) |spec| b.step(spec[0], spec[1]).dependOn(&run_inn_compiler.step);
+        .{ "compile-field", "Compile the qualified field-event packet from the disc and decoded art" },
+    }) |spec| b.step(spec[0], spec[1]).dependOn(&run_compiler.step);
 
-    _ = r.addHostTool("compile-ui-media", "Compile UI or cinematic resources into a fresh candidate", "suikoden-ui-media-compiler", "src/compiler/ui_media_main.zig", &.{"character_content"});
+    for ([_][3][]const u8{
+        .{ "compile-war-package", "Compile all war assets into a fresh candidate directory", "war-package" },
+        .{ "compile-duel-presentation", "Compile duel rules and presentation into a fresh candidate directory", "duel-presentation" },
+        .{ "compile-war-rules", "Compile the nine war scenarios into a fresh candidate directory", "war-rules" },
+        .{ "verify-war-visual", "Emit a war visual decoder witness for the independent parity gate", "war-visual-witness" },
+        .{ "verify-war-text", "Emit a war text decoder witness for the independent parity gate", "war-text-witness" },
+        .{ "compile-war-audio", "Export war music and sound effects to WAV", "war-audio" },
+        .{ "inspect-disc", "Identify the selected PS1 source for native packaging", "inspect-disc" },
+        .{ "audit-field-destinations", "Check original field and world destinations against a native package", "audit-field-destinations" },
+        .{ "compile-ui-media", "Compile UI or cinematic resources into a fresh candidate", "ui-media" },
+        .{ "compile-world-layer", "Compile canonical world geography and travel layer into a fresh candidate", "world-layer" },
+        .{ "compile-gameplay", "Compile canonical character, item, growth, preparation, magic, catalogue, ledger and service data from the disc", "gameplay" },
+    }) |spec| r.addRunStep(spec[0], spec[1], compiler, spec[2]);
+
     const ui_media_tests = b.step("test-ui-media", "Run focused native UI/media decoder tests");
     r.addTests(ui_media_tests, &.{
         "src/compiler/title_art.zig",
@@ -704,9 +709,6 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/ending_source.zig",
     }, &.{}, false);
     compiler_tests.dependOn(ui_media_tests);
-
-    _ = r.addHostTool("compile-world-layer", "Compile canonical world geography and travel layer into a fresh candidate", "suikoden-world-compiler", "src/compiler/world_main.zig", &.{});
-    _ = r.addHostTool("compile-gameplay", "Compile canonical character, item, growth, preparation, magic, catalogue, ledger and service data from the disc", "suikoden-gameplay-compiler", "src/compiler/gameplay_main.zig", &.{ "inn_content", "character_content", "item_tables_content", "growth_content", "preparation_content", "magic_content", "services_content", "compiler_provenance" });
     _ = r.addTest(b.step("test-hq-launch", "Check the production HQ context entry point"), "tests/hq/launch.zig", &.{"hq"}, false);
     _ = r.addTest(b.step("test-hq-session", "Check the production HQ constructor"), "tests/hq/session.zig", &.{"hq_session"}, false);
 

@@ -9,35 +9,29 @@ const field_events = @import("field_events");
 const zon_fmt = @import("zon_fmt.zig");
 const zon_load = @import("zon_load");
 
-pub fn main(init: std.process.Init) !void {
-    const arena = init.arena.allocator();
-    const args = try init.minimal.args.toSlice(arena);
-    return run(init, arena, args);
-}
-
 pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []const u8) !void {
-    if (args.len == 5 and std.mem.eql(u8, args[1], "--bind-japanese-dialogue")) {
+    if (args.len == 4 and std.mem.eql(u8, args[0], "--bind-japanese-dialogue")) {
         const ctx: disc.Context = .{ .io = init.io, .allocator = arena, .environ = init.environ_map };
-        const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, args[3], arena, .limited(field_events.BattleRooms.max_bytes));
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, args[2], arena, .limited(field_events.BattleRooms.max_bytes));
         const source = try zon_load.parseWire(field_events.BattleRooms.Packet, arena, bytes, .{});
         defer source.deinit();
-        const pack = try @import("japanese_field_binding.zig").compile(ctx, args[2], source.value, bytes);
-        _ = try cli_paths.writeFileIfChanged(init.io, args[4], try zon_fmt.stringifyCompactAlloc(arena, pack));
+        const pack = try @import("japanese_field_binding.zig").compile(ctx, args[1], source.value, bytes);
+        _ = try cli_paths.writeFileIfChanged(init.io, args[3], try zon_fmt.stringifyCompactAlloc(arena, pack));
         return;
     }
-    if (args.len == 3 and std.mem.eql(u8, args[1], "--dialogue")) {
+    if (args.len == 2 and std.mem.eql(u8, args[0], "--dialogue")) {
         const ctx: disc.Context = .{ .io = init.io, .allocator = arena, .environ = init.environ_map };
         var image = try disc.resolve(ctx, null);
         defer image.close(ctx.io);
         const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
         const packet = try @import("japanese_dialogue.zig").compile(ctx.io, arena, &image, entries);
-        const result = try cli_paths.writeFileIfChanged(ctx.io, args[2], try zon_fmt.stringifyCompactAlloc(arena, packet));
-        std.log.info("{t} field dialogue from {d} overlays at {s}", .{ result, packet.overlays.len, args[2] });
+        const result = try cli_paths.writeFileIfChanged(ctx.io, args[1], try zon_fmt.stringifyCompactAlloc(arena, packet));
+        std.log.info("{t} field dialogue from {d} overlays at {s}", .{ result, packet.overlays.len, args[1] });
         return;
     }
-    if (args.len >= 3 and (std.mem.eql(u8, args[1], "--field") or std.mem.eql(u8, args[1], "--field-blockers"))) {
-        if (args.len > 5) return error.InvalidArguments;
-        return compileFieldFromDisc(init, arena, args[2], if (args.len >= 4) args[3] else null, if (args.len == 5) args[4] else null, std.mem.eql(u8, args[1], "--field-blockers"));
+    if (args.len >= 2 and (std.mem.eql(u8, args[0], "--field") or std.mem.eql(u8, args[0], "--field-blockers"))) {
+        if (args.len > 4) return error.InvalidArguments;
+        return compileFieldFromDisc(init, arena, args[1], if (args.len >= 3) args[2] else null, if (args.len == 4) args[3] else null, std.mem.eql(u8, args[0], "--field-blockers"));
     }
     return error.InvalidArguments;
 }

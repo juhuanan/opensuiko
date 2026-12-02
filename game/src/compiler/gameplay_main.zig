@@ -56,8 +56,7 @@ fn readCwdFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8, limit
     return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(limit));
 }
 
-pub fn main(init: std.process.Init) !void {
-    const arena = init.arena.allocator();
+pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []const u8) !void {
     var opts: Options = .{};
 
     const value_flags = [_]struct { []const u8, []const u8 }{
@@ -79,13 +78,15 @@ pub fn main(init: std.process.Init) !void {
         .{ "--all", "all_dir" },
     };
 
-    var args = try init.minimal.args.iterateAllocator(arena);
-    _ = args.next();
-    while (args.next()) |arg| {
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
         var matched = false;
         inline for (value_flags) |flag| {
             if (std.mem.eql(u8, arg, flag[0])) {
-                @field(opts, flag[1]) = args.next() orelse return error.InvalidArguments;
+                if (i + 1 >= args.len) return error.InvalidArguments;
+                i += 1;
+                @field(opts, flag[1]) = args[i];
                 matched = true;
                 break;
             }

@@ -378,12 +378,10 @@ fn blockedDockDoor(allocator: std.mem.Allocator, area: *const Area, cell: u8) !b
     return grid.cells[21 * grid.width + 16] == 0 and room.walkable[21 * grid.width + 16] == '0';
 }
 
-pub fn main(init: std.process.Init) !void {
-    const arena = init.arena.allocator();
-    const args = try init.minimal.args.toSlice(arena);
-    if (args.len != 2) return error.ExpectedPackageDirectory;
+pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []const u8) !void {
+    if (args.len != 1) return error.ExpectedPackageDirectory;
     const io = init.io;
-    const dir = try std.Io.Dir.cwd().openDir(io, args[1], .{});
+    const dir = try std.Io.Dir.cwd().openDir(io, args[0], .{});
     defer dir.close(io);
     const bytes = try dir.readFileAlloc(io, "room.zon", arena, .limited(64 * 1024 * 1024));
     const manifest = try zon.parseFromSlice(Manifest, init.gpa, bytes, .{ .ignore_unknown_fields = true });
