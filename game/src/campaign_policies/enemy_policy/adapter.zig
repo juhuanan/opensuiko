@@ -41,11 +41,11 @@ pub const front_below = policy_data.front_below;
 pub const money_cap = policy_data.money_cap;
 pub const money_rune = policy_data.money_rune;
 
-pub fn load(allocator: std.mem.Allocator) !std.json.Parsed(Packet) {
+pub fn load(allocator: std.mem.Allocator) !@import("zon_load").Parsed(Packet) {
     return policy_data.load(allocator, zon);
 }
 
-pub fn loadBytes(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub fn loadBytes(allocator: std.mem.Allocator, bytes: []const u8) !@import("zon_load").Parsed(Packet) {
     return policy_data.load(allocator, bytes);
 }
 

@@ -291,7 +291,9 @@ pub fn verifyAssetDigest(bytes: []const u8) !void {
     if (!std.mem.eql(u8, &hex, data.asset_sha256)) return error.ContentMismatch;
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Content) {
+pub const ParsedContent = @import("zon_load").Parsed(Content);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedContent {
     try verifyAssetDigest(bytes);
     const parsed = try @import("zon_load").document.parse(Content, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
     errdefer parsed.deinit();
@@ -299,7 +301,7 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Co
     return parsed;
 }
 
-pub fn loadEmbedded(allocator: std.mem.Allocator) !std.json.Parsed(Content) {
+pub fn loadEmbedded(allocator: std.mem.Allocator) !ParsedContent {
     return load(allocator, data.zon);
 }
 

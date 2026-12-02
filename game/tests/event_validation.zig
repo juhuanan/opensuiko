@@ -77,7 +77,7 @@ test "event asset lowering keeps serialized identity and resolves combat launch 
     };
     const source = reviewContent(&.{.{ .id = "p", .entry = .ordinary, .entity = 0, .trigger = .none, .commands = &commands }});
     const bytes = try std.json.Stringify.valueAlloc(memory, source, .{});
-    const loaded = try runtime.Content.load(allocator, bytes, .{ .allocate = .alloc_always });
+    const loaded = try runtime.Content.loadWire(allocator, bytes, .{});
     defer loaded.deinit();
     const program = loaded.value.program("p").?;
     try std.testing.expect(program.sameSource(source.programs[0]));

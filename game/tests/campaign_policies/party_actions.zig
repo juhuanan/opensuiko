@@ -125,7 +125,7 @@ const Mock = struct {
     }
 };
 
-fn load(allocator: std.mem.Allocator) !std.json.Parsed(packet.Content) {
+fn load(allocator: std.mem.Allocator) !packet.ParsedContent {
     return packet.loadEmbedded(allocator);
 }
 

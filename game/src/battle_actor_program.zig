@@ -1,6 +1,7 @@
 //! Actor-script control flow. The battle host owns animation, physics and effects;
 //! update animation before update(), then integrate movement and auxiliary effects.
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const Target = enum { self, owner };
 pub const Mask = struct { target: Target, bits: u16 };
@@ -87,9 +88,9 @@ pub const Packet = struct {
         return null;
     }
 };
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Packet) {
     if (bytes.len > 16 * 1024 * 1024) return error.InvalidActorPrograms;
-    const parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{});
+    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

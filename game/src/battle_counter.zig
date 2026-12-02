@@ -459,9 +459,9 @@ pub const Packet = struct {
         };
     }
 };
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Packet) {
     if (bytes.len > 16 * 1024 * 1024) return error.InvalidCounterBindings;
-    const parsed = try std.json.parseFromSlice(Packet, allocator, bytes, .{});
+    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
     return parsed;

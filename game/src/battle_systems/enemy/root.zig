@@ -58,11 +58,11 @@ pub const Outcome = union(enum) {
     blocked: Blocker,
 };
 
-pub fn load(allocator: std.mem.Allocator) !std.json.Parsed(Packet) {
+pub fn load(allocator: std.mem.Allocator) !@import("zon_load").Parsed(Packet) {
     return catalogue.load(allocator, zon);
 }
 
-pub fn loadBytes(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub fn loadBytes(allocator: std.mem.Allocator, bytes: []const u8) !@import("zon_load").Parsed(Packet) {
     return catalogue.load(allocator, bytes);
 }
 

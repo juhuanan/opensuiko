@@ -42,7 +42,7 @@ fn read(path: []const u8) ![]u8 {
     return std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, .limited(routes.max_json_bytes));
 }
 
-fn loadPacket(path: []const u8) !std.json.Parsed(routes.Packet) {
+fn loadPacket(path: []const u8) !routes.ParsedPacket {
     const bytes = try read(path);
     defer allocator.free(bytes);
     return routes.load(allocator, bytes);

@@ -66,7 +66,7 @@ pub const Contract = struct {
     policy: Policy = .{ .retain = &.{}, .clear = &.{}, .until_release = &.{} },
     blockers: []const Blocker = &.{},
 
-    pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Contract) {
+    pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !@import("zon_load").Parsed(Contract) {
         const parsed = try @import("zon_load").document.parse(Contract, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
         errdefer parsed.deinit();
         if (!std.mem.eql(u8, parsed.value.schema, schema_id)) return error.UnsupportedControlContract;

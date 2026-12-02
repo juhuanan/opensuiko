@@ -2,6 +2,7 @@
 //! item, rune and profile has an explicit, compatible runtime representation.
 const std = @import("std");
 const validation = @import("validation");
+const zon_load = @import("zon_load");
 const character_domain = @import("character");
 const items = @import("game_state").items;
 
@@ -48,26 +49,29 @@ pub fn validateBindings(value: OwnershipBindings) !void {
         !std.mem.eql(u8, value.ted.display_name, "??????") or !value.ted.locked) return error.InvalidBindings;
 }
 
+pub const ParsedBindings = zon_load.Parsed(OwnershipBindings);
+pub const ParsedCatalogue = zon_load.Parsed(Catalogue);
+
 /// The binding digest covers the exact D file bytes; its roster hash covers the
 /// exact B file bytes. C's canonical-JSON hashes are a separate host check.
-pub fn decodeBindings(allocator: std.mem.Allocator, bytes: []const u8, roster_bytes: []const u8) !std.json.Parsed(OwnershipBindings) {
+pub fn decodeBindings(allocator: std.mem.Allocator, bytes: []const u8, roster_bytes: []const u8) !ParsedBindings {
     if (bytes.len > 64 * 1024 or roster_bytes.len > 1024 * 1024) return error.CatalogueTooLarge;
     var hash: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &hash, .{});
     if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), binding_digest)) return error.InvalidBindings;
-    const parsed = try std.json.parseFromSlice(OwnershipBindings, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const parsed = try zon_load.parseWire(OwnershipBindings, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     std.crypto.hash.sha2.Sha256.hash(roster_bytes, &hash, .{});
-    const expected_roster = if (try @import("zon_load").wireFormat(roster_bytes) == .zon) "89459d8adf438d2750f80ff01cfaaf9b66b93167515b92180ebcbbcf46780e9d" else parsed.value.roster_content_sha256;
+    const expected_roster = if (try zon_load.wireFormat(roster_bytes) == .zon) "89459d8adf438d2750f80ff01cfaaf9b66b93167515b92180ebcbbcf46780e9d" else parsed.value.roster_content_sha256;
     if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), expected_roster)) return error.InvalidBindings;
     try validateBindings(parsed.value);
     return parsed;
 }
 pub const Materialized = character_domain.OwnedCharacter;
 
-pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Catalogue) {
+pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !ParsedCatalogue {
     if (bytes.len > 1024 * 1024) return error.CatalogueTooLarge;
-    const parsed = try @import("zon_load").document.parse(Catalogue, allocator, bytes, .{ .ignore_unknown_fields = true });
+    const parsed = try zon_load.document.parse(Catalogue, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
     try validateCatalogue(parsed.value);
     return parsed;

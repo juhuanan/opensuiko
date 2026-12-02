@@ -1,5 +1,6 @@
 const std = @import("std");
 const validation = @import("validation");
+const zon_load = @import("zon_load");
 const field = @import("field");
 const dialogue = @import("field_dialogue");
 const font = @import("ui_font");
@@ -104,9 +105,9 @@ pub fn followers(scene: anytype, art: ?Art, camera: field.CameraOffset) !Followe
     return result;
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Art) {
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Art) {
     if (bytes.len > 128 * 1024) return error.InvalidFieldDialogueArt;
-    return std.json.parseFromSlice(Art, allocator, bytes, .{ .allocate = .alloc_always });
+    return zon_load.parseWire(Art, allocator, bytes, .{});
 }
 
 // shortcut: project the existing prototype field camera into the source UI viewport; canonical field camera integration is separate.

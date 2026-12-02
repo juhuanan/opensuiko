@@ -115,9 +115,9 @@ const VectorFile = struct {
 };
 
 const Packets = struct {
-    manifest: std.json.Parsed(control_draws_mod.draws.Manifest),
+    manifest: control_draws_mod.ParsedManifest,
     resources: control_draws_mod.Resources,
-    vectors: std.json.Parsed(VectorFile),
+    vectors: @import("zon_load").Parsed(VectorFile),
 };
 
 fn loadPackets() !Packets {

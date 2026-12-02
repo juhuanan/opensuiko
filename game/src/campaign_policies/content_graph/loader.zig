@@ -18,6 +18,7 @@
 
 const std = @import("std");
 const validation = @import("validation");
+const zon_load = @import("zon_load");
 pub const schema = @import("schema.zig");
 const digest = @import("digest.zig");
 
@@ -579,7 +580,7 @@ fn validateGraph(graph: *const schema.Graph) Error!u16 {
 
 pub const Content = struct {
     allocator: std.mem.Allocator,
-    parsed: std.json.Parsed(schema.Graph),
+    parsed: zon_load.Parsed(schema.Graph),
     refs: usize,
     exact_sha256: [64]u8,
     compatible: u16,
@@ -729,7 +730,7 @@ pub const Content = struct {
 
 pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !*Content {
     if (bytes.len > max_graph_bytes) return error.GraphTooLarge;
-    var parsed = try std.json.parseFromSlice(schema.Graph, allocator, bytes, .{ .allocate = .alloc_always });
+    var parsed = try zon_load.parseWire(schema.Graph, allocator, bytes, .{});
     errdefer parsed.deinit();
     const compatible = try validateGraph(&parsed.value);
 

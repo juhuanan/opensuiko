@@ -279,7 +279,7 @@ fn validHex(value: []const u8, length: usize) !void {
     if (!validation.isHex(value, length)) return error.InvalidCataloguePin;
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !@import("zon_load").Parsed(Packet) {
     const parsed = try @import("zon_load").document.parse(Packet, allocator, bytes, .{
         .allocate = .alloc_always,
         .ignore_unknown_fields = true,

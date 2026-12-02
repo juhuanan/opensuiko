@@ -39,15 +39,17 @@ pub const DrawState = draws.State;
 pub const Entry = draws.Entry;
 pub const Kind = draws.Kind;
 
+pub const ParsedManifest = @import("zon_load").Parsed(draws.Manifest);
+
 /// Parse the embedded qualified-resource manifest.  The returned `Parsed` owns
 /// the strings the `Resources` table borrows, so the caller keeps it alive for
 /// the lifetime of the plan/state it produces.
-pub fn loadManifest(allocator: std.mem.Allocator) !std.json.Parsed(draws.Manifest) {
+pub fn loadManifest(allocator: std.mem.Allocator) !ParsedManifest {
     return @import("zon_load").document.parse(draws.Manifest, allocator, data.logical_draws_zon, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
 }
 
 /// Parse the embedded control contract.
-pub fn loadContract(allocator: std.mem.Allocator) !std.json.Parsed(contract.Contract) {
+pub fn loadContract(allocator: std.mem.Allocator) !@import("zon_load").Parsed(contract.Contract) {
     return contract.Contract.load(allocator, data.control_contract_zon);
 }
 

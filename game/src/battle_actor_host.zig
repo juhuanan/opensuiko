@@ -41,13 +41,6 @@ pub const Resources = struct {
         }
     }
 };
-pub fn loadResources(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Resources) {
-    if (bytes.len > 16 * 1024 * 1024) return error.InvalidActorAnimations;
-    const parsed = try std.json.parseFromSlice(Resources, allocator, bytes, .{});
-    errdefer parsed.deinit();
-    try parsed.value.validate();
-    return parsed;
-}
 pub const Palette = union(enum) { resource: void, shared: u8 };
 const PaletteCycleState = struct { index: u2 = 0, remaining: u16 };
 pub const BlueTrail = struct {

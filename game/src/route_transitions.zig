@@ -318,7 +318,9 @@ pub fn validate(packet: Packet) !void {
     }
 }
 
-pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Packet) {
+pub const ParsedPacket = @import("zon_load").Parsed(Packet);
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPacket {
     if (bytes.len > max_json_bytes) return error.RouteContentTooLarge;
     const parsed = try @import("zon_load").document.parse(Packet, allocator, bytes, .{ .allocate = .alloc_always });
     errdefer parsed.deinit();

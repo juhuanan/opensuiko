@@ -53,7 +53,7 @@ fn parseWithScratch(comptime T: type, arena: std.mem.Allocator, scratch_allocato
     return std.json.parseFromValueLeaky(T, arena, try value(arena, &tree, .root, 0), options);
 }
 
-pub fn parse(comptime T: type, gpa: std.mem.Allocator, bytes: []const u8, options: std.json.ParseOptions) !std.json.Parsed(T) {
+pub fn parse(comptime T: type, gpa: std.mem.Allocator, bytes: []const u8, options: std.json.ParseOptions) !@import("zon_load.zig").Parsed(T) {
     const arena = try gpa.create(std.heap.ArenaAllocator);
     arena.* = .init(gpa);
     errdefer {

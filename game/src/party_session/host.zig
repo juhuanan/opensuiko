@@ -14,7 +14,7 @@ pub const Ledger = struct {
     shared: [7]?[]const u8 = @splat(null),
 };
 
-pub fn decodeCatalogue(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(party.catalogue.Catalogue) {
+pub fn decodeCatalogue(allocator: std.mem.Allocator, bytes: []const u8) !party.catalogue.ParsedCatalogue {
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
     if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), "32c43243829886c69de039789bb76cf3be1a630cfdb50fed5c19967bebeb948a")) return error.PartyCatalogueMismatch;

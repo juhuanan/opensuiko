@@ -2,6 +2,7 @@
 //! the caller's character rules. The host publishes changes after replay.
 const std = @import("std");
 const validation = @import("validation");
+const zon_load = @import("zon_load");
 const character = @import("character");
 const game_state = @import("game_state");
 const recruitment = @import("recruitment");
@@ -416,7 +417,7 @@ pub fn replay(rules: character.Rules, baseline: Snapshot, sources: Sources, tran
     return result;
 }
 
-pub fn decodeResult(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Result) {
+pub fn decodeResult(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Result) {
     if (bytes.len > 256 * 1024) return error.SaveTooLarge;
-    return std.json.parseFromSlice(Result, allocator, bytes, .{ .allocate = .alloc_always });
+    return zon_load.parseWire(Result, allocator, bytes, .{});
 }

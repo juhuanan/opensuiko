@@ -531,13 +531,6 @@ pub const Content = struct {
         return parsed;
     }
 
-    pub fn load(allocator: std.mem.Allocator, bytes: []const u8, options: std.json.ParseOptions) !std.json.Parsed(Content) {
-        var parsed = try std.json.parseFromSlice(Content, allocator, bytes, options);
-        errdefer parsed.deinit();
-        parsed.value = try parsed.value.prepare(parsed.arena.allocator());
-        return parsed;
-    }
-
     /// The caller owns the allocator and the serialized content backing these instructions.
     pub fn prepare(self: Content, allocator: std.mem.Allocator) !Content {
         try self.validate();

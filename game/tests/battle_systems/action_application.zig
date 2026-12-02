@@ -67,7 +67,7 @@ const Host = struct {
     }
 };
 
-fn loadContent(allocator: std.mem.Allocator) !std.json.Parsed(packet.Content) {
+fn loadContent(allocator: std.mem.Allocator) !packet.ParsedContent {
     return packet.load(allocator, apply_mod.data.zon);
 }
 
