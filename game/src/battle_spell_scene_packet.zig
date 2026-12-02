@@ -39,15 +39,9 @@ pub const Packet = struct {
     needle_burst: @FieldType(types.StatusIcon, "frames") = &.{},
 
     pub fn jsonStringify(self: Packet, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(Packet).@"struct".field_names) |name| {
-            const emit = if (comptime std.mem.eql(u8, name, "needle_burst")) self.needle_burst.len != 0 else if (comptime std.mem.eql(u8, name, "enemy_magic_art")) self.enemy_magic_art != null else if (comptime std.mem.eql(u8, name, "status_icons")) self.status_icons.len != 0 else if (comptime std.mem.eql(u8, name, "status_anchors")) self.status_anchors.len != 0 else if (comptime std.mem.eql(u8, name, "unite_scenes")) self.unite_scenes.len != 0 else if (comptime std.mem.eql(u8, name, "physical_white_poses")) self.physical_white_poses.len != 0 else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "physical_white_poses", "unite_scenes", "status_icons", "status_anchors", "enemy_magic_art", "needle_burst" },
+        });
     }
 
     pub fn reactionPose(self: Packet, id: []const u8) ?types.HurtPose {

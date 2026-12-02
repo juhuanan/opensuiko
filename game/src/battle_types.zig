@@ -1,5 +1,6 @@
 const character = @import("character");
 const std = @import("std");
+const zon_load = @import("zon_load");
 const field = @import("field");
 const battle_systems = @import("battle_systems");
 const battle_host_systems = battle_systems.host;
@@ -45,19 +46,7 @@ pub const FrontProjectileTiming = struct {
     owner_release_tick: u16,
     dodges: []const DodgeTiming = &.{},
     pub fn jsonStringify(self: FrontProjectileTiming, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(FrontProjectileTiming).@"struct".field_names) |name| {
-            if (comptime std.mem.eql(u8, name, "dodges")) {
-                if (self.dodges.len != 0) {
-                    try writer.objectField(name);
-                    try writer.write(self.dodges);
-                }
-            } else {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"dodges"} });
     }
 };
 pub const FrontProjectile = struct { actor: usize, target: usize, ticks: u16 = 0, target_released: bool = false, owner_released: bool = false, dodge_release: ?u16 = null, low_hp_target: bool = false };
@@ -78,34 +67,9 @@ pub const UniteTrack = struct {
     reaction_on_hit: bool = false,
 
     pub fn jsonStringify(self: UniteTrack, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(UniteTrack).@"struct".field_names) |name| {
-            if (comptime std.mem.eql(u8, name, "screen_offsets")) {
-                if (self.screen_offsets.len != 0) {
-                    try writer.objectField(name);
-                    try writer.write(self.screen_offsets);
-                }
-            } else if (comptime std.mem.eql(u8, name, "trail")) {
-                if (self.trail) |trail| {
-                    try writer.objectField(name);
-                    try writer.write(trail);
-                }
-            } else if (comptime std.mem.eql(u8, name, "start_after")) {
-                if (self.start_after != 0) {
-                    try writer.objectField(name);
-                    try writer.write(self.start_after);
-                }
-            } else if (comptime std.mem.eql(u8, name, "reaction_on_hit")) {
-                if (self.reaction_on_hit) {
-                    try writer.objectField(name);
-                    try writer.write(true);
-                }
-            } else {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "screen_offsets", "trail", "start_after", "reaction_on_hit" },
+        });
     }
 };
 pub const UniteScene = struct { record: u8, track: UniteTrack };
@@ -236,24 +200,9 @@ pub const Profile = struct {
     }
     pub fn jsonStringify(self: Profile, writer: anytype) !void {
         // Keep prior content/save identities when the new source policy is absent.
-        try writer.beginObject();
-        inline for (@typeInfo(Profile).@"struct".field_names) |member_field| {
-            if (comptime std.mem.eql(u8, member_field, "unite_scenes")) {
-                if (self.unite_scenes.len != 0) {
-                    try writer.objectField(member_field);
-                    try writer.write(self.unite_scenes);
-                }
-            } else if (comptime std.mem.eql(u8, member_field, "dodge") or std.mem.eql(u8, member_field, "revival_art") or std.mem.eql(u8, member_field, "item_art") or std.mem.eql(u8, member_field, "front_projectile") or std.mem.eql(u8, member_field, "other_affinity") or std.mem.eql(u8, member_field, "death_immune") or std.mem.eql(u8, member_field, "airborne") or std.mem.eql(u8, member_field, "effect_offset")) {
-                if (@field(self, member_field)) |value| {
-                    try writer.objectField(member_field);
-                    try writer.write(value);
-                }
-            } else {
-                try writer.objectField(member_field);
-                try writer.write(@field(self, member_field));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "dodge", "revival_art", "item_art", "front_projectile", "unite_scenes", "other_affinity", "death_immune", "airborne", "effect_offset" },
+        });
     }
 };
 
@@ -358,19 +307,9 @@ pub const PartyAttackTiming = struct {
         }
     }
     pub fn jsonStringify(self: PartyAttackTiming, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(PartyAttackTiming).@"struct".field_names) |name| {
-            if (comptime std.mem.eql(u8, name, "dodge_start_tick") or std.mem.eql(u8, name, "motion") or std.mem.eql(u8, name, "impacts") or std.mem.eql(u8, name, "critical_camera")) {
-                if (@field(self, name)) |value| {
-                    try writer.objectField(name);
-                    try writer.write(value);
-                }
-            } else {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "dodge_start_tick", "motion", "impacts", "critical_camera" },
+        });
     }
 };
 pub const ItemImpact = struct {
@@ -524,16 +463,7 @@ pub const UniteGraphic = struct {
     record: ?u8 = null,
     poses: []const UniteGraphicPose,
     pub fn jsonStringify(self: UniteGraphic, writer: anytype) !void {
-        try writer.beginObject();
-        try writer.objectField("id");
-        try writer.write(self.id);
-        if (self.record) |record| {
-            try writer.objectField("record");
-            try writer.write(record);
-        }
-        try writer.objectField("poses");
-        try writer.write(self.poses);
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"record"} });
     }
 };
 

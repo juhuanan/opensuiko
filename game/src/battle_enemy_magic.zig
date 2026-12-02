@@ -1,5 +1,6 @@
 //! Enemy magic callbacks use named state; the battle owns actors, HP, RNG and art.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const sin_cos = @import("battle_camera").sin_cos;
 
 pub const ClipKind = enum { flare, impact, projectile, golem_rock, golem_impact };
@@ -174,18 +175,7 @@ pub const AreaWorker = struct {
     rocks: ?GolemRocks = null,
 
     pub fn jsonStringify(self: AreaWorker, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (.{ "origin_offset", "target_z_offset", "art_prepare_updates", "damage_update", "cleanup_update", "sounds" }) |name| {
-            try writer.objectField(name);
-            try writer.write(@field(self, name));
-        }
-        inline for (.{ "line_pool", "beam", "waves", "rocks" }) |name| {
-            if (@field(self, name)) |value| {
-                try writer.objectField(name);
-                try writer.write(value);
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "line_pool", "beam", "waves", "rocks" } });
     }
 };
 pub const AreaKind = enum { sorcerer, siren, earth_golem };

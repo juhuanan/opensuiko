@@ -26,44 +26,9 @@ pub const Bundle = struct {
     enemy_regional: ?[]const host.RegionalBinding = null,
 
     pub fn jsonStringify(self: Bundle, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (.{ "schema", "programs", "animations", "unites" }) |name| {
-            try writer.objectField(name);
-            try writer.write(@field(self, name));
-        }
-        if (self.physical) |bindings| {
-            try writer.objectField("physical");
-            try writer.write(bindings);
-        }
-        if (self.counter) |bindings| {
-            try writer.objectField("counter");
-            try writer.write(bindings);
-        }
-        if (self.enemy_magic) |binding| {
-            try writer.objectField("enemy_magic");
-            try writer.write(binding);
-        }
-        if (self.commander) |binding| {
-            try writer.objectField("commander");
-            try writer.write(binding);
-        }
-        if (self.group_orders) |bindings| {
-            try writer.objectField("group_orders");
-            try writer.write(bindings);
-        }
-        if (self.enemy_wave) |binding| {
-            try writer.objectField("enemy_wave");
-            try writer.write(binding);
-        }
-        if (self.enemy_area_magic) |bindings| {
-            try writer.objectField("enemy_area_magic");
-            try writer.write(bindings);
-        }
-        if (self.enemy_regional) |bindings| {
-            try writer.objectField("enemy_regional");
-            try writer.write(bindings);
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "physical", "counter", "enemy_magic", "commander", "group_orders", "enemy_wave", "enemy_area_magic", "enemy_regional" },
+        });
     }
 
     pub fn regionalFor(self: Bundle, id: []const u8) ?*const host.RegionalBinding {

@@ -1,5 +1,6 @@
 //! Shared field actor motion, sprite clocks and event track playback.
 const std = @import("std");
+const zon_load = @import("zon_load");
 pub const Direction = enum {
     up,
     right,
@@ -22,15 +23,7 @@ pub const TrackCommand = struct {
     updates: ?u16 = null,
 
     pub fn jsonStringify(self: TrackCommand, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(TrackCommand).@"struct".field_names) |name| {
-            const include = if (comptime std.mem.eql(u8, name, "updates")) self.updates != null else true;
-            if (include) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"updates"} });
     }
 };
 pub const Track = struct { id: []const u8, actor: []const u8, commands: []const TrackCommand };
@@ -164,15 +157,7 @@ pub const TrackState = struct {
     saved_motion: u8,
 
     pub fn jsonStringify(self: TrackState, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(TrackState).@"struct".field_names) |name| {
-            const include = if (comptime std.mem.eql(u8, name, "hold_remaining")) self.hold_remaining != 0 else if (comptime std.mem.eql(u8, name, "hop_remaining")) self.hop_remaining != 0 else true;
-            if (include) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "hold_remaining", "hop_remaining" } });
     }
 
     pub fn start(track_data: Track, motion: u8) !TrackState {

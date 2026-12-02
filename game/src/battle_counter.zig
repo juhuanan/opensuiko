@@ -1,5 +1,6 @@
 //! Counter callbacks over the shared actor VM; gameplay owns eligibility, HP and KO.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const host = @import("battle_actor_host.zig");
 const vm = @import("battle_actor_program.zig");
 
@@ -47,16 +48,7 @@ pub const SelfProjectile = struct {
     position_z_q12: i32,
     camera: ?RangedCamera = null,
     pub fn jsonStringify(self: SelfProjectile, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (.{ "owner_program", "child_program", "animation", "position_z_q12" }) |name| {
-            try writer.objectField(name);
-            try writer.write(@field(self, name));
-        }
-        if (self.camera) |value| {
-            try writer.objectField("camera");
-            try writer.write(value);
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"camera"} });
     }
 };
 pub const MeleeEnemy = struct {
@@ -68,24 +60,7 @@ pub const MeleeEnemy = struct {
     projectile: ?SelfProjectile = null,
     vine_art: ?@import("battle_ivy.zig").Art = null,
     pub fn jsonStringify(self: MeleeEnemy, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (.{ "id", "attack_program", "hurt_program", "return_program" }) |name| {
-            try writer.objectField(name);
-            try writer.write(@field(self, name));
-        }
-        if (self.special) |value| {
-            try writer.objectField("special");
-            try writer.write(value);
-        }
-        if (self.projectile) |value| {
-            try writer.objectField("projectile");
-            try writer.write(value);
-        }
-        if (self.vine_art) |value| {
-            try writer.objectField("vine_art");
-            try writer.write(value);
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "special", "projectile", "vine_art" } });
     }
 };
 pub const PartyReaction = struct {
@@ -93,16 +68,7 @@ pub const PartyReaction = struct {
     response_program: []const u8,
     return_program: ?[]const u8 = null,
     pub fn jsonStringify(self: PartyReaction, writer: anytype) !void {
-        try writer.beginObject();
-        try writer.objectField("id");
-        try writer.write(self.id);
-        try writer.objectField("response_program");
-        try writer.write(self.response_program);
-        if (self.return_program) |program| {
-            try writer.objectField("return_program");
-            try writer.write(program);
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"return_program"} });
     }
 };
 pub const MeleeBindings = struct { enemies: []const MeleeEnemy, party_reactions: []const PartyReaction };
@@ -113,16 +79,7 @@ pub const PartyAttacker = struct {
     hurt_program: []const u8,
     critical_hurt_program: ?[]const u8 = null,
     pub fn jsonStringify(self: PartyAttacker, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (.{ "id", "attack_program", "return_program", "hurt_program" }) |name| {
-            try writer.objectField(name);
-            try writer.write(@field(self, name));
-        }
-        if (self.critical_hurt_program) |value| {
-            try writer.objectField("critical_hurt_program");
-            try writer.write(value);
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"critical_hurt_program"} });
     }
 };
 pub const RangedAttacker = PartyAttacker;
@@ -132,16 +89,7 @@ pub const RangedBindings = struct {
     dodges: []const PartyReaction,
     critical_camera: ?RangedCamera = null,
     pub fn jsonStringify(self: RangedBindings, writer: anytype) !void {
-        try writer.beginObject();
-        try writer.objectField("attackers");
-        try writer.write(self.attackers);
-        try writer.objectField("dodges");
-        try writer.write(self.dodges);
-        if (self.critical_camera) |value| {
-            try writer.objectField("critical_camera");
-            try writer.write(value);
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"critical_camera"} });
     }
 };
 pub const CoverBindings = struct { guard_program: []const u8, ward_program: []const u8, return_program: []const u8 };
@@ -213,36 +161,9 @@ pub const Bindings = struct {
         return false;
     }
     pub fn jsonStringify(self: Bindings, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (.{ "defenders", "enemies" }) |name| {
-            try writer.objectField(name);
-            try writer.write(@field(self, name));
-        }
-        if (self.parries) |value| {
-            try writer.objectField("parries");
-            try writer.write(value);
-        }
-        if (self.melee) |value| {
-            try writer.objectField("melee");
-            try writer.write(value);
-        }
-        if (self.cover) |value| {
-            try writer.objectField("cover");
-            try writer.write(value);
-        }
-        if (self.cooperation) |value| {
-            try writer.objectField("cooperation");
-            try writer.write(value);
-        }
-        if (self.ranged) |value| {
-            try writer.objectField("ranged");
-            try writer.write(value);
-        }
-        if (self.party_melee) |value| {
-            try writer.objectField("party_melee");
-            try writer.write(value);
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "parries", "melee", "cover", "cooperation", "ranged", "party_melee" },
+        });
     }
 };
 pub const Kind = enum {

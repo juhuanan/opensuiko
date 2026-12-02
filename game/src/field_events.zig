@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const field = @import("field");
 const runtime = @import("event_runtime");
 const field_party = @import("field_party");
@@ -144,17 +145,9 @@ pub const RoomActor = struct {
         return if (self.resident) |resident| resident.selection else entity.classification.terms;
     }
     pub fn jsonStringify(self: RoomActor, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(RoomActor).@"struct".field_names) |name| {
-            const include = if (comptime std.mem.eql(u8, name, "clips")) self.clips != null else if (comptime std.mem.eql(u8, name, "entry_placement")) self.entry_placement != null else if (comptime std.mem.eql(u8, name, "required_party_graphic")) self.required_party_graphic != null else if (comptime std.mem.eql(u8, name, "scene_actor")) self.scene_actor != null else if (comptime std.mem.eql(u8, name, "speed")) self.speed != null else true;
-            if (include and (!std.mem.eql(u8, name, "wandering") or self.wandering != null) and
-                (!std.mem.eql(u8, name, "resident") or self.resident != null))
-            {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "clips", "entry_placement", "required_party_graphic", "scene_actor", "speed", "wandering", "resident" },
+        });
     }
 };
 pub const PartyActor = struct { character: u8, id: []const u8, clips: [4]field.Clip };

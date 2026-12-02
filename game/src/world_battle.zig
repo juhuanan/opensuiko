@@ -32,19 +32,7 @@ pub const Data = struct {
     }
 
     pub fn jsonStringify(self: Data, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(Data).@"struct".field_names) |name| {
-            if (comptime std.mem.eql(u8, name, "actor_content")) {
-                if (self.actor_content) |value| {
-                    try writer.objectField(name);
-                    try writer.write(value);
-                }
-            } else {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"actor_content"} });
     }
 
     pub fn view(self: Data, travel: world.Content, base: battle.Content) !battle.Content {

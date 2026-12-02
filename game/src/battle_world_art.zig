@@ -11,20 +11,7 @@ pub const ExtraStrike = struct {
     target_hurt: ?[]const []const Sample = null,
     restored_target_hurt: ?[]const []const Sample = null,
     pub fn jsonStringify(self: ExtraStrike, writer: anytype) !void {
-        try writer.beginObject();
-        try writer.objectField("id");
-        try writer.write(self.id);
-        try writer.objectField("targets");
-        try writer.write(self.targets);
-        if (self.target_hurt) |tracks| {
-            try writer.objectField("target_hurt");
-            try writer.write(tracks);
-        }
-        if (self.restored_target_hurt) |tracks| {
-            try writer.objectField("restored_target_hurt");
-            try writer.write(tracks);
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "target_hurt", "restored_target_hurt" } });
     }
 };
 pub const Actor = struct {
@@ -39,19 +26,7 @@ pub const Actor = struct {
     covered_attack: []const Sample,
     settled_attack: []const Sample,
     pub fn jsonStringify(self: Actor, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(Actor).@"struct".field_names) |name| {
-            if (comptime std.mem.eql(u8, name, "impact_offsets")) {
-                if (self.impact_offsets) |offsets| {
-                    try writer.objectField(name);
-                    try writer.write(offsets);
-                }
-            } else {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"impact_offsets"} });
     }
 };
 pub const CTracks = struct {
@@ -78,24 +53,9 @@ pub const CTracks = struct {
         return fallback;
     }
     pub fn jsonStringify(self: CTracks, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(CTracks).@"struct".field_names) |name| {
-            if (comptime std.mem.eql(u8, name, "misses") or std.mem.eql(u8, name, "low_hp") or std.mem.eql(u8, name, "repeated_hurt")) {
-                if (@field(self, name)) |tracks| {
-                    try writer.objectField(name);
-                    try writer.write(tracks);
-                }
-            } else if (comptime std.mem.eql(u8, name, "extra_party_attacks")) {
-                if (self.extra_party_attacks.len != 0) {
-                    try writer.objectField(name);
-                    try writer.write(self.extra_party_attacks);
-                }
-            } else {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "misses", "low_hp", "repeated_hurt", "extra_party_attacks" },
+        });
     }
 };
 pub const Data = struct {
@@ -117,24 +77,9 @@ pub const Data = struct {
     extra_party_attacks: []const ExtraStrike = &.{},
     pub fn jsonStringify(self: Data, writer: anytype) !void {
         // Keep existing B content/save identities when C presentation is absent.
-        try writer.beginObject();
-        inline for (@typeInfo(Data).@"struct".field_names) |name| {
-            if (comptime std.mem.eql(u8, name, "c_tracks")) {
-                if (self.c_tracks) |tracks| {
-                    try writer.objectField(name);
-                    try writer.write(tracks);
-                }
-            } else if (comptime std.mem.eql(u8, name, "extra_party_attacks")) {
-                if (self.extra_party_attacks.len != 0) {
-                    try writer.objectField(name);
-                    try writer.write(self.extra_party_attacks);
-                }
-            } else {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "c_tracks", "extra_party_attacks" },
+        });
     }
     pub fn attackTracks(self: Data, id: []const u8, target: usize) ?StrikeTracks {
         if (target >= self.enemy_positions.len) return null;

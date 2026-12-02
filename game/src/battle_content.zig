@@ -51,19 +51,9 @@ pub const Content = struct {
     systems: ?systems.Systems = null,
 
     pub fn jsonStringify(self: Content, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(Content).@"struct".field_names) |name| {
-            if (comptime std.mem.eql(u8, name, "unite_graphics") or std.mem.eql(u8, name, "battlefields") or std.mem.eql(u8, name, "required_sound_cues")) {
-                if (@field(self, name).len != 0) {
-                    try writer.objectField(name);
-                    try writer.write(@field(self, name));
-                }
-            } else {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "unite_graphics", "battlefields", "required_sound_cues" },
+        });
     }
     pub fn uniteGraphicPose(self: Content, id: []const u8, pose: u16, record: ?u8) ?*const types_mod.UniteGraphicPose {
         if (record) |selected| for (self.unite_graphics) |graphic| {

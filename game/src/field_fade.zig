@@ -11,6 +11,7 @@
 //! clamps to zero and removes the overlay at completion (0x8013EEE4..0x8013EF5C).
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const Direction = enum { to_black, from_black };
 
@@ -30,17 +31,7 @@ pub const Wire = struct {
     direction: Direction = .to_black,
 
     pub fn jsonStringify(self: Wire, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(Wire)) |name| {
-            if (comptime !std.mem.eql(u8, name, "direction")) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            } else if (self.direction != .to_black) {
-                try writer.objectField(name);
-                try writer.write(self.direction);
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"direction"} });
     }
 };
 
@@ -65,17 +56,7 @@ pub const State = struct {
     direction: Direction = .to_black,
 
     pub fn jsonStringify(self: State, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(State)) |name| {
-            if (comptime !std.mem.eql(u8, name, "direction")) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            } else if (self.direction != .to_black) {
-                try writer.objectField(name);
-                try writer.write(self.direction);
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"direction"} });
     }
 
     pub fn initArea() State {

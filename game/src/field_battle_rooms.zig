@@ -1,5 +1,6 @@
 //! Package-owned ordinary field scripts and the workspace borrowed by Journey.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const field = @import("field");
 const events = @import("field_events.zig");
 const runtime = @import("event_runtime");
@@ -27,27 +28,9 @@ pub const BattleRooms = struct {
         previous_actor_omissions: []const u8 = &.{},
 
         pub fn jsonStringify(self: Room, writer: anytype) !void {
-            try writer.beginObject();
-            inline for (@typeInfo(Room).@"struct".field_names) |name| {
-                if (comptime std.mem.eql(u8, name, "previous_actor_omissions")) {
-                    if (self.previous_actor_omissions.len != 0) {
-                        try writer.objectField(name);
-                        try writer.write(self.previous_actor_omissions);
-                    }
-                } else if (comptime std.mem.eql(u8, name, "resident_collision")) {
-                    if (self.resident_collision) |collision| {
-                        try writer.objectField(name);
-                        try writer.write(collision);
-                    }
-                } else if (comptime !std.mem.eql(u8, name, "field_effect_blend")) {
-                    try writer.objectField(name);
-                    try writer.write(@field(self, name));
-                } else if (self.field_effect_blend) |blend| {
-                    try writer.objectField(name);
-                    try writer.write(blend);
-                }
-            }
-            try writer.endObject();
+            return zon_load.writeJsonObject(self, writer, .{
+                .omit_default = &.{ "field_effect_blend", "resident_collision", "previous_actor_omissions" },
+            });
         }
     };
     pub const ActorDraw = struct { rect: field.Rect, x: f32, y: f32, depth: f32, shadow: ?field.ShadowDraw = null };

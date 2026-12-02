@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const camera = @import("battle_camera");
 const geometry = @import("battle_drops.zig");
 
@@ -37,15 +38,7 @@ pub const Mesh = struct {
     heights: []const i32 = &.{},
     depth: ?i32 = null,
     pub fn jsonStringify(self: Mesh, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(Mesh).@"struct".field_names) |name| {
-            const emit = if (comptime std.mem.eql(u8, name, "segment_gaps")) self.segment_gaps.len != 0 else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"segment_gaps"} });
     }
 };
 pub const CameraEvent = camera.SpellCameraEvent;
@@ -131,15 +124,9 @@ pub const Emitter = struct {
         return std.math.sqrt(@as(u32, @intCast(squared)));
     }
     pub fn jsonStringify(self: Emitter, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(Emitter).@"struct".field_names) |name| {
-            const emit = if (comptime std.mem.eql(u8, name, "loop_stop")) self.loop_stop != 0 else if (comptime std.mem.eql(u8, name, "initial_warmup")) self.initial_warmup != 0 else if (comptime std.mem.eql(u8, name, "initial_phase")) self.initial_phase != 0 else if (comptime std.mem.eql(u8, name, "oscillation")) self.oscillation.len != 0 else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "loop_stop", "initial_warmup", "initial_phase", "oscillation" },
+        });
     }
 };
 pub const Reaction = struct { active_samples: []const bool = &.{}, animation: u8 = 1, tints: []const [3]u8 = &.{}, release: ?u16 = null, start: u16, offsets: []const [2]i16, flash_frames: []const ?u8 = &.{} };
@@ -161,15 +148,7 @@ pub const HurtPose = struct {
     flash_entries: ?[3]u16 = null,
     idle_flash: ?struct { advances: bool, loop: bool, frames: []const IdleFlashFrame } = null,
     pub fn jsonStringify(self: HurtPose, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(HurtPose).@"struct".field_names) |name| {
-            const emit = if (comptime std.mem.eql(u8, name, "source_attachment")) self.source_attachment != null else if (comptime std.mem.eql(u8, name, "idle_flash")) self.idle_flash != null else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "source_attachment", "idle_flash" } });
     }
 };
 pub const UniteImpact = struct { id: u8, frames: []const struct { entry: u16, ticks: u16 } };
@@ -199,17 +178,7 @@ pub const UniteMotion = struct {
     absolute: bool = false,
     linear_offset: bool = false,
     pub fn jsonStringify(self: UniteMotion, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(UniteMotion).@"struct".field_names) |name| {
-            if (comptime !std.mem.eql(u8, name, "absolute") and !std.mem.eql(u8, name, "linear_offset")) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            } else if (@field(self, name)) {
-                try writer.objectField(name);
-                try writer.write(true);
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "absolute", "linear_offset" } });
     }
 };
 pub const UniteImpactSpawn = struct {
@@ -218,17 +187,7 @@ pub const UniteImpactSpawn = struct {
     offset: [3]i16,
     centered: bool = true,
     pub fn jsonStringify(self: UniteImpactSpawn, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(UniteImpactSpawn).@"struct".field_names) |name| {
-            if (comptime !std.mem.eql(u8, name, "centered")) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            } else if (!self.centered) {
-                try writer.objectField(name);
-                try writer.write(false);
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"centered"} });
     }
 };
 pub const UniteStatusAttempt = struct { at: u16, kind: enum { enemy_sleep }, failure_percent: u8 };
@@ -254,15 +213,9 @@ pub const UniteReaction = struct {
     sounds: []const struct { at: u16, id: u16 } = &.{},
     palette_cycle: ?UnitePaletteCycle = null,
     pub fn jsonStringify(self: UniteReaction, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(UniteReaction).@"struct".field_names) |name| {
-            const emit = if (comptime std.mem.eql(u8, name, "sounds")) self.sounds.len != 0 else if (comptime std.mem.eql(u8, name, "palette_cycle")) self.palette_cycle != null else if (comptime std.mem.eql(u8, name, "signals")) self.signals.len != 0 else if (comptime std.mem.eql(u8, name, "colors")) self.colors.len != 0 else if (comptime std.mem.eql(u8, name, "status_attempts")) self.status_attempts.len != 0 else if (comptime std.mem.eql(u8, name, "variant")) self.variant != 0 else if (comptime std.mem.eql(u8, name, "flip")) self.flip != null else if (comptime std.mem.eql(u8, name, "focus_z_pulses")) self.focus_z_pulses.len != 0 else if (comptime std.mem.eql(u8, name, "locks_target")) !self.locks_target else if (comptime std.mem.eql(u8, name, "retain_lock")) self.retain_lock else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "variant", "flip", "focus_z_pulses", "locks_target", "retain_lock", "colors", "status_attempts", "signals", "sounds", "palette_cycle" },
+        });
     }
 };
 pub const ReactionSample = struct { flip_y: bool = false, color: [3]u8 = @splat(128), animation: u8 = 1, visible: bool = true, tint: u8 = 128, blend: Blend = .@"opaque", elapsed: u16 = 0, offset: [2]i16, entry: ?u16 = null };

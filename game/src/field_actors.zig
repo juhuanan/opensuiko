@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const runtime = @import("event_runtime");
 const motion = @import("field_motion");
 const population = @import("scene_population");
@@ -104,15 +105,9 @@ pub const Definition = struct {
     }
 
     pub fn jsonStringify(self: Definition, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (std.meta.fieldNames(Definition)) |name| {
-            const include = if (comptime std.mem.eql(u8, name, "presence")) self.presence.len != 0 else if (comptime std.mem.eql(u8, name, "entry_placement")) self.entry_placement != null else if (comptime std.mem.eql(u8, name, "required_party_graphic")) self.required_party_graphic != null else if (comptime std.mem.eql(u8, name, "scene_owned")) self.scene_owned else true;
-            if (include and (!std.mem.eql(u8, name, "wandering") or self.wandering != null)) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "presence", "entry_placement", "required_party_graphic", "scene_owned", "wandering" },
+        });
     }
 };
 pub const Packet = struct {
@@ -177,20 +172,7 @@ pub const Slot = struct {
     }
 
     pub fn jsonStringify(self: Slot, writer: anytype) !void {
-        try writer.beginObject();
-        try writer.objectField("phase");
-        try writer.write(self.phase);
-        try writer.objectField("avatar");
-        try writer.write(self.avatar);
-        if (self.resting) {
-            try writer.objectField("resting");
-            try writer.write(true);
-        }
-        if (self.ground_layer) |layer| {
-            try writer.objectField("ground_layer");
-            try writer.write(layer);
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "resting", "ground_layer" } });
     }
 };
 
@@ -418,14 +400,9 @@ pub const Stored = struct {
     proximity_pause: u8 = 0,
 
     pub fn jsonStringify(self: Stored, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(Stored)) |name| {
-            if ((!std.mem.eql(u8, name, "construction_party") or self.construction_party != null) and (!std.mem.eql(u8, name, "settled_positions") or self.settled_positions != null) and (!std.mem.eql(u8, name, "proximity_pause") or self.proximity_pause != 0)) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "construction_party", "settled_positions", "proximity_pause" },
+        });
     }
     pub fn restore(self: Stored) !State {
         if (self.count == 0 or self.count > 64 or self.slots.len != self.count) return error.InvalidFieldActorState;

@@ -230,8 +230,8 @@ pub fn build(b: *std.Build) !void {
     const core_modules = [_]ModSpec{
         .{ "preparation_content", "src/content/preparation.zig", &.{"item_tables_content"} },
         .{ "validation", "src/validation.zig", &.{} },
-        .{ "battle_rules", "src/battle_rules.zig", &.{} },
         .{ "zon_load", "src/zon_load.zig", &.{} },
+        .{ "battle_rules", "src/battle_rules.zig", &.{"zon_load"} },
         .{ "content_identity", "src/content_identity.zig", &.{} },
         .{ "campaign_content_zon", "assets/campaign/content_zon.zig", &.{} },
         .{ "audio_route", "src/audio_route.zig", &.{"zon_load"} },
@@ -244,13 +244,13 @@ pub fn build(b: *std.Build) !void {
         .{ "character", "src/character.zig", &.{ "game_state", "battle_rules" } },
         .{ "movement_batch", "src/movement_batch.zig", &.{} },
         .{ "area_host", "src/area_host/root.zig", &.{ "field_effect_data", "wheel_data", "event_runtime" } },
-        .{ "fade", "src/field_fade.zig", &.{} },
+        .{ "fade", "src/field_fade.zig", &.{"zon_load"} },
         .{ "fixed_q12", "src/fixed_q12.zig", &.{} },
         .{ "battle_camera", "src/battle_camera.zig", &.{ "battle_camera_content", "battle_sin_cos_data", "fixed_q12" } },
         .{ "hq_state", "src/hq_state.zig", &.{} },
         .{ "campaign_state", "src/campaign_state.zig", &.{} },
         .{ "war", "src/war.zig", &.{ "zon_load", "war_sound" } },
-        .{ "field_motion", "src/field_motion.zig", &.{} },
+        .{ "field_motion", "src/field_motion.zig", &.{"zon_load"} },
         .{ "field_dialogue", "src/field_dialogue.zig", &.{"field_motion"} },
         .{ "field_movement", "src/field_movement.zig", &.{} },
         .{ "field_services", "src/field_services.zig", &.{} },
@@ -282,7 +282,7 @@ pub fn build(b: *std.Build) !void {
         .{ "scene_population", "src/scene_population.zig", &.{ "event_runtime", "zon_load" } },
         .{ "field_ast", "src/compiler/field_ast.zig", &.{ "event_runtime", "route_coordinates", "scene_population" } },
         .{ "scene_dispatch", "src/scene_dispatch.zig", &.{ "scene_population", "event_runtime", "validation", "zon_load" } },
-        .{ "field_actors", "src/field_actors.zig", &.{ "event_runtime", "field_motion", "scene_population" } },
+        .{ "field_actors", "src/field_actors.zig", &.{ "event_runtime", "field_motion", "scene_population", "zon_load" } },
         .{ "descriptor_release", "src/field_actor/descriptor_release.zig", &.{"movement_batch"} },
         .{ "hero_descriptor", "src/field_actor/hero_descriptor.zig", &.{"field_motion"} },
         .{ "field_party", "src/field_party/root.zig", &.{ "field", "zon_load" } },
@@ -549,6 +549,7 @@ pub fn build(b: *std.Build) !void {
     const compiler_tests = b.step("test-compiler", "Run native compiler unit and fixture tests without rebuilding assets");
     const field_wire_tests = b.step("test-native-field", "Check a small typed field packet and its program references");
     _ = r.addTest(field_wire_tests, "src/content_identity.zig", &.{}, false);
+    _ = r.addTest(compiler_tests, "src/zon_load.zig", &.{}, false);
     _ = r.addTest(field_wire_tests, "tests/native_field_contract.zig", &.{ "field_events", "zon_load" }, false);
     compiler_tests.dependOn(field_wire_tests);
     _ = r.addTest(compiler_tests, "src/prepare_layout.zig", &.{"zon_load"}, false);

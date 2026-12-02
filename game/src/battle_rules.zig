@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 // BIOS A0/2F recurrence; seed ownership and unported consumers remain outside this stream.
 pub const Draws = struct {
     values: []const u15 = &.{},
@@ -78,16 +79,7 @@ pub const Weapon = struct {
     element: ?Element = null,
 
     pub fn jsonStringify(self: Weapon, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (.{ "initial_level", "names", "powers", "upgrade_costs" }) |name| {
-            try writer.objectField(name);
-            try writer.write(@field(self, name));
-        }
-        if (self.element) |element| {
-            try writer.objectField("element");
-            try writer.write(element);
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"element"} });
     }
 };
 pub const Loadout = struct {

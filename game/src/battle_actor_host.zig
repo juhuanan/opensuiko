@@ -1,6 +1,7 @@
 //! Shared actor state for the instruction VM. Call stepActor in the scene's
 //! established actor order; dispatch does not invent a second actor update.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const vm = @import("battle_actor_program.zig");
 const ScreenPoint = @import("battle_presentation.zig").ScreenPoint;
 const camera = @import("battle_camera");
@@ -115,16 +116,8 @@ pub const RegionalBinding = struct {
     mirage_visual: ?MirageVisual = null,
 
     pub fn jsonStringify(self: RegionalBinding, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(RegionalBinding).@"struct".field_names) |name| {
-            // Preserve the saved content digest when the visuals are absent.
-            const emit = if (comptime std.mem.eql(u8, name, "shadow_column")) self.shadow_column != null else if (comptime std.mem.eql(u8, name, "mirage_visual")) self.mirage_visual != null else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        // Preserve the saved content digest when the visuals are absent.
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "shadow_column", "mirage_visual" } });
     }
 };
 pub const Actor = struct {
@@ -195,24 +188,7 @@ pub const Actor = struct {
         return self.resource.?.find(self.animation).?.frames[self.frame];
     }
     pub fn jsonStringify(self: Actor, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(Actor).@"struct".field_names) |name| {
-            if (comptime std.mem.eql(u8, name, "color")) {
-                if (self.color != null) {
-                    try writer.objectField(name);
-                    try writer.write(self.color.?);
-                }
-            } else if (comptime std.mem.eql(u8, name, "rabbit_return")) {
-                if (self.rabbit_return != null) {
-                    try writer.objectField(name);
-                    try writer.write(self.rabbit_return.?);
-                }
-            } else {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "color", "rabbit_return" } });
     }
     pub fn selectAnimation(self: *Actor, id: u16) !void {
         const resource = self.resource orelse return error.MissingActorResource;
@@ -284,15 +260,9 @@ pub const MemberBinding = struct {
     loop_program: ?[]const u8 = null,
     deferred_entry: bool = false,
     pub fn jsonStringify(self: MemberBinding, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(MemberBinding).@"struct".field_names) |name| {
-            const emit = if (comptime std.mem.eql(u8, name, "hit_camera")) self.hit_camera != null else if (comptime std.mem.eql(u8, name, "deferred_entry")) self.deferred_entry else if (comptime std.mem.eql(u8, name, "fan")) self.fan != null else if (comptime std.mem.eql(u8, name, "start_after")) self.start_after != 0 else if (comptime std.mem.eql(u8, name, "reaction_on_hit")) self.reaction_on_hit else if (comptime std.mem.eql(u8, name, "reaction_variant")) self.reaction_variant != 0 else if (comptime std.mem.eql(u8, name, "reaction_group")) self.reaction_group else if (comptime std.mem.eql(u8, name, "entry_program")) self.entry_program != null else if (comptime std.mem.eql(u8, name, "loop_program")) self.loop_program != null else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "hit_camera", "deferred_entry", "fan", "start_after", "reaction_on_hit", "reaction_variant", "reaction_group", "entry_program", "loop_program" },
+        });
     }
 };
 pub const TransitionDispatch = struct { member: u8, program: []const u8 };
@@ -317,15 +287,7 @@ pub const SceneController = struct {
     damage_at: u16,
     cleanup_at: u16,
     pub fn jsonStringify(self: SceneController, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(SceneController).@"struct".field_names) |name| {
-            const emit = if (comptime std.mem.eql(u8, name, "mode")) self.mode != .beauty else if (comptime std.mem.eql(u8, name, "return_at")) self.return_at != null else if (comptime std.mem.eql(u8, name, "orbit")) self.orbit != null else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "mode", "return_at", "orbit" } });
     }
 };
 pub const UniteBinding = struct {
@@ -347,15 +309,9 @@ pub const UniteBinding = struct {
     damage_reaction: bool = true,
     impact_effect: ?u8 = null,
     pub fn jsonStringify(self: UniteBinding, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(UniteBinding).@"struct".field_names) |name| {
-            const emit = if (comptime std.mem.eql(u8, name, "wave_heights")) self.wave_heights != null else if (comptime std.mem.eql(u8, name, "beat_child")) self.beat_child != null else if (comptime std.mem.eql(u8, name, "target_queue")) self.target_queue != null else if (comptime std.mem.eql(u8, name, "impact_effect")) self.impact_effect != null else if (comptime std.mem.eql(u8, name, "damage_target_signal")) self.damage_target_signal != null else if (comptime std.mem.eql(u8, name, "damage_reaction")) !self.damage_reaction else if (comptime std.mem.eql(u8, name, "controller")) self.controller != null else if (comptime std.mem.eql(u8, name, "dispatch_after")) self.dispatch_after != null else if (comptime std.mem.eql(u8, name, "assist_after_damage")) self.assist_after_damage else if (comptime std.mem.eql(u8, name, "transition")) self.transition != null else if (comptime std.mem.eql(u8, name, "embedded_returns")) self.embedded_returns else if (comptime std.mem.eql(u8, name, "damage_member")) self.damage_member != null else if (comptime std.mem.eql(u8, name, "damage_signal")) self.damage_signal != 2 else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "wave_heights", "beat_child", "target_queue", "impact_effect", "damage_target_signal", "damage_reaction", "controller", "dispatch_after", "assist_after_damage", "transition", "embedded_returns", "damage_member", "damage_signal" },
+        });
     }
 };
 

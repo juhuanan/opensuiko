@@ -18,15 +18,6 @@ pub const Code = enum {
 pub const Diagnostic = struct {
     code: Code,
     message: []const u8,
-
-    pub fn jsonStringify(self: Diagnostic, writer: anytype) !void {
-        try writer.beginObject();
-        try writer.objectField("code");
-        try writer.write(@tagName(self.code));
-        try writer.objectField("message");
-        try writer.write(self.message);
-        try writer.endObject();
-    }
 };
 
 pub fn of(code: Code) Diagnostic {

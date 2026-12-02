@@ -49,17 +49,7 @@ pub const Clip = struct {
     flags: u2 = 3,
 
     pub fn jsonStringify(self: Clip, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(Clip)) |name| {
-            if (comptime !std.mem.eql(u8, name, "flags")) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            } else if (self.flags != 3) {
-                try writer.objectField(name);
-                try writer.write(self.flags);
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"flags"} });
     }
 };
 pub const DrawFrame = struct { rect: Rect, x: i32, y: i32, ticks: u16 };
@@ -246,20 +236,9 @@ pub const Room = struct {
     source_area: ?[]const u8 = null,
 
     pub fn jsonStringify(self: Room, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(Room)) |name| {
-            const value = @field(self, name);
-            if (comptime std.mem.eql(u8, name, "scenery_model") or std.mem.eql(u8, name, "scenery_atlas") or std.mem.eql(u8, name, "boat_walkable") or std.mem.eql(u8, name, "boat_rapids") or std.mem.eql(u8, name, "wheel_map") or std.mem.eql(u8, name, "source_area")) {
-                if (value != null) {
-                    try writer.objectField(name);
-                    try writer.write(value);
-                }
-            } else {
-                try writer.objectField(name);
-                try writer.write(value);
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "scenery_model", "scenery_atlas", "boat_walkable", "boat_rapids", "wheel_map", "source_area" },
+        });
     }
 
     pub fn validateSceneryAtlas(self: Room, width: i32, height: i32) !void {

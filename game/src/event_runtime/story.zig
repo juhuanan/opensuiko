@@ -1,5 +1,6 @@
 //! Scenario flags, story state, window/sound presentation settings, and facility enums.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const runtime = @import("../event_runtime.zig");
 
 pub const FieldEffect = enum { appearance, disappearance };
@@ -63,44 +64,9 @@ pub const StoryState = struct {
     }
 
     pub fn jsonStringify(self: StoryState, writer: anytype) !void {
-        try writer.beginObject();
-        try writer.objectField("schema");
-        try writer.write(self.schema);
-        try writer.objectField("scenario");
-        try writer.write(self.scenario);
-        if (!std.mem.allEqual(u8, &self.recruit_flags, 0)) {
-            try writer.objectField("recruit_flags");
-            try writer.write(self.recruit_flags);
-        }
-        if (self.castle_tier != 0) {
-            try writer.objectField("castle_tier");
-            try writer.write(self.castle_tier);
-        }
-        if (self.world_mode != 0) {
-            try writer.objectField("world_mode");
-            try writer.write(self.world_mode);
-        }
-        if (self.soul_eater_spell_slots != 1) {
-            try writer.objectField("soul_eater_spell_slots");
-            try writer.write(self.soul_eater_spell_slots);
-        }
-        if (self.library_books != 0) {
-            try writer.objectField("library_books");
-            try writer.write(self.library_books);
-        }
-        if (!self.window_appearance.isDefault()) {
-            try writer.objectField("window_appearance");
-            try writer.write(self.window_appearance);
-        }
-        if (self.sound_theme != .standard) {
-            try writer.objectField("sound_theme");
-            try writer.write(self.sound_theme);
-        }
-        if (self.save_counter != 0) {
-            try writer.objectField("save_counter");
-            try writer.write(self.save_counter);
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "recruit_flags", "castle_tier", "world_mode", "soul_eater_spell_slots", "library_books", "window_appearance", "sound_theme", "save_counter" },
+        });
     }
 
     pub fn advanceSaveCounter(self: *StoryState, elapsed: u32) void {

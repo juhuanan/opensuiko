@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 pub const event_runtime = @import("event_runtime");
 pub const items = @import("items.zig");
 pub const storage = @import("storage.zig");
@@ -28,19 +29,7 @@ pub const Story = struct {
     world_patrol_won: bool = false,
     pub const initial: Story = .{ .village_south_exit_reached = false };
     pub fn jsonStringify(self: Story, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(Story)) |name| {
-            if (comptime std.mem.eql(u8, name, "scenario")) {
-                if (self.scenario) |value| {
-                    try writer.objectField(name);
-                    try writer.write(value);
-                }
-            } else {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"scenario"} });
     }
     pub fn castleName(self: *const Story) []const u8 {
         const end = std.mem.indexOfScalar(u8, &self.castle_name, 0) orelse self.castle_name.len;

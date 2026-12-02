@@ -144,6 +144,63 @@ pub fn parseWireWithScratch(comptime T: type, allocator: std.mem.Allocator, scra
     return .{ .arena = arena, .value = value };
 }
 
+pub const JsonObjectOptions = struct {
+    omit_default: []const []const u8 = &.{},
+    skip: []const []const u8 = &.{},
+};
+
+fn containsFieldName(comptime list: []const []const u8, comptime target: []const u8) bool {
+    for (list) |item| if (std.mem.eql(u8, item, target)) return true;
+    return false;
+}
+
+fn isDefaultFieldValue(comptime FieldType: type, comptime attrs: std.builtin.Type.Struct.FieldAttributes, value: FieldType) bool {
+    const info = @typeInfo(FieldType);
+    if (attrs.defaultValue(FieldType)) |default| {
+        if (info == .pointer and info.pointer.size == .slice) {
+            return if (default.len == 0) value.len == 0 else std.mem.eql(info.pointer.child, value, default);
+        }
+        return std.meta.eql(value, default);
+    }
+    return switch (info) {
+        .optional => value == null,
+        .pointer => |ptr| ptr.size == .slice and value.len == 0,
+        .bool => !value,
+        .int => value == 0,
+        .array => |arr| arr.child == u8 and std.mem.allEqual(u8, &value, 0),
+        else => false,
+    };
+}
+
+/// Emit struct fields as a JSON object in declaration order, omitting listed
+/// fields that match their default/empty value and skipping internal-only fields.
+pub fn writeJsonObject(self: anytype, writer: anytype, comptime opts: JsonObjectOptions) !void {
+    const T = @TypeOf(self);
+    const st = @typeInfo(T).@"struct";
+    comptime {
+        for (opts.omit_default) |name| {
+            if (!@hasField(T, name)) @compileError("writeJsonObject: unknown omit_default field '" ++ name ++ "' on " ++ @typeName(T));
+        }
+        for (opts.skip) |name| {
+            if (!@hasField(T, name)) @compileError("writeJsonObject: unknown skip field '" ++ name ++ "' on " ++ @typeName(T));
+        }
+    }
+    try writer.beginObject();
+    inline for (st.field_names, st.field_types, st.field_attrs) |name, FieldType, attrs| {
+        if (comptime containsFieldName(opts.skip, name)) continue;
+        const value = @field(self, name);
+        const emit = if (comptime containsFieldName(opts.omit_default, name))
+            !isDefaultFieldValue(FieldType, attrs, value)
+        else
+            true;
+        if (emit) {
+            try writer.objectField(name);
+            try writer.write(value);
+        }
+    }
+    try writer.endObject();
+}
+
 test "parseWire accepts ZON and JSON into the same typed document" {
     const Doc = struct { schema: []const u8, values: []const u32 };
     const allocator = std.testing.allocator;
@@ -158,4 +215,47 @@ test "parseWire accepts ZON and JSON into the same typed document" {
 
     try std.testing.expectError(error.EmptyWireDocument, parseWire(Doc, allocator, "  \n", .{}));
     try std.testing.expectError(error.InvalidWireDocumentPrefix, parseWire(Doc, allocator, "schema", .{}));
+}
+
+test "writeJsonObject omits defaults, slices, and skipped fields while preserving order" {
+    const Mode = enum { alpha, beta };
+    const Sample = struct {
+        id: []const u8,
+        opt: ?u16 = null,
+        items: []const u16 = &.{},
+        flag: bool = false,
+        enabled: bool = true,
+        threshold: u16 = 2,
+        mode: Mode = .alpha,
+        counts: [4]u16 = @splat(0),
+        internal: u8 = 7,
+
+        pub fn jsonStringify(self: @This(), writer: anytype) !void {
+            return writeJsonObject(self, writer, .{
+                .omit_default = &.{ "opt", "items", "flag", "enabled", "threshold", "mode", "counts" },
+                .skip = &.{"internal"},
+            });
+        }
+    };
+    const allocator = std.testing.allocator;
+    const defaults_only = try std.json.Stringify.valueAlloc(allocator, Sample{ .id = "hero" }, .{});
+    defer allocator.free(defaults_only);
+    try std.testing.expectEqualStrings("{\"id\":\"hero\"}", defaults_only);
+
+    const non_defaults = try std.json.Stringify.valueAlloc(allocator, Sample{
+        .id = "hero",
+        .opt = 9,
+        .items = &.{1},
+        .flag = true,
+        .enabled = false,
+        .threshold = 4,
+        .mode = .beta,
+        .counts = .{ 0, 1, 0, 0 },
+        .internal = 99,
+    }, .{});
+    defer allocator.free(non_defaults);
+    try std.testing.expectEqualStrings(
+        "{\"id\":\"hero\",\"opt\":9,\"items\":[1],\"flag\":true,\"enabled\":false,\"threshold\":4,\"mode\":\"beta\",\"counts\":[0,1,0,0]}",
+        non_defaults,
+    );
 }

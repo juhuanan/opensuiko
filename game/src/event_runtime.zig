@@ -71,15 +71,7 @@ pub const TrackCommand = struct {
 
     // Omit the new field on legacy commands so existing scene identities stay stable.
     pub fn jsonStringify(self: TrackCommand, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(TrackCommand).@"struct".field_names) |name| {
-            const include = if (comptime std.mem.eql(u8, name, "updates")) self.updates != null else true;
-            if (include) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"updates"} });
     }
 };
 
@@ -512,18 +504,10 @@ pub const Program = struct {
     }
 
     pub fn jsonStringify(self: Program, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(Program)) |name| {
-            if (comptime std.mem.eql(u8, name, "compiled")) continue;
-            if (comptime !std.mem.eql(u8, name, "owner_actor") and !std.mem.eql(u8, name, "owner_actors")) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            } else if (@field(self, name)) |value| {
-                try writer.objectField(name);
-                try writer.write(value);
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "owner_actor", "owner_actors" },
+            .skip = &.{"compiled"},
+        });
     }
 };
 
