@@ -128,20 +128,38 @@ pub fn parseWire(comptime T: type, allocator: std.mem.Allocator, bytes: []const 
 }
 
 pub fn parseWireWithScratch(comptime T: type, allocator: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !Parsed(T) {
+    return parseWithFormat(T, allocator, scratch, bytes, options, try contentFormat(bytes));
+}
+
+/// Parses a typed runtime wire document (snapshot, settings, or envelope) in
+/// either ZON or JSON regardless of `root.native_content_only`.
+pub fn parseAnyWire(comptime T: type, allocator: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !Parsed(T) {
+    return parseWithFormat(T, allocator, allocator, bytes, options, try wireFormat(bytes));
+}
+
+pub fn parseAnyWireLeaky(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !T {
+    return parseLeakyWithFormat(T, gpa, arena, bytes, options, try wireFormat(bytes));
+}
+
+fn parseWithFormat(comptime T: type, allocator: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, options: ParseOptions, format: WireFormat) !Parsed(T) {
     const arena = try allocator.create(std.heap.ArenaAllocator);
     arena.* = .init(allocator);
     errdefer {
         arena.deinit();
         allocator.destroy(arena);
     }
-    const value = switch (try contentFormat(bytes)) {
-        .zon => try parseFromSliceLeakyWithGpa(T, scratch, arena.allocator(), bytes, options),
-        .json => try std.json.parseFromSliceLeaky(T, arena.allocator(), bytes, .{
+    const value = try parseLeakyWithFormat(T, scratch, arena.allocator(), bytes, options, format);
+    return .{ .arena = arena, .value = value };
+}
+
+fn parseLeakyWithFormat(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions, format: WireFormat) !T {
+    return switch (format) {
+        .zon => parseFromSliceLeakyWithGpa(T, gpa, arena, bytes, options),
+        .json => std.json.parseFromSliceLeaky(T, arena, bytes, .{
             .allocate = .alloc_always,
             .ignore_unknown_fields = options.ignore_unknown_fields,
         }),
     };
-    return .{ .arena = arena, .value = value };
 }
 
 pub const JsonObjectOptions = struct {
@@ -215,6 +233,15 @@ test "parseWire accepts ZON and JSON into the same typed document" {
 
     try std.testing.expectError(error.EmptyWireDocument, parseWire(Doc, allocator, "  \n", .{}));
     try std.testing.expectError(error.InvalidWireDocumentPrefix, parseWire(Doc, allocator, "schema", .{}));
+
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    const any_json = try parseAnyWire(Doc, allocator, "{\"schema\":\"json\",\"values\":[9]}", .{});
+    defer any_json.deinit();
+    try std.testing.expectEqualSlices(u32, &.{9}, any_json.value.values);
+    const any_zon = try parseAnyWireLeaky(Doc, allocator, arena.allocator(), ".{ .schema = \"zon\", .values = .{ 11 } }", .{});
+    try std.testing.expectEqualStrings("zon", any_zon.schema);
+    try std.testing.expectEqualSlices(u32, &.{11}, any_zon.values);
 }
 
 test "writeJsonObject omits defaults, slices, and skipped fields while preserving order" {

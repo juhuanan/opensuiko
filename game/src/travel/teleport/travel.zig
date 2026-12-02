@@ -17,6 +17,7 @@
 //! (retryable) and publishes nothing.  A settled receipt never settles twice.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 const event_runtime = @import("event_runtime");
 const cat = @import("destination.zig");
 
@@ -597,7 +598,7 @@ pub fn save(self: Session, allocator: std.mem.Allocator) ![]u8 {
 }
 
 pub const Decoded = struct {
-    parsed: std.json.Parsed(Snapshot),
+    parsed: zon_load.Parsed(Snapshot),
     session: Session,
 
     pub fn deinit(self: *Decoded) void {
@@ -607,7 +608,7 @@ pub const Decoded = struct {
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8, viki: *const cat.Viki, mirror: *const cat.Mirror) !Decoded {
     if (bytes.len > max_snapshot_bytes) return error.SnapshotTooLarge;
-    const parsed = try std.json.parseFromSlice(Snapshot, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseAnyWire(Snapshot, allocator, bytes, .{});
     errdefer parsed.deinit();
     const session = try restore(viki, mirror, parsed.value);
     return .{ .parsed = parsed, .session = session };

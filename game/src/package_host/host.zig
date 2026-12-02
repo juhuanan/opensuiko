@@ -15,6 +15,7 @@
 //!                         ordinary play (the NPC conversation is undecoded).
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 const entry_mod = @import("entry/root.zig");
 const discovery_mod = @import("discovery/root.zig");
 const bundle_mod = @import("bundle/root.zig");
@@ -140,7 +141,7 @@ pub fn verifyLegacyPackage(
     const bytes = try reader.interface.allocRemaining(allocator, .limited(256 * 1024));
     defer allocator.free(bytes);
     const Version = struct { schema: []const u8 };
-    const parsed = std.json.parseFromSlice(Version, allocator, bytes, .{ .ignore_unknown_fields = true }) catch return error.MalformedManifest;
+    const parsed = zon_load.parseAnyWire(Version, allocator, bytes, .{ .ignore_unknown_fields = true }) catch return error.MalformedManifest;
     defer parsed.deinit();
     if (std.mem.eql(u8, parsed.value.schema, "suikoden-journey-manifest/1")) {
         if (check_journey_files) try discovery_mod.package.verifyJourneyFiles(allocator, io, root, bytes, diagnostic);

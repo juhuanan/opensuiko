@@ -7,6 +7,7 @@
 //! step; those stay with the canonical `field_events.Session`.
 
 const std = @import("std");
+const zon_load = @import("zon_load");
 const runtime = @import("event_runtime");
 const dispatch = @import("scene_dispatch");
 const population = @import("scene_population");
@@ -711,7 +712,7 @@ pub const Host = struct {
     }
 
     pub fn restore(allocator: std.mem.Allocator, bytes: []const u8, binding: Binding) !Host {
-        const parsed = std.json.parseFromSlice(Snapshot, allocator, bytes, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+        const parsed = zon_load.parseAnyWire(Snapshot, allocator, bytes, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return error.InvalidSnapshot,
         };

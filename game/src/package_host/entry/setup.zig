@@ -14,6 +14,7 @@
 //! from campaign saves, and the prototype volume/fullscreen/vsync object
 //! (`suikoden-settings/1`) is explicitly refused as a canonical profile.
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-canonical-settings/1";
 pub const prototype_schema = "suikoden-settings/1";
@@ -109,11 +110,11 @@ pub fn encode(allocator: std.mem.Allocator, profile: Profile) ![]u8 {
 
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Profile {
     if (bytes.len > 4096) return error.SettingsTooLarge;
-    const version = try std.json.parseFromSlice(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true });
+    const version = try zon_load.parseAnyWire(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true });
     defer version.deinit();
     if (std.mem.eql(u8, version.value.schema, prototype_schema)) return error.PrototypeSettingsNotCanonical;
     if (!std.mem.eql(u8, version.value.schema, schema)) return error.UnsupportedSettings;
-    const parsed = try std.json.parseFromSlice(Wire, allocator, bytes, .{});
+    const parsed = try zon_load.parseAnyWire(Wire, allocator, bytes, .{});
     defer parsed.deinit();
     var profile = Profile{ .message_speed = parsed.value.message_speed, .window_setup = parsed.value.window_setup, .sound_setup = parsed.value.sound_setup };
     try profile.validate();

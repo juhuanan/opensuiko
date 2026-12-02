@@ -6,6 +6,7 @@
 //! borrowed from the encoded document; the parsed document must outlive the
 //! replay (the same contract as `party_session.decodeResult`).
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-item-ledger-journal/1";
 pub const max_commands = 32;
@@ -56,9 +57,9 @@ pub const Journal = struct {
 /// The persisted document has the same shape; the alias documents intent.
 pub const Wire = Journal;
 
-pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Wire) {
+pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Wire) {
     if (bytes.len > 256 * 1024) return error.JournalTooLarge;
-    return std.json.parseFromSlice(Wire, allocator, bytes, .{ .allocate = .alloc_always });
+    return zon_load.parseAnyWire(Wire, allocator, bytes, .{});
 }
 
 pub fn encode(allocator: std.mem.Allocator, journal: Journal) ![]u8 {

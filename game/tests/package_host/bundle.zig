@@ -8,6 +8,7 @@
 //! independently instead of trusting the Python output.
 const std = @import("std");
 const bundle_mod = @import("package_host").bundle;
+const zon_load = @import("zon_load");
 const manifest = bundle_mod.manifest;
 const signature = bundle_mod.signature;
 const state = bundle_mod.state;
@@ -56,7 +57,7 @@ const Vectors = struct {
     fixture_executable: []const u8,
 };
 
-fn parseFixture() !std.json.Parsed(manifest.Manifest) {
+fn parseFixture() !zon_load.Parsed(manifest.Manifest) {
     return manifest.Manifest.parse(allocator, fixture_manifest);
 }
 

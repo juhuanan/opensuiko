@@ -1,6 +1,7 @@
 const std = @import("std");
 const battle = @import("battle");
 const field = @import("field");
+const zon_load = @import("zon_load");
 
 pub const titles = [_][]const u8{ "Six-member combat", "Formation", "Inventory", "Equipment", "Single-target Rune", "Group Rune", "Healing and revival", "Status effects", "Talisman Unite", "Rewards and leveling", "Escape and defeat", "Extended run / resume" };
 pub const hints = [_][]const u8{
@@ -311,7 +312,7 @@ pub fn save(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir, ses
 pub fn load(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir, session: *Session) !void {
     const bytes = try directory.readFileAlloc(io, "demo-slot.json", allocator, .limited(65536));
     defer allocator.free(bytes);
-    const parsed = try std.json.parseFromSlice(Snapshot, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseAnyWire(Snapshot, allocator, bytes, .{});
     defer parsed.deinit();
     try parsed.value.restore(session);
 }

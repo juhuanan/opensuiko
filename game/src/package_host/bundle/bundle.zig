@@ -5,6 +5,7 @@
 //! dependencies, not shipped bytes: they are counted and skipped, and a
 //! candidate file that collides with one is rejected by the manifest contract.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const manifest = @import("manifest.zig");
 
 pub const Report = struct {
@@ -61,7 +62,7 @@ pub fn verifySigningReceipt(
 ) !void {
     const receipt_bytes = directory.readFileAlloc(io, receipt_path, allocator, .limited(64 * 1024)) catch return error.MissingSigningReceipt;
     defer allocator.free(receipt_bytes);
-    const parsed = std.json.parseFromSlice(Receipt, allocator, receipt_bytes, .{ .ignore_unknown_fields = true }) catch return error.InvalidSigningReceipt;
+    const parsed = zon_load.parseAnyWire(Receipt, allocator, receipt_bytes, .{ .ignore_unknown_fields = true }) catch return error.InvalidSigningReceipt;
     defer parsed.deinit();
     const receipt = parsed.value;
     if (!std.mem.eql(u8, receipt.schema, "suikoden-private-candidate-signing/1")) return error.InvalidSigningReceipt;

@@ -15,6 +15,7 @@
 //!   0x8012C7A4 -> 0x80171598 -> Hero constructor 0x801347D0) are separate
 //!   values.  This module never derives one from the other.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const world = @import("world");
 const events = @import("event_runtime");
 const mode_result = @import("campaign_policies").mode_result;
@@ -412,7 +413,7 @@ pub fn validateAgainst(ledger: *const Ledger, session: Session, packet: data.Pac
 }
 
 pub const LoadedSession = struct {
-    parsed: std.json.Parsed(Session),
+    parsed: zon_load.Parsed(Session),
     session: Session,
 
     pub fn deinit(self: *LoadedSession) void {
@@ -422,7 +423,7 @@ pub const LoadedSession = struct {
 
 pub fn restoreSession(allocator: std.mem.Allocator, ledger: *const Ledger, bytes: []const u8, packet: data.Packet) !LoadedSession {
     if (bytes.len > max_snapshot_bytes) return error.BoatSnapshotTooLarge;
-    const parsed = try std.json.parseFromSlice(Session, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseAnyWire(Session, allocator, bytes, .{});
     errdefer parsed.deinit();
     try validateAgainst(ledger, parsed.value, packet);
     return .{ .parsed = parsed, .session = parsed.value };
@@ -435,7 +436,7 @@ pub const Checkpoint = struct {
 };
 
 pub const Fresh = struct {
-    parsed: std.json.Parsed(Checkpoint),
+    parsed: zon_load.Parsed(Checkpoint),
     ledger: Ledger,
     session: Session,
 
@@ -453,7 +454,7 @@ pub fn saveFresh(allocator: std.mem.Allocator, ledger: Ledger, session: Session,
 
 pub fn loadFresh(allocator: std.mem.Allocator, bytes: []const u8, packet: data.Packet) !Fresh {
     if (bytes.len > max_snapshot_bytes) return error.BoatSnapshotTooLarge;
-    const parsed = try std.json.parseFromSlice(Checkpoint, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseAnyWire(Checkpoint, allocator, bytes, .{});
     errdefer parsed.deinit();
     if (!std.mem.eql(u8, parsed.value.schema, checkpoint_schema)) return error.InvalidBoatCheckpoint;
     try validateAgainst(&parsed.value.ledger, parsed.value.session, packet);

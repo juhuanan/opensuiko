@@ -6,6 +6,7 @@
 //! disc, a window, media or a real user directory.
 const std = @import("std");
 const validation = @import("validation");
+const zon_load = @import("zon_load");
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
 pub const schema = "suikoden-private-candidate-manifest/1";
@@ -197,8 +198,8 @@ pub const Manifest = struct {
     provenance: Provenance,
     signing: Signing,
 
-    pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Manifest) {
-        return std.json.parseFromSlice(Manifest, allocator, bytes, .{ .ignore_unknown_fields = true });
+    pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Manifest) {
+        return zon_load.parseAnyWire(Manifest, allocator, bytes, .{ .ignore_unknown_fields = true });
     }
 
     /// Full structural validation, including both declared identity rules.

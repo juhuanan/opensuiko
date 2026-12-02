@@ -12,6 +12,7 @@
 //! bytes.  A leave/rejoin/KO/save transition copies the member and validates
 //! the result; a failure leaves the caller's roster untouched.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const battle = @import("battle");
 const party = @import("party_session");
 const source = @import("source.zig");
@@ -566,7 +567,7 @@ pub const Roster = struct {
 
     pub fn restore(allocator: std.mem.Allocator, packet: source.Packet, bytes: []const u8) !Roster {
         if (bytes.len > max_save_bytes) return error.SaveTooLarge;
-        const parsed = try std.json.parseFromSliceLeaky(Persisted, allocator, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+        const parsed = try zon_load.parseAnyWireLeaky(Persisted, allocator, allocator, bytes, .{ .ignore_unknown_fields = true });
         if (!std.mem.eql(u8, parsed.schema, save_schema)) return error.InvalidSave;
         const expected = std.fmt.bytesToHex(source.digest(packet), .lower);
         if (!std.mem.eql(u8, &parsed.source_digest, &expected)) return error.InvalidSave;

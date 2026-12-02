@@ -10,6 +10,7 @@
 //! its owner and before-facts, so a pre-result save restores a retryable owner
 //! and a post-result save restores the settled receipt without a second award.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const model = @import("model.zig");
 
 pub const max_snapshot_bytes = 256 * 1024;
@@ -189,7 +190,7 @@ pub const Host = struct {
 
     pub fn load(allocator: std.mem.Allocator, bytes: []const u8, content_sha256: model.Sha) !Host {
         if (bytes.len > max_snapshot_bytes) return error.SnapshotTooLarge;
-        const parsed = std.json.parseFromSlice(Snapshot, allocator, bytes, .{}) catch |err| switch (err) {
+        const parsed = zon_load.parseAnyWire(Snapshot, allocator, bytes, .{}) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => return error.InvalidSnapshot,
         };

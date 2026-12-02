@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const travel = @import("travel_modes");
 const routes = @import("route_transitions");
 const events = @import("event_runtime");
@@ -36,7 +37,7 @@ pub fn encode(allocator: std.mem.Allocator, controller: travel.Controller) ![]u8
 }
 // Parsed storage must outlive the returned controller's borrowed identity and request strings.
 pub const Loaded = struct {
-    parsed: std.json.Parsed(Data),
+    parsed: zon_load.Parsed(Data),
     controller: travel.Controller,
     pub fn deinit(self: *Loaded) void {
         self.parsed.deinit();
@@ -44,7 +45,7 @@ pub const Loaded = struct {
 };
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8, packet: routes.Packet) !Loaded {
     if (bytes.len > 64 * 1024) return error.TravelCheckpointTooLarge;
-    const parsed = try std.json.parseFromSlice(Data, allocator, bytes, .{ .allocate = .alloc_always });
+    const parsed = try zon_load.parseAnyWire(Data, allocator, bytes, .{});
     errdefer parsed.deinit();
     return .{ .controller = try parsed.value.validate(packet), .parsed = parsed };
 }

@@ -5,6 +5,7 @@
 //! authenticity proof and it is not a publication claim.
 const std = @import("std");
 const validation = @import("validation");
+const zon_load = @import("zon_load");
 const HmacSha256 = std.crypto.auth.hmac.sha2.HmacSha256;
 
 pub const schema = "suikoden-private-candidate-signature/1";
@@ -17,8 +18,8 @@ pub const Envelope = struct {
     value: []const u8,
 };
 
-pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(Envelope) {
-    return std.json.parseFromSlice(Envelope, allocator, bytes, .{ .ignore_unknown_fields = true });
+pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Envelope) {
+    return zon_load.parseAnyWire(Envelope, allocator, bytes, .{ .ignore_unknown_fields = true });
 }
 
 pub fn verify(envelope: *const Envelope, manifest_bytes: []const u8, key: []const u8) !void {
