@@ -122,7 +122,20 @@ def test_launcher_cannot_reach_chapter_evidence() -> None:
 
 def test_campaign_runtime_cannot_reach_legacy_opening_scene() -> None:
     modules = registered_modules()
-    forbidden = {modules[name] for name in ('opening', 'opening_assets', 'opening_audience', 'opening_events', 'opening_data', 'opening_records')}
+    assert not (
+        {
+            'opening',
+            'opening_audience',
+            'opening_events',
+            'opening_records',
+            'opening_event_adapter',
+            'opening_party',
+            'room2_text',
+            'chapters',
+        }
+        & modules.keys()
+    )
+    forbidden = {modules[name] for name in ('opening_assets', 'opening_data')}
     for entry in (RUNTIME / 'journey_main.zig', modules['engine'], modules['journey_boot']):
         for chain in dependency_paths(entry, modules):
             assert chain[-1] not in forbidden and not chain[-1].is_relative_to(RUNTIME / 'opening'), show_chain(chain)
@@ -130,7 +143,7 @@ def test_campaign_runtime_cannot_reach_legacy_opening_scene() -> None:
 
 def test_runtime_cannot_reach_room2_json_witness_loaders() -> None:
     modules = registered_modules()
-    forbidden = {modules[name] for name in ('room2_text', 'field_text_data')}
+    forbidden = {modules['field_text_data']}
     for entry in (RUNTIME / 'journey_main.zig', modules['engine'], modules['journey_boot'], modules['field_events']):
         for chain in dependency_paths(entry, modules):
             assert chain[-1] not in forbidden, show_chain(chain)
@@ -157,8 +170,8 @@ def test_canonical_setup_does_not_use_legacy_json_inputs() -> None:
 
 def test_shared_dialogue_and_dice_do_not_depend_on_audience_scene() -> None:
     modules = registered_modules()
-    forbidden = {modules[name] for name in ('opening', 'opening_assets', 'opening_audience', 'audience_data')}
-    entries = (modules['field_dialogue'], modules['dice_presentation'], RUNTIME / 'dice_entry.zig', RUNTIME / 'dice_result.zig', modules['room2_text'])
+    forbidden = {modules[name] for name in ('opening_assets', 'audience_data')}
+    entries = (modules['field_dialogue'], modules['dice_presentation'], RUNTIME / 'dice_entry.zig', RUNTIME / 'dice_result.zig')
     for entry in entries:
         for chain in dependency_paths(entry, modules):
             assert chain[-1] not in forbidden, show_chain(chain)
@@ -166,7 +179,7 @@ def test_shared_dialogue_and_dice_do_not_depend_on_audience_scene() -> None:
 
 def test_field_code_does_not_import_audience_scene_or_opening_records() -> None:
     modules = registered_modules()
-    forbidden = {modules[name] for name in ('opening', 'opening_audience', 'opening_records')}
+    forbidden = {modules[name] for name in ('opening_assets', 'opening_data')}
     for name in ('field_motion', 'field_actors', 'field_events', 'field_party', 'travel'):
         for chain in dependency_paths(modules[name], modules):
             assert chain[-1] not in forbidden, show_chain(chain)
@@ -197,7 +210,7 @@ def test_party_catalogue_is_separate_from_roster() -> None:
 def test_character_preparation_does_not_reach_battle_state_or_persistence() -> None:
     modules = registered_modules()
     forbidden = {modules[name] for name in ('battle', 'journey', 'journey_save', 'save_file')}
-    for name in ('character', 'party_session', 'party_host', 'opening_party', 'recruitment', 'item_ledger'):
+    for name in ('character', 'party_session', 'party_host', 'recruitment', 'item_ledger'):
         for chain in dependency_paths(modules[name], modules):
             assert chain[-1] not in forbidden, show_chain(chain)
 

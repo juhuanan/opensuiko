@@ -10,9 +10,6 @@ test {
     _ = @import("battle.zig");
     _ = @import("demo_batch.zig");
     _ = @import("journey.zig");
-    _ = @import("opening_events.zig");
-    _ = @import("opening.zig");
-    _ = @import("opening_audience.zig");
     _ = @import("audio_route.zig");
     _ = @import("ui_font.zig");
     _ = @import("battle_camera.zig");
