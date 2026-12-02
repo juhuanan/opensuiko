@@ -17,6 +17,24 @@ pub fn loadParrySpellScenes() !battle.spell_scene.ParsedPacket {
     return loadParrySpellScenesAlloc(std.testing.allocator);
 }
 
+pub fn loadUnitesBattleAlloc(allocator: std.mem.Allocator) !battle.ParsedContent {
+    return battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+}
+
+pub fn loadUnitesBattle() !battle.ParsedContent {
+    return loadUnitesBattleAlloc(std.testing.allocator);
+}
+
+const ParsedActors = @typeInfo(@typeInfo(@TypeOf(battle.actor_host.loadBundle)).@"fn".return_type.?).error_union.payload;
+
+pub fn loadUnitesActorsAlloc(allocator: std.mem.Allocator) !ParsedActors {
+    return battle.actor_host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+}
+
+pub fn loadUnitesActors() !ParsedActors {
+    return loadUnitesActorsAlloc(std.testing.allocator);
+}
+
 // Keep spell indices stable when validating a single modified program.
 pub fn isolateSpell(packet: *battle.spell_scene.Packet, selected: usize) ![]battle.spell_scene.Spell {
     const spells = try std.testing.allocator.dupe(battle.spell_scene.Spell, packet.spells);

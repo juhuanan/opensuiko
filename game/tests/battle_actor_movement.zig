@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const a = std.testing.allocator;
 const vm = @import("battle").actor_program;
 const host = @import("battle").actor_host;
@@ -103,7 +104,7 @@ test "Ivy vine refuses an uninitialized phase and keeps the hide then free bound
 }
 
 test "Ivy clock support cannot admit an uncomposed live packet" {
-    const packet = try host.loadBundle(a, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const packet = try battle_fixtures.loadUnitesActorsAlloc(a);
     defer packet.deinit();
     var bundle = packet.value;
     const programs = try a.alloc(vm.Program, bundle.programs.programs.len + 1);

@@ -8,11 +8,11 @@ const field = @import("field");
 const scenesWithOrdinaryDust = @import("battle_counter_fixtures.zig").scenesWithOrdinaryDust;
 
 test "opening journey source encounters complete mixed rounds with queued healing and statuses" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
@@ -130,11 +130,11 @@ test "opening journey source encounters complete mixed rounds with queued healin
 }
 
 test "opening journey source rounds mix spells healing items and enemy returns" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
@@ -230,11 +230,11 @@ test "opening journey source rounds mix spells healing items and enemy returns" 
 }
 
 test "opening journey source rounds mix physical runes Fisherman and Medicine" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();

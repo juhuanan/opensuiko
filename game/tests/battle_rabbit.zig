@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const world = @import("world");
@@ -6,7 +7,7 @@ const overlay = @import("world_battle");
 const a = std.testing.allocator;
 
 fn rabbitActors(alloc: std.mem.Allocator) !battle.actor_host.Bundle {
-    return (try battle.actor_host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.json"))).value;
+    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
 }
 
 fn rabbitContent(alloc: std.mem.Allocator) !battle.Content {
@@ -30,7 +31,7 @@ test "Rabbit source admission composes both branches in all three normal B forma
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
+    const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
     const library = try rabbitActors(alloc);
     const scenes = try normalScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
@@ -85,7 +86,7 @@ test "Rabbit source admission refuses older missing bindings and missing rotated
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
+    const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
     const library = try rabbitActors(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var older = base.value;
@@ -125,7 +126,7 @@ test "Rabbit source admission completes the three original formations through ro
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
+    const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
     const library = try rabbitActors(alloc);
     const scenes = try normalScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
@@ -170,7 +171,7 @@ test "Rabbit source admission receives ordinary critical missed and lethal party
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
+    const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
     const library = try rabbitActors(alloc);
     const scenes = try normalScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);

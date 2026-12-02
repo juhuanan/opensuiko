@@ -1,15 +1,16 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const host = battle.actor_host;
 const counter = battle.counter;
 
 fn library(alloc: std.mem.Allocator) !host.Bundle {
-    return (try host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.json"))).value;
+    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
 }
 
 fn content(alloc: std.mem.Allocator) !battle.Content {
-    var result = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    var result = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     result.schema = "suikoden-battle-trial/38";
     result.presentation_ready = false;
     // Synthetic mechanics fixture; source stats, art and formations have a separate admission gate.
@@ -44,7 +45,7 @@ test "Ninja actor admission refuses missing afterimages and projectile pieces be
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try library(alloc);
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
+    const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for (0..2) |missing| {
         var members: [6]battle.Member = undefined;
@@ -68,7 +69,7 @@ test "Ninja actor admission composes both branches and enemy afterimages in all 
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try library(alloc);
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
+    const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
     const effects = try scenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for ([_][]const u8{ "area_z_1", "area_z_2", "area_z_3", "area_z_4", "area_z_11", "area_z_12", "area_z_13" }) |id| for ([_]bool{ false, true }) |special| {
@@ -127,7 +128,7 @@ test "Ninja actor admission completes all thirteen Z formations through mixed so
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try library(alloc);
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
+    const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
     const effects = try scenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var cases: usize = 0;
@@ -175,7 +176,7 @@ test "Ninja actor admission receives party hits misses criticals KO and dispatch
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try library(alloc);
-    var data = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    var data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (data.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_z_2")) break i;
     } else return error.MissingNinjaFormation;

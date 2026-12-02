@@ -5,9 +5,9 @@ const battle = h.battle;
 const allocator = h.allocator;
 
 test "first round camera launches from Fight Free Will and a refused Bribe" {
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
@@ -61,9 +61,9 @@ test "first round camera launches from Fight Free Will and a refused Bribe" {
 test "actor-program strike keeps another actor's spell through impact and release" {
     const host = try h.hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
@@ -118,9 +118,9 @@ test "actor-program strike keeps another actor's spell through impact and releas
 }
 
 test "shared party melee simultaneous Double Beat owners retain independent followups" {
-    const parsed = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const parsed = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
@@ -196,9 +196,9 @@ test "shared party melee simultaneous Double Beat owners retain independent foll
 }
 
 test "shared party melee schema and critical art refuse malformed inputs before ownership" {
-    const parsed = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const parsed = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     var invalid = actors.value;
     invalid.schema = "suikoden-unite-actors/30";
@@ -242,9 +242,9 @@ test "shared party melee schema and critical art refuse malformed inputs before 
 }
 
 test "shared party melee round boundary owns native statuses without an optional integration host" {
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();

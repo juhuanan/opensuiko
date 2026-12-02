@@ -1,5 +1,6 @@
 //! Catalogue-wide ordinary battle tests over the Journey fixtures.
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const h = @import("battle_systems/helpers.zig");
 const battle = h.battle;
 
@@ -15,9 +16,9 @@ const Catalogue = struct {
         const alloc = arena.allocator();
         const effects = try h.fixtures.loadSpellScenesAlloc(alloc);
         return .{
-            .content = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value,
+            .content = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value,
             .items = (try h.field.items.load(alloc, h.field.items.zon)).value,
-            .actors = (try battle.actor_host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.json"))).value,
+            .actors = (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value,
             .scenes = try h.journeyScenes(alloc, effects.value),
             .host = try h.host_mod.Host.init(alloc),
         };

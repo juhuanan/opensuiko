@@ -179,11 +179,11 @@ test "Ant special source attack and recipient complete for all party resources" 
 }
 
 test "BonBon journey source attack handles hit miss and protection" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
@@ -261,11 +261,11 @@ test "BonBon journey source attack handles hit miss and protection" {
 }
 
 test "Wild boar journey source attack retains queued items damage protection misses knockout and rollback" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
@@ -419,11 +419,11 @@ test "Wild boar journey source attack retains queued items damage protection mis
 }
 
 test "Crow journey source dive reaches every party row and retains contact rollback" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();

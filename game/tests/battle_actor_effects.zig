@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const a = std.testing.allocator;
 const vm = @import("battle").actor_program;
 const host = @import("battle").actor_host;
@@ -49,9 +50,9 @@ test "actor RGB is local to each newly allocated child node" {
 }
 
 test "actor RGB reaches common body reactions and every auxiliary piece without moving them" {
-    const content = try Battle.load(a, @embedFile("fixtures/journey_unites_battle.json"));
+    const content = try battle_fixtures.loadUnitesBattleAlloc(a);
     defer content.deinit();
-    const library = try host.loadBundle(a, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const library = try battle_fixtures.loadUnitesActorsAlloc(a);
     defer library.deinit();
     const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();

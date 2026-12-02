@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const host = battle.actor_host;
@@ -15,8 +16,8 @@ const Fixtures = struct {
         var it = patch.value.object.iterator();
         while (it.next()) |entry| try base.value.object.put(alloc, entry.key_ptr.*, entry.value_ptr.*);
         return .{
-            .content = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value,
-            .actors = (try host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.json"))).value,
+            .content = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value,
+            .actors = (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value,
             .scenes = (try battle.spell_scene.load(alloc, try std.json.Stringify.valueAlloc(alloc, base.value, .{}))).value,
             .items = (try field.items.load(alloc, field.items.zon)).value,
         };

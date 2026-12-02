@@ -1,15 +1,16 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const host = battle.actor_host;
 const counter = battle.counter;
 
 fn library(alloc: std.mem.Allocator) !host.Bundle {
-    return (try host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.json"))).value;
+    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
 }
 
 fn content(alloc: std.mem.Allocator, rear: bool) !battle.Content {
-    var result = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    var result = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (result.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_e_1")) break i;
     } else return error.MissingWhipWolfFormation;

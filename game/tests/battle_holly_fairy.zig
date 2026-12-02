@@ -1,14 +1,15 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const host = battle.actor_host;
 
 fn library(alloc: std.mem.Allocator) !host.Bundle {
-    return (try host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.json"))).value;
+    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
 }
 
 fn content(alloc: std.mem.Allocator, rear: bool) !battle.Content {
-    var result = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    var result = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const ivy = for (result.enemies) |enemy| {
         if (std.mem.eql(u8, enemy.id, "mad_ivy")) break enemy;
     } else return error.MissingIvy;
@@ -46,7 +47,7 @@ test "Holly Fairy actor source admission completes healthy protected and Turtle 
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try library(alloc);
-    const base = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    const base = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const effects = try scenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var cases: usize = 0;
@@ -101,7 +102,7 @@ test "Holly Fairy actor source body receives ordinary critical parry lethal and 
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try library(alloc);
-    var data = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    var data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (data.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_d_2")) break i;
     } else return error.MissingHollyFormation;
@@ -151,7 +152,7 @@ test "Holly Fairy actor source admission refuses missing body art before custody
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try library(alloc);
-    const data = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    const data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
@@ -168,7 +169,7 @@ test "Holly Fairy actor source rewards collect and serialize its named unapprais
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    var data = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    var data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (data.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_d_1")) break i;
     } else return error.MissingHollyFormation;
@@ -200,7 +201,7 @@ test "Holly Fairy actor source wave delegates front Holly allies with their own 
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try library(alloc);
-    var data = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    var data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (data.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_d_3")) break i;
     } else return error.MissingHollyFormation;
@@ -585,7 +586,7 @@ test "Holly Fairy live idle preserves incoming raw motion through hurt counter p
     const alloc = arena.allocator();
     const actors = try library(alloc);
     const effects = try scenes(alloc);
-    var data = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    var data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (data.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_d_2")) break i;
     } else return error.MissingHollyFormation;

@@ -22,9 +22,9 @@ fn single(content: battle.Content, id: []const u8) !usize {
 }
 
 test "later enemy source formations finish defended rounds including self sleep" {
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
@@ -134,9 +134,9 @@ test "later enemy source formations finish defended rounds including self sleep"
 }
 
 test "later enemy source hurt ward knockout and miss routes finish queued party turns" {
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
@@ -207,9 +207,9 @@ test "later enemy source hurt ward knockout and miss routes finish queued party 
 }
 
 test "later enemy counterable species retain first slot refusal and live second slot counters" {
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
@@ -267,9 +267,9 @@ test "later enemy counterable species retain first slot refusal and live second 
 }
 
 test "later enemy spell recipients bind their source hurt art and spend one charge" {
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
@@ -313,7 +313,7 @@ test "later enemy spell recipients bind their source hurt art and spend one char
 }
 
 test "Orc source painting rewards enter inventory without dropping their identity" {
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
@@ -343,7 +343,7 @@ test "Orc source painting rewards enter inventory without dropping their identit
 }
 
 test "region B source crystal and equipment rewards preserve inventory identity" {
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
@@ -368,7 +368,7 @@ test "region B source crystal and equipment rewards preserve inventory identity"
 }
 
 test "Ivy source ornament rewards retain unidentified appraisal and sale state" {
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
@@ -399,7 +399,7 @@ test "Ivy source ornament rewards retain unidentified appraisal and sale state" 
 }
 
 test "Ivy art roles and scene textures refuse invalid bindings before attachment" {
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     for (0..4) |variant| {
         var bundle = actors.value;
@@ -433,7 +433,7 @@ test "Ivy art roles and scene textures refuse invalid bindings before attachment
         };
         try std.testing.expectError(if (variant < 2) error.UnsupportedIvyComposition else error.InvalidCounterBindings, bundle.validate());
     }
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();

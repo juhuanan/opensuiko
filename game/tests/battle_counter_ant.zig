@@ -2,16 +2,15 @@ const std = @import("std");
 const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const counter = battle.counter;
-const host = battle.actor_host;
 const allocator = std.testing.allocator;
 const field = @import("field");
 
 test "Ant journey plays source ordinary and special attacks" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
@@ -96,11 +95,11 @@ test "Ant journey plays source ordinary and special attacks" {
 }
 
 test "Ant source coordinator delays selection while its special continues" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
@@ -162,11 +161,11 @@ test "Ant source coordinator delays selection while its special continues" {
 }
 
 test "Ant special starts the coordinator in an ordinary journey round" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
@@ -250,11 +249,11 @@ test "Ant special starts the coordinator in an ordinary journey round" {
 }
 
 test "Ant coordinator retries rejected targets and rolls back an exhausted choice" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
@@ -294,11 +293,11 @@ test "Ant coordinator retries rejected targets and rolls back an exhausted choic
 }
 
 test "Ant journey target retry keeps its selected actor and priority draw" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
@@ -356,7 +355,7 @@ test "Ant special actor bindings require their version and both programs" {
         enemy.special = .{ .attack_program = "missing", .hurt_program = "missing" };
     };
     try std.testing.expectError(error.MissingCounterProgram, packet.validate());
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer bundle.deinit();
     var old_schema = bundle.value;
     old_schema.schema = "suikoden-unite-actors/24";

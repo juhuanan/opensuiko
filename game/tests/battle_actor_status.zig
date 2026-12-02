@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const a = std.testing.allocator;
 const vm = @import("battle").actor_program;
 const host = @import("battle").actor_host;
@@ -178,9 +179,9 @@ test "actor status thresholds preserve side Turtle duplicate and zero HP orderin
 }
 
 test "actor status reaches the live playback bridge at its own script clock" {
-    const content = try Battle.load(a, @embedFile("fixtures/journey_unites_battle.json"));
+    const content = try battle_fixtures.loadUnitesBattleAlloc(a);
     defer content.deinit();
-    const library = try host.loadBundle(a, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const library = try battle_fixtures.loadUnitesActorsAlloc(a);
     defer library.deinit();
     const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();

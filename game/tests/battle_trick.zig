@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const trick = @import("battle").unite_trick;
 const allocator = std.testing.allocator;
 const Fixture = struct {
@@ -94,7 +95,7 @@ test "Trick member programs gate the wave and continue returning after controlle
     const battle = @import("battle");
     const parsed = try fixture();
     defer parsed.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const library = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer library.deinit();
     const Observer = struct {
         fn command(_: *anyopaque, _: u16, request: battle.actor_program.Command, _: bool) !bool {

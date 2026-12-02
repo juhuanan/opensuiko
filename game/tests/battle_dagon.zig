@@ -1,15 +1,16 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const host = battle.actor_host;
 const counter = battle.counter;
 
 fn library(alloc: std.mem.Allocator) !host.Bundle {
-    return (try host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.json"))).value;
+    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
 }
 
 fn content(alloc: std.mem.Allocator) !battle.Content {
-    var result = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    var result = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     result.schema = "suikoden-battle-trial/39";
     result.presentation_ready = false;
     // Isolated synthetic balance; admission tests below use the source catalogue.
@@ -44,7 +45,7 @@ test "Dagon actor admission refuses missing body art before custody" {
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try library(alloc);
-    const data = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    const data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
@@ -62,7 +63,7 @@ test "Dagon actor admission completes all six G formations with ordinary and poi
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try library(alloc);
-    const base = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    const base = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const effects = try scenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var cases: usize = 0;
@@ -116,7 +117,7 @@ test "Dagon actor admission receives ordinary critical dodged lethal and counter
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try library(alloc);
-    var data = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+    var data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (data.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_g_2")) break i;
     } else return error.MissingDagonFormation;

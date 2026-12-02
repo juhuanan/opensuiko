@@ -7,9 +7,9 @@ const rules = h.rules;
 const field = h.field;
 
 test "all normal journey Unite rosters finish every owner mixed rounds and reject pre-start knockouts" {
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
@@ -221,9 +221,9 @@ test "current Region C catalogue binds all formations and batch Unite rosters" {
     defer region.deinit();
     const travel = try @import("world").load(allocator, @import("world").zon_c);
     defer travel.deinit();
-    const normal = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const normal = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer normal.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();

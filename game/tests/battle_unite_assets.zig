@@ -316,7 +316,7 @@ test "Unite record graphics preserve ordinary bodies and select scoped sprites a
 }
 
 test "Unite scoped graphic capacity retains schema bounds and pose validation" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     var content = parsed.value;
     var labels: [303][16]u8 = undefined;

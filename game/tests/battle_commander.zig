@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const world = @import("world");
@@ -6,14 +7,14 @@ const overlay = @import("world_battle");
 const allocator = std.testing.allocator;
 
 fn commanderActors(alloc: std.mem.Allocator) !battle.actor_host.Bundle {
-    return (try battle.actor_host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.json"))).value;
+    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
 }
 
 test "Commander source admission validates art and plays normal solo and formation orders" {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const parsed = try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(alloc);
     const library = try commanderActors(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var scenes = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/spell_scene_library.json"), .{});

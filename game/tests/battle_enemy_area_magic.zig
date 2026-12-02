@@ -15,7 +15,7 @@ fn fixture(alloc: std.mem.Allocator) !Fixture {
     return parsed.value;
 }
 fn library(alloc: std.mem.Allocator, data: Fixture) !host.Library {
-    const base = try host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const base = try battle_fixtures.loadUnitesActorsAlloc(alloc);
     const shared = [_]host.Resource{base.value.animations.find("shared_impacts").?};
     return .{ .programs = data.programs, .resources = .{
         .schema = "suikoden-actor-animations/1",
@@ -156,11 +156,11 @@ const area_suite = struct {
     };
 
     fn loadContent(alloc: std.mem.Allocator) !battle.Content {
-        return (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value;
+        return (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     }
 
     fn loadActors(alloc: std.mem.Allocator) !host.Bundle {
-        return (try host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.json"))).value;
+        return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
     }
 
     fn loadScenes(alloc: std.mem.Allocator) !battle.spell_scene.Packet {

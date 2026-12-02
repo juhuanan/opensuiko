@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const a = std.testing.allocator;
 const vm = @import("battle").actor_program;
 const host = @import("battle").actor_host;
@@ -200,7 +201,7 @@ test "Rabbit source return persists through JSON and keeps absent callback seria
 }
 
 fn rabbitOrdinaryPacket(alloc: std.mem.Allocator, data: RabbitSource) !@import("battle").counter.Packet {
-    const bundle = try host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(alloc);
     const packet = bundle.value.counterPacket().?;
     try std.testing.expectEqualStrings(data.ordinary.attack_program, packet.meleeEnemy(data.ordinary.id).?.attack_program);
     return packet;

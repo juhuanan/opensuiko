@@ -1,16 +1,17 @@
 const std = @import("std");
 const h = @import("battle_systems/helpers.zig");
 const scene_fixtures = @import("battle_systems/unite_scene_fixtures.zig");
-const loadSpellScenes = @import("battle_fixtures.zig").loadSpellScenes;
+const battle_fixtures = @import("battle_fixtures.zig");
+const loadSpellScenes = battle_fixtures.loadSpellScenes;
 const allocator = h.allocator;
 const battle = h.battle;
 const rules = h.rules;
 const field = h.field;
 
 test "journey Eileen uses source ranged art and projectile on an ordinary attack" {
-    const content = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const content = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const library = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer library.deinit();
     const effects = try loadSpellScenes();
     defer effects.deinit();
@@ -22,9 +23,9 @@ test "journey Eileen uses source ranged art and projectile on an ordinary attack
 }
 
 test "journey Trick members use source ranged art and projectiles on ordinary attacks" {
-    const content = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const content = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const library = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer library.deinit();
     const effects = try loadSpellScenes();
     defer effects.deinit();

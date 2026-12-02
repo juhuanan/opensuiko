@@ -5,9 +5,9 @@ const battle = h.battle;
 const allocator = std.testing.allocator;
 
 test "all nine Area A formations complete source enemy rounds with poison and Turtle" {
-    const content = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
+    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
@@ -68,7 +68,7 @@ test "all nine Area A formations complete source enemy rounds with poison and Tu
 }
 
 test "battle catalogue permits 512 definitions while retaining encounter and combatant bounds" {
-    const parsed = try battle.load(allocator, @embedFile("../fixtures/journey_unites_battle.json"));
+    const parsed = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();

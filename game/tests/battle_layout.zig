@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const allocator = std.testing.allocator;
@@ -221,7 +222,7 @@ test "ground mesh validates its vertex and tile dimensions" {
 }
 
 test "battlefields select ground atlas regions and scenery per encounter" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer parsed.deinit();
     const ground = parsed.value.ground.?;
     var encounters = parsed.value.encounters[0..3].*;

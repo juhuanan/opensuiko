@@ -1,7 +1,8 @@
 const std = @import("std");
 const h = @import("battle_systems/helpers.zig");
 const scene_fixtures = @import("battle_systems/unite_scene_fixtures.zig");
-const loadSpellScenes = @import("battle_fixtures.zig").loadSpellScenes;
+const battle_fixtures = @import("battle_fixtures.zig");
+const loadSpellScenes = battle_fixtures.loadSpellScenes;
 const allocator = h.allocator;
 const hostFixture = h.hostFixture;
 const battle = h.battle;
@@ -16,9 +17,9 @@ test "Warriors owners play the orbit reaction and source damage clock" {
     defer content.deinit();
     const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/warriors_actor_library.json"));
     defer library.deinit();
-    const journey_content = try battle.load(allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const journey_content = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer journey_content.deinit();
-    const journey_library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const journey_library = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer journey_library.deinit();
     const effects = try loadSpellScenes();
     defer effects.deinit();

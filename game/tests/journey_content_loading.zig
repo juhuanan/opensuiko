@@ -178,9 +178,9 @@ test "journey content check finds missing knockout bindings for encounter target
     defer bundle.deinit();
     try std.testing.expect(!bundle.missingStrikeKnockout("bonbon"));
 
-    const combat = try battle.load(std.testing.allocator, @embedFile("fixtures/journey_unites_battle.json"));
+    const combat = try battle_fixtures.loadUnitesBattle();
     defer combat.deinit();
-    const actors = try battle.actor_host.loadBundle(std.testing.allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
+    const actors = try battle_fixtures.loadUnitesActors();
     defer actors.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(std.testing.allocator);
     defer scenes.deinit();
