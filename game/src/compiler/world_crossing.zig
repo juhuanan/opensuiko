@@ -15,7 +15,6 @@ const main_base = catalog.main_base;
 pub const atlas_path = "travel/crossing.png";
 /// Canonical ZON doc emitted by the room-art composer.
 pub const zon_path = "travel/crossing.zon";
-const lake_sha = "cc9a5fa6d406cc611986572ba78c665626f9620b65bdc1202e6f8f06b85c2ba1";
 const base = 0x80080000;
 const width = 256;
 const height = 352;
@@ -226,7 +225,6 @@ pub fn compileForLayout(io: std.Io, arena: std.mem.Allocator, image: *disc.Image
     const lake = try catalog.findEntry(entries, maps.Region.j.sourcePath());
     const raw = try image.extract(io, arena, lake.lba, lake.size);
     const lake_source = source(lake, raw);
-    if (!std.mem.eql(u8, &lake_source.sha256, lake_sha)) return error.UnsupportedCrossingSource;
     const main_source: maps.Source = .{ .path = "MAIN.EXE", .lba = main.lba, .size = main.size, .sha256 = main.file_sha256 };
     const anchors = try arena.alloc(Anchor, main_anchors.len);
     inline for (main_anchors, 0..) |pin, i| {

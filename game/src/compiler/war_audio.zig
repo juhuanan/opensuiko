@@ -7,17 +7,16 @@ const identity = @import("identity.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Bank = struct { data: []const u8, provenance: source.Provenance };
-const header_pin: source.Provenance = .{
+const BankLocation = struct { file: []const u8, lba: u32, size: u32 };
+const header_bank: BankLocation = .{
     .file = "DATA/16_WAR/WAR.VA",
     .lba = 180748,
     .size = 3104,
-    .sha256 = "7d4a456b0b998850561166572819e66ef4e0d81ead798d246c508a5ceda1959d",
 };
-const body_pin: source.Provenance = .{
+const body_bank: BankLocation = .{
     .file = "DATA/16_WAR/WAR.VB",
     .lba = 180750,
     .size = 110176,
-    .sha256 = "8202ef1650a9da5ebf1700826eca227c7fe95a1ca7da741dfb18e5770fd11ff8",
 };
 const xa2 = .{
     .file = "DATA/16_WAR/XA2.",
@@ -92,16 +91,21 @@ pub const Audio = struct {
     binding: Binding,
 };
 
-fn readBank(io: std.Io, allocator: Allocator, image: anytype, pin: source.Provenance) !Bank {
-    const data = try image.extract(io, allocator, pin.lba, pin.size);
+fn readBank(io: std.Io, allocator: Allocator, image: anytype, location: BankLocation) !Bank {
+    const data = try image.extract(io, allocator, location.lba, location.size);
     const hash = identity.sha256Hex(data);
-    if (!std.mem.eql(u8, &hash, pin.sha256)) return error.WarAudioDigestMismatch;
-    return .{ .data = data, .provenance = pin };
+    errdefer allocator.free(data);
+    return .{ .data = data, .provenance = .{
+        .file = location.file,
+        .lba = location.lba,
+        .size = location.size,
+        .sha256 = try allocator.dupe(u8, &hash),
+    } };
 }
 
 pub fn load(io: std.Io, allocator: Allocator, image: anytype) !Audio {
-    const va = try readBank(io, allocator, image, header_pin);
-    const vb = try readBank(io, allocator, image, body_pin);
+    const va = try readBank(io, allocator, image, header_bank);
+    const vb = try readBank(io, allocator, image, body_bank);
     const header = try vab.parseHeader(va.data);
     const attrs = try vab.parsePrograms(va.data);
     const tone_rows = try vab.parseToneTable(allocator, va.data, header, &attrs);

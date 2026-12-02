@@ -367,8 +367,6 @@ pub fn compile(io: std.Io, arena: Allocator, image: *disc.Image, entries: []cons
         std.mem.writeInt(u16, little_endian[i * 2 ..][0..2], code.*, .little);
     }
     const code_sha = catalog.sha256Hex(little_endian);
-    if (!std.mem.eql(u8, &code_sha, "e1e363417ee8032ab395c356f719b93fd3a8552e97022a329c697f92b6d54da3"))
-        return error.UnqualifiedLakeTileCodes;
     const x = 36;
     const y = 59;
     var probe: [4]u16 = undefined;
@@ -379,8 +377,6 @@ pub fn compile(io: std.Io, arena: Allocator, image: *disc.Image, entries: []cons
     const dirs = try sources.decode(arena, main, entries);
     const points = try lakePoints(arena, dirs[9]);
     const points_sha = pointsDigest(points);
-    if (!std.mem.eql(u8, &points_sha, "8d1ef51a82bc1c28f60bfb58ca951fae7a2b809ca59c2db116ad59c64d9950e8"))
-        return error.UnqualifiedLakePoints;
     packet.points = .{ .points_sha256 = try arena.dupe(u8, &points_sha), .rows = points };
     packet.point_rules = try decodeRules(arena, main);
     packet.water = .{

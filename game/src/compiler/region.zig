@@ -17,14 +17,14 @@
 //! directly to `compileWithRoomInput`.
 
 const std = @import("std");
-const audio = @import("audio.zig");
+const sort = @import("sort.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const audio = @import("audio.zig");
 const catalog_reader = @import("catalog.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const items = @import("items.zig");
 const jukebox = @import("jukebox.zig");
-const sort = @import("sort.zig");
 const zon = @import("zon_fmt.zig");
 
 const schema_name = "suikoden-region-bgm/1";
@@ -365,6 +365,64 @@ fn fieldOperandCount(data: []const u8, pc: usize) ?usize {
     };
 }
 
+/// A complete initializer pump containing only actor/camera staging and
+/// scenery edits. Room qualification decides which such pumps to omit.
+pub fn sourceOnlyStagingPump(raw: []const u8) bool {
+    return sourceOnlyStaging(raw, .{});
+}
+
+pub const StagingOptions = struct {
+    main_requests: []const u8 = &.{},
+    actor_tracks: bool = false,
+    scenery_attachments: bool = false,
+};
+
+pub fn sourceOnlyStaging(raw: []const u8, options: StagingOptions) bool {
+    if (raw.len == 0 or raw[0] != 0x30) return false;
+    var pc: usize = 1;
+    while (pc < raw.len and pc <= 128) {
+        const op = raw[pc];
+        if (op == 0x31) return pc > 1 and std.mem.startsWith(u8, raw[pc..], &.{ 0x31, 0xFD });
+        const size = fieldOperandCount(raw, pc) orelse return false;
+        if (size >= raw.len - pc) return false;
+        const args = raw[pc + 1 ..][0..size];
+        switch (op) {
+            0x07 => switch (args[1]) {
+                0 => if (!options.actor_tracks or args.len != 3) return false,
+                1...3 => if (args.len != 3) return false, // Set actor axis or depth.
+                4 => if (!options.actor_tracks or args.len != 5) return false,
+                else => return false,
+            },
+            0x0F => if (args.len != 1) return false, // Select scenery.
+            0x11 => if (args[1] > 3) return false, // Set facing.
+            0x26, 0x3A, 0x3E => {}, // Camera, actor release, scenery append.
+            0x34 => if (args[0] == 0 or args[0] == 0xFF) return false, // Stage actors.
+            0x3F => if (!options.scenery_attachments) return false,
+            0x40 => if (args[0] != 0xFE) return false, // Position selected scenery.
+            0x41 => if (std.mem.indexOfScalar(u8, options.main_requests, args[0]) == null) return false,
+            0x4D => if (args[0] != 0 and args[0] != 3) return false, // Actor motion.
+            else => return false,
+        }
+        pc += 1 + size;
+    }
+    return false;
+}
+
+test "source-only staging initializer consumes operands and requires its terminator" {
+    try std.testing.expect(sourceOnlyStagingPump(&.{ 0x30, 7, 4, 3, 0xFD, 0x26, 1, 2, 0x31, 0xFD }));
+    try std.testing.expect(!sourceOnlyStagingPump(&.{ 0x30, 7, 4, 3, 0xFD, 0x26, 1, 2, 0x31 }));
+    try std.testing.expect(!sourceOnlyStagingPump(&.{ 0x30, 9, 4, 1, 0x31, 0xFD }));
+    try std.testing.expect(!sourceOnlyStagingPump(&.{ 0x30, 0x34, 2, 1, 2, 3, 4, 0x31, 0xFD }));
+}
+
+test "source-only staging requires explicit permission for MAIN requests and actor tracks" {
+    const raw: []const u8 = &.{ 0x30, 0x41, 6, 7, 0, 4, 3, 22, 27, 0x31, 0xFD };
+    try std.testing.expect(!sourceOnlyStagingPump(raw));
+    try std.testing.expect(!sourceOnlyStaging(raw, .{ .main_requests = &.{6} }));
+    try std.testing.expect(!sourceOnlyStaging(raw, .{ .actor_tracks = true, .main_requests = &.{7} }));
+    try std.testing.expect(sourceOnlyStaging(raw, .{ .actor_tracks = true, .main_requests = &.{6} }));
+}
+
 /// Linear source listing. Keep the last partial or unknown row for diagnostics.
 pub fn decodeStream(allocator: std.mem.Allocator, data: []const u8, start: usize, max_insns: usize) ![]EventRow {
     var out: std.ArrayList(EventRow) = .empty;
@@ -448,6 +506,13 @@ pub const BinaryQuery = union(enum) {
 pub const FieldGraph = struct {
     instructions: []FieldInstruction,
 
+    pub fn hasInstruction(self: FieldGraph, opcode: u8, operands: []const u8) bool {
+        for (self.instructions) |instruction| {
+            if (instruction.row.op == opcode and std.mem.eql(u8, instruction.row.operands, operands)) return true;
+        }
+        return false;
+    }
+
     pub fn deinit(self: FieldGraph, allocator: std.mem.Allocator) void {
         for (self.instructions) |instruction| allocator.free(instruction.successors);
         allocator.free(self.instructions);
@@ -493,12 +558,11 @@ fn readFieldInstruction(data: []const u8, pc: usize, purpose: enum { compile, tr
     var callback: ?FieldCallback = null;
     const count: usize = switch (op) {
         0x3D => blk: {
-            if (resolveFieldCallback(data, pc)) |known| {
-                callback = known.kind;
-                break :blk known.operands.len;
-            }
-            if (purpose == .trace) {
-                if (sourceOnlyCallbackSpan(data, pc)) |span| break :blk span;
+            if (callbackContract(data, pc)) |known| {
+                if (known.kind != null or purpose == .trace) {
+                    callback = known.kind;
+                    break :blk known.span;
+                }
             }
             return error.UnresolvedFieldCallback;
         },
@@ -534,9 +598,14 @@ pub fn traceFieldRow(allocator: std.mem.Allocator, data: []const u8, pc: usize, 
 
 fn callbackTarget(data: []const u8, pc: usize) ?usize {
     if (pc >= data.len or data.len - pc < 2) return null;
+    return callbackImportTarget(data, data[pc + 1]);
+}
+
+fn callbackImportTarget(data: []const u8, selector: u8) ?usize {
     const root = callbackPointer(data, 0) orelse return null;
     const imports = callbackPointer(data, root + 16) orelse return null;
-    return callbackPointer(data, imports + 4 * (10 + @as(usize, data[pc + 1])));
+    const target = callbackPointer(data, imports + 4 * (10 + @as(usize, selector))) orelse return null;
+    return if (target % 4 == 0) target else null;
 }
 
 test "original room destination scan follows both switch arms and stops at each transfer" {
@@ -555,184 +624,279 @@ test "original room destination scan follows both switch arms and stops at each 
     try std.testing.expectError(error.UnresolvedFieldCallback, traceFieldExit(allocator, &.{ 0x3D, 5 }, 0, &pending));
 }
 
-fn sourceOnlyCallbackSpan(data: []const u8, pc: usize) ?usize {
-    const target = callbackTarget(data, pc) orelse return null;
-    // VD3 and VE6 relocate the same two-argument handler differently.
-    if (target == 0x2158 and data.len >= 0x21F0) {
-        const actual = identity.sha256Hex(data[target..0x21F0]);
-        if (std.mem.eql(u8, &actual, "2fda691507df11ef921c4b81f68ee7feb77c1b0b65bc4e1ebfa08b8841a16526") or
-            std.mem.eql(u8, &actual, "ec292259d6334612bed20415a45d0e60dc8d24cec6e0d99254232fe97c2b9999")) return 3;
-        return null;
-    }
-    // The two developed docks' native queries each advance one byte.
-    const end: usize, const hash: []const u8 = switch (target) {
-        0x1080 => .{ 0x120C, "71e9c62e80b5ed9078353c9757d82494ab43182a38f8730d4d4c7bb7cc391fb2" },
-        0xBC4 => .{ 0xD50, "9387fc74f9dcdc461e051f68758c9363b275e422fef6d443b2508150fcaa21dd" },
-        else => return null,
-    };
-    if (end > data.len or !std.mem.eql(u8, &identity.sha256Hex(data[target..end]), hash)) return null;
-    return 2;
-}
+const CallbackBody = struct {
+    bytes: []const u8,
+    target: usize,
 
-// Match the resolved, hashed routine, not the import selector. Counts
-// include that selector. Cursor-only contracts establish the next byte
-// after completion, not that the effect can be skipped or replayed.
-fn resolveFieldCallback(data: []const u8, pc: usize) ?struct { kind: FieldCallback, operands: []const u8 } {
-    const target = callbackTarget(data, pc) orelse return null;
-    if (hydraCallbackSpan(data, pc, target)) |span| return .{ .kind = .cursor_only, .operands = data[pc + 1 ..][0..span] };
-    if (castCallbackSpan(data, pc, target)) |span| {
-        const operands = data[pc + 1 ..][0..span];
-        const council = operands.len == 7 and std.mem.eql(u8, operands[1..4], &.{ 40, 26, 1 }) and
-            std.mem.eql(u8, operands[5..], &.{ 1, 0 });
-        return .{ .kind = if (council) .toran_cast else .cursor_only, .operands = operands };
+    fn word(self: CallbackBody, offset: usize) u32 {
+        const start = self.target + offset;
+        if (start > self.bytes.len or self.bytes.len - start < 4) return 0;
+        return std.mem.readInt(u32, self.bytes[start..][0..4], .little);
     }
-    const kind: FieldCallback, const count: usize, const end: usize, const digest: []const u8 = switch (target) {
-        0x188 => .{ .cursor_only, 4, 0xAA0, "edee8b240558354883a8d92563ae92f56d8be4bcf3af15e3116618b7ed06b867" },
-        0x270 => .{ .party_count, 2, 0x314, "a16f1584bea11bda9a5badd9e72fd3dc9dbb0322331545b277df9eb218cc71c1" },
-        0x2A8 => .{ .party_count, 2, 0x34C, "804517bd716e0b754f156cb1ff2cbd2fc1b09bce8150cd60566cc7372152133e" },
-        0x2E8 => .{ .party_count, 2, 0x38C, "781486f6b5466d4eaaeca5d0de1c30650c44c6e27e2b248befaf826935814f7b" },
-        0x314 => .{ .currency, 2, 0x394, "905b24769c3165d92eecb2a38ff4a12e818ecf0e292a8a90113fa438f3897bda" },
-        0x31C => .{ .party_full, 2, 0x3C0, "c5bc6995c47d9d573251dc42849561972cc8567ff45e846f4e4d3f79d7abc307" },
-        0x394 => .{ .party_member, 2, 0x520, "2e1b56943a0fe02668343287b21fd4597fa9ec1eea511b4fefb54a1bf60983a3" },
-        0x0BB4 => .{ .party_member, 2, 0x0D40, "7720388ba7f2830c4bb08166f8caa8b1f75e922d274200062c02d81a1382d415" },
-        0x4BE0 => .{ .party_member, 2, 0x4D6C, "56adbf0420e763ee3a036db1f7c79bfa97be5a9fe815999c05d5178f01c666ca" },
-        0x042C => .{ .party_member, 2, 0x05B8, "9c450c433e1fc26b77e2319da450329a811091d64ecdefcc7f1747964ea6a8f4" },
-        0x0A90 => .{ .party_full, 2, 0x0B34, "c34c6fdce5898d60b36b3b894cad8150576b47c882f0d088539fcea4d3f99605" },
-        0x4ABC => .{ .party_full, 2, 0x4B60, "fdb9bac8c5b225cd29da15fb9030cd73510ad75d1ad4833bf4b789fb7c427310" },
-        0x0308 => .{ .party_full, 2, 0x03AC, "77e0c46aecbd02365f498f8f235e149945d16700bb2414bd21ab47b7161285df" },
-        0x40C => .{ .cursor_only, 2, 0x598, "9b0a3e9c3e6ff392d04601824d1e9bf76c2464c96a91d6db7c73c60bb7d59d68" },
-        0x3A0 => .{ .currency, 2, 0x420, "16e6c355db0da16c0d6c9fe77313a83f58e641a3810ceb6ba41dc2c39e775afa" },
-        // VC6 palette blend, particle effect and intensity ramp rewind to
-        // the opcode while active, then resume after their payload bytes.
-        // This is a completion-cursor proof, not an effect projection.
-        0x49FC => .{ .cursor_only, 5, 0x50AC, "f44035a563d7baeffeaf40d19a7f4d6fa4a0b376d3feeb83b1c2f6377c8d88c2" },
-        0x6BC4 => .{ .cursor_only, 4, 0x7570, "c5270731f5f6fced35271b2d3dcf6728e945fbd40ab4176bf6364f652f525984" },
-        0x58BC => .{ .cursor_only, 4, 0x5CB0, "1dd6af99350b3f4b456f786f2f0dd46c291e3c4bd4f8d675b111ed4a2ef7329e" },
-        0x440 => .{ .party_member, 2, 0x5CC, "34afd93c05d447e9678e7195032850c88d065811f906f84d2b7e507b277d053a" },
-        0xD08 => .{ .cursor_only, 5, 0x13B8, "77af2fdadf7b09f77fa40af8be5e9f84b52597fa7a00d4caa29c685ab282ceb9" },
-        0xD54 => .{ .cursor_only, 5, 0x1404, "840131d690322aee14453f0e4d395ae73903793607815b98b2b1ba9d0c55382a" },
-        0x1420 => .{ .cursor_only, 3, 0x169C, "7d6408bd64d1226f230d6541ef39ae4be72187e742ab8ebc9f2f1607991d3583" },
-        0x1404 => .{ .cursor_only, 3, 0x1680, "438c86a372cc5e9f671ea73292cb34a1e75aa3b83d636e209919f275961f34b8" },
-        0x169C => .{ .cursor_only, 1, 0x194C, "1173c9c5a74f40dc1992ff90ce07bd43ee3e6d9f2c9ae6ca80cd320339f3cd9c" },
-        0x1680 => .{ .cursor_only, 1, 0x1930, "9e738e6799cbef02bd94238f7a7c6aa8e42e7377cae5e19793612d5db6a61aa5" },
-        0x1614 => .{ .cursor_only, 1, 0x18C4, "3318e3c7f6bdd2ee4efe938bf953fcf61c1ea3a2f9cbf3cce391a63a773848be" },
-        0x1994 => .{ .cursor_only, 4, 0x1A94, "9e60c8abd8e1ddbb9828cdb7c813e7c2811656250f8684b63bf5772d2bfa7265" },
-        0x1C14 => .{ .cursor_only, 4, 0x2008, "6387da18a002b68529478cc33d6868786fdbad9025b412e992c706397795e0c2" },
-        0x1C08 => .{ .cursor_only, 4, 0x1FFC, "0843d28bf5ab440c972b9059e8029829034757790bd73927dac05e3c65a0c49a" },
-        0x1B7C => .{ .cursor_only, 4, 0x1F70, "563e2ede1ad3736f852737a1dd6052389d9294b92bfcf2d8e895650a47deb0cb" },
-        0x1BD8 => .{ .cursor_only, 4, 0x1FCC, "d663f71540dd55049a962c2f38de7d4f1c28d874caa542d3596a53cc5ac40ae8" },
-        0xA4 => .{ .actor_side, 3, 0x270, "58f7056802e88a7f40a47f8d76a7a808ad678fdf6d85111ec0907a0279f73970" },
-        0x19B4 => .{ .cursor_only, 4, 0x1AB4, "e8f5642125cf248d188c97e52c955f06b3b7bf4c809b8e434df4d27e1528b322" },
-        0x1AB4 => .{ .cursor_only, 3, 0x1B9C, "5c69d2dac8f7394393b171ed6fbd74a0813e4938d11a429aba5ef64e85ff42e4" },
-        0x1B9C => .{ .cursor_only, 4, 0x1F90, "847631c05ab12003818c00026f28a6cc4550e935a390cbad8ff2053d108553ac" },
-        0x0CDC => .{ .cursor_only, 5, 0x138C, "3e2a51db798ada1b48f847d8bb60fcc201ae04f884f93f862f8db66ab2e055d7" },
-        0x2EA4 => .{ .cursor_only, 4, 0x3850, "79722ef1733e44d296ec5c26d06e6323a1aec5425ec99bf56389424139d35ae5" },
-        0x3850 => .{ .cursor_only, 4, 0x5344, "54dc232ffa8edbed98972ca33d998fa53308943579844e0206cac49ce854c750" },
-        0x1C30 => .{ .cursor_only, 4, 0x2024, "28a57117d935ef06b067352b4e493006d01b544420c3a7c8b1b92a124ec89d2e" },
-        0x1FFC => .{ .story_mask, 3, 0x2094, "0c6e7abdf01d641deccb6c21c9ea9009d6f78655d14504f9a34044fe30d9011e" },
-        0x21E4 => .{ .cursor_only, 3, 0x227C, "43ba5dcae8b7137048b4c2b73b95186e7bc6d0ae0c716000e7d80086505d1612" },
-        0x2190 => .{ .recruit_dead, 2, 0x2204, "168ad8130830962727032e81683012495e472859013bcbd2675c1e0df7ba44a1" },
-        0x2008 => .{ .castle_tier, 1, 0x20A4, "4a58b88b966105ab8d6208a19423ce2a2e01a5afd710616d5caeb89eee700ed6" },
-        0x2040 => .{ .castle_tier, 1, 0x20DC, "22103253fc7714e31401cfe951c2250f9255b1c731ef690fe29b57625f3fab71" },
-        0x20C0 => .{ .castle_tier, 1, 0x215C, "cb94c8d902871b41386517a73db261027cada9693831d8f2bbe6505effa1c050" },
-        0x2258 => .{ .dice_setup, 0, 0x23EC, "9baa95d3aed5ab3f7cc4ce23935d1544124ad41375aafe80b57225c1eafc2810" },
-        0x2288 => .{ .cursor_only, 0, 0x241C, "a4b646391910c281058aceb1c9de76d3234cd0362599a94d591ac0e1e4f81cc5" },
-        0x241C => .{ .cursor_only, 2, 0x246C, "6a148ffea3c46b569053821218b6f2c9231be141b44f8feeb6409197b3bd0bf2" },
-        0x243C => .{ .dice_wait, 1, 0x2498, "f6193b34624d0fcaa4c134d00f074865a0493b497afd093e85b51f87763b8476" },
-        0x246C => .{ .cursor_only, 1, 0x24C8, "c9019d935bbeb0ee81d301a6c989de2dc41bb965910ec511ea648a3e916d1fcf" },
-        0x24C8 => .{ .cursor_only, 1, 0x2544, "f2522c567906972bfe6d6b6ea494111d88df4fc8ac06a58591e087cde94e1ef8" },
-        0x2B20 => .{ .alternate_dice_setup, 0, 0x2CB4, "6c89b86c068a28decda004ab7966b4cf02ec7ef0ae3866df24ea0e3a93da3e2d" },
-        0x2D04 => .{ .alternate_dice_wait, 1, 0x2D60, "f5e58611a7337a1713c327b0e265fdccee7c578cef96ec65ba7d3a9a91ad1cd1" },
-        0x2F1C => .{ .cursor_only, 3, 0x3EF8, "77a7ac831832e1048f555b0975e8d5402c0486f938d86281fb2df1d8b0788ce9" },
-        0x2F30 => .{ .cursor_only, 5, 0x39F0, "f11096333e202918131353c8ea05cd519bea68d38f959c2ec59bfc0257375b9a" },
-        0x3070 => .{ .cursor_only, 7, 0x3F24, "77e3ac0e52595c4ad1d23ff92a055f8a74dfea6406baacf894dd8067057c8a98" },
-        0x34C8 => .{ .cursor_only, 4, 0x3DE0, "9a239c1d5dfd6536b34b42a205a3ab944bb4d543c716484143d95bf82c5decaa" },
-        0x4650 => .{ .cursor_only, 5, 0x5110, "4d82d72777bbb74423795adcdef30d30b06fa5c19f3601839543a82d23ac9718" },
-        0x5110 => .{ .cursor_only, 4, 0x5ABC, "ed4f309007dd822b07ee07cd96a3bd1fd7b86bdc0dba6b07c893da12a4632ac2" },
-        0x53CC => .{ .cursor_only, 0, 0x6DCC, "a137eb16e7b05c523846149a0b3ea2667bd4c3a5bccc4bf272e460a1d30d641f" },
-        0x6DCC => .{ .cursor_only, 4, 0x7778, "c28513621d78014e4faff24fed8c1593249ee20410d09eb96d5781dd7494170c" },
-        0x7AE4 => .{ .cursor_only, 7, 0x9CC0, "9beb3e922af3e0cf0037b521623bbc57d00d2e649bc81f6e193dfdec87e851bd" },
-        else => return null,
-    };
-    if (end > data.len) return null;
-    const actual = identity.sha256Hex(data[target..end]);
-    const variant = switch (target) {
-        0x270 => std.mem.eql(u8, &actual, "20491b720f37578281865e3d5ad59c28b7447803140aca5d16d4f789952d4c35") or
-            std.mem.eql(u8, &actual, "2bf876b0dde1cf2fc7b393d3e304e82b8ba868a5cf56058fe8276fa3f8078909"),
-        0x1C14 => std.mem.eql(u8, &actual, "9b5086fd75ba431c26a95527db7dbcadf9f49916ee0db60891e3cb37716af6b3"),
-        0x53CC => std.mem.eql(u8, &actual, "7bb90bdb12fa3c39e0052f1433ad4e237581737537f3501c08212281f326470a"),
-        // Two independently verified retry routines share this address.
-        0x2F1C => std.mem.eql(u8, &actual, "6158483722b2cca5d82c2949b3e104b3a02dbc99541527529c25fffd9333bf7e"),
-        0x7AE4 => std.mem.eql(u8, &actual, "b76f05e8c1738139f659959c1f169865005057bb77dfde7d6fafacec12f494f1"),
-        else => false,
-    };
-    if (!variant and !std.mem.eql(u8, &actual, digest)) return null;
-    if (target == 0x34C8 and !std.mem.eql(u8, &identity.sha256Hex(data[0xC4..0xDC]), "75bbf481be98ea0235260bd5c34076a4032499eb17223d10f18300d685f8a259")) return null;
-    const span = if (count == 0) blk: {
-        if (target == 0x53CC) {
-            if (data.len - pc < 3) return null;
-            break :blk 3 + @as(usize, @intFromBool(data[pc + 2] == 0xFF));
+
+    /// The leaf return, or the stack restoration in a framed return's delay slot.
+    fn returns(self: CallbackBody, offset: usize) bool {
+        return self.bytes.len - self.target >= offset + 8 and self.word(offset) == 0x03e00008;
+    }
+
+    fn scratchAddress(self: CallbackBody, store: usize) ?u32 {
+        const high = self.word(store - 4);
+        const low = self.word(store);
+        if (high >> 16 != 0x3c01 or low >> 16 != 0xac24) return null;
+        return relocatedAddress(high, low);
+    }
+
+    fn relocatedAddress(high: u32, low: u32) u32 {
+        const displacement: i16 = @bitCast(@as(u16, @truncate(low)));
+        return (high << 16) +% @as(u32, @bitCast(@as(i32, displacement)));
+    }
+
+    /// Sum increments or decrements written back to the script cursor. These handler
+    /// blocks load the cursor from a cell, apply ADDIU and store through that same
+    /// cell. The register relationships also cover stores in branch delay slots.
+    fn cursorUpdates(self: CallbackBody, first: usize, end: usize, direction: i16) usize {
+        var count: usize = 0;
+        var offset = first;
+        while (offset < end) : (offset += 4) {
+            const store = self.word(offset);
+            if (store & 0xfc00ffff != 0xac000000) continue;
+            const cell = store & 0x03e00000;
+            const cursor = store & 0x001f0000;
+            const advance = 0x24000000 | (cursor << 5) | cursor;
+            const load = 0x8c000000 | cell | cursor;
+            for (1..4) |distance| {
+                const delta = distance * 4;
+                if (offset < delta) break;
+                const update = self.word(offset - delta);
+                const step: i16 = @bitCast(@as(u16, @truncate(update)));
+                if (update & 0xffff0000 == advance and step * @as(i32, direction) > 0) {
+                    var lookback: usize = delta + 4;
+                    while (lookback <= delta + 0x20 and lookback <= offset) : (lookback += 4) {
+                        if (self.word(offset - lookback) == load) {
+                            count += @abs(step);
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
         }
-        if (data.len - pc < 4) return null;
-        break :blk 3 + @as(usize, data[pc + 3]);
-    } else count;
-    if (span >= data.len - pc) return null;
-    const operands = data[pc + 1 ..][0..span];
-    return .{ .kind = if (kind == .party_full and operands[1] != 5) .party_count else kind, .operands = operands };
-}
-
-// Duration, phase, count and then one (actor, mode, amount) triple per
-// accumulator. This decodes the completion cursor only.
-fn castCallbackSpan(data: []const u8, pc: usize, target: usize) ?usize {
-    const end: usize, const digest: []const u8 = switch (target) {
-        0x540 => .{ 0xC48, "1b481bebb77d780bf0e936d8056a3014992f9f54104c1c8a5c6647d2d28f36e4" },
-        0x54C => .{ 0xC54, "7ee0d133ed3a05f7cdafef71a9f6b231eed0d2d8b2529ae562d468070f08393b" },
-        0x5B8 => .{ 0xCC0, "02b1924d1d4237f33ecbc86e19bde2a0eb5817206cf08813755370eb2a37f798" },
-        0xD40 => .{ 0x1448, "249472cfda219e27d41bce6d9bb37703e7d84f870e0d25b35aa316d677a15acc" },
-        0x4D6C => .{ 0x5474, "1fc0bdac36a9c75d735f65c5289b319038dc99018ee8223f036bf0c5167b1cdd" },
-        else => return null,
-    };
-    if (end > data.len or data.len - pc < 5 or data[pc + 4] > 6) return null;
-    const actual = identity.sha256Hex(data[target..end]);
-    if (!std.mem.eql(u8, &actual, digest) and !(target == 0x5B8 and std.mem.eql(u8, &actual, "f4f823fe75886464595c5beb89a3c4d185ac0f5f7569572b5e113c6599e899b6"))) return null;
-    const span = 4 + 3 * @as(usize, data[pc + 4]);
-    return if (span < data.len - pc) span else null;
-}
-
-// Port the Python cursor contracts independently of effect lowering. A
-// retry implementation must also match its external phase table.
-fn hydraCallbackSpan(data: []const u8, pc: usize, target: usize) ?usize {
-    const end: usize, const count: usize, const digest: []const u8 = switch (target) {
-        0x426C => .{ 0x491C, 5, "3b77a7430adec57f973a3007bf029122b7d43d66be929f629742fe94980b9607" },
-        0x57A0 => .{ 0x5934, 0, "0e33a63dba4ba4e645a4f9e1175989c404819841b8850f7248306319297369a8" },
-        0x5934 => .{ 0x5984, 2, "16cc6fd7825c65d9fe55a3907080e35f83032337f33e878d50edbd8e14ce6451" },
-        0x6434 => .{ 0x7BB4, 3, "164fa50a301ebb7f7969fbc4c646972afd7a05f119e07c9ce8979de302255018" },
-        0x7BB4 => .{ 0x8560, 4, "b7fcf35d25311641be415bac23ed99f3ab8058804de765e4e0b0ebb3bf41f7eb" },
-        0x9290 => .{ 0xAC90, 0, "6ccca875253cb31c9cfe0be36f790489923665983015fb56672ba50d14c839f5" },
-        0xAC90 => .{ 0xC784, 4, "4b8595ae86fc76a5b678b7dc1211906967d6ad38ebeb254458d797a0bd78fc95" },
-        0xC818 => .{ 0xCF34, 6, "3c852514de4dd8afd5cd2ebdb3f2fe3948770b70b5141e7da0ed0ba4903513f3" },
-        0xCF34 => .{ 0xE5A0, 9, "2710d6b11d01bb654bff2ef81daccf9023ca87a2ef7d7e592e2fbf25c1317f29" },
-        else => return null,
-    };
-    if (end > data.len or !std.mem.eql(u8, &identity.sha256Hex(data[target..end]), digest)) return null;
-    const phase: ?struct { usize, usize, []const u8 } = switch (target) {
-        0x6434 => .{ 0xF4, 0x10C, "af628a0c1b2f4576a04171016732294db6aafd3dd7903c08d1f195a855058a58" },
-        0x9290 => .{ 0x10C, 0x124, "2998f18c56b2b9054f41494fc28cc35c972cb59dcb8499ed9e746624d043ea85" },
-        0xAC90 => .{ 0x124, 0x144, "a3fb511f51eff2030040f77148987895bc200319c26bae633ba6609d6dfaab6e" },
-        0xCF34 => .{ 0x17C, 0x190, "bd1c581c033f44f401380d90e90c81cd160b7cf415ea401c3571b2d6a4c9242d" },
-        else => null,
-    };
-    if (phase) |table| {
-        if (!std.mem.eql(u8, &identity.sha256Hex(data[table[0]..table[1]]), table[2])) return null;
+        return count;
     }
-    const span: usize = if (target == 0x57A0) blk: {
-        if (data.len - pc < 4) return null;
-        break :blk 3 + @as(usize, data[pc + 3]);
-    } else if (target == 0x9290) blk: {
-        if (data.len - pc < 3) return null;
-        break :blk 3 + @as(usize, @intFromBool(data[pc + 2] == 0xFF));
-    } else count;
-    return if (span < data.len - pc) span else null;
+
+    /// Retry blocks rewind the selector and the opcode after the payload.
+    fn rewindPayload(self: CallbackBody, first: usize, end: usize) ?usize {
+        return std.math.sub(usize, self.cursorUpdates(first, end, -1), 2) catch null;
+    }
+
+    fn partyMemberMode(self: CallbackBody) ?enum { party_member, cursor_only, developed_dock } {
+        // Test the six party slots after reading one character index.
+        if (self.word(0) != 0x3c02801c or !self.returns(0x184) or self.word(0x110) != 0x2a220006) return null;
+        return switch (self.scratchAddress(0x28) orelse return null) {
+            0x800526f4 => .cursor_only,
+            0x80080558, 0x800847f0 => .developed_dock,
+            else => .party_member,
+        };
+    }
+
+    /// Validate the indirect phase dispatch: a checked index is scaled by
+    /// four, added to a relocated table pointer, and loaded before JR.
+    fn phaseTable(self: CallbackBody, jump: usize, routine_end: usize) bool {
+        if (self.word(jump) != 0x00400008 or
+            self.word(jump - 8) != 0x8c220000 or self.word(jump - 12) != 0x00220821 or
+            self.word(jump - 16) >> 16 != 0x2421 or self.word(jump - 20) >> 16 != 0x3c01 or
+            self.word(jump - 24) != 0x00031080) return false;
+        const bound_offset = if (self.word(jump - 36) >> 16 == 0x3402) jump - 36 else jump - 40;
+        const bound = self.word(bound_offset);
+        if (self.word(bound_offset + 4) != 0x0043102b or self.word(bound_offset + 8) >> 16 != 0x1440) return false;
+        if (bound >> 16 != 0x3402 or bound & 0xffff > 15) return false;
+        const table = relocatedAddress(self.word(jump - 20), self.word(jump - 16));
+        if (table < 0x80010000) return false;
+        const count = (bound & 0xffff) + 1;
+        for (0..count) |index| {
+            const target = callbackPointer(self.bytes, table - 0x80010000 + index * 4) orelse return false;
+            if (target % 4 != 0 or target <= self.target + jump or target >= self.target + routine_end) return false;
+        }
+        return true;
+    }
+};
+
+/// The developed dock scripts use the party query as part of a source-only
+/// scene. Identify that import without admitting it to ordinary field lowering.
+pub fn isDevelopedDockPartyQuery(data: []const u8) bool {
+    const target = callbackImportTarget(data, 3) orelse return false;
+    const body = CallbackBody{ .bytes = data, .target = target };
+    return body.partyMemberMode() == .developed_dock and body.cursorUpdates(0x40, 0x68, 1) == 1;
+}
+
+const CallbackContract = struct {
+    kind: ?FieldCallback,
+    span: usize,
+};
+
+fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
+    const target = callbackTarget(data, pc) orelse return null;
+    const body = CallbackBody{ .bytes = data, .target = target };
+    const selector = data[pc + 1];
+    const payload = data[pc + 2 ..];
+    const first = body.word(0);
+    var kind: ?FieldCallback = .cursor_only;
+    const count: usize = switch (selector) {
+        0x00 => if (first == 0x27bdffc8 and body.returns(0x910) and body.phaseTable(0x458, 0x918))
+            body.cursorUpdates(0xa8, 0x170, 1)
+        else if (first == 0x3c02801c and body.returns(0x1c4) and body.word(0x18) == 0x8c420038) blk: {
+            kind = .actor_side;
+            break :blk body.cursorUpdates(0x30, 0x80, 1);
+        } else return null,
+        0x01 => if (first == 0x8c830004 and body.returns(0x9c) and body.word(0x34) == 0x90638003) blk: {
+            const context = body.scratchAddress(8) orelse return null;
+            const full_check = switch (context) {
+                0x80083ff4, 0x80082c64, 0x800992b8, 0x80052054 => true,
+                else => false,
+            };
+            kind = if (full_check and payload.len != 0 and payload[0] == 5) .party_full else .party_count;
+            break :blk body.cursorUpdates(0, 0x20, 1);
+        } else if (first == 0x3c02801c and body.returns(0x714) and body.word(0xc) == 0xafbf004c)
+            (body.rewindPayload(0x610, 0x6ec) orelse return null)
+        else
+            return null,
+        0x02 => if (first == 0x8c830004 and body.returns(0x78) and body.word(0x24) == 0x8c63801c) blk: {
+            kind = .currency;
+            break :blk body.cursorUpdates(0, 0x20, 1);
+        } else if (first == 0x3c02801c and body.returns(0x1664) and body.phaseTable(0x7e0, 0x166c))
+            body.cursorUpdates(0x150c, 0x1620, 1)
+        else
+            return null,
+        0x03 => blk: {
+            kind = switch (body.partyMemberMode() orelse return null) {
+                .cursor_only => .cursor_only,
+                .developed_dock => null,
+                .party_member => .party_member,
+            };
+            break :blk body.cursorUpdates(0x40, 0x68, 1);
+        },
+        0x05 => blk: {
+            if (first != 0x27bdffc8 or !body.returns(0x700) or body.word(0x32c) != 0x8c420038) return null;
+            const header = body.cursorUpdates(0xc8, 0x160, 1);
+            if (header != 3 or payload.len < header or payload[header - 1] > 6) return null;
+            const triple = body.cursorUpdates(0x2fc, 0x374, 1) + body.cursorUpdates(0x424, 0x464, 1);
+            if (triple != 3) return null;
+            if (payload.len >= 6 and payload[2] == 1 and payload[0] == 40 and payload[1] == 26 and
+                std.mem.eql(u8, payload[4..6], &.{ 1, 0 })) kind = .toran_cast;
+            break :blk header + triple * @as(usize, payload[header - 1]);
+        },
+        0x06 => if (first == 0x27bdffe0 and body.returns(0xab8) and body.word(4) == 0xafbf001c)
+            (body.rewindPayload(0x9d0, 0xa88) orelse return null)
+        else
+            return null,
+        0x07 => if (first == 0x3c02801c and body.returns(0x6a8) and body.word(0xc) == 0xafbf0048)
+            (body.rewindPayload(0x5cc, 0x684) orelse return null)
+        else
+            return null,
+        0x08 => if (first == 0x27bdffe8 and body.returns(0x274) and body.word(4) == 0xafbf0014)
+            (body.rewindPayload(0x1e4, 0x254) orelse return null)
+        else
+            return null,
+        0x09 => if (first == 0x27bdffe8 and body.returns(0x2a8) and body.word(4) == 0xafbf0010)
+            (body.rewindPayload(0x260, 0x288) orelse return null)
+        else
+            return null,
+        0x0b, 0x0c => blk: {
+            const with_control = selector == 0x0b;
+            const loop = if (with_control) @as(usize, 0x9c) else 0x84;
+            if (first != (if (with_control) @as(u32, 0x27bdffd0) else 0x27bdffd8) or
+                !body.returns(if (with_control) 0xf8 else 0xe0) or
+                body.word(loop) >> 16 != 0x2c42) return null;
+            const loop_end = if (with_control) @as(usize, 0x6c) else 0x54;
+            const loop_start = if (with_control) @as(usize, 0x44) else 0x2c;
+            const width = body.cursorUpdates(loop_start, loop_end, 1);
+            if (width == 0 or body.word(loop) & 0xffff > 6) return null;
+            break :blk body.cursorUpdates(0x18, loop_start, 1) + width * (body.word(loop) & 0xffff);
+        },
+        0x0d => if (first == 0x27bdffd8 and body.returns(0x9a4) and body.word(4) == 0xafbf0024)
+            body.cursorUpdates(0x944, 0x994, 1)
+        else
+            return null,
+        0x0e => if (first == 0x27bdffb8 and body.returns(0xfd4) and body.phaseTable(0x620, 0xfdc))
+            body.cursorUpdates(0xf48, 0xf84, 1)
+        else
+            return null,
+        0x0f => blk: {
+            if (first != 0x27bdff98 or !body.returns(0x19f8) or !body.phaseTable(0xc6c, 0x1a00) or
+                body.word(0x280) != 0x340200ff or payload.len == 0) return null;
+            const prefix_width = if (payload[0] == 0xff) body.cursorUpdates(0x2a4, 0x2a8, 1) else 0;
+            break :blk prefix_width + body.cursorUpdates(0x2a8, 0x330, 1);
+        },
+        0x10 => if (first == 0x27bdffe0 and body.returns(0x3ec) and body.word(8) == 0xafb10014)
+            body.cursorUpdates(0x394, 0x3e0, 1)
+        else
+            return null,
+        0x11 => if (first >> 16 == 0x3c02 and body.returns(0xeac) and body.word(8) == 0x27bdff58)
+            body.cursorUpdates(0x184, 0x5a0, 1)
+        else
+            return null,
+        0x12 => blk: {
+            if (first != 0x3c02801c or !body.returns(0x18c) or body.word(0x178) != 0x0046102b) return null;
+            kind = switch (body.scratchAddress(0x18) orelse return null) {
+                0x80064538 => .dice_setup,
+                0x800814d4 => .alternate_dice_setup,
+                else => .cursor_only,
+            };
+            const header = body.cursorUpdates(0xd8, 0x130, 1);
+            const item_width = body.cursorUpdates(0x130, 0x174, 1);
+            if (header != 2 or item_width != 1 or payload.len < header) return null;
+            break :blk header + item_width * @as(usize, payload[header - 1]);
+        },
+        0x13 => if (first >> 16 == 0x3c03 and body.returns(0x48) and body.word(8) == 0x8c820004)
+            body.cursorUpdates(0x30, 0x50, 1)
+        else
+            return null,
+        0x14 => blk: {
+            if (!body.returns(0x54) or body.word(8) != 0x90820002) return null;
+            kind = switch (body.scratchAddress(4) orelse return null) {
+                0x80064538 => .dice_wait,
+                0x800814d4 => .alternate_dice_wait,
+                else => .cursor_only,
+            };
+            break :blk body.rewindPayload(0x18, 0x54) orelse return null;
+        },
+        0x15 => if (first >> 16 == 0x3c02 and body.returns(0x74) and body.word(0xc) == 0x8c450048)
+            (body.rewindPayload(0x4c, 0x74) orelse return null)
+        else
+            return null,
+        0x16 => blk: {
+            if (first != 0x8c850004 or !body.returns(0x90) or body.word(0x50) != 0x90620190) return null;
+            kind = .story_mask;
+            break :blk body.cursorUpdates(0, 0x50, 1);
+        },
+        0x17 => blk: {
+            if (first != 0x3c03801c or !body.returns(0x94) or body.word(4) != 0x90638034) return null;
+            kind = .castle_tier;
+            break :blk 0;
+        },
+        0x19 => if (first == 0x27bdffa8 and body.returns(0x21d4) and body.phaseTable(0x7ec, 0x21dc))
+            body.cursorUpdates(0x20f4, 0x21ac, 1)
+        else
+            return null,
+        0x1a => blk: {
+            if (first != 0x8c850004 or !body.returns(0x6c) or body.word(0x2c) != 0x90621af4) return null;
+            kind = .recruit_dead;
+            break :blk body.cursorUpdates(0, 0x28, 1);
+        },
+        0x1b => blk: {
+            if (first != 0x27bdffe0 or !body.returns(0x90) or body.word(0x78) != 0x8c620064) return null;
+            if (body.scratchAddress(0x10) != 0x800a108c) kind = null;
+            break :blk body.cursorUpdates(0x14, 0x50, 1);
+        },
+        0x1c => if (first == 0x27bdffc0 and body.returns(0x1aec) and body.phaseTable(0x338, 0x1af4))
+            body.cursorUpdates(0x1a88, 0x1ad4, 1)
+        else
+            return null,
+        else => return null,
+    };
+    // The import selector itself precedes the native handler's payload.
+    if (count > payload.len or (count == 0 and selector != 0x09 and selector != 0x14 and selector != 0x15 and selector != 0x17)) return null;
+    return .{ .kind = kind, .span = count + 1 };
 }
 
 fn callbackPointer(data: []const u8, offset: usize) ?usize {
@@ -861,6 +1025,7 @@ pub fn fieldGraphLocated(allocator: std.mem.Allocator, data: []const u8, start_p
 // --- area overlay walking (area_scene.py) ---------------------------------
 
 const readU16At = ps1_reader.readU16;
+
 const readU32At = ps1_reader.readU32;
 
 fn overlayPointer(data: []const u8, offset: usize) !?usize {
@@ -1817,4 +1982,40 @@ test "resolveAreaAssignments picks most-common selector, tie-breaks first-seen, 
     for (1..selection.assignments.len) |i| {
         try std.testing.expect(std.mem.lessThan(u8, selection.assignments[i - 1].room, selection.assignments[i].room));
     }
+}
+
+test "field callback operands follow the relocated MIPS cursor update" {
+    const base = 0x80010000;
+    const root = 0x10;
+    const imports = 0x30;
+    const currency_import = imports + 4 * (10 + 2);
+    const routine = 0x80;
+    const script = 0x110;
+    const words = [_]struct { offset: usize, word: u32 }{
+        .{ .offset = 0, .word = base + root },
+        .{ .offset = root + 16, .word = base + imports },
+        .{ .offset = currency_import, .word = base + routine },
+        .{ .offset = routine, .word = 0x8c830004 }, // lw v1,4(a0)
+        .{ .offset = routine + 0x0c, .word = 0x8c620000 }, // lw v0,0(v1)
+        .{ .offset = routine + 0x18, .word = 0x24420001 }, // addiu v0,v0,1
+        .{ .offset = routine + 0x1c, .word = 0xac620000 }, // sw v0,0(v1)
+        .{ .offset = routine + 0x24, .word = 0x8c63801c }, // lw v1,balance(v1)
+        .{ .offset = routine + 0x78, .word = 0x03e00008 }, // jr ra
+    };
+    var data: [script + 4]u8 = @splat(0);
+    for (words) |w| std.mem.writeInt(u32, data[w.offset..][0..4], w.word, .little);
+    data[script..][0..4].* = .{ 0x3d, 2, 30, 0xfd };
+    const instruction = try readFieldInstruction(&data, script, .compile);
+    try std.testing.expectEqual(FieldCallback.currency, instruction.callback.?);
+    try std.testing.expectEqual(script + 3, instruction.end);
+
+    // A cursor update with a different immediate consumes two payload bytes.
+    std.mem.writeInt(u32, data[routine + 0x18 ..][0..4], 0x24420002, .little);
+    const wider = try readFieldInstruction(&data, script, .compile);
+    try std.testing.expectEqual(script + 4, wider.end);
+    try std.testing.expectError(error.UnresolvedFieldCallback, readFieldInstruction(data[0 .. script + 3], script, .compile));
+
+    // A store through a different cell does not establish a script advance.
+    std.mem.writeInt(u32, data[routine + 0x1c ..][0..4], 0xac820000, .little);
+    try std.testing.expectError(error.UnresolvedFieldCallback, readFieldInstruction(&data, script, .compile));
 }

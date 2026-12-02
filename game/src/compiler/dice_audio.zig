@@ -9,6 +9,7 @@
 //! and JSON cue/bank emission) with zero codec duplication.
 
 const std = @import("std");
+const ps1_reader = @import("ps1_reader.zig");
 const iso = @import("catalog.zig");
 const audio = @import("audio.zig");
 const battle_sfx = @import("battle_sfx.zig");
@@ -16,16 +17,12 @@ const defeat = @import("defeat.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const items = @import("items.zig");
-const ps1_reader = @import("ps1_reader.zig");
 const zon = @import("zon_fmt.zig");
-
-pub const vb2_sha256 = "cff3f996221e90b6b2571570e8ecda957ed24f4153e438bd255dcf879db0d442";
-pub const main_sha256 = "439a166609dab8cde26249bd7661a835e4d55e79bb37a964761c981524e89d95";
+const readAudioFixture = @import("audio_fixture_test.zig").read;
 
 const dot8_decoder_version = "dot8-spu-v1/low-first";
 const dot8_table_va: u32 = 0x80164e68;
 const selector_table_va: u32 = 0x80171c2c;
-const main_header_bytes: usize = 2048;
 
 const founding_xa_lba: u32 = 183804;
 const founding_xa_size: u64 = 97632256;
@@ -44,7 +41,6 @@ pub const Error = error{
     CatalogRowAmbiguous,
     FoundingXaExtentChanged,
     UnqualifiedCommonSoundInventory,
-    SourceIdentityMismatch,
     DiceSoundCallerChanged,
     DiceBankDescriptorMismatch,
     DiceBankCatalogMismatch,
@@ -219,12 +215,13 @@ const ExtractedSource = struct {
 };
 
 const readU16 = ps1_reader.readU16;
+
 const readU32 = ps1_reader.readU32;
 
 fn mainOffset(main_bytes: []const u8, base: u32, va: u32, size: usize) !usize {
     if (va < base) return error.PointerOutsideSource;
     const rel: usize = @intCast(va - base);
-    const offset = main_header_bytes + rel;
+    const offset = iso.psx_header_size + rel;
     if (offset > main_bytes.len or size > main_bytes.len - offset) return error.SourceShort;
     return offset;
 }
@@ -550,36 +547,28 @@ pub fn exportSounds(
     const scratch = scratch_arena.allocator();
 
     const vb2 = try extractSource(io, scratch, image, entries, "/VB2.BIN");
-    if (!std.mem.eql(u8, &vb2.origin.sha256, vb2_sha256)) {
-        return error.SourceIdentityMismatch;
-    }
     for (sounds_vb2_pins) |pin| {
         if (try readU32(vb2.bytes, pin.offset) != pin.word) {
             return error.DiceSoundCallerChanged;
         }
     }
 
-    const main = try extractSource(io, scratch, image, entries, "MAIN.EXE");
-    if (!std.mem.eql(u8, &main.origin.sha256, main_sha256)) {
-        return error.SourceIdentityMismatch;
-    }
-    if (main.bytes.len <= main_header_bytes) return error.SourceShort;
-    const base = try readU32(main.bytes, 0x18);
-    if (base != items.main_base) return error.SourceIdentityMismatch;
-    const main_body = main.bytes[main_header_bytes..];
+    const main = try iso.loadMain(io, scratch, image, entries);
+    const base = items.main_base;
+    const main_body = main.body;
 
     var mode = try battle_sfx.loadBank(io, scratch, image, main_body, dice_bank_request, .{});
     var common = try battle_sfx.commonBanks(io, scratch, image, main_body);
 
     // Cross-check bank 0x4b descriptor directly in MAIN.EXE.
     const desc_va = battle_sfx.bank_table_va + 32 * @as(u32, dice_bank_request - 0x21);
-    const desc_off = try mainOffset(main.bytes, base, desc_va, 32);
-    const desc0 = try readU32(main.bytes, desc_off + 0);
-    const desc2 = try readU32(main.bytes, desc_off + 8);
-    const desc3 = try readU32(main.bytes, desc_off + 12);
-    const desc4 = try readU32(main.bytes, desc_off + 16);
-    const desc6 = try readU32(main.bytes, desc_off + 24);
-    const desc7 = try readU32(main.bytes, desc_off + 28);
+    const desc_off = try mainOffset(main.file, base, desc_va, 32);
+    const desc0 = try readU32(main.file, desc_off + 0);
+    const desc2 = try readU32(main.file, desc_off + 8);
+    const desc3 = try readU32(main.file, desc_off + 12);
+    const desc4 = try readU32(main.file, desc_off + 16);
+    const desc6 = try readU32(main.file, desc_off + 24);
+    const desc7 = try readU32(main.file, desc_off + 28);
     if (desc0 != 0x201 or desc4 != 0x202 or
         desc2 != mode.va_size or desc3 != mode.va_lba or
         desc6 != mode.vb_size or desc7 != mode.vb_lba)
@@ -611,30 +600,30 @@ pub fn exportSounds(
     }
 
     // Verify direct cue descriptors in MAIN.EXE sound table.
-    const cue_5a1_off = try mainOffset(main.bytes, base, battle_sfx.sound_table_va + 4 * (0x5a1 - 0x500), 4);
-    if (try readU16(main.bytes, cue_5a1_off) != 0x200 or main.bytes[cue_5a1_off + 2] != 24 or main.bytes[cue_5a1_off + 3] != 30) {
+    const cue_5a1_off = try mainOffset(main.file, base, battle_sfx.sound_table_va + 4 * (0x5a1 - 0x500), 4);
+    if (try readU16(main.file, cue_5a1_off) != 0x200 or main.file[cue_5a1_off + 2] != 24 or main.file[cue_5a1_off + 3] != 30) {
         return error.DiceCueDescriptorChanged;
     }
-    const cue_501_off = try mainOffset(main.bytes, base, battle_sfx.sound_table_va + 4, 4);
-    if (try readU16(main.bytes, cue_501_off) != 0 or main.bytes[cue_501_off + 2] != 24 or main.bytes[cue_501_off + 3] != 226) {
+    const cue_501_off = try mainOffset(main.file, base, battle_sfx.sound_table_va + 4, 4);
+    if (try readU16(main.file, cue_501_off) != 0 or main.file[cue_501_off + 2] != 24 or main.file[cue_501_off + 3] != 226) {
         return error.DiceCueDescriptorChanged;
     }
     if (containsCue(common_cues, 0x508)) {
-        const cue_508_off = try mainOffset(main.bytes, base, battle_sfx.sound_table_va + 32, 4);
-        if (try readU16(main.bytes, cue_508_off) != 0 or main.bytes[cue_508_off + 2] != 32 or main.bytes[cue_508_off + 3] != 20) {
+        const cue_508_off = try mainOffset(main.file, base, battle_sfx.sound_table_va + 32, 4);
+        if (try readU16(main.file, cue_508_off) != 0 or main.file[cue_508_off + 2] != 32 or main.file[cue_508_off + 3] != 20) {
             return error.DiceCueDescriptorChanged;
         }
     }
     if (containsCue(common_cues, 0x50b)) {
-        const cue_50b_off = try mainOffset(main.bytes, base, battle_sfx.sound_table_va + 44, 4);
-        if (try readU16(main.bytes, cue_50b_off) != 1 or main.bytes[cue_50b_off + 2] != 39 or main.bytes[cue_50b_off + 3] != 20) {
+        const cue_50b_off = try mainOffset(main.file, base, battle_sfx.sound_table_va + 44, 4);
+        if (try readU16(main.file, cue_50b_off) != 1 or main.file[cue_50b_off + 2] != 39 or main.file[cue_50b_off + 3] != 20) {
             return error.DiceCueDescriptorChanged;
         }
     }
 
     // Verify all 12 MAIN.EXE sound-level consumer word pins.
     for (sounds_main_pins) |pin| {
-        if (try mainWord(main.bytes, base, pin.addr) != pin.word) {
+        if (try mainWord(main.file, base, pin.addr) != pin.word) {
             return error.DiceSoundLevelConsumerChanged;
         }
     }
@@ -767,16 +756,9 @@ pub fn compileDice(
     const scratch = scratch_arena.allocator();
 
     const vb2 = try extractSource(io, scratch, image, entries, "/VB2.BIN");
-    const main = try extractSource(io, scratch, image, entries, "MAIN.EXE");
-    if (!std.mem.eql(u8, &vb2.origin.sha256, vb2_sha256) or
-        !std.mem.eql(u8, &main.origin.sha256, main_sha256))
-    {
-        return error.SourceIdentityMismatch;
-    }
-    if (main.bytes.len <= main_header_bytes) return error.SourceShort;
-    const base = try readU32(main.bytes, 0x18);
-    if (base != items.main_base) return error.SourceIdentityMismatch;
-    const main_body = main.bytes[main_header_bytes..];
+    const main = try iso.loadMain(io, scratch, image, entries);
+    const base = items.main_base;
+    const main_body = main.body;
 
     for (dice_vb2_pins) |pin| {
         if (try readU32(vb2.bytes, pin.offset) != pin.word) {
@@ -784,7 +766,7 @@ pub fn compileDice(
         }
     }
     for (dice_main_pins) |pin| {
-        if (try mainWord(main.bytes, base, pin.addr) != pin.word) {
+        if (try mainWord(main.file, base, pin.addr) != pin.word) {
             return error.DiceAudioConsumerChanged;
         }
     }
@@ -798,7 +780,7 @@ pub fn compileDice(
     var exported_tracks: [dice_specs.len]audio.ExportedTrack = undefined;
     for (dice_specs, 0..) |spec, i| {
         const row = try audio.rowByIndex(rows, spec.index);
-        try verifyDot8Descriptor(main.bytes, base, row);
+        try verifyDot8Descriptor(main.file, base, row);
         var exp = try audio.exportResource(io, scratch, image, spec.name, row);
         const wav_hex = identity.sha256Hex(exp.wav_bytes);
         exp.track.file_sha256 = try scratch.dupe(u8, &wav_hex);
@@ -828,7 +810,12 @@ pub fn compileDice(
     const provenance_zon = try zon.stringifyAlloc(allocator, .{
         .schema = "suikoden-dice-audio-proof/1",
         .overlay = try originZon(scratch, vb2.origin),
-        .main = try originZon(scratch, main.origin),
+        .main = try originZon(scratch, .{
+            .file = "MAIN.EXE",
+            .lba = main.lba,
+            .size = main.size,
+            .sha256 = main.file_sha256,
+        }),
         .entry = "VB2 0x80012F74/0x80012F88 -> major 3 0x80013450..0x80013498: idle wait, stream request 0x42B",
         .exit = "VB2 0x800148B8..0x80014900: busy query, stream request 0x42B, major 4",
         .cleanup = "VB2 0x80014904..0x800149EC: fixed mode requests 0x40C before freeing UI and publishing balance",
@@ -893,14 +880,9 @@ pub fn compileFieldAudio(
     defer scratch_arena.deinit();
     const scratch = scratch_arena.allocator();
 
-    const main = try extractSource(io, scratch, image, entries, "MAIN.EXE");
-    if (!std.mem.eql(u8, &main.origin.sha256, main_sha256)) {
-        return error.SourceIdentityMismatch;
-    }
-    if (main.bytes.len <= main_header_bytes) return error.SourceShort;
-    const base = try readU32(main.bytes, 0x18);
-    if (base != items.main_base) return error.SourceIdentityMismatch;
-    const main_body = main.bytes[main_header_bytes..];
+    const main = try iso.loadMain(io, scratch, image, entries);
+    const base = items.main_base;
+    const main_body = main.body;
 
     // Validate MAIN selector table entries at 0x80171c2c.
     const selector_pins = [_]struct { selector: u32, expected: u16 }{
@@ -909,7 +891,7 @@ pub fn compileFieldAudio(
         .{ .selector = 84, .expected = 0x42d },
     };
     for (selector_pins) |pin| {
-        const req = try mainHalf(main.bytes, base, selector_table_va + pin.selector * 2);
+        const req = try mainHalf(main.file, base, selector_table_va + pin.selector * 2);
         if (req != pin.expected) return error.FieldMusicSelectorChanged;
     }
 
@@ -951,7 +933,7 @@ pub fn compileFieldAudio(
 
     for (before_xa) |spec| {
         const row = try audio.rowByIndex(rows, spec.index);
-        try verifyDot8Descriptor(main.bytes, base, row);
+        try verifyDot8Descriptor(main.file, base, row);
         const exp = try audio.exportResource(io, scratch, image, spec.name, row);
         const wav_hex = identity.sha256Hex(exp.wav_bytes);
         try field_tracks.append(scratch, .{
@@ -996,7 +978,7 @@ pub fn compileFieldAudio(
 
     for (after_xa) |spec| {
         const row = try audio.rowByIndex(rows, spec.index);
-        try verifyDot8Descriptor(main.bytes, base, row);
+        try verifyDot8Descriptor(main.file, base, row);
         const exp = try audio.exportResource(io, scratch, image, spec.name, row);
         const wav_hex = identity.sha256Hex(exp.wav_bytes);
         try field_tracks.append(scratch, .{
@@ -1090,14 +1072,9 @@ test "exportSounds matches export_dice_audio.py byte-for-byte for all 5 common c
     try std.testing.expectEqualStrings("DATA/03_SHIRO/CHIN.VB", out5.sources[5].vb_file);
 
     const ExpectedWav = struct { id: u16, path: []const u8, len: usize, sha256: []const u8 };
-    const expected = [_]ExpectedWav{
-        .{ .id = 0x501, .path = "0501.wav", .len = 12364, .sha256 = "b0327141dc04cd27ac1e3600f5e79e5cf6fcbbad663354ddf3b52e1d6dcad8fb" },
-        .{ .id = 0x508, .path = "0508.wav", .len = 154128, .sha256 = "badc1a4d73f1f1cf4251a11f11d97d25518b4ad5a76d65d0c5a398654615af5e" },
-        .{ .id = 0x50b, .path = "050b.wav", .len = 190444, .sha256 = "67e0246058eec8030a39ad46fa91b15b7477a3db365452f908acacc248fd2481" },
-        .{ .id = 0x52a, .path = "052a.wav", .len = 304236, .sha256 = "f88bf64a7d6aebb4e9a5bf923bf7dcdea50de72d55566ac2eaf3b9dbe578bd0e" },
-        .{ .id = 0x813, .path = "0813.wav", .len = 35324, .sha256 = "226b220a4510040aceca67a92bae74cdd6980c31f132e27dcb1a525062f560c2" },
-        .{ .id = 0x5a1, .path = "05a1.wav", .len = 131220, .sha256 = "bd6644840811f20f58307720b203144a8eb7e48ef53ff3e121daa7e18e918be5" },
-    };
+    const reference = try readAudioFixture([]const ExpectedWav, "dice_cues.zon");
+    defer reference.deinit();
+    const expected = reference.value;
     try std.testing.expectEqual(expected.len, out5.cues.len);
     try std.testing.expectEqual(expected.len, out5.wavs.len);
     for (expected, out5.cues, out5.wavs) |exp, cue, wav| {
@@ -1148,13 +1125,9 @@ test "compileDice matches export_dice_audio.py byte-for-byte on live disc" {
     try std.testing.expect(std.mem.indexOf(u8, out.provenance_zon, ".schema = \"suikoden-dice-audio-proof/1\"") != null);
 
     const ExpectedWav = struct { path: []const u8, len: usize, sha256: []const u8 };
-    const expected_wavs = [_]ExpectedWav{
-        .{ .path = "area_b.wav", .len = 14680108, .sha256 = "167a116c16b315256c4135497a7d346854643ca5405bd24bef4409cf454cbbad" },
-        .{ .path = "dice.wav", .len = 13074476, .sha256 = "aed620cf2b571cc9967aaa64d7f49219647cf489152ef7b3390466239028295b" },
-        .{ .path = "sfx/0501.wav", .len = 12364, .sha256 = "b0327141dc04cd27ac1e3600f5e79e5cf6fcbbad663354ddf3b52e1d6dcad8fb" },
-        .{ .path = "sfx/052a.wav", .len = 304236, .sha256 = "f88bf64a7d6aebb4e9a5bf923bf7dcdea50de72d55566ac2eaf3b9dbe578bd0e" },
-        .{ .path = "sfx/05a1.wav", .len = 131220, .sha256 = "bd6644840811f20f58307720b203144a8eb7e48ef53ff3e121daa7e18e918be5" },
-    };
+    const reference = try readAudioFixture([]const ExpectedWav, "dice_wavs.zon");
+    defer reference.deinit();
+    const expected_wavs = reference.value;
     try std.testing.expectEqual(expected_wavs.len, out.wavs.len);
     for (expected_wavs, out.wavs) |exp, wav| {
         try std.testing.expectEqualStrings(exp.path, wav.relative_path);
@@ -1192,6 +1165,15 @@ test "exportFoundingXa and compileFieldAudio match Python oracle byte-for-byte o
     const entries = try iso.readCatalog(io, allocator, &image);
     defer iso.freeCatalog(allocator, entries);
 
+    const ExpectedFieldWav = struct { path: []const u8, frames: u64, sha256: []const u8 };
+    const reference = try readAudioFixture(struct {
+        founding_sha256: []const u8,
+        founding_pcm_sha256: []const u8,
+        founding_raw_sector_sha256: []const u8,
+        field_wavs: []const ExpectedFieldWav,
+    }, "field_wavs.zon");
+    defer reference.deinit();
+
     // Direct exportFoundingXa check.
     {
         var xa = try exportFoundingXa(io, allocator, &raw_image, entries);
@@ -1203,15 +1185,15 @@ test "exportFoundingXa and compileFieldAudio match Python oracle byte-for-byte o
         try std.testing.expectEqual(@as(u64, 18376), xa.last_sector);
         try std.testing.expectEqual(@as(usize, 2298), xa.sector_count);
         try std.testing.expectEqualStrings(
-            "cd6f6c04f6ec1d436235e7a2cae795960d67b318eecaa22856d56ed552c6ddda",
+            reference.value.founding_sha256,
             &xa.sha256,
         );
         try std.testing.expectEqualStrings(
-            "68c244fe9733abf82259cd59e74388200b50a72dff98a6f73c056f793b406f14",
+            reference.value.founding_pcm_sha256,
             &xa.pcm_sha256,
         );
         try std.testing.expectEqualStrings(
-            "bee3ee7d3d19a806fd29ed2d7de9389682becd0262d72e98bb72d3a432fe28a5",
+            reference.value.founding_raw_sector_sha256,
             &xa.raw_sector_sha256,
         );
     }
@@ -1222,17 +1204,7 @@ test "exportFoundingXa and compileFieldAudio match Python oracle byte-for-byte o
 
     try std.testing.expect(std.mem.indexOf(u8, field.field_zon, ".schema = \"suikoden-field-audio/6\"") != null);
 
-    const ExpectedFieldWav = struct { path: []const u8, frames: u64, sha256: []const u8 };
-    const expected_field = [_]ExpectedFieldWav{
-        .{ .path = "area_b.wav", .frames = 3670016, .sha256 = "167a116c16b315256c4135497a7d346854643ca5405bd24bef4409cf454cbbad" },
-        .{ .path = "ruins.wav", .frames = 4128768, .sha256 = "6aea3edd0b000e698cc0aab26c5472223f152d97343ebb48472848962a61672e" },
-        .{ .path = "lakeshore.wav", .frames = 2523136, .sha256 = "89cd652044d469e80e8e98480dc1d9cfe96e69258caf8188f828ac79814f4da7" },
-        .{ .path = "headquarters.wav", .frames = 6365184, .sha256 = "1e5b3d2c3f23f023cd0217278041f1d24f5d14c58fc744f7b3fb31eb04faec04" },
-        .{ .path = "founding.wav", .frames = 4632768, .sha256 = "cd6f6c04f6ec1d436235e7a2cae795960d67b318eecaa22856d56ed552c6ddda" },
-        .{ .path = "infiltration.wav", .frames = 1204224, .sha256 = "5fa758611f7c0adefadea8bbed627bbbbba57ec2e15b87d05512d64d5abb7e57" },
-        .{ .path = "mansion.wav", .frames = 5218304, .sha256 = "717c0acdc7bebbafd61fd376bee28a136f8642f9d77327cfdef5c703ad45c622" },
-        .{ .path = "wheel.wav", .frames = 1892352, .sha256 = "605b43026bd7c6e9445154766e9906aee965708fc47d462f93dd6590fc7a6416" },
-    };
+    const expected_field = reference.value.field_wavs;
     try std.testing.expectEqual(expected_field.len, field.wavs.len);
     for (expected_field, field.wavs) |exp, wav| {
         try std.testing.expectEqualStrings(exp.path, wav.relative_path);

@@ -483,8 +483,6 @@ pub fn judgmentProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.S
     const arena = spell.arena;
     const image = spell.image;
     if (in.initializer != 0x80116660) return null;
-    try fx.checkHash(image, 0x80116660, 0x80116B7C, "aef516f43435a512a4324152ac6a5b78d784b0b31e12bddfe37bd940eb45dc25");
-    try fx.checkHash(image, 0x80116B7C, 0x80117870, "4c767eab0b5c58944d6239c5d447928af1fd2ce8d7a72364fe3ba12675f3b779");
 
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});

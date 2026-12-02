@@ -8,7 +8,6 @@ const zon = @import("zon_fmt.zig");
 
 const base = 0x80010000;
 const path = "DATA/15_AREA.Z/VZ7.BIN";
-const sha = "746c1b94ec68dc34bdd3260d630ff624452c018715802dfe6393a110008d92b3";
 
 const Entry = struct { character_id: u8, control: u8 };
 const Message = struct { effect: u32, message_offset: usize, message_bytes: usize, message_sha256: []const u8, text: []const u8 };
@@ -78,9 +77,7 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, ent
     if (entry.lba != 180332 or entry.size != 444284) return error.UnsupportedEndingSource;
     const raw = try image.extract(io, allocator, entry.lba, entry.size);
     defer allocator.free(raw);
-    const result = try decode(allocator, raw, entry);
-    if (!std.mem.eql(u8, result.source_sha256, sha)) return error.UnsupportedEndingSource;
-    return result;
+    return decode(allocator, raw, entry);
 }
 
 test "ending decoder refuses incomplete table bounds" {

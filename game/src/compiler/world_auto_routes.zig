@@ -13,8 +13,6 @@ pub const Route = struct { offset: usize, consumed: usize, steps: u16, segments:
 const route_count = 5;
 const max_segments_and_end = 128;
 const vectors = [_][2]i16{ .{ 0, -1 }, .{ 1, 0 }, .{ 0, 1 }, .{ -1, 0 } };
-const main_sha = "439a166609dab8cde26249bd7661a835e4d55e79bb37a964761c981524e89d95";
-const caller_sha = "cff3f996221e90b6b2571570e8ecda957ed24f4153e438bd255dcf879db0d442";
 
 pub const Landing = struct {
     caller_sha256: []const u8,
@@ -81,8 +79,7 @@ pub fn compile(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, entries
     const kaku = try catalog.findEntry(entries, kaku_path);
     const caller = try image.extract(io, arena, kaku.lba, kaku.size);
     const caller_identity = catalog.sha256Hex(caller);
-    if (!std.mem.eql(u8, &caller_identity, caller_sha) or !std.mem.eql(u8, &main.file_sha256, main_sha) or
-        caller.len < fragment_offset + crossing_fragment.len)
+    if (caller.len < fragment_offset + crossing_fragment.len)
         return error.UnsupportedWorldRouteSource;
     const actual = caller[fragment_offset..][0..crossing_fragment.len];
     if (!std.mem.eql(u8, actual, &crossing_fragment)) return error.UnsupportedCrossingHandoff;

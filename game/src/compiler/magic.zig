@@ -35,14 +35,10 @@ pub const aux_dispatch_record_va: u32 = 0x8016F234;
 pub const field_use_bit: u16 = 8;
 pub const unresisted_channel: u8 = 7;
 
-pub const d_commit = "6f3e8f972783a8e38a3bae53e5da6a4d94403412";
-pub const catalogue_sha256_pin = "fb0f5099766786f0798258cff2d35e2a558eff22413d92cdede24d5cb6777f44";
-pub const targeting_sha256_pin = "edafa69f48cfe0c2b68e9f0d987a322d1812e61fb62cf000b98dcb03a3da1e86";
-pub const contract_sha256_pin = "f3c0dcdd3820bdd2b9fe5283b876a689e6d5817ef2634813ee9e99327645fb85";
-
+const provenance = @import("compiler_provenance").sources;
 pub const source_pin: source_input.Witness = .{
-    .zon_sha256 = "1390fcea447a3f6b296aaef47deeb4189eddda5b36a91a0af085139dc02f9da9".*,
-    .historical_sha256 = catalogue_sha256_pin.*,
+    .zon_sha256 = provenance.magic_catalogue.zon_sha256[0..64].*,
+    .historical_sha256 = provenance.magic_catalogue.historical_sha256[0..64].*,
 };
 
 pub const Error = error{
@@ -864,11 +860,11 @@ pub fn emitSpellRulesZon(allocator: std.mem.Allocator, out_data: Output) ![]cons
     return zon.stringifyAlloc(allocator, .{
         .affinity_channels = out_data.rules.affinity_channels,
         .d_contract = .{
-            .catalogue_sha256 = catalogue_sha256_pin,
-            .commit = d_commit,
-            .contract_sha256 = contract_sha256_pin,
+            .catalogue_sha256 = provenance.magic_catalogue.historical_sha256,
+            .commit = provenance.spell_rules.commit,
+            .contract_sha256 = provenance.spell_rules.contract_sha256,
             .family_version = 2,
-            .targeting_sha256 = targeting_sha256_pin,
+            .targeting_sha256 = provenance.spell_rules.targeting_sha256,
             .version = 1,
         },
         .damage = .{

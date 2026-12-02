@@ -1,0 +1,9 @@
+.{
+    .pcm_52a = "a2237298dbb2cccacdbe956ad64ebaeaf1fa8e8d0735681a004c5733bda2b3a8",
+    .dice_landing_pcm = "cda4d95e080de4f31ba4c23d38e1ecf19ebdfea57fed2bb329c80a6a11ed6eff",
+    .timed_cases = .{
+        .{ .id = 0x81b, .occ = 11, .frames = 8085, .pcm_sha = "a9a606df40275ee496f9e10b5e01336d6493500eb7247bb906f13607f772ffcd" },
+        .{ .id = 0x81e, .occ = 26, .frames = 19110, .pcm_sha = "60438d6c640ff80348dd823481bb11414c888fa374f6ff10239620575ee5112c" },
+        .{ .id = 0x81f, .occ = 26, .frames = 19110, .pcm_sha = "c11ba3f6f11a605a3b406108bc28a223c2ae09f67d0a9c4b4b8322ff633ed848" },
+    },
+}

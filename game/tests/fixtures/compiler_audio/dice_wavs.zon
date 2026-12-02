@@ -1,0 +1,7 @@
+.{
+    .{ .path = "area_b.wav", .len = 14680108, .sha256 = "167a116c16b315256c4135497a7d346854643ca5405bd24bef4409cf454cbbad" },
+    .{ .path = "dice.wav", .len = 13074476, .sha256 = "aed620cf2b571cc9967aaa64d7f49219647cf489152ef7b3390466239028295b" },
+    .{ .path = "sfx/0501.wav", .len = 12364, .sha256 = "b0327141dc04cd27ac1e3600f5e79e5cf6fcbbad663354ddf3b52e1d6dcad8fb" },
+    .{ .path = "sfx/052a.wav", .len = 304236, .sha256 = "f88bf64a7d6aebb4e9a5bf923bf7dcdea50de72d55566ac2eaf3b9dbe578bd0e" },
+    .{ .path = "sfx/05a1.wav", .len = 131220, .sha256 = "bd6644840811f20f58307720b203144a8eb7e48ef53ff3e121daa7e18e918be5" },
+}

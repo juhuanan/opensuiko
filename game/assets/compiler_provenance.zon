@@ -1,0 +1,24 @@
+.{
+    .schema_version = 1,
+    // Historical admission JSON and the verified native transcription.
+    .item_admission = .{
+        .zon_sha256 = "26144216cd26a60469815227649572f6042e1455a3adaa291da400d424c0e1c5",
+        .historical_sha256 = "4e6e3bd54afc74508e7b4fc848673a406e78f4360fbbf51cacedbf81d7aa8196",
+    },
+    // Historical magic catalogue JSON and the verified native transcription.
+    .magic_catalogue = .{
+        .zon_sha256 = "1390fcea447a3f6b296aaef47deeb4189eddda5b36a91a0af085139dc02f9da9",
+        .historical_sha256 = "fb0f5099766786f0798258cff2d35e2a558eff22413d92cdede24d5cb6777f44",
+    },
+    // Historical catalogue for the opt-in battle compatibility report.
+    .battle_report_catalogue = .{
+        .zon_sha256 = "da22fdfc38c3add3491ae65bf79579d7d1e7c67e88a5555b50e12de152531ab5",
+        .historical_sha256 = "32c43243829886c69de039789bb76cf3be1a630cfdb50fed5c19967bebeb948a",
+    },
+    // Reference spell-rule contract metadata retained in the emitted packet.
+    .spell_rules = .{
+        .commit = "6f3e8f972783a8e38a3bae53e5da6a4d94403412",
+        .contract_sha256 = "f3c0dcdd3820bdd2b9fe5283b876a689e6d5817ef2634813ee9e99327645fb85",
+        .targeting_sha256 = "edafa69f48cfe0c2b68e9f0d987a322d1812e61fb62cf000b98dcb03a3da1e86",
+    },
+}

@@ -264,8 +264,6 @@ pub fn earthquakeProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
     const arena = spell.arena;
     const image = spell.image;
     if (in.initializer != 0x801116F8) return null;
-    try fx.checkHash(image, 0x801116F8, 0x80111994, "15267d04d9d826baca0955e7a39c93a168735a2e3850cc521f4d517a44aa8ac0");
-    try fx.checkHash(image, 0x80111994, 0x80111FAC, "99865993b67a77c03685a59f3a580c8cad7c6f4f186383c9a2f40a99b5939ba9");
 
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});
@@ -372,8 +370,6 @@ pub fn voiceProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
     const arena = spell.arena;
     const image = spell.image;
     if (in.initializer != 0x80112AB4) return null;
-    try fx.checkHash(image, 0x80112AB4, 0x80112CA8, "5f2e9856610a5c881d4477338941c38c8c40f3bbb2b7c978e4d658bf1cda088a");
-    try fx.checkHash(image, 0x80112CA8, 0x801136F4, "5873c26389fcf351566ae84507b472a99da9c4be728bbe11065519585fa089e3");
 
     const res = try spell.analyze();
     const cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{});

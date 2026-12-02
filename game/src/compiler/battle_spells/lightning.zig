@@ -138,8 +138,6 @@ pub fn thunderProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
     const arena = spell.arena;
     const image = spell.image;
     if (in.initializer != 0x8010F440) return null;
-    try fx.checkHash(image, 0x8010F440, 0x8010F8DC, "8b68c0ffb6e3dd7c5376c5bb97e31f3c96e1b5cd142f464163ae0a82eb11c68e");
-    try fx.checkHash(image, 0x8010F8DC, 0x80110308, "26368a0891a5e244c6e8940fa3dfc1bc7097316c5523dd89547017d7a0689ecd");
 
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});

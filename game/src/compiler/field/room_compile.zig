@@ -1,5 +1,6 @@
 //! Room compilation, lowering, and top-level field packet entry points.
 const std = @import("std");
+const roomActionLayout = common_mod.roomActionLayout;
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
 const identity = @import("../identity.zig");
@@ -592,7 +593,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
             const anchor: collision.Point = if (placed) .{ .x = @as(i64, entity.x_half) * 8, .y = @as(i64, entity.y_half) * 8 } else .{ .x = @divTrunc(x.first + x.last, 2) * 8, .y = @divTrunc(y.first + y.last, 2) * 8 };
             break :blk try compileGraphDialogue(allocator, data, main_body, record, spec.id, graph, entity.stream_offsets[0], index, program_id, conditions, selection, anchor, &recruit_dialogue, bindings, .{}, .{
                 .room = &.{},
-                .callback_scene = graphEntryScene(data, graph, entity, scenes[index]),
+                .callback_scene = try graphEntryScene(allocator, data, graph, entity, scenes[index]),
                 .room_number = spec.number,
                 .grid = ground.?,
                 .escape = try outsidePredicate(allocator, ground.?, event.terms),
@@ -750,7 +751,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                         .party_reunion = spec.graph.has(.party_reunion) and (!interaction or reunionDeparture(data, entity)),
                         .kirinji_reward = spec.graph.has(.kirinji_reward) and index == 1,
                     }),
-                    .callback_scene = graphEntryScene(data, graph, entity, scenes[index]),
+                    .callback_scene = try graphEntryScene(allocator, data, graph, entity, scenes[index]),
                     .room_number = spec.number,
                     .grid = ground.?,
                     .interaction = interaction,
@@ -1465,9 +1466,10 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                 continue;
             }
             if (wheel) |media| if (std.mem.eql(u8, ref.id, "vb3_room_28")) {
-                const digest = identity.sha256Hex(data);
-                if (!std.mem.eql(u8, &digest, "67c548a5e5e7047da175e37c98c61506ec60da40ef9a990d63c93f8a464d3410") or
-                    entities.len != 7 or !present[20] or !present[29]) return error.UnsupportedRoom;
+                if (entities.len != 7 or !present[20] or !present[29] or
+                    !roomActionLayout(data, record, entities, 0x40E38, 7) or
+                    !std.mem.startsWith(u8, sourceTail(data, entities[5].stream_offsets[2]), &.{ 9, 44, 1, 0xFD }))
+                    return error.UnsupportedRoom;
                 const warps: [7]?DirectWarp = .{
                     try wheelDoor(data, main_body, entities[0], 0x431BC),
                     try wheelDoor(data, main_body, entities[1], 0x431C8),

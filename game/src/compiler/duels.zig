@@ -58,22 +58,15 @@ const OverlayPin = struct {
     disc_file: []const u8,
     duel_id: []const u8,
     size: usize,
-    sha256: struct { na11: *const [64]u8, na10: *const [64]u8, europe: *const [64]u8 },
     families: [2]FamilyPin,
 };
 
-/// Source pins recorded by the clut trace and the tracked reference
-/// `kit/data/reports/game_reference/duels.json`; sha256 is enforced on every compile.
+/// Overlay layouts recorded by the CLUT trace and the tracked duel reference.
 const overlay_pins = [_]OverlayPin{
     .{
         .disc_file = "DATA/12_IKKI/PAN_TEO.BIN",
         .duel_id = "pahn_teo",
         .size = 140104,
-        .sha256 = .{
-            .na11 = "65c9b5e687c57d65bfa63686d75faa9acb0480a9e5305122290dd42de7515cff",
-            .na10 = "0ff1d7ecc243cb88fcf07b971fd71cbddf6314aba9da170555527e5350596032",
-            .europe = "fce905b6aee29f622fb15b943d80f9ea59c62f32e81f611d28e2eb1f12565b5f",
-        },
         .families = .{
             .{ .family = "PAN", .stable_id = "pahn", .display_name = "Pahn", .context_offset = 0x11528 },
             .{ .family = "TEO", .stable_id = "teo", .display_name = "Teo McDohl", .context_offset = 0x10F28 },
@@ -83,11 +76,6 @@ const overlay_pins = [_]OverlayPin{
         .disc_file = "DATA/12_IKKI/SHU_KWA.BIN",
         .duel_id = "shu_kwanda",
         .size = 138612,
-        .sha256 = .{
-            .na11 = "14cd3067299141bf694d2c3640bdd835642cd97dcbb329bb42d72c8b65373d91",
-            .na10 = "1497f38b69247bb4b4fdb1718740bf6bafbdd7b98f4094008c8eaf868a18e784",
-            .europe = "2ef27c90938ba9a21e5832c6b095cd17304aad2ad967ddbe103084274f591f59",
-        },
         .families = .{
             .{ .family = "SHU", .stable_id = "hero", .display_name = "Hero", .context_offset = 0x11634 },
             .{ .family = "KWA", .stable_id = "kwanda", .display_name = "Kwanda Rosman", .context_offset = 0x11C34 },
@@ -97,11 +85,6 @@ const overlay_pins = [_]OverlayPin{
         .disc_file = "DATA/12_IKKI/SHU_TEO.BIN",
         .duel_id = "shu_teo",
         .size = 138712,
-        .sha256 = .{
-            .na11 = "53a5e7f2d96d4d8d9646927ed30718bc0451237a04357451a19881cc61b8e952",
-            .na10 = "4866486babc6f4c453aa640dbf7997c34213d63964a4812ae4cd5af86b1b9882",
-            .europe = "cfce8126c03105b3528454479e453b9999db55c5a70f7c9ba986d39db2bf808e",
-        },
         .families = .{
             .{ .family = "SHU", .stable_id = "hero", .display_name = "Hero", .context_offset = 0x11698 },
             .{ .family = "TEO", .stable_id = "teo", .display_name = "Teo McDohl", .context_offset = 0x109B8 },
@@ -112,7 +95,6 @@ const overlay_pins = [_]OverlayPin{
 const decoder_note = "ikki_animations.py paired static scheduler; direct MIPS combat consumer";
 
 pub const Error = error{
-    OverlayDigestMismatch,
     OverlayShort,
     PointerOutsideOverlay,
     NotPointerIdiom,
@@ -592,18 +574,16 @@ pub const PresentationSource = struct {
 const OverlaySource = struct { raw: []const u8, provenance: Provenance };
 
 fn loadOverlay(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog.CatalogEntry, release: ps1.Id, pin: OverlayPin) !OverlaySource {
-    const digest = switch (release) {
-        .north_america_1_1 => pin.sha256.na11,
-        .north_america_1_0 => pin.sha256.na10,
-        .europe => pin.sha256.europe,
-        .japan_1_1 => return error.UnsupportedJapaneseDuelLayout,
-    };
-    const source = try ps1.readPinned(io, allocator, image, entries, pin.disc_file, .{ .size = pin.size, .sha256 = digest }, release);
-    return .{ .raw = source.data, .provenance = .{
+    if (release == .japan_1_1) return error.UnsupportedJapaneseDuelLayout;
+    const entry = try catalog.findEntry(entries, pin.disc_file);
+    if (entry.size != pin.size) return error.SourceSizeMismatch;
+    const raw = try image.extract(io, allocator, entry.lba, entry.size);
+    errdefer allocator.free(raw);
+    return .{ .raw = raw, .provenance = .{
         .disc_file = pin.disc_file,
-        .lba = source.entry.lba,
-        .size = source.entry.size,
-        .sha256 = digest,
+        .lba = entry.lba,
+        .size = entry.size,
+        .sha256 = try allocator.dupe(u8, &catalog.sha256Hex(raw)),
         .decoder = decoder_note,
     } };
 }

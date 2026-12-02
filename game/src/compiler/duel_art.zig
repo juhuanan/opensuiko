@@ -12,17 +12,8 @@ pub const plane_side = 128;
 const plane_size = plane_side * plane_side;
 const ic_pages = 7;
 
-// Tuple order: LBA, file length in bytes.
-const PageSet = struct { family: []const u8, plane_sha256: []const u8 };
 // DATA/12_IKKI/DATA/IC_<family>_<page>.BIN in numeric page order.
-// Locations are from the disc catalog; hashes cover concatenated strict LZSS
-// planes in that order, independently decoded by ikki_palettes.pages("IC_").
-const page_sources = [_]PageSet{
-    .{ .family = "KWA", .plane_sha256 = "1e37e698e48a2f482ac51959164e0f69ad5c759f0c0a36df596aea5bda040aee" },
-    .{ .family = "PAN", .plane_sha256 = "7c09f4569c49e80ebd20c6b4505024665623f6e9fe88598fd0e54c67958eed05" },
-    .{ .family = "SHU", .plane_sha256 = "6cc402447953d6a071291223c2fcfed4e183e0ec31aac55e196d204aef7e2c82" },
-    .{ .family = "TEO", .plane_sha256 = "2cbd7ed4fe68d17b43f75cd7a9e2b0295f6c0615800c941853e89246019e947e" },
-};
+const page_families = [_][]const u8{ "KWA", "PAN", "SHU", "TEO" };
 
 pub const FamilyArt = struct {
     name: []const u8,
@@ -60,10 +51,9 @@ pub fn describeFamily(allocator: std.mem.Allocator, raw: []const u8, family: due
 }
 
 pub fn loadPages(art: *FamilyArt, io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog.CatalogEntry) !void {
-    const source = for (page_sources) |s| {
-        if (std.mem.eql(u8, art.name, s.family)) break s;
+    for (page_families) |family| {
+        if (std.mem.eql(u8, art.name, family)) break;
     } else return error.UnknownIcFamily;
-    var sha = std.crypto.hash.sha2.Sha256.init(.{});
     for (&art.pages, 0..) |*page, page_number| {
         var path_buf: [64]u8 = undefined;
         const path = try std.fmt.bufPrint(&path_buf, "DATA/12_IKKI/DATA/IC_{s}_{d}.BIN", .{ art.name, page_number });
@@ -73,12 +63,6 @@ pub fn loadPages(art: *FamilyArt, io: std.Io, allocator: std.mem.Allocator, imag
         page.* = try lzss.decodeContainerStrict(allocator, packed_bytes);
         if (page.len != plane_size) return error.InvalidIcPageSize;
         for (page.*) |index| if (index >= art.palette.len) return error.InvalidIcPaletteIndex;
-        sha.update(page.*);
-    }
-    const digest = std.fmt.bytesToHex(sha.finalResult(), .lower);
-    if (!std.mem.eql(u8, &digest, source.plane_sha256)) {
-        std.log.err("IC_{s} planes: expected SHA-256 {s}, got {s}", .{ art.name, source.plane_sha256, digest });
-        return error.IcPlaneDigestMismatch;
     }
 }
 

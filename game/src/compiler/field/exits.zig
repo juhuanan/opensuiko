@@ -1,5 +1,7 @@
 //! Room exit, warp, arrival coordinate, and tier-departure helpers.
 const std = @import("std");
+const script_match = @import("../field_script_match.zig");
+const matchesAction = common_mod.matchesAction;
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
 const identity = @import("../identity.zig");
@@ -43,7 +45,6 @@ const WorldExit = types_mod.WorldExit;
 const command = types_mod.command;
 const appendHeroAlignment = common_mod.appendHeroAlignment;
 const appendReplyTiming = common_mod.appendReplyTiming;
-const boundedAction = common_mod.boundedAction;
 const callbackWords = common_mod.callbackWords;
 const destinationGrid = common_mod.destinationGrid;
 const finishChoiceProgram = common_mod.finishChoiceProgram;
@@ -494,16 +495,42 @@ pub fn rikonHarbor(data: []const u8, entities: []const region.Entity) bool {
         if (initializerActor(entities, @intCast(10 + slot)) != 11 + slot or entities[11 + slot].id != id or
             !std.mem.startsWith(u8, sourceTail(data, entities[11 + slot].stream_offsets[0]), &.{6})) return false;
     }
-    for ([_]struct { usize, usize, []const u8 }{
-        .{ 0, 37, "1dffe0ed40217d1d32cc1a50a44bd9ebfab7b3b50965827855b4d258bfdf9439" },
-        .{ 1, 74, "bd0c45a7ff1ebb1c7fbc7f03ff7b807b16b66290eb27f5df4ebebfdd5a87dd11" },
-        .{ 2, 368, "bb7b715c774ade7b2f4299f8ba9cb069eec2d18bb5279a9cca895ee960f83d02" },
-        .{ 5, 183, "507b6b38e8230f6dbaad266868dfcdcedbf2cacab3e29d70357b0a78f5aa3bfe" },
-        .{ 7, 37, "166a0bbff78937a13e074b06a02760d1b0472c973f9934404142177604a0c800" },
-        .{ 15, 27, "4323679f23448d702d3d0e9f9c56dbe4f18403383a8c3c395b109194816f9b76" },
-        .{ 16, 15, "706a20806c65aae00e7f41f00bc23d68595e2cbb9e979c6c268f501953c4c4a2" },
+    for ([_]struct { usize, script_match.Rule }{
+        .{ 0, .{ .opening = &.{ 23, 128, 18, 1, 8 }, .shape = .{ .choices = 1, .transfers = 1 }, .cues = &.{
+            .{ .op = .dialogue_page, .operands = &.{ 1, 2, 4 } },
+            .{ .op = .set_story, .operands = &.{ 193, 32 } },
+            .{ .op = .transfer, .operands = &.{ 251, 10, 85, 15 } },
+        } } },
+        .{ 1, .{ .opening = &.{ 9, 193, 16, 41, 193, 32 }, .shape = .{ .transfers = 1, .ends = 0 }, .cues = &.{
+            .{ .op = .clear_story, .operands = &.{ 193, 64 } },
+            .{ .op = .speaker, .operands = &.{ 0, 2 } },
+            .{ .op = .transfer, .operands = &.{ 0, 48, 54 } },
+        } } },
+        .{ 2, .{ .opening = &.{ 9, 193, 1, 80, 1, 176 }, .shape = .{ .transfers = 1, .ends = 0 }, .cues = &.{
+            .{ .op = .party_leave, .operands = &.{20} },
+            .{ .op = .speaker, .operands = &.{ 0, 2 } },
+            .{ .op = .transfer, .operands = &.{ 4, 5, 12 } },
+        } } },
+        .{ 5, .{ .opening = &.{ 9, 193, 4, 16, 48, 40 }, .cues = &.{
+            .{ .op = .speaker, .operands = &.{ 0, 20 } },
+            .{ .op = .dialogue_page, .operands = &.{ 0, 0, 20 } },
+            .{ .op = .party_join, .operands = &.{1} },
+        } } },
+        .{ 7, .{ .opening = &.{ 9, 193, 8, 23, 128 }, .shape = .{ .choices = 1, .transfers = 1 }, .cues = &.{
+            .{ .op = .speaker, .operands = &.{ 1, 8 } },
+            .{ .op = .dialogue_page, .operands = &.{ 1, 2, 4 } },
+            .{ .op = .transfer, .operands = &.{ 251, 10, 85, 15 } },
+        } } },
+        .{ 15, .{ .opening = &.{ 48, 7, 10, 1, 254 }, .cues = &.{
+            .{ .op = .actor_parameter, .operands = &.{ 12, 2, 254 } },
+            .{ .op = .end_setup, .operands = &.{} },
+        } } },
+        .{ 16, .{ .opening = &.{ 17, 128, 0, 41, 161, 32 }, .shape = .{ .transfers = 1, .ends = 0 }, .cues = &.{
+            .{ .op = .clear_story, .operands = &.{ 161, 64 } },
+            .{ .op = .transfer, .operands = &.{ 251, 3, 110, 72 } },
+        } } },
     }) |witness| {
-        if (!boundedAction(data, entities[witness[0]], witness[1], witness[2])) return false;
+        if (!matchesAction(data, entities[witness[0]], witness[1])) return false;
     }
     return true;
 }
@@ -829,11 +856,11 @@ pub fn resolveCheckpointWar(io: std.Io, allocator: std.mem.Allocator, image: any
 }
 
 pub fn resolveLaterCastleWar(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog_reader.CatalogEntry, directories: world_points.Directories, rooms: []const region.RoomRef, pc: usize, mode: u8) !?GraphHandoff {
-    const path: []const u8, const start: usize, const end: usize, const digest: []const u8, const fields: [5]usize = switch (mode) {
-        4 => .{ "/WAR_TEO1.BIN", 0x1627C, 0x162CC, "2793a3f817ae730e6987482c96ddf00c5d8b50e4272de901e303021ce318887b", .{ 0x16280, 0x16290, 0, 0x162BC, 0x162BC } },
-        5 => .{ "/WAR_TEO2.BIN", 0x16458, 0x164AC, "dfa4d2086603775bf2f539fd728bdd02b8758070eef0030105df5b72919ad415", .{ 0x16460, 0x16470, 0x16460, 0x1649C, 0x1649C } },
-        7 => .{ "/WAR_SHAS.BIN", 0x16CD0, 0x16D24, "ae8eb6341d068307b3cda0a53bf4601b8283acf58ce5b74cb04380b54b8e5778", .{ 0x16CD4, 0, 0, 0x16D10, 0x16D18 } },
-        8 => .{ "/WAR_LAST.BIN", 0x16CD0, 0x16D20, "d3724b1adf0dae399a7da3d66c55ae4bbe73d1f8ec0d8256f19ec59b306b53b1", .{ 0, 0x16CE4, 0x16CF4, 0x16D10, 0x16D10 } },
+    const path: []const u8, const start: usize, const end: usize = switch (mode) {
+        4 => .{ "/WAR_TEO1.BIN", 0x1627C, 0x162CC },
+        5 => .{ "/WAR_TEO2.BIN", 0x16458, 0x164AC },
+        7 => .{ "/WAR_SHAS.BIN", 0x16CD0, 0x16D24 },
+        8 => .{ "/WAR_LAST.BIN", 0x16CD0, 0x16D20 },
         else => return null,
     };
     const source = for (entries) |entry| {
@@ -841,11 +868,8 @@ pub fn resolveLaterCastleWar(io: std.Io, allocator: std.mem.Allocator, image: an
     } else return null;
     const data = try image.extract(io, allocator, source.lba, source.size);
     defer allocator.free(data);
-    if (end > data.len or !std.mem.eql(u8, &identity.sha256Hex(data[start..end]), digest)) return null;
-    var args = [_]u8{ 0xFA, 0, 0, 0, 0, 0 };
-    for (args[1..], fields) |*operand, offset| {
-        if (offset != 0) operand.* = @truncate(try readU32(data, offset));
-    }
+    if (end > data.len) return null;
+    const args = warReturnTransfer(data[start..end]) orelse return null;
     return resolveGraphPointExit(io, allocator, image, directories, rooms, pc, &args);
 }
 
@@ -914,4 +938,46 @@ pub fn compileQualifiedWarp(allocator: std.mem.Allocator, data: []const u8, spec
     var normalized_entity = entity;
     normalized_entity.stream_offsets[2] = entity.stream_offsets[2].? + warp.local_prefix;
     return compileRoomTransition(allocator, data, exit_spec, index, normalized_entity, program_id, conditions, selection, grid);
+}
+
+fn warReturnTransfer(body: []const u8) ?[6]u8 {
+    if (body.len < 8 or body.len % 4 != 0) return null;
+    var values: [32]?u8 = @splat(null);
+    values[0] = 0;
+    var pointers: std.StaticBitSet(32) = .empty;
+    var args: [6]u8 = .{ 0xFA, 0, 0, 0, 0, 0 };
+    var written: std.StaticBitSet(6) = .empty;
+    const words = body.len / 4;
+    for (0..words) |i| {
+        const word = std.mem.readInt(u32, body[4 * i ..][0..4], .little);
+        const opcode = word >> 26;
+        const base: u5 = @truncate(word >> 21);
+        const reg: u5 = @truncate(word >> 16);
+        const operand: u16 = @truncate(word);
+        if ((i == words - 2 and opcode != 2) or (i == words - 1 and word != 0xA4620006)) return null;
+        switch (opcode) {
+            0 => if (word != 0) return null,
+            2 => if (i != words - 2) return null,
+            0x0D, 0x0F, 0x23 => {
+                if (reg == 0) return null;
+                values[reg] = if (opcode == 0x0D and base == 0) std.math.cast(u8, operand) else null;
+                pointers.setValue(reg, opcode == 0x23 and operand == 0xDB24);
+            },
+            0x28, 0x29 => {
+                const index: usize = switch (operand) {
+                    0, 1 => if (opcode == 0x28) operand + 2 else return null,
+                    2 => if (opcode == 0x28) 1 else return null,
+                    4 => if (opcode == 0x29) 4 else return null,
+                    6 => if (opcode == 0x29) 5 else return null,
+                    else => return null,
+                };
+                if (!pointers.isSet(base) or written.isSet(index)) return null;
+                args[index] = values[reg] orelse return null;
+                written.set(index);
+            },
+            0x2B => if (base != 1) return null, // Mode-specific completion flag.
+            else => return null,
+        }
+    }
+    return if (written.count() == 5) args else null;
 }

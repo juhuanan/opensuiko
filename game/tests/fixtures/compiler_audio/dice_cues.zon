@@ -1,0 +1,8 @@
+.{
+    .{ .id = 0x501, .path = "0501.wav", .len = 12364, .sha256 = "b0327141dc04cd27ac1e3600f5e79e5cf6fcbbad663354ddf3b52e1d6dcad8fb" },
+    .{ .id = 0x508, .path = "0508.wav", .len = 154128, .sha256 = "badc1a4d73f1f1cf4251a11f11d97d25518b4ad5a76d65d0c5a398654615af5e" },
+    .{ .id = 0x50b, .path = "050b.wav", .len = 190444, .sha256 = "67e0246058eec8030a39ad46fa91b15b7477a3db365452f908acacc248fd2481" },
+    .{ .id = 0x52a, .path = "052a.wav", .len = 304236, .sha256 = "f88bf64a7d6aebb4e9a5bf923bf7dcdea50de72d55566ac2eaf3b9dbe578bd0e" },
+    .{ .id = 0x813, .path = "0813.wav", .len = 35324, .sha256 = "226b220a4510040aceca67a92bae74cdd6980c31f132e27dcb1a525062f560c2" },
+    .{ .id = 0x5a1, .path = "05a1.wav", .len = 131220, .sha256 = "bd6644840811f20f58307720b203144a8eb7e48ef53ff3e121daa7e18e918be5" },
+}

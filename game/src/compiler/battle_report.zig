@@ -2,6 +2,7 @@
 //! Indexed bytes and composed RGBA stay available to Zig callers; the report
 //! fingerprints them rather than embedding image payloads.
 const std = @import("std");
+const catalogue_witness = @import("compiler_provenance").sources.battle_report_catalogue;
 const battle = @import("battle_sections.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
@@ -128,7 +129,7 @@ pub fn write(
     // This compatibility report identifies the reviewed JSON witness. Only attach its
     // original digest when the source catalogue exactly matches the native counterpart.
     const native = try party.emitZon(alloc, facts);
-    if (!std.mem.eql(u8, &catalog.sha256Hex(native), "da22fdfc38c3add3491ae65bf79579d7d1e7c67e88a5555b50e12de152531ab5")) return error.InvalidPartyCatalogue;
+    if (!std.mem.eql(u8, &catalog.sha256Hex(native), catalogue_witness.zon_sha256)) return error.InvalidPartyCatalogue;
     const roster = try alloc.alloc(Character, facts.len);
     for (facts, roster) |row, *out| out.* = .{ .id = row.id, .resource = row.resource, .resource_sha256 = row.resource_sha256 };
     sort.byField(Character, "id", roster);
@@ -147,7 +148,7 @@ pub fn write(
     try json.objectField("schema");
     try json.write(schema);
     try json.objectField("catalogue_sha256");
-    try json.write("32c43243829886c69de039789bb76cf3be1a630cfdb50fed5c19967bebeb948a");
+    try json.write(catalogue_witness.historical_sha256);
     try json.objectField("battle_bin");
     try json.write(.{ .source = Source.from(entry, bytes), .sections = inventory.sections, .blobs = blobs });
     try json.objectField("characters");

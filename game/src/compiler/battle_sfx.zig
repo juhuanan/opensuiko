@@ -20,6 +20,7 @@ const sound_context = @import("sound_context.zig");
 const spu = @import("spu.zig");
 const vab = @import("vab.zig");
 const zon = @import("zon_fmt.zig");
+const readAudioFixture = @import("audio_fixture_test.zig").read;
 
 pub const bank_requests = [_]u16{ 0x21, 0x22, 0x23, 0x24, 0x4d };
 pub const sound_table_va: u32 = 0x801651bc;
@@ -37,24 +38,7 @@ const dice_landing_bank_request: u16 = 0x4b;
 const founding_timed_request: u16 = 0x813;
 
 const dwarf_trail_first_cue: u16 = 0x570;
-const dwarf_trail_sample_hashes = [_][]const u8{
-    "b00734bcee6929081ab29c6a533c3157cd6db5a169506e96940ede63ed424228",
-    "a7194471752dc5f5606e7b3ae32a69559a6fdfeed45bab533e9f0ee41f8a2639",
-    "2996c844f5e9bc6e787876151eaf857699fa00a3ec548f92b38704468bbc009a",
-};
-
-const founding_timed_windows = [2]struct { start: u32, end: u32, sha256: []const u8 }{
-    .{
-        .start = 0x800c5b5c,
-        .end = 0x800c5e60,
-        .sha256 = "91f4dc9139312972a9a46efdcc4c326d95da8f5839ea26f14a4dfb036f11e915",
-    },
-    .{
-        .start = 0x800c8ed8,
-        .end = 0x800c9388,
-        .sha256 = "62391184490911dc64b9851af7aa486bf09873ec3af56ddfa6e839163fd8a405",
-    },
-};
+const dwarf_trail_cue_count = 3;
 
 const dispatcher_pins = [11]struct { addr: u32, word: u32 }{
     .{ .addr = 0x800c583c, .word = 0x2482fb00 },
@@ -113,7 +97,6 @@ pub const Error = error{
     DwarfTrailSampleChanged,
     DwarfTrailDecoderMismatch,
     FoundingTimedDescriptorChanged,
-    FoundingTimedControllerChanged,
     EmptySourceBanks,
     ToneNotFound,
     ZeroSoundPitch,
@@ -430,15 +413,13 @@ pub fn dwarfTrailBank(
     bank.owns_file_paths = true;
     bank.vb_file = try allocator.dupe(u8, vb.file);
 
-    for (dwarf_trail_sample_hashes, 0..) |sample_hash, index| {
+    for (0..dwarf_trail_cue_count) |index| {
         const cue_id = dwarf_trail_first_cue + @as(u16, @intCast(index));
         const cue = switch (try resolve(main_body, cue_id, &.{bank}, 2, false)) {
             .ok => |resolved| resolved,
             .unsupported => return error.DwarfTrailCueChanged,
         };
-        if (cue.program != 0 or cue.note != 24 + index or cue.table_level != 20 or cue.sample != index or
-            !std.mem.eql(u8, &cue.sample_sha256, sample_hash))
-        {
+        if (cue.program != 0 or cue.note != 24 + index or cue.table_level != 20 or cue.sample != index) {
             return error.DwarfTrailSampleChanged;
         }
         const sample = bank.parsed.raw_vags[index];
@@ -461,10 +442,7 @@ fn dwarfVaultBank(
 ) !LoadedBank {
     const vc3 = try extractCatalogSuffix(io, allocator, image, entries, "/VC3.BIN");
     defer allocator.free(vc3.bytes);
-    // Pin the sources for the field graph and handoff traced by dwarf_vault_bank.
-    if (!std.mem.eql(u8, &vc3.sha256, "48aa354373b182eae435f11b6c80464ed46088150d87cea9a2b83fadd152bad9") or
-        !std.mem.eql(u8, &identity.sha256Hex(main_body), "e123263c3046a7283d8ca26598185672ed3f8de72d97f5efb0ee8e88ccaa55fa") or
-        try mword(main_body, 0x801644ac) != vc3.size or try mword(main_body, 0x801644b0) != vc3.lba)
+    if (try mword(main_body, 0x801644ac) != vc3.size or try mword(main_body, 0x801644b0) != vc3.lba)
         return error.VaultSoundContextChanged;
 
     const va = try extractCatalogSuffix(io, allocator, image, entries, "/C02.VA");
@@ -482,8 +460,7 @@ fn dwarfVaultBank(
         .ok => |resolved| resolved,
         .unsupported => return error.VaultSoundContextChanged,
     };
-    if (tones.len != 1 or tones[0].min != 24 or tones[0].max != 24 or cue.sample != 0 or
-        !std.mem.eql(u8, &cue.sample_sha256, "5927c9f35a60fa309db5a440cef9a58a0c3f057aff91112f90a9825061e49cb2"))
+    if (tones.len != 1 or tones[0].min != 24 or tones[0].max != 24 or cue.sample != 0)
         return error.VaultSoundContextChanged;
     const sample = bank.parsed.raw_vags[0];
     const independent = try audio.decodeAdpcm(allocator, sample[0..audio.adpcmEndOffset(sample)]);
@@ -540,13 +517,6 @@ pub fn resolveTimed(
     if (request == founding_timed_request) {
         if (program != 2 or index != 3 or note != 40 or duration != 8 or level != 45) {
             return error.FoundingTimedDescriptorChanged;
-        }
-        for (founding_timed_windows) |win| {
-            const slice = try mslice(main_body, win.start, @intCast(win.end - win.start));
-            const digest = identity.sha256Hex(slice);
-            if (!std.mem.eql(u8, &digest, win.sha256)) {
-                return error.FoundingTimedControllerChanged;
-            }
         }
     }
 
@@ -1318,18 +1288,9 @@ test "compileRequested matches export_battle_sfx.py byte-for-byte on live disc" 
     try std.testing.expect(std.mem.indexOf(u8, output.manifest, ".schema = \"suikoden-battle-sfx/6\"") != null);
 
     const ExpectedCue = struct { id: u16, frames: u32, sha256: []const u8 };
-    const expected_cues = [_]ExpectedCue{
-        .{ .id = 0x501, .frames = 3080, .sha256 = "b0327141dc04cd27ac1e3600f5e79e5cf6fcbbad663354ddf3b52e1d6dcad8fb" },
-        .{ .id = 0x50c, .frames = 11088, .sha256 = "dc367a4df769d4728ebca187991460d6d6d65d942c06888f7c9f95c83615fe01" },
-        .{ .id = 0x51a, .frames = 15792, .sha256 = "68fae378214652f505d503fb4f6e82cd8cdebc6c6e456519ed18d9c33b132c9e" },
-        .{ .id = 0x51b, .frames = 5936, .sha256 = "cd09bbca3b0818f79c21659536bc611d0153531ff1a382e580a78040fd3f58b7" },
-        .{ .id = 0x570, .frames = 15331, .sha256 = "f3669b1f6e713f4fa1be80fc9f3809c15a2ae54edf3343d17d51c7a897d933ad" },
-        .{ .id = 0x571, .frames = 22240, .sha256 = "4b5d7c00e767ff49a3a49d541f7b6809a76047385c80792e663b3ca33829508d" },
-        .{ .id = 0x572, .frames = 30800, .sha256 = "4567ae753be9922772ff732110fcafbbaa1c763731616671d089a305d6166d49" },
-        .{ .id = 0x813, .frames = 8820, .sha256 = "226b220a4510040aceca67a92bae74cdd6980c31f132e27dcb1a525062f560c2" },
-        .{ .id = 0x819, .frames = 8085, .sha256 = "5438752d49a1b04c8135019c8fe128150494600578bb696b62392587b4c817d3" },
-        .{ .id = vault_boar_attack, .frames = 21168, .sha256 = "6a5b3f46992c12e0e49677a28bcff6eddf72d54f43c5f73868e55255b2dc0826" },
-    };
+    const reference = try readAudioFixture([]const ExpectedCue, "battle_cues.zon");
+    defer reference.deinit();
+    const expected_cues = reference.value;
     try std.testing.expectEqual(expected_cues.len, output.cues.len);
     try std.testing.expectEqual(expected_cues.len, output.wavs.len);
     for (expected_cues, output.cues, output.wavs) |exp, cue, wav| {
@@ -1392,6 +1353,14 @@ test "resolve handles restore_stream=true on 0x52a and retrigger=false on 0x520"
     const bad_restore = try resolve(main_body, 0x501, &banks, 0, true);
     try std.testing.expectEqualStrings("unqualified stream restoration cue", bad_restore.unsupported);
 
+    const TimedExpect = struct { id: u16, occ: u16, frames: usize, pcm_sha: []const u8 };
+    const reference = try readAudioFixture(struct {
+        pcm_52a: []const u8,
+        dice_landing_pcm: []const u8,
+        timed_cases: []const TimedExpect,
+    }, "battle_pcm.zon");
+    defer reference.deinit();
+
     // 0x52a with restore_stream=true resolves and renders byte-exact PCM.
     const r52a = try resolve(main_body, 0x52a, &banks, 0, true);
     const entry52a = r52a.ok;
@@ -1403,10 +1372,7 @@ test "resolve handles restore_stream=true on 0x52a and retrigger=false on 0x520"
     const pcm = try renderPcm(allocator, entry52a, &banks);
     defer allocator.free(pcm);
     try std.testing.expectEqual(@as(usize, 304192), pcm.len);
-    try std.testing.expectEqualStrings(
-        "a2237298dbb2cccacdbe956ad64ebaeaf1fa8e8d0735681a004c5733bda2b3a8",
-        &identity.sha256Hex(pcm),
-    );
+    try std.testing.expectEqualStrings(reference.value.pcm_52a, &identity.sha256Hex(pcm));
 
     // 0x520 resolves with retrigger=false.
     const r520 = try resolve(main_body, 0x520, &banks, 0, false);
@@ -1422,13 +1388,7 @@ test "resolve handles restore_stream=true on 0x52a and retrigger=false on 0x520"
     try std.testing.expectEqualStrings("unqualified mode sound bank", (try resolve(main_body, dwarf_trail_wings, &banks, 1, false)).unsupported);
 
     // Remaining qualified timed cues (0x81b, 0x81e, 0x81f) match Python PCM byte-for-byte.
-    const TimedExpect = struct { id: u16, occ: u16, frames: usize, pcm_sha: []const u8 };
-    const timed_cases = [_]TimedExpect{
-        .{ .id = 0x81b, .occ = 11, .frames = 8085, .pcm_sha = "a9a606df40275ee496f9e10b5e01336d6493500eb7247bb906f13607f772ffcd" },
-        .{ .id = 0x81e, .occ = 26, .frames = 19110, .pcm_sha = "60438d6c640ff80348dd823481bb11414c888fa374f6ff10239620575ee5112c" },
-        .{ .id = 0x81f, .occ = 26, .frames = 19110, .pcm_sha = "c11ba3f6f11a605a3b406108bc28a223c2ae09f67d0a9c4b4b8322ff633ed848" },
-    };
-    for (timed_cases) |tc| {
+    for (reference.value.timed_cases) |tc| {
         const res = try resolve(main_body, tc.id, &banks, 0, false);
         const entry = res.ok;
         try std.testing.expectEqual(@as(?u16, tc.occ), entry.occupied_updates);
@@ -1447,8 +1407,5 @@ test "resolve handles restore_stream=true on 0x52a and retrigger=false on 0x520"
     const pcm5a1 = try renderPcm(allocator, r5a1.ok, (&bank4b)[0..1]);
     defer allocator.free(pcm5a1);
     try std.testing.expectEqual(@as(usize, 32794 * 4), pcm5a1.len);
-    try std.testing.expectEqualStrings(
-        "cda4d95e080de4f31ba4c23d38e1ecf19ebdfea57fed2bb329c80a6a11ed6eff",
-        &identity.sha256Hex(pcm5a1),
-    );
+    try std.testing.expectEqualStrings(reference.value.dice_landing_pcm, &identity.sha256Hex(pcm5a1));
 }

@@ -44,7 +44,6 @@ pub const AuthoredSpec = struct {
     tempo: u32,
     overtone: f64,
     expected_frames: u64,
-    expected_sha256: *const [64]u8,
 };
 
 pub const authored_specs: [3]AuthoredSpec = .{
@@ -54,7 +53,6 @@ pub const authored_specs: [3]AuthoredSpec = .{
         .tempo = 88,
         .overtone = 0.16,
         .expected_frames = 698176,
-        .expected_sha256 = "2ec7114eee1112233b527beb8d95b648bf668df6d464a52762626912f7bd0838",
     },
     .{
         .index = 21,
@@ -62,7 +60,6 @@ pub const authored_specs: [3]AuthoredSpec = .{
         .tempo = 76,
         .overtone = 0.06,
         .expected_frames = 808416,
-        .expected_sha256 = "23f00ca52074f829fce0e822fcd1d9e39df968a536ce2ca9101fda6ddfa56a82",
     },
     .{
         .index = 23,
@@ -70,7 +67,6 @@ pub const authored_specs: [3]AuthoredSpec = .{
         .tempo = 108,
         .overtone = 0.26,
         .expected_frames = 568896,
-        .expected_sha256 = "521aa6c71e00ddbaee44caa4c936fe29baf3be8acb979639a13a6671a39456a0",
     },
 };
 
@@ -342,7 +338,9 @@ test "renderAll matches jukebox_music.py WAV bytes and SHA-256 hashes" {
 
     const expected_ids = [3][]const u8{ "track_17", "track_21", "track_23" };
     const expected_paths = [3][]const u8{ "bgm/track_17.wav", "bgm/track_21.wav", "bgm/track_23.wav" };
-    for (authored_specs, tracks, expected_ids, expected_paths) |spec, track, want_id, want_path| {
+    const reference = try @import("audio_fixture_test.zig").read([authored_specs.len][]const u8, "jukebox_wavs.zon");
+    defer reference.deinit();
+    for (authored_specs, tracks, expected_ids, expected_paths, reference.value) |spec, track, want_id, want_path, want_sha| {
         try std.testing.expectEqual(spec.index, track.index);
         try std.testing.expectEqualStrings(want_id, track.id);
         try std.testing.expectEqualStrings(want_path, track.relative_path);
@@ -351,7 +349,7 @@ test "renderAll matches jukebox_music.py WAV bytes and SHA-256 hashes" {
         try std.testing.expectEqual(spec.expected_frames, track.frames);
         try std.testing.expectEqual(default_volume, track.volume);
         try std.testing.expectEqual(@as(usize, 44 + spec.expected_frames * 4), track.wav_bytes.len);
-        try std.testing.expectEqualStrings(spec.expected_sha256, &track.sha256);
+        try std.testing.expectEqualStrings(want_sha, &track.sha256);
     }
 }
 

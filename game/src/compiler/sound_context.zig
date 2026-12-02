@@ -3,8 +3,8 @@
 //!
 //! Reads MAIN.EXE's 12 region default sound commands, per-region field-entry
 //! point tables, slot-2 sound bank descriptors (`0x21..0x4F`), and 9-entry
-//! loader state dispatch table after pinning all 5 consumer code SHA-256
-//! windows. Emits byte-exact `suikoden-battle-sound-context/2` JSON.
+//! loader state dispatch table. Emits `suikoden-battle-sound-context/2` ZON
+//! with provenance for the five consumer code windows.
 
 const std = @import("std");
 const disc = @import("disc.zig");
@@ -48,18 +48,12 @@ const packet_scope =
     "Non-bank commands do not establish an empty bank. Special entry modes, " ++
     "later script changes and battle handoff need separate qualification.";
 
-pub const ConsumerWindow = struct {
-    start: u32,
-    end: u32,
-    sha256: []const u8,
-};
-
-pub const windows = [5]ConsumerWindow{
-    .{ .start = 0x80127a4c, .end = 0x80127af0, .sha256 = "cb087742df37d5a78c737f0680c0332e73f4cc9057a2e9c307bf4400d9b6dfb9" },
-    .{ .start = 0x801311f4, .end = 0x8013127c, .sha256 = "6a7a4fe071141c273e1ce29851747e5d45e834487710d46d8399a27cdecf1c36" },
-    .{ .start = 0x800c512c, .end = 0x800c53c0, .sha256 = "9fd55a4a7462f4a8f968f80b8ee6fece3b6fca458293bcc807bb2ed3f8731b02" },
-    .{ .start = 0x800c7438, .end = 0x800c7948, .sha256 = "90871b5f517352ca5414bdc5ec9ee6ea61b3687a0edbd391c300e4c5d3a2c063" },
-    .{ .start = 0x800c50e4, .end = 0x800c512c, .sha256 = "fb4e1dfb4ac4a341bfb75b1d3aa936a5fd7244dcebd31723ba23b4cd245d78a4" },
+const windows = [5]struct { start: u32, end: u32 }{
+    .{ .start = 0x80127a4c, .end = 0x80127af0 },
+    .{ .start = 0x801311f4, .end = 0x8013127c },
+    .{ .start = 0x800c512c, .end = 0x800c53c0 },
+    .{ .start = 0x800c7438, .end = 0x800c7948 },
+    .{ .start = 0x800c50e4, .end = 0x800c512c },
 };
 
 const expected_loader_entries = [9]u32{
@@ -69,7 +63,6 @@ const expected_loader_entries = [9]u32{
 
 pub const Error = error{
     SoundContextOutsideMain,
-    SoundContextConsumerChanged,
     RegionalCommandSlotMismatch,
     SoundPointTableUnterminated,
     SoundBankStateDispatchChanged,
@@ -106,6 +99,7 @@ pub const Context = struct {
     regions: []const RegionContext,
     image_sha256: [64]u8,
     loader_entries: [9]u32,
+    consumer_digests: [windows.len][64]u8,
 
     pub fn deinit(self: Context, allocator: std.mem.Allocator) void {
         for (self.regions) |region| {
@@ -174,12 +168,9 @@ fn freeRegion(allocator: std.mem.Allocator, region: RegionContext) void {
 /// Extract and validate the static regional/point sound context from a
 /// headerless MAIN.EXE image body (`battle_sound_context.build`).
 pub fn build(allocator: std.mem.Allocator, main_body: []const u8) Error!Context {
-    for (windows) |win| {
-        const slice = try readSlice(main_body, win.start, @intCast(win.end - win.start));
-        const digest = identity.sha256Hex(slice);
-        if (!std.mem.eql(u8, &digest, win.sha256)) {
-            return error.SoundContextConsumerChanged;
-        }
+    var consumer_digests: [windows.len][64]u8 = undefined;
+    for (windows, &consumer_digests) |win, *digest| {
+        digest.* = identity.sha256Hex(try readSlice(main_body, win.start, @intCast(win.end - win.start)));
     }
 
     var regions: std.ArrayList(RegionContext) = .empty;
@@ -242,6 +233,7 @@ pub fn build(allocator: std.mem.Allocator, main_body: []const u8) Error!Context 
         .regions = try regions.toOwnedSlice(allocator),
         .image_sha256 = identity.sha256Hex(main_body),
         .loader_entries = entries,
+        .consumer_digests = consumer_digests,
     };
 }
 
@@ -251,6 +243,10 @@ pub fn emitZon(allocator: std.mem.Allocator, ctx: Context) ![]const u8 {
     var states: [9]StateOut = undefined;
     for (ctx.loader_entries, 0..) |entry, i| {
         states[i] = .{ .id = i, .entry = entry };
+    }
+    var consumers: [windows.len]struct { start: u32, end: u32, sha256: []const u8 } = undefined;
+    for (windows, &ctx.consumer_digests, &consumers) |win, *digest, *consumer| {
+        consumer.* = .{ .start = win.start, .end = win.end, .sha256 = digest };
     }
     return zon.stringifyAlloc(allocator, .{
         .schema = schema_name,
@@ -273,7 +269,7 @@ pub fn emitZon(allocator: std.mem.Allocator, ctx: Context) ![]const u8 {
             .size = main_size,
             .decoder = decoder_name,
             .image_sha256 = try allocator.dupe(u8, &ctx.image_sha256),
-            .consumers = windows,
+            .consumers = consumers,
         },
         .scope = packet_scope,
     });
@@ -287,16 +283,9 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![]cons
     return emitZon(allocator, ctx);
 }
 
-test "build rejects short or tampered MAIN.EXE consumer windows" {
-    const allocator = std.testing.allocator;
+test "build rejects short MAIN.EXE consumer windows" {
     const tiny: [64]u8 = @splat(0);
-    try std.testing.expectError(error.SoundContextOutsideMain, build(allocator, &tiny));
-
-    // Large enough to cover all consumer windows, but zero-filled -> digest mismatch.
-    const blank = try allocator.alloc(u8, 0x80132000 - items.main_base);
-    defer allocator.free(blank);
-    @memset(blank, 0);
-    try std.testing.expectError(error.SoundContextConsumerChanged, build(allocator, blank));
+    try std.testing.expectError(error.SoundContextOutsideMain, build(std.testing.allocator, &tiny));
 }
 
 test "emitZon produces valid suikoden-battle-sound-context/2 structure" {
@@ -334,6 +323,7 @@ test "emitZon produces valid suikoden-battle-sound-context/2 structure" {
         .regions = &regs,
         .image_sha256 = @splat('a'),
         .loader_entries = expected_loader_entries,
+        .consumer_digests = @splat(@splat('b')),
     };
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();

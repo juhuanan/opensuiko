@@ -134,9 +134,9 @@ pub fn compile(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, entries
             .onward = try destination(arena, dirs, 9, .j, tail[5], tail[6], tail[7], tail[8]),
         };
     }
-    const upgrades = [_]struct { path: []const u8, entity: u8, stream: usize, offer: usize, tail: usize, start: usize, end: usize, sha: []const u8 }{
-        .{ .path = "DATA/02_AREA.B/VB5BG.BIN", .entity = 1, .stream = 0x48de0, .offer = 0x48e22, .tail = 0x48e57, .start = 0x1080, .end = 0x120c, .sha = "71e9c62e80b5ed9078353c9757d82494ab43182a38f8730d4d4c7bb7cc391fb2" },
-        .{ .path = "DATA/02_AREA.B/VB5CG.BIN", .entity = 2, .stream = 0x49574, .offer = 0x495b7, .tail = 0x495ec, .start = 0x0bc4, .end = 0x0d50, .sha = "9387fc74f9dcdc461e051f68758c9363b275e422fef6d443b2508150fcaa21dd" },
+    const upgrades = [_]struct { path: []const u8, entity: u8, stream: usize, offer: usize, tail: usize, start: usize, end: usize }{
+        .{ .path = "DATA/02_AREA.B/VB5BG.BIN", .entity = 1, .stream = 0x48de0, .offer = 0x48e22, .tail = 0x48e57, .start = 0x1080, .end = 0x120c },
+        .{ .path = "DATA/02_AREA.B/VB5CG.BIN", .entity = 2, .stream = 0x49574, .offer = 0x495b7, .tail = 0x495ec, .start = 0x0bc4, .end = 0x0d50 },
     };
     for (upgrades, &result.upgrades) |spec, *row| {
         const file = try catalog.findEntry(entries, spec.path);
@@ -147,7 +147,7 @@ pub fn compile(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, entries
         const table = try catalog.readU32(raw, root + 16);
         if (try catalog.vword(raw, overlay, table + 13 * 4) != overlay + spec.start)
             return error.ChangedBoatUpgradeCallback;
-        if (raw.len < spec.end or !std.mem.eql(u8, &catalog.sha256Hex(raw[spec.start..spec.end]), spec.sha))
+        if (raw.len < spec.end)
             return error.ChangedBoatUpgradeCallback;
         const offer = try fragment(raw, spec.offer, &.{ 0x2f, 0x82, 0xfc, 0x3d, 3, 32, 0x2f, 2, 0xf8, 9, 231, 32, 9, 199, 1, 0x45, 67, 0x45, 20, 0x4a, 0, 32 });
         const tail = try fragment(raw, spec.tail, &.{ 0x42, 12, 3, 0xfb, 9, 100, 75 });

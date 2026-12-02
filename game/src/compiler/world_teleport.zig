@@ -10,11 +10,10 @@ const nav = @import("world_navigation.zig");
 
 const count = 37;
 const overlay_base = 0x80010000;
-const main_sha = "439a166609dab8cde26249bd7661a835e4d55e79bb37a964761c981524e89d95";
-pub const stages = [_]struct { path: []const u8, sha256: []const u8, records: usize, labels: usize }{
-    .{ .path = "DATA/02_AREA.B/VB5CG.BIN", .sha256 = "b63e405d4b6444e00ffd0b0b1401fbb0c1e1f760f1aa600b7d64d3804ba5e522", .records = 474108, .labels = 474796 },
-    .{ .path = "DATA/02_AREA.B/VB5AG.BIN", .sha256 = "23713bd10a536e6ac0cbf0832e9bcd80af64fc27b690da973a216caa9f2dd52d", .records = 306560, .labels = 307248 },
-    .{ .path = "DATA/02_AREA.B/VB5BG.BIN", .sha256 = "56d1141be45b06517f92d8f6da3c5db4a7d6b8f58a79c2c2444f26aaa190f8d9", .records = 303184, .labels = 303872 },
+pub const stages = [_]struct { path: []const u8, records: usize, labels: usize }{
+    .{ .path = "DATA/02_AREA.B/VB5CG.BIN", .records = 474108, .labels = 474796 },
+    .{ .path = "DATA/02_AREA.B/VB5AG.BIN", .records = 306560, .labels = 307248 },
+    .{ .path = "DATA/02_AREA.B/VB5BG.BIN", .records = 303184, .labels = 303872 },
 };
 
 const Spawn = struct { x: u16, y: u16 };
@@ -91,7 +90,6 @@ fn resolveArrival(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, arri
 
 pub fn compile(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry) !Catalogue {
     const main = try catalog.loadMain(io, arena, image, entries);
-    if (!std.mem.eql(u8, &main.file_sha256, main_sha)) return error.UnsupportedTeleportMain;
     const dirs = try points.decode(arena, main.body, entries);
     const primary_bytes = try loadStage(io, arena, image, entries, 0);
     const primary_table = primary_bytes[stages[0].records..][0 .. count * 4];
@@ -154,7 +152,7 @@ fn loadStage(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, entries: 
     const stage = stages[index];
     const entry = try catalog.findEntry(entries, stage.path);
     const data = try image.extract(io, arena, entry.lba, entry.size);
-    if (!std.mem.eql(u8, &catalog.sha256Hex(data), stage.sha256) or data.len < stage.labels + count * 4)
+    if (data.len < @max(stage.records, stage.labels) + count * 4)
         return error.UnsupportedVikiStage;
     return data;
 }

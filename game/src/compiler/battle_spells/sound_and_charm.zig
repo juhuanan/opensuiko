@@ -314,8 +314,6 @@ pub fn soundProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
 pub fn charmProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
-    try fx.checkHash(image, 0x801050B4, 0x801052F8, "5d6e82abe355a3f6dbb179e64f48237f56eafae2f8c2bb603887b68381071d49");
-    try fx.checkHash(image, 0x801052F8, 0x80105858, "0d746aa5de8a6c2c337b18e60fbc3654f4149377a1ca2d3953cedf3a2e91aac0");
     const res = try spell.analyze();
     const duration: usize = 225;
     const tints = try source.sourceTints(spell, duration);

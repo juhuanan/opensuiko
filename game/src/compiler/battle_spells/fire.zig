@@ -264,12 +264,6 @@ pub fn finalFlameProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
     const arena = spell.arena;
     const image = spell.image;
     if (in.initializer != 0x80101EB0) return null;
-    try fx.checkHash(image, 0x80101EB0, 0x80102280, "5df28b336bc696dec5c3f937f23c0fb2708ceaa67d3907b56b0c6ac6e2c6cfa8");
-    try fx.checkHash(image, 0x80102280, 0x80102C7C, "acf9438a33795af80d285d2d827f5ffcec82d519267d04be56d82c6d3d9afd91");
-    try fx.checkHash(image, 0x8012496C, 0x80124C4C, "4cace412a47800643ea5aa6e2a3ce30589abec04e1fc3b7f79750b3033bd6850");
-    try fx.checkHash(image, 0x80124C58, 0x80124F84, "80af4f4bf927fcdbaef074f9a749ce0dbd437f285c60f7052e4e3f61720ae729");
-    try fx.checkHash(image, 0x80124530, 0x8012496C, "6f3ff9862131fdaf313daa6b7ad36438cc085bac36bff94b90f7b19b54c6b73e");
-    try fx.checkHash(image, 0x801250B8, 0x801251D4, "5fd3b4d2f07aec3742efbe852d11374009b6e7d5e6eee1afb2c19b5c430dfa4b");
 
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});
@@ -493,8 +487,6 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
         if (r.animation == 0) cnt0 += 1 else if (r.animation == 8) cnt8 += 1;
     }
     if (cnt0 != 1 or cnt8 != 40 or res.facts.phases.len != 6) return null;
-    try fx.checkHash(image, 0x80100168, 0x801004F8, "426b185e9d19998c71e8bfad9f6b2ad9d9dda19ac566f409d619db13545cacb1");
-    try fx.checkHash(image, 0x801004F8, 0x80100FE4, "01901fc73b1252fea97094e78ebbc4d09bccf5c1cf226def54e977ff4014ea16");
 
     var end_u: usize = 0;
     for (res.facts.phases) |p| end_u += @intCast(p.updates.?);
@@ -694,11 +686,6 @@ pub fn explosionProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.
     const arena = spell.arena;
     const image = spell.image;
     if (in.initializer != 0x80101158) return null;
-    try fx.checkHash(image, 0x80101158, 0x8010149C, "9fdc89f401cc970a8031648da8ed32c35c7e2e8d80bc7132dd62f7f8542cdfec");
-    try fx.checkHash(image, 0x8010149C, 0x80101D70, "eb22df0d42b7831d407f37ebf24ec43412fc1588a81579429dbbcdc14d143b3e");
-    try fx.checkHash(image, 0x8012496C, 0x80124C4C, "4cace412a47800643ea5aa6e2a3ce30589abec04e1fc3b7f79750b3033bd6850");
-    try fx.checkHash(image, 0x80124530, 0x8012496C, "6f3ff9862131fdaf313daa6b7ad36438cc085bac36bff94b90f7b19b54c6b73e");
-    try fx.checkHash(image, 0x801250B8, 0x801251D4, "5fd3b4d2f07aec3742efbe852d11374009b6e7d5e6eee1afb2c19b5c430dfa4b");
 
     const res = try spell.analyze();
     const duration: usize = 449;

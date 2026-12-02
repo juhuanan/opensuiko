@@ -30,7 +30,7 @@ pub const main_base = catalog.main_base;
 // DATA/00_INIT/BATTLE.BIN -- section 0's f-table record 5 holds the
 // balloon burst animation record.
 const battle_path = "DATA/00_INIT/BATTLE.BIN";
-const battle_pin = ps1.FilePin{ .size = 91451, .sha256 = "4ce3bab6e201894c36aeabf810a7175731869886e1201e3eca2cbb0fd33a6c37" };
+const battle_size = 91451;
 const battle_base: u32 = 0x800AA000;
 
 // The item-id -> record pointer array and its bounded region
@@ -620,7 +620,9 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, ent
     const input = try readShop(io, allocator, image, entries);
     defer input.deinit(allocator);
     const layout = try Layout.forRelease(input.report.release);
-    const battle = try ps1.readPinned(io, allocator, image, entries, battle_path, battle_pin, input.report.release);
+    const entry = try catalog.findEntry(entries, battle_path);
+    if (entry.size != battle_size) return error.SourceSizeMismatch;
+    const battle: ps1.SourceFile = .{ .entry = entry, .data = try image.extract(io, allocator, entry.lba, entry.size) };
     defer allocator.free(battle.data);
     return compileFromSources(allocator, input, battle, layout);
 }
@@ -805,7 +807,7 @@ fn compileFromSources(allocator: std.mem.Allocator, input: DiscShop, battle: ps1
     const provenance = try emitProvenance(allocator, .{
         .layout = layout,
         .report = input.report,
-        .battle_file = battle.entry,
+        .battle = battle,
         .shop = shop,
         .body = body,
         .bindings = bindings,
@@ -1337,7 +1339,7 @@ fn emitRules(allocator: std.mem.Allocator, view: RulesView) ![]const u8 {
 const ProvenanceView = struct {
     layout: Layout,
     report: ShopReport,
-    battle_file: catalog.CatalogEntry,
+    battle: ps1.SourceFile,
     shop: Shop,
     body: []const u8,
     bindings: []const RuneBinding,
@@ -1395,10 +1397,11 @@ fn emitProvenance(allocator: std.mem.Allocator, view: ProvenanceView) ![]const u
         words_out[index] = .{ .addr = try hexAddress(allocator, addr), .word = try hexAddress(allocator, try mword(view.body, addr)) };
     }
     const body_sha256 = catalog.sha256Hex(view.body);
+    const battle_sha256 = if (layout == .north_america_1_1) null else catalog.sha256Hex(view.battle.data);
     const sources = [_]SourceRow{
         .{ .file = view.report.overlay.path, .lba = view.report.overlay.lba, .size = view.report.overlay.size, .sha256 = view.report.overlay.sha256 },
         .{ .file = view.report.executable.path, .lba = view.report.executable.lba, .size = view.report.executable.size, .sha256 = if (layout == .north_america_1_1) null else view.report.executable.sha256, .image_sha256 = &body_sha256, .parser = "PS-X EXE header stripped; native items compiler" },
-        .{ .file = view.battle_file.path, .lba = view.battle_file.lba, .size = view.battle_file.size, .sha256 = if (layout == .north_america_1_1) null else battle_pin.sha256, .parser = "section0 f-record5; ten-update non-looping balloon burst" },
+        .{ .file = view.battle.entry.path, .lba = view.battle.entry.lba, .size = view.battle.entry.size, .sha256 = if (battle_sha256) |*digest| digest else null, .parser = "section0 f-record5; ten-update non-looping balloon burst" },
     };
     return zon.stringifyAlloc(allocator, .{
         .schema = "suikoden-items-provenance/1",

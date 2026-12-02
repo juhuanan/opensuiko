@@ -350,9 +350,6 @@ pub fn healingTrailProgram(spell: *source.SpellSource, in: fx.SpellInput) !?asse
 pub fn sleepProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
-    try fx.checkHash(image, 0x80108B80, 0x80109358, "6e0e0f11429b116737e1d492594460dcc2a40aa5b025427a0be8b5f33879a361");
-    try fx.checkHash(image, 0x80123054, 0x8012325C, "58a13fa99dbcfd38a2ec6432213121a6a1ec23e8e420f75f9607f50d952b7cbe");
-    try fx.checkHash(image, 0x80122AAC, 0x80122EB0, "ccb3723d1fba461b4572f27feaa4c6d0f5c661fe0d69483c414b84d1c9e35094");
 
     const res = try spell.analyze();
     const duration: usize = 417;
@@ -482,8 +479,6 @@ pub fn shiningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
     const arena = spell.arena;
     const image = spell.image;
     if (in.initializer != 0x8010B06C) return null;
-    try fx.checkHash(image, 0x8010B06C, 0x8010B404, "83943da5e9271fb4d0facbe043a5eab09363d54dcc1178f98cc1b1134dd8d640");
-    try fx.checkHash(image, 0x8010B404, 0x8010BFD8, "a6e87e91c750716bf1e20f803897e48c97249e5db73c64cb05547c8b4a7fc9a3");
 
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});

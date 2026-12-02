@@ -1,0 +1,15 @@
+.{
+    .founding_sha256 = "cd6f6c04f6ec1d436235e7a2cae795960d67b318eecaa22856d56ed552c6ddda",
+    .founding_pcm_sha256 = "68c244fe9733abf82259cd59e74388200b50a72dff98a6f73c056f793b406f14",
+    .founding_raw_sector_sha256 = "bee3ee7d3d19a806fd29ed2d7de9389682becd0262d72e98bb72d3a432fe28a5",
+    .field_wavs = .{
+        .{ .path = "area_b.wav", .frames = 3670016, .sha256 = "167a116c16b315256c4135497a7d346854643ca5405bd24bef4409cf454cbbad" },
+        .{ .path = "ruins.wav", .frames = 4128768, .sha256 = "6aea3edd0b000e698cc0aab26c5472223f152d97343ebb48472848962a61672e" },
+        .{ .path = "lakeshore.wav", .frames = 2523136, .sha256 = "89cd652044d469e80e8e98480dc1d9cfe96e69258caf8188f828ac79814f4da7" },
+        .{ .path = "headquarters.wav", .frames = 6365184, .sha256 = "1e5b3d2c3f23f023cd0217278041f1d24f5d14c58fc744f7b3fb31eb04faec04" },
+        .{ .path = "founding.wav", .frames = 4632768, .sha256 = "cd6f6c04f6ec1d436235e7a2cae795960d67b318eecaa22856d56ed552c6ddda" },
+        .{ .path = "infiltration.wav", .frames = 1204224, .sha256 = "5fa758611f7c0adefadea8bbed627bbbbba57ec2e15b87d05512d64d5abb7e57" },
+        .{ .path = "mansion.wav", .frames = 5218304, .sha256 = "717c0acdc7bebbafd61fd376bee28a136f8642f9d77327cfdef5c703ad45c622" },
+        .{ .path = "wheel.wav", .frames = 1892352, .sha256 = "605b43026bd7c6e9445154766e9906aee965708fc47d462f93dd6590fc7a6416" },
+    },
+}

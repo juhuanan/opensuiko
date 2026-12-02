@@ -1,0 +1,12 @@
+.{
+    .{ .id = 0x501, .frames = 3080, .sha256 = "b0327141dc04cd27ac1e3600f5e79e5cf6fcbbad663354ddf3b52e1d6dcad8fb" },
+    .{ .id = 0x50c, .frames = 11088, .sha256 = "dc367a4df769d4728ebca187991460d6d6d65d942c06888f7c9f95c83615fe01" },
+    .{ .id = 0x51a, .frames = 15792, .sha256 = "68fae378214652f505d503fb4f6e82cd8cdebc6c6e456519ed18d9c33b132c9e" },
+    .{ .id = 0x51b, .frames = 5936, .sha256 = "cd09bbca3b0818f79c21659536bc611d0153531ff1a382e580a78040fd3f58b7" },
+    .{ .id = 0x570, .frames = 15331, .sha256 = "f3669b1f6e713f4fa1be80fc9f3809c15a2ae54edf3343d17d51c7a897d933ad" },
+    .{ .id = 0x571, .frames = 22240, .sha256 = "4b5d7c00e767ff49a3a49d541f7b6809a76047385c80792e663b3ca33829508d" },
+    .{ .id = 0x572, .frames = 30800, .sha256 = "4567ae753be9922772ff732110fcafbbaa1c763731616671d089a305d6166d49" },
+    .{ .id = 0x813, .frames = 8820, .sha256 = "226b220a4510040aceca67a92bae74cdd6980c31f132e27dcb1a525062f560c2" },
+    .{ .id = 0x819, .frames = 8085, .sha256 = "5438752d49a1b04c8135019c8fe128150494600578bb696b62392587b4c817d3" },
+    .{ .id = 0x1000, .frames = 21168, .sha256 = "6a5b3f46992c12e0e49677a28bcff6eddf72d54f43c5f73868e55255b2dc0826" },
+}

@@ -26,9 +26,10 @@ const zon = @import("zon_fmt.zig");
 const schema_name = "suikoden-item-shared-ledger/1";
 const admission_schema = "suikoden-item-runtime-admission/1";
 
+const provenance = @import("compiler_provenance").sources;
 pub const admission_pin: source_input.Witness = .{
-    .zon_sha256 = "26144216cd26a60469815227649572f6042e1455a3adaa291da400d424c0e1c5".*,
-    .historical_sha256 = "4e6e3bd54afc74508e7b4fc848673a406e78f4360fbbf51cacedbf81d7aa8196".*,
+    .zon_sha256 = provenance.item_admission.zon_sha256[0..64].*,
+    .historical_sha256 = provenance.item_admission.historical_sha256[0..64].*,
 };
 
 const categories = [10][]const u8{

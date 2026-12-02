@@ -191,6 +191,7 @@ pub fn build(b: *std.Build) !void {
     r.addData("item_data", rules_dir.path(b, "items.zig"));
     r.addData("duel_data", rules_dir.path(b, "duels.zig"));
     const data_modules = [_][2][]const u8{
+        .{ "compiler_provenance", "assets/compiler_provenance.zig" },
         .{ "inn_content", "src/content/inn.zig" },
         .{ "encounter_content", "src/content/encounters.zig" },
         .{ "character_content", "src/content/characters.zig" },
@@ -608,10 +609,10 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(compiler_tests, "src/compiler/battle_spell_assets.zig", &.{ "battle_camera_content", "character_content", "item_tables_content", "preparation_content" }, false);
     _ = r.addTest(compiler_tests, "src/compiler/battle_spell_scenes.zig", &.{"battle_camera_content"}, false);
     _ = r.addTest(compiler_tests, "src/compiler/battle_systems.zig", &.{ "character_content", "item_tables_content", "growth_content", "magic_content", "preparation_content" }, false);
-    _ = r.addTest(compiler_tests, "src/compiler/battle_core.zig", &.{ "battle_camera_content", "character_content", "item_tables_content", "growth_content", "magic_content", "preparation_content" }, false);
+    _ = r.addTest(compiler_tests, "src/compiler/battle_core.zig", &.{ "compiler_provenance", "battle_camera_content", "character_content", "item_tables_content", "growth_content", "magic_content", "preparation_content" }, false);
     _ = r.addTest(compiler_tests, "src/compiler/encounters.zig", &.{"encounter_content"}, false);
     // The private-disc comparison is opt-in through -Dtest-file.
-    _ = r.addTest(null, "src/compiler/source_inputs_test.zig", &.{ "party_content", "magic_content", "preparation_content", "item_tables_content", "character_content", "dice_presentation", "field_events" }, true);
+    _ = r.addTest(null, "src/compiler/source_inputs_test.zig", &.{ "compiler_provenance", "party_content", "magic_content", "preparation_content", "item_tables_content", "character_content", "dice_presentation", "field_events" }, true);
     _ = r.addTest(null, "tests/content_fingerprints.zig", &.{ "content_identity", "battle", "field_events", "zon_load" }, true);
     _ = r.addTest(null, "src/compiler/catalog_disc_test.zig", &.{}, true);
 
@@ -621,14 +622,14 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/text.zig",
         "src/compiler/items.zig",
         "src/compiler/identity.zig",
-        "src/compiler/ledger.zig",
         "src/compiler/catalog.zig",
     }) |path| _ = r.addTest(gameplay_tests, path, &.{}, false);
+    _ = r.addTest(gameplay_tests, "src/compiler/ledger.zig", &.{"compiler_provenance"}, false);
     _ = r.addTest(gameplay_tests, "src/compiler/characters.zig", &.{"character_content"}, false);
     _ = r.addTest(gameplay_tests, "src/compiler/item_tables.zig", &.{"item_tables_content"}, false);
     _ = r.addTest(gameplay_tests, "src/compiler/growth.zig", &.{"growth_content"}, false);
     _ = r.addTest(gameplay_tests, "src/compiler/preparation.zig", &.{ "character_content", "item_tables_content", "preparation_content" }, false);
-    _ = r.addTest(gameplay_tests, "src/compiler/magic.zig", &.{ "item_tables_content", "magic_content", "preparation_content" }, false);
+    _ = r.addTest(gameplay_tests, "src/compiler/magic.zig", &.{ "compiler_provenance", "item_tables_content", "magic_content", "preparation_content" }, false);
     _ = r.addTest(gameplay_tests, "src/compiler/party_catalogue.zig", &.{ "character_content", "item_tables_content", "preparation_content" }, false);
     _ = r.addTest(gameplay_tests, "src/compiler/services.zig", &.{ "inn_content", "item_tables_content", "services_content" }, false);
     _ = r.addTest(gameplay_tests, "tests/growth_conformance.zig", &.{ "growth_content", "battle_rules" }, false);
@@ -643,6 +644,7 @@ pub fn build(b: *std.Build) !void {
             .optimize = optimize,
             .imports = r.imports(&.{
                 "battle_camera_content",
+                "compiler_provenance",
                 "field",
                 "field_ast",
                 "field_events",
@@ -774,7 +776,7 @@ pub fn build(b: *std.Build) !void {
             .root_source_file = b.path("src/compiler/gameplay_main.zig"),
             .target = b.graph.host,
             .optimize = optimize,
-            .imports = r.imports(&.{ "inn_content", "character_content", "item_tables_content", "growth_content", "preparation_content", "magic_content", "services_content" }),
+            .imports = r.imports(&.{ "inn_content", "character_content", "item_tables_content", "growth_content", "preparation_content", "magic_content", "services_content", "compiler_provenance" }),
         }),
     });
     const run_gameplay_compiler = b.addRunArtifact(gameplay_compiler);
