@@ -114,7 +114,8 @@ def test_native_compiler_uses_only_compiler_and_content_schema_code() -> None:
 
 def test_launcher_cannot_reach_chapter_evidence() -> None:
     modules = registered_modules()
-    evidence = {modules[name] for name in ('middle_assets', 'final_assets')}
+    assert 'final_assets' not in modules
+    evidence = {modules['middle_assets']}
     for chain in dependency_paths(RUNTIME / 'journey_main.zig', modules):
         target = chain[-1]
         assert target not in evidence and not target.is_relative_to(GAME / 'tests/evidence'), show_chain(chain)
@@ -132,6 +133,10 @@ def test_campaign_runtime_cannot_reach_legacy_opening_scene() -> None:
             'opening_party',
             'room2_text',
             'chapters',
+            'draw_record_queue',
+            'opening_event_data',
+            'field_text_data',
+            'final_assets',
         }
         & modules.keys()
     )
@@ -143,10 +148,11 @@ def test_campaign_runtime_cannot_reach_legacy_opening_scene() -> None:
 
 def test_runtime_cannot_reach_room2_json_witness_loaders() -> None:
     modules = registered_modules()
-    forbidden = {modules['field_text_data']}
+    assert not ({'room2_text', 'field_text_data'} & modules.keys())
+    retired = GAME / 'assets/campaign/field_text_data.zig'
     for entry in (RUNTIME / 'journey_main.zig', modules['engine'], modules['journey_boot'], modules['field_events']):
         for chain in dependency_paths(entry, modules):
-            assert chain[-1] not in forbidden, show_chain(chain)
+            assert chain[-1] != retired, show_chain(chain)
 
 
 def test_canonical_setup_does_not_use_legacy_json_inputs() -> None:
