@@ -35,37 +35,28 @@ override SUIKODEN_DISC := $(call root_path,$(selected_disc))
 export SUIKODEN_DISC
 endif
 
-.PHONY: help fmt-check prepare build test test-game test-kit test-duels duel-assets test-room room-assets restore-room inn-data shop-data battle-assets test-battles demo-assets test-demos journey-assets test-journey run-journey canonical-assets run-canonical opening-audio check bundle-macos assets
+.PHONY: help fmt-check prepare build test test-game test-kit test-duels test-room test-battles test-demos test-journey run-journey canonical-assets run-canonical check bundle-macos
 help:
 	@echo "make test-duels Run headless tests matching duel"
 	@echo "make fmt-check Check Zig source formatting without changing files"
 	@echo "make test-world  Headless native world/field/battle/session checks"
-	@echo "make test-world-pixels  Export candidates, build and verify CPU pixels; no windows"
-	@echo "make oracle-world-replay  Run the historical replay tool against legacy fixtures"
 	@echo "make test-simulation-replay  Check public Journey input traces without disc assets"
 	@echo "make test-journey  Check the connected forest episode without opening windows"
 	@echo "make run-journey    Launch the existing canonical palace package"
 	@echo "make check         Check formatting and load the existing canonical ZON package headlessly"
 	@echo "make inspect-disc  Identify the selected PS1 release and executable pair"
 	@echo "make canonical-assets  Export canonical package artifacts under kit/work/build/canonical"
-	@echo "make opening-audio     Export opening audio tracks under kit/work/build/opening/audio"
 	@echo "make bundle-macos      Build and bundle the macOS application"
-	@echo "make world-art         Export world map tile and layer metadata"
-	@echo "make world-data        Export world map travel rules and encounters"
-	@echo "make world-battle-art  Export world map battle backdrop art"
 	@echo "make test-game         Run Zig game tests only"
-	@echo "make test-kit          Run Python kit unit tests only"
+	@echo "make test-kit          Run Python kit boundary, diagnostic, and manual gates"
 	@echo "make prepare   Restore ignored compatibility paths after checkout"
 	@echo "make build     Compile the Zig + raylib game (suikoden-journey)"
 	@echo "make test-demos Run headless tests matching demo"
 	@echo "make test-battles Run headless tests matching battle"
-	@echo "make room-assets  Export first-room candidates (no promotion)"
-	@echo "make restore-room Restore the exact package already reviewed by the user"
 	@echo "make test-room Run headless tests matching room"
-	@echo "make shop-data Regenerate tracked consumable/shop rules"
 	@echo "make inn-data-zig  Compile candidate inn ZON from the private disc"
 	@echo "make test-inn-compiler  Compare native inn output with the tracked inn.zon"
-	@echo "make test-disc-compiler  Gate the native disc reader and LZSS decoder against the Python oracle"
+	@echo "make test-disc-compiler  Run native disc/compiler tests and LZSS golden fixtures"
 	@echo "make test-duels-compiler  Compare native duel rules ZON with tracked game/assets/duels.zon"
 	@echo "make test-duel-presentation-compiler  Verify native duel presentation determinism"
 	@echo "make test-war-rules-compiler  Compare native war scenarios ZON with tracked game/assets/war/scenarios.zon"
@@ -73,21 +64,16 @@ help:
 	@echo "make test-war-text-compiler  Verify native war text rows are deterministic"
 	@echo "make test-war-package-compiler  Compare the native war package with tracked ZON artifacts"
 	@echo "make test-ledger-compiler  Compare the native item identity packet with the tracked reference"
-	@echo "make test-vab-compiler  Compare native VAB/VAG sample WAVs with the independent Python oracle"
 	@echo "make test-native-compiler  Run native compiler fixtures without extracting assets"
 	@echo "make test-native-content   Verify pinned SHA-256 hashes of the existing ZON package"
 	@echo "make test-native-field     Check a small typed field packet and its program references"
 	@echo "make verify-native-field   Recompile only field events and compare the pinned digest"
 	@echo "make audit-field-destinations  Check original room transfers against the existing package"
 	@echo "make verify-native-rebuild  Compile once in scratch and check the pinned SHA-256 hashes"
-	@echo "make oracle-audit          Run the opt-in Python research checks"
-	@echo "make oracle-field          Compare against an explicitly supplied historical JSON build"
 	@echo "make test-room-art-compiler  Verify native room PNGs, atlas, room.zon and ui.zon are deterministic"
 	@echo "make test-encounter-compiler  Verify native world encounter ZON determinism"
-	@echo "make test-battle-compiler  Compare native battle section decodes with the Python references"
 	@echo "make test-native-workflow     Check that routine targets do not rebuild assets or call Python"
 	@echo "make test       Run native behavior tests without exporting assets"
-	@echo "make assets    Full private-disc candidate rebuild (no promotion)"
 
 fmt-check:
 	$(ZIG) fmt --check game/build.zig game/build.zig.zon game/src game/tests game/assets
@@ -183,7 +169,7 @@ test-room:
 
 test: test-game
 
-.PHONY: check check-native-package test-native-content test-native-field verify-native-field verify-native-rebuild test-native-workflow check-research oracle-audit
+.PHONY: check check-native-package test-native-content test-native-field verify-native-field verify-native-rebuild test-native-workflow
 check: fmt-check test-native-workflow test-native-content test-native-field check-native-package
 	git diff --check
 
@@ -256,6 +242,11 @@ test-simulation-replay:
 test-game: fmt-check test-native-workflow
 	$(ZIG_BUILD) -j1 test --summary all
 
+test-kit:
+	$(PYTHON) kit/tests/test_runtime_boundaries.py
+	$(PYTHON) kit/tests/test_startup_diagnostics.py
+	$(PYTHON) kit/tests/test_manual_links.py --strict
+
 BUNDLE_CONTENT ?= kit/work/build/canonical
 BUNDLE_OUT ?= kit/work/build/standalone/Suikoden.app
 bundle-macos:
@@ -263,9 +254,8 @@ bundle-macos:
 	mkdir -p "$$(dirname "$(BUNDLE_OUT)")"
 	$(ZIG_BUILD) bundle-macos -- "$(call root_path,$(BUNDLE_CONTENT))" "$(call root_path,$(BUNDLE_OUT))" zig-out/bin/suikoden-journey
 
-.PHONY: test-world world-data world-battle-art
+.PHONY: test-world
 test-world:
 	$(ZIG_BUILD) -j1 test-world --summary all
 
 include $(dir $(firstword $(MAKEFILE_LIST)))kit/tools/native-compiler.mk
-include $(dir $(firstword $(MAKEFILE_LIST)))kit/tools/legacy-python.mk

@@ -11,7 +11,7 @@ fi
 targets='check test test-compiler-parity test-journey test-duels test-room test-battles test-demos test-world'
 plan=$(make -n $targets PYTHON=__python_forbidden__ ZIG=__native_zig__)
 
-if grep -En '^test-(items|gameplay|audio|defeat-audio|region-bgm|dice-audio|field)-compiler[[:space:]:]' Makefile kit/tools/native-compiler.mk kit/tools/legacy-python.mk; then
+if grep -En '^test-(items|gameplay|audio|defeat-audio|region-bgm|dice-audio|field)-compiler[[:space:]:]' Makefile kit/tools/native-compiler.mk; then
     echo 'Retired compiler parity target was reintroduced.' >&2
     exit 1
 fi

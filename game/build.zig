@@ -391,7 +391,7 @@ pub fn build(b: *std.Build) !void {
     // Compile the native runtime and views during headless checks without executing a window loop.
     if (r.test_file == null and r.test_filter == null) test_step.dependOn(&journey_exe.step);
 
-    _ = r.addHostTool("prepare-layout", "Restore legacy extraction paths from the ZON map", "prepare-layout", "src/prepare_layout.zig", &.{"zon_load"});
+    _ = r.addHostTool("prepare-layout", "Ensure local work directories and compatibility aliases", "prepare-layout", "src/prepare_layout.zig", &.{});
     _ = r.addHostTool("inspect-disc", "Identify the selected PS1 source for native packaging", "suikoden-package-disc", "src/compiler/package_disc.zig", &.{});
     _ = r.addHostTool("compile-party-package", "Compile the party catalogue and ownership bindings to package ZON", "suikoden-party-package", "src/compiler/party_package_main.zig", &.{ "party_content", "character_content", "item_tables_content", "preparation_content" });
     _ = r.addHostTool("bundle-macos", "Assemble, sign and verify a private macOS candidate", "suikoden-bundle-macos", "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" });
@@ -554,7 +554,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(compiler_tests, "src/validation.zig", &.{}, false);
     _ = r.addTest(field_wire_tests, "tests/native_field_contract.zig", &.{ "field_events", "zon_load" }, false);
     compiler_tests.dependOn(field_wire_tests);
-    _ = r.addTest(compiler_tests, "src/prepare_layout.zig", &.{"zon_load"}, false);
+    _ = r.addTest(compiler_tests, "src/prepare_layout.zig", &.{}, false);
     r.addTests(compiler_tests, &.{
         "src/compiler/cli_paths.zig",
         "src/compiler/rgba_png.zig",

@@ -48,17 +48,25 @@ fn link(io: std.Io, allocator: std.mem.Allocator, root: Dir, alias: Alias) !void
 fn prepare(io: std.Io, arena: std.mem.Allocator, root: Dir) !void {
     for ([_][]const u8{ "kit/work/cache/extracted", "kit/work/build", "kit/work/accepted", "kit/work/scratch" }) |path| try ensureDir(io, root, path);
     const aliases = [_]Alias{
-        .{ .link = "goals", .target = "archive/goals" },
         .{ .link = "kit/extracted", .target = "kit/work/cache/extracted" },
         .{ .link = "kit/work/assets_zig", .target = "kit/work/accepted" },
     };
-    const bytes = try root.readFileAlloc(io, "kit/data/legacy_paths.zon", arena, .limited(1024 * 1024));
-    const mapping = try @import("zon_load").parseFromSliceLeaky([]const Alias, arena, bytes, .{});
-    for (&[_][]const Alias{ &aliases, mapping }) |group| {
-        for (group) |alias| link(io, arena, root, alias) catch |err| {
-            std.log.err("cannot prepare {s} -> {s}: {s}", .{ alias.link, alias.target, @errorName(err) });
+    for (aliases) |alias| link(io, arena, root, alias) catch |err| {
+        std.log.err("cannot prepare {s} -> {s}: {s}", .{ alias.link, alias.target, @errorName(err) });
+        return err;
+    };
+    const optional_aliases = [_]Alias{
+        .{ .link = "goals", .target = "archive/goals" },
+    };
+    for (optional_aliases) |alias| {
+        if (root.statFile(io, alias.target, .{})) |_| {
+            link(io, arena, root, alias) catch |err| {
+                std.log.err("cannot prepare {s} -> {s}: {s}", .{ alias.link, alias.target, @errorName(err) });
+                return err;
+            };
+        } else |err| if (err != error.FileNotFound) {
             return err;
-        };
+        }
     }
 }
 

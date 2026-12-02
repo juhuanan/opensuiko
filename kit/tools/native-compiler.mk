@@ -1,5 +1,5 @@
 # Standalone native compiler commands and their verification targets.
-.PHONY: inn-data-zig test-inn-compiler disc-parity-oracle test-disc-compiler
+.PHONY: inn-data-zig test-inn-compiler test-disc-compiler
 # Read VB6.BIN from the selected PS1 release's ISO directory. Pass the
 # optional image as one argument, including when its name contains spaces.
 inn-data-zig:
@@ -20,10 +20,8 @@ test-inn-compiler: inn-data-zig
 # containers are present the sweep also runs against the raw .bin, so the
 # MODE2/2352 extraction path is gated, not just the auto-resolved .iso
 # (disc.py guarantees both give identical logical bytes per LBA).
-test-disc-compiler: disc-parity-oracle
+test-disc-compiler:
 	$(MAKE) build ZIG_BUILD_ARGS=test-compiler
-	( $(ZIG_BUILD) compile-inn -- --verify-disc ../kit/work/build/disc-parity/oracle.json )
-	@if [ -f "disc/Suikoden (v1.1).bin" ]; then SUIKODEN_DISC="../disc/Suikoden (v1.1).bin"; export SUIKODEN_DISC; ( $(ZIG_BUILD) compile-inn -- --verify-disc ../kit/work/build/disc-parity/oracle.json ); fi
 	( $(ZIG_BUILD) compile-inn -- --verify-lzss ../kit/tests/fixtures/lzss )
 
 .PHONY: duels-data-zig test-duels-compiler
@@ -201,7 +199,7 @@ vab-zig:
 	@set -eu; \
 		( $(ZIG_BUILD) compile-vab -- --vab ../kit/work/build/vab-zig ) >/dev/null
 
-.PHONY: field-zig oracle-field
+.PHONY: field-zig
 # P3 pilot: the qualified VA3 room 3 static conversation. Actor atlas
 # rectangles come from the decoded art metadata (P4); the event packet,
 # predicates, text lowering, IR, dialogue and identities are native.

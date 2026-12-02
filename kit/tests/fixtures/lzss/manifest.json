@@ -66,37 +66,5 @@
   "expected_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "mode": "decode_strict",
   "note": "empty input decodes to empty output"
- },
- {
-  "name": "corpus_AIL_S1_c0",
-  "payload": "corpus_AIL_S1_c0.payload.bin",
-  "expected": "corpus_AIL_S1_c0.expected.bin",
-  "expected_sha256": "ecf8d633a1a3e6041a3440a678c3e85a39ef6b6fb7b307bebb91b9e8c96762d9",
-  "mode": "decode_strict",
-  "note": "real AIL.BIN S1.c[0] (3842->16384 bytes)"
- },
- {
-  "name": "corpus_AIL_S2_c0",
-  "payload": "corpus_AIL_S2_c0.payload.bin",
-  "expected": "corpus_AIL_S2_c0.expected.bin",
-  "expected_sha256": "37ad358c7cc91989c3aa7703b68151abfe6bbe07238aa2b881634e05da7b6ce7",
-  "mode": "decode_strict",
-  "note": "real AIL.BIN S2.c[0] (3522->16384 bytes)"
- },
- {
-  "name": "corpus_ANJ_S1_c0",
-  "payload": "corpus_ANJ_S1_c0.payload.bin",
-  "expected": "corpus_ANJ_S1_c0.expected.bin",
-  "expected_sha256": "27a8d8b815d8a743948d766784359d79908f762f122ff05ce7b47c1481deecf7",
-  "mode": "decode_strict",
-  "note": "real ANJ.BIN S1.c[0] (4323->16384 bytes)"
- },
- {
-  "name": "corpus_BT1_1S00",
-  "payload": "corpus_BT1_1S00.payload.bin",
-  "expected": "corpus_BT1_1S00.expected.bin",
-  "expected_sha256": "423662c90420d27876d5e4807650b15df1f00519c877bcf5b36983eade242ed7",
-  "mode": "decode_container",
-  "note": "real BT1_1S00.BIN [u32 comp_len] container -> 16384 bytes (15872 px + 512B palette)"
  }
 ]

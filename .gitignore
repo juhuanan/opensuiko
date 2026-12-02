@@ -155,7 +155,7 @@ game/zig-out
 /kit/data/catalogs/extracted/*
 !/kit/data/catalogs/extracted/iso_files.json
 !/kit/data/catalogs/extracted/overlay_lba_table.json
-/kit/extracted/
+/kit/extracted
 /kit/data/registry/
 /kit/data/curated/**
 !/kit/data/curated/**/
