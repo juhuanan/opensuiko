@@ -25,6 +25,28 @@ const solveNeclordPaintings = canonical_routes.solveNeclordPaintings;
 const canonical_travel_input = @import("canonical/travel_input.zig");
 const walkContinuousHop = canonical_travel_input.walkContinuousHop;
 
+test "Kouan guards clear the mansion doorway during the same visit" {
+    const allocator = std.testing.allocator;
+    var harness = try CanonicalHarness.load(allocator, std.testing.io);
+    defer harness.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try harness.newState(&members);
+    defer state.deinitActiveModes();
+    setScenarioBit(&state, 13, 0x7d);
+    try enterCallbackRoom(&state, "vb3_room_0", .{ .x = 376, .y = 232 });
+    const visit = state.field_state.room_entries;
+
+    _ = try state.tickWithFieldEvents(.{}, .{});
+    const event = state.field_event orelse return error.MissingKouanGuardScene;
+    try std.testing.expectEqualStrings("vb3_room_0_e18_ordinary", event.session.instance.?.program_id);
+    _ = try drainFieldEvent(&state, &.{});
+    try std.testing.expect(scenarioBitSet(&state, 13, 0x80));
+    try std.testing.expectEqual(visit, state.field_state.room_entries);
+
+    try walkTo(allocator, &state, "vb3_room_5", 400, 160, &.{});
+    try std.testing.expectEqualStrings("vb3_room_5", currentRoomName(&state));
+}
+
 test "Flik's Toran council takes both replies and reserves Viktor's place" {
     var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
     defer harness.deinit();

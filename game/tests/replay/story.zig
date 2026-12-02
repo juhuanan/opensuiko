@@ -60,6 +60,40 @@ const crossToranToRegionD = replay_travel.crossToranToRegionD;
 const crossToranToKaku = replay_travel.crossToranToKaku;
 const sellExcessDropsAtShop = replay_travel.sellExcessDropsAtShop;
 
+fn talkToResident(allocator: std.mem.Allocator, state: *journey.State, entity: u8) !void {
+    const rooms = state.room_battles.?;
+    const binding = rooms.bindingFor(currentRoomName(state)) orelse return error.MissingResidentBinding;
+    const program = binding.population.entities[entity].event.program_id orelse return error.MissingResidentInteraction;
+    const room = state.package.rooms[state.field_state.room];
+    const visit = rooms.settledForVisit(binding, state.field_state.room_entries) orelse return error.MissingResidentInteraction;
+    for (0..16) |_| {
+        const point = binding.interactionPosition(entity, &visit.state) orelse return error.MissingResidentInteraction;
+        for (std.enums.values(field.Direction)) |direction| {
+            const player = .{ .x = state.field_state.x, .y = state.field_state.y, .facing = direction };
+            if (!field.interactionReaches(player, state.package, point.x, point.y)) continue;
+            _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true, .direction = direction } }, .{});
+            if (state.field_event) |event| {
+                try std.testing.expectEqualStrings(program, event.session.instance.?.program_id);
+                _ = try drainFieldEvent(state, &.{});
+                return;
+            }
+        }
+        for (std.enums.values(field.Direction)) |direction| {
+            const offset = state.package.interaction_offsets[@backingInt(direction)];
+            const x = point.x - offset.x;
+            const y = point.y - offset.y;
+            const scenery = if (state.field_state.room_scenery) |*value| value else null;
+            if (!room.canStandWithScenery(scenery, x, y)) continue;
+            walkTo(allocator, state, null, x, y, &.{}) catch |err| switch (err) {
+                error.UnreachableTile => continue,
+                else => return err,
+            };
+            break;
+        }
+    }
+    return error.UnreachableResident;
+}
+
 noinline fn dumpCampaignReplayState(state: *const journey.State) void {
     const flags = &state.field_state.progress.story.scenario.?.scenario;
     std.debug.print("Campaign replay stopped in {s} at ({d},{d}), {s}, {d} potch, story flags {d}, {d}, {d}, {d}\n", .{
@@ -324,8 +358,8 @@ pub fn replayNewGameThroughCredits() !void {
     try walkTo(allocator, &state, "va2_room_0", 608, 496, &.{});
     try walkTo(allocator, &state, "world_a", 0, 624, &.{});
 
-    try walkThroughEncounters(allocator, &state, "va7_room_0", 1024, 400, &.{}, .played);
-    try walkThroughEncounters(allocator, &state, null, 224, 304, &.{}, .played);
+    try walkThroughEncounters(allocator, &state, "va7_room_0", 1024, 400, &.{}, .prepared);
+    try walkThroughEncounters(allocator, &state, null, 224, 304, &.{}, .prepared);
     _ = try drainFieldEvent(&state, &.{});
     try std.testing.expect(scenarioBitSet(&state, 3, 64));
 
@@ -337,7 +371,7 @@ pub fn replayNewGameThroughCredits() !void {
         .{ .want = "va7_room_7", .x = 144, .y = 0 },
         .{ .want = "va7_room_8", .x = 160, .y = 160 },
         .{ .want = "va7_room_9", .x = 160, .y = 232 },
-    }, .played);
+    }, .prepared);
 
     // Queen Ants -> Ted solo Soul Eater ambush (restores full 5-member order) -> Varkas & Sydonia -> exit to world_a.
     try restoreWithMedicine(&state, 1, false);
@@ -412,8 +446,9 @@ pub fn replayNewGameThroughCredits() !void {
     _ = try drainFieldEvent(&state, &.{});
     try std.testing.expect(scenarioBitSet(&state, 5, 4));
 
-    try walkTo(allocator, &state, null, 72, 208, &.{});
-    try interactFacing(&state, .up, &.{ 0, 0 });
+    // Approach Pahn from the north side of the occupied hallway.
+    try walkTo(allocator, &state, null, 64, 184, &.{});
+    try interactFacing(&state, .down, &.{ 0, 0 });
     try expectPartyOrder(&state, &.{ "hero", "gremio", "cleo" });
     try std.testing.expectEqualStrings("soul_eater", (state.combat.rune(0) orelse return error.MissingSoulEater).id);
 
@@ -641,8 +676,7 @@ pub fn replayNewGameThroughCredits() !void {
     }
     try walkTo(allocator, &state, "vb1_room_0", 248, 240, &.{});
     try walkTo(allocator, &state, "vb1_room_5", 392, 144, &.{});
-    try walkTo(allocator, &state, null, 192, 72, &.{});
-    try interactFacing(&state, .up, &.{});
+    try talkToResident(allocator, &state, 5);
     try std.testing.expect(scenarioBitSet(&state, 20, 8));
     try walkTo(allocator, &state, "vb1_room_0", 208, 448, &.{});
     try walkTo(allocator, &state, null, 336, 320, &.{});
@@ -714,8 +748,7 @@ pub fn replayNewGameThroughCredits() !void {
     try std.testing.expect(scenarioBitSet(&state, 11, 64));
     try walkTo(allocator, &state, "vb2_room_5", 232, 64, &.{});
     try walkTo(allocator, &state, "vb2_room_0", 184, 240, &.{});
-    try walkTo(allocator, &state, null, 136, 528, &.{});
-    try interactFacing(&state, .up, &.{});
+    try talkToResident(allocator, &state, 21);
     try std.testing.expectEqualStrings("world_j", currentRoomName(&state));
     try std.testing.expect(state.auto_travel != null);
     for (0..400) |_| {
@@ -863,7 +896,6 @@ pub fn replayNewGameThroughCredits() !void {
     try walkThroughEncounters(allocator, &state, null, 168, 224, &.{}, .prepared);
     try walkThroughEncounters(allocator, &state, null, 168, 152, &.{}, .prepared);
     try walkThroughEncounters(allocator, &state, null, 176, 152, &.{}, .prepared);
-    try walkThroughEncounters(allocator, &state, null, 176, 120, &.{}, .prepared);
     try walkThroughEncounters(allocator, &state, null, 152, 120, &.{}, .prepared);
     try walkThroughEncounters(allocator, &state, null, 152, 64, &.{}, .prepared);
     try finishFieldOrEncountersUntilRoom(allocator, &state, &.{

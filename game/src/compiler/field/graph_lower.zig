@@ -264,6 +264,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const town = TownScene.identify(scene_raw, motion != null, room_graph.guarded_choices == .inn_trade and index == 5);
     const callback_scene = if (motion) |ctx| ctx.callback_scene else null;
     const ordinary_dialogue = callback_scene == null and ordinaryDialogue(graph);
+    const kouan_guard_departure = callback_scene == .kouan_exterior and index == 18 and std.mem.eql(u8, room, "vb3_room_0");
     if (motion) |*ctx| {
         if (try compileStoryOverride(allocator, data, room, program_id, index, graph, conditions, selection, dialogue, ctx, callback_scene)) |program| return program;
     }
@@ -471,9 +472,10 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         if (room_graph.has(.vz1_delay_only) and row.op != 0x0A and row.op != 0xFD) continue;
         try indices.put(row.pc, cmds.items.len);
         const is_target = targets.contains(row.pc);
-        if (row.op == 0x3A and motion != null and releasesRecruitedActor(graph, i, room_graph.party_ids)) {
+        if (row.op == 0x3A and motion != null and (kouan_guard_departure or releasesRecruitedActor(graph, i, room_graph.party_ids))) {
+            // The Kouan scene releases the guards before setting the exit flag.
             const actor = initializerActor(motion.?.entities, args[0]) orelse return error.UnsupportedScript;
-            if (actor != index) return error.UnsupportedScript;
+            if (!kouan_guard_departure and actor != index) return error.UnsupportedScript;
             var release = command(.release_actor);
             release.set(.actor, try std.fmt.allocPrint(allocator, "{s}_actor_{d:0>2}_{d:0>3}", .{ room, actor, motion.?.entities[actor].id }));
             try cmds.append(allocator, release);
