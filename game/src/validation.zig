@@ -133,8 +133,44 @@ pub fn hasDuplicateScalar(comptime T: type, comptime field_name: []const u8, ite
     return false;
 }
 
+fn fieldsMatch(comptime Field: type, a: Field, b: Field) bool {
+    return if (Field == []const u8) std.mem.eql(u8, a, b) else a == b;
+}
+
+/// Return true when any entry in `items` matches both `field_a == a` and `field_b == b`.
+pub fn containsPair(
+    comptime T: type,
+    comptime field_a: []const u8,
+    comptime field_b: []const u8,
+    items: []const T,
+    a: @FieldType(T, field_a),
+    b: @FieldType(T, field_b),
+) bool {
+    for (items) |item| {
+        if (fieldsMatch(@FieldType(T, field_a), @field(item, field_a), a) and
+            fieldsMatch(@FieldType(T, field_b), @field(item, field_b), b)) return true;
+    }
+    return false;
+}
+
+/// Return true when `items` is non-decreasing by scalar `field_name` (`items[i] >= items[i - 1]`).
+pub fn isSortedField(comptime T: type, comptime field_name: []const u8, items: []const T) bool {
+    for (items, 0..) |item, i| {
+        if (i > 0 and @field(item, field_name) < @field(items[i - 1], field_name)) return false;
+    }
+    return true;
+}
+
+/// Return true when `items` is strictly increasing by scalar `field_name` (`items[i] > items[i - 1]`).
+pub fn isStrictlySortedField(comptime T: type, comptime field_name: []const u8, items: []const T) bool {
+    for (items, 0..) |item, i| {
+        if (i > 0 and @field(item, field_name) <= @field(items[i - 1], field_name)) return false;
+    }
+    return true;
+}
+
 test "containsId and hasDuplicateId detect matching or repeated ids" {
-    const Row = struct { id: []const u8, slot: u8 = 0 };
+    const Row = struct { id: []const u8, slot: u8 = 0, variant: u8 = 0 };
     const unique = [_]Row{ .{ .id = "viktor", .slot = 1 }, .{ .id = "flak", .slot = 2 } };
     const dup = [_]Row{ .{ .id = "viktor", .slot = 1 }, .{ .id = "flak", .slot = 2 }, .{ .id = "viktor", .slot = 1 } };
     try std.testing.expect(isHex("0a1B2c", 6));
@@ -151,4 +187,10 @@ test "containsId and hasDuplicateId detect matching or repeated ids" {
     try std.testing.expect(containsScalar(Row, "slot", &unique, 2));
     try std.testing.expect(!hasDuplicateScalar(Row, "slot", &unique));
     try std.testing.expect(hasDuplicateScalar(Row, "slot", &dup));
+    try std.testing.expect(containsPair(Row, "slot", "id", &unique, 2, "flak"));
+    try std.testing.expect(!containsPair(Row, "slot", "id", &unique, 2, "viktor"));
+    try std.testing.expect(isSortedField(Row, "slot", &[_]Row{ .{ .id = "a", .slot = 1 }, .{ .id = "b", .slot = 1 }, .{ .id = "c", .slot = 2 } }));
+    try std.testing.expect(!isStrictlySortedField(Row, "slot", &[_]Row{ .{ .id = "a", .slot = 1 }, .{ .id = "b", .slot = 1 } }));
+    try std.testing.expect(isStrictlySortedField(Row, "slot", &unique));
+    try std.testing.expect(!isSortedField(Row, "slot", &dup));
 }

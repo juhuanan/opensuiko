@@ -343,7 +343,7 @@ pub const Packet = struct {
                 try request.target.validate();
             }
             for (bindings.attackers, 0..) |binding, index| {
-                for (bindings.attackers[0..index]) |prior| if (std.mem.eql(u8, prior.id, binding.id)) return error.InvalidCounterBindings;
+                if (validation.containsId(@TypeOf(binding), bindings.attackers[0..index], binding.id)) return error.InvalidCounterBindings;
                 const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
                 try self.validateProgram(binding.attack_program, resource);
                 try self.validateProgram(binding.return_program, resource);
@@ -352,19 +352,19 @@ pub const Packet = struct {
                 if (binding.critical_hurt_program) |program| if (self.programs.find(program) == null) return error.MissingCounterProgram;
             }
             for (bindings.dodges, 0..) |binding, index| {
-                for (bindings.dodges[0..index]) |prior| if (std.mem.eql(u8, prior.id, binding.id)) return error.InvalidCounterBindings;
+                if (validation.containsId(@TypeOf(binding), bindings.dodges[0..index], binding.id)) return error.InvalidCounterBindings;
                 const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
                 try self.validateProgram(binding.response_program, resource);
             }
         };
         for (self.defenders, 0..) |binding, index| {
-            for (self.defenders[0..index]) |prior| if (std.mem.eql(u8, prior.id, binding.id)) return error.InvalidCounterBindings;
+            if (validation.containsId(@TypeOf(binding), self.defenders[0..index], binding.id)) return error.InvalidCounterBindings;
             const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
             if (resource.find(0) == null) return error.MissingActorAnimation;
             inline for (.{ "response_program", "strike_program", "hurt_program" }) |name| try self.validateProgram(@field(binding, name), resource);
         }
         for (self.enemies, 0..) |binding, index| {
-            for (self.enemies[0..index]) |prior| if (std.mem.eql(u8, prior.id, binding.id)) return error.InvalidCounterBindings;
+            if (validation.containsId(@TypeOf(binding), self.enemies[0..index], binding.id)) return error.InvalidCounterBindings;
             if (self.defender(binding.id) != null or binding.id.len == 0 or binding.id.len > 128 or binding.counterable != (binding.attack_program != null) or binding.counterable != (binding.return_program != null)) return error.InvalidCounterBindings;
             if (!binding.counterable) continue;
             const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;

@@ -1,5 +1,6 @@
 const character = @import("character");
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 const field = @import("field");
 const battle_systems = @import("battle_systems");
@@ -296,14 +297,16 @@ pub const PartyAttackTiming = struct {
         }
         if (self.impacts) |impacts| for ([_][]const spell_scene.UniteImpactSpawn{ impacts.ordinary, impacts.critical }) |spawns| {
             if (spawns.len == 0 or spawns.len > 2) return error.InvalidPartyAttackTiming;
-            for (spawns, 0..) |spawn, i| {
-                if (!spawn.centered or spawn.at >= self.target_release_delay or (i > 0 and spawn.at < spawns[i - 1].at) or (spawn.animation > 2 and spawn.animation != 18 and spawn.animation != 19)) return error.InvalidPartyAttackTiming;
+            for (spawns) |spawn| {
+                if (!spawn.centered or spawn.at >= self.target_release_delay or (spawn.animation > 2 and spawn.animation != 18 and spawn.animation != 19)) return error.InvalidPartyAttackTiming;
                 for (spawn.offset) |v| if (@abs(@as(i32, v)) > 4096) return error.InvalidPartyAttackTiming;
             }
+            if (!validation.isSortedField(spell_scene.UniteImpactSpawn, "at", spawns)) return error.InvalidPartyAttackTiming;
         };
         if (self.impacts) |impacts| {
             if (impacts.white.len > 8) return error.InvalidPartyAttackTiming;
-            for (impacts.white, 0..) |event, i| if (event.at >= self.target_release_delay or (i > 0 and event.at < impacts.white[i - 1].at)) return error.InvalidPartyAttackTiming;
+            for (impacts.white) |event| if (event.at >= self.target_release_delay) return error.InvalidPartyAttackTiming;
+            if (!validation.isSortedField(@TypeOf(impacts.white[0]), "at", impacts.white)) return error.InvalidPartyAttackTiming;
         }
     }
     pub fn jsonStringify(self: PartyAttackTiming, writer: anytype) !void {

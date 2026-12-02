@@ -206,36 +206,25 @@ fn validatePacket(packet: *const Packet) LoadError!void {
 fn validateActor(actor: *const Actor) LoadError!void {
     for (actor.pages, 0..) |page, index| {
         if (!isHex64(page.sha256)) return error.InvalidPacket;
-        for (actor.pages[0..index]) |previous| {
-            if (previous.index == page.index) return error.DuplicatePage;
-        }
+        if (validation.containsScalar(@TypeOf(page), "index", actor.pages[0..index], page.index)) return error.DuplicatePage;
     }
     for (actor.palettes, 0..) |palette, index| {
         if (palette.words != 32 and palette.words != 256) return error.InvalidPacket;
         if (!isHex64(palette.sha256)) return error.InvalidPacket;
-        for (actor.palettes[0..index]) |previous| {
-            if (previous.index == palette.index) return error.DuplicatePalette;
-        }
+        if (validation.containsScalar(@TypeOf(palette), "index", actor.palettes[0..index], palette.index)) return error.DuplicatePalette;
     }
     for (actor.poses, 0..) |pose, index| {
-        for (actor.poses[0..index]) |previous| {
-            if (previous.index == pose.index) return error.DuplicatePose;
-        }
+        if (validation.containsScalar(Pose, "index", actor.poses[0..index], pose.index)) return error.DuplicatePose;
         try validatePose(actor, &pose);
     }
     for (actor.animations, 0..) |animation_row, index| {
-        for (actor.animations[0..index]) |previous| {
-            if (previous.index == animation_row.index) return error.DuplicateAnimation;
-        }
+        if (validation.containsScalar(@TypeOf(animation_row), "index", actor.animations[0..index], animation_row.index)) return error.DuplicateAnimation;
     }
     var seen: [@typeInfo(Family).@"enum".field_names.len]bool = @splat(false);
-    for (actor.bindings, 0..) |binding_row, index| {
+    for (actor.bindings) |binding_row| {
         const slot = @backingInt(binding_row.family);
         if (seen[slot]) return error.DuplicateBinding;
         seen[slot] = true;
-        for (actor.bindings[0..index]) |previous| {
-            if (previous.family == binding_row.family) return error.DuplicateBinding;
-        }
         try validateBinding(actor, &binding_row);
     }
     for (seen) |present| if (!present) return error.MissingBinding;

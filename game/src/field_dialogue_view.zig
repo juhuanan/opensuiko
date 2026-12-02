@@ -1,4 +1,5 @@
 const std = @import("std");
+const validation = @import("validation");
 const field = @import("field");
 const dialogue = @import("field_dialogue");
 const font = @import("ui_font");
@@ -24,14 +25,14 @@ pub const Art = struct {
         if (width <= 0 or height <= 0 or width > 4096 or height > 4096 or self.glyphs.len > 128 or self.window.len != 9 or self.portraits.len != data.images.len) return error.InvalidFieldDialogueArt;
         for (self.glyphs, 0..) |entry, i| {
             if (entry.character.len != 1 or entry.advance <= 0 or entry.advance > 8) return error.InvalidFieldDialogueArt;
-            for (self.glyphs[0..i]) |other| if (std.mem.eql(u8, entry.character, other.character)) return error.InvalidFieldDialogueArt;
+            if (validation.containsField(font.Glyph, "character", self.glyphs[0..i], entry.character)) return error.InvalidFieldDialogueArt;
             if (entry.rect) |rect| {
                 if (rect.w != 8 or rect.h != 12) return error.InvalidFieldDialogueArt;
                 try bounds(rect, width, height);
             }
         }
         for (self.window, 0..) |piece, i| {
-            for (self.window[0..i]) |other| if (piece.role == other.role) return error.InvalidFieldDialogueArt;
+            if (validation.containsScalar(font.WindowPiece, "role", self.window[0..i], piece.role)) return error.InvalidFieldDialogueArt;
             if (piece.rect.w != 12 or piece.rect.h != 12) return error.InvalidFieldDialogueArt;
             try bounds(piece.rect, width, height);
         }
@@ -49,7 +50,7 @@ pub const Art = struct {
         if (self.followers.len == 0) return;
         if (graphics == null or self.followers.len != graphics.?.resources.len) return error.InvalidFieldPartyGraphics;
         for (self.followers, 0..) |actor, i| {
-            for (self.followers[0..i]) |prior| if (prior.character == actor.character) return error.InvalidFieldPartyGraphics;
+            if (validation.containsScalar(@TypeOf(actor), "character", self.followers[0..i], actor.character)) return error.InvalidFieldPartyGraphics;
             const source = graphics.?.resource(actor.character) orelse return error.InvalidFieldPartyGraphics;
             if (actor.character != source.character or !std.mem.eql(u8, actor.id, source.id) or !std.mem.eql(u8, actor.content_sha256, graphics.?.content_sha256)) return error.InvalidFieldPartyGraphics;
             for (actor.clips, source.clips) |clip, animation| {

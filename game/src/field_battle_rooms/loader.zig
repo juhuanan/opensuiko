@@ -129,7 +129,7 @@ pub fn fromPacket(allocator: std.mem.Allocator, packet_allocator: std.mem.Alloca
                 (!portrait_dialogue and (dialogue.prefixes.len != 0 or dialogue.images.len != 0))) return error.UnsupportedBattleFieldDialogue;
             for (dialogue.images) |image| if (image.atlas_rect == null) return error.UnsupportedBattleFieldDialogue;
             for (dialogue.prefixes, 0..) |prefix, i| {
-                for (dialogue.prefixes[0..i]) |prior| if (prior.command == prefix.command and std.mem.eql(u8, prior.program, prefix.program)) return error.InvalidFieldDialogue;
+                if (validation.containsPair(@TypeOf(prefix), "command", "program", dialogue.prefixes[0..i], prefix.command, prefix.program)) return error.InvalidFieldDialogue;
                 if (prefix.text) |text| for (dialogue.texts[text].tokens, 0..) |token, j| {
                     if (token.kind == .glyph or (token.kind == .newline and j + 1 == dialogue.texts[text].tokens.len)) continue;
                     return error.InvalidFieldDialogue;
@@ -148,7 +148,7 @@ pub fn fromPacket(allocator: std.mem.Allocator, packet_allocator: std.mem.Alloca
                 if (anchor.point) |point| {
                     if (point.x >= field_room.width or point.y >= field_room.height) return error.InvalidFieldDialogue;
                 } else if (!dialogue.usesPartySchema()) return error.UnsupportedBattleFieldDialogue;
-                for (dialogue.anchors[0..i]) |prior| if (prior.command == anchor.command and std.mem.eql(u8, prior.program, anchor.program)) return error.InvalidFieldDialogue;
+                if (validation.containsPair(@TypeOf(anchor), "command", "program", dialogue.anchors[0..i], anchor.command, anchor.program)) return error.InvalidFieldDialogue;
             }
         }
         for (room.population.entities) |entity| {

@@ -403,10 +403,9 @@ fn validateItemCatalogue(graph: *const schema.Graph) Error!void {
         for (item.supported_ops) |operation| {
             if (!contains(&supported_ops, operation)) return error.InvalidItem;
         }
-        for (graph.items[0..position]) |previous| {
-            if (std.mem.eql(u8, previous.id, item.id)) return error.DuplicateId;
-            if (previous.source_item_id == item.source_item_id) return error.DuplicateId;
-        }
+        if (validation.containsId(schema.Item, graph.items[0..position], item.id) or
+            validation.containsScalar(schema.Item, "source_item_id", graph.items[0..position], item.source_item_id))
+            return error.DuplicateId;
     }
     for (counts, 0..) |count, index| {
         if (count != item_categories[index].count) return error.InvalidCategory;
@@ -461,9 +460,7 @@ fn validateArea(area: schema.Area, graph: *const schema.Graph) Error!void {
     for (area.enemies, 0..) |enemy, position| {
         if (enemy.id.len == 0 or enemy.name.len == 0) return error.InvalidEnemy;
         if (!std.mem.startsWith(u8, enemy.id, area.id)) return error.InvalidEnemy;
-        for (area.enemies[0..position]) |previous| {
-            if (std.mem.eql(u8, previous.id, enemy.id)) return error.DuplicateId;
-        }
+        if (validation.containsId(schema.Enemy, area.enemies[0..position], enemy.id)) return error.DuplicateId;
         if (enemy.level == 0 or enemy.level > 99) return error.InvalidEnemy;
         if (enemy.formation_footprint > 1) return error.InvalidEnemy;
         try validatePolicy(enemy.policy, enemy, graph);
@@ -471,9 +468,7 @@ fn validateArea(area: schema.Area, graph: *const schema.Graph) Error!void {
     for (area.formations, 0..) |formation, position| {
         if (formation.id.len == 0) return error.InvalidFormation;
         if (!std.mem.startsWith(u8, formation.id, area.id)) return error.InvalidFormation;
-        for (area.formations[0..position]) |previous| {
-            if (std.mem.eql(u8, previous.id, formation.id)) return error.DuplicateId;
-        }
+        if (validation.containsId(schema.Formation, area.formations[0..position], formation.id)) return error.DuplicateId;
         try verifyFormation(area, formation);
     }
 }
@@ -518,25 +513,14 @@ fn validateGraph(graph: *const schema.Graph) Error!u16 {
     if (graph.provenance.resources.len == 0) return error.InvalidCharacter;
     for (graph.provenance.resources, 0..) |resource, position| {
         if (resource.id.len == 0 or !isHex(resource.sha256, 64)) return error.InvalidCharacter;
-        for (graph.provenance.resources[0..position]) |previous| {
-            if (std.mem.eql(u8, previous.id, resource.id)) return error.DuplicateId;
-        }
+        if (validation.containsId(@TypeOf(resource), graph.provenance.resources[0..position], resource.id)) return error.DuplicateId;
     }
 
     if (graph.characters.len != expected_characters) return error.InvalidCharacter;
     var compatible: u16 = 0;
     for (graph.characters, 0..) |character, position| {
-        for (graph.characters[0..position]) |previous| {
-            if (std.mem.eql(u8, previous.id, character.id)) return error.DuplicateId;
-        }
-        var resource_found = false;
-        for (graph.provenance.resources) |resource| {
-            if (std.mem.eql(u8, resource.id, character.resource)) {
-                resource_found = true;
-                break;
-            }
-        }
-        if (!resource_found) return error.InvalidCharacter;
+        if (validation.containsId(schema.Character, graph.characters[0..position], character.id)) return error.DuplicateId;
+        if (!validation.containsId(@TypeOf(graph.provenance.resources[0]), graph.provenance.resources, character.resource)) return error.InvalidCharacter;
         try validateCharacter(character);
         const action = character.action.?;
         if (std.mem.eql(u8, character.residency_status, "supported") and
@@ -554,9 +538,7 @@ fn validateGraph(graph: *const schema.Graph) Error!u16 {
     var policy_blocked: u32 = 0;
     var effect_blocked: u32 = 0;
     for (graph.areas, 0..) |area, position| {
-        for (graph.areas[0..position]) |previous| {
-            if (std.mem.eql(u8, previous.id, area.id)) return error.DuplicateId;
-        }
+        if (validation.containsId(schema.Area, graph.areas[0..position], area.id)) return error.DuplicateId;
         try validateArea(area, graph);
         enemies += @intCast(area.enemies.len);
         formations += @intCast(area.formations.len);
@@ -574,15 +556,8 @@ fn validateGraph(graph: *const schema.Graph) Error!u16 {
 
     if (graph.drop_items.len != expected_drop_items) return error.InvalidDrop;
     for (graph.drop_items, 0..) |drop, position| {
-        var found = false;
-        for (graph.items) |item| if (item.source_item_id == drop.id) {
-            found = true;
-            break;
-        };
-        if (!found) return error.InvalidDrop;
-        for (graph.drop_items[0..position]) |previous| {
-            if (previous.id == drop.id) return error.DuplicateId;
-        }
+        if (!validation.containsScalar(schema.Item, "source_item_id", graph.items, drop.id)) return error.InvalidDrop;
+        if (validation.containsScalar(@TypeOf(drop), "id", graph.drop_items[0..position], drop.id)) return error.DuplicateId;
     }
 
     if (!std.mem.eql(u8, graph.spell_presentation.status, "unavailable")) return error.InvalidPresentationDependency;

@@ -76,7 +76,7 @@ pub const Packet = struct {
         if ((version < 32 and (self.unite_impacts.len != 0 or self.unite_reactions.len != 0)) or self.unite_impacts.len > impact_cap or self.unite_reactions.len > 128) return error.InvalidSpellScenes;
         for (self.unite_impacts, 0..) |clip, i| {
             if ((clip.id > 2 and !(version >= 52 and (clip.id == 14 or clip.id == 17 or clip.id == 20)) and !(version >= 51 and clip.id == 13) and !(version >= 48 and clip.id == 6) and !(version >= 46 and clip.id == 3) and !(version >= 39 and (clip.id == 18 or clip.id == 19))) or clip.frames.len == 0 or clip.frames.len > 32) return error.InvalidSpellScenes;
-            for (self.unite_impacts[0..i]) |prior| if (clip.id == prior.id) return error.InvalidSpellScenes;
+            if (validation.containsScalar(UniteImpact, "id", self.unite_impacts[0..i], clip.id)) return error.InvalidSpellScenes;
             for (clip.frames) |frame| if (frame.entry >= self.entries.len or frame.ticks == 0 or frame.ticks > 256) return error.InvalidSpellScenes;
         }
     }
@@ -84,15 +84,18 @@ pub const Packet = struct {
     fn validateUniteReactions(self: Packet, version: u8) !void {
         for (self.unite_reactions, 0..) |reaction, i| {
             if (reaction.sounds.len > 64 or (reaction.sounds.len != 0 and (version < 49 or reaction.blocker != null))) return error.InvalidSpellScenes;
-            for (reaction.sounds, 0..) |sound, j| if (sound.at >= reaction.duration or (j > 0 and sound.at < reaction.sounds[j - 1].at)) return error.InvalidSpellScenes;
+            for (reaction.sounds) |sound| if (sound.at >= reaction.duration) return error.InvalidSpellScenes;
+            if (!validation.isSortedField(@TypeOf(reaction.sounds[0]), "at", reaction.sounds)) return error.InvalidSpellScenes;
             if (reaction.record >= 32 or reaction.variant > 3 or (version < 33 and reaction.variant != 0) or reaction.duration == 0 or reaction.duration > 1000) return error.InvalidSpellScenes;
-            for (self.unite_reactions[0..i]) |prior| if (prior.record == reaction.record and prior.variant == reaction.variant) return error.InvalidSpellScenes;
+            if (validation.containsPair(UniteReaction, "record", "variant", self.unite_reactions[0..i], reaction.record, reaction.variant)) return error.InvalidSpellScenes;
             if (version < 34 and (reaction.flip != null or reaction.focus_z_pulses.len != 0)) return error.InvalidSpellScenes;
             if (version < 36 and (reaction.colors.len != 0 or reaction.status_attempts.len != 0)) return error.InvalidSpellScenes;
             if ((version < 38 and reaction.signals.len != 0) or reaction.signals.len > 8) return error.InvalidSpellScenes;
-            for (reaction.signals, 0..) |event, j| if (event.at > reaction.duration or event.bits == 0 or (j > 0 and event.at < reaction.signals[j - 1].at)) return error.InvalidSpellScenes;
+            for (reaction.signals) |event| if (event.at > reaction.duration or event.bits == 0) return error.InvalidSpellScenes;
+            if (!validation.isSortedField(@TypeOf(reaction.signals[0]), "at", reaction.signals)) return error.InvalidSpellScenes;
             if (reaction.status_attempts.len > 8) return error.InvalidSpellScenes;
-            for (reaction.status_attempts, 0..) |event, j| if (event.at > reaction.duration or event.failure_percent > 100 or (j > 0 and event.at < reaction.status_attempts[j - 1].at)) return error.InvalidSpellScenes;
+            for (reaction.status_attempts) |event| if (event.at > reaction.duration or event.failure_percent > 100) return error.InvalidSpellScenes;
+            if (!validation.isSortedField(@TypeOf(reaction.status_attempts[0]), "at", reaction.status_attempts)) return error.InvalidSpellScenes;
             if (version < 35 and !reaction.locks_target) return error.InvalidSpellScenes;
             if (reaction.retain_lock and (version < 40 or !reaction.locks_target or reaction.blocker != null)) return error.InvalidSpellScenes;
             if (reaction.palette_cycle) |cycle| {
@@ -116,22 +119,24 @@ pub const Packet = struct {
             inline for (.{ "poses", "white", "offsets", "motions", "impacts", "focus_z_pulses", "colors" }) |name| {
                 const events = @field(reaction, name);
                 if (events.len > 64) return error.InvalidSpellScenes;
-                for (events, 0..) |event, j| if (event.at >= reaction.duration or (j > 0 and event.at < events[j - 1].at)) return error.InvalidSpellScenes;
+                for (events) |event| if (event.at >= reaction.duration) return error.InvalidSpellScenes;
+                if (!validation.isSortedField(@TypeOf(events[0]), "at", events)) return error.InvalidSpellScenes;
             }
             for (reaction.poses) |event| if (event.animation > 1) return error.InvalidSpellScenes;
             for (reaction.offsets) |event| for (event.offset) |v| if (v < -128 or v > 127) return error.InvalidSpellScenes;
-            for (reaction.motions, 0..) |motion, j| {
+            for (reaction.motions) |motion| {
                 if (motion.linear_offset and (version < 45 or !motion.linear or !motion.home)) return error.InvalidSpellScenes;
                 if (motion.absolute and (version < 34 or motion.home or motion.linear)) return error.InvalidSpellScenes;
-                if (j > 0 and motion.at <= reaction.motions[j - 1].at) return error.InvalidSpellScenes;
                 if (motion.updates < (if (motion.linear) @as(u16, 1) else 2) or motion.updates > 1000 or @as(u32, motion.at) + motion.updates > reaction.duration or (motion.linear and !motion.home)) return error.InvalidSpellScenes;
                 for (motion.offset_q12) |v| if (@abs(@as(i64, v)) > 32768 * 4096) return error.InvalidSpellScenes;
                 for (motion.velocity_q12) |v| if (@abs(@as(i64, v)) > 1048576) return error.InvalidSpellScenes;
             }
+            if (!validation.isStrictlySortedField(@TypeOf(reaction.motions[0]), "at", reaction.motions)) return error.InvalidSpellScenes;
             if (reaction.flip) |flip| if (flip.start >= flip.stop or flip.stop > reaction.duration) return error.InvalidSpellScenes;
-            for (reaction.focus_z_pulses, 0..) |pulse, j| {
-                if (@abs(@as(i64, pulse.delta_q12)) > 32768 * 4096 or (j > 0 and pulse.at <= reaction.focus_z_pulses[j - 1].at)) return error.InvalidSpellScenes;
+            for (reaction.focus_z_pulses) |pulse| {
+                if (@abs(@as(i64, pulse.delta_q12)) > 32768 * 4096) return error.InvalidSpellScenes;
             }
+            if (!validation.isStrictlySortedField(@TypeOf(reaction.focus_z_pulses[0]), "at", reaction.focus_z_pulses)) return error.InvalidSpellScenes;
             for (reaction.impacts) |event| {
                 if (version < 34 and !event.centered) return error.InvalidSpellScenes;
                 var found = false;

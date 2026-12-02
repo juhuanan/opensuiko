@@ -150,7 +150,7 @@ pub const Content = struct {
         for (self.unite_graphics, 0..) |graphic, index| {
             if (graphic.id.len == 0 or graphic.id.len > 128 or graphic.poses.len == 0 or graphic.poses.len > 256) return error.InvalidUniteGraphics;
             if (graphic.record) |record| if (parsed_version < 35 or record >= 32) return error.InvalidUniteGraphics;
-            for (self.unite_graphics[0..index]) |other| if (graphic.record == other.record and std.mem.eql(u8, graphic.id, other.id)) return error.InvalidUniteGraphics;
+            if (validation.containsPair(UniteGraphic, "record", "id", self.unite_graphics[0..index], graphic.record, graphic.id)) return error.InvalidUniteGraphics;
             for (graphic.poses, 0..) |entry, ordinal| {
                 if (entry.id >= 256) return error.InvalidUniteGraphics;
                 try validPose(entry.sprite, 4096, 4096);
@@ -179,7 +179,7 @@ pub const Content = struct {
                     if (parsed_version < 25) return error.InvalidUniteGraphics;
                     for (poses) |pose| try validPose(pose, 4096, 4096);
                 }
-                for (graphic.poses[0..ordinal]) |other| if (entry.id == other.id) return error.InvalidUniteGraphics;
+                if (validation.containsScalar(@TypeOf(entry), "id", graphic.poses[0..ordinal], entry.id)) return error.InvalidUniteGraphics;
             }
         }
         if (self.round_start) |timing| try timing.validate();
@@ -301,7 +301,7 @@ pub const Content = struct {
             if ((profile.action_policy == .source_melee or profile.action_policy == .source_magic or profile.action_policy == .source_projectile) and schema_version < 29) return error.UnsupportedEnemyPresentation;
             if ((profile.action_policy == .source_melee or profile.action_policy == .source_magic or profile.action_policy == .source_projectile or profile.action_policy == .source_commander or profile.action_policy == .source_rabbit or profile.action_policy == .source_ninja or profile.action_policy == .source_dagon or profile.action_policy == .source_whip_wolf or profile.action_policy == .source_holly_fairy or profile.action_policy == .source_sorcerer or profile.action_policy == .source_siren or profile.action_policy == .source_earth_golem or profile.action_policy == .source_creeper or profile.action_policy == .source_shadow_man or profile.action_policy == .source_mirage_f or profile.action_policy == .source_mirage_h) and self.presentation_ready and (self.uniteGraphic(profile.id, 0) == null or self.world_art != null)) return error.UnsupportedEnemyPresentation;
             if ((profile.action_policy == .unsupported or profile.action_policy == .rabbit or profile.action_policy == .commander or (profile.action_policy == .front_projectile and (self.world_art == null or self.world_art.?.c_tracks == null))) and self.presentation_ready) return error.UnsupportedEnemyPresentation;
-            for (self.enemies[0..i]) |other| if (std.mem.eql(u8, profile.id, other.id)) return error.DuplicateFighter;
+            if (validation.containsId(Profile, self.enemies[0..i], profile.id)) return error.DuplicateFighter;
         }
         var experience: u32 = 0;
         for (self.encounters, 0..) |encounter, i| {
@@ -330,7 +330,7 @@ pub const Content = struct {
             }
             for (encounter.positions) |position| try validPosition(position);
             for (encounter.enemies) |id| if (self.enemyIndex(id) == null) return error.UnknownEnemy;
-            for (self.encounters[0..i]) |other| if (std.mem.eql(u8, encounter.id, other.id)) return error.DuplicateEncounter;
+            if (validation.containsId(Encounter, self.encounters[0..i], encounter.id)) return error.DuplicateEncounter;
             experience += encounter.experience_per_member;
         }
         // shortcut: keep this level-five trial below a level gain until progression is implemented.
@@ -424,7 +424,7 @@ pub fn validateProfile(profile: Profile) !void {
     try validTrack(profile.unite_attack, profile.unite_motion);
     for (profile.unite_scenes, 0..) |scene, index| {
         if (scene.record >= 32 or @as(u32, scene.track.start_after) + scene.track.motion.duration > 1000) return error.InvalidUniteSceneBinding;
-        for (profile.unite_scenes[0..index]) |prior| if (scene.record == prior.record) return error.InvalidUniteSceneBinding;
+        if (validation.containsScalar(@TypeOf(scene), "record", profile.unite_scenes[0..index], scene.record)) return error.InvalidUniteSceneBinding;
         if (scene.track.trail) |trail| {
             if (trail.start == 0 or trail.start >= trail.stop or trail.stop >= scene.track.motion.duration) return error.InvalidUniteTrail;
             for (trail.poses) |pose| try validPose(pose, 4096, 4096);
@@ -454,7 +454,7 @@ pub fn validateProfile(profile: Profile) !void {
     if (profile.front_projectile) |timing| for (timing.dodges, 0..) |dodge, index| {
         try validText(dodge.id);
         if (dodge.target_release_tick <= timing.impact_tick or dodge.target_release_tick > 4096) return error.InvalidProjectileTiming;
-        for (timing.dodges[0..index]) |previous| if (std.mem.eql(u8, dodge.id, previous.id)) return error.InvalidProjectileTiming;
+        if (validation.containsId(@TypeOf(dodge), timing.dodges[0..index], dodge.id)) return error.InvalidProjectileTiming;
     };
     if ((profile.projectile != null) != (profile.action_policy == .rabbit)) return error.InvalidProjectileTiming;
     if (profile.action_policy == .source_rabbit and (!profile.unavoidable_attack or profile.knockout_ticks == null)) return error.InvalidRabbitPolicy;
@@ -483,11 +483,12 @@ pub fn validateProfile(profile: Profile) !void {
 }
 fn validUniteCamera(requests: []const @import("battle_camera").ActorRequest, optional_motion: ?presentation.Motion) !void {
     if (requests.len > 32) return error.InvalidBattleAssets;
-    for (requests, 0..) |request, index| {
+    for (requests) |request| {
         try request.validate();
         const motion = optional_motion orelse return error.InvalidBattleAssets;
-        if (request.at >= motion.duration or (index > 0 and request.at < requests[index - 1].at)) return error.InvalidBattleAssets;
+        if (request.at >= motion.duration) return error.InvalidBattleAssets;
     }
+    if (!validation.isSortedField(@import("battle_camera").ActorRequest, "at", requests)) return error.InvalidBattleAssets;
 }
 
 fn validTrack(frames: []const Frame, movement: ?presentation.Motion) !void {

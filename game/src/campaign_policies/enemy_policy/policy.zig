@@ -178,16 +178,16 @@ pub const Packet = struct {
         for (self.areas, 0..) |area, a| {
             if (area.id.len == 0 or area.id.len > 64) return error.InvalidEnemyArea;
             if (area.label.len == 0 or area.label.len > 32) return error.InvalidEnemyArea;
-            for (self.areas[0..a]) |previous| if (std.mem.eql(u8, previous.id, area.id)) return error.InvalidEnemyArea;
+            if (validation.containsId(Area, self.areas[0..a], area.id)) return error.InvalidEnemyArea;
             if (area.records.len == 0) return error.InvalidEnemyArea;
             for (area.records, 0..) |enemy, r| {
                 try self.validateRecord(area, enemy);
-                for (area.records[0..r]) |previous| if (std.mem.eql(u8, previous.id, enemy.id)) return error.InvalidEnemyRecord;
+                if (validation.containsId(Record, area.records[0..r], enemy.id)) return error.InvalidEnemyRecord;
                 record_count += 1;
             }
             for (area.formations, 0..) |roster, f| {
                 try self.validateFormation(area, roster);
-                for (area.formations[0..f]) |previous| if (std.mem.eql(u8, previous.id, roster.id)) return error.InvalidEnemyFormation;
+                if (validation.containsId(Formation, area.formations[0..f], roster.id)) return error.InvalidEnemyFormation;
             }
         }
         if (record_count == 0) return error.InvalidEnemyRecord;
@@ -195,12 +195,12 @@ pub const Packet = struct {
         if (self.drop_items.len == 0) return error.InvalidDropItem;
         for (self.drop_items, 0..) |item, i| {
             if (item.id == 0 or item.id > max_drop_item) return error.InvalidDropItem;
-            for (self.drop_items[0..i]) |previous| if (previous.id == item.id) return error.InvalidDropItem;
+            if (validation.containsScalar(DropItem, "id", self.drop_items[0..i], item.id)) return error.InvalidDropItem;
         }
         for (self.bindings, 0..) |binding, i| {
             if (binding.battle_profile.len == 0 or binding.battle_profile.len > 64) return error.InvalidBinding;
             if (self.record(binding.record) == null) return error.InvalidBinding;
-            for (self.bindings[0..i]) |previous| if (std.mem.eql(u8, previous.battle_profile, binding.battle_profile)) return error.InvalidBinding;
+            if (validation.containsField(Binding, "battle_profile", self.bindings[0..i], binding.battle_profile)) return error.InvalidBinding;
         }
     }
 

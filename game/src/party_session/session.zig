@@ -1,6 +1,7 @@
 //! Private preparation state. All identities and catalogue indices are borrowed from
 //! the caller's character rules. The host publishes changes after replay.
 const std = @import("std");
+const validation = @import("validation");
 const character = @import("character");
 const game_state = @import("game_state");
 const recruitment = @import("recruitment");
@@ -156,7 +157,7 @@ pub const Session = struct {
         }
         for (self.sources.shared, 0..) |op, i| {
             if (op.id.len == 0 or op.source.len == 0 or op.item.len == 0) return error.InvalidSharedOperation;
-            for (self.sources.shared[0..i]) |previous| if (eq(previous.id, op.id)) return error.InvalidSharedOperation;
+            if (validation.containsId(SharedOperation, self.sources.shared[0..i], op.id)) return error.InvalidSharedOperation;
         }
 
         var ended = false;

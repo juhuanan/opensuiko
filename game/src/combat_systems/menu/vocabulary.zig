@@ -238,9 +238,7 @@ fn checkRows(list: List) Error!void {
         if (row.label.len > max_label) return error.InvalidLongLabels;
         if (row.role == .separator and row.label.len != 0) return error.InvalidList;
         if (row.role == .command and row.label.len == 0) return error.InvalidList;
-        for (list.rows[0..index]) |prior| {
-            if (row.role == .command and prior.role == .command and std.mem.eql(u8, prior.label, row.label)) return error.InvalidList;
-        }
+        if (row.role == .command and validation.containsPair(@TypeOf(row), "role", "label", list.rows[0..index], .command, row.label)) return error.InvalidList;
     }
 }
 
@@ -305,7 +303,7 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !Opened {
     for (value.windows, 0..) |window, index| {
         try checkWindow(window);
         descriptor_count += window.count;
-        for (value.windows[0..index]) |prior| if (std.mem.eql(u8, prior.key, window.key)) return error.InvalidWindow;
+        if (validation.containsField(Window, "key", value.windows[0..index], window.key)) return error.InvalidWindow;
     }
     if (descriptor_count != 57) return error.InvalidCount;
 
@@ -314,10 +312,9 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !Opened {
         if (!nonEmpty(character.id) or character.id.len > max_id) return error.InvalidRoster;
         if (!nonEmpty(character.name) or character.name.len > max_label) return error.InvalidRoster;
         if (character.source_character_id > 109 or character.record != index) return error.InvalidRoster;
-        for (value.roster[0..index]) |prior| {
-            if (std.mem.eql(u8, prior.id, character.id)) return error.DuplicateId;
-            if (prior.source_character_id == character.source_character_id) return error.DuplicateId;
-        }
+        if (validation.containsId(@TypeOf(character), value.roster[0..index], character.id) or
+            validation.containsScalar(@TypeOf(character), "source_character_id", value.roster[0..index], character.source_character_id))
+            return error.DuplicateId;
     }
     if (value.items.len != admitted_items) return error.InvalidItem;
     for (value.items, 0..) |item, index| {
@@ -327,7 +324,7 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !Opened {
         for (item.source_records) |record| {
             if (record == 0 or record > source_item_records) return error.InvalidItem;
         }
-        for (value.items[0..index]) |prior| if (std.mem.eql(u8, prior.id, item.id)) return error.DuplicateId;
+        if (validation.containsId(@TypeOf(item), value.items[0..index], item.id)) return error.DuplicateId;
     }
     if (value.long_labels.item.len == 0 or value.long_labels.roster.len == 0 or
         value.long_labels.service.len == 0) return error.InvalidLongLabels;

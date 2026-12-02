@@ -332,15 +332,15 @@ pub fn validate(packet: Packet) !void {
         try validId(value.id);
         const byte_index = parseScenarioId(value.id) orelse return error.InvalidPopulationStoryValue;
         if (byte_index >= 240 or byte_index != value.byte_index) return error.InvalidPopulationStoryValue;
-        for (packet.story_values[0..index]) |other| {
-            if (std.mem.eql(u8, value.id, other.id) or value.byte_index == other.byte_index) return error.DuplicatePopulationStoryValue;
-        }
+        if (validation.containsId(StoryValue, packet.story_values[0..index], value.id) or
+            validation.containsScalar(StoryValue, "byte_index", packet.story_values[0..index], value.byte_index))
+            return error.DuplicatePopulationStoryValue;
     }
     for (packet.programs, 0..) |program, index| {
         try validId(program.id);
         try validId(program.content_id);
         if (!std.mem.eql(u8, program.namespace, event_runtime.schema)) return error.UnsupportedPopulationProgramNamespace;
-        for (packet.programs[0..index]) |other| if (std.mem.eql(u8, program.id, other.id)) return error.DuplicatePopulationProgram;
+        if (validation.containsId(@TypeOf(program), packet.programs[0..index], program.id)) return error.DuplicatePopulationProgram;
     }
 
     var next_initialization: u8 = 0;
@@ -348,8 +348,8 @@ pub fn validate(packet: Packet) !void {
         try validId(entity.id);
         try validId(entity.event.reference);
         if (entity.source_order != index) return error.InvalidPopulationSourceOrder;
+        if (validation.containsId(Entity, packet.entities[0..index], entity.id)) return error.DuplicatePopulationEntity;
         for (packet.entities[0..index]) |other| {
-            if (std.mem.eql(u8, entity.id, other.id)) return error.DuplicatePopulationEntity;
             if (std.mem.eql(u8, entity.event.reference, other.event.reference)) return error.DuplicatePopulationEventReference;
         }
         const character = entity.record_role == .character;

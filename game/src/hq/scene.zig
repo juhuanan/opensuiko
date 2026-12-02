@@ -248,9 +248,9 @@ pub fn validate(catalogue: Catalogue) !void {
                 landing_seen = true;
                 if (!room.materialized) return error.InvalidRoom;
             }
-            for (entry.rooms[0..room_pos]) |other| {
-                if (std.mem.eql(u8, room.id, other.id) or room.index == other.index) return error.DuplicateRoom;
-            }
+            if (validation.containsId(@TypeOf(room), entry.rooms[0..room_pos], room.id) or
+                validation.containsScalar(@TypeOf(room), "index", entry.rooms[0..room_pos], room.index))
+                return error.DuplicateRoom;
             if (room.actor_ids.len != room.entity_count) return error.InvalidRoom;
             for (room.actor_ids) |actor_id| {
                 const actor = findActor(entry, actor_id) orelse return error.UnknownActorReference;
@@ -279,9 +279,7 @@ pub fn validate(catalogue: Catalogue) !void {
             }
             if (actor.position.source_x > 255 or actor.position.source_y > 255) return error.InvalidActor;
             if (actor.position.x != actor.position.source_x * 8 or actor.position.y != actor.position.source_y * 8) return error.InvalidActor;
-            for (entry.actors[0..actor_pos]) |other| {
-                if (std.mem.eql(u8, actor.id, other.id)) return error.DuplicateActor;
-            }
+            if (validation.containsId(@TypeOf(actor), entry.actors[0..actor_pos], actor.id)) return error.DuplicateActor;
             try validateTerms(actor.classification, actor.classification_proved);
             if (actor.record_role == .initialization and actor.trigger != .initialization) return error.InvalidActor;
         }
@@ -294,9 +292,7 @@ pub fn validate(catalogue: Catalogue) !void {
             if (!std.mem.eql(u8, entrance.destination.domain, "half_cell")) return error.InvalidEntrance;
             if (entrance.bounds.w == 0 or entrance.bounds.h == 0) return error.InvalidEntrance;
             try validateTerms(entrance.conditions, entrance.proved);
-            for (entry.entrances[0..entrance_pos]) |other| {
-                if (std.mem.eql(u8, entrance.id, other.id)) return error.DuplicateEntrance;
-            }
+            if (validation.containsId(@TypeOf(entrance), entry.entrances[0..entrance_pos], entrance.id)) return error.DuplicateEntrance;
         }
 
         for (entry.service_actors) |service| {

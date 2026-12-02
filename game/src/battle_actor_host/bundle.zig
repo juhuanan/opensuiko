@@ -282,7 +282,8 @@ pub const Bundle = struct {
                 if (schema_version < 26 or spec.return_at != null or orbit.anchor_member >= unite.members.len or orbit.hold_updates == 0 or orbit.divisor == 0 or orbit.heights_q12.len == 0 or orbit.heights_q12.len > 256 or @as(u32, orbit.hold_updates) + orbit.heights_q12.len >= spec.damage_at or spec.recipient_at <= orbit.hold_updates or spec.recipient_at >= spec.damage_at or spec.recipient_variant == 0 or spec.recipient_rolls.len != 0 or @as(u32, spec.damage_at) + 1 != spec.cleanup_at or unite.damage_reaction) return error.InvalidUniteBindings;
                 if (@abs(@as(i64, orbit.base_z_q12)) > 32768 * 4096 or orbit.sounds.len > 16) return error.InvalidUniteBindings;
                 for (orbit.heights_q12) |height| if (@abs(@as(i64, height)) > 32768 * 4096) return error.InvalidUniteBindings;
-                for (orbit.sounds, 0..) |sound, i| if (sound.at == 0 or sound.at >= spec.cleanup_at or (i > 0 and sound.at <= orbit.sounds[i - 1].at)) return error.InvalidUniteBindings;
+                for (orbit.sounds) |sound| if (sound.at == 0 or sound.at >= spec.cleanup_at) return error.InvalidUniteBindings;
+                if (!validation.isStrictlySortedField(@TypeOf(orbit.sounds[0]), "at", orbit.sounds)) return error.InvalidUniteBindings;
             },
         }
         for (unite.members) |member| if (member.reaction_on_hit or member.deferred_entry or member.fan != null) return error.InvalidUniteBindings;
@@ -296,7 +297,7 @@ pub const Bundle = struct {
         if (!phased or transition.trigger_member >= unite.members.len or @popCount(transition.signal) != 1 or transition.dispatches.len == 0 or transition.dispatches.len > unite.members.len) return error.InvalidUniteBindings;
         for (transition.dispatches, 0..) |dispatch, ordinal| {
             if (dispatch.member >= unite.members.len) return error.InvalidUniteBindings;
-            for (transition.dispatches[0..ordinal]) |prior| if (prior.member == dispatch.member) return error.InvalidUniteBindings;
+            if (validation.containsScalar(@TypeOf(dispatch), "member", transition.dispatches[0..ordinal], dispatch.member)) return error.InvalidUniteBindings;
             var listed = false;
             for (unite.members[dispatch.member].programs) |id| listed = listed or std.mem.eql(u8, id, dispatch.program);
             if (!listed) return error.InvalidUniteBindings;

@@ -1,4 +1,5 @@
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 const item_ledger = @import("item_ledger");
 pub const field_dialogue_view = @import("field_dialogue_view.zig");
@@ -57,7 +58,9 @@ pub const Data = struct {
             const room = package.rooms[package.roomIndex(trigger.room) orelse return error.UnknownRoom];
             if (trigger.id.len == 0 or trigger.x < 0 or trigger.y < 0 or trigger.w <= 0 or trigger.h <= 0 or trigger.x > room.width - trigger.w or trigger.y > room.height - trigger.h) return error.InvalidTrigger;
             if (battle_flow.encounterIndex(content, trigger.encounter) == null) return error.UnknownEncounter;
-            for (self.encounters[0..i]) |other| if (std.mem.eql(u8, trigger.id, other.id) or trigger.flag == other.flag) return error.InvalidTrigger;
+            if (validation.containsId(Trigger, self.encounters[0..i], trigger.id) or
+                validation.containsScalar(Trigger, "flag", self.encounters[0..i], trigger.flag))
+                return error.InvalidTrigger;
         }
         for (self.treasures, 0..) |treasure, i| {
             const room = package.rooms[package.roomIndex(treasure.room) orelse return error.UnknownRoom];
@@ -67,7 +70,7 @@ pub const Data = struct {
                 found = true;
             };
             if (!found) return error.UnknownTreasure;
-            for (self.treasures[0..i]) |other| if (treasure.flag == other.flag) return error.InvalidTreasure;
+            if (validation.containsScalar(Treasure, "flag", self.treasures[0..i], treasure.flag)) return error.InvalidTreasure;
         }
         if (self.recruitment) |definition| {
             const room = package.rooms[package.roomIndex("vb6_blacksmith") orelse return error.UnknownRoom];
