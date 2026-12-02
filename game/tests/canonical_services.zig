@@ -112,6 +112,8 @@ test "packaged vault opens from its attendant and returns a deposited item" {
     defer harness.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try harness.newState(&members);
+    state.combat.progress.story.scenario.?.recruit_flags[85] = 1;
+    state.field_state.progress = state.combat.progress;
     state.field_state.enterRoom(state.package.roomIndex("vb5b2_room_0").?, .{ .x = 88, .y = 240 });
     _ = try state.tickWithFieldEvents(.{}, .{});
     const action: pause_menu.Input = .{ .field = .{ .action = true } };
@@ -444,6 +446,8 @@ test "packaged teleport has a cancel path and the Blinking Mirror returns to hea
     defer harness.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try harness.newState(&members);
+    state.combat.progress.story.scenario.?.recruit_flags[97] = 1;
+    state.field_state.progress = state.combat.progress;
     setScenarioBit(&state, 39, 1);
     state.field_state.enterRoom(state.package.roomIndex("vb5ag_room_2").?, .{ .x = 176, .y = 72 });
     _ = try state.tickWithFieldEvents(.{}, .{});
@@ -589,6 +593,7 @@ test "packaged elevator serves both destinations and the bathhouse returns to th
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try harness.newState(&members);
     state.combat.progress.story.scenario.?.recruit_flags[92] = 1;
+    state.combat.progress.story.scenario.?.recruit_flags[95] = 1;
     state.field_state.progress = state.combat.progress;
     const lift = state.package.roomIndex("vb5ag_room_8").?;
     for ([_][]const u8{ "vb5a1_room_0", "vb5a2_room_0" }, 0..) |destination, choice| {
