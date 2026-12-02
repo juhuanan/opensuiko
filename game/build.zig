@@ -465,7 +465,7 @@ pub fn build(b: *std.Build) !void {
         domain.filters = world_tests.filters;
     }
 
-    const event_test_deps: []const []const u8 = &.{ "event_runtime", "opening_event_adapter", "opening_audience", "field_actors", "wheel_data", "zon_load" };
+    const event_test_deps: []const []const u8 = &.{ "event_runtime", "field_motion", "field_actors", "wheel_data", "zon_load" };
     _ = r.addTest(test_step, "tests/event_runtime.zig", event_test_deps, true);
     _ = r.addFocusedDomains(&.{
         "tests/event_dialogue.zig",
@@ -477,7 +477,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(test_step, "tests/scene_population.zig", &.{ "scene_population", "event_runtime", "pause_menu" }, true);
     _ = r.addTest(test_step, "tests/duel.zig", &.{"duel"}, false);
     _ = r.addTest(test_step, "tests/room_package.zig", &.{ "field", "save_file", "pause_menu" }, false);
-    const journey_content_test_deps: []const []const u8 = &.{ "journey_content", "journey", "battle", "field", "party_content", "party_session", "party_data", "journey_boot", "event_runtime", "ui_font", "pause_menu", "opening", "zon_load" };
+    const journey_content_test_deps: []const []const u8 = &.{ "journey_content", "journey", "battle", "field", "party_content", "party_session", "party_data", "journey_boot", "event_runtime", "ui_font", "pause_menu", "opening_data", "zon_load" };
     _ = r.addTest(test_step, "tests/journey_content.zig", journey_content_test_deps, false);
     _ = r.addFocusedDomains(&.{
         "tests/journey_content_battles.zig",
@@ -486,7 +486,7 @@ pub fn build(b: *std.Build) !void {
         "tests/journey_content_loading.zig",
         "tests/journey_content_modes.zig",
     }, journey_content_test_deps, false);
-    _ = r.addTest(test_step, "tests/root.zig", &.{ "game", "field", "battle", "save_file", "pause_menu", "journey", "journey_clock", "party_session", "party_data", "opening", "opening_events", "opening_audience", "demo_batch", "audio_route", "ui_font", "battle_camera", "dice_presentation", "campaign", "campaign_policies_data", "zon_load" }, false);
+    _ = r.addTest(test_step, "tests/root.zig", &.{ "game", "field", "field_motion", "battle", "save_file", "pause_menu", "journey", "journey_clock", "party_session", "party_data", "opening", "opening_events", "opening_audience", "demo_batch", "audio_route", "ui_font", "battle_camera", "dice_presentation", "campaign", "campaign_policies_data", "zon_load" }, false);
     _ = r.addFocusedDomains(&.{
         "tests/battle_actor_camera.zig",
         "tests/battle_actor_commander.zig",
@@ -823,7 +823,7 @@ pub fn build(b: *std.Build) !void {
     const full_replay = r.addTest(replay_step, "tests/campaign_replay.zig", canonical_test_deps, false);
     if (r.test_filter == null) full_replay.filters = &.{"canonical continuous New Game story through full and partial-roster credits"};
     _ = r.addTest(campaign_test, "tests/campaign_policies_suite.zig", &.{ "reference_fixtures", "campaign_policies", "campaign_policies_data", "battle_rules", "battle", "field", "party_session", "item_ledger", "world", "world_view", "zon_load" }, true);
-    _ = r.addTest(campaign_test, "tests/travel_suite.zig", &.{ "travel", "travel_data", "event_runtime", "pause_menu", "campaign_policies", "world", "field_actors", "opening_audience", "scene_dispatch", "scene_population", "zon_load" }, true);
+    _ = r.addTest(campaign_test, "tests/travel_suite.zig", &.{ "travel", "travel_data", "event_runtime", "pause_menu", "campaign_policies", "world", "field_actors", "scene_dispatch", "scene_population", "zon_load" }, true);
     const battle_system_test_deps: []const []const u8 = &.{ "reference_fixtures", "zon_load", "battle_systems", "battle_systems_data", "battle_rules", "battle_status", "campaign_policies", "battle", "world_battle", "world", "field", "combat_session" };
     _ = r.addTest(campaign_test, "tests/battle_systems_suite.zig", battle_system_test_deps, true);
     _ = r.addFocusedDomains(&.{

@@ -281,10 +281,13 @@ test "package field battle choices wait for confirmation and select battle or fi
         const boot = try std.testing.allocator.create(@import("journey_boot").Boot);
         defer std.testing.allocator.destroy(boot);
         boot.* = .{ .allocator = std.testing.allocator, .path = @constCast(""), .save_path = null, .bundle = loaded, .party = null, .members = &members, .state = undefined };
-        const opening = @import("opening");
-        const witness = if (outcome == .join) try opening.load(std.testing.allocator, opening.zon) else null;
+        const OpeningSeed = @FieldType(journey.State.Start, "opening");
+        const witness = if (outcome == .join)
+            try @import("zon_load").parseFromSlice(OpeningSeed, std.testing.allocator, @import("opening_data").zon, .{ .ignore_unknown_fields = true })
+        else
+            null;
         defer if (witness) |seed| seed.deinit();
-        const start: journey.State.Start = if (witness) |seed| .{ .opening = .{ .hero = seed.value.hero, .money = seed.value.money } } else .episode;
+        const start: journey.State.Start = if (witness) |seed| .{ .opening = seed.value } else .episode;
         defer if (boot.party) |*party| party.deinit();
         if (outcome == .join) {
             const party_content = @import("party_content");

@@ -1,7 +1,5 @@
 const std = @import("std");
 const runtime = @import("event_runtime");
-const adapter = @import("opening_event_adapter");
-const audience = @import("opening_audience");
 const allocator = std.testing.allocator;
 const support = @import("event_fixtures.zig");
 const load = support.load;
@@ -377,21 +375,8 @@ test "village initializer gates and releases the source-selected actor once" {
 test "initialization keeps source order, one pump, story gate and resumable yield batch" {
     const content = try load(runtime.Content, "game/assets/events/vaa_audience_choice.zon");
     defer content.deinit();
-    const script = try audience.load(allocator, audience.zon);
-    defer script.deinit();
-    const stage = try audience.State.start(script.value, .{
-        .hero = .{ .x = 64 * 8, .y = 73 * 8 },
-        .camera = .{ .x = 0, .y = 0 },
-        .width = 640,
-        .height = 480,
-        .player_name = "Tir",
-    });
     var story = try runtime.StoryState.init(&.{content.value});
     try std.testing.expectError(error.EventConditionFalse, runtime.start(content.value, &story, "vaa_room2_init_24"));
-    var initialized_stage = stage;
-    const initial = try adapter.initializeRoom(content.value, &initialized_stage, &story);
-    try std.testing.expectEqual(@as(u8, 1), initial.count);
-    try std.testing.expectEqual(@as(?u16, 129), initial.cues[0]);
 
     story.scenario[0] = 64;
     var instance = try runtime.start(content.value, &story, "vaa_room2_init_24");
@@ -446,8 +431,9 @@ test "area party prefix uses logical active count for exact source cases" {
 
 test "scene actor lifetime starts absent and preserves creation and release across JSON" {
     const actors = @import("field_actors");
+    const motion = @import("field_motion");
     const hash = "0000000000000000000000000000000000000000000000000000000000000000";
-    const animation: audience.Animation = .{ .graphic = "scene_viktor", .clips = @splat(.{ .flags = 3, .ticks = &.{ 8, 8, 8, 8 }, .bounds = &@as([4]audience.Bounds, @splat(.{ .width = 24, .height = 48 })) }) };
+    const animation: motion.Animation = .{ .graphic = "scene_viktor", .clips = @splat(.{ .flags = 3, .ticks = &.{ 8, 8, 8, 8 }, .bounds = &@as([4]motion.Bounds, @splat(.{ .width = 24, .height = 48 })) }) };
     const packet: actors.Packet = .{ .schema = "suikoden-field-ordinary-actors/2", .scene = "kouan", .binding_sha256 = hash, .population_sha256 = hash, .event_sha256 = hash, .content_sha256 = hash, .actors = &.{.{ .id = "scene_viktor", .entity = 12, .slot = 0, .resource = "viktor", .graphic = "scene_viktor", .x = 96, .y = 424, .speed = 2, .variant = 0, .auto_animate = false, .conditions = &.{}, .scene_owned = true }} };
     var state = try actors.State.construct(packet, &.{animation}, .{});
     try std.testing.expectError(error.FieldActorNotConstructed, state.actor(packet, "scene_viktor"));

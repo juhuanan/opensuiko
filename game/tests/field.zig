@@ -8,7 +8,7 @@ test "source camera pushes retain byte wrapping repeat clock and pre-settlement 
     const fixture = try std.json.parseFromSlice(Fixture, std.testing.allocator, @embedFile("fixtures/field_camera_push.json"), .{ .ignore_unknown_fields = true });
     defer fixture.deinit();
     for (fixture.value.samples) |sample| {
-        var hero: @import("opening_audience").ActorMotion = .{ .x = sample.start.x, .y = sample.start.y, .speed = 1 };
+        var hero: @import("field_motion").ActorMotion = .{ .x = sample.start.x, .y = sample.start.y, .speed = 1 };
         var push = try field.camera_push.State.begin(sample.request, &hero);
         var checkpoint: usize = 0;
         for (0..sample.updates) |index| {
