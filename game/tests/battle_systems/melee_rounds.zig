@@ -40,7 +40,7 @@ test "queued normal attacks wait for the replacement before aiming the critical 
     defer data.deinit();
     const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
     defer art.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);

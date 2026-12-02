@@ -9,7 +9,7 @@ test "all nine Area A formations complete source enemy rounds with poison and Tu
     defer content.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
     defer actors.deinit();
-    const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();

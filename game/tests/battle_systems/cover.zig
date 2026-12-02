@@ -12,7 +12,7 @@ test "Cover integrated source formation resolves relationship and Phero intercep
     defer items.deinit();
     const bundle = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer bundle.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     const rules_host = try h.hostFixture();
     defer rules_host.deinit();

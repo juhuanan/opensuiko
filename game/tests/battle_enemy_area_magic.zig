@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const host = battle.actor_host;
 
@@ -249,7 +250,7 @@ test "area magic source admission verifies enemy stats flags drops all 10 format
     const content = f.content;
     const actors = f.actors;
     const scenes = f.scenes;
-    const base_scenes = (try battle.spell_scene.load(alloc, @embedFile("fixtures/spell_scene_library.json"))).value;
+    const base_scenes = (try battle_fixtures.loadSpellScenesAlloc(alloc)).value;
     const items = f.items;
 
     try std.testing.expectEqual(@as(usize, 32), content.enemies.len);

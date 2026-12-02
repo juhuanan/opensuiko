@@ -12,7 +12,7 @@ test "Strong Arm live branches preserve ally selection protector HP KO Buddha an
     defer bundle.deinit();
     const rebound = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer rebound.deinit();
-    const spells = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
     for (0..9) |scenario| {
         var members: [6]battle.Member = undefined;
@@ -105,7 +105,7 @@ test "Strong Arm source formation8 completes two queued rounds without spending 
     defer items.deinit();
     const bundle = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer bundle.deinit();
-    const spells = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
     const rules_host = try h.hostFixture();
     defer rules_host.deinit();

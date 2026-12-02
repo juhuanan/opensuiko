@@ -4,7 +4,7 @@ const battle = h.battle;
 const allocator = h.allocator;
 
 fn load() !battle.spell_scene.ParsedPacket {
-    return battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    return h.fixtures.loadSpellScenesAlloc(allocator);
 }
 
 fn allStatuses(state: *battle.State) void {

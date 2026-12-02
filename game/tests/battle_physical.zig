@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const physical = battle.physical;
 const host = battle.actor_host;
@@ -25,7 +26,7 @@ test "Physical rune ordinary auxiliary sprites impacts and frozen trails share n
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(parsed.value, items.value, &members, 17);
@@ -165,7 +166,7 @@ test "Physical rune source controller retargets and does not start without enemi
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(parsed.value, items.value, &members, 17);
@@ -203,7 +204,7 @@ test "Physical rune camera handoff keeps a one-frame focus pulse out of its tran
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(content.value, items.value, &members, 17);
@@ -239,7 +240,7 @@ test "Physical rune overlapping source controllers share the current damage nume
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var content = parsed.value;
     const profiles = try allocator.alloc(battle.Profile, content.party.len + 1);
@@ -299,7 +300,7 @@ test "Physical rune live contact exhaustion restores the complete pending hit fo
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var content = parsed.value;
     content.presentation_ready = false;
@@ -343,7 +344,7 @@ test "Physical rune source coordinator dispatches and closes a complete queued r
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var content = parsed.value;
     content.presentation_ready = false;
@@ -406,7 +407,7 @@ test "Queued Unite waits for physical rune locks before source dispatch and both
     defer actors.deinit();
     const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer rebound.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     const integration = try battle.IntegrationHost.init(allocator);
     defer integration.deinit();
@@ -517,7 +518,7 @@ test "Physical rune live battle uses source owner and recipient clocks without o
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     for ([_]struct { technique: []const u8, owner: []const u8, member: usize, numerator: u16, impact: u32, recipient_release: u32, release: u32, recovery: u8, decoy_at: ?u32 = null }{
         .{ .technique = "boar", .owner = "pahn", .member = 2, .numerator = 20, .impact = 323, .recipient_release = 323, .release = 345, .recovery = 2 },

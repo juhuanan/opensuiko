@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const counter = battle.counter;
 const host = battle.actor_host;
@@ -115,7 +116,7 @@ test "Counter live ordinary miss commits one protected or lethal enemy result an
     defer actors.deinit();
     const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
     defer rebound.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var content = parsed.value;
     var encounter = content.encounters[0];
@@ -272,7 +273,7 @@ test "Counter live starts through ordinary journey enemy selection and finishes 
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var content = parsed.value;
     var encounter = content.encounters[0];
@@ -330,7 +331,7 @@ test "Counter and physical rune simultaneous callbacks consume variance in actor
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var content = parsed.value;
     var encounter = content.encounters[0];

@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const allocator = std.testing.allocator;
@@ -103,7 +104,7 @@ test "victory camera recenters during the 31-tick wait after revival and playbac
 }
 
 test "Unite recipient recoil preserves Q12 residue fixed-white poses and home restoration" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     try packet.validate(4096, 4096);
@@ -161,7 +162,7 @@ test "Ninja recipient keeps absolute movement flip uncentered impact and focus p
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const packet = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const packet = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, items.value, &members, 17);
@@ -249,7 +250,7 @@ test "Ninja recipient keeps absolute movement flip uncentered impact and focus p
 }
 
 test "Ninja recipient schema validates absolute motion flip pulses and legacy serialization" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     packet.status_icons = &.{};
@@ -313,7 +314,7 @@ test "Ninja recipient schema validates absolute motion flip pulses and legacy se
 }
 
 test "Unite scene parser rejects unsafe motion events and missing impact art" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     packet.status_icons = &.{};

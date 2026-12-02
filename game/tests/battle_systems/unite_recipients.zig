@@ -13,7 +13,7 @@ test "Couple recipient palette refuses an enemy without the source palette image
     defer world.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
@@ -46,7 +46,7 @@ test "Beat recipient uses the source idle colors and refuses missing idle art" {
     defer world.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);

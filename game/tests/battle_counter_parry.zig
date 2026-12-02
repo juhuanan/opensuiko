@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const counter = battle.counter;
 const host = battle.actor_host;
@@ -35,7 +36,7 @@ test "Parry completes a queued party turn and Kobold counters through its own se
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
     defer bundle.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/parry_spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadParrySpellScenesAlloc(allocator);
     defer scenes.deinit();
     for (0..2) |scenario| {
         var content = parsed.value;
@@ -148,7 +149,7 @@ test "Parry live party hurt protection KO Buddha and Double-Beat preserve source
     defer actors.deinit();
     const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
     defer rebound.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/parry_spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadParrySpellScenesAlloc(allocator);
     defer scenes.deinit();
     for (0..6) |scenario| {
         var members: [6]battle.Member = undefined;
@@ -295,7 +296,7 @@ test "Parry and physical rune simultaneous contacts restore party HP after a lat
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/parry_spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadParrySpellScenesAlloc(allocator);
     defer scenes.deinit();
     var content = parsed.value;
     var encounter = content.encounters[0];

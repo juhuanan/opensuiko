@@ -14,66 +14,22 @@ const population = admission_mod.population;
 const runtime = admission_mod.runtime;
 const source = admission_mod.source;
 const hostmod = admission_mod.host;
-
-const finite = std.Io.Limit.limited(4 * 1024 * 1024);
+const scene_fixtures = @import("../scene_fixtures.zig");
 
 fn readFile(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
-    return std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, finite);
+    return scene_fixtures.readFile(allocator, path);
 }
 
-fn loadDispatch(allocator: std.mem.Allocator) !zon_load.Parsed(dispatch.Packet) {
-    const bytes = try readFile(allocator, "game/assets/scenes/dispatch/vaa_vb6.zon");
-    defer allocator.free(bytes);
-    return dispatch.load(allocator, bytes);
+fn loadDispatch(allocator: std.mem.Allocator) !dispatch.ParsedPacket {
+    return scene_fixtures.loadDispatch(allocator);
 }
 
 fn loadPopulation(allocator: std.mem.Allocator, scene_id: []const u8) !population.ParsedPacket {
-    const path = if (std.mem.eql(u8, scene_id, "vaa_room2"))
-        "game/assets/scenes/population/vaa_room2.zon"
-    else
-        "game/assets/scenes/population/vb6_room6.zon";
-    const bytes = try readFile(allocator, path);
-    defer allocator.free(bytes);
-    return population.load(allocator, bytes);
+    return scene_fixtures.loadPopulation(allocator, scene_id);
 }
 
-const LinkedBundle = struct { contents: []const struct { content: ?runtime.Content = null } };
-const Contents = struct {
-    bundle: @import("zon_load").Parsed(LinkedBundle),
-    external: runtime.Content.ParsedContent,
-    values: [8]runtime.Content = undefined,
-    count: usize = 0,
-    fn slice(self: *const Contents) []const runtime.Content {
-        return self.values[0..self.count];
-    }
-    fn deinit(self: Contents) void {
-        self.external.deinit();
-        self.bundle.deinit();
-    }
-};
-
-fn loadContents(allocator: std.mem.Allocator, scene_id: []const u8) !Contents {
-    const path = if (std.mem.eql(u8, scene_id, "vaa_room2"))
-        "game/assets/scenes/events/vaa_room2.zon"
-    else
-        "game/assets/scenes/events/vb6_room6.zon";
-    const bytes = try readFile(allocator, path);
-    defer allocator.free(bytes);
-    var result: Contents = .{
-        .bundle = try @import("zon_load").parseFromSlice(LinkedBundle, allocator, bytes, .{ .ignore_unknown_fields = true }),
-        .external = undefined,
-    };
-    errdefer result.bundle.deinit();
-    for (result.bundle.value.contents) |record| if (record.content) |content| {
-        result.values[result.count] = try content.prepare(result.bundle.arena.allocator());
-        result.count += 1;
-    };
-    const external = try readFile(allocator, "game/assets/events/vb6_room6_field_host.zon");
-    defer allocator.free(external);
-    result.external = try runtime.Content.loadWire(allocator, external, .{});
-    result.values[result.count] = result.external.value;
-    result.count += 1;
-    return result;
+fn loadContents(allocator: std.mem.Allocator, scene_id: []const u8) !scene_fixtures.Contents {
+    return scene_fixtures.loadContents(allocator, scene_id, true);
 }
 
 fn findContent(contents: []const runtime.Content, id: []const u8, hash: []const u8) ?runtime.Content {

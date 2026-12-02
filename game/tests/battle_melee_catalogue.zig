@@ -13,7 +13,7 @@ const Catalogue = struct {
     // The test arena owns the parsed libraries, their patched scenes and the host.
     fn load(arena: *std.heap.ArenaAllocator) !Catalogue {
         const alloc = arena.allocator();
-        const effects = try battle.spell_scene.load(alloc, @embedFile("fixtures/spell_scene_library.json"));
+        const effects = try h.fixtures.loadSpellScenesAlloc(alloc);
         return .{
             .content = (try battle.load(alloc, @embedFile("fixtures/journey_unites_battle.json"))).value,
             .items = (try h.field.items.load(alloc, h.field.items.zon)).value,

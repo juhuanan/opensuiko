@@ -65,7 +65,7 @@ test "actor-program strike keeps another actor's spell through impact and releas
     defer content.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
     defer actors.deinit();
-    const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
@@ -122,7 +122,7 @@ test "shared party melee simultaneous Double Beat owners retain independent foll
     defer parsed.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
     defer actors.deinit();
-    const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
@@ -209,7 +209,7 @@ test "shared party melee schema and critical art refuse malformed inputs before 
     invalid = actors.value;
     invalid.counter.?.party_melee.?.critical_camera.?.updates = 0;
     try std.testing.expectError(error.InvalidCounterBindings, invalid.validate());
-    const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();

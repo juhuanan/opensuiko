@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const world = @import("world");
 const allocator = std.testing.allocator;
 const battle = @import("battle");
@@ -92,7 +93,7 @@ test "C actor world transactions run source melee cover Parry and counters throu
     defer data.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const spells = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const spells = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
     const overlay = data.value;
     for (0..4) |scenario| {
@@ -243,7 +244,7 @@ test "C archer knockout and Buddha survive the world battle transaction" {
     defer data.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const spells = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const spells = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
     for ([_]bool{ false, true }) |buddha| {
         var members: [6]battle.Member = undefined;
@@ -316,7 +317,7 @@ test "C actor world transactions retain source archers mages and Strong Arm thro
     defer actors.deinit();
     const legacy = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/enemy_magic_actor_library.json"));
     defer legacy.deinit();
-    const spells = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const spells = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
     const values = try allocator.alloc(u15, 16384);
     defer allocator.free(values);

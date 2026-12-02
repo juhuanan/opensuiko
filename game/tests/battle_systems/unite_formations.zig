@@ -11,7 +11,7 @@ test "all normal journey Unite rosters finish every owner mixed rounds and rejec
     defer content.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
     defer actors.deinit();
-    const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -225,7 +225,7 @@ test "current Region C catalogue binds all formations and batch Unite rosters" {
     defer normal.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
     defer actors.deinit();
-    const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();

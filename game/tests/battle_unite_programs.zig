@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const allocator = std.testing.allocator;
@@ -8,7 +9,7 @@ test "Martial arts reaction sounds reach battle queue once in source order" {
     defer content.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const library = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const library = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer library.deinit();
     const Fixture = struct { programs: []const battle.spell_scene.UniteReaction };
     const fixture = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/martial_recipients.json"), .{ .ignore_unknown_fields = true });
@@ -210,7 +211,7 @@ test "Martial arts target claims precede reactions and finish clock follows retu
 }
 
 test "Martial arts recipient launch and return retain source fixed point motion" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const Fixture = struct { programs: []const battle.spell_scene.UniteReaction };
     const fixture = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/martial_recipients.json"), .{ .ignore_unknown_fields = true });
@@ -272,7 +273,7 @@ test "Warriors source scene and recipient use the shared players" {
     const Fixture = struct { scene: battle.spell_scene.Spell, reaction: battle.spell_scene.UniteReaction };
     const fixture = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/unite_warriors_scene.json"), .{});
     defer fixture.deinit();
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     const scenes = [_]battle.spell_scene.Spell{fixture.value.scene};
@@ -308,7 +309,7 @@ test "Warriors source scene and recipient use the shared players" {
 }
 
 test "Beauty shared scene seeds thirty hearts with one hundred fifty draws and retires its fade" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     const index = packet.uniteIndexOf("beauty").?;
@@ -350,7 +351,7 @@ test "Beauty shared scene matches independent particle camera and packet witness
     const vectors = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/unite_beauty_vfx_vectors.json"), .{});
     defer vectors.deinit();
     try std.testing.expectEqualStrings("suikoden-beauty-vfx-vectors/1", vectors.value.schema);
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = &parsed.value;
     var instance: ?battle.spell_scene.Instance = null;
@@ -498,7 +499,7 @@ test "Beat em up recipient prefix retains the target until the damage stage repl
     const Fixture = struct { programs: []const battle.spell_scene.UniteReaction };
     const parsed = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/beat_recipients.json"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
-    const library = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const library = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer library.deinit();
     var packet = library.value;
     packet.schema = "suikoden-spell-scenes/49";
@@ -518,7 +519,7 @@ test "Beat em up recipient prefix retains the target until the damage stage repl
 }
 
 test "Beat target attachments preserve unsigned differences separately from byte impact offsets" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     var pose = packet.hurt_poses[0];

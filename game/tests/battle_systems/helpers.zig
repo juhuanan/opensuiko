@@ -2,6 +2,7 @@
 
 const std = @import("std");
 pub const battle_systems = @import("battle_systems");
+pub const fixtures = @import("../battle_fixtures.zig");
 pub const host_mod = battle_systems.host;
 pub const battle = @import("battle");
 pub const rules = @import("battle_rules");

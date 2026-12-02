@@ -43,7 +43,7 @@ test "source archer shots overlap without losing target locks or damage" {
     defer items.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const spells = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
     var content = world.value.actor_content.?;
     try std.testing.expectEqualStrings("suikoden-battle-trial/32", content.schema);
@@ -135,7 +135,7 @@ test "mixed C formations complete queued archer melee and magic rounds" {
     defer items.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const spells = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
     const rules_host = try h.hostFixture();
     defer rules_host.deinit();
@@ -199,7 +199,7 @@ test "source archer knockout and Buddha retain reaction ownership through the ne
     defer items.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const spells = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
     const rules_host = try h.hostFixture();
     defer rules_host.deinit();
@@ -310,7 +310,7 @@ test "source and legacy archer rounds retain sleep and suppress protected HP los
     defer world.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const spells = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
     for (0..24) |scenario| {
         const modern = scenario >= 6;

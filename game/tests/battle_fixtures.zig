@@ -1,8 +1,20 @@
 const std = @import("std");
 const battle = @import("battle");
 
+pub fn loadSpellScenesAlloc(allocator: std.mem.Allocator) !battle.spell_scene.ParsedPacket {
+    return battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+}
+
 pub fn loadSpellScenes() !battle.spell_scene.ParsedPacket {
-    return battle.spell_scene.load(std.testing.allocator, @embedFile("fixtures/spell_scene_library.json"));
+    return loadSpellScenesAlloc(std.testing.allocator);
+}
+
+pub fn loadParrySpellScenesAlloc(allocator: std.mem.Allocator) !battle.spell_scene.ParsedPacket {
+    return battle.spell_scene.load(allocator, @embedFile("fixtures/parry_spell_scene_library.json"));
+}
+
+pub fn loadParrySpellScenes() !battle.spell_scene.ParsedPacket {
+    return loadParrySpellScenesAlloc(std.testing.allocator);
 }
 
 // Keep spell indices stable when validating a single modified program.
@@ -32,7 +44,7 @@ pub fn spellOnlyFixture(original: battle.spell_scene.Packet) battle.spell_scene.
     return packet;
 }
 
-pub fn choose(state: *battle.State, command: @import("game").Command) !void {
+pub fn choose(state: *battle.State, command: @FieldType(@FieldType(battle.State, "picker"), "selected")) !void {
     for (0..5) |_| {
         if (state.picker.selected == command) {
             state.tick(.{ .confirm = true });

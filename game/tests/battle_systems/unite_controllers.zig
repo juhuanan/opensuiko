@@ -166,7 +166,7 @@ test "Martial arts source actors recipient handoff and delayed HP run as one bat
     defer journey_content.deinit();
     const journey_actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
     defer journey_actors.deinit();
-    const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     const Recipients = struct { programs: []const battle.spell_scene.UniteReaction };
     const recipients = try std.json.parseFromSlice(Recipients, allocator, @embedFile("../fixtures/martial_recipients.json"), .{ .ignore_unknown_fields = true });
@@ -298,7 +298,7 @@ test "Added Unite journey members keep ordinary hurt and Clone action graphics" 
     defer content.deinit();
     const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -357,7 +357,7 @@ test "Beat battle host runs both recipient stages child and source damage throug
     defer journey_content.deinit();
     const journey_actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
     defer journey_actors.deinit();
-    const effects = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     const Recipients = struct { programs: []const battle.spell_scene.UniteReaction };
     const recipients = try std.json.parseFromSlice(Recipients, allocator, @embedFile("../fixtures/beat_recipients.json"), .{ .ignore_unknown_fields = true });
@@ -490,7 +490,7 @@ test "Trick battle host crosses each target once then returns both source actors
     defer journey_content.deinit();
     const journey_library = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/journey_unites_actor_library.json"));
     defer journey_library.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();

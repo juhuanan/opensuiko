@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const counter = battle.counter;
 const host = battle.actor_host;
@@ -13,7 +14,7 @@ test "opening journey source encounters complete mixed rounds with queued healin
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
@@ -135,7 +136,7 @@ test "opening journey source rounds mix spells healing items and enemy returns" 
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     const integration = try battle.IntegrationHost.init(allocator);
     defer integration.deinit();
@@ -235,7 +236,7 @@ test "opening journey source rounds mix physical runes Fisherman and Medicine" {
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     const integration = try battle.IntegrationHost.init(allocator);
     defer integration.deinit();

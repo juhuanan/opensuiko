@@ -5,7 +5,7 @@ const status = @import("battle_status");
 const allocator = h.allocator;
 
 test "Item status art validates the source burst and omits it from legacy packets" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const parsed = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     try std.testing.expectEqual(@as(usize, 2), packet.needle_burst.len);
@@ -43,7 +43,7 @@ test "Item status art validates the source burst and omits it from legacy packet
 test "Item status art retains poison phase and bursts only the highest balloon through source cure clocks" {
     var fixture = try h.Fixture.open(null);
     defer fixture.deinit();
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const parsed = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_b_party_art.json"));
     defer art.deinit();
@@ -132,7 +132,7 @@ test "Item status art retains poison phase and bursts only the highest balloon t
 test "Item status art leaves ineffective cures and interrupted symbols attached" {
     var fixture = try h.Fixture.open(null);
     defer fixture.deinit();
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const parsed = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     for ([_]h.field.items.Id{ .antitoxin, .needle }) |id| for ([_]bool{ false, true }) |interrupted| {
         var members: [6]battle.Member = undefined;

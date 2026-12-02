@@ -2,7 +2,8 @@ const std = @import("std");
 const battle = @import("battle");
 const field = @import("field");
 const allocator = std.testing.allocator;
-const choose = @import("battle_fixtures.zig").choose;
+const battle_fixtures = @import("battle_fixtures.zig");
+const choose = battle_fixtures.choose;
 
 test "canonical Firestorm applies damage to an enemy" {
     const host = try battle.IntegrationHost.init(allocator);
@@ -194,7 +195,7 @@ test "programmed Drops spends its visual draws at start and heals only at callba
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
@@ -243,7 +244,7 @@ test "exhausted programmed Drops setup draws roll back the action before any cha
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const counter = battle.counter;
 const host = battle.actor_host;
@@ -12,7 +13,7 @@ test "Ant journey plays source ordinary and special attacks" {
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     for (0..10) |scenario| {
         var members: [6]battle.Member = undefined;
@@ -101,7 +102,7 @@ test "Ant source coordinator delays selection while its special continues" {
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     for ([_]bool{ false, true }) |special| {
         var members: [6]battle.Member = undefined;
@@ -167,7 +168,7 @@ test "Ant special starts the coordinator in an ordinary journey round" {
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     for (0..4) |mode| {
         const attack = mode == 1 or mode == 3;
@@ -255,7 +256,7 @@ test "Ant coordinator retries rejected targets and rolls back an exhausted choic
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(parsed.value, items.value, &members, 17);
@@ -299,7 +300,7 @@ test "Ant journey target retry keeps its selected actor and priority draw" {
     defer items.deinit();
     const bundle = try host.loadBundle(allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer bundle.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(parsed.value, items.value, &members, 17);

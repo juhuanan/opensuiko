@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const allocator = std.testing.allocator;
@@ -128,7 +129,7 @@ test "primary Unite white art requires schema and matching geometry and atlas bo
 }
 
 test "Beauty recipient colors and terminal sleep require schema36 and preserve omitted defaults" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     packet.status_icons = &.{};
@@ -183,7 +184,7 @@ test "Beauty recipient colors and terminal sleep require schema36 and preserve o
 }
 
 test "Beauty shared scene rejects incomplete seeds and unsupported packet versions" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     packet.status_icons = &.{};
@@ -210,7 +211,7 @@ test "Beauty shared scene rejects incomplete seeds and unsupported packet versio
 }
 
 test "Unite recipient signals require schema38 and validate terminal ordered events" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     packet.status_icons = &.{};
@@ -255,7 +256,7 @@ test "Unite recipient signals require schema38 and validate terminal ordered eve
 }
 
 test "Unite recipient retained locks require schema40 and preserve the final pose" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     packet.status_icons = &.{};

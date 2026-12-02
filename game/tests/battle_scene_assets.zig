@@ -1,7 +1,8 @@
 const std = @import("std");
 const battle = @import("battle");
 const allocator = std.testing.allocator;
-const spellOnlyFixture = @import("battle_fixtures.zig").spellOnlyFixture;
+const battle_fixtures = @import("battle_fixtures.zig");
+const spellOnlyFixture = battle_fixtures.spellOnlyFixture;
 
 test "Buddha generic clip flags and schema reject missing or unsafe art" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.json"));
@@ -41,7 +42,7 @@ test "Buddha generic clip flags and schema reject missing or unsafe art" {
 }
 
 test "Critical schema39 keeps legacy packets readable and validates physical asset bindings" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     try packet.validate(4096, 4096);
@@ -82,7 +83,7 @@ test "Critical schema39 keeps legacy packets readable and validates physical ass
 }
 
 test "spell schema46 admits the source ranged impact without weakening older packets" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     const impacts = try allocator.alloc(@TypeOf(packet.unite_impacts[0]), packet.unite_impacts.len + 1);
@@ -99,7 +100,7 @@ test "spell schema46 admits the source ranged impact without weakening older pac
 }
 
 test "animated column gaps follow source updates and reject unsafe packets" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = spellOnlyFixture(parsed.value);
     var gaps: [64]u16 = undefined;
@@ -148,7 +149,7 @@ test "animated column gaps follow source updates and reject unsafe packets" {
 }
 
 test "portable scene library imports33 art records and refuses untraced choreography" {
-    const packet = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const packet = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer packet.deinit();
     try std.testing.expectEqual(@as(usize, 33), packet.value.spells.len);
     try std.testing.expect(packet.value.indexOf("spell_1") != null);
@@ -171,7 +172,7 @@ test "portable scene programs match independent Python geometry and BIOS draws" 
     const Vectors = struct { seed: u32, cases: []const Case };
     const vectors = try std.json.parseFromSlice(Vectors, allocator, @embedFile("fixtures/spell_scene_geometry.json"), .{});
     defer vectors.deinit();
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = &parsed.value;
     var draws = battle.systems.Draws{ .bios_state = vectors.value.seed };
@@ -214,7 +215,7 @@ test "portable scene programs match independent Python geometry and BIOS draws" 
 }
 
 test "scene parser rejects bad atlas paths dimensions and unsafe program data" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     packet.atlas = "../actors.png";
@@ -240,7 +241,7 @@ test "scene parser rejects bad atlas paths dimensions and unsafe program data" {
 }
 
 test "band meshes reject missing angle samples odd segments and older schema versions" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     const index = packet.indexOf("spell_23").?;
@@ -262,7 +263,7 @@ test "band meshes reject missing angle samples odd segments and older schema ver
 }
 
 test "screen light ramps reject truncated samples depth overflow and older schemas" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     var spell = packet.spells[packet.indexOf("spell_30").?];
@@ -284,7 +285,7 @@ test "screen light ramps reject truncated samples depth overflow and older schem
 }
 
 test "falling particle scenes reject invalid random ranges splash bindings and old schema" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     var spell = packet.spells[packet.indexOf("spell_12").?];
@@ -306,7 +307,7 @@ test "falling particle scenes reject invalid random ranges splash bindings and o
 }
 
 test "lightning scenes validate paired children limits and endpoint reaction release" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     var spell = packet.spells[packet.indexOf("spell_17").?];
@@ -333,7 +334,7 @@ test "lightning scenes validate paired children limits and endpoint reaction rel
 }
 
 test "repeating lightning requires bounded unique formation slots and timed origins" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     var spell = packet.spells[packet.indexOf("spell_18").?];
@@ -377,7 +378,7 @@ test "repeating lightning requires bounded unique formation slots and timed orig
 }
 
 test "arranged bolt payload bounds placements closure and target height before mutation" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     var spell = packet.spells[packet.indexOf("spell_19").?];
@@ -413,7 +414,7 @@ test "arranged bolt payload bounds placements closure and target height before m
 }
 
 test "contracting particles validate split image tracks and reaction gaps" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     var spell = packet.spells[packet.indexOf("spell_20").?];
@@ -464,7 +465,7 @@ test "contracting particles validate split image tracks and reaction gaps" {
 }
 
 test "scheduled pulse scenes reject malformed events roles and obsolete schemas" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
@@ -493,7 +494,7 @@ test "scheduled pulse scenes reject malformed events roles and obsolete schemas"
 }
 
 test "parabolic strip parser rejects truncated edges and oversized local geometry" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
@@ -532,7 +533,7 @@ test "parabolic strip parser rejects truncated edges and oversized local geometr
 }
 
 test "sphere scene parser bounds pool radius and node variation and gates RGB schema" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
@@ -559,7 +560,7 @@ test "sphere scene parser bounds pool radius and node variation and gates RGB sc
 }
 
 test "cycling sprite parser rejects stale schemas unsafe draw strides and truncated scale tracks" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
@@ -589,7 +590,7 @@ test "cycling sprite parser rejects stale schemas unsafe draw strides and trunca
 }
 
 test "falling trail parser rejects out of range history pulse roles and unsafe focus impulses" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
@@ -624,7 +625,7 @@ test "falling trail parser rejects out of range history pulse roles and unsafe f
 }
 
 test "spell schema 53 computes particle extents while older packets replay their tables" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = spellOnlyFixture(parsed.value);
     var spell = packet.spells[packet.indexOf("spell_1").?];

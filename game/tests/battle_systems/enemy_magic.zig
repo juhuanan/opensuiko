@@ -352,7 +352,7 @@ test "Enemy magic normal AI and shared native frame use source C formation and a
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
@@ -434,7 +434,7 @@ test "Source Kobold scans wait for a pending front knockout before skipping" {
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     for ([_]struct { encounter: usize, enemy: usize }{
         .{ .encounter = 0, .enemy = 0 }, // ordinary melee
@@ -486,7 +486,7 @@ test "Enemy magic AI threshold retains selected target and waits for another par
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     for (0..3) |scenario| {
         var members: [6]battle.Member = undefined;
@@ -548,7 +548,7 @@ test "Enemy magic retains a target knocked out during its wait" {
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
@@ -619,7 +619,7 @@ test "Enemy magic waiting for an active effect lets it finish" {
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
@@ -652,7 +652,7 @@ test "Enemy magic cancels a retained decision when its owner is knocked out" {
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
 
     for ([_]bool{ false, true }) |active_effect| {
@@ -706,7 +706,7 @@ test "Enemy magic mixed source formations finish queued rounds with every mage a
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     const rules_host = try h.hostFixture();
     defer rules_host.deinit();
@@ -767,7 +767,7 @@ test "Enemy magic status rounds retain all six recipients through protected cont
     defer items.deinit();
     const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("../fixtures/spell_scene_library.json"));
+    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     const rules_host = try h.hostFixture();
     defer rules_host.deinit();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const content = @import("journey_content");
 const journey = @import("journey");
 const battle = @import("battle");
@@ -181,7 +182,7 @@ test "journey content check finds missing knockout bindings for encounter target
     defer combat.deinit();
     const actors = try battle.actor_host.loadBundle(std.testing.allocator, @embedFile("fixtures/journey_unites_actor_library.json"));
     defer actors.deinit();
-    const scenes = try battle.spell_scene.load(std.testing.allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(std.testing.allocator);
     defer scenes.deinit();
     bundle.combat = combat.value;
     bundle.unite_actors = &actors.value;

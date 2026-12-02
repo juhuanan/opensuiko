@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const counter = battle.counter;
 const host = battle.actor_host;
@@ -82,7 +83,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
     defer content.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/parry_spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadParrySpellScenesAlloc(allocator);
     defer scenes.deinit();
     var scene_packet = scenes.value;
     const impacts = try allocator.alloc(@TypeOf(scene_packet.unite_impacts[0]), scene_packet.unite_impacts.len + 1);

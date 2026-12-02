@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const host = battle.actor_host;
@@ -123,7 +124,7 @@ test "Cover live queued hits retain ward HP through protection KO Buddha and rev
     defer bundle.deinit();
     const rebound = try host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.json"));
     defer rebound.deinit();
-    const scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     const enemies = try allocator.dupe(battle.Profile, donors.value.enemies);
     defer allocator.free(enemies);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const allocator = std.testing.allocator;
@@ -6,7 +7,7 @@ const allocator = std.testing.allocator;
 test "Flaming particle replay exhaustion rolls back time RNG and game state" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const packet = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const packet = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer packet.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -34,7 +35,7 @@ test "imported spells dispatch normally apply once at source impact and return t
     defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const packet = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const packet = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer packet.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -76,7 +77,7 @@ test "imported spells dispatch normally apply once at source impact and return t
 test "Flaming target recoil starts with the burst before damage and leaves other actors alone" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer parsed.deinit();
-    const packet = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const packet = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer packet.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -113,7 +114,7 @@ test "Flaming target recoil starts with the burst before damage and leaves other
 }
 
 test "imported hit palettes cycle and restore without changing recoil or random state" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = &parsed.value;
     var draws = battle.systems.Draws{ .bios_state = 17 };
@@ -149,7 +150,7 @@ test "Firestorm captures only living enemies and hits each once after group reco
     defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
-    const packet = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const packet = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer packet.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -216,7 +217,7 @@ test "Firestorm captures only living enemies and hits each once after group reco
 }
 
 test "spell KO data validates and preserves the source busy release boundary" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     const flaming = packet.spells[packet.indexOf("spell_1").?].program.?;
@@ -240,7 +241,7 @@ test "spell KO data validates and preserves the source busy release boundary" {
 }
 
 test "Fog screen strips validate and white flicker follows the presentation phase" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     var draws = battle.systems.Draws{ .bios_state = 17 };
@@ -298,7 +299,7 @@ test "Spark coordinator preserves ordinary draws then overrides party order acro
 }
 
 test "generated healing binds one to six party slots without consuming unused orbit draws" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = &parsed.value;
     const index = packet.indexOf("spell_11").?;
@@ -328,7 +329,7 @@ test "generated healing binds one to six party slots without consuming unused or
 }
 
 test "generated support response holds idle and restores both palette and RGB" {
-    const parsed = try battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = &parsed.value;
     const index = packet.indexOf("spell_11").?;

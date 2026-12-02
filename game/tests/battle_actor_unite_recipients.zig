@@ -1,4 +1,5 @@
 const std = @import("std");
+const battle_fixtures = @import("battle_fixtures.zig");
 const a = std.testing.allocator;
 const vm = @import("battle").actor_program;
 const host = @import("battle").actor_host;
@@ -12,7 +13,7 @@ test "Couple recipient palette and screen offsets match the shared actor interpr
     const battle = @import("battle");
     const parsed = try vm.load(a, @embedFile("fixtures/couple_recipient_program.json"));
     defer parsed.deinit();
-    const effects = try battle.spell_scene.load(a, @embedFile("fixtures/spell_scene_library.json"));
+    const effects = try battle_fixtures.loadSpellScenesAlloc(a);
     defer effects.deinit();
     const reaction = for (effects.value.unite_reactions) |value| {
         if (value.record == 16 and value.variant == 0) break value;
@@ -60,7 +61,7 @@ test "Beat recipient movement and idle palette match the shared actor interprete
     defer source.deinit();
     const library = try physicalFixture();
     defer library.deinit();
-    const effects = try battle.spell_scene.load(a, @embedFile("fixtures/spell_scene_library.json"));
+    const effects = try battle_fixtures.loadSpellScenesAlloc(a);
     defer effects.deinit();
     const reaction = for (effects.value.unite_reactions) |value| {
         if (value.record == 27 and value.variant == 0) break value;
@@ -115,7 +116,7 @@ test "Lepant Family recipient reactions match their shared actor programs" {
     const battle = @import("battle");
     const source = try vm.load(a, @embedFile("fixtures/lepant_family_recipient_programs.json"));
     defer source.deinit();
-    const effects = try battle.spell_scene.load(a, @embedFile("fixtures/spell_scene_library.json"));
+    const effects = try battle_fixtures.loadSpellScenesAlloc(a);
     defer effects.deinit();
     const impact_clips = [_]host.Clip{
         .{ .id = 0, .advances = true, .loop = false, .frames = frames[0..1] },
@@ -163,7 +164,7 @@ test "Pirate recipient initial jump wait matches the actor interpreter" {
     defer source.deinit();
     const library = try physicalFixture();
     defer library.deinit();
-    const effects = try battle.spell_scene.load(a, @embedFile("fixtures/spell_scene_library.json"));
+    const effects = try battle_fixtures.loadSpellScenesAlloc(a);
     defer effects.deinit();
     const reaction = for (effects.value.unite_reactions) |value| {
         if (value.record == 4 and value.variant == 0) break value;
