@@ -17,6 +17,7 @@
 //! unsupported levels instead of borrowing a nearest anchor.
 
 const std = @import("std");
+const validation = @import("validation");
 
 pub const schema = "suikoden-field-ground-geometry/1";
 pub const cell_pixels: u8 = 8;
@@ -315,9 +316,7 @@ fn decodeHex(allocator: std.mem.Allocator, hex: []const u8) ![]u8 {
 }
 
 fn expectSha256(bytes: []const u8, expected: []const u8) !void {
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-    const hex = std.fmt.bytesToHex(digest, .lower);
+    const hex = validation.sha256Hex(bytes);
     if (!std.mem.eql(u8, &hex, expected)) return error.HashMismatch;
 }
 

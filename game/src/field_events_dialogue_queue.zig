@@ -1,4 +1,5 @@
 const std = @import("std");
+const zon_load = @import("zon_load");
 const field = @import("field");
 const runtime = @import("event_runtime");
 const field_party = @import("field_party");
@@ -131,15 +132,7 @@ pub const DialogueBox = struct {
     speaker: ?u16 = null,
     image: ?u8 = null,
     pub fn jsonStringify(self: DialogueBox, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(DialogueBox)) |name| {
-            const emit = if (comptime std.mem.eql(u8, name, "fixed")) self.fixed != null else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        try zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"fixed"} });
     }
     pub fn changing(self: DialogueBox) bool {
         return self.phase == .opening or self.phase == .closing;

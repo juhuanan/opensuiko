@@ -9,6 +9,7 @@
 //! caller; `hold` is one held frame for the source auto-repeat.
 
 const std = @import("std");
+const validation = @import("validation");
 const data = @import("table.zig");
 const source = @import("source.zig");
 
@@ -43,9 +44,7 @@ pub const Result = union(enum) {
 };
 
 fn digestFlags(flags: [entry_count]u8) [32]u8 {
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(&flags, &digest, .{});
-    return digest;
+    return validation.sha256(&flags);
 }
 
 fn digestText(comptime text: []const u8) [32]u8 {

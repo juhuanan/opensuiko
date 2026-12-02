@@ -56,14 +56,11 @@ pub const ParsedCatalogue = zon_load.Parsed(Catalogue);
 /// exact B file bytes. C's canonical-JSON hashes are a separate host check.
 pub fn decodeBindings(allocator: std.mem.Allocator, bytes: []const u8, roster_bytes: []const u8) !ParsedBindings {
     if (bytes.len > 64 * 1024 or roster_bytes.len > 1024 * 1024) return error.CatalogueTooLarge;
-    var hash: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(bytes, &hash, .{});
-    if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), binding_digest)) return error.InvalidBindings;
+    if (!std.mem.eql(u8, &validation.sha256Hex(bytes), binding_digest)) return error.InvalidBindings;
     const parsed = try zon_load.parseWire(OwnershipBindings, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
-    std.crypto.hash.sha2.Sha256.hash(roster_bytes, &hash, .{});
     const expected_roster = if (try zon_load.wireFormat(roster_bytes) == .zon) "89459d8adf438d2750f80ff01cfaaf9b66b93167515b92180ebcbbcf46780e9d" else parsed.value.roster_content_sha256;
-    if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), expected_roster)) return error.InvalidBindings;
+    if (!std.mem.eql(u8, &validation.sha256Hex(roster_bytes), expected_roster)) return error.InvalidBindings;
     try validateBindings(parsed.value);
     return parsed;
 }

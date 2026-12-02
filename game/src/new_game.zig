@@ -1,15 +1,14 @@
 //! Versioned campaign start data, independent of any field scene.
 const std = @import("std");
 const field = @import("field");
+const validation = @import("validation");
 const zon = @import("zon_load");
 
 /// Canonical seed admitted by the source-witness comparison in test-campaign.
 pub const canonical_digest = "ad1204e3f7202a32bbced509581bcb10c43eb45dd52d538fcb9813501e66b575";
 
 pub fn verifyCanonical(bytes: []const u8) !void {
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-    if (!std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), canonical_digest)) return error.CanonicalSeedMismatch;
+    if (!std.mem.eql(u8, &validation.sha256Hex(bytes), canonical_digest)) return error.CanonicalSeedMismatch;
 }
 
 pub const BaseStats = struct { power: u8, skill: u8, defense: u8, speed: u8, magic: u8, luck: u8 };

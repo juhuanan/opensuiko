@@ -3,6 +3,7 @@
 const std = @import("std");
 const data = @import("hq_data").optional_games;
 const types = @import("types.zig");
+const validation = @import("validation");
 const zon = @import("zon_load");
 
 pub const Game = types.Game;
@@ -102,8 +103,7 @@ pub const Ledger = struct {
     asset_sha256: [32]u8,
 
     pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !Ledger {
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        const digest = validation.sha256(bytes);
         const expected = comptimeHex(data.zon_sha256_hex);
         if (!std.mem.eql(u8, &digest, &expected)) return error.AssetIdentityMismatch;
 

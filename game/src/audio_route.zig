@@ -24,9 +24,7 @@ pub const StreamTrack = struct {
         return @as(f32, @floatFromInt(self.loop_start_frame)) / @as(f32, @floatFromInt(self.sample_rate));
     }
     pub fn matches(self: StreamTrack, bytes: []const u8) bool {
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-        return std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), self.sha256);
+        return std.mem.eql(u8, &validation.sha256Hex(bytes), self.sha256);
     }
     pub fn loops(self: StreamTrack) bool {
         return self.id != .defeat and self.restart_after_ticks == null;
@@ -252,9 +250,7 @@ pub const SoundCue = struct {
             std.mem.readInt(u16, bytes[34..36], .little) != 16 or
             !std.mem.eql(u8, bytes[36..40], "data") or
             std.mem.readInt(u32, bytes[40..44], .little) != self.frames * 4) return false;
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-        return std.mem.eql(u8, &std.fmt.bytesToHex(digest, .lower), self.sha256);
+        return std.mem.eql(u8, &validation.sha256Hex(bytes), self.sha256);
     }
 };
 

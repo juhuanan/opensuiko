@@ -15,6 +15,7 @@
 //! are rejected, so a forged operand block cannot be silently ignored.
 
 const std = @import("std");
+const validation = @import("validation");
 pub const data = @import("campaign_policies_data").party_actions;
 
 pub const schema = "suikoden-ordinary-actions/1";
@@ -285,9 +286,7 @@ pub const ParseError = error{
 
 /// Exact-file digest check for the embedded runtime packet.
 pub fn verifyAssetDigest(bytes: []const u8) !void {
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-    const hex = std.fmt.bytesToHex(digest, .lower);
+    const hex = validation.sha256Hex(bytes);
     if (!std.mem.eql(u8, &hex, data.asset_sha256)) return error.ContentMismatch;
 }
 
@@ -305,12 +304,6 @@ pub fn loadEmbedded(allocator: std.mem.Allocator) !ParsedContent {
     return load(allocator, data.zon);
 }
 
-fn hexDigest(bytes: []const u8) bool {
-    if (bytes.len != 64) return false;
-    for (bytes) |c| if (!((c >= '0' and c <= '9') or (c >= 'a' and c <= 'f'))) return false;
-    return true;
-}
-
 fn eq(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
@@ -323,9 +316,9 @@ fn checkInputs(inputs: Inputs) !void {
         !eq(inputs.sprite_residency_manifest_sha256, data.sprite_residency_manifest_sha256) or
         !eq(inputs.sprite_residency_proof_sha256, data.sprite_residency_proof_sha256) or
         !eq(inputs.sprite_residency_asset_sha256, data.sprite_residency_asset_sha256)) return error.InvalidInputPin;
-    if (!hexDigest(inputs.party_actions_asset_sha256) or !hexDigest(inputs.party_actions_catalogue_file_sha256) or
-        !hexDigest(inputs.party_actions_catalogue_canonical_sha256) or !hexDigest(inputs.sprite_residency_asset_sha256) or
-        !hexDigest(inputs.sprite_residency_manifest_sha256) or !hexDigest(inputs.sprite_residency_proof_sha256)) return error.InvalidInputPin;
+    if (!validation.isLowerHex64(inputs.party_actions_asset_sha256) or !validation.isLowerHex64(inputs.party_actions_catalogue_file_sha256) or
+        !validation.isLowerHex64(inputs.party_actions_catalogue_canonical_sha256) or !validation.isLowerHex64(inputs.sprite_residency_asset_sha256) or
+        !validation.isLowerHex64(inputs.sprite_residency_manifest_sha256) or !validation.isLowerHex64(inputs.sprite_residency_proof_sha256)) return error.InvalidInputPin;
     if (inputs.hash_convention.len == 0) return error.InvalidInputPin;
 }
 
@@ -566,7 +559,7 @@ fn animationFor(residency: Residency, index: u16) ?ResidencyAnimation {
 
 fn checkResidency(record: Record) !void {
     const residency = record.residency orelse return error.InvalidResidency;
-    if (!hexDigest(residency.binding_sha256)) return error.InvalidResidency;
+    if (!validation.isLowerHex64(residency.binding_sha256)) return error.InvalidResidency;
     if (residency.status != .supported) return error.FalseComplete;
     if (residency.required_animations.len == 0) return error.InvalidResidency;
     var previous: u16 = 0;
@@ -588,13 +581,13 @@ fn checkResidency(record: Record) !void {
     previous = 0;
     for (residency.pages, 0..) |page, index| {
         if (index > 0 and page.index <= previous) return error.InvalidResidency;
-        if (!hexDigest(page.sha256)) return error.InvalidResidency;
+        if (!validation.isLowerHex64(page.sha256)) return error.InvalidResidency;
         previous = page.index;
     }
     previous = 0;
     for (residency.palettes, 0..) |palette, index| {
         if (index > 0 and palette.index <= previous) return error.InvalidResidency;
-        if (!hexDigest(palette.sha256)) return error.InvalidResidency;
+        if (!validation.isLowerHex64(palette.sha256)) return error.InvalidResidency;
         if (palette.words != 32 and palette.words != 256) return error.InvalidResidency;
         previous = palette.index;
     }
@@ -674,7 +667,7 @@ fn checkTail(record: Record) !void {
 
 fn checkRecord(record: Record, content: Content) !void {
     if (record.id.len == 0 or record.resource.len == 0) return error.InvalidRecord;
-    if (!hexDigest(record.resource_sha256) or !hexDigest(record.evidence_sha256)) return error.InvalidRecord;
+    if (!validation.isLowerHex64(record.resource_sha256) or !validation.isLowerHex64(record.evidence_sha256)) return error.InvalidRecord;
     try checkTimeline(record);
     try checkTail(record);
     try checkCues(record);

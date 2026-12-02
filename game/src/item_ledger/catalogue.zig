@@ -13,6 +13,7 @@
 //! or hand-edited packet.
 const std = @import("std");
 const field = @import("field");
+const validation = @import("validation");
 
 pub const schema = "suikoden-item-shared-ledger/1";
 pub const item_count = 179;
@@ -142,9 +143,8 @@ pub const Packet = struct {
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !@import("zon_load").Parsed(Packet) {
     if (bytes.len > 4 * 1024 * 1024) return error.AssetTooLarge;
-    var hash: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(bytes, &hash, .{});
-    if (!std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), expected_asset_sha256))
+    const hex = validation.sha256Hex(bytes);
+    if (!std.mem.eql(u8, &hex, expected_asset_sha256))
         return error.InvalidAssetHash;
     const parsed = try @import("zon_load").parseWire(Packet, allocator, bytes, .{});
     errdefer parsed.deinit();

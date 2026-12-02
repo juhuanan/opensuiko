@@ -15,6 +15,7 @@
 //!     explicit replacement for holding a RAM pointer across a reload.
 
 const std = @import("std");
+const validation = @import("validation");
 const graph_mod = @import("graph.zig");
 
 pub const Graph = graph_mod.Graph;
@@ -198,8 +199,6 @@ pub const Host = struct {
             if (index != 0) try list.append(self.arena.child_allocator, '\n');
             try list.appendSlice(self.arena.child_allocator, member);
         }
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(list.items, &digest, .{});
-        return try self.arena.allocator().dupe(u8, &std.fmt.bytesToHex(digest, .lower));
+        return try validation.allocSha256Hex(self.arena.allocator(), list.items);
     }
 };

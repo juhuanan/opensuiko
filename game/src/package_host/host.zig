@@ -15,6 +15,7 @@
 //!                         ordinary play (the NPC conversation is undecoded).
 
 const std = @import("std");
+const validation = @import("validation");
 const zon_load = @import("zon_load");
 const entry_mod = @import("entry/root.zig");
 const discovery_mod = @import("discovery/root.zig");
@@ -248,8 +249,7 @@ pub const StartSeedCheck = struct {
 /// the policy's start-seed digest before a route may be presented as canonical.
 /// A mismatch is a typed refusal, not a silent prototype start.
 pub fn verifyStartSeed(opening_json: []const u8) StartSeedCheck {
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(opening_json, &digest, .{});
+    const digest = validation.sha256(opening_json);
     return .{ .ok = std.mem.eql(u8, &digest, &entry_mod.policy.start_seed_sha256), .digest = digest };
 }
 

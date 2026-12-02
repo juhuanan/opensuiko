@@ -237,10 +237,6 @@ pub const Packet = struct {
     }
 };
 
-fn isHex64(text: []const u8) bool {
-    return validation.isHex64(text);
-}
-
 fn validIdentifier(text: []const u8) bool {
     return validation.isAsciiId(text, 96, "_.-");
 }
@@ -289,12 +285,12 @@ fn pointsDigest(rows: []const Point) [32]u8 {
 
 pub fn validate(packet: Packet) !void {
     if (!std.mem.eql(u8, packet.schema, schema) or !std.mem.eql(u8, packet.id, id) or packet.region != 9) return error.UnsupportedBoatCatalogue;
-    if (!validPath(packet.sources.main.file) or !isHex64(packet.sources.main.sha256)) return error.InvalidBoatSource;
+    if (!validPath(packet.sources.main.file) or !validation.isHex64(packet.sources.main.sha256)) return error.InvalidBoatSource;
     if (!std.mem.eql(u8, packet.sources.main.file, "MAIN.EXE")) return error.UnsupportedBoatMainIdentity;
-    if (!isHex64(packet.sources.water.sha256) or packet.sources.water.size != 97654) return error.InvalidBoatSource;
+    if (!validation.isHex64(packet.sources.water.sha256) or packet.sources.water.size != 97654) return error.InvalidBoatSource;
     if (packet.sources.boards.len == 0 or packet.sources.boards.len > max_boards) return error.InvalidBoatSource;
     for (packet.sources.boards) |source| {
-        if (!validPath(source.file) or !isHex64(source.sha256)) return error.InvalidBoatSource;
+        if (!validPath(source.file) or !validation.isHex64(source.sha256)) return error.InvalidBoatSource;
     }
     const water = packet.water;
     if (water.width != water_width or water.height != water_height or water.threshold != water_threshold) return error.InvalidBoatWater;
@@ -338,12 +334,11 @@ pub fn validate(packet: Packet) !void {
     }
     if (packet.boards.len == 0 or packet.boards.len > max_boards) return error.InvalidBoatBoard;
     for (packet.boards, 0..) |entry, index| {
-        if (!validIdentifier(entry.id) or !validPath(entry.file) or !isHex64(entry.sha256)) return error.InvalidBoatBoard;
+        if (!validIdentifier(entry.id) or !validPath(entry.file) or !validation.isHex64(entry.sha256)) return error.InvalidBoatBoard;
         if (entry.predicate.len == 0 or entry.predicate.len > max_terms) return error.InvalidBoatBoard;
         if (entry.fragment.mode_operand != 12 or entry.fragment.mode_value != 1) return error.InvalidBoatBoard;
         if (entry.fragment.wait_format != 0xFB or entry.fragment.coord_opcode != 9) return error.InvalidBoatBoard;
-        if (entry.fragment.offset == 0 or entry.fragment.bytes.len != 14) return error.InvalidBoatBoard;
-        for (entry.fragment.bytes) |byte| if (!std.ascii.isHex(byte)) return error.InvalidBoatBoard;
+        if (entry.fragment.offset == 0 or !validation.isHex(entry.fragment.bytes, 14)) return error.InvalidBoatBoard;
         if (!entry.board.vessel or entry.decline.vessel) return error.InvalidBoatBoard;
         if (entry.board.world_mode == null or entry.board.world_mode.? != 1) return error.InvalidBoatBoard;
         if (entry.sprite_slot.normal != 2 or entry.sprite_slot.upgraded != 4) return error.InvalidBoatBoard;

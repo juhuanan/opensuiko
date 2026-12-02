@@ -159,15 +159,6 @@ const item_categories = [_]struct { id: []const u8, count: u32, ownership: []con
 };
 const supported_ops = [_][]const u8{ "shared_acquire", "shared_remove", "shared_query", "transfer_check", "consume_preview" };
 
-fn contains(comptime set: []const []const u8, value: []const u8) bool {
-    for (set) |candidate| if (std.mem.eql(u8, candidate, value)) return true;
-    return false;
-}
-
-fn isHex(text: []const u8, comptime length: usize) bool {
-    return validation.isHex(text, length);
-}
-
 fn findPage(pages: []const schema.Page, index: u32) ?*const schema.Page {
     for (pages) |*page| if (page.index == index) return page;
     return null;
@@ -277,9 +268,9 @@ pub fn verifyPoseResidency(character: schema.Character, pose: schema.Pose) Error
 /// asset compiled against another residency revision cannot be joined.  Exposed so
 /// the rejection paths can be exercised with a deliberately altered record.
 pub fn verifyActionBinding(character: schema.Character, action: schema.Action) Error!void {
-    if (!contains(&action_families, action.family)) return error.InvalidAction;
-    if (!contains(&action_statuses, action.status)) return error.InvalidAction;
-    if (!isHex(action.binding_sha256, 64)) return error.InvalidAction;
+    if (!validation.containsString(&action_families, action.family)) return error.InvalidAction;
+    if (!validation.containsString(&action_statuses, action.status)) return error.InvalidAction;
+    if (!validation.isHex64(action.binding_sha256)) return error.InvalidAction;
     if (std.mem.eql(u8, action.status, "ready") and action.required_animations.len == 0) return error.InvalidAction;
     if (std.mem.eql(u8, action.status, "ready") and !action.admission.complete()) return error.InvalidAction;
     if (std.mem.eql(u8, action.status, "ready") and action.blockers.len != 0) return error.InvalidAction;
@@ -287,12 +278,12 @@ pub fn verifyActionBinding(character: schema.Character, action: schema.Action) E
 
     for (action.pages) |binding| {
         const page = findPage(character.pages, binding.index) orelse return error.PageIdentityMismatch;
-        if (!isHex(binding.sha256, 64)) return error.PageIdentityMismatch;
+        if (!validation.isHex64(binding.sha256)) return error.PageIdentityMismatch;
         if (!std.mem.eql(u8, page.sha256, binding.sha256)) return error.PageIdentityMismatch;
     }
     for (action.palettes) |binding| {
         const palette = findPalette(character.palettes, binding.index) orelse return error.PaletteIdentityMismatch;
-        if (!isHex(binding.sha256, 64)) return error.PaletteIdentityMismatch;
+        if (!validation.isHex64(binding.sha256)) return error.PaletteIdentityMismatch;
         if (!std.mem.eql(u8, palette.sha256, binding.sha256) or palette.words != binding.words) return error.PaletteIdentityMismatch;
     }
     for (action.poses) |action_pose| {
@@ -318,18 +309,18 @@ pub fn verifyActionBinding(character: schema.Character, action: schema.Action) E
 
 fn validateCharacter(character: schema.Character) Error!void {
     if (character.id.len == 0) return error.InvalidCharacter;
-    if (!contains(&residency_statuses, character.residency_status)) return error.InvalidCharacter;
+    if (!validation.containsString(&residency_statuses, character.residency_status)) return error.InvalidCharacter;
     for (character.blockers) |entry| try validateBlocker(entry);
 
     for (character.pages, 0..) |page, position| {
         if (page.index != position) return error.InvalidPage;
         if (page.width != 128 or page.height != 128) return error.InvalidPage;
-        if (!isHex(page.sha256, 64)) return error.InvalidPage;
+        if (!validation.isHex64(page.sha256)) return error.InvalidPage;
     }
     for (character.palettes, 0..) |palette, position| {
         if (palette.index != position) return error.InvalidPalette;
         if (palette.words != 32 and palette.words != 256) return error.InvalidPalette;
-        if (!isHex(palette.sha256, 64)) return error.InvalidPalette;
+        if (!validation.isHex64(palette.sha256)) return error.InvalidPalette;
     }
     for (character.poses, 0..) |pose, position| {
         if (pose.index != position) return error.InvalidPose;
@@ -402,7 +393,7 @@ fn validateItemCatalogue(graph: *const schema.Graph) Error!void {
             if (item.equipment_slot != null or item.equipment_type_mask != 0) return error.InvalidItem;
         }
         for (item.supported_ops) |operation| {
-            if (!contains(&supported_ops, operation)) return error.InvalidItem;
+            if (!validation.containsString(&supported_ops, operation)) return error.InvalidItem;
         }
         if (validation.containsId(schema.Item, graph.items[0..position], item.id) or
             validation.containsScalar(schema.Item, "source_item_id", graph.items[0..position], item.source_item_id))
@@ -417,7 +408,7 @@ fn validateItemCatalogue(graph: *const schema.Graph) Error!void {
 }
 
 fn validatePolicy(policy: schema.Policy, enemy: schema.Enemy, graph: *const schema.Graph) Error!void {
-    if (!contains(&policy_families, policy.family)) return error.InvalidPolicy;
+    if (!validation.containsString(&policy_families, policy.family)) return error.InvalidPolicy;
     for (enemy.drops) |drop| {
         if (drop.item) |source_id| {
             var found = false;
@@ -436,7 +427,7 @@ fn validatePolicy(policy: schema.Policy, enemy: schema.Enemy, graph: *const sche
     if (policy.blocker != null) return error.InvalidPolicy;
     const scan = policy.scan orelse return error.InvalidPolicy;
     if (scan.accept_at_least > 100) return error.InvalidPolicy;
-    if (contains(&special_families, policy.family)) {
+    if (validation.containsString(&special_families, policy.family)) {
         const special = policy.special orelse return error.InvalidPolicy;
         if (special.wait_frames > 600) return error.InvalidPolicy;
         if (special.effect_blocker) |blocker| try validateBlocker(blocker);
@@ -506,14 +497,14 @@ fn validateGraph(graph: *const schema.Graph) Error!u16 {
         if (!std.mem.eql(u8, package.id, want.id)) return error.InvalidPackageSet;
         if (!std.mem.eql(u8, package.asset_file_sha256, want.asset)) return error.CrossVersionSubstitution;
         if (!std.mem.eql(u8, package.schema, want.schema_id)) return error.CrossVersionSubstitution;
-        if (!isHex(package.commit, 40)) return error.InvalidPackageSet;
-        if (!isHex(package.asset_canonical_sha256, 64)) return error.InvalidPackageSet;
-        if (!isHex(package.proof_file_sha256, 64)) return error.InvalidPackageSet;
+        if (!validation.isHex(package.commit, 40)) return error.InvalidPackageSet;
+        if (!validation.isHex64(package.asset_canonical_sha256)) return error.InvalidPackageSet;
+        if (!validation.isHex64(package.proof_file_sha256)) return error.InvalidPackageSet;
     }
 
     if (graph.provenance.resources.len == 0) return error.InvalidCharacter;
     for (graph.provenance.resources, 0..) |resource, position| {
-        if (resource.id.len == 0 or !isHex(resource.sha256, 64)) return error.InvalidCharacter;
+        if (resource.id.len == 0 or !validation.isHex64(resource.sha256)) return error.InvalidCharacter;
         if (validation.containsId(@TypeOf(resource), graph.provenance.resources[0..position], resource.id)) return error.DuplicateId;
     }
 
@@ -734,14 +725,12 @@ pub fn open(allocator: std.mem.Allocator, bytes: []const u8) !*Content {
     errdefer parsed.deinit();
     const compatible = try validateGraph(&parsed.value);
 
-    var raw: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(bytes, &raw, .{});
     const content = try allocator.create(Content);
     content.* = .{
         .allocator = allocator,
         .parsed = parsed,
         .refs = 1,
-        .exact_sha256 = std.fmt.bytesToHex(raw, .lower),
+        .exact_sha256 = validation.sha256Hex(bytes),
         .compatible = compatible,
     };
     return content;

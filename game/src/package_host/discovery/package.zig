@@ -7,6 +7,7 @@
 //! rights notice and the provenance documents.  Any mismatch is rejected with a
 //! stable code and a concrete fix; consumers never see a half-validated package.
 const std = @import("std");
+const validation = @import("validation");
 const native_manifest = @import("journey_manifest");
 const zon = @import("zon_load");
 const data = @import("package_host_data");
@@ -131,14 +132,6 @@ fn integerField(
     };
 }
 
-fn isLowerHex64(text: []const u8) bool {
-    if (text.len != 64) return false;
-    for (text) |byte| {
-        if (!((byte >= '0' and byte <= '9') or (byte >= 'a' and byte <= 'f'))) return false;
-    }
-    return true;
-}
-
 fn isPrintable(text: []const u8) bool {
     for (text) |byte| if (byte < 0x20 or byte == 0x7f) return false;
     return true;
@@ -257,7 +250,7 @@ fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag
         const byte_count = try integerField(object, "bytes", .manifest_malformed, manifest_name, diag, manifest_hint);
         if (id.len == 0 or id.len > 64 or path.len == 0 or path.len > 160 or !isPrintable(id) or !isPrintable(path))
             return diag.fail(.manifest_malformed, manifest_name, "resource id/path lengths or characters are outside the contract", .{}, manifest_hint);
-        if (!isLowerHex64(digest))
+        if (!validation.isLowerHex64(digest))
             return diag.fail(.manifest_malformed, manifest_name, "resource \"{s}\" sha256 must be 64 lowercase hex characters", .{id}, manifest_hint);
         if (byte_count <= 0)
             return diag.fail(.manifest_malformed, manifest_name, "resource \"{s}\" bytes must be a positive integer", .{id}, manifest_hint);
@@ -474,7 +467,7 @@ fn checkProvenance(allocator: std.mem.Allocator, bytes: []const u8, subject: []c
             .string => |value| value,
             else => return diag.fail(.provenance_invalid, subject, "provenance source \"{s}\" sha256 must be a string", .{file}, resource_hint),
         };
-        if (!isLowerHex64(digest))
+        if (!validation.isLowerHex64(digest))
             return diag.fail(.provenance_invalid, subject, "provenance source \"{s}\" sha256 is not 64 lowercase hex characters", .{file}, resource_hint);
     }
 }
@@ -667,7 +660,7 @@ pub fn verifyJourneyFiles(allocator: std.mem.Allocator, io: std.Io, root: []cons
     var directory = try openRoot(io, root, false);
     defer directory.close(io);
     for (declared.keys(), declared.values()) |path, digest| {
-        if (!isJourneyResourcePath(path) or digest != .string or !isLowerHex64(digest.string))
+        if (!isJourneyResourcePath(path) or digest != .string or !validation.isLowerHex64(digest.string))
             return diag.fail(.manifest_malformed, manifest_name, "invalid path or SHA-256 for {s}", .{path}, manifest_hint);
         try verifyJourneyHash(io, directory, path, digest.string, diag);
     }
@@ -692,7 +685,7 @@ pub fn verifyNativeJourney(allocator: std.mem.Allocator, io: std.Io, root: []con
     var declared: std.StringHashMapUnmanaged(void) = .empty;
     defer declared.deinit(allocator);
     for (doc.files) |file| {
-        if (!isJourneyResourcePath(file.path) or !isLowerHex64(&file.sha256) or try declared.fetchPut(allocator, file.path, {}) != null)
+        if (!isJourneyResourcePath(file.path) or !validation.isLowerHex64(&file.sha256) or try declared.fetchPut(allocator, file.path, {}) != null)
             return diag.fail(.manifest_malformed, name, "invalid or duplicate path or SHA-256 for {s}", .{file.path}, hint);
         if (check_files) try verifyJourneyHash(io, directory, file.path, &file.sha256, diag);
     }
@@ -778,9 +771,7 @@ pub fn open(backing: std.mem.Allocator, io: std.Io, root: []const u8, options: O
                 "restore the qualified file, or regenerate the manifest from the exact bytes",
             );
         if (options.verify_hashes) {
-            var digest: [32]u8 = undefined;
-            std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-            const actual = std.fmt.bytesToHex(digest, .lower);
+            const actual = validation.sha256Hex(bytes);
             if (!std.mem.eql(u8, &actual, resource.sha256))
                 return diag.fail(
                     .resource_hash_mismatch,
