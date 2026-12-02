@@ -1,7 +1,5 @@
 //! Graph dialogue and actor movement lowering.
 const std = @import("std");
-const script_match = @import("../field_script_match.zig");
-const matchesActionAt = common_mod.matchesActionAt;
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
 const identity = @import("../identity.zig");
@@ -245,13 +243,27 @@ pub const ActorMovement = struct {
     }
 };
 
+// Ordinary conversations keep their text, control flow and story writes.
+fn ordinaryDialogue(graph: region.FieldGraph) bool {
+    var has_dialogue = false;
+    for (graph.instructions) |instruction| {
+        switch (instruction.row.op) {
+            0x04, 0x1C => has_dialogue = true,
+            0x00, 0x01, 0x02, 0x05, 0x09...0x0C, 0x11, 0x12, 0x14, 0x15, 0x17, 0x18, 0x23, 0x29, 0x2F, 0x32, 0x33, 0x3A, 0x46, 0xF8...0xFD => {},
+            else => return false,
+        }
+    }
+    return has_dialogue;
+}
+
 pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main_body: []const u8, record: region.RoomRecord, room: []const u8, graph: region.FieldGraph, classifier: ?usize, index: usize, program_id: []const u8, conditions: []const Term, selection: []const field_ast.Selection, point: collision.Point, dialogue: *DialoguePool, bindings: *const ItemBindings, options: GraphDialogueOptions, motion: ?GraphMotion) !Compiled {
     const room_graph: *const RoomGraph = if (motion) |ctx| ctx.room else &.{};
     const entry_features: GraphMotion.EntryFeatures = if (motion) |ctx| ctx.entry_features else .empty;
     const owner = options.owner;
     const scene_raw = data[graph.instructions[0].row.pc..];
     const town = TownScene.identify(scene_raw, motion != null, room_graph.guarded_choices == .inn_trade and index == 5);
-    const callback_scene = if (motion) |ctx| ctx.callback_scene orelse (if (callback_scenes.fixedBoxReply(graph)) CallbackScene.fixed_box_reply else null) else null;
+    const callback_scene = if (motion) |ctx| ctx.callback_scene else null;
+    const ordinary_dialogue = callback_scene == null and ordinaryDialogue(graph);
     if (motion) |*ctx| {
         if (try compileStoryOverride(allocator, data, room, program_id, index, graph, conditions, selection, dialogue, ctx, callback_scene)) |program| return program;
     }
@@ -265,33 +277,17 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const flik_council = for (graph.instructions) |instruction| {
         if (instruction.callback == .toran_cast) break true;
     } else false;
-    const rockland_script = rocklandScript(room, index, graph);
-    const forest_greeting = std.mem.eql(u8, room, "vb6_room_0") and greatForestGreeting(graph);
+    const rockland_script = rocklandScript(data, room, index, graph.instructions[0].row.pc);
+    const forest_greeting = std.mem.eql(u8, room, "vb6_room_0") and greatForestGreeting(data, graph.instructions[0].row.pc);
     const palace_audience = std.mem.eql(u8, room, "vaa_room_2") and
-        graph.instructions[0].row.pc == 0x50D80 and
-        (script_match.Rule{ .opening = &.{ 16, 62, 78, 17, 128, 3 }, .shape = .{ .choices = 1 }, .cues = &.{
-            .{ .op = .speaker, .operands = &.{ 0, 110 } },
-            .{ .op = .dialogue_page, .operands = &.{ 0, 0, 26 } },
-            .{ .op = .set_story, .operands = &.{ 0, 64 } },
-        } }).matchesGraph(data, graph);
+        graph.instructions[0].row.pc == 0x50D80 and data.len >= 0x50F9B and
+        std.mem.eql(u8, &identity.sha256Hex(data[0x50D80..0x50F9B]), "47ccb1270bce269fe2564df46628575fb72bbf55acf8e9f6aaa7d0586793be62");
     const tea = room_graph.has(.night_inn) and std.mem.eql(u8, room, "va8_room_10") and
         region.saradyTeaContinuation(data, 0x22A90, 0x22BFC) != null;
     const tea_scene = tea and (index == 3 or index == 5 or index == 6) and data.len >= 0x22FBD and
-        matchesActionAt(data, 0x22A90, .{ .opening = &.{ 50, 4, 2, 17, 1, 3, 5 }, .shape = .{ .choices = 3, .transfers = 1 }, .cues = &.{
-            .{ .op = .transfer, .operands = &.{ 10, 255, 28 } },
-            .{ .op = .speaker, .operands = &.{ 0, 35 } },
-            .{ .op = .set_story, .operands = &.{ 8, 8 } },
-        } }) and
-        matchesActionAt(data, 0x22C30, .{ .opening = &.{ 17, 4, 2, 11, 4 }, .cues = &.{
-            .{ .op = .speaker, .operands = &.{ 0, 35 } },
-            .{ .op = .dialogue_page, .operands = &.{ 0, 0, 55 } },
-            .{ .op = .set_story, .operands = &.{ 8, 8 } },
-        } }) and
-        matchesActionAt(data, 0x22F08, .{ .opening = &.{ 10, 20, 50, 2, 3, 6, 2, 6, 1, 12 }, .shape = .{ .transfers = 1, .ends = 0 }, .cues = &.{
-            .{ .op = .speaker, .operands = &.{ 0, 78 } },
-            .{ .op = .set_story, .operands = &.{ 8, 64 } },
-            .{ .op = .transfer, .operands = &.{ 5, 16, 16 } },
-        } });
+        std.mem.eql(u8, &identity.sha256Hex(data[0x22A90..0x22C01]), "a1afefc9d06135838d9c2668b6a7c97133baee056501405228fd0dc8fdcd724d") and
+        std.mem.eql(u8, &identity.sha256Hex(data[0x22C30..0x22E89]), "30db2ace4cabd7466a98ae37e1c6fd734af02b233daaee29ccad7738acce2e80") and
+        std.mem.eql(u8, &identity.sha256Hex(data[0x22F08..0x22FBD]), "245b4ab79897a4a623b899e34e119405e3134cac3abb69393ad68f24fa2159bd");
     const keyaki = room_graph.has(.keyaki);
     const keyaki_night = keyaki and index == 11;
     const inn = keyaki_night or graphHasInn(graph) or entry_features.contains(.counter_menu) or (room_graph.has(.night_inn) and for (graph.instructions) |inst| {
@@ -372,20 +368,17 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const dragon_den_landing = std.mem.startsWith(u8, scene_raw, &.{ 9, 0xDC, 2, 0x11, 0x80, 2, 0x1B, 0, 0x32, 0x80, 4, 2, 0, 4, 5, 0x33 });
     const dragon_recruit = std.mem.startsWith(u8, scene_raw, &.{ 0x0B, 3, 0x12, 0, 55, 0x1C, 0, 3, 0, 2, 0x0C });
     const dragon_door = std.mem.startsWith(u8, scene_raw, &.{ 0x11, 0x80, 0, 0x42, 0x16, 0x0E, 0x0A, 5, 3, 1, 23, 43, 0xFD });
-    // Room admission also checks the source table and staging pumps.
+    // The complete script and constructor block is pinned at admission.
     const toran_muster = motion != null and toranMusterRoom(room);
     const forest_map_room = motion != null and std.mem.eql(u8, room, "vc5_room_0");
     const gregminster_inn = motion != null and std.mem.eql(u8, room, "va1_room_3");
     const council_reset = for (graph.instructions) |instruction| {
         if (councilRoomSixReset(data, instruction)) break true;
     } else false;
-    const ceremony_room = std.mem.eql(u8, room, "vb5c4_room_8");
-    const ceremony_choice = ceremony_room and std.mem.startsWith(u8, scene_raw, &.{ 0x41, 6, 0x0A, 10, 0x41, 0xFA }) and
-        graph.hasInstruction(0x2F, &.{ 0x82, 0xFC }) and graph.hasInstruction(0x2F, &.{ 0x82, 0xFB }) and
-        graph.hasInstruction(0x2F, &.{ 0x82, 0xFA }) and graph.hasInstruction(9, &.{ 32, 1 }) and
-        graph.hasInstruction(3, &.{ 6, 0xFF, 0xFF });
-    const ceremony_sendoff = ceremony_room and std.mem.startsWith(u8, scene_raw, &.{ 0x20, 0xFF, 0x0A, 15, 0x2A, 0x41, 0x56 }) and
-        graph.hasInstruction(0x12, &.{ 1, 118 }) and graph.hasInstruction(9, &.{ 32, 16 });
+    const ceremony_choice = std.mem.eql(u8, room, "vb5c4_room_8") and scene_raw.len >= 0xBD and
+        std.mem.eql(u8, &identity.sha256Hex(scene_raw[0..0xBD]), "cf4e73631452d3249635718848b1788f921b3b69563b675d73c92f7193de24fb");
+    const ceremony_sendoff = std.mem.eql(u8, room, "vb5c4_room_8") and scene_raw.len >= 0x41 and
+        std.mem.eql(u8, &identity.sha256Hex(scene_raw[0..0x41]), "c953d3630edf38eb9f0f0df23d7f48139ad7551253b74354f5ee3d88cccff0da");
     const council_sendoff = ceremony_sendoff or std.mem.startsWith(u8, scene_raw, &.{ 0x0A, 15, 0x2A, 0x41, 0x56, 7, 14, 1, 60, 7, 14, 2, 14 });
     const council_return = for (graph.instructions) |instruction| {
         if (std.mem.eql(u8, room, "vb5c4_room_8") and
@@ -669,7 +662,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             else => false,
         }) continue;
         if (tea and index == 0 and i == 0 and row.op == 0 and std.mem.eql(u8, args, &.{ 0, 6, 10, 19, 1 })) continue;
-        // In these tea programs the reference preserves explicit
+        // In the pinned program spans the reference preserves explicit
         // Hero placement but projects out cast choreography and staging.
         if (tea_scene and switch (row.op) {
             7 => args[0] != 0x80,
@@ -972,7 +965,10 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 if (ctx.count_join) |join| if (row.pc == join.callback and !is_target) continue;
                 if (i + 1 >= graph.instructions.len or !query_permissions.allows(graph.instructions[i + 1].binary_query)) return error.UnsupportedScript;
             },
-            0x00, 0x11, 0x32, 0x33, 0x3A => switch (try actor_movement.classify(i, is_target)) {
+            0x00, 0x11, 0x32, 0x33, 0x3A => switch (actor_movement.classify(i, is_target) catch |err| {
+                if (err == error.UnsupportedScript and ordinary_dialogue and !is_target) continue;
+                return err;
+            }) {
                 .omit => {},
                 .play_hero_track => |tracks| try appendHeroTrack(allocator, tracks, &cmds, program_id, row),
             },

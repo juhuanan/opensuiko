@@ -365,64 +365,6 @@ fn fieldOperandCount(data: []const u8, pc: usize) ?usize {
     };
 }
 
-/// A complete initializer pump containing only actor/camera staging and
-/// scenery edits. Room qualification decides which such pumps to omit.
-pub fn sourceOnlyStagingPump(raw: []const u8) bool {
-    return sourceOnlyStaging(raw, .{});
-}
-
-pub const StagingOptions = struct {
-    main_requests: []const u8 = &.{},
-    actor_tracks: bool = false,
-    scenery_attachments: bool = false,
-};
-
-pub fn sourceOnlyStaging(raw: []const u8, options: StagingOptions) bool {
-    if (raw.len == 0 or raw[0] != 0x30) return false;
-    var pc: usize = 1;
-    while (pc < raw.len and pc <= 128) {
-        const op = raw[pc];
-        if (op == 0x31) return pc > 1 and std.mem.startsWith(u8, raw[pc..], &.{ 0x31, 0xFD });
-        const size = fieldOperandCount(raw, pc) orelse return false;
-        if (size >= raw.len - pc) return false;
-        const args = raw[pc + 1 ..][0..size];
-        switch (op) {
-            0x07 => switch (args[1]) {
-                0 => if (!options.actor_tracks or args.len != 3) return false,
-                1...3 => if (args.len != 3) return false, // Set actor axis or depth.
-                4 => if (!options.actor_tracks or args.len != 5) return false,
-                else => return false,
-            },
-            0x0F => if (args.len != 1) return false, // Select scenery.
-            0x11 => if (args[1] > 3) return false, // Set facing.
-            0x26, 0x3A, 0x3E => {}, // Camera, actor release, scenery append.
-            0x34 => if (args[0] == 0 or args[0] == 0xFF) return false, // Stage actors.
-            0x3F => if (!options.scenery_attachments) return false,
-            0x40 => if (args[0] != 0xFE) return false, // Position selected scenery.
-            0x41 => if (std.mem.indexOfScalar(u8, options.main_requests, args[0]) == null) return false,
-            0x4D => if (args[0] != 0 and args[0] != 3) return false, // Actor motion.
-            else => return false,
-        }
-        pc += 1 + size;
-    }
-    return false;
-}
-
-test "source-only staging initializer consumes operands and requires its terminator" {
-    try std.testing.expect(sourceOnlyStagingPump(&.{ 0x30, 7, 4, 3, 0xFD, 0x26, 1, 2, 0x31, 0xFD }));
-    try std.testing.expect(!sourceOnlyStagingPump(&.{ 0x30, 7, 4, 3, 0xFD, 0x26, 1, 2, 0x31 }));
-    try std.testing.expect(!sourceOnlyStagingPump(&.{ 0x30, 9, 4, 1, 0x31, 0xFD }));
-    try std.testing.expect(!sourceOnlyStagingPump(&.{ 0x30, 0x34, 2, 1, 2, 3, 4, 0x31, 0xFD }));
-}
-
-test "source-only staging requires explicit permission for MAIN requests and actor tracks" {
-    const raw: []const u8 = &.{ 0x30, 0x41, 6, 7, 0, 4, 3, 22, 27, 0x31, 0xFD };
-    try std.testing.expect(!sourceOnlyStagingPump(raw));
-    try std.testing.expect(!sourceOnlyStaging(raw, .{ .main_requests = &.{6} }));
-    try std.testing.expect(!sourceOnlyStaging(raw, .{ .actor_tracks = true, .main_requests = &.{7} }));
-    try std.testing.expect(sourceOnlyStaging(raw, .{ .actor_tracks = true, .main_requests = &.{6} }));
-}
-
 /// Linear source listing. Keep the last partial or unknown row for diagnostics.
 pub fn decodeStream(allocator: std.mem.Allocator, data: []const u8, start: usize, max_insns: usize) ![]EventRow {
     var out: std.ArrayList(EventRow) = .empty;

@@ -1,6 +1,5 @@
 //! Low-level binary readers, command builders, chest/service/dialogue helpers, and predicates.
 const std = @import("std");
-const script_match = @import("../field_script_match.zig");
 const zon_load = @import("zon_load");
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
@@ -1300,6 +1299,23 @@ pub fn startsWithAny(bytes: []const u8, prefixes: []const []const u8) bool {
     return false;
 }
 
+pub fn matchesDigest(bytes: []const u8, len: usize, digest: []const u8) bool {
+    return bytes.len >= len and std.mem.eql(u8, &identity.sha256Hex(bytes[0..len]), digest);
+}
+
+pub const GuardDigest = struct {
+    guard: []const u8,
+    len: usize,
+    digest: []const u8,
+};
+
+pub fn matchesGuardDigest(guard: []const u8, raw: []const u8, table: []const GuardDigest) bool {
+    for (table) |entry| {
+        if (std.mem.startsWith(u8, guard, entry.guard) and matchesDigest(raw, entry.len, entry.digest)) return true;
+    }
+    return false;
+}
+
 pub const GuardRawPrefix = struct {
     guard: []const u8,
     raw: []const u8,
@@ -1310,6 +1326,10 @@ pub fn matchesGuardRaw(guard: []const u8, raw: []const u8, table: []const GuardR
         if (std.mem.startsWith(u8, guard, entry.guard) and std.mem.startsWith(u8, raw, entry.raw)) return true;
     }
     return false;
+}
+
+pub fn boundedAction(data: []const u8, entity: region.Entity, len: usize, digest: []const u8) bool {
+    return matchesDigest(sourceTail(data, entity.stream_offsets[2]), len, digest);
 }
 
 pub fn authoredDialogue(allocator: std.mem.Allocator, dialogue: *DialoguePool, room: []const u8, id: []const u8, lines: []const []const u8, choice: bool, cmds: *CommandList, anchors: *DialogueAnchors) !void {
@@ -1834,24 +1854,4 @@ pub fn discoveredInteraction(data: []const u8, entity: region.Entity, allow_flag
         std.mem.eql(u8, action[5..9], &.{ 2, 0x0C, 0x46, 0x43 }) and
         action[9] >= 2 and action[9] <= 5 and action[11] == 0xFD) return .service_dialogue;
     return null;
-}
-
-pub fn matchesAction(data: []const u8, entity: region.Entity, rule: script_match.Rule) bool {
-    return rule.matches(data, entity.stream_offsets[2]);
-}
-
-pub fn matchesActionAt(data: []const u8, pc: usize, rule: script_match.Rule) bool {
-    return rule.matches(data, pc);
-}
-
-pub fn roomActionLayout(data: []const u8, record: region.RoomRecord, entities: []const region.Entity, local_start: usize, expected_local: usize) bool {
-    const table = record.entity_off orelse return false;
-    if (local_start >= table or table > data.len or entities.len > (data.len - table) / 24) return false;
-    var local_actions: usize = 0;
-    for (entities) |entity| {
-        const action = entity.stream_offsets[2] orelse return false;
-        if (action >= table) return false;
-        if (action >= local_start) local_actions += 1;
-    }
-    return local_actions == expected_local;
 }

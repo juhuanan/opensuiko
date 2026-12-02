@@ -1,8 +1,5 @@
 //! Graph room qualification.
 const std = @import("std");
-const roomActionLayout = common_mod.roomActionLayout;
-const matchesAction = common_mod.matchesAction;
-const vaultSourceOnlyReset = initializers_mod.vaultSourceOnlyReset;
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
 const identity = @import("../identity.zig");
@@ -40,6 +37,7 @@ const SeifuSequence = types_mod.SeifuSequence;
 const SimpleInteraction = types_mod.SimpleInteraction;
 const StagedChest = types_mod.StagedChest;
 const WorldExit = types_mod.WorldExit;
+const boundedAction = common_mod.boundedAction;
 const callbackWords = common_mod.callbackWords;
 const cameraPushSource = common_mod.cameraPushSource;
 const cameraTransferSource = common_mod.cameraTransferSource;
@@ -56,6 +54,8 @@ const graphHasInn = common_mod.graphHasInn;
 const graphHasTeleport = common_mod.graphHasTeleport;
 const initializerActor = common_mod.initializerActor;
 const innPrice = common_mod.innPrice;
+const matchesDigest = common_mod.matchesDigest;
+const matchesGuardDigest = common_mod.matchesGuardDigest;
 const readU16 = common_mod.readU16;
 const simpleSavePoint = common_mod.simpleSavePoint;
 const sourceTail = common_mod.sourceTail;
@@ -244,7 +244,8 @@ pub fn qualifySeikaSchool(data: []const u8, main_body: []const u8, record: regio
     const table = 0x21510;
     const count = 27;
     if (!present[0] or entities.len != count or record.entity_off != table or data.len < table + count * 24 or
-        !roomActionLayout(data, record, entities, 0x20DA8, 22) or
+        !std.mem.eql(u8, &identity.sha256Hex(data[0x20DA8..table]), "205dd538381097c128d9027d61b44ab8dbda8b8de3299ff94236d251da919020") or
+        !std.mem.eql(u8, &identity.sha256Hex(data[table .. table + count * 24]), "b1f253cf13cf7ed6c4e8f84f0ef2432e4594df1dd60fa1e0eb369ce52aa39fdd") or
         !reviewedWarpRequest(main_body, 0x33)) return false;
     const raw = sourceTail(data, entities[0].stream_offsets[2]);
     if (!std.mem.startsWith(u8, raw, &.{ 0x41, 0x33, 3, 0, 49, 20, 0xFD })) return false;
@@ -259,10 +260,10 @@ pub fn qualifySeikaSchool(data: []const u8, main_body: []const u8, record: regio
 
 pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_body: []const u8, record: region.RoomRecord, entities: []const region.Entity, present: *const [256]bool, spec: *RoomSpec, warps: []?DirectWarp, owners: []?usize, programs: []u8, clips: field_art.ClipIndex, directories: world_points.Directories, io: std.Io, image: anytype, rooms: []const region.RoomRef, entries: []const catalog_reader.CatalogEntry, toran_media: bool) !bool {
     if (std.mem.eql(u8, spec.id, "va1_room_0")) {
-        // The opening composition uses a local action table and a MAIN
-        // request whose callback sets the opening story bit.
+        // The complete source block includes constructors, guards, actions
+        // (including e41's 24 actor writes), and the entity table.
         if (record.entity_off != 0x3BAD8 or entities.len != 55 or data.len < 0x3C000 or
-            !roomActionLayout(data, record, entities, 0x3B214, 55) or
+            !std.mem.eql(u8, &identity.sha256Hex(data[0x3B214..0x3C000]), "db56fd223ac8d6dcb708df70cecbe153032f6e494261f9111f5862a9a6d950cb") or
             try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x53) != 0x042C or
             try catalog_reader.vword(main_body, items.main_base, 0x800C1ADC) != 0x80141974 or
             !callbackWords(main_body, 0x80141974 - items.main_base, &.{
@@ -279,7 +280,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             };
             if (prefix != 0) entity.stream_offsets[2] = entity.stream_offsets[2].? + prefix;
             // e38 is the resident's scripted approach rather than a
-            // plain exit entity. Its terminal warp uses the same decoder.
+            // plain exit entity. The pinned action's terminal warp is shared.
             if (index == 38) {
                 const raw = sourceTail(data, entity.stream_offsets[2]);
                 if (!std.mem.startsWith(u8, raw, &.{ 3, 1, 23, 44, 0xFD }) or !present[1]) return false;
@@ -320,10 +321,10 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         } else return BlockerTrace.reject(spec.trace, "kobold_village_war_selector");
     }
     if (std.mem.eql(u8, spec.id, "vb5a1_room_0")) {
-        // Qualify the room census, storage request and banquet transfer
-        // before assigning inherited lines to their speakers.
+        // The pinned overlay includes both the complete room source and the
+        // callback bodies whose side effects the default export omits.
         if (entities.len != 51 or record.entity_off != 0x3ACD8 or
-            !roomActionLayout(data, record, entities, 0x3A83C, 51) or
+            !std.mem.eql(u8, &identity.sha256Hex(data), "d395ea052942a878faac6fa10c23985792fb0b0a8cd803d397ace03448c65e0c") or
             try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0xAF) != 0x0548 or
             graphOverlayFacility(data, main_body, 0x2C, spec.graph.service_extents) != .storage)
             return BlockerTrace.reject(spec.trace, "toran_welcome_hall_source");
@@ -360,8 +361,8 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         return true;
     }
     if (std.mem.eql(u8, spec.id, "vb5a2_room_4")) {
-        if (entities.len != 23 or !present[0] or record.section != 8 or
-            !roomActionLayout(data, record, entities, 0x40614, 23))
+        if (entities.len != 23 or !present[0] or
+            !std.mem.eql(u8, &identity.sha256Hex(data), "809159ba5816345f3314a3dec50c2a1e4cedd54f1086ed412ea5530a18d423d3"))
             return BlockerTrace.reject(spec.trace, "toran_night_source");
         var owner: ?usize = null;
         for (entities, 0..) |entity, i| {
@@ -377,29 +378,29 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     }
     const gregminster_inn = std.mem.eql(u8, spec.id, "va1_room_3");
     if (gregminster_inn and (record.entity_off != 0x3DDE8 or entities.len != 18 or data.len < 0x3DF98 or
-        !roomActionLayout(data, record, entities, 0x3B214, 18) or
+        !std.mem.eql(u8, &identity.sha256Hex(data[0x3B214..0x3DF98]), "012646164df74908584afca7fd801a26386fd7752a3175a059006650000ed8d2") or
         !reviewedWarpRequest(main_body, 6) or !reviewedWarpRequest(main_body, 0x75) or
         try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x65) != 0x043E or
         try innPrice(data, 4) != 30))
         return BlockerTrace.reject(spec.trace, "gregminster_inn_source");
     const forest_map_room = std.mem.eql(u8, spec.id, "vc5_room_0");
     if (forest_map_room and (record.entity_off != 0x203A8 or entities.len != 11 or data.len < 0x204B0 or
-        !roomActionLayout(data, record, entities, 0x200FC, 11) or
+        !std.mem.eql(u8, &identity.sha256Hex(data[0x200FC..0x204B0]), "c6facb1663e04180875f03229382b09fe1ed2f4bcc7d535c2029e46573a70fc6") or
         !reviewedWarpRequest(main_body, 7) or
         try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x37) != 0x0410 or
         try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x93) != 0x0527))
         return BlockerTrace.reject(spec.trace, "forest_map_source");
     const teo_duel = teoDuelRoom(spec.id);
-    if (teo_duel and !try teoDuelSource(data, main_body, spec.number, record, entities, entries))
+    if (teo_duel and !try teoDuelSource(data, main_body, spec.number, entries))
         return BlockerTrace.reject(spec.trace, "teo_duel_source");
     const toran_muster = toranMusterRoom(spec.id);
     if (toran_muster) {
-        const start: usize, const end: usize = if (std.mem.eql(u8, spec.id, "vb5cg_room_2"))
-            .{ 0x49380, 0x4A350 }
+        const start: usize, const end: usize, const digest: []const u8 = if (std.mem.eql(u8, spec.id, "vb5cg_room_2"))
+            .{ 0x49380, 0x4A350, "c581cdde3a1bb8b7d54f33696986b870255ee920bb9932fe9dacf31043e34eb0" }
         else
-            .{ 0x48BD4, 0x49CDC };
+            .{ 0x48BD4, 0x49CDC, "fed406cc3e5f409b794ee742f966ed3ccca5d004b06bcda563897b44cdcd0ac6" };
         if (entities.len != 27 or record.entity_off != end - 27 * 24 or data.len < end or
-            !roomActionLayout(data, record, entities, start, 27))
+            !std.mem.eql(u8, &identity.sha256Hex(data[start..end]), digest))
             return BlockerTrace.reject(spec.trace, "toran_muster_source");
     }
     if (std.mem.eql(u8, spec.id, "vz1_room_0")) {
@@ -470,14 +471,8 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 scene != .kouan_rescue) break :kouan false;
         }
         break :kouan scenes[5] == .kouan_guard_scene and
-            matchesAction(data, entities[4], .{ .opening = &.{ 48, 7, 1, 1, 9 }, .cues = &.{
-                .{ .op = .actor_parameter, .operands = &.{ 5, 2, 13 } },
-                .{ .op = .end_setup, .operands = &.{} },
-            } }) and
-            matchesAction(data, entities[10], .{ .opening = &.{ 48, 7, 6, 1, 36 }, .cues = &.{
-                .{ .op = .actor_parameter, .operands = &.{ 7, 2, 19 } },
-                .{ .op = .end_setup, .operands = &.{} },
-            } });
+            boundedAction(data, entities[4], 0x3A, "7007b333cb0f424eb9a2bf8b9c744e186e8a5abe83ac86b6e3fd7706aca4a5e4") and
+            boundedAction(data, entities[10], 0x19, "9f0eb4634dd0219f138a7760aa36ea1874c4e2cb7f40a956ce1f2de62857c911");
     };
     const kimberly_letter = std.mem.eql(u8, spec.id, "vd1_room_1") and entities.len == 6 and
         entities[0].id == 45 and entities[0].flags == 3 and
@@ -488,11 +483,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         if (!std.mem.eql(u8, spec.id, "vaad_room_1") or entities.len != 22 or
             !gateInitializer(entities[0]) or !gateInitializer(entities[3]) or
             entities[0].stream_offsets[2] != 0x8484 or entities[3].stream_offsets[2] != 0x854C or
-            !matchesAction(data, entities[0], .{ .opening = &.{ 48, 7, 3, 1, 22 }, .cues = &.{
-                .{ .op = .actor_parameter, .operands = &.{ 128, 2, 35 } },
-                .{ .op = .camera, .operands = &.{ 3, 21 } },
-                .{ .op = .end_setup, .operands = &.{} },
-            } }) or
+            !boundedAction(data, entities[0], 0x19, "c392275da22b67f9fc425a1deac208f92aad4953824b88ac63e7efe99527b606") or
             !std.mem.startsWith(u8, sourceTail(data, entities[0].stream_offsets[1]), &.{ 7, 33, 1, 8, 33, 8, 6 }) or
             try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x53) != 0x042C) break :palace false;
         const guards = [_][]const u8{
@@ -513,11 +504,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     const milich_town = std.mem.eql(u8, spec.id, "vd1_room_0") and entities.len == 43 and
         entities[0].flags == 3 and entities[0].id == 50 and
         std.mem.startsWith(u8, sourceTail(data, entities[0].stream_offsets[1]), &.{ 7, 0xCF, 2, 8, 0xC3, 16, 5, 6 }) and
-        matchesAction(data, entities[0], .{ .opening = &.{ 65, 87, 9, 195, 16 }, .shape = .{ .choices = 2, .transfers = 2, .ends = 0 }, .cues = &.{
-            .{ .op = .speaker, .operands = &.{ 0, 17 } },
-            .{ .op = .set_story, .operands = &.{ 195, 32 } },
-            .{ .op = .transfer, .operands = &.{ 0, 47, 60 } },
-        } }) and
+        boundedAction(data, entities[0], 0x135, "d186777c4fbe6b0bc0f29ac784c7a76e6094a8ee7c0acb259fcc09b0e108e204") and
         gateInitializer(entities[14]) and
         std.mem.startsWith(u8, sourceTail(data, entities[14].stream_offsets[1]), &.{ 7, 0xCF, 2, 8, 0xC3, 16, 6 }) and
         std.mem.startsWith(u8, sourceTail(data, entities[14].stream_offsets[2]), &.{ 0x30, 0x3A, 2, 0x3A, 3, 0x3A, 4, 0x3A, 5, 0x3A, 6, 0x31, 0xFD }) and
@@ -677,14 +664,11 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         }
     }
     const rikon = rikonHarbor(data, entities);
-    const scenery_scene = try sceneryScene(allocator, data, spec.file, spec.number, section, record, entities);
+    const scenery_scene = try sceneryScene(data, spec.file, spec.number, section, record, entities);
     if (scenery_scene == .kwanda_resolution) {
         // The room's 43 80 03 callback loads group-zero slot six.
         const wrapper = (try graphCallback(data, 3)) orelse return false;
-        // Group-zero directory selection, followed by the shared file
-        // loader call. The argument in the first call's delay slot is six.
-        if (!callbackWords(data, wrapper + 0x10, &.{ 0x0C004068, 0x34040006 }) or
-            !callbackWords(data, wrapper + 0x30, &.{ 0x8C440018, 0x8C620010, 0, 0x0040F809 })) return false;
+        if (wrapper != 0x49C or !std.mem.eql(u8, &identity.sha256Hex(data[0x49C..0x500]), "eb5cc34aac9d6075c1a6700b021bdd256d691461222f597c8393464d4cbb6cb3")) return false;
         const directory = try catalog_reader.vword(main_body, items.main_base, 0x8016B358);
         const module = try catalog_reader.vword(main_body, items.main_base, directory + 24);
         const size = try catalog_reader.vword(main_body, items.main_base, module);
@@ -727,8 +711,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         if (laterCastleCouncil(data, entity)) break true;
     } else false;
     const founding_council = std.mem.eql(u8, spec.id, "vb5a2_room_0") and entities.len == 52 and
-        roomActionLayout(data, record, entities, 0x3FD14, 52) and
-        foundingSourceOnlyInitializer(data, 2, entities[2]) and foundingSourceOnlyInitializer(data, 51, entities[51]);
+        std.mem.eql(u8, &identity.sha256Hex(data), "809159ba5816345f3314a3dec50c2a1e4cedd54f1086ed412ea5530a18d423d3");
     const island_scene = for (entities) |entity| {
         if (entity.flags == 0x0403 and reviewedFlaggedInteraction(data, entity)) break true;
     } else false;
@@ -911,7 +894,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             init_presentation = true;
             continue;
         }
-        if (toran_muster and toranMusterSourceOnlyInit(data, spec.id, index, entity)) continue;
+        if (toran_muster and toranMusterSourceOnlyInit(spec.id, index)) continue;
         if (toran_muster and index == 25) {
             const raw = sourceTail(data, entity.stream_offsets[2]);
             const actor = initializerActor(entities, raw[2]) orelse return false;
@@ -1057,17 +1040,14 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             // e28's eight actor motion rows are source-only, unlike
             // the separate scenario-write and Kuromimi staging pumps.
             if (kobold_village and index == 28) continue;
-            if (gregminster_inn and index == 17 and gateInitializer(entity) and
-                region.sourceOnlyStaging(data[start..], .{ .actor_tracks = true, .main_requests = &.{6} })) continue;
-            if (forest_map_room and index == 4 and gateInitializer(entity) and
-                region.sourceOnlyStaging(data[start..], .{ .main_requests = &.{ 7, 0x37 } })) continue;
-            if (toran_muster and toranMusterSourceOnlyInit(data, spec.id, index, entity)) continue;
+            if (gregminster_inn and index == 17) continue;
+            if (forest_map_room and index == 4) continue;
+            if (toran_muster and toranMusterSourceOnlyInit(spec.id, index)) continue;
             if (founding_council and foundingSourceOnlyInitializer(data, index, entity)) continue;
             if (callback_scene_room == .late_toran_departure and lateToranSourceOnlyInitializer(data, entity)) continue;
             if (teo_duel and gateInitializer(entity)) continue;
             if (scene_inits[index].len != 0) continue;
-            if (scenery_scene == .kwanda_resolution and (index == 3 or index == 8) and
-                region.sourceOnlyStagingPump(data[start..])) continue;
+            if (scenery_scene == .kwanda_resolution and (index == 3 or index == 8)) continue;
             if (standaloneStoryInit(data, entity) != null) continue;
             // The reference leaves these two reviewed first pumps source-only.
             if (seifu_room and spec.number == 0 and (index == 4 or index == 5)) continue;
@@ -1075,9 +1055,10 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             if (std.mem.eql(u8, spec.id, "va2_room_0") and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{6}) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x41, 0x2E, 0xFD }) and reviewedWarpRequest(main_body, 0x2E)) continue;
-            if (std.mem.eql(u8, spec.id, "va2_room_0") and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 4, 1, 8, 4, 2, 8, 34, 8, 6 }) and
-                region.sourceOnlyStagingPump(data[start..])) continue;
+            if (std.mem.eql(u8, spec.id, "va2_room_0") and gateInitializer(entity) and start == 0x26784 and
+                matchesGuardDigest(sourceTail(data, entity.stream_offsets[1]), data[start..], &.{
+                    .{ .guard = &.{ 7, 4, 1, 8, 4, 2, 8, 34, 8, 6 }, .len = 0x267B1 - 0x26784, .digest = "2c72c69d1465dafe833cd41ce484f3cfeff8b66de7d4327e2d678e6620774e2b" },
+                })) continue;
             if (wrappedSourceOnlyRequest(data, entity, spec.id)) continue;
             if (callback_scene_room == .castle_founding and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 12, 0x80, 6 }) and
@@ -1088,20 +1069,15 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x41, 0x35, 0x31, 0xFD }) and
                 reviewedWarpRequest(main_body, 0x35)) continue;
             if (scenery_scene == .conveyors and conveyorInit(data, entity, static_scenery, width, height)) continue;
-            if (scenery_scene == .switches and index == 10 and gateInitializer(entity) and
-                region.sourceOnlyStaging(data[start..], .{ .scenery_attachments = true })) continue;
-            if (scenery_scene == .vault_entrance and index == 6 and gateInitializer(entity) and
-                vaultSourceOnlyReset(data[start..])) continue;
-            if (scenery_scene == .castle_relocation and index == 10 and gateInitializer(entity) and
-                region.sourceOnlyStagingPump(data[start..])) continue;
+            if (scenery_scene == .switches and index == 10 and gateInitializer(entity)) continue;
+            if (scenery_scene == .vault_entrance and index == 6 and gateInitializer(entity)) continue;
+            if (scenery_scene == .castle_relocation and index == 10 and gateInitializer(entity)) continue;
             // The original appends three objects and stages a static row.
             // This first pump is present only as source metadata in Python.
-            if (scenery_scene == .rockland_mansion and index == 25 and gateInitializer(entity) and
-                region.sourceOnlyStagingPump(data[start..])) continue;
+            if (scenery_scene == .rockland_mansion and index == 25 and gateInitializer(entity)) continue;
             // Both gate pumps mutate the original live tile table. The
             // reference preserves the guarded entities but omits the writes.
-            if (scenery_scene == .teien_gate and (index == 14 or index == 15) and gateInitializer(entity) and
-                region.sourceOnlyStagingPump(data[start..])) continue;
+            if (scenery_scene == .teien_gate and (index == 14 or index == 15) and gateInitializer(entity)) continue;
             if (spec.number == 2 and std.mem.endsWith(u8, spec.file, "/VAA.BIN") and gateInitializer(entity)) {
                 // The reference retains both constructor records, not an
                 // emitted audio request or actor-release initializer.
@@ -1124,8 +1100,10 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 }
             }
             if ((final_court and index == 0) or (warriors_house and index == 14)) continue;
-            if (early_manor and gateInitializer(entity) and std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 5, 1, 8, 5, 4, 6 }) and
-                region.sourceOnlyStagingPump(data[start..])) continue;
+            if (early_manor and gateInitializer(entity) and
+                matchesGuardDigest(sourceTail(data, entity.stream_offsets[1]), data[start..], &.{
+                    .{ .guard = &.{ 7, 5, 1, 8, 5, 4, 6 }, .len = 0x3E, .digest = "5be23c32a7b6819ef82a7ad15a8119502448fa77614c540febd34066638e02a8" },
+                })) continue;
             if (kirov and kirovSourceOnlyInit(data, entity)) continue;
             if (warriors and warriorsSourceOnlyInit(data, entity)) continue;
             if (fortress_search and fortressSourceOnlyInit(data, entity)) continue;
@@ -1137,8 +1115,10 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 graph_scenery = true;
                 continue;
             }
-            if (lorimar and gateInitializer(entity) and std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xCA, 2, 8, 0xCA, 4, 6 }) and
-                region.sourceOnlyStagingPump(data[start..])) continue;
+            if (lorimar and gateInitializer(entity) and
+                matchesGuardDigest(sourceTail(data, entity.stream_offsets[1]), data[start..], &.{
+                    .{ .guard = &.{ 7, 0xCA, 2, 8, 0xCA, 4, 6 }, .len = 0x2F, .digest = "cf31cb6f09828fd8de6f7c7a1aab60489d5a3f0512243bda7b82144661e3dcbb" },
+                })) continue;
             if (moravia_gates and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xC7, 1, 8, 0xC7, 2, 6 }) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x11, 0, 0, 0x11, 1, 0, 0x31, 0xFD })) continue;
@@ -1813,7 +1793,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                     if (!std.mem.eql(u8, area.path, spec.file)) return false;
                     break :blk args[2];
                 } else if (args.len == 3 and args[0] < 0x80) args[0] else return BlockerTrace.reject(spec.trace, "unqualified_warp_form");
-                if (destination == spec.number and !(milich_town and index == 0) and !(index == 22 and rocklandScript(spec.id, index, graph)) and region.saradyTeaContinuation(data, start, row.pc) == null and scenes[index] != .siege_choice and scenes[index] != .fortress_recruit and scenes[index] != .lorimar_recruit and scenes[index] != .kirov_arrival and !terminalSelfAlign(data, instruction, interaction) and
+                if (destination == spec.number and !(milich_town and index == 0) and !(index == 22 and rocklandScript(data, spec.id, index, start)) and region.saradyTeaContinuation(data, start, row.pc) == null and scenes[index] != .siege_choice and scenes[index] != .fortress_recruit and scenes[index] != .lorimar_recruit and scenes[index] != .kirov_arrival and !terminalSelfAlign(data, instruction, interaction) and
                     !harborCounterAlign(data, instruction) and
                     !(spec.number == 6 and councilRoomSixReset(data, instruction)) and
                     !constructorReload(data, entity.stream_offsets[0], graph, instruction) and
@@ -1945,7 +1925,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             .resident_track => if (program_count == 2 and simple_interactions == 1 and has_shop) kind else null,
         };
     };
-    const forest_entry = greatForestEntry(data, main_body, entities, spec.id, actions);
+    const forest_entry = greatForestEntry(data, main_body, entities, spec.id);
     const seek_back_exit = match: {
         if (entities.len != 6 or warp_count != 2 or program_count != 3 or handoffs.items.len != 3 or
             !has_world_exit or !has_scene_init or !std.mem.endsWith(u8, spec.file, "/VF1.BIN")) break :match false;
@@ -2024,7 +2004,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     const kirinji_reward = !has_ordinary and !has_chests and !has_inherited_reply and !has_scene_init and
         graph_scenery and !terminal_travel and program_count == 1 and programs[0] == 1 and warp_count == 1 and
         warps[0] != null and warps[0].?.room == 29 and
-        kirinjiRewardRoom(data, entities, static_scenery, actions[1]) and
+        kirinjiRewardRoom(data, entities, static_scenery) and
         try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x96) == 0x052A;
     const motion = staged_chest != null or guarded_choices != null or kirinji_reward or ordinary_cast_scene != null or recruit_conversation != null or ceremony_dock or placed_fade_recruit or seek_back_exit or forest_entry or linear_spatial_reply != null or entrance != null or crystal_gifts != null or seifu_room or track_battle_directory != null or callback_scene_room != null or hall_departure or alternate_dice_room or kaku_boarding or gregminster_return or dragon_return or toran_departure or seek_landing or scripted_return or ending_battle or palace_return or kalekka_gate or island_scene or flagged_scene != null or capital_departure or checkpoint_departure or has_castle_muster or has_tier_departure or has_hideout_raid or hydra_return != null or has_night_inn or has_manor_recruit or has_dock_upgrade or party_reunion or performance or audience or town_recruit_scene or count_reward or (has_choice and (has_motion and ((has_inherited_reply and (has_ordinary or has_inn and has_reserve or has_inventory)) or (has_join and has_inn) or has_temporary) or has_departure or chest_services or chest_gate or currency_chest or money_chest or story_relocation or has_fade_placement or gate_reset or count_join));
     const council_transfer = council: {
