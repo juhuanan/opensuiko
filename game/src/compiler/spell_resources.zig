@@ -2,6 +2,7 @@
 //! resolve MAIN.EXE effect callbacks or compose a runtime atlas.
 const std = @import("std");
 const lzss = @import("lzss.zig");
+const ps1_color = @import("ps1_color.zig");
 
 pub const source_path = "DATA/00_INIT/BATTLE.BIN";
 const load_base: u32 = 0x800AA000;
@@ -193,7 +194,7 @@ pub fn decode(arena: std.mem.Allocator, data: []const u8) !Archive {
 pub const Image = struct { width: usize, height: usize, pixels: [][4]u8 };
 
 fn rgbChannel(word_value: u16, shift: u4) u8 {
-    return @intCast(((word_value >> shift) & 31) * 255 / 31);
+    return ps1_color.channel5(word_value, shift);
 }
 
 /// Same scope as Python entry_image: an indexed4 crop, not blend/effect

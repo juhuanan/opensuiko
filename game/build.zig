@@ -572,6 +572,7 @@ pub fn build(b: *std.Build) !void {
     r.addTests(compiler_tests, &.{
         "src/compiler/cli_paths.zig",
         "src/compiler/rgba_png.zig",
+        "src/compiler/ps1_color.zig",
         "src/compiler/japanese_dialogue.zig",
         "src/compiler/ps1_release.zig",
         "src/compiler/new_game_seed.zig",

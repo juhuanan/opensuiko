@@ -4,6 +4,7 @@ const std = @import("std");
 const catalog = @import("catalog.zig");
 const duels = @import("duels.zig");
 const lzss = @import("lzss.zig");
+const ps1_color = @import("ps1_color.zig");
 const Pixel = @import("rgba_png.zig").Pixel;
 
 pub const pose_width = 112;
@@ -67,12 +68,8 @@ pub fn loadPages(art: *FamilyArt, io: std.Io, allocator: std.mem.Allocator, imag
 }
 
 fn rgba(word: u16, visible: bool) Pixel {
-    return .{
-        @intCast((word & 31) * 255 / 31),
-        @intCast(((word >> 5) & 31) * 255 / 31),
-        @intCast(((word >> 10) & 31) * 255 / 31),
-        if (visible) 255 else 0,
-    };
+    const c = ps1_color.rgb(word);
+    return .{ c[0], c[1], c[2], if (visible) 255 else 0 };
 }
 
 const Piece = struct {

@@ -3,6 +3,7 @@
 const std = @import("std");
 const maps = @import("world_maps.zig");
 const png = @import("rgba_png.zig");
+const ps1_color = @import("ps1_color.zig");
 
 const Pixel = png.Pixel;
 pub const Tile = [maps.cell_pixels][maps.cell_pixels]Pixel;
@@ -55,12 +56,7 @@ pub const Image = struct {
 pub const ZeroColor = enum { draw_black, skip_zero };
 
 pub fn pixel555(word: u16, zero: ZeroColor) Pixel {
-    return .{
-        @intCast((word & 31) * 255 / 31),
-        @intCast(((word >> 5) & 31) * 255 / 31),
-        @intCast(((word >> 10) & 31) * 255 / 31),
-        if (word == 0 and zero == .skip_zero) 0 else 255,
-    };
+    return ps1_color.pixelWithZero(word, zero == .draw_black);
 }
 
 pub fn terrainTile(map: maps.Map, code: maps.TileCode, zero: ZeroColor) Tile {

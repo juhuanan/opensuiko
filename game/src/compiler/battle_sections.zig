@@ -28,6 +28,7 @@
 
 const std = @import("std");
 const catalog = @import("catalog.zig");
+const ps1_color = @import("ps1_color.zig");
 const actor_script = @import("actor_script.zig");
 const lzss = @import("lzss.zig");
 
@@ -205,10 +206,7 @@ fn readLayout(arena: std.mem.Allocator, data: []const u8, header: Header, base: 
 }
 
 fn rgb555(word: u16) [3]u8 {
-    const r: u8 = @intCast(((word & 0x1F) * 255) / 31);
-    const g: u8 = @intCast((((word >> 5) & 0x1F) * 255) / 31);
-    const b: u8 = @intCast((((word >> 10) & 0x1F) * 255) / 31);
-    return .{ r, g, b };
+    return ps1_color.rgb(word);
 }
 
 fn decodeBlob(arena: std.mem.Allocator, data: []const u8, offset: usize) !Blob {

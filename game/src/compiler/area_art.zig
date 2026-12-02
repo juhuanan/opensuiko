@@ -8,6 +8,7 @@ const std = @import("std");
 const collision = @import("field_collision.zig");
 const lzss = @import("lzss.zig");
 const png = @import("rgba_png.zig");
+const ps1_color = @import("ps1_color.zig");
 const ps1_reader = @import("ps1_reader.zig");
 const region = @import("region.zig");
 const vram_mod = @import("psx_vram.zig");
@@ -210,12 +211,7 @@ pub const RectPacker = struct {
 };
 
 pub fn rgb555Pixel(word: u16, semi_transparent: bool) Pixel {
-    if (word == 0) return .{ 0, 0, 0, 0 };
-    const r: u8 = @intCast((word & 0x1F) * 255 / 31);
-    const g: u8 = @intCast(((word >> 5) & 0x1F) * 255 / 31);
-    const b: u8 = @intCast(((word >> 10) & 0x1F) * 255 / 31);
-    const a: u8 = if (semi_transparent and (word & 0x8000 != 0)) 128 else 255;
-    return .{ r, g, b, a };
+    return ps1_color.rgba(word, semi_transparent);
 }
 
 const readU16 = ps1_reader.readU16;

@@ -9,6 +9,7 @@
 const std = @import("std");
 const area_art = @import("area_art.zig");
 const lzss = @import("lzss.zig");
+const ps1_color = @import("ps1_color.zig");
 const ps1_reader = @import("ps1_reader.zig");
 
 pub const main_base: u32 = 0x800C0800;
@@ -333,10 +334,7 @@ pub fn groundMesh(allocator: std.mem.Allocator, data: []const u8, directory: usi
 }
 
 fn rgb555Opaque(word: u16) area_art.Pixel {
-    const r: u8 = @intCast((word & 0x1F) * 255 / 31);
-    const g: u8 = @intCast(((word >> 5) & 0x1F) * 255 / 31);
-    const b: u8 = @intCast(((word >> 10) & 0x1F) * 255 / 31);
-    return .{ r, g, b, 255 };
+    return ps1_color.opaquePixel(word);
 }
 
 const GroundResources = struct {
