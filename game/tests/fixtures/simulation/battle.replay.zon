@@ -12,6 +12,7 @@
             .input = .{ .menu = .{ .field = .{ .direction = .right } } },
             .checkpoint = "encounter_admitted",
         },
+        .{ .ticks = 82, .checkpoint = "combat_ready" },
         .{ .input = .{ .combat = .{ .confirm = true } }, .checkpoint = "attack_target" },
         .{ .input = .{ .combat = .{ .confirm = true } }, .checkpoint = "round_confirmation" },
         .{ .input = .{ .combat = .{ .confirm = true } }, .checkpoint = "round_committed" },
