@@ -979,6 +979,9 @@ pub fn replayNewGameThroughCredits() !void {
     try finishBattleWithInput(&state, .travel);
     _ = try drainFieldEvent(&state, &.{});
     try finishFieldOrEncountersUntilRoom(allocator, &state, &.{
+        // Enter the mansion again so its guard initializer reads the post-battle flag.
+        .{ .want = "vb3_room_0", .x = 360, .y = 344 },
+        .{ .want = "vb3_room_5", .x = 400, .y = 160 },
         .{ .want = "vb3_room_7", .x = 72, .y = 56 },
         .{ .want = "vb3_room_9", .x = 376, .y = 152 },
     }, .retreat);
