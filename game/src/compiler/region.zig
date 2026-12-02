@@ -493,7 +493,7 @@ fn appendFieldSuccessors(allocator: std.mem.Allocator, data: []const u8, row: Ev
 
 /// Compiling a callback requires its effect. A source trace can also follow a
 /// native handler whose cursor advance alone has been verified.
-fn readFieldInstruction(data: []const u8, pc: usize, purpose: enum { compile, trace }) !FieldInstruction {
+pub fn readFieldInstruction(data: []const u8, pc: usize, purpose: enum { compile, trace }) !FieldInstruction {
     if (pc >= data.len) return error.FieldBranchOutsideSource;
     const op = data[pc];
     const tail = data[pc + 1 ..];
@@ -827,7 +827,8 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
         },
         0x1b => blk: {
             if (first != 0x27bdffe0 or !body.returns(0x90) or body.word(0x78) != 0x8c620064) return null;
-            if (body.scratchAddress(0x10) != 0x800a108c) kind = null;
+            // The relocated handler uploads a single palette row.
+            if (body.word(0x60) != 0x34020100 or body.word(0x68) != 0x34020001 or body.word(0x80) != 0x0040f809) kind = null;
             break :blk body.cursorUpdates(0x14, 0x50, 1);
         },
         0x1c => if (first == 0x27bdffc0 and body.returns(0x1aec) and body.phaseTable(0x338, 0x1af4))

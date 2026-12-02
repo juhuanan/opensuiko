@@ -117,7 +117,7 @@ pub fn fromPacket(allocator: std.mem.Allocator, packet_allocator: std.mem.Alloca
             break :guarded false;
         };
         if (with_tracks or guarded_init) {
-            try validateActorTracks(room);
+            try validateActorTracks(room, with_tracks);
         }
         const dialogue = room.dialogue orelse empty_dialogue;
         if (dialogue.usesPartySchema() and
@@ -372,9 +372,12 @@ fn compileRoomActors(allocator: std.mem.Allocator, room: BattleRooms.Room) !stru
     return .{ .animations = animations, .packet = packet };
 }
 
-fn validateActorTracks(room: BattleRooms.Room) !void {
+fn validateActorTracks(room: BattleRooms.Room, with_tracks: bool) !void {
     for (room.content.programs) |program| for (program.commands, 0..) |command, i| {
         const initializer = room.content.actorInitialization(program);
+        // A guarded initializer requires actor validation even in a room
+        // whose ordinary programs use residents without movement tracks.
+        if (!initializer and !with_tracks) continue;
         if (initializer and command.kind == .actor_transition and std.mem.eql(u8, command.actor.?, "hero")) continue;
         if (command.kind != .spawn_actor and command.kind != .place_actor and command.kind != .release_actor and
             !(initializer and (command.kind == .actor_transition or command.kind == .actor_motion))) continue;
@@ -477,6 +480,7 @@ fn validateProgram(content: runtime.Content, program: runtime.Program, dialogue:
                     continue;
                 },
                 .set_camera, .set_hero_display => continue,
+                .world_mode => if (command.togglesInitializerStoryBit()) continue else return error.UnsupportedBattleFieldCommand,
                 .place_actor, .place_hero, .actor_transition, .actor_motion => {
                     if (!content.actorInitialization(program)) return error.UnsupportedBattleFieldCommand;
                     continue;

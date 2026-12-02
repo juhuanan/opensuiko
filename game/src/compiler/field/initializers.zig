@@ -53,32 +53,43 @@ const sourceTail = common_mod.sourceTail;
 const storyFlagEdit = common_mod.storyFlagEdit;
 const toranFacing = common_mod.toranFacing;
 const toranNightActor = common_mod.toranNightActor;
-const matchesGuardDigest = common_mod.matchesGuardDigest;
-const matchesGuardRaw = common_mod.matchesGuardRaw;
 const startsWithAny = common_mod.startsWithAny;
 
-pub fn kirovSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
-    if (!gateInitializer(entity)) return false;
-    return matchesGuardDigest(sourceTail(data, entity.stream_offsets[1]), sourceTail(data, entity.stream_offsets[2]), &.{
-        .{ .guard = &.{ 7, 0xCB, 0x10, 8, 0xCC, 4, 6 }, .len = 0x56, .digest = "e00b81c161d43a16c4bdd169853155b40e9a152157eda9067562e495d4a7df6a" },
-        .{ .guard = &.{ 7, 0xCB, 0x40, 8, 0xCC, 4, 6 }, .len = 0x76, .digest = "02080baecf040737cdf2323d4ee2a9f403935524da8d6b9402cf2d2e3fcd6a22" },
-        .{ .guard = &.{ 7, 0xCA, 2, 8, 0xCB, 1, 6 }, .len = 0x2B, .digest = "11dbb1b25aeb2037b6ab35ee3eaedae46bae07ca66df0a65396368438b2aa52f" },
-    });
+// These opcodes select or position presentation state. An initializer
+// with gameplay instructions must go through the normal lowering path.
+fn stagingInstruction(instruction: region.FieldInstruction) bool {
+    const args = instruction.row.operands;
+    return switch (instruction.row.op) {
+        7 => args[1] <= 6, // Descriptor display
+        0x08, 0x0A, 0x26 => true, // Camera scroll and timers
+        0x0F, 0x11, 0x32, 0x33, 0x34, 0x39, 0x3A, 0x3E, 0x40, 0x41, 0x4D => true,
+        0x3D => instruction.callback == .cursor_only,
+        else => false,
+    };
 }
 
-pub fn warriorsSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
-    if (!gateInitializer(entity)) return false;
-    const guard = sourceTail(data, entity.stream_offsets[1]);
-    const action = sourceTail(data, entity.stream_offsets[2]);
-    if (std.mem.startsWith(u8, guard, &.{ 7, 0xDD, 0x80, 6 }))
-        return std.mem.startsWith(u8, action, &.{ 0x30, 0x29, 0xDD, 0x80, 0x41, 0x19, 0x31, 0xFD });
-    if (!std.mem.startsWith(u8, guard, &.{ 7, 0xCE, 1, 8, 0xCE, 4 })) return false;
-    for ([_][]const u8{ &.{ 7, 0xDD, 0x20, 6 }, &.{ 7, 0xDD, 0x10, 8, 0xDD, 0x20, 6 }, &.{ 7, 0xDD, 8, 8, 0xDD, 0x10, 6 } }, [_]u8{ 14, 13, 12 }) |tail, slot| {
-        if (std.mem.startsWith(u8, guard[6..], tail))
-            return std.mem.startsWith(u8, action, &.{ 0x30, 0x3D, 0x1B, 10, slot, 0x31, 0xFD });
+pub fn presentationOnlyInitializer(data: []const u8, entity: region.Entity) bool {
+    const initializer = gateInitializer(entity);
+    const track = entity.flags == 0 and entity.id == 0 and entity.stream_offsets[0] == null;
+    if ((!initializer and !track) or entity.stream_offsets[1] == null) return false;
+    // An input-triggered track belongs to ordinary lowering. Only
+    // automatic coordinate-triggered tracks serve as setup here.
+    if (!initializer) {
+        const guard = sourceTail(data, entity.stream_offsets[1]);
+        if (guard.len < 7 or guard[0] != 0x0B or guard[3] != 0x0C or guard[6] != 6) return false;
     }
-    return std.mem.startsWith(u8, guard[6..], &.{ 8, 0xDD, 8, 6 }) and
-        std.mem.startsWith(u8, action, &.{ 0x30, 9, 0xDD, 8, 0x3D, 0x1B, 10, 12, 0x31, 0xFD });
+    var pc = entity.stream_offsets[2] orelse return false;
+    for (0..128) |_| {
+        const row = region.readFieldInstruction(data, pc, .compile) catch return false;
+        if (!initializer and row.row.op != 0x32 and row.row.op != 0x33 and row.row.op != 0xFD) return false;
+        switch (row.row.op) {
+            0xFD => return true,
+            0x30, 0x31 => {},
+            else => if (!stagingInstruction(row)) return false,
+        }
+        pc = row.end;
+    }
+    return false;
 }
 
 pub fn castleClutInit(data: []const u8, entity: region.Entity) ?usize {
@@ -106,50 +117,8 @@ pub fn lorimarGateStage(data: []const u8, entity: region.Entity, count: usize, w
     return swap.body[6..8];
 }
 
-pub fn fortressSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
-    return gateInitializer(entity) and
-        std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xD1, 2, 8, 0xD0, 0x10, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0x30, 0x11, 2, 3, 0x11, 4, 1, 0x31, 0xFD });
-}
-
-pub fn scoutingSourceOnly(data: []const u8, entity: region.Entity) bool {
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    const guard = sourceTail(data, entity.stream_offsets[1]);
-    if (gateInitializer(entity)) {
-        return matchesGuardDigest(guard, raw, &.{
-            .{ .guard = &.{ 7, 0xC6, 4, 8, 0xC6, 2, 8, 0xC6, 8, 6 }, .len = 0x53, .digest = "ce3de83e879dd194a413add3f4aa44138a8d90485beff250557f7befba0a0bf9" },
-        }) or matchesGuardRaw(guard, raw, &.{
-            .{ .guard = &.{ 7, 0xC6, 1, 8, 0xC6, 2, 6 }, .raw = &.{ 0x30, 7, 8, 1, 0xFE, 7, 8, 2, 0xFE, 7, 9, 1, 0xFE, 7, 9, 2, 0xFE, 0x31, 0xFD } },
-        });
-    }
-    return entity.flags == 0 and entity.id == 0 and startsWithAny(raw, &.{
-        &.{ 0x32, 0x80, 1, 2, 5, 0x33, 0xFD },
-        &.{ 0x32, 0x80, 3, 4, 5, 0x33, 0xFD },
-    });
-}
-
 pub fn siegeInitGuard(guard: []const u8) bool {
     return std.mem.startsWith(u8, guard, &.{ 7, 0xD3, 8, 8, 0xD3, 0x10, 6 });
-}
-
-pub fn lateToranSourceOnlyInitializer(data: []const u8, entity: region.Entity) bool {
-    if (!gateInitializer(entity)) return false;
-    return matchesGuardRaw(sourceTail(data, entity.stream_offsets[1]), sourceTail(data, entity.stream_offsets[2]), &.{
-        .{ .guard = &.{ 7, 0xC3, 8, 8, 0xE6, 0x80, 6 }, .raw = &.{ 0x30, 7, 2, 1, 0xFE, 7, 2, 2, 0xFE, 0x31, 0xFD } },
-        .{ .guard = &.{ 7, 30, 0x80, 8, 31, 1, 6 }, .raw = &.{ 0x30, 0x3A, 0x80, 0x26, 4, 0, 0x3A, 0, 0x3A, 1, 0x3A, 2, 7, 3, 1, 23, 7, 3, 2, 8, 7, 4, 1, 19, 7, 4, 2, 13, 7, 5, 1, 27, 7, 5, 2, 13, 0x31, 0xFD } },
-    });
-}
-
-pub fn castleBattleSourceOnlyInitializer(data: []const u8, entity: region.Entity) bool {
-    if (!gateInitializer(entity)) return false;
-    const guard = sourceTail(data, entity.stream_offsets[1]);
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    return matchesGuardDigest(guard, raw, &.{
-        .{ .guard = &.{ 7, 0xD6, 8, 8, 0xD6, 0x10, 6 }, .len = 0x5F, .digest = "6d3ce553dbdf6934d38efbba1de5a5c478418f01aa55385ba2f6e7995dba5f13" },
-        .{ .guard = &.{ 7, 0xD6, 8, 8, 0xD6, 0x20, 6 }, .len = 0x1C, .digest = "cb2d94730507302aad2982187433139c2352b41286954eca5985e6baad397e85" },
-    }) or matchesGuardRaw(guard, raw, &.{
-        .{ .guard = &.{ 7, 0xD6, 0x20, 8, 0xD6, 0x10, 0x0B, 28, 28, 0x0C, 19, 19, 6 }, .raw = &.{ 0x42, 0x18, 0xFD } },
-    });
 }
 
 pub fn graphStageStream(data: []const u8, entity: region.Entity, count: usize) ?[]const u8 {
@@ -189,23 +158,6 @@ pub fn standaloneStoryInit(data: []const u8, entity: region.Entity) ?[2]u8 {
         if (std.mem.eql(u8, raw[1..3], &flag)) return flag;
     }
     return null;
-}
-
-// The reference retains these coordinate-gated pumps as source-only:
-// their staged actors/scenery are not projected as runtime effects.
-pub fn coordinateSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
-    if (!gateInitializer(entity)) return false;
-    const guard = sourceTail(data, entity.stream_offsets[1]);
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    return matchesGuardRaw(guard, raw, &.{
-        .{ .guard = &.{ 7, 0xD6, 0x20, 8, 0xD6, 0x10, 0x0B, 20, 20, 0x0C, 24, 24, 6 }, .raw = &.{ 0x42, 0x18, 0xFD } },
-    }) or matchesGuardDigest(guard, raw, &.{
-        .{ .guard = &.{ 7, 3, 0x20, 0x0B, 31, 31, 0x0C, 23, 23, 8, 3, 0x80, 6 }, .len = 0x2D, .digest = "1ff6c988727871bfe6161c6a4ae658a080a2e31a281426b01f134fa84508b3c8" },
-        .{ .guard = &.{ 7, 3, 0x20, 0x0B, 27, 27, 0x0C, 29, 29, 8, 4, 1, 6 }, .len = 0x2B, .digest = "5ef7d0970475a38ea3f379841df67eac7749090d2ce5e7afd640cad89bd47d35" },
-        .{ .guard = &.{ 7, 3, 0x20, 0x0B, 27, 27, 0x0C, 27, 27, 8, 4, 1, 6 }, .len = 0x3B, .digest = "84c01911a6e5d636124763d88d250a99d0fb6b5ff0f9416056d7aa1d60143788" },
-        .{ .guard = &.{ 0x0B, 23, 23, 0x0C, 38, 38, 8, 8, 8, 6 }, .len = 0x51, .digest = "882a8a9fe2804ce3b4883581046d46d03d231da4dc4b2f659e1c79b6310474a9" },
-        .{ .guard = &.{ 0x0B, 255, 255, 0x0C, 28, 28, 8, 8, 8, 6 }, .len = 0x29, .digest = "85002a7d8d03455aa4d82ec0c6af4276c6c73e88a526f814cfb6cb7b36acff57" },
-    });
 }
 
 pub fn graphSceneryRelocation(data: []const u8, entities: []const region.Entity, section: usize, count: usize) !?SceneryRelocation {
@@ -411,15 +363,17 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
         return result;
     }
     var g: usize = 0;
-    if (scenery != null and guard.len >= 7 and guard[0] == 0x0B and guard[3] == 0x0C and
-        guard[1] <= guard[2] and guard[2] < width and guard[4] <= guard[5] and guard[5] < height) g = 6;
-    while (g < guard.len and (guard[g] == 7 or guard[g] == 8)) : (g += 3) {
-        if (g >= 24 or guard.len - g < 3 or guard[g + 2] == 0) return null;
+    while (g < guard.len and guard[g] != 6) {
+        const count: usize = switch (guard[g]) {
+            7, 8, 0x0B, 0x0C => 3,
+            0x10, 0x11 => 2,
+            0x0F => if (conditional_staging) 2 else return null,
+            else => return null,
+        };
+        if (g >= 48 or guard.len - g < count) return null;
+        g += count;
     }
-    if (conditional_staging) {
-        while (guard.len - g >= 2 and guard[g] == 0x0F and g < 24) : (g += 2) {}
-    }
-    if (g >= guard.len or guard[g] != 6) return null;
+    if (g >= guard.len) return null;
     if (std.mem.startsWith(u8, raw, &.{ 0x30, 0x42, 0x11, 0x31, 0xFD })) {
         const dispatch = try catalog_reader.vword(main_body, items.main_base, 0x800C1B04);
         if (dispatch != 0x80141AF8 or !callbackWords(main_body, 0x80141AF8 - items.main_base, &.{
@@ -429,19 +383,17 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
         try result.effects.append(allocator, .{ .story = .{ .set = true, .index = 38, .mask = 2 } });
         return result;
     }
-    if (raw.len < 3 or raw[0] != 0x30) return null;
+    if (raw.len < 3 or (raw[0] != 0x30 and raw[0] != 0x42)) return null;
     var result: InitEffects = .{};
     var accepted = false;
-    var parks_actor = false;
     defer if (!accepted) result.effects.deinit(allocator);
-    var cursor: usize = 1;
+    var cursor: usize = @intFromBool(raw[0] == 0x30);
     while (cursor < raw.len and result.effects.items.len < 61) {
-        if (std.mem.startsWith(u8, raw[cursor..], &.{ 0x31, 0xFD }) or
+        if (raw[cursor] == 0xFD or std.mem.startsWith(u8, raw[cursor..], &.{ 0x31, 0xFD }) or
             (raw.len - cursor >= 5 and raw[cursor] == 0x31 and raw[cursor + 1] == 9 and raw[cursor + 3] != 0 and raw[cursor + 4] == 0xFD) or
             (scenery != null and std.mem.startsWith(u8, raw[cursor..], &.{ 0x31, 0, 0x17, 3, 0x12, 1, 6 })))
         {
             if (result.effects.items.len == 0) return null;
-            if (parks_actor and result.positioned.count() == 0 and !conditional_staging) return null;
             accepted = true;
             return result;
         }
@@ -462,10 +414,28 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
                 continue;
             }
         }
+        const row = region.readFieldInstruction(data, entity.stream_offsets[2].? + cursor, .compile) catch return null;
+        const args = row.row.operands;
+        if (row.row.op == 0x42 and (args[0] == 0 or args[0] == 0x18)) {
+            const dispatch = try catalog_reader.vword(main_body, items.main_base, 0x800C1AC0 + 4 * @as(u32, args[0]));
+            if (dispatch != @as(u32, if (args[0] == 0) 0x8014184C else 0x80141BC8)) return null;
+            try result.effects.append(allocator, .{ .world_mode = args[0] });
+            cursor += 1 + args.len;
+            continue;
+        }
+        // Let the implemented placement, facing and camera paths handle
+        // their instructions first. Other visual operations have no IR.
+        if (stagingInstruction(row) and switch (row.row.op) {
+            7 => args[1] >= 3,
+            0x11, 0x26, 0x3A => false,
+            else => true,
+        }) {
+            cursor += 1 + args.len;
+            continue;
+        }
         if (raw.len - cursor >= 2 and raw[cursor] == 0x3A) {
             const i = initializerActor(entities, raw[cursor + 1]) orelse return null;
             const guarded = !std.mem.startsWith(u8, sourceTail(data, entities[i].stream_offsets[0]), &.{6});
-            if (!conditional_staging and (entities[i].flags & 4 != 0 or guarded)) return null;
             result.positioned.unset(i);
             try result.effects.append(allocator, .{ .actor_park = .{ .entity = @intCast(i), .if_constructed = guarded } });
             try result.effects.append(allocator, .{ .actor_motion = .{ .entity = @intCast(i), .increment = 0, .if_constructed = guarded } });
@@ -476,8 +446,17 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
         if (raw.len - cursor < 3) return null;
         const op = raw[cursor];
         if (op == 9 or op == 0x29) {
-            if (raw[cursor + 2] == 0) return null;
-            try result.effects.append(allocator, .{ .story = .{ .set = op == 9, .index = raw[cursor + 1], .mask = raw[cursor + 2] } });
+            const edit: InitEffect = .{ .story = .{ .set = op == 9, .index = args[0], .mask = args[1] } };
+            if (edit.story.mask == 0) return null;
+            if (result.effects.items.len != 0) {
+                const prior = &result.effects.items[result.effects.items.len - 1];
+                if (prior.* == .story and prior.story.index == edit.story.index and prior.story.set == edit.story.set) {
+                    prior.story.mask |= edit.story.mask;
+                    cursor += 3;
+                    continue;
+                }
+            }
+            try result.effects.append(allocator, edit);
             cursor += 3;
             continue;
         }
@@ -532,8 +511,7 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
         }
         // FE/FE parks a live actor. It is not evidence of placement, and
         // a reserved constructor may be absent when the parking runs.
-        const parked = x == 0xFE and y == 0xFE;
-        parks_actor = parks_actor or parked;
+        const parked = x >= 0xFE and y >= 0xFE;
         // The council stages slot 1 below the walkable map. This is
         // presentation placement, not an arrival or navigation cell.
         const council_offstage = (entities.len == 8 or entities.len == 6) and
@@ -648,6 +626,7 @@ pub fn compileSceneInitializer(allocator: std.mem.Allocator, spec: RoomSpec, ent
     for (effects) |effect| {
         const row = switch (effect) {
             .story => |flag| try storyFlagEdit(allocator, if (flag.set) .set else .clear, flag.index, flag.mask),
+            .world_mode => |mode| CommandBuilder.from(.{ .kind = .world_mode, .code = mode }),
             .hero, .camera => |point| blk: {
                 var row = command(if (effect == .camera) .set_camera else if (spec.camera_transfer != null and spec.camera_transfer.?.pan != null) .set_hero_display else .place_hero);
                 row.set(.x, @intCast(point.x));
@@ -761,49 +740,6 @@ pub fn kasumiCastleBriefing(data: []const u8, start: usize) bool {
         std.mem.indexOf(u8, raw[0..@min(raw.len, 256)], &.{ 0x4B, 0, 23, 37 }) != null;
 }
 
-pub fn laterCastleSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
-    if (!gateInitializer(entity)) return false;
-    const guard = sourceTail(data, entity.stream_offsets[1]);
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    if (guard.len < 6 or guard[0] != 7 or guard[3] != 8) return false;
-    // The reference excludes these pumps: an unsupported guard, a cue,
-    // or parking alone with no verified visible placement.
-    if (guard[1] == 0x1E and startsWithAny(raw, &.{
-        &.{ 0x30, 7, 0x80, 1, 10, 7, 0x80, 2, 250 },
-        &.{ 0x30, 0x3A, 9, 0x31, 0xFD },
-        &.{ 0x30, 0x3A, 10, 0x31, 0xFD },
-    })) return true;
-    return matchesGuardRaw(guard, raw, &.{
-        .{ .guard = &.{ 7, 0xC5, 1, 8, 0xE7, 0x40, 0x0F, 6, 0x0F, 1 }, .raw = &.{ 0x30, 7 } },
-        .{ .guard = &.{ 7, 0xE7, 4, 8, 0xE7, 8, 6 }, .raw = &.{ 0x30, 0x41, 0x50, 7 } },
-        .{ .guard = &.{ 7, 0xC4, 4, 8, 0xE7, 1, 6 }, .raw = &.{ 0x30, 7, 2, 1, 0xFE, 7, 2, 2, 0xFE, 7, 3, 1, 0xFE, 7, 3, 2, 0xFE, 7, 4, 1, 0xFE, 7, 4, 2, 0xFE, 0x31, 0xFD } },
-        .{ .guard = &.{ 7, 0x1D, 16, 8, 0x1E, 2, 6 }, .raw = &.{ 0x30, 7, 0x80, 1, 31, 7, 0x80, 2, 13 } },
-        .{ .guard = &.{ 7, 0x18, 4, 8, 0x1E, 16, 6 }, .raw = &.{ 0x30, 7, 7, 1, 59, 7, 7, 2, 12 } },
-        .{ .guard = &.{ 7, 0x1F, 64, 8, 0x20, 1, 6 }, .raw = &.{ 0x30, 7, 7, 1, 59, 7, 7, 2, 13 } },
-        .{ .guard = &.{ 7, 0x20, 32, 8, 0x20, 128, 6 }, .raw = &.{ 0x30, 7, 7, 1, 60, 7, 7, 2, 13 } },
-        .{ .guard = &.{ 7, 0x20, 32, 8, 0x20, 128, 6 }, .raw = &.{ 0x30, 7, 9, 1, 60, 7, 9, 2, 13, 7, 9, 3, 0xF3 } },
-    });
-}
-
-/// The founding council's first two setup branches share the same action,
-/// but the reference does not construct these actors from either guard.
-pub fn foundingSourceOnlyInitializer(data: []const u8, index: usize, entity: region.Entity) bool {
-    if (!gateInitializer(entity)) return false;
-    const guard = sourceTail(data, entity.stream_offsets[1]);
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    return switch (index) {
-        2, 5 => entity.stream_offsets[2] == 0x3FD24 and
-            std.mem.startsWith(u8, guard, if (index == 2) &.{ 7, 12, 128, 8, 35, 2, 6 } else &.{ 7, 15, 2, 8, 20, 1, 0x0F, 2, 6 }) and
-            std.mem.startsWith(u8, raw, &.{ 0x30, 7, 0, 1, 43, 7, 0, 2, 31, 0x31, 0xFD }),
-        18 => entity.stream_offsets[2] == 0x3FEDC and
-            std.mem.startsWith(u8, guard, &.{ 7, 15, 4, 8, 15, 8, 6 }),
-        51 => entity.stream_offsets[2] == 0x40688 and
-            std.mem.startsWith(u8, guard, &.{ 0x10, 6, 7, 14, 32, 8, 19, 16, 6 }) and
-            std.mem.startsWith(u8, raw, &.{ 0x30, 0x3A, 2, 0x31, 0xFD }),
-        else => false,
-    };
-}
-
 pub fn addFoundingAuthored(allocator: std.mem.Allocator, data: []const u8, section: usize, spec: RoomSpec, init_order: usize, dialogue: *DialoguePool, anchors: *DialogueAnchors, population: *PopulationEntities, pop_programs: *PopulationPrograms, programs: *EventPrograms, story_indices: *[256]bool) !void {
     for ([_]bool{ spec.founding_overnight, spec.founding_prison_grants }, [_][]const u8{ "overnight", "rescue_council" }, 0..) |enabled, suffix, variant| {
         if (!enabled) continue;
@@ -913,16 +849,6 @@ pub fn townRehearsal(data: []const u8, entity: region.Entity) bool {
         std.mem.startsWith(u8, raw, &.{ 9, guard[4], guard[5], 0x4C, 2, 0, 0x0B });
 }
 
-pub fn townParkingOnly(data: []const u8, entities: []const region.Entity, entity: region.Entity) bool {
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    if (!gateInitializer(entity) or raw.len < 11 or
-        !std.mem.startsWith(u8, raw, &.{ 0x30, 7, raw[2], 1, 0xFE, 7, raw[2], 2, 0xFE, 0x31, 0xFD })) return false;
-    const index = initializerActor(entities, raw[2]) orelse return false;
-    const id = std.math.cast(u8, entities[index].id) orelse return false;
-    return std.mem.startsWith(u8, sourceTail(data, entities[index].stream_offsets[0]), &.{ 0x11, id, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 0x11, id });
-}
-
 pub fn fieldAudience(data: []const u8, entity: region.Entity) bool {
     const guard = sourceTail(data, entity.stream_offsets[1]);
     var raw = sourceTail(data, entity.stream_offsets[2]);
@@ -931,23 +857,6 @@ pub fn fieldAudience(data: []const u8, entity: region.Entity) bool {
     if (raw.len < 21 or raw[0] != 9 or raw[1] != guard[1] or raw[2] == 0 or
         raw[3] != 0x11 or raw[4] >= 0x40 or raw[5] > 3 or raw[6] != 0x10) return false;
     return std.mem.startsWith(u8, raw[9..], &.{ 0x11, 0x80, 0, 0x3B, 3, 8, 21, 17, 0x36, 0x33, 0x0B });
-}
-
-pub fn audienceSourceOnly(data: []const u8, entity: region.Entity) bool {
-    if (entity.x_half < 254 or entity.y_half < 254) return false;
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    return (entity.flags == 3 and entity.id != 0 and
-        std.mem.startsWith(u8, raw, &.{ 0x41, 6, 0x1F, 0xFF, 35, 0x41, 6, 0x1F, 0xFF, 17, 0x41, 6, 0x1F, 0xFF, 2, 0xFD })) or
-        (entity.flags == 2 and entity.id == 0 and std.mem.startsWith(u8, raw, &.{ 0x46, 0x43, 7, 0xFF, 0xFD }));
-}
-
-pub fn dockSourceOnlyInit(data: []const u8, entity: region.Entity) bool {
-    if (!gateInitializer(entity)) return false;
-    return startsWithAny(sourceTail(data, entity.stream_offsets[2]), &.{
-        &.{ 0x30, 0x40, 0xFE, 1, 32, 41, 0x0F, 0, 0x31, 0xFD },
-        &.{ 0x30, 0x40, 0xFE, 0, 32, 40, 0x0F, 1, 0x31, 0xFD },
-        &.{ 0x30, 7, 0x80, 1, 0xFF, 7, 0x80, 2, 0xFF, 0x26, 56, 7, 7, 0, 1, 52, 7, 0, 2, 21, 7, 7, 1, 72, 7, 7, 2, 34, 0x11, 7, 3, 7, 8, 1, 82, 7, 8, 2, 30, 0x31, 0xFD },
-    });
 }
 
 pub fn manorInnInitializer(data: []const u8, entity: region.Entity) bool {
@@ -959,26 +868,6 @@ pub fn manorInnInitializer(data: []const u8, entity: region.Entity) bool {
             12,   35, 0,    6,    12, 0x11, 0x80, 3, 0x11,
             3,    1,  0x31, 0xFD,
         });
-}
-
-pub fn hydraSourceOnly(data: []const u8, entity: region.Entity) bool {
-    if (!gateInitializer(entity)) return false;
-    return startsWithAny(sourceTail(data, entity.stream_offsets[2]), &.{
-        &.{ 0x30, 7, 7, 1, 19, 7, 7, 2, 29, 0x3A, 0, 0x31, 0xFD },
-        &.{
-            0x30, 0x26, 0, 18, 7,    0x80, 1,    19, 7, 0x80, 2,    35,   7, 7,  1, 19,
-            7,    7,    2, 29, 0x3A, 0,    7,    8,  1, 17,   7,    8,    2, 32, 7, 9,
-            1,    16,   7, 9,  2,    37,   0x4D, 3,  9, 2,    0x31, 0xFD,
-        },
-    });
-}
-
-pub fn hideoutSourceOnly(data: []const u8, entity: region.Entity) bool {
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    return (entity.flags == 3 and (entity.id == 145 or entity.id == 200) and entity.x_half == 254 and entity.y_half == 254 and
-        std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 0x0F, 35, 5, 6 }) and
-        std.mem.startsWith(u8, raw, &.{ 0x10, 37, 11, 0x11, 0x80, 0, 0x34, 2, 2, 2, 37, 11, 1, 2, 37, 11 })) or
-        (gateInitializer(entity) and std.mem.startsWith(u8, raw, &.{ 0x30, 7, 14, 1, 10, 7, 14, 2, 64, 7, 14, 0, 0, 0x41, 0x61, 0x31, 0xFD }));
 }
 
 // The field packet keeps the switches' scenery operations and conveyor
@@ -1130,26 +1019,6 @@ pub fn stagedChestSource(data: []const u8, entities: []const region.Entity) ?Sta
     return .reserve;
 }
 
-pub fn dragonDenSourceOnlyInit(raw: []const u8) bool {
-    return startsWithAny(raw, &.{
-        &.{ 0x30, 7, 0, 1, 25, 7, 0, 2, 25, 7, 0x80, 1, 25, 7, 0x80, 2, 22, 0x26, 6, 29, 0x31, 0xFD },
-        &.{ 0x30, 7, 0, 1, 25, 7, 0, 2, 48, 0x31, 0xFD },
-    });
-}
-
-pub fn toranMusterSourceOnlyInit(room: []const u8, index: usize) bool {
-    // Room admission pins the exact guard and action for these records.
-    const parking: usize = if (std.mem.eql(u8, room, "vb5cg_room_2")) 10 else 14;
-    return index == parking or index == 16 or index == 17 or index == 19;
-}
-
-pub fn palaceSourceOnlyInit(raw: []const u8) bool {
-    return startsWithAny(raw, &.{
-        &.{ 0x30, 0x41, 0x10, 7, 0x80, 1, 138, 7, 0x80, 2, 254, 0x3A, 4, 0x3A, 5, 7, 5, 5, 0x26, 119, 9, 0x31, 0xFD },
-        &.{ 0x30, 0x41, 0x10, 0x31, 0xFD },
-    });
-}
-
 pub fn kakuStagehand(data: []const u8, entity: region.Entity) bool {
     return entity.flags == 0x0504 and entity.id == 180 and
         std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[0]), &.{ 8, 43, 32, 6 }) and
@@ -1191,14 +1060,6 @@ pub fn gregminsterReturnPhase(raw: []const u8) ?enum { fight, depart } {
     if (std.mem.startsWith(u8, raw, &.{ 0x41, 0x19, 0x10, 23, 16, 0x3B, 3, 8, 35, 17, 0x36, 0x33, 0x0A, 15 })) return .fight;
     if (std.mem.startsWith(u8, raw, &.{ 0x3B, 3, 8, 35, 17, 0x36, 0x33, 0x0A, 10, 0x0B, 0, 0x12, 0, 117 })) return .depart;
     return null;
-}
-
-pub fn islandSourceOnlyInitializer(data: []const u8, entity: region.Entity) bool {
-    if (!gateInitializer(entity)) return false;
-    return startsWithAny(sourceTail(data, entity.stream_offsets[2]), &.{
-        &.{ 0x30, 0x3A, 0, 0x3A, 1, 0x26, 1, 4, 0x31, 0xFD },
-        &.{ 0x41, 0x60, 0xFD },
-    });
 }
 
 pub fn lowerSceneryDevice(allocator: std.mem.Allocator, data: []const u8, room: []const u8, program_id: []const u8, index: usize, ctx: *const GraphMotion, instruction: region.FieldInstruction, is_target: bool, cmds: *CommandList) !bool {

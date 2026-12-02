@@ -1278,7 +1278,11 @@ test "staging pump distinguishes conditional parking from visible placement" {
     try std.testing.expect(!init.effects.items[2].actor_axis.if_constructed);
     try std.testing.expect(!init.positioned.isSet(0) and init.positioned.isSet(1));
     data[18..20].* = .{ 0x31, 0xFD };
-    try std.testing.expect(try sceneInitializer(allocator, &data, &.{}, &entities, entities[2], 30, 30) == null);
+    var park = (try sceneInitializer(allocator, &data, &.{}, &entities, entities[2], 30, 30)).?;
+    defer park.effects.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 2), park.effects.items.len);
+    try std.testing.expect(park.effects.items[0].actor_axis.if_constructed);
+    try std.testing.expectEqual(@as(u8, 254), park.effects.items[1].actor_axis.cell);
 }
 
 test "staging pump preserves separate facing and speed edits and stops at the first yield" {
@@ -1306,6 +1310,26 @@ test "staging pump preserves separate facing and speed edits and stops at the fi
     try std.testing.expectEqual(@as(u8, 0), init.effects.items[6].actor_motion.increment);
     data[21] = 1;
     try std.testing.expect(try sceneInitializer(allocator, &data, main, &entities, entities[1], 30, 30) == null);
+}
+
+test "one initializer coalesces consecutive edits to the same story byte" {
+    const allocator = std.testing.allocator;
+    const source = [_]u8{ 6, 0x30, 0x29, 21, 1, 0x29, 21, 2, 0x29, 21, 4, 9, 21, 2, 0x29, 21, 8, 0x31, 0xFD };
+    const entity: region.Entity = .{ .id = 0, .flags = 16, .x_half = 0, .y_half = 0, .stream_offsets = .{ null, 0, 1 } };
+    var init = (try sceneInitializer(allocator, &source, &.{}, &.{}, entity, 30, 30)).?;
+    defer init.effects.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 3), init.effects.items.len);
+    try std.testing.expectEqualDeep(types_mod.InitEffect{ .story = .{ .set = false, .index = 21, .mask = 7 } }, init.effects.items[0]);
+    try std.testing.expectEqualDeep(types_mod.InitEffect{ .story = .{ .set = true, .index = 21, .mask = 2 } }, init.effects.items[1]);
+    try std.testing.expectEqualDeep(types_mod.InitEffect{ .story = .{ .set = false, .index = 21, .mask = 8 } }, init.effects.items[2]);
+}
+
+test "input-triggered movement remains an ordinary program" {
+    var source = [_]u8{ 0x0B, 14, 14, 0x0C, 8, 8, 6, 0, 0, 0x32, 0x80, 1, 2, 5, 0x33, 0xFD };
+    const track: region.Entity = .{ .id = 0, .flags = 0, .x_half = 0, .y_half = 0, .stream_offsets = .{ null, 0, 9 } };
+    try std.testing.expect(initializers_mod.presentationOnlyInitializer(&source, track));
+    source[6..9].* = .{ 4, 2, 6 }; // A pressed direction starts the track.
+    try std.testing.expect(!initializers_mod.presentationOnlyInitializer(&source, track));
 }
 
 test "source-only staging reply must use its own reserved descriptor" {

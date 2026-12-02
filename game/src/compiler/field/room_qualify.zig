@@ -55,11 +55,9 @@ const graphHasTeleport = common_mod.graphHasTeleport;
 const initializerActor = common_mod.initializerActor;
 const innPrice = common_mod.innPrice;
 const matchesDigest = common_mod.matchesDigest;
-const matchesGuardDigest = common_mod.matchesGuardDigest;
 const readU16 = common_mod.readU16;
 const simpleSavePoint = common_mod.simpleSavePoint;
 const sourceTail = common_mod.sourceTail;
-const wrappedSourceOnlyRequest = common_mod.wrappedSourceOnlyRequest;
 const capitalTierDeparture = exits_mod.capitalTierDeparture;
 const castleMuster = exits_mod.castleMuster;
 const checkpointTierDeparture = exits_mod.checkpointTierDeparture;
@@ -104,18 +102,12 @@ const toranDeckReturn = exits_mod.toranDeckReturn;
 const valeriaReturn = exits_mod.valeriaReturn;
 const validRetainedWorldExit = exits_mod.validRetainedWorldExit;
 const appendedSceneryInit = initializers_mod.appendedSceneryInit;
-const audienceSourceOnly = initializers_mod.audienceSourceOnly;
-const castleBattleSourceOnlyInitializer = initializers_mod.castleBattleSourceOnlyInitializer;
+const presentationOnlyInitializer = initializers_mod.presentationOnlyInitializer;
 const castleClutInit = initializers_mod.castleClutInit;
 const conveyorInit = initializers_mod.conveyorInit;
-const coordinateSourceOnlyInit = initializers_mod.coordinateSourceOnlyInit;
 const councilRoomSixReset = initializers_mod.councilRoomSixReset;
 const councilSentinelAlignment = initializers_mod.councilSentinelAlignment;
-const dockSourceOnlyInit = initializers_mod.dockSourceOnlyInit;
-const dragonDenSourceOnlyInit = initializers_mod.dragonDenSourceOnlyInit;
 const fieldAudience = initializers_mod.fieldAudience;
-const fortressSourceOnlyInit = initializers_mod.fortressSourceOnlyInit;
-const foundingSourceOnlyInitializer = initializers_mod.foundingSourceOnlyInitializer;
 const graphCouncil = initializers_mod.graphCouncil;
 const graphDeferredActorInit = initializers_mod.graphDeferredActorInit;
 const graphSceneryGate = initializers_mod.graphSceneryGate;
@@ -125,33 +117,22 @@ const graphStoryInit = initializers_mod.graphStoryInit;
 const gregminsterMusterSelector = initializers_mod.gregminsterMusterSelector;
 const gregminsterReturnPhase = initializers_mod.gregminsterReturnPhase;
 const hasDepartureStage = initializers_mod.hasDepartureStage;
-const hideoutSourceOnly = initializers_mod.hideoutSourceOnly;
-const hydraSourceOnly = initializers_mod.hydraSourceOnly;
-const islandSourceOnlyInitializer = initializers_mod.islandSourceOnlyInitializer;
 const kakuBoarding = initializers_mod.kakuBoarding;
 const kakuStagehand = initializers_mod.kakuStagehand;
 const kasumiCastleBriefing = initializers_mod.kasumiCastleBriefing;
-const kirovSourceOnlyInit = initializers_mod.kirovSourceOnlyInit;
-const lateToranSourceOnlyInitializer = initializers_mod.lateToranSourceOnlyInitializer;
 const laterCastleCouncil = initializers_mod.laterCastleCouncil;
-const laterCastleSourceOnlyInit = initializers_mod.laterCastleSourceOnlyInit;
 const lorimarGateStage = initializers_mod.lorimarGateStage;
 const manorInnInitializer = initializers_mod.manorInnInitializer;
-const palaceSourceOnlyInit = initializers_mod.palaceSourceOnlyInit;
 const ruinedCapitalCouncil = initializers_mod.ruinedCapitalCouncil;
 const sceneInitializerWithScenery = initializers_mod.sceneInitializerWithScenery;
 const sceneryScene = initializers_mod.sceneryScene;
-const scoutingSourceOnly = initializers_mod.scoutingSourceOnly;
 const siegeInitGuard = initializers_mod.siegeInitGuard;
 const sourceOnlyStagedReply = initializers_mod.sourceOnlyStagedReply;
 const stagedChestSource = initializers_mod.stagedChestSource;
 const standaloneStoryInit = initializers_mod.standaloneStoryInit;
-const toranMusterSourceOnlyInit = initializers_mod.toranMusterSourceOnlyInit;
 const toranNightInitializers = initializers_mod.toranNightInitializers;
-const townParkingOnly = initializers_mod.townParkingOnly;
 const townRehearsal = initializers_mod.townRehearsal;
 const warriorsHouse = initializers_mod.warriorsHouse;
-const warriorsSourceOnlyInit = initializers_mod.warriorsSourceOnlyInit;
 const alternateDiceProjection = story_scenes_mod.alternateDiceProjection;
 const castleDockKirkis = story_scenes_mod.castleDockKirkis;
 const castleDockRescue = story_scenes_mod.castleDockRescue;
@@ -775,17 +756,9 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 return BlockerTrace.reject(spec.trace, "hydra_return_changed");
         }
     } else null;
-    for (entities, 0..) |entity, index| {
+    initializers: for (entities, 0..) |entity, index| {
         if (kobold_village and index == 28) continue;
         if (teo_duel and gateInitializer(entity)) continue;
-        if (founding_council and foundingSourceOnlyInitializer(data, index, entity)) continue;
-        if (callback_scene_room == .late_toran_departure and lateToranSourceOnlyInitializer(data, entity)) continue;
-        if (kirov and kirovSourceOnlyInit(data, entity)) continue;
-        if (warriors and warriorsSourceOnlyInit(data, entity)) continue;
-        if (fortress_search and fortressSourceOnlyInit(data, entity)) continue;
-        if (scouting and scoutingSourceOnly(data, entity)) continue;
-        if (callback_scene_room == .castle_battle and castleBattleSourceOnlyInitializer(data, entity)) continue;
-        if (dragon_return and gateInitializer(entity) and dragonDenSourceOnlyInit(sourceTail(data, entity.stream_offsets[2]))) continue;
         if (seek_landing and gateInitializer(entity) and
             std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xDC, 1, 8, 0xD1, 0x10, 6 }) and
             std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0x30, 7, 0x80, 1, 19, 7, 0x80, 2, 0xFA, 0x31, 0xFD }))
@@ -795,7 +768,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             init_presentation = true;
             continue;
         }
-        if (island_scene and islandSourceOnlyInitializer(data, entity)) continue;
         if (island_scene and islandArrival(data, entity)) {
             scene_inits[index] = try allocator.dupe(InitEffect, &.{
                 .{ .hero = .{ .x = 184, .y = 2032 } }, .{ .camera = .{ .x = 0, .y = 0 } },
@@ -804,10 +776,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             init_presentation = true;
             continue;
         }
-        if (later_castle and laterCastleSourceOnlyInit(data, entity)) continue;
         if (reset_gate != null and graphStoryInit(data, entity) != null) continue;
-        if (has_dock_upgrade and dockSourceOnlyInit(data, entity)) continue;
-        if (hydra_return != null and hydraSourceOnly(data, entity)) continue;
         if (scenery_scene == .shasarazade_arrival and index == 0 and gateInitializer(entity)) {
             const raw = sourceTail(data, entity.stream_offsets[2]);
             if (!std.mem.startsWith(u8, raw, &.{ 0x30, 0x26, 20, 34, 7, 0x80, 1, 39, 7, 0x80, 2, 70, 0x31, 0xFD })) return false;
@@ -894,7 +863,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             init_presentation = true;
             continue;
         }
-        if (toran_muster and toranMusterSourceOnlyInit(spec.id, index)) continue;
         if (toran_muster and index == 25) {
             const raw = sourceTail(data, entity.stream_offsets[2]);
             const actor = initializerActor(entities, raw[2]) orelse return false;
@@ -913,12 +881,13 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             for (init.effects.items) |effect| {
                 const actor = switch (effect) {
                     .actor_park => |target| target.entity,
-                    .actor_axis => |axis| if (axis.cell == 0xFE) axis.entity else continue,
+                    .actor_axis => |axis| if (axis.cell >= 0xFE) axis.entity else continue,
                     else => continue,
                 };
                 const target = entities[actor];
                 const clip = try std.fmt.allocPrint(allocator, "{s}_character_{d:0>3}", .{ spec.id, target.id });
                 if (!clips.contains(clip)) {
+                    if (presentationOnlyInitializer(data, entity)) continue :initializers;
                     if (spec.trace) |trace| trace.locate("qualify_entity", index, entity.stream_offsets[2], 0x30);
                     return BlockerTrace.reject(spec.trace, "initializer_actor_binding");
                 }
@@ -928,11 +897,13 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 const target = entities[actor];
                 const clip = try std.fmt.allocPrint(allocator, "{s}_character_{d:0>3}", .{ spec.id, target.id });
                 if (!clips.contains(clip)) {
+                    if (presentationOnlyInitializer(data, entity)) continue :initializers;
                     if (spec.trace) |trace| trace.locate("qualify_entity", index, entity.stream_offsets[2], 0x30);
                     return BlockerTrace.reject(spec.trace, "initializer_actor_binding");
                 }
-                staged_actors[actor] = true;
             }
+            it = init.positioned.iterator(.{});
+            while (it.next()) |actor| staged_actors[actor] = true;
             has_scene_init = true;
             init_presentation = init_presentation or init.presentation;
             scene_inits[index] = init.effects.items;
@@ -1028,38 +999,23 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         // The descriptor-only action stays source-only; population still
         // retains the placed actor and its event predicate.
         if (staged_chest_source == .reserve and index == 4) continue;
-        if (scouting and scoutingSourceOnly(data, entity)) continue;
         if (entity.stream_offsets[1] == null) return BlockerTrace.reject(spec.trace, "no_event_predicate");
-        if (has_hideout_raid and hideoutSourceOnly(data, entity)) {
-            // The parked action is source-only, but its constructor still
-            // owns the following inherited reply.
-            if (entity.flags == 3 and entity.stream_offsets[0] != null) owner = index;
-            continue;
-        }
+        if (entity.flags == 0 and presentationOnlyInitializer(data, entity)) continue;
         if (entity.flags & 0x10 != 0) {
             // e28's eight actor motion rows are source-only, unlike
             // the separate scenario-write and Kuromimi staging pumps.
             if (kobold_village and index == 28) continue;
             if (gregminster_inn and index == 17) continue;
             if (forest_map_room and index == 4) continue;
-            if (toran_muster and toranMusterSourceOnlyInit(spec.id, index)) continue;
-            if (founding_council and foundingSourceOnlyInitializer(data, index, entity)) continue;
-            if (callback_scene_room == .late_toran_departure and lateToranSourceOnlyInitializer(data, entity)) continue;
             if (teo_duel and gateInitializer(entity)) continue;
             if (scene_inits[index].len != 0) continue;
             if (scenery_scene == .kwanda_resolution and (index == 3 or index == 8)) continue;
             if (standaloneStoryInit(data, entity) != null) continue;
             // The reference leaves these two reviewed first pumps source-only.
             if (seifu_room and spec.number == 0 and (index == 4 or index == 5)) continue;
-            if (coordinateSourceOnlyInit(data, entity)) continue;
             if (std.mem.eql(u8, spec.id, "va2_room_0") and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{6}) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x41, 0x2E, 0xFD }) and reviewedWarpRequest(main_body, 0x2E)) continue;
-            if (std.mem.eql(u8, spec.id, "va2_room_0") and gateInitializer(entity) and start == 0x26784 and
-                matchesGuardDigest(sourceTail(data, entity.stream_offsets[1]), data[start..], &.{
-                    .{ .guard = &.{ 7, 4, 1, 8, 4, 2, 8, 34, 8, 6 }, .len = 0x267B1 - 0x26784, .digest = "2c72c69d1465dafe833cd41ce484f3cfeff8b66de7d4327e2d678e6620774e2b" },
-                })) continue;
-            if (wrappedSourceOnlyRequest(data, entity, spec.id)) continue;
             if (callback_scene_room == .castle_founding and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 12, 0x80, 6 }) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x41, 0x2A, 0x31, 0xFD }) and
@@ -1100,13 +1056,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 }
             }
             if ((final_court and index == 0) or (warriors_house and index == 14)) continue;
-            if (early_manor and gateInitializer(entity) and
-                matchesGuardDigest(sourceTail(data, entity.stream_offsets[1]), data[start..], &.{
-                    .{ .guard = &.{ 7, 5, 1, 8, 5, 4, 6 }, .len = 0x3E, .digest = "5be23c32a7b6819ef82a7ad15a8119502448fa77614c540febd34066638e02a8" },
-                })) continue;
-            if (kirov and kirovSourceOnlyInit(data, entity)) continue;
-            if (warriors and warriorsSourceOnlyInit(data, entity)) continue;
-            if (fortress_search and fortressSourceOnlyInit(data, entity)) continue;
             if ((hermitage or moravia_gates or scouting or qlon or lorimar or warriors or kirov) and graphStoryInit(data, entity) != null) {
                 graph_scenery = true; // Enables the graph initializer emission path.
                 continue;
@@ -1115,13 +1064,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 graph_scenery = true;
                 continue;
             }
-            if (lorimar and gateInitializer(entity) and
-                matchesGuardDigest(sourceTail(data, entity.stream_offsets[1]), data[start..], &.{
-                    .{ .guard = &.{ 7, 0xCA, 2, 8, 0xCA, 4, 6 }, .len = 0x2F, .digest = "cf31cb6f09828fd8de6f7c7a1aab60489d5a3f0512243bda7b82144661e3dcbb" },
-                })) continue;
-            if (moravia_gates and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xC7, 1, 8, 0xC7, 2, 6 }) and
-                std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x11, 0, 0, 0x11, 1, 0, 0x31, 0xFD })) continue;
             if (callback_scene_room == .castle_rescue_battle and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xCE, 1, 8, 0xCE, 4, 6 }) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x3D, 0x1B, 10, 14, 0xFD }))
@@ -1136,7 +1078,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 std.mem.startsWith(u8, data[start..], &.{
                     0x30, 0x0F, 0, 0x40, 0xFE, 13, 31, 34, 0x0F, 1, 0x40, 0xFE, 14, 27, 47, 0x0F, 2, 0x40, 0xFE, 15, 11, 46, 0x31, 0xFD,
                 })) continue;
-            if (callback_scene_room == .castle_battle and castleBattleSourceOnlyInitializer(data, entity)) continue;
             if (callback_scene_room == .late_village_arrival and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xD5, 1, 6 }) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x40, 0xFE, 0, 22, 26, 0x31, 0xFD })) continue;
@@ -1151,7 +1092,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                     7,    1,    1,    26, 7, 1,    2, 14,   7, 1,    3, 0xF2, 0x11, 1, 3, 7,  2, 1, 29, 7,  2,    2, 11, 0x11, 2,    3, 0x0F,
                     0,    0x31, 0xFD,
                 })) continue;
-            if (spec.number == 0 and std.mem.endsWith(u8, spec.file, "/VAA.BIN") and gateInitializer(entity) and palaceSourceOnlyInit(data[start..])) continue;
             if (kaku_boarding and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 24, 16, 6 }) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x42, 0, 0x29, 24, 16, 0x31, 0xFD })) continue;
@@ -1162,7 +1102,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             if (gregminster_return and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 25, 4, 8, 25, 8, 6 }) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 7, 0, 1, 255, 7, 0, 2, 255, 7, 1, 1, 23, 7, 1, 2, 10, 0x31, 0xFD })) continue;
-            if (dragon_return and gateInitializer(entity) and dragonDenSourceOnlyInit(data[start..])) continue;
             if (toran_departure and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 12, 0x40, 6, 8, 12, 0x80, 6 }) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x34, 5, 2, 1, 22, 42, 1, 1, 28, 42, 35, 1, 22, 45 })) continue;
@@ -1171,15 +1110,20 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                     std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x11, 0x80, 2, 7, 0, 1, 19, 7, 0, 2, 255, 7, 0x80, 1, 19, 7, 0x80, 2, 252, 0x26, 0, 2, 0x31, 0xFD }))) continue;
             if (gateInitializer(entity) and std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 0x11, 90, 7, 0xCD, 1, 8, 0xCD, 2, 6 }) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x3A, 2, 0x31, 0xFD })) continue;
-            if (island_scene and islandSourceOnlyInitializer(data, entity)) continue;
             if (flagged_scene == .moravia_chest and gateInitializer(entity) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 7, 0, 3, 0xF0, 7, 0, 5, 0x31, 0xFD })) continue;
-            if (later_castle and laterCastleSourceOnlyInit(data, entity)) continue;
             if (has_manor_inn and manorInnInitializer(data, entity)) continue;
-            if (hydra_return != null and hydraSourceOnly(data, entity)) continue;
-            if (has_rehearsal and townParkingOnly(data, entities, entity)) continue;
             if (has_harbor_briefing and harborBriefing(data, entities, entity)) continue;
-            if (has_dock_upgrade and dockSourceOnlyInit(data, entity)) continue;
+            if (graphStageStream(data, entity, static_scenery) != null) {
+                graph_scenery = true;
+                continue;
+            }
+            if (relocation != null and start == relocation.?.init_pc) {
+                simple_initializers = false;
+                graph_scenery = true;
+                continue;
+            }
+            if (presentationOnlyInitializer(data, entity)) continue;
             if (spec.trace) |trace| trace.locate("qualify_predicate", index, entity.stream_offsets[1], null);
             const predicate = try decodePredicate(allocator, data, entity.stream_offsets[1]);
             for (predicate.terms) |term| {
@@ -1191,12 +1135,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 }
             }
             if (spec.trace) |trace| trace.locate("qualify_entity", index, start, data[start]);
-            if (graphStageStream(data, entity, static_scenery) != null) {
-                graph_scenery = true;
-                continue;
-            }
-            if (std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{6}) and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0x30, 0x31, 0xFD })) continue;
             simple_initializers = false;
             if (reset_gate != null) {
                 if (gateSwap(data, entity, static_scenery, width, height) != null) continue;
@@ -1207,12 +1145,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             }
             if (scenery_gate) |gate| {
                 if (start == gate.closed or start == gate.open) continue;
-            }
-            if (relocation) |swap| {
-                if (start == swap.init_pc) {
-                    graph_scenery = true;
-                    continue;
-                }
             }
             if (graphDeferredActorInit(data, entity, entities, width, height)) {
                 has_deferred_init = true;
@@ -1418,7 +1350,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         const actor = entities[host];
         if (interaction and (actor.x_half == 0 or actor.x_half >= width or actor.y_half == 0 or actor.y_half >= height) and
             !(has_night_inn and (nightInnPosition(data, actor) != null or saradyTeaPosition(data, actor) != null)) and
-            !(has_hideout_raid and ((hideoutReply(data, entity) and hideoutSourceOnly(data, actor)) or hideoutViktor(data, entity))))
+            !(has_hideout_raid and (hideoutReply(data, entity) or hideoutViktor(data, entity))))
         {
             // A reply can inherit a descriptor created by an earlier
             // ordinary event rather than a statically placed character.
@@ -1438,7 +1370,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 if (host == index and ((flagged_scene == .moravia_recruit and entity.id == 27 and
                     std.mem.startsWith(u8, data[start..], &.{ 0x0B, 0, 0x12, 0, 27, 0x1C, 0, 1, 6, 2, 0x0C, 0xFD })) or sourceOnlyStagedReply(data, entities, host) or
                     (has_rehearsal and townParkedCallback(data, entity)) or
-                    (has_audience and audienceSourceOnly(data, entity)))) continue;
+                    (actor.x_half >= 0xFE and actor.y_half >= 0xFE and !staged_actors[host]))) continue;
                 if (spec.trace) |trace| trace.related_entity = host;
                 return BlockerTrace.reject(spec.trace, "unqualified_actor_position");
             }
@@ -2025,11 +1957,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     };
     const late_toran_departure = toran: {
         if (callback_scene_room != .late_toran_departure or warp_count != 1 or program_count != 4 or handoffs.items.len != 1) break :toran false;
-        const late = std.mem.eql(u8, spec.id, "vb5cg_room_3");
-        if (!late and !std.mem.eql(u8, spec.id, "vb5bg_room_3")) break :toran false;
-        const init: usize = if (late) 9 else 8;
-        if (entities.len != init + 2 or !lateToranSourceOnlyInitializer(data, entities[init - 1]) or
-            !lateToranSourceOnlyInitializer(data, entities[init]) or (late and !lateToranSourceOnlyInitializer(data, entities[4]))) break :toran false;
         const route = handoffs.items[0];
         break :toran route.point == 43 and std.mem.eql(u8, route.target.destination, "vb9_room_0") and
             route.target.spawn.x == 160 and route.target.spawn.y == 160;
@@ -2037,7 +1964,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     if ((has_deferred_init or (has_point_handoff and !dock_transfer and !ceremony_dock and !council_transfer and !late_toran_departure and !toran_muster) or counter_room or has_hub_services) and !has_departure and !has_dock_upgrade) return BlockerTrace.reject(spec.trace, "departure_required");
     if (callback_scene_room == .late_toran_departure and !late_toran_departure) return BlockerTrace.reject(spec.trace, "late_toran_composition");
     if (forest_map_room) {
-        if (!has_terminal_world or !has_save_point or has_cross_exit or has_point_exit or has_scene_init or
+        if (!has_terminal_world or !has_save_point or has_cross_exit or has_point_exit or
             warp_count != 4 or !std.mem.eql(u8, programs[0..program_count], &.{ 5, 6, 7 }))
             return BlockerTrace.reject(spec.trace, "forest_map_composition");
         for (world_exits[0..4]) |maybe_exit| {
@@ -2049,7 +1976,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     const castle_gate_composition = castle_gate_reset and warp_count == 2 and program_count == 6 and simple_interactions == 5 and
         ordinary_witness == 7 and !has_inherited_reply;
     if (castle_gate_reset and !castle_gate_composition) return BlockerTrace.reject(spec.trace, "castle_gate_reset_composition");
-    if (gregminster_inn and (!has_inn or warp_count != 2 or has_scene_init or
+    if (gregminster_inn and (!has_inn or warp_count != 2 or
         owners[8] != 7 or owners[10] != 9 or owners[13] != 12 or
         !std.mem.eql(u8, programs[0..program_count], &.{ 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 })))
         return BlockerTrace.reject(spec.trace, "gregminster_inn_composition");
@@ -2076,7 +2003,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         program_count != 11 or warp_count != 1 or warps[15] == null or warps[15].?.room != 0 or
         !std.mem.eql(u8, programs[0..program_count], &.{ 0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 13 })))
         return BlockerTrace.reject(spec.trace, "warriors_house_composition");
-    if (final_court and (!has_ordinary or has_chests or has_inherited_reply or has_scene_init or program_count != 4 or
+    if (final_court and (!has_ordinary or has_chests or has_inherited_reply or program_count != 4 or
         !std.mem.eql(u8, programs[0..program_count], &.{ 1, 2, 3, 4 }))) return BlockerTrace.reject(spec.trace, "final_court_composition");
     if (palace_debrief and (!has_scene_init or !init_presentation or scene_inits[0].len != 5 or scene_inits[3].len != 17 or
         !has_choice or has_inherited_reply or warp_count != 2 or handoffs.items.len != 2 or

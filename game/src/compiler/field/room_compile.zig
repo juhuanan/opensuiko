@@ -57,6 +57,7 @@ const types_mod = @import("types.zig");
 const common_mod = @import("common.zig");
 const exits_mod = @import("exits.zig");
 const initializers_mod = @import("initializers.zig");
+const presentationOnlyInitializer = initializers_mod.presentationOnlyInitializer;
 const story_scenes_mod = @import("story_scenes.zig");
 const wheel_mod = @import("wheel.zig");
 const graph_lower_mod = @import("graph_lower.zig");
@@ -157,7 +158,6 @@ const sharedShopResident = common_mod.sharedShopResident;
 const simpleSavePoint = common_mod.simpleSavePoint;
 const sourceTail = common_mod.sourceTail;
 const storyFlagEdit = common_mod.storyFlagEdit;
-const wrappedSourceOnlyRequest = common_mod.wrappedSourceOnlyRequest;
 const applyDirectWarpApproach = exits_mod.applyDirectWarpApproach;
 const arrivalPlacement = exits_mod.arrivalPlacement;
 const castleMusterWithoutArt = exits_mod.castleMusterWithoutArt;
@@ -188,7 +188,6 @@ const graphCouncil = initializers_mod.graphCouncil;
 const graphStageStream = initializers_mod.graphStageStream;
 const graphStoryInit = initializers_mod.graphStoryInit;
 const hasDepartureStage = initializers_mod.hasDepartureStage;
-const hideoutSourceOnly = initializers_mod.hideoutSourceOnly;
 const kasumiCastleBriefing = initializers_mod.kasumiCastleBriefing;
 const lorimarGateStage = initializers_mod.lorimarGateStage;
 const standaloneStoryInit = initializers_mod.standaloneStoryInit;
@@ -992,7 +991,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                 .flag = guard.flag,
             });
             break :resolved Predicate{ .present = event.present, .terms = try terms.toOwnedSlice(allocator) };
-        } else if (party_proxy or (spec.graph.has(.founding_council) and (index == 5 or index == 6)) or (spec.graph.has(.hideout_raid) and hideoutSourceOnly(data, entity))) filtered: {
+        } else if (party_proxy or (spec.graph.has(.founding_council) and (index == 5 or index == 6))) filtered: {
             var terms: std.ArrayList(Term) = .empty;
             for (event.terms) |term| {
                 if (term.kind != .party_excludes or (staged_party_guard and scene_init.len != 0 and laterCastleSetupGuard(sourceTail(data, entity.stream_offsets[1])))) {
@@ -1057,13 +1056,10 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
             sharedShopResident(data, entity, spec.shop_character) and entity.id != spec.shop_character;
         // The boarding constructor has a sibling record even though that
         // record projects as an ordinary event, not an owned interaction.
-        const staged_owner = (spec.graph.has(.rikon) and index == 0) or (spec.graph.mode == .motion and !placed and ((entity.x_half == 0xFF and entity.y_half == 0xFF) or
-            (entity.x_half == 254 and entity.y_half == 254 and scenes[index] == .tigerwolf_meeting) or
-            (entity.x_half == 254 and entity.y_half == 254 and scenes[index] == .siege_greeting) or
-            (spec.graph.has(.hideout_raid) and hideoutSourceOnly(data, entity))) and for (spec.graph.owners) |owner_index|
-        {
-            if (owner_index == index) break true;
-        } else false);
+        const staged_owner = (spec.graph.has(.rikon) and index == 0) or
+            (spec.graph.mode == .motion and !placed and entity.x_half >= 0xFE and entity.y_half >= 0xFE and for (spec.graph.owners) |owner_index| {
+                if (owner_index == index) break true;
+            } else false);
         const seek_cast = qualified and entity.flags == 0x0403 and entity.id == 255 and
             seekValleyLanding(sourceTail(data, entity.stream_offsets[2]));
         const dragon_cast = spec.graph.has(.dragon_return) and qualified and entity.flags == 0x0403 and entity.id == 255;
@@ -1701,7 +1697,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
             }
             for (entities, 0..) |entity, index| {
                 fallback_trace.locate("terminal_entity", index, entity.stream_offsets[2], null);
-                if (wrappedSourceOnlyRequest(data, entity, ref.id)) continue;
+                if (presentationOnlyInitializer(data, entity)) continue;
                 if (shop_character != 0) {
                     if (sharedShopResident(data, entity, shop_character)) continue;
                     if (shared_events[index] == null) shared_events[index] = sharedShopCompanion(data, entity, shop_character);

@@ -281,8 +281,15 @@ pub const BattleRooms = struct {
             // Room entry runs one pump per initializer, then continues the scan.
             const step = try runtime.step(binding.content, &instance, story, .{});
             if (step.batch) |batch| {
+                var story_after = story.*;
                 var effects = try batch.operations(binding.content.program(instance.program_id).?);
                 while (effects.next()) |effect| switch (effect.operation) {
+                    .story_or => |flag| try story_after.apply(flag),
+                    .story_andnot => |flag| try story_after.clear(flag),
+                    .world_mode => |mode| {
+                        const edit = mode.toggle_scenario_bits;
+                        story_after.scenario[edit.index] ^= edit.mask;
+                    },
                     .area_action => |action| if (action == .room_flag) try local_flags.orByte(action.room_flag.index, action.room_flag.bits),
                     .scenery => |mutation| if (mutation != .restore) {
                         const room = field_room orelse return error.MissingFieldEventRoomPackage;
@@ -333,6 +340,7 @@ pub const BattleRooms = struct {
                     else => {},
                 };
                 try runtime.acknowledge(binding.content, &instance, story, batch.id);
+                story.* = story_after;
             }
             ran = true;
         }

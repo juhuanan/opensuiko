@@ -1066,21 +1066,6 @@ pub fn gateSwapWithGuard(data: []const u8, entity: region.Entity, count: usize, 
     return .{ .body = body[0..9], .flag = guard[1], .mask = guard[2] };
 }
 
-pub fn wrappedSourceOnlyRequest(data: []const u8, entity: region.Entity, room: []const u8) bool {
-    if (!gateInitializer(entity)) return false;
-    const guard = sourceTail(data, entity.stream_offsets[1]);
-    const raw = sourceTail(data, entity.stream_offsets[2]);
-    // These complete wrapped requests have no initializer effect in the
-    // reference packet; keep their constructor records unbound.
-    if (std.mem.eql(u8, room, "vad_room_8"))
-        return std.mem.startsWith(u8, guard, &.{ 7, 26, 8, 8, 38, 0x80, 6 }) and
-            std.mem.startsWith(u8, raw, &.{ 0x30, 0x42, 0x18, 0x31, 0xFD });
-    if (std.mem.eql(u8, room, "vb6_room_0"))
-        return std.mem.startsWith(u8, guard, &.{ 7, 15, 8, 8, 15, 0x10, 6 }) and
-            std.mem.startsWith(u8, raw, &.{ 0x30, 0x3A, 1, 0x31, 0xFD });
-    return false;
-}
-
 pub fn graphRecoveryMenu(data: []const u8, graph: region.FieldGraph) ?RecoveryMenu {
     const rows = graph.instructions;
     if (rows.len == 0) return null;
@@ -1301,31 +1286,6 @@ pub fn startsWithAny(bytes: []const u8, prefixes: []const []const u8) bool {
 
 pub fn matchesDigest(bytes: []const u8, len: usize, digest: []const u8) bool {
     return bytes.len >= len and std.mem.eql(u8, &identity.sha256Hex(bytes[0..len]), digest);
-}
-
-pub const GuardDigest = struct {
-    guard: []const u8,
-    len: usize,
-    digest: []const u8,
-};
-
-pub fn matchesGuardDigest(guard: []const u8, raw: []const u8, table: []const GuardDigest) bool {
-    for (table) |entry| {
-        if (std.mem.startsWith(u8, guard, entry.guard) and matchesDigest(raw, entry.len, entry.digest)) return true;
-    }
-    return false;
-}
-
-pub const GuardRawPrefix = struct {
-    guard: []const u8,
-    raw: []const u8,
-};
-
-pub fn matchesGuardRaw(guard: []const u8, raw: []const u8, table: []const GuardRawPrefix) bool {
-    for (table) |entry| {
-        if (std.mem.startsWith(u8, guard, entry.guard) and std.mem.startsWith(u8, raw, entry.raw)) return true;
-    }
-    return false;
 }
 
 pub fn boundedAction(data: []const u8, entity: region.Entity, len: usize, digest: []const u8) bool {

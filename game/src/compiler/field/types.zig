@@ -552,6 +552,7 @@ pub const SceneryGate = struct { entry: usize, write_pc: usize, closed: usize, o
 
 pub const InitEffect = union(enum) {
     story: struct { set: bool, index: u8, mask: u8 },
+    world_mode: u8,
     actor_axis: struct { entity: u8, x_axis: bool, cell: u8, if_constructed: bool = false },
     actor_point: struct { entity: u8, point: collision.Point },
     actor_facing: struct { entity: u8, transition: u8, if_constructed: bool = false },

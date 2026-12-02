@@ -108,7 +108,6 @@ const startsWithAny = common_mod.startsWithAny;
 const storyFlagEdit = common_mod.storyFlagEdit;
 const takeBytes = common_mod.takeBytes;
 const worldTransition = common_mod.worldTransition;
-const wrappedSourceOnlyRequest = common_mod.wrappedSourceOnlyRequest;
 const graphResetExit = exits_mod.graphResetExit;
 const reviewedWarpRequest = exits_mod.reviewedWarpRequest;
 const terminalSelfAlign = exits_mod.terminalSelfAlign;
@@ -390,7 +389,7 @@ pub fn greatForestGreeting(data: []const u8, start: usize) bool {
 }
 
 pub fn greatForestEntry(data: []const u8, main_body: []const u8, entities: []const region.Entity, room: []const u8) bool {
-    if (!std.mem.eql(u8, room, "vb6_room_0") or entities.len != 10 or !wrappedSourceOnlyRequest(data, entities[6], room)) return false;
+    if (!std.mem.eql(u8, room, "vb6_room_0") or entities.len != 10) return false;
     const greeting = entities[7];
     return greeting.flags == 3 and greeting.id == 136 and
         std.mem.startsWith(u8, sourceTail(data, greeting.stream_offsets[1]), &.{ 0x0B, 30, 36, 0x0C, 37, 37, 7, 15, 8, 8, 15, 0x10, 6 }) and

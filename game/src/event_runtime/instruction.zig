@@ -25,7 +25,7 @@ pub const Instruction = struct {
                 .room_transition => .room_transition,
                 else => .none,
             },
-            .isolated = vm.isIsolatedEffect(command.kind),
+            .isolated = vm.isIsolatedEffect(command.kind) and !command.togglesInitializerStoryBit(),
             .ends_stream = vm.endsEvent(command.kind),
         };
     }
@@ -376,9 +376,11 @@ fn lowerOperation(command: runtime.Command) Operation {
         .story_andnot => .{ .story_andnot = command.flag.? },
         .room_flag_clear => .{ .room_flag_clear = .{ .index = command.index.?, .mask = command.mask.? } },
         .world_mode => .{ .world_mode = switch (command.code.?) {
+            0 => .{ .toggle_scenario_bits = .{ .index = 38, .mask = 1 } },
             2 => .advance_castle_tier,
             0x0b...0x0d => .{ .set_travel_mode = command.code.? - 0x0b },
             0x14 => .{ .set_scenario_bits = .{ .index = 38, .mask = 8 } },
+            0x18 => .{ .toggle_scenario_bits = .{ .index = 38, .mask = 0x80 } },
             0x19 => .{ .toggle_scenario_bits = .{ .index = 43, .mask = 0x40 } },
             0x1b => .{ .toggle_scenario_bits = .{ .index = 44, .mask = 4 } },
             else => .no_change,

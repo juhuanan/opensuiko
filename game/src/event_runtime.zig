@@ -418,6 +418,10 @@ pub const Command = struct {
         };
     }
 
+    pub fn togglesInitializerStoryBit(self: Command) bool {
+        return self.kind == .world_mode and (self.code == 0 or self.code == 0x18);
+    }
+
     pub fn retainsWorldRegion(self: Command) bool {
         return self.return_to_entry or self.retain_world_region;
     }
@@ -600,6 +604,7 @@ pub const Content = struct {
             if (command.if_actor_constructed) |guard| {
                 if (!guard) return false;
             } else {
+                if (command.togglesInitializerStoryBit()) continue;
                 if (command.kind == .place_hero or command.kind == .story_or or command.kind == .story_andnot or command.kind == .scenery_stage or command.kind == .scenery_append or command.kind == .set_camera) continue;
                 if (command.kind == .actor_transition and command.actor != null and std.mem.eql(u8, command.actor.?, "hero")) continue;
             }
