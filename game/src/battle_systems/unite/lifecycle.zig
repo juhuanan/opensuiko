@@ -312,19 +312,9 @@ pub const Boundary = struct {
         return self.participants[0..self.count];
     }
 
-    pub fn commit(self: *Boundary, host: Host) !void {
-        return commitBoundary(self, host);
-    }
+    pub const commit = commitBoundary;
 
-    pub fn impact(
-        self: *Boundary,
-        cat: *const catalogue.Catalogue,
-        view: View,
-        host: Host,
-        draws: *rng.Draws,
-    ) Impact {
-        return impactBoundary(self, cat, view, host, draws);
-    }
+    pub const impact = impactBoundary;
 
     pub fn advanceSequence(self: *Boundary, cat: *const catalogue.Catalogue, view: View, host: Host, draws: *rng.Draws, tick: u16) ?Impact {
         const record = cat.recordAt(self.record_index) orelse return null;
@@ -378,9 +368,7 @@ pub const Boundary = struct {
         return if (applied) |amount| .{ .applied = amount } else null;
     }
 
-    pub fn finish(self: *Boundary, view: View, host: Host) !void {
-        return finishBoundary(self, view, host);
-    }
+    pub const finish = finishBoundary;
 
     pub fn finishMember(self: *Boundary, view: View, host: Host, slot: usize) !void {
         if (self.stage != .impacted and self.stage != .committed) return error.InvalidBoundaryStage;
@@ -400,9 +388,7 @@ pub const Boundary = struct {
         if (self.finished_members == (@as(u8, 1) << @intCast(self.count)) - 1) self.stage = .finished;
     }
 
-    pub fn undo(self: *Boundary, host: Host) void {
-        return undoBoundaryPublic(self, host);
-    }
+    pub const undo = undoBoundaryPublic;
 };
 
 pub const Host = struct {
