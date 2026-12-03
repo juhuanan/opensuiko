@@ -264,8 +264,16 @@ test "demo checkpoint round trips separately and rejects corrupt state before mu
     try session.battle.equip(0, 1);
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
-    try demo.save(std.testing.io, allocator, temporary.dir, session);
     const before = try demo.Snapshot.capture(session);
+    const legacy = try std.json.Stringify.valueAlloc(allocator, before, .{});
+    defer allocator.free(legacy);
+    try temporary.dir.writeFile(std.testing.io, .{ .sub_path = "demo-slot.json", .data = legacy });
+    session.start(0);
+    try demo.load(std.testing.io, allocator, temporary.dir, &session);
+    try std.testing.expectEqualDeep(before, try demo.Snapshot.capture(session));
+
+    try demo.save(std.testing.io, allocator, temporary.dir, session);
+    try temporary.dir.writeFile(std.testing.io, .{ .sub_path = "demo-slot.json", .data = "stale" });
     session.start(0);
     var profiles: [6]battle.Profile = undefined;
     @memcpy(&profiles, content.value.party);

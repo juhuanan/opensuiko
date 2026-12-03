@@ -301,16 +301,19 @@ pub fn canSave(session: Session) bool {
 }
 pub fn save(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir, session: Session) !void {
     const snapshot = try Snapshot.capture(session);
-    const bytes = try std.json.Stringify.valueAlloc(allocator, snapshot, .{});
+    const bytes = try zon_load.stringifyAlloc(allocator, snapshot);
     defer allocator.free(bytes);
-    var atomic = try directory.createFileAtomic(io, "demo-slot.json", .{ .replace = true });
+    var atomic = try directory.createFileAtomic(io, "demo-slot.zon", .{ .replace = true });
     defer atomic.deinit(io);
     try atomic.file.writeStreamingAll(io, bytes);
     try atomic.file.sync(io);
     try atomic.replace(io);
 }
 pub fn load(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir, session: *Session) !void {
-    const bytes = try directory.readFileAlloc(io, "demo-slot.json", allocator, .limited(65536));
+    const bytes = directory.readFileAlloc(io, "demo-slot.zon", allocator, .limited(65536)) catch |err| switch (err) {
+        error.FileNotFound => try directory.readFileAlloc(io, "demo-slot.json", allocator, .limited(65536)),
+        else => return err,
+    };
     defer allocator.free(bytes);
     const parsed = try zon_load.parseAnyWire(Snapshot, allocator, bytes, .{});
     defer parsed.deinit();
