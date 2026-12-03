@@ -594,7 +594,7 @@ pub fn snapshot(self: Session) Snapshot {
 }
 
 pub fn save(self: Session, allocator: std.mem.Allocator) ![]u8 {
-    return std.json.Stringify.valueAlloc(allocator, snapshot(self), .{});
+    return zon_load.stringifyAlloc(allocator, snapshot(self));
 }
 
 pub const Decoded = struct {

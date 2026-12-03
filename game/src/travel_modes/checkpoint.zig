@@ -33,7 +33,7 @@ pub const Data = struct {
     }
 };
 pub fn encode(allocator: std.mem.Allocator, controller: travel.Controller) ![]u8 {
-    return std.json.Stringify.valueAlloc(allocator, Data.capture(controller), .{});
+    return zon_load.stringifyAlloc(allocator, Data.capture(controller));
 }
 // Parsed storage must outlive the returned controller's borrowed identity and request strings.
 pub const Loaded = struct {

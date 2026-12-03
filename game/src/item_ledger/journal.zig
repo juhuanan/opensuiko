@@ -63,7 +63,7 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(
 }
 
 pub fn encode(allocator: std.mem.Allocator, journal: Journal) ![]u8 {
-    return std.json.Stringify.valueAlloc(allocator, journal, .{ .emit_null_optional_fields = false });
+    return zon_load.stringifyAlloc(allocator, journal);
 }
 
 /// Bind a decoded document to the replay contract: the schema must match and

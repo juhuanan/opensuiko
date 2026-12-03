@@ -105,7 +105,7 @@ const Wire = struct {
 
 pub fn encode(allocator: std.mem.Allocator, profile: Profile) ![]u8 {
     try profile.validate();
-    return std.json.Stringify.valueAlloc(allocator, profile, .{ .whitespace = .indent_2 });
+    return zon_load.stringifyAlloc(allocator, profile);
 }
 
 pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Profile {

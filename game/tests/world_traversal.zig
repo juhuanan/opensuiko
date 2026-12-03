@@ -15,6 +15,29 @@ test "scripted crossing consumes decoded route four" {
     try std.testing.expect(controller.state.selector == null);
 }
 
+test "scripted crossing resumes at the same tick from ZON and legacy JSON checkpoints" {
+    const travel = @import("travel_modes");
+    const checkpoint = @import("travel_checkpoint");
+    const packet = try @import("route_transitions").load(allocator, @import("route_data").zon);
+    defer packet.deinit();
+    var controller = try travel.Controller.open(.{ .id = "crossing", .content_sha256 = packet.value.content_sha256, .location = "water_region", .position = .{ .x = 119, .y = 75 }, .heading = .west });
+    try controller.startRoute(4);
+    _ = try controller.tickRoute();
+
+    const zon = try checkpoint.encode(allocator, controller);
+    defer allocator.free(zon);
+    try std.testing.expect(std.mem.startsWith(u8, zon, ".{"));
+    const legacy = try std.json.Stringify.valueAlloc(allocator, checkpoint.Data.capture(controller), .{});
+    defer allocator.free(legacy);
+    for ([_][]const u8{ zon, legacy }) |bytes| {
+        var loaded = try checkpoint.decode(allocator, bytes, packet.value);
+        defer loaded.deinit();
+        var expected = controller;
+        try std.testing.expectEqual(try expected.tickRoute(), try loaded.controller.tickRoute());
+        try std.testing.expectEqualDeep(expected.state, loaded.controller.state);
+    }
+}
+
 test "source world-B data validates named enemies, original holes and village spawn" {
     const data = try content();
     defer data.deinit();
