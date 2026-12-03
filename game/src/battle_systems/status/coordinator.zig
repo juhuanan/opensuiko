@@ -309,47 +309,36 @@ pub const Coordinator = struct {
 
     pub fn restore(self: *Coordinator, state: Snapshot) !void {
         if (state.schema != 1) return error.InvalidSnapshot;
-        if (state.actor_count != self.combatants.len or state.frame_count > self.frames.len) return error.InvalidSnapshot;
-        self.frames = @splat(null);
-        self.events = undefined;
-        self.event_count = 0;
-        self.log.reset();
-        for (self.combatants, 0..) |*combatant, index| {
-            const actor = state.actors[index];
+        if (state.actor_count != self.combatants.len or state.actor_count > state.actors.len or
+            state.frame_count > state.frames.len) return error.InvalidSnapshot;
+        const frames = state.frames[0..state.frame_count];
+        const actors = state.actors[0..state.actor_count];
+        for (frames, 0..) |frame, index| {
+            for (frames[0..index]) |previous| if (previous.id == frame.id) return error.InvalidSnapshot;
+            try self.validateFrame(frame, state.now, false);
+            if (frame.status_tick) |tick| if (!frame.status_done and tick <= state.now) return error.InvalidSnapshot;
+            if (frame.ward_return_start) |tick| if (!frame.ward_return_done and tick <= state.now) return error.InvalidSnapshot;
+        }
+        for (actors, self.combatants, 0..) |actor, combatant, index| {
             if (actor.hp > combatant.max_hp) return error.InvalidSnapshot;
+            if (!actor.locked) continue;
+            for (frames) |frame| {
+                if (frame.owner == index and state.now < frame.owner_release) break;
+                if (frame.target == index and state.now < frame.target_release) break;
+                if (frame.protector == index and frame.phase == .impacted and
+                    state.now < (frame.protector_release orelse 0)) break;
+            } else return error.InvalidSnapshot;
+        }
+
+        self.* = .{ .combatants = self.combatants, .draws = self.draws, .now = state.now };
+        for (frames, 0..) |frame, i| self.frames[i] = frame;
+        for (actors, self.combatants) |actor, *combatant| {
             combatant.hp = actor.hp;
             combatant.active = actor.active;
             combatant.locked = actor.locked;
             combatant.pending_damage = actor.pending_damage;
             combatant.status = actor.status;
         }
-        var seen: [8]bool = @splat(false);
-        for (0..state.frame_count) |index| {
-            const frame = state.frames[index];
-            for (self.frames) |maybe| if (maybe) |existing| {
-                if (existing.id == frame.id) return error.InvalidSnapshot;
-            };
-            try self.validateFrame(frame, state.now, false);
-            if (frame.status_tick) |tick| if (!frame.status_done and tick <= state.now) return error.InvalidSnapshot;
-            if (frame.ward_return_start) |tick| if (!frame.ward_return_done and tick <= state.now) return error.InvalidSnapshot;
-            if (seen[index]) return error.InvalidSnapshot;
-            seen[index] = true;
-            self.frames[index] = frame;
-        }
-        // Every locked actor must be reserved by a frame that has not released it.
-        for (self.combatants, 0..) |combatant, actor_index| {
-            if (!combatant.locked) continue;
-            var covered = false;
-            for (self.frames) |maybe| if (maybe) |frame| {
-                if (frame.owner == actor_index and state.now < frame.owner_release) covered = true;
-                if (frame.target == actor_index and state.now < frame.target_release) covered = true;
-                if (frame.protector) |protector| {
-                    if (protector == actor_index and (frame.protector_release orelse 0) > state.now and frame.phase == .impacted) covered = true;
-                }
-            };
-            if (!covered) return error.InvalidSnapshot;
-        }
-        self.now = state.now;
     }
 };
 

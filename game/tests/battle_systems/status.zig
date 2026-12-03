@@ -435,6 +435,14 @@ test "snapshot restart replays only the remaining lifetime" {
     _ = try original.begin(.{ .id = 1, .owner = 1, .target = 0, .branch = .hit, .impact = 9, .target_release = 19, .owner_release = 29, .amount = 15 });
     try original.advance(9);
     const snapshot = original.snapshot();
+    var invalid = snapshot;
+    invalid.actors[0].hp = 1;
+    invalid.frame_count = 0;
+    const events_before = original.event_count;
+    try std.testing.expectError(error.InvalidSnapshot, original.restore(invalid));
+    try std.testing.expectEqual(snapshot.actors[0].hp, party[0].hp);
+    try std.testing.expectEqual(snapshot.frames[0], original.frames[0].?);
+    try std.testing.expectEqual(events_before, original.event_count);
 
     var restored_party = [_]interaction.Combatant{ hero, enemy };
     var restored_draws = battle_rules.Draws{ .values = &.{} };
