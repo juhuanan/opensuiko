@@ -7,57 +7,6 @@ const battle = h.battle;
 const rules = h.rules;
 const stateBytes = h.stateBytes;
 
-test "generated Charm Arrow keeps erosion draws KO gaps protection damage224 and release225" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
-    for (fixture.profiles.?) |*profile| if (std.mem.eql(u8, profile.id, "bonbon")) {
-        profile.affinities = .{};
-    };
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
-    var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    for (combat.content.encounters, 0..) |encounter, i| if (encounter.enemies.len == 3 and std.mem.eql(u8, encounter.enemies[0], "bonbon")) {
-        combat.encounter = i;
-        combat.startEncounter();
-        break;
-    };
-    combat.enemy_hp[0] = 0;
-    combat.protection[combat.partyCount() + 2] = 2;
-    try combat.attachSpellScenes(&packet.value);
-    const systems = combat.content.systems.?;
-    const spell = try h.spellIndex(systems, "spell_8");
-    combat.characterMut(0).rune = systems.runeIndex("resurrection").?;
-    combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-    combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    var draws = h.startSpellReplay(&combat, spell);
-    try std.testing.expectEqual(@as(usize, 1), draws.cursor);
-    var stop_draws: usize = 0;
-    while (combat.active != null) {
-        const age = combat.effectTicks();
-        try std.testing.expectEqual(@as(u16, 0), combat.enemy_hp[0]);
-        try std.testing.expectEqual(@as(u16, if (age < 224) 5000 else 4468), combat.enemy_hp[1]);
-        try std.testing.expectEqual(@as(u16, 5000), combat.enemy_hp[2]);
-        try std.testing.expectEqual(@as(u8, if (age < 224) 9 else 8), combat.progress.party.at(0).rune_charges[3]);
-        try std.testing.expect(combat.spellReaction(combat.partyCount()) == null);
-        const reaction = combat.spellReaction(combat.partyCount() + 1);
-        if (age < 176 or age >= 176 + packet.value.spells[7].program.?.reaction.?.offsets.len) try std.testing.expect(reaction == null) else try std.testing.expect(reaction != null);
-        if (age == 160 or age == 222) {
-            const short_values: [65536]u15 = @splat(0);
-            const available: usize = if (age == 160) 1 else 3;
-            var short_draws = rules.Draws{ .values = short_values[0 .. draws.cursor + available], .cursor = draws.cursor };
-            try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
-        }
-        if (age == 224) stop_draws = draws.cursor;
-        if (age >= 225) try std.testing.expectEqual(stop_draws, draws.cursor);
-        try combat.tickReplay(.{}, &draws);
-    }
-    try std.testing.expectEqual(@as(u16, 225), combat.action_ticks);
-}
-
 test "generated Voice of Earth keeps grounded motion protection airborne immunity damage320 and release322" {
     const host = try hostFixture();
     defer host.deinit();
@@ -73,11 +22,7 @@ test "generated Voice of Earth keeps grounded motion protection airborne immunit
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         combat.integration = .{ .host = host };
-        for (combat.content.encounters, 0..) |encounter, i| if (encounter.enemies.len == 3 and std.mem.eql(u8, encounter.enemies[0], "bonbon")) {
-            combat.encounter = i;
-            combat.startEncounter();
-            break;
-        };
+        try h.startEnemyFormation(&combat, "bonbon", 3);
         combat.enemy_hp[0] = 0;
         const living = combat.partyCount() + 1;
         const protected = living + 1;
@@ -146,11 +91,7 @@ test "generated Deadly Fingertips keeps retargeting immunity result306 charge an
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         combat.integration = .{ .host = host };
-        for (combat.content.encounters, 0..) |encounter, i| if (encounter.enemies.len == 3 and std.mem.eql(u8, encounter.enemies[0], "bonbon")) {
-            combat.encounter = i;
-            combat.startEncounter();
-            break;
-        };
+        try h.startEnemyFormation(&combat, "bonbon", 3);
         combat.enemy_hp[0] = 0;
         const target = combat.partyCount() + 1;
         if (case.protected) combat.protection[target] = 2;
@@ -256,11 +197,7 @@ test "approved Soul casts use the canonical library and preserve outcomes charge
             var members: [6]battle.Member = undefined;
             var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
             combat.integration = .{ .host = host };
-            for (combat.content.encounters, 0..) |encounter, i| if (encounter.enemies.len == 3 and std.mem.eql(u8, encounter.enemies[0], "bonbon")) {
-                combat.encounter = i;
-                combat.startEncounter();
-                break;
-            };
+            try h.startEnemyFormation(&combat, "bonbon", 3);
             combat.enemy_hp[0] = 0;
             const living = combat.partyCount() + 1;
             const protected = living + 1;

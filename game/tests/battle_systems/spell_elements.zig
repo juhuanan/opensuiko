@@ -230,51 +230,19 @@ test "generated paired wind reacts163 damages208 and releases265 without visual 
 }
 
 test "generated Dancing Flames repeats target reactions preserves KO gaps damages493 and releases494" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
-    for (fixture.profiles.?) |*profile| if (std.mem.eql(u8, profile.id, "bonbon")) {
-        profile.fire_affinity = .neutral;
-        profile.affinities = .{};
-    };
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
-    var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    try h.startEnemyFormation(&combat, "bonbon", 3);
-    combat.enemy_hp[0] = 0;
-    combat.protection[combat.partyCount() + 2] = 2;
-    try combat.attachSpellScenes(&packet.value);
-    const systems = combat.content.systems.?;
-    const spell = try h.spellIndex(systems, "spell_3");
-    combat.characterMut(0).rune = systems.runeIndex("fire").?;
-    combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-    combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    var draws = h.startSpellReplay(&combat, spell);
-    try std.testing.expectEqual(@as(usize, 31), draws.cursor);
-    var stop_draws: usize = 0;
-    while (combat.active != null) {
-        const age = combat.effectTicks();
-        try std.testing.expectEqual(@as(u16, 0), combat.enemy_hp[0]);
-        try std.testing.expectEqual(@as(u16, if (age < 493) 5000 else 4568), combat.enemy_hp[1]);
-        try std.testing.expectEqual(@as(u16, 5000), combat.enemy_hp[2]);
-        try std.testing.expectEqual(@as(u8, if (age < 493) 9 else 8), combat.progress.party.at(0).rune_charges[2]);
-        try std.testing.expect(combat.spellReaction(combat.partyCount()) == null);
-        const reaction = combat.spellReaction(combat.partyCount() + 1);
-        if (age < 238 or age >= 454) try std.testing.expect(reaction == null) else try std.testing.expect(reaction != null);
-        if (age == 237) {
-            const short_values: [33]u15 = @splat(0);
-            var short_draws = rules.Draws{ .values = &short_values, .cursor = draws.cursor };
-            try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
-        }
-        if (age == 429) stop_draws = draws.cursor;
-        if (age >= 430) try std.testing.expectEqual(stop_draws, draws.cursor);
-        try combat.tickReplay(.{}, &draws);
-    }
-    try std.testing.expectEqual(@as(usize, 151), draws.cursor);
-    try std.testing.expectEqual(@as(u16, 494), combat.action_ticks);
+    try checkAreaSpell(.{
+        .spell = "spell_3",
+        .rune = "fire",
+        .charge_slot = 2,
+        .initial_draws = 31,
+        .final_draws = 151,
+        .damage_tick = 493,
+        .remaining_hp = 4568,
+        .release_tick = 494,
+        .last_draw_tick = 429,
+        .reactions = &.{.{ .start = 238, .end = 454 }},
+        .rollback = &.{.{ .tick = 237, .available = 2 }},
+    });
 }
 
 test "generated Judgment retargets KO respects protection and ignores death ward damages504 releases505" {
@@ -411,14 +379,16 @@ const RollbackProbe = struct { tick: u16, available: usize };
 const AreaSpell = struct {
     spell: []const u8,
     rune: []const u8,
+    charge_slot: usize = 3,
     initial_draws: usize,
+    final_draws: ?usize = null,
     damage_tick: u16,
     remaining_hp: u16,
     release_tick: u16,
     last_draw_tick: u16,
     reactions: []const struct { start: u16, end: u16 },
     rollback: []const RollbackProbe,
-    special: enum { ordinary, explosion, final_flame },
+    special: enum { ordinary, explosion, final_flame } = .ordinary,
 };
 
 fn explosionProbe(initial: []const u15) RollbackProbe {
@@ -486,7 +456,7 @@ fn checkAreaSpell(case: AreaSpell) !void {
         try std.testing.expectEqual(@as(u16, 0), combat.enemy_hp[0]);
         try std.testing.expectEqual(if (age < case.damage_tick) @as(u16, 5000) else case.remaining_hp, combat.enemy_hp[1]);
         try std.testing.expectEqual(@as(u16, 5000), combat.enemy_hp[2]);
-        try std.testing.expectEqual(@as(u8, if (age < case.damage_tick) 9 else 8), combat.progress.party.at(0).rune_charges[3]);
+        try std.testing.expectEqual(@as(u8, if (age < case.damage_tick) 9 else 8), combat.progress.party.at(0).rune_charges[case.charge_slot]);
         try std.testing.expect(combat.spellReaction(combat.partyCount()) == null);
         const reacting = for (case.reactions) |window| {
             if (age >= window.start and age < window.end) break true;
@@ -500,14 +470,17 @@ fn checkAreaSpell(case: AreaSpell) !void {
             if (age == probe.tick) break probe.available;
         } else if (burst != null and age == burst.?.tick) burst.?.available else null;
         if (available) |count| {
-            const values: [8192]u15 = @splat(0);
-            var short_draws = rules.Draws{ .values = values[0 .. draws.cursor + count], .cursor = draws.cursor };
+            const values = try allocator.alloc(u15, draws.cursor + count);
+            defer allocator.free(values);
+            @memset(values, 0);
+            var short_draws = rules.Draws{ .values = values, .cursor = draws.cursor };
             try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
         }
         if (age == case.last_draw_tick) stop_draws = draws.cursor;
         if (age > case.last_draw_tick) try std.testing.expectEqual(stop_draws, draws.cursor);
         try combat.tickReplay(.{}, &draws);
     }
+    if (case.final_draws) |expected| try std.testing.expectEqual(expected, draws.cursor);
     try std.testing.expectEqual(case.release_tick, combat.action_ticks);
     if (case.special == .final_flame) try std.testing.expect(focus_impulses > 0);
 }
@@ -538,7 +511,6 @@ test "generated Earthquake preserves bounce RNG KO gaps protection damages257 an
         .last_draw_tick = 256,
         .reactions = &.{.{ .start = 159, .end = 191 }},
         .rollback = &.{ .{ .tick = 128, .available = 2 }, .{ .tick = 141, .available = 2 } },
-        .special = .ordinary,
     });
 }
 
@@ -553,7 +525,6 @@ test "generated Thunder God keeps radial draws KO gaps protection damage484 and 
         .last_draw_tick = 397,
         .reactions = &.{ .{ .start = 357, .end = 391 }, .{ .start = 393, .end = 427 } },
         .rollback = &.{ .{ .tick = 176, .available = 1 }, .{ .tick = 356, .available = 5 } },
-        .special = .ordinary,
     });
 }
 
@@ -569,5 +540,19 @@ test "generated Final Flame keeps staged draws KO gaps protection damage584 and 
         .reactions = &.{.{ .start = 229, .end = 517 }},
         .rollback = &.{ .{ .tick = 64, .available = 1 }, .{ .tick = 372, .available = 3 } },
         .special = .final_flame,
+    });
+}
+
+test "generated Charm Arrow keeps erosion draws KO gaps protection damage224 and release225" {
+    try checkAreaSpell(.{
+        .spell = "spell_8",
+        .rune = "resurrection",
+        .initial_draws = 1,
+        .damage_tick = 224,
+        .remaining_hp = 4468,
+        .release_tick = 225,
+        .last_draw_tick = 224,
+        .reactions = &.{.{ .start = 176, .end = 208 }},
+        .rollback = &.{ .{ .tick = 160, .available = 1 }, .{ .tick = 222, .available = 3 } },
     });
 }

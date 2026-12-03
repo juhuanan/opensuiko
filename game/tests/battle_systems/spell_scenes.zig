@@ -48,11 +48,7 @@ test "imported Firestorm shares the action camera and drives group damage withou
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
     combat.integration = .{ .host = host };
-    for (combat.content.encounters, 0..) |encounter, index| if (encounter.enemies.len == 3 and std.mem.eql(u8, encounter.enemies[0], "bonbon")) {
-        combat.encounter = index;
-        combat.startEncounter();
-        break;
-    };
+    try h.startEnemyFormation(&combat, "bonbon", 3);
     try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
     try combat.attachSpellScenes(&packet.value);
     combat.enemy_hp[0] = 0;
@@ -152,11 +148,7 @@ test "imported Fog retains enemy bonuses and applies its group modifier only on 
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
     combat.integration = .{ .host = host };
-    for (combat.content.encounters, 0..) |encounter, index| if (encounter.enemies.len == 3 and std.mem.eql(u8, encounter.enemies[0], "bonbon")) {
-        combat.encounter = index;
-        combat.startEncounter();
-        break;
-    };
+    try h.startEnemyFormation(&combat, "bonbon", 3);
     try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
     try combat.attachSpellScenes(&packet.value);
     combat.enemy_hp[0] = 0;
