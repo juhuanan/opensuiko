@@ -905,7 +905,11 @@ pub fn graphOptionalGame(data: []const u8, entity: region.Entity) ?ServiceKind {
     if (entity.id == 0 or entity.flags & 1 == 0 or raw.len < 17 or raw[0] != 0x0B or
         !std.mem.eql(u8, raw[2..7], &.{ 0x12, 0, id, 0x1C, 0 }) or
         !std.mem.eql(u8, raw[9..15], &.{ 2, 0x0C, 0x46, 0x24, 0x47, 0xFF }) or raw[16] != 0xFD) return null;
-    return switch (raw[15]) {
+    return optionalGameFacility(raw[15]);
+}
+
+fn optionalGameFacility(selector: u8) ?ServiceKind {
+    return switch (selector) {
         0x0B => .cup_game,
         0x0F => .card_game,
         else => null,
@@ -1039,18 +1043,18 @@ pub fn challengeDialogue(graph: region.FieldGraph) bool {
 
 // A resident opens a card game after setting a story flag. Preserve that
 // write with the service, and leave scripts with any other effects to the VM.
-pub fn cardGameFlag(graph: region.FieldGraph) ?[2]u8 {
+pub fn flaggedGame(graph: region.FieldGraph) ?struct { flag: [2]u8, facility: ServiceKind } {
     const rows = graph.instructions;
     if (rows.len < 5) return null;
     const tail = rows[rows.len - 5 ..];
     if (tail[0].row.op != 9 or tail[1].row.op != 0x41 or tail[1].row.operands[0] != 6 or
         tail[2].row.op != 0x24 or tail[3].row.op != 0x47 or
-        !std.mem.eql(u8, tail[3].row.operands, &.{ 0xFF, 15 }) or tail[4].row.op != 0xFD) return null;
+        tail[3].row.operands.len != 2 or tail[3].row.operands[0] != 0xFF or tail[4].row.op != 0xFD) return null;
     for (rows[0 .. rows.len - 5]) |inst| switch (inst.row.op) {
         2, 0x0B, 0x0C, 0x12, 0x1C => {},
         else => return null,
     };
-    return tail[0].row.operands[0..2].*;
+    return .{ .flag = tail[0].row.operands[0..2].*, .facility = optionalGameFacility(tail[3].row.operands[1]) orelse return null };
 }
 
 pub fn graphRecoveryJoin(graph: region.FieldGraph, i: usize) bool {

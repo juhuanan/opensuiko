@@ -133,6 +133,7 @@ pub const ScalarChannel = struct {
     key: i32,
     initial: i32,
     phases: [][]const ScalarAction,
+    dependencies: std.AutoHashMap(i32, void),
 };
 
 pub const ScalarPlan = struct {
@@ -141,6 +142,28 @@ pub const ScalarPlan = struct {
     timeline: []const PhaseInfo,
     channels: std.AutoHashMap(i32, ScalarChannel),
     blocked: std.AutoHashMap(i32, []const u8),
+
+    pub fn removeBlockedChannels(self: *ScalarPlan) !void {
+        var changed = true;
+        while (changed) {
+            changed = false;
+            var channels = self.channels.iterator();
+            while (channels.next()) |entry| {
+                const key = entry.key_ptr.*;
+                if (self.blocked.contains(key)) continue;
+                var refs = entry.value_ptr.dependencies.keyIterator();
+                while (refs.next()) |ref| {
+                    if (ref.* == self.clock or ref.* == self.phase) continue;
+                    if (self.channels.contains(ref.*) and !self.blocked.contains(ref.*)) continue;
+                    try self.blocked.put(key, "unresolved_scalar_dependency");
+                    changed = true;
+                    break;
+                }
+            }
+        }
+        var blocked = self.blocked.keyIterator();
+        while (blocked.next()) |key| _ = self.channels.remove(key.*);
+    }
 };
 
 fn keyOfValue(v: Value, root: Value, nested: []const NestedSpec) ?i32 {
@@ -151,18 +174,8 @@ fn keyOfValue(v: Value, root: Value, nested: []const NestedSpec) ?i32 {
 
 fn storeBits(image: Image, pc: u32, ev_bits: ?u8) !u8 {
     if (ev_bits) |b| return b;
-    var w = try image.word(pc);
-    var op: u8 = @intCast(w >> 26);
-    if (op != 40 and op != 41 and op != 43) {
-        w = try image.word(pc + 4);
-        op = @intCast(w >> 26);
-    }
-    return switch (op) {
-        40 => 8,
-        41 => 16,
-        43 => 32,
-        else => error.UnresolvedStoreWidth,
-    };
+    const store = try image.storeAtSite(pc) orelse return error.UnresolvedStoreWidth;
+    return store.width;
 }
 
 fn lowerScalarExpr(
@@ -285,7 +298,6 @@ pub fn scalarChannels(arena: std.mem.Allocator, result: AnalyzeOut, nested: []co
 
     var channels = std.AutoHashMap(i32, ScalarChannel).init(arena);
     var blocked = std.AutoHashMap(i32, []const u8).init(arena);
-    var deps = std.AutoHashMap(i32, std.AutoHashMap(i32, void)).init(arena);
     var widths = std.AutoHashMap(i32, u8).init(arena); // 0xFF sentinel for multiple widths
     for (nested) |nf| try widths.put(nf.key, nf.bits);
 
@@ -318,9 +330,9 @@ pub fn scalarChannels(arena: std.mem.Allocator, result: AnalyzeOut, nested: []co
                 try channels.put(k, .{
                     .key = k,
                     .initial = iv,
+                    .dependencies = .init(arena),
                     .phases = try arena.alloc([]const ScalarAction, facts.phases.len),
                 });
-                try deps.put(k, std.AutoHashMap(i32, void).init(arena));
             }
         }
     }
@@ -411,7 +423,7 @@ pub fn scalarChannels(arena: std.mem.Allocator, result: AnalyzeOut, nested: []co
                 const g_slice = try guards.toOwnedSlice(arena);
                 try ops.append(arena, .{ .site = st.pc, .value = val_e, .guards = g_slice, .bits = bits });
 
-                const dmap = deps.getPtr(offset).?;
+                const dmap = &entry_kv.value_ptr.dependencies;
                 try val_e.collectRefs(arena, dmap);
                 for (g_slice) |g| {
                     try g.left.collectRefs(arena, dmap);
@@ -444,37 +456,15 @@ pub fn scalarChannels(arena: std.mem.Allocator, result: AnalyzeOut, nested: []co
         }
     }
 
-    // Dependency propagation
-    var changed = true;
-    while (changed) {
-        changed = false;
-        var dit = deps.iterator();
-        while (dit.next()) |de| {
-            const off = de.key_ptr.*;
-            if (blocked.contains(off)) continue;
-            var rit = de.value_ptr.keyIterator();
-            while (rit.next()) |req| {
-                const r = req.*;
-                if (r == facts.clock_offset or r == facts.phase_offset) continue;
-                if (!channels.contains(r) or blocked.contains(r)) {
-                    try blocked.put(off, "unresolved_scalar_dependency");
-                    changed = true;
-                    break;
-                }
-            }
-        }
-    }
-
-    var bit = blocked.keyIterator();
-    while (bit.next()) |bk| _ = channels.remove(bk.*);
-
-    return .{
+    var plan = ScalarPlan{
         .clock = facts.clock_offset,
         .phase = facts.phase_offset,
         .timeline = facts.phases,
         .channels = channels,
         .blocked = blocked,
     };
+    try plan.removeBlockedChannels();
+    return plan;
 }
 
 pub fn sampleScalarChannels(
@@ -493,22 +483,11 @@ pub fn sampleScalarChannels(
         while (pend.items.len > 0) {
             const k = pend.pop().?;
             const ch = plan.channels.get(k) orelse return error.UnresolvedScalarChannel;
-            for (ch.phases) |acts| {
-                for (acts) |act| {
-                    var refs = std.AutoHashMap(i32, void).init(arena);
-                    try act.value.collectRefs(arena, &refs);
-                    for (act.guards) |g| {
-                        try g.left.collectRefs(arena, &refs);
-                        try g.right.collectRefs(arena, &refs);
-                    }
-                    var rit = refs.keyIterator();
-                    while (rit.next()) |rk| {
-                        if (rk.* != plan.clock and rk.* != plan.phase and !active.contains(rk.*)) {
-                            try active.put(rk.*, {});
-                            try pend.append(arena, rk.*);
-                        }
-                    }
-                }
+            var refs = ch.dependencies.keyIterator();
+            while (refs.next()) |ref| {
+                if (ref.* == plan.clock or ref.* == plan.phase or active.contains(ref.*)) continue;
+                try active.put(ref.*, {});
+                try pend.append(arena, ref.*);
             }
         }
     } else {
@@ -673,17 +652,9 @@ pub fn spriteScaleBinding(arena: std.mem.Allocator, facts: SourceFacts, analysis
     var bindings: std.ArrayList(struct { base: BaseKey, axes: [3]?i32 }) = .empty;
     const stores = try analysis.collectEvents(arena, .store);
     for (stores) |st| {
-        var site = st.pc;
-        var w = try analysis.image.word(site);
-        var op = w >> 26;
-        if (op != 40 and op != 41 and op != 43) {
-            site = st.pc + 4;
-            w = try analysis.image.word(site);
-            op = w >> 26;
-        }
-        const imm = sx16(w);
-        if (op != 43 or (imm != 52 and imm != 56 and imm != 60)) continue;
-        const axis_idx: usize = @intCast(@divExact(imm - 52, 4));
+        const store = try analysis.image.storeAtSite(st.pc) orelse continue;
+        if (store.width != 32 or (store.offset != 52 and store.offset != 56 and store.offset != 60)) continue;
+        const axis_idx: usize = @intCast(@divExact(store.offset - 52, 4));
         const val = st.event.store.value;
         if (val != .op or (val.op.kind != .shr and val.op.kind != .sar) or val.op.b != .int_lit or val.op.b.int_lit != 12) continue;
         const foff = field(val.op.a, root) orelse continue;
@@ -691,13 +662,13 @@ pub fn spriteScaleBinding(arena: std.mem.Allocator, facts: SourceFacts, analysis
         const base_key: BaseKey = if (st.event.store.dest == .none) blk: {
             var call_pc: ?u32 = null;
             for (calls) |cl| {
-                if (cl.event.call.target == 0x801238E0 and cl.pc + 4 >= site and cl.pc + 4 - site <= 32) {
+                if (cl.event.call.target == 0x801238E0 and cl.pc + 4 >= store.pc and cl.pc + 4 - store.pc <= 32) {
                     call_pc = cl.pc;
                     break;
                 }
             }
             const cpc = call_pc orelse continue;
-            break :blk .{ .matrix = .{ .call_pc = cpc, .reg = @intCast((w >> 21) & 31) } };
+            break :blk .{ .matrix = .{ .call_pc = cpc, .reg = store.base_reg } };
         } else .{ .val = st.event.store.dest.member.base };
 
         var found_idx: ?usize = null;

@@ -556,20 +556,11 @@ pub fn columnMotion(spell: *SpellSource) !ColumnMotion {
 
     for (try analysis.collectEvents(arena, .store)) |st| {
         if (st.event.store.dest != .none) continue;
-        var w = try image.word(st.pc);
-        if ((w >> 26) != 40 and (w >> 26) != 41 and (w >> 26) != 43) w = try image.word(st.pc + 4);
-        const off = sx16(w);
-        const bits: u8 = switch (w >> 26) {
-            40 => 8,
-            41 => 16,
-            43 => 32,
-            else => continue,
-        };
+        const store = try image.storeAtSite(st.pc) orelse continue;
         for (column_param_offsets, column_param_bits, 0..) |poff, pbits, pi| {
-            if (off == poff and bits == pbits) {
+            if (store.offset == poff and store.width == pbits) {
                 for (bindings) |b| {
                     try plan.blocked.put(b.keys[pi], "unbound_column_writer");
-                    _ = plan.channels.remove(b.keys[pi]);
                 }
             }
         }
@@ -605,49 +596,12 @@ pub fn columnMotion(spell: *SpellSource) !ColumnMotion {
             if (uses) {
                 for (b.keys) |k| {
                     try plan.blocked.put(k, "unlowered_column_helper");
-                    _ = plan.channels.remove(k);
                 }
             }
         }
     }
 
-    // Dependency closure after blocking column writers
-    var changed = true;
-    while (changed) {
-        changed = false;
-        var ck_list: std.ArrayList(i32) = .empty;
-        var it = plan.channels.keyIterator();
-        while (it.next()) |kp| try ck_list.append(arena, kp.*);
-        for (ck_list.items) |k| {
-            const ch = plan.channels.get(k).?;
-            var bad = false;
-            for (ch.phases) |acts| {
-                for (acts) |act| {
-                    var refs = std.AutoHashMap(i32, void).init(arena);
-                    try act.value.collectRefs(arena, &refs);
-                    for (act.guards) |g| {
-                        try g.left.collectRefs(arena, &refs);
-                        try g.right.collectRefs(arena, &refs);
-                    }
-                    var rit = refs.keyIterator();
-                    while (rit.next()) |rk| {
-                        if (plan.blocked.contains(rk.*)) {
-                            bad = true;
-                            break;
-                        }
-                    }
-                    if (bad) break;
-                }
-                if (bad) break;
-            }
-            if (bad) {
-                try plan.blocked.put(k, "unresolved_scalar_dependency");
-                _ = plan.channels.remove(k);
-                changed = true;
-            }
-        }
-    }
-
+    try plan.removeBlockedChannels();
     return .{ .plan = plan, .columns = bindings };
 }
 

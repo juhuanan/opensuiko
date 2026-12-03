@@ -628,14 +628,11 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                 const action = qualified_action orelse story_scenes.inspectQualifiedAction(data, try region.fieldGraph(allocator, data, entity.stream_offsets[2].?, 512), action_room, index);
                 const graph = action.graph;
                 defer if (qualified_action == null) graph.deinit(allocator);
-                const card_flag = story_scenes.cardGameFlag(graph);
-                const cup_game = spec.room_scene == .kirov_battle and scenes[index] == .kirov_cups;
-                if (interaction and (card_flag != null or cup_game)) {
+                if (if (interaction) story_scenes.flaggedGame(graph) else null) |service| {
                     const actor = owner orelse return error.UnsupportedScript;
                     var commands: CommandList = .empty;
-                    const flag = card_flag orelse [2]u8{ 0xA2, 0x20 };
-                    try commands.append(allocator, try storyFlagEdit(allocator, .set, flag[0], flag[1]));
-                    try commands.append(allocator, .from(.{ .kind = .service, .facility = if (card_flag != null) ServiceKind.card_game else ServiceKind.cup_game }));
+                    try commands.append(allocator, try storyFlagEdit(allocator, .set, service.flag[0], service.flag[1]));
+                    try commands.append(allocator, .from(.{ .kind = .service, .facility = service.facility }));
                     try commands.append(allocator, command(.end_stream));
                     var anchors_unused: DialogueAnchors = .empty;
                     var game = try finishChoiceProgram(allocator, program_id, index, .interaction, conditions, selection, commands, &anchors_unused);

@@ -63,7 +63,6 @@ pub const Scene = enum {
     kirov_arrival,
     kirov_battle,
     kirov_departure,
-    kirov_cups,
     manor_rune,
     manor_ted_join,
     manor_party_join,
@@ -208,7 +207,6 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 9, 0xCB, 1, 0x10, 42, 64 }, 0x1BD, "7d1e1adfc9a147bac50b7d8e299d09b618de966e80bd81d64787f1842a54cabf")) return .kirov_arrival;
     if (matches(raw, &.{ 0x41, 0x4E, 9, 0xCB, 0x40 }, 0x194, "2f184e2bd6664f0ef141431fbd28d5b7d2c39d02532f58e7403d3f93227f7edb")) return .kirov_battle;
     if (matches(raw, &.{ 9, 0xCC, 4, 8, 0, 10 }, 0x115, "f22ca005429755d498a5895e8ce9d0bed75c769d6a810bc4a9cf9b40db64f26e")) return .kirov_departure;
-    if (matches(raw, &.{ 0x0B, 39, 0x12, 0, 103 }, 0x15, "eb09a634a49458a1981bd767a3af5e64f9d2ef988389e112724777a902d004d7")) return .kirov_cups;
     for ([_]struct { prefix: []const u8, len: usize, digest: []const u8, scene: Scene }{
         .{ .prefix = &.{ 0x32, 1, 2, 2, 0, 0, 5, 0x33 }, .len = 0x325, .digest = "1c279ea993616684a279fc27450f08d2ed8dc3f2dd343fd5449cb7c200769de3", .scene = .manor_rune },
         .{ .prefix = &.{ 6, 1, 4, 1, 6, 0x0B, 4 }, .len = 0x57, .digest = "6934c1481047954f170255e5da160446fbf61fe64e153876c9c43c5bc4d2afde", .scene = .manor_ted_join },

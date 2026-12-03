@@ -16,6 +16,24 @@ pub const Image = struct {
         return std.mem.readInt(u32, self.body[offset..][0..4], .little);
     }
 
+    const Store = struct { pc: u32, width: u8, offset: i32, base_reg: u5 };
+
+    // A branch's recorded events include the instruction in its delay slot.
+    pub fn storeAtSite(self: Image, pc: u32) !?Store {
+        for (0..2) |i| {
+            const address = std.math.add(u32, pc, @intCast(i * 4)) catch return error.InvalidMainAddress;
+            const word_value = try self.word(address);
+            const width: u8 = switch (word_value >> 26) {
+                40 => 8,
+                41 => 16,
+                43 => 32,
+                else => continue,
+            };
+            return .{ .pc = address, .width = width, .offset = sx16(word_value), .base_reg = @truncate(word_value >> 21) };
+        }
+        return null;
+    }
+
     pub fn signedWord(self: Image, address: u32) !i32 {
         return @bitCast(try self.word(address));
     }

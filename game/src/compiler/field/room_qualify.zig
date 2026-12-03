@@ -1741,20 +1741,20 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     } else false else !has_chests and !has_scene_init and !graph_scenery and
         ordinary_action != null and castDialogue(ordinary_action.?.graph);
     var guarded_challenge: ?usize = null;
-    var card_game = false;
+    var flagged_game = false;
     if (has_inherited_reply and has_ordinary) for (actions, owners[0..actions.len]) |entry, actor_owner| {
         const graph = (entry orelse continue).graph;
         if (actor_owner == null) continue;
         if (has_choice and story_scenes.challengeDialogue(graph))
             guarded_challenge = try singleBattleDirectory(data, section, 0);
-        if (story_scenes.cardGameFlag(graph) != null) card_game = true;
+        if (story_scenes.flaggedGame(graph) != null) flagged_game = true;
     };
     const kirinji_reward = !has_ordinary and !has_chests and !has_inherited_reply and !has_scene_init and
         graph_scenery and !terminal_travel and program_count == 1 and programs[0] == 1 and warp_count == 1 and
         warps[0] != null and warps[0].?.room == 29 and
         story_scenes.kirinjiRewardRoom(data, entities, static_scenery) and
         try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x96) == 0x052A;
-    const specialized_motion = staged_chest != null or guarded_challenge != null or card_game or kirinji_reward or ceremony_dock or placed_fade_recruit or seek_back_exit or linear_spatial_reply != null or entrance != null or crystal_gifts != null or seifu_room or track_battle_directory != null or callback_scene_room != null or hall_departure or alternate_dice_room or kaku_boarding or gregminster_return or dragon_return or toran_departure or seek_landing or scripted_return or ending_battle or palace_return or kalekka_gate or island_scene or flagged_scene != null or capital_departure or checkpoint_departure or has_castle_muster or has_tier_departure or has_hideout_raid or hydra_return != null or has_night_inn or has_manor_recruit or has_dock_upgrade or party_reunion or performance or audience or town_recruit_scene or count_reward or (has_choice and (has_motion and ((has_inherited_reply and (has_ordinary or has_inn and has_reserve or has_inventory)) or (has_join and has_inn) or has_temporary) or has_departure or chest_services or chest_gate or currency_chest or money_chest or story_relocation or has_fade_placement or gate_reset or count_join));
+    const specialized_motion = staged_chest != null or guarded_challenge != null or flagged_game or kirinji_reward or ceremony_dock or placed_fade_recruit or seek_back_exit or linear_spatial_reply != null or entrance != null or crystal_gifts != null or seifu_room or track_battle_directory != null or callback_scene_room != null or hall_departure or alternate_dice_room or kaku_boarding or gregminster_return or dragon_return or toran_departure or seek_landing or scripted_return or ending_battle or palace_return or kalekka_gate or island_scene or flagged_scene != null or capital_departure or checkpoint_departure or has_castle_muster or has_tier_departure or has_hideout_raid or hydra_return != null or has_night_inn or has_manor_recruit or has_dock_upgrade or party_reunion or performance or audience or town_recruit_scene or count_reward or (has_choice and (has_motion and ((has_inherited_reply and (has_ordinary or has_inn and has_reserve or has_inventory)) or (has_join and has_inn) or has_temporary) or has_departure or chest_services or chest_gate or currency_chest or money_chest or story_relocation or has_fade_placement or gate_reset or count_join));
     const dialogue_handoff = has_ordinary and only_dialogue and handoffs.items.len != 0;
     const dialogue_motion = ordinary_action != null and story_scenes.dialogueOrWarp(ordinary_action.?.graph);
     const motion = dialogue_motion or dialogue_handoff or specialized_motion or cast_dialogue or recruit_dialogue;
