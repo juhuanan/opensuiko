@@ -344,6 +344,23 @@ fn decodeMoney(raw_rec: []const u8) i32 {
     return encoded;
 }
 
+/// The directory reader visits occupied slots in roster order, including gaps.
+fn formationLayout(arena: std.mem.Allocator, slots: []const battle_ground.EncounterSlot) !struct {
+    positions: []battle_ground.WorldVec,
+    slots: []u8,
+    rows: []Row,
+} {
+    const positions = try arena.alloc(battle_ground.WorldVec, slots.len);
+    const indices = try arena.alloc(u8, slots.len);
+    const rows = try arena.alloc(Row, slots.len);
+    for (slots, 0..) |slot, i| {
+        positions[i] = slot.world;
+        indices[i] = slot.slot;
+        rows[i] = if (slot.slot < 3) .front else .back;
+    }
+    return .{ .positions = positions, .slots = indices, .rows = rows };
+}
+
 fn bribeCost(raw: []const u8, slots: []const battle_ground.EncounterSlot) !u32 {
     // The offer uses each enemy's raw money field, before victory reward decoding.
     var total: i32 = 0;
@@ -1767,41 +1784,27 @@ fn compileBattleToDir(
             var local_to_id: [256]?[]const u8 = @splat(null);
             for (lmap) |m| local_to_id[m.local] = m.id;
 
-            for (raw_encs) |re| {
+            formations: for (raw_encs) |re| {
                 if (only_indices) |only| {
                     if (std.mem.indexOfScalar(usize, only, re.index) == null) continue;
                 }
                 const enc_id = try std.fmt.allocPrint(alloc, "{s}{d}", .{ id_prefix, re.index });
                 if (seen_e.contains(enc_id)) continue;
 
-                // Ensure all roster slots resolve to supported enemies
-                var ok = true;
-                for (re.slots) |sl| {
-                    const eid = local_to_id[sl.enemy_id] orelse {
-                        ok = false;
-                        break;
-                    };
-                    if (!emap.contains(eid)) {
-                        ok = false;
-                        break;
-                    }
+                for (re.slots) |slot| {
+                    const id = local_to_id[slot.enemy_id] orelse continue :formations;
+                    if (!emap.contains(id)) continue :formations;
                 }
-                if (!ok) continue;
                 try seen_e.put(enc_id, {});
 
                 // World encounters preserve slot scan order (`[slot for slot in enc.slots]`)
                 const roster = try alloc.alloc([]const u8, re.slots.len);
-                const positions = try alloc.alloc(battle_ground.WorldVec, re.slots.len);
-                const src_slots = try alloc.alloc(u8, re.slots.len);
-                const rows = try alloc.alloc(Row, re.slots.len);
+                const formation = try formationLayout(alloc, re.slots);
                 const levels = try alloc.alloc(u8, re.slots.len);
 
                 for (re.slots, 0..) |sl, k| {
                     const eid = local_to_id[sl.enemy_id].?;
                     roster[k] = eid;
-                    positions[k] = sl.world;
-                    src_slots[k] = sl.slot;
-                    rows[k] = if (sl.slot < 3) .front else .back;
                     levels[k] = emap.get(eid).?.level;
                 }
 
@@ -1833,10 +1836,10 @@ fn compileBattleToDir(
                     .title = title,
                     .enemies = roster,
                     .experience_per_member = if (use_runtime_experience) 0 else @intCast(battle_systems.awardPerMemberForParty(&systems_xp_placeholder, levels, exp_party_size)),
-                    .positions = positions,
-                    .source_slots = src_slots,
+                    .positions = formation.positions,
+                    .source_slots = formation.slots,
                     .escape_allowed = (fl_word & 0x80000000) == 0,
-                    .enemy_rows = rows,
+                    .enemy_rows = formation.rows,
                     .battlefield = bf_id,
                     .music = music_str,
                     .bribe_cost = try bribeCost(raw, re.slots),
@@ -1916,25 +1919,14 @@ fn compileBattleToDir(
     {
         const raw_encs = try battle_ground.directoryEncounters(arena, va2_data, va2_dir_off, room_base);
         const re = raw_encs[0];
-        const sorted_slots = try arena.dupe(battle_ground.EncounterSlot, re.slots);
-        std.mem.sort(battle_ground.EncounterSlot, sorted_slots, {}, struct {
-            fn less(_: void, a: battle_ground.EncounterSlot, b: battle_ground.EncounterSlot) bool {
-                return a.slot < b.slot;
-            }
-        }.less);
-        const roster = try arena.alloc([]const u8, sorted_slots.len);
-        const positions = try arena.alloc(battle_ground.WorldVec, sorted_slots.len);
-        const src_slots = try arena.alloc(u8, sorted_slots.len);
-        const rows = try arena.alloc(Row, sorted_slots.len);
-        for (sorted_slots, 0..) |sl, k| {
+        const roster = try arena.alloc([]const u8, re.slots.len);
+        const formation = try formationLayout(arena, re.slots);
+        for (re.slots, 0..) |sl, k| {
             roster[k] = switch (sl.enemy_id) {
                 1 => "empire_soldier_1",
                 2 => "empire_soldier_2",
                 else => "empire_soldier_3",
             };
-            positions[k] = sl.world;
-            src_slots[k] = sl.slot;
-            rows[k] = if (sl.slot < 3) .front else .back;
         }
         try seen_enc_ids.put("va2_s0_e11", {});
         try encounters_list.append(arena, .{
@@ -1942,11 +1934,11 @@ fn compileBattleToDir(
             .title = "Imperial Patrol",
             .enemies = roster,
             .experience_per_member = 0,
-            .positions = positions,
-            .source_slots = src_slots,
+            .positions = formation.positions,
+            .source_slots = formation.slots,
             .escape_allowed = (readU32(va2_data, re.descriptor_offset + 12) & 0x80000000) == 0,
             .bribe_cost = try bribeCost(va2_data, re.slots),
-            .enemy_rows = rows,
+            .enemy_rows = formation.rows,
             .battlefield = "va2_s0",
             .music = .normal,
         });
@@ -1980,24 +1972,12 @@ fn compileBattleToDir(
                 if (seen_e.contains(enc_id)) continue;
                 try seen_e.put(enc_id, {});
 
-                const sorted_slots = try alloc.dupe(battle_ground.EncounterSlot, re.slots);
-                std.mem.sort(battle_ground.EncounterSlot, sorted_slots, {}, struct {
-                    fn less(_: void, a: battle_ground.EncounterSlot, b: battle_ground.EncounterSlot) bool {
-                        return a.slot < b.slot;
-                    }
-                }.less);
-
-                const roster = try alloc.alloc([]const u8, sorted_slots.len);
-                const positions = try alloc.alloc(battle_ground.WorldVec, sorted_slots.len);
-                const src_slots = try alloc.alloc(u8, sorted_slots.len);
-                const rows = try alloc.alloc(Row, sorted_slots.len);
-                const levels = try alloc.alloc(u8, sorted_slots.len);
-                for (sorted_slots, 0..) |sl, k| {
+                const roster = try alloc.alloc([]const u8, re.slots.len);
+                const formation = try formationLayout(alloc, re.slots);
+                const levels = try alloc.alloc(u8, re.slots.len);
+                for (re.slots, 0..) |sl, k| {
                     const eid = lmap.get(sl.enemy_id).?;
                     roster[k] = eid;
-                    positions[k] = sl.world;
-                    src_slots[k] = sl.slot;
-                    rows[k] = if (sl.slot < 3) .front else .back;
                     levels[k] = emap.get(eid).?.level;
                 }
 
@@ -2020,10 +2000,10 @@ fn compileBattleToDir(
                     .title = title,
                     .enemies = roster,
                     .experience_per_member = exp,
-                    .positions = positions,
-                    .source_slots = src_slots,
+                    .positions = formation.positions,
+                    .source_slots = formation.slots,
                     .escape_allowed = (fl_word & 0x80000000) == 0,
-                    .enemy_rows = rows,
+                    .enemy_rows = formation.rows,
                     .battlefield = bf_id,
                     .music = battle_systems.encounterMusic(fl_word),
                     .bribe_cost = try bribeCost(raw, re.slots),
