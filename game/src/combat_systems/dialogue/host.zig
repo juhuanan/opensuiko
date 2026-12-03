@@ -417,25 +417,9 @@ pub const Host = struct {
     };
 
     pub fn snapshot(self: *const Host) Snapshot {
-        return .{
-            .content_sha = self.content_sha,
-            .scene_index = self.scene_index,
-            .cursor = self.cursor,
-            .boxes = self.boxes,
-            .choice = self.choice,
-            .choice_height = self.choice_height,
-            .active_text = self.active_text,
-            .pending = self.pending,
-            .pending_len = self.pending_len,
-            .pending_text = self.pending_text,
-            .pending_box = self.pending_box,
-            .has_pending = self.has_pending,
-            .finished = self.finished,
-            .state_byte = self.state_byte,
-            .frame_count = self.frame_count,
-            .speaker_started = self.speaker_started,
-            .speaker_box = self.speaker_box,
-        };
+        var saved: Snapshot = undefined;
+        inline for (comptime std.meta.fieldNames(Snapshot)) |field| @field(saved, field) = @field(self, field);
+        return saved;
     }
 
     /// Restore is a validation gate plus a plain copy. It performs no input, no
@@ -471,29 +455,13 @@ pub const Host = struct {
         }
         if (saved.choice) |choice| {
             if (choice.options != 2 or choice.duration != pipeline.choices.duration) return error.InvalidSnapshot;
-            if (choice.top + choice.options > pipeline.grid.rows) return error.InvalidSnapshot;
-            if (choice.state < choice.top or choice.state >= choice.top + choice.options) return error.InvalidSnapshot;
+            const end = @as(u16, choice.top) + choice.options;
+            if (end > pipeline.grid.rows) return error.InvalidSnapshot;
+            if (choice.state < choice.top or choice.state >= end) return error.InvalidSnapshot;
             if (choice.remaining > choice.duration) return error.InvalidSnapshot;
             if (choice.moving and choice.duration == 0) return error.InvalidSnapshot;
         }
         if (saved.speaker_started and saved.speaker_box >= 2) return error.InvalidSnapshot;
-        if (saved.finished and saved.cursor > current.commands.len) return error.InvalidSnapshot;
-        self.content_sha = saved.content_sha;
-        self.scene_index = saved.scene_index;
-        self.cursor = saved.cursor;
-        self.boxes = saved.boxes;
-        self.choice = saved.choice;
-        self.choice_height = saved.choice_height;
-        self.active_text = saved.active_text;
-        self.pending = saved.pending;
-        self.pending_len = saved.pending_len;
-        self.pending_text = saved.pending_text;
-        self.pending_box = saved.pending_box;
-        self.has_pending = saved.has_pending;
-        self.finished = saved.finished;
-        self.state_byte = saved.state_byte;
-        self.frame_count = saved.frame_count;
-        self.speaker_started = saved.speaker_started;
-        self.speaker_box = saved.speaker_box;
+        inline for (comptime std.meta.fieldNames(Snapshot)) |field| @field(self, field) = @field(saved, field);
     }
 };

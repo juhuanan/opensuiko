@@ -660,6 +660,11 @@ test "mid-page restore is inert until input and then advances exactly one page" 
     bad_choice.choice = host.ChoiceState.start(0, 2, 30);
     bad_choice.choice.?.state = 2;
     try std.testing.expectError(error.InvalidSnapshot, restored.restore(pipeline, bad_choice));
+
+    const before_rejection = restored.snapshot();
+    bad_choice.choice = host.ChoiceState.start(255, 2, pipeline.choices.duration);
+    try std.testing.expectError(error.InvalidSnapshot, restored.restore(pipeline, bad_choice));
+    try std.testing.expectEqualDeep(before_rejection, restored.snapshot());
 }
 
 test "close starts a 20-update transition and wait_boxes owns the gate" {
