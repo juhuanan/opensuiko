@@ -688,7 +688,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             else => false,
         }) continue;
         if (capital_battle and (row.op == 0x32 or row.op == 0x33)) continue;
-        const placement_scene = callback_scene == .late_village_arrival or callback_scene == .tigerwolf_entry or callback_scene == .tigerwolf_terrace or
+        const placement_scene = seika_school or callback_scene == .late_village_arrival or callback_scene == .tigerwolf_entry or callback_scene == .tigerwolf_terrace or
             (callback_scene == .seek_rescue and std.mem.eql(u8, args, &.{ 0x80, 1, 24 })) or
             (callback_scene == .siege_arrival and std.mem.eql(u8, args, &.{ 0x80, 1, 23 }));
         if (callback_scene == .tigerwolf_entry and row.op == 7 and args[0] < 0x40 and args[1] == 1 and args[2] == 254 and
@@ -875,15 +875,9 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         if (std.mem.eql(u8, room, "va1_room_7") and story_scenes.sonyaDialogueReply(scene_raw) and
             (row.op == 0x11 or row.op == 0x16)) continue;
         if (seika_school) {
-            // The room qualifier checks the complete scene span. Cast,
-            // choreography and music requests are retained as source only.
+            // School scenes project transient cast, choreography and music as staging.
             switch (row.op) {
-                0, 8, 0x11, 0x30...0x34, 0x36...0x3B, 0x41 => continue,
-                7 => if (row.pc != 0x210AB) continue else {
-                    const tail = data[instruction.end..];
-                    try appendGraphHeroPlacement(allocator, motion.?.grid, &cmds, args[2], tail[3]);
-                    continue;
-                },
+                0, 7, 8, 0x11, 0x30...0x34, 0x36...0x3B, 0x41 => continue,
                 else => {},
             }
         }

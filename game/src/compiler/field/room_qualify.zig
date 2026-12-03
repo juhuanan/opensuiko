@@ -100,28 +100,6 @@ const seifuBattle = story_scenes.seifuBattle;
 const seifuEntrancePrep = story_scenes.seifuEntrancePrep;
 const singleBattleDirectory = story_scenes.singleBattleDirectory;
 
-/// Admit the shared dialogue pass only when every source record is handled.
-/// This first composition supports interaction programs, inherited actors,
-/// inert FD streams and local coordinate exits. Other room types continue
-/// through the previously verified lowerers.
-pub fn qualifySeikaSchool(data: []const u8, main_body: []const u8, record: region.RoomRecord, entities: []const region.Entity, present: *const [256]bool, spec: *RoomSpec, warps: []?DirectWarp, owners: []?usize) bool {
-    const table = 0x21510;
-    const count = 27;
-    if (!present[0] or entities.len != count or record.entity_off != table or data.len < table + count * 24 or
-        !std.mem.eql(u8, &identity.sha256Hex(data[0x20DA8..table]), "205dd538381097c128d9027d61b44ab8dbda8b8de3299ff94236d251da919020") or
-        !std.mem.eql(u8, &identity.sha256Hex(data[table .. table + count * 24]), "b1f253cf13cf7ed6c4e8f84f0ef2432e4594df1dd60fa1e0eb369ce52aa39fdd") or
-        !reviewedWarpRequest(main_body, 0x33)) return false;
-    const raw = sourceTail(data, entities[0].stream_offsets[2]);
-    if (!std.mem.startsWith(u8, raw, &.{ 0x41, 0x33, 3, 0, 49, 20, 0xFD })) return false;
-    for (warps[0..3]) |*warp| warp.* = .{ .room = raw[3], .x = raw[4], .y = raw[5], .local_prefix = 2 };
-    for ([_]usize{ 4, 5, 7, 9, 15, 16, 18, 19 }, [_]usize{ 3, 3, 6, 8, 10, 10, 10, 10 }) |event, owner| {
-        owners[event] = owner;
-    }
-    spec.setGraph(.motion, warps[0..count], owners[0..count]);
-    spec.qualified_entities = &.{ 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 16, 18, 19, 23, 26 };
-    return true;
-}
-
 pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_body: []const u8, record: region.RoomRecord, entities: []const region.Entity, present: *const [256]bool, spec: *RoomSpec, warps: []?DirectWarp, owners: []?usize, programs: []u8, clips: field_art.ClipIndex, directories: world_points.Directories, io: std.Io, image: anytype, rooms: []const region.RoomRef, entries: []const catalog_reader.CatalogEntry, toran_media: bool) !bool {
     if (std.mem.eql(u8, spec.id, "va1_room_0")) {
         // The complete source block includes constructors, guards, actions
@@ -170,8 +148,33 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         spec.qualified_entities = programs[0..46];
         return true;
     }
-    if (std.mem.eql(u8, spec.id, "vb1_room_5"))
-        return qualifySeikaSchool(data, main_body, record, entities, present, spec, warps, owners);
+    if (std.mem.eql(u8, spec.id, "vb1_room_5")) {
+        if (entities.len != 27 or record.entity_count != entities.len) return false;
+        var program_count: usize = 0;
+        var owner: ?usize = null;
+        for (entities, 0..) |entity, index| {
+            if (index < 3) {
+                const warp = try directWarp(data, main_body, entity);
+                if (warp.point != null or !present[warp.room]) return false;
+                warps[index] = warp;
+                continue;
+            }
+            if (entity.constructsActor()) owner = index;
+            const raw = sourceTail(data, entity.stream_offsets[2]);
+            if (raw.len == 0) return false;
+            if (raw[0] == 0xFD or gateInitializer(entity)) continue;
+            if (entity.flags & 1 != 0 and entity.stream_offsets[0] == null) {
+                const actor = owner orelse return false;
+                if (entity.id != entities[actor].id) return false;
+                owners[index] = actor;
+            }
+            programs[program_count] = @intCast(index);
+            program_count += 1;
+        }
+        spec.setGraph(.motion, warps[0..entities.len], owners[0..entities.len]);
+        spec.qualified_entities = programs[0..program_count];
+        return true;
+    }
     const kobold_village = story_scenes.koboldVillage(spec.id);
     if (kobold_village) {
         if (!story_scenes.koboldVillageSource(data, record, entities))
