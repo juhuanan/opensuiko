@@ -103,7 +103,6 @@ fn hitReady(context: *anyopaque, slot: usize) bool {
 
 var values_two = [_]u15{ 2, 4 };
 var values_three = [_]u15{ 2, 3, 4 };
-var values_four = [_]u15{ 1, 1, 1, 1 };
 var values_five = [_]u15{ 5, 6, 7, 8, 9 };
 
 fn catalogue() !unite_mod.Catalogue {
@@ -265,45 +264,35 @@ test "membership follows record order, not party order" {
     }
 }
 
-test "three participants are reserved and combined" {
+test "combined physical unites reserve each member and apply one hit" {
     var cat = try catalogue();
     defer cat.deinit(std.testing.allocator);
-    var battle = TestBattle.init(&.{ 4, 75, 9 });
-    battle.draws = .{ .values = &values_three };
+    const cases = [_]struct { record: u8, members: []const u8, draws: []const u15, damage: u32 }{
+        .{ .record = 3, .members = &.{ 4, 75, 9 }, .draws = &values_three, .damage = 18 },
+        .{ .record = 5, .members = &.{ 70, 72, 69, 71 }, .draws = &.{ 1, 1, 1, 1 }, .damage = 12 },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("Unite record {d}\n", .{case.record});
+        var battle = TestBattle.init(case.members);
+        battle.draws = .{ .values = case.draws };
+        var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = case.record, .target = .{ .enemy = 0 } });
+        try std.testing.expectEqual(case.members.len, boundary.count);
+        try boundary.commit(battle.host());
+        switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
+            .applied => |amount| try std.testing.expectEqual(case.damage, amount),
+            else => return error.ExpectedApplied,
+        }
+        try std.testing.expectEqual(@as(u32, 1), battle.damage_calls);
+        try std.testing.expectEqual(unite_mod.Target{ .enemy = 0 }, battle.damage_target);
+        try std.testing.expectEqual(case.damage, battle.damage_amount);
+        try std.testing.expectEqual(case.members.len, battle.physical_calls);
 
-    var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = 3, .target = .{ .enemy = 0 } });
-    try std.testing.expectEqual(@as(u8, 3), boundary.count);
-    try boundary.commit(battle.host());
-    switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
-        .applied => |amount| try std.testing.expectEqual(@as(u32, 18), amount), // (2+3+4)*20/10
-        else => return error.ExpectedApplied,
+        try boundary.finish(battle.view(), battle.host());
+        for (boundary.participantsSlice()) |slot| {
+            try std.testing.expectEqual(@as(u16, 0), battle.party[slot].status.toMask());
+            try std.testing.expectEqual(@as(u8, 0), battle.party[slot].recovery_counter);
+        }
     }
-    try std.testing.expectEqual(@as(u32, 1), battle.damage_calls);
-    try std.testing.expectEqual(unite_mod.Target{ .enemy = 0 }, battle.damage_target);
-    try std.testing.expectEqual(@as(u32, 18), battle.damage_amount);
-    try std.testing.expectEqual(@as(usize, 3), battle.physical_calls);
-
-    try boundary.finish(battle.view(), battle.host());
-    for (boundary.participantsSlice()) |slot| {
-        try std.testing.expectEqual(@as(u16, 0), battle.party[slot].status.toMask());
-        try std.testing.expectEqual(@as(u8, 0), battle.party[slot].recovery_counter);
-    }
-}
-
-test "four participants are reserved and combined" {
-    var cat = try catalogue();
-    defer cat.deinit(std.testing.allocator);
-    var battle = TestBattle.init(&.{ 70, 72, 69, 71 });
-    battle.draws = .{ .values = &values_four };
-
-    var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = 5, .target = .{ .enemy = 0 } });
-    try std.testing.expectEqual(@as(u8, 4), boundary.count);
-    try boundary.commit(battle.host());
-    switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
-        .applied => |amount| try std.testing.expectEqual(@as(u32, 12), amount), // (1+1+1+1)*30/10
-        else => return error.ExpectedApplied,
-    }
-    try std.testing.expectEqual(@as(usize, 4), battle.physical_calls);
 }
 
 test "double booking is refused and writes nothing" {

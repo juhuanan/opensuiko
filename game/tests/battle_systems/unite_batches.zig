@@ -141,9 +141,7 @@ test "Elf Unite runs member and arrow programs without flattened tracks for ever
     defer allocator.free(library_bytes);
     const library = try battle.actor_host.loadBundle(allocator, library_bytes);
     defer library.deinit();
-    const effects_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effects_bytes);
-    const effects = try battle.spell_scene.load(allocator, effects_bytes);
+    const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -260,9 +258,7 @@ test "Wild Arrow scenes bind source profiles group damage fans and returns for e
     defer allocator.free(library_bytes);
     const library = try battle.actor_host.loadBundle(allocator, library_bytes);
     defer library.deinit();
-    const effect_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effect_bytes);
-    const effects = try battle.spell_scene.load(allocator, effect_bytes);
+    const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -426,9 +422,7 @@ test "Ninja full scene binds recipient assist member phases and independent targ
     defer allocator.free(library_bytes);
     const library = try battle.actor_host.loadBundle(allocator, library_bytes);
     defer library.deinit();
-    const effects_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effects_bytes);
-    const effects = try battle.spell_scene.load(allocator, effects_bytes);
+    const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -636,9 +630,7 @@ test "early Unite completion request retains its VM drawing tail until halt" {
     defer allocator.free(bytes);
     const parsed = try battle.actor_host.loadBundle(allocator, bytes);
     defer parsed.deinit();
-    const effect_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effect_bytes);
-    const effects = try battle.spell_scene.load(allocator, effect_bytes);
+    const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     var bundle = parsed.value;
     const programs = try allocator.dupe(battle.actor_program.Program, bundle.programs.programs);

@@ -12,9 +12,7 @@ const sourceRoundBoundary = h.sourceRoundBoundary;
 test "combat checkpoints rebind imported spell data and refuse a different library" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const scene_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(scene_bytes);
-    const packet = try battle.spell_scene.load(allocator, scene_bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var rebound = packet.value;
     var members: [6]battle.Member = undefined;
@@ -45,9 +43,7 @@ test "imported Firestorm shares the action camera and drives group damage withou
     defer host.deinit();
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -151,9 +147,7 @@ test "imported Fog retains enemy bonuses and applies its group modifier only on 
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);

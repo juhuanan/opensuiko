@@ -11,9 +11,7 @@ const Tape = h.Tape;
 test "Unite recipient signals publish once preserve other bits and synchronize VM state" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const parsed = try battle.spell_scene.load(allocator, bytes);
+    const parsed = try h.fixtures.loadSpellScenes();
     defer parsed.deinit();
     var packet = parsed.value;
     var reaction = for (packet.unite_reactions) |r| {

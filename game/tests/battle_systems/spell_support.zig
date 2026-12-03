@@ -14,9 +14,7 @@ test "generated Water heals living allies at246 and binds four orbits per party 
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -228,9 +226,7 @@ test "generated Clay applies one Turtle-compatible buff and rolls back a late pa
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     for ([_]bool{ true, false }) |exhaust| {
         var members: [6]battle.Member = undefined;
@@ -288,9 +284,7 @@ test "generated Guardian of Earth buffs living allies once at289 and releases353
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -346,9 +340,7 @@ test "generated Copper Flesh protects a Turtle target at225 and releases449" {
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -392,9 +384,7 @@ test "generated Mother Ocean binds fallen allies and heals once at366 before rel
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -482,9 +472,7 @@ test "generated Rain of Kindness heals living allies once396 and releases397" {
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -546,9 +534,7 @@ test "generated sound scenes revive368 or heal364 and consume only scheduled dra
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     for ([_][]const u8{ "spell_6", "spell_7" }, 0..) |id, variant| {
         var members: [6]battle.Member = undefined;
@@ -601,9 +587,7 @@ test "generated Healing Wind respects HP protection cures288 and releases289 wit
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     for ([_]u8{ 0, 2 }) |protection| {
         var members: [6]battle.Member = undefined;
@@ -659,9 +643,7 @@ test "generated Healing Wind respects HP protection cures288 and releases289 wit
 test "generated Wind of Sleep preserves KO gaps wards and HP protection and rolls only361" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     for ([_]bool{ false, true }) |immune| {
         var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });

@@ -256,45 +256,34 @@ test "area magic source admission verifies enemy stats flags drops all 10 format
     try std.testing.expectEqual(@as(usize, 32), content.enemies.len);
     try std.testing.expectEqual(@as(usize, 96), content.encounters.len);
 
-    const sorcerer = try area_suite.findEnemy(content, "sorcerer");
-    try std.testing.expectEqual(@as(u8, 40), sorcerer.level);
-    try std.testing.expectEqual(@as(u16, 200), sorcerer.max_hp);
-    try std.testing.expectEqualDeep(battle.Stats{ .attack = 270, .skill = 100, .defense = 30, .speed = 90, .magic = 190, .luck = 90 }, sorcerer.stats);
-    try std.testing.expect(sorcerer.action_policy == .source_sorcerer);
-    try std.testing.expect(sorcerer.target_policy == .front_first);
-    try std.testing.expectEqual(@as(?bool, true), sorcerer.airborne);
-    try std.testing.expectEqual(@as(?bool, true), sorcerer.dodges_attacks);
-    try std.testing.expectEqual(@as(u16, 94), sorcerer.knockout_ticks.?);
-    try std.testing.expectEqual(area_suite.field.items.Id.master_robe, sorcerer.drops.?[0].item.?);
-    try std.testing.expectEqual(@as(u8, 10), sorcerer.drops.?[0].rate);
-
-    const siren = try area_suite.findEnemy(content, "siren");
-    try std.testing.expectEqual(@as(u8, 32), siren.level);
-    try std.testing.expectEqual(@as(u16, 250), siren.max_hp);
-    try std.testing.expectEqualDeep(battle.Stats{ .attack = 260, .skill = 60, .defense = 20, .speed = 90, .magic = 160, .luck = 40 }, siren.stats);
-    try std.testing.expect(siren.action_policy == .source_siren);
-    try std.testing.expect(siren.target_policy == .front_first);
-    try std.testing.expectEqual(@as(?bool, false), siren.airborne);
-    try std.testing.expectEqual(@as(?bool, true), siren.dodges_attacks);
-    try std.testing.expectEqual(@as(u16, 94), siren.knockout_ticks.?);
-    try std.testing.expectEqual(area_suite.field.items.Id.prosperity_crystal, siren.drops.?[0].item.?);
-    try std.testing.expectEqual(@as(u8, 6), siren.drops.?[0].rate);
-
-    const golem = try area_suite.findEnemy(content, "earth_golem");
-    try std.testing.expectEqual(@as(u8, 53), golem.level);
-    try std.testing.expectEqual(@as(u16, 600), golem.max_hp);
-    try std.testing.expectEqualDeep(battle.Stats{ .attack = 340, .skill = 70, .defense = 110, .speed = 70, .magic = 230, .luck = 35 }, golem.stats);
-    try std.testing.expect(golem.action_policy == .source_earth_golem);
-    try std.testing.expect(golem.target_policy == .front_first);
-    try std.testing.expectEqual(@as(?bool, false), golem.airborne);
-    try std.testing.expectEqual(@as(?bool, true), golem.dodges_attacks);
-    try std.testing.expectEqual(@as(u16, 94), golem.knockout_ticks.?);
-    try std.testing.expectEqual(area_suite.field.items.Id.master_garb, golem.drops.?[0].item.?);
-    try std.testing.expectEqual(@as(u8, 10), golem.drops.?[0].rate);
-
-    for ([_][]const u8{ "sorcerer", "siren", "earth_golem" }) |enemy_id| {
-        const cap = actors.counterPacket().?.enemy(enemy_id).?;
-        try std.testing.expect(!cap.counterable);
+    const cases = [_]struct {
+        id: []const u8,
+        level: u8,
+        hp: u16,
+        stats: battle.Stats,
+        action: @FieldType(battle.Profile, "action_policy"),
+        airborne: bool,
+        item: area_suite.field.items.Id,
+        rate: u8,
+    }{
+        .{ .id = "sorcerer", .level = 40, .hp = 200, .stats = .{ .attack = 270, .skill = 100, .defense = 30, .speed = 90, .magic = 190, .luck = 90 }, .action = .source_sorcerer, .airborne = true, .item = .master_robe, .rate = 10 },
+        .{ .id = "siren", .level = 32, .hp = 250, .stats = .{ .attack = 260, .skill = 60, .defense = 20, .speed = 90, .magic = 160, .luck = 40 }, .action = .source_siren, .airborne = false, .item = .prosperity_crystal, .rate = 6 },
+        .{ .id = "earth_golem", .level = 53, .hp = 600, .stats = .{ .attack = 340, .skill = 70, .defense = 110, .speed = 70, .magic = 230, .luck = 35 }, .action = .source_earth_golem, .airborne = false, .item = .master_garb, .rate = 10 },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("Area magic enemy {s}\n", .{case.id});
+        const enemy = try area_suite.findEnemy(content, case.id);
+        try std.testing.expectEqual(case.level, enemy.level);
+        try std.testing.expectEqual(case.hp, enemy.max_hp);
+        try std.testing.expectEqualDeep(case.stats, enemy.stats);
+        try std.testing.expectEqual(case.action, enemy.action_policy);
+        try std.testing.expect(enemy.target_policy == .front_first);
+        try std.testing.expectEqual(case.airborne, enemy.airborne);
+        try std.testing.expectEqual(@as(?bool, true), enemy.dodges_attacks);
+        try std.testing.expectEqual(@as(u16, 94), enemy.knockout_ticks.?);
+        try std.testing.expectEqual(case.item, enemy.drops.?[0].item.?);
+        try std.testing.expectEqual(case.rate, enemy.drops.?[0].rate);
+        try std.testing.expect(!actors.counterPacket().?.enemy(case.id).?.counterable);
     }
 
     // Schema boundary refusals

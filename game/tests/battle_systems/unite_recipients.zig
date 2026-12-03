@@ -90,9 +90,7 @@ test "Bumpy normal owners bind packet body footprint white palette phases and da
     defer allocator.free(library_bytes);
     const library = try battle.actor_host.loadBundle(allocator, library_bytes);
     defer library.deinit();
-    const effect_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effect_bytes);
-    const effects = try battle.spell_scene.load(allocator, effect_bytes);
+    const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -182,9 +180,7 @@ test "Fatal normal owners retain deferred Gen entry separate reactions damage an
     defer allocator.free(library_bytes);
     const library = try battle.actor_host.loadBundle(allocator, library_bytes);
     defer library.deinit();
-    const effect_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effect_bytes);
-    const effects = try battle.spell_scene.load(allocator, effect_bytes);
+    const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -273,9 +269,7 @@ test "Beauty recipient sleep commits once after tint restoration and rolls back 
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const effect_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effect_bytes);
-    const effects = try battle.spell_scene.load(allocator, effect_bytes);
+    const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     for ([_]u8{ 9, 25 }) |record| {
         var members: [6]battle.Member = undefined;
@@ -368,9 +362,7 @@ test "Beauty normal owners run shared controller particles group sleep damage an
     defer allocator.free(library_bytes);
     const library = try battle.actor_host.loadBundle(allocator, library_bytes);
     defer library.deinit();
-    const effect_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effect_bytes);
-    const effects = try battle.spell_scene.load(allocator, effect_bytes);
+    const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -489,9 +481,7 @@ test "Pretty Girl normal owners retain Tengaar redispatch airborne recipient and
     defer allocator.free(library_bytes);
     const library = try battle.actor_host.loadBundle(allocator, library_bytes);
     defer library.deinit();
-    const effect_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effect_bytes);
-    const effects = try battle.spell_scene.load(allocator, effect_bytes);
+    const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();

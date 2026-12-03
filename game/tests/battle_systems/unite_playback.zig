@@ -95,9 +95,7 @@ test "Fisherman releases its pending enemy after reaction while members still re
 test "pair Unite reactions and common impacts survive handoff without consuming random draws" {
     const host = try hostFixture();
     defer host.deinit();
-    const packet_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(packet_bytes);
-    const packet = try battle.spell_scene.load(allocator, packet_bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     const world_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/world_b_party_art.json", allocator, .limited(512 * 1024));
     defer allocator.free(world_bytes);
@@ -179,9 +177,7 @@ test "pair Unite reactions and common impacts survive handoff without consuming 
 test "Blacksmith delayed members and early returns retain all five source clock envelopes" {
     const host = try hostFixture();
     defer host.deinit();
-    const packet_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(packet_bytes);
-    const packet = try battle.spell_scene.load(allocator, packet_bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();
@@ -418,9 +414,7 @@ test "native Unite dispatch holds selection0 and samples the first actor pass on
     defer programs.deinit();
     const rebound = try battle.actor_host.loadBundle(allocator, bytes);
     defer rebound.deinit();
-    const effects_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effects_bytes);
-    const effects = try battle.spell_scene.load(allocator, effects_bytes);
+    const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     for ([_]usize{ 1, 2, 4, 5, 1 }, 0..) |initiator, variant| {
         const extra: u16 = if (variant == 4) 16 else 0;
@@ -555,9 +549,7 @@ test "live qualified Unite batches retain source clocks and independent member o
     defer allocator.free(bytes);
     const programs = try battle.actor_host.loadBundle(allocator, bytes);
     defer programs.deinit();
-    const effects_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effects_bytes);
-    const effects = try battle.spell_scene.load(allocator, effects_bytes);
+    const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     for ([_]u8{ 0, 1, 4, 5, 7, 11, 12, 18, 21, 22, 23, 24, 26, 5 }, 0..) |record, variant| {
         const extra: u16 = if (variant == 13) 7 else 0;

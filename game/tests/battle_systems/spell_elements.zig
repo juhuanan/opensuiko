@@ -13,9 +13,7 @@ test "generated Angry Blow lands twice reacts189 damages240 and releases305" {
     defer host.deinit();
     var fixture = try Fixture.open(.{ .id = "crow", .max_hp = 5000 });
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -66,9 +64,7 @@ test "generated Rainstorm keeps KO formation gaps reacts289 damages345 and relea
     defer host.deinit();
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -133,110 +129,74 @@ test "generated Rainstorm keeps KO formation gaps reacts289 damages345 and relea
     try std.testing.expectEqual(@as(u16, 409), combat.action_ticks);
 }
 
-test "generated arranged lightning reacts268 damages337 and releases401 without visual draws" {
+test "arranged and contracting lightning preserve reaction windows, damage and release timing" {
     const host = try hostFixture();
     defer host.deinit();
     var fixture = try Fixture.open(.{ .id = "crow", .max_hp = 5000 });
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
-    var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    for (combat.content.encounters, 0..) |encounter, i| if (encounter.enemies.len > 0 and std.mem.eql(u8, encounter.enemies[0], "crow")) {
-        combat.encounter = i;
-        combat.startEncounter();
-        break;
+    const Window = struct { start: u16, end: u16 };
+    const cases = [_]struct {
+        id: []const u8,
+        damage_tick: u16,
+        hp_after: u16,
+        charge_slot: usize,
+        reactions: []const Window,
+        shock_tick: u16,
+        release_tick: u16,
+    }{
+        .{ .id = "spell_19", .damage_tick = 337, .hp_after = 4368, .charge_slot = 2, .reactions = &.{.{ .start = 268, .end = 302 }}, .shock_tick = 272, .release_tick = 401 },
+        .{ .id = "spell_20", .damage_tick = 384, .hp_after = 3968, .charge_slot = 3, .reactions = &.{ .{ .start = 225, .end = 259 }, .{ .start = 261, .end = 295 }, .{ .start = 297, .end = 331 } }, .shock_tick = 264, .release_tick = 385 },
     };
-    try combat.attachSpellScenes(&packet.value);
-    const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_19")) break i;
-    } else unreachable;
-    combat.characterMut(0).rune = systems.runeIndex("lightning").?;
-    combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-    combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
-    const before = draws.cursor;
-    try std.testing.expectEqualDeep([2]i32{ -5, -13 }, combat.active.?.scene.?.target_idle_center);
-    try std.testing.expectEqualDeep([2]i32{ 3, -9 }, combat.active.?.scene.?.target_center);
-    const pose = for (packet.value.hurt_poses) |entry| {
-        if (std.mem.eql(u8, entry.id, "crow")) break entry;
-    } else unreachable;
-    while (combat.active != null) {
-        const age = combat.effectTicks();
-        try std.testing.expectEqual(@as(u16, if (age < 337) 5000 else 4368), combat.enemy_hp[0]);
-        try std.testing.expectEqual(before, draws.cursor);
-        try std.testing.expectEqual(@as(u8, if (age < 337) 9 else 8), combat.progress.party.at(0).rune_charges[2]);
-        const reaction = combat.spellReaction(combat.partyCount());
-        if (age < 268 or age >= 302) try std.testing.expect(reaction == null) else try std.testing.expect(reaction != null);
-        if (age == 272) try std.testing.expectEqual(pose.shock_entries.?[0], reaction.?.entry.?);
-        try combat.tickReplay(.{}, &draws);
+    for (cases) |case| {
+        errdefer std.debug.print("Lightning scene {s}\n", .{case.id});
+        var members: [6]battle.Member = undefined;
+        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
+        combat.integration = .{ .host = host };
+        for (combat.content.encounters, 0..) |encounter, i| if (encounter.enemies.len > 0 and std.mem.eql(u8, encounter.enemies[0], "crow")) {
+            combat.encounter = i;
+            combat.startEncounter();
+            break;
+        };
+        try combat.attachSpellScenes(&packet.value);
+        const systems = combat.content.systems.?;
+        const spell = for (systems.spells, 0..) |entry, i| {
+            if (std.mem.eql(u8, entry.id, case.id)) break i;
+        } else unreachable;
+        combat.characterMut(0).rune = systems.runeIndex("lightning").?;
+        combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
+        combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
+        combat.actions = @splat(.defend);
+        combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
+        combat.acted = @splat(true);
+        combat.acted[0] = false;
+        combat.phase = .resolving;
+        var draws = rules.Draws{ .bios_state = 17 };
+        combat.replay_draws = &draws;
+        combat.nextAction();
+        combat.replay_draws = null;
+        const before = draws.cursor;
+        try std.testing.expectEqualDeep([2]i32{ -5, -13 }, combat.active.?.scene.?.target_idle_center);
+        try std.testing.expectEqualDeep([2]i32{ 3, -9 }, combat.active.?.scene.?.target_center);
+        const pose = for (packet.value.hurt_poses) |entry| {
+            if (std.mem.eql(u8, entry.id, "crow")) break entry;
+        } else unreachable;
+        while (combat.active != null) {
+            const age = combat.effectTicks();
+            try std.testing.expectEqual(@as(u16, if (age < case.damage_tick) 5000 else case.hp_after), combat.enemy_hp[0]);
+            try std.testing.expectEqual(before, draws.cursor);
+            try std.testing.expectEqual(@as(u8, if (age < case.damage_tick) 9 else 8), combat.progress.party.at(0).rune_charges[case.charge_slot]);
+            const reaction = combat.spellReaction(combat.partyCount());
+            const reacting = for (case.reactions) |window| {
+                if (age >= window.start and age < window.end) break true;
+            } else false;
+            try std.testing.expectEqual(reacting, reaction != null);
+            if (age == case.shock_tick) try std.testing.expectEqual(pose.shock_entries.?[0], reaction.?.entry.?);
+            try combat.tickReplay(.{}, &draws);
+        }
+        try std.testing.expectEqual(case.release_tick, combat.action_ticks);
     }
-    try std.testing.expectEqual(@as(u16, 401), combat.action_ticks);
-}
-
-test "generated contracting lightning preserves reaction gaps damages384 and releases385" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "crow", .max_hp = 5000 });
-    defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
-    defer packet.deinit();
-    var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    for (combat.content.encounters, 0..) |encounter, i| if (encounter.enemies.len > 0 and std.mem.eql(u8, encounter.enemies[0], "crow")) {
-        combat.encounter = i;
-        combat.startEncounter();
-        break;
-    };
-    try combat.attachSpellScenes(&packet.value);
-    const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_20")) break i;
-    } else unreachable;
-    combat.characterMut(0).rune = systems.runeIndex("lightning").?;
-    combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-    combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
-    const before = draws.cursor;
-    try std.testing.expectEqualDeep([2]i32{ -5, -13 }, combat.active.?.scene.?.target_idle_center);
-    try std.testing.expectEqualDeep([2]i32{ 3, -9 }, combat.active.?.scene.?.target_center);
-    const pose = for (packet.value.hurt_poses) |entry| {
-        if (std.mem.eql(u8, entry.id, "crow")) break entry;
-    } else unreachable;
-    while (combat.active != null) {
-        const age = combat.effectTicks();
-        try std.testing.expectEqual(@as(u16, if (age < 384) 5000 else 3968), combat.enemy_hp[0]);
-        try std.testing.expectEqual(before, draws.cursor);
-        try std.testing.expectEqual(@as(u8, if (age < 384) 9 else 8), combat.progress.party.at(0).rune_charges[3]);
-        const reaction = combat.spellReaction(combat.partyCount());
-        if (!(age >= 225 and age < 259) and !(age >= 261 and age < 295) and !(age >= 297 and age < 331)) try std.testing.expect(reaction == null) else try std.testing.expect(reaction != null);
-        if (age == 264) try std.testing.expectEqual(pose.shock_entries.?[0], reaction.?.entry.?);
-        try combat.tickReplay(.{}, &draws);
-    }
-    try std.testing.expectEqual(@as(u16, 385), combat.action_ticks);
 }
 
 test "generated Storm keeps KO formation gaps reacts171 damages224 and releases281" {
@@ -244,9 +204,7 @@ test "generated Storm keeps KO formation gaps reacts171 damages224 and releases2
     defer host.deinit();
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -300,9 +258,7 @@ test "generated paired wind reacts163 damages208 and releases265 without visual 
     defer host.deinit();
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -352,9 +308,7 @@ test "generated Dancing Flames repeats target reactions preserves KO gaps damage
         profile.fire_affinity = .neutral;
         profile.affinities = .{};
     };
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -416,9 +370,7 @@ test "generated Dancing Flames repeats target reactions preserves KO gaps damage
 test "generated Judgment retargets KO respects protection and ignores death ward damages504 releases505" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     for ([_]bool{ false, true }) |protected| {
         var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
@@ -495,9 +447,7 @@ test "generated Judgment retargets KO respects protection and ignores death ward
 test "generated Shining Wind heals cures and damages384 with distinct reactions and releases385" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     for ([_]bool{ false, true }) |protected| {
         var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
@@ -596,9 +546,7 @@ test "generated Explosion preserves RNG scale KO gaps protection damages448 and 
         profile.fire_affinity = .neutral;
         profile.affinities = .{};
     };
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -671,9 +619,7 @@ test "generated Earthquake preserves bounce RNG KO gaps protection damages257 an
         profile.fire_affinity = .neutral;
         profile.affinities = .{};
     };
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -741,9 +687,7 @@ test "generated Thunder God keeps radial draws KO gaps protection damage484 and 
         profile.fire_affinity = .neutral;
         profile.affinities = .{};
     };
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -811,9 +755,7 @@ test "generated Final Flame keeps staged draws KO gaps protection damage584 and 
         profile.fire_affinity = .neutral;
         profile.affinities = .{};
     };
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);

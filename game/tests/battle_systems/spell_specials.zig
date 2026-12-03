@@ -15,9 +15,7 @@ test "generated Charm Arrow keeps erosion draws KO gaps protection damage224 and
     for (fixture.profiles.?) |*profile| if (std.mem.eql(u8, profile.id, "bonbon")) {
         profile.affinities = .{};
     };
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -79,9 +77,7 @@ test "generated Charm Arrow keeps erosion draws KO gaps protection damage224 and
 test "generated Voice of Earth keeps grounded motion protection airborne immunity damage320 and release322" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     for ([_]bool{ false, true }) |airborne| {
         var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
@@ -174,9 +170,7 @@ test "generated Voice of Earth keeps grounded motion protection airborne immunit
 test "generated Deadly Fingertips keeps retargeting immunity result306 charge and cleanup367" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     const Case = struct { immune: bool, protected: bool };
     for ([_]Case{ .{ .immune = false, .protected = false }, .{ .immune = true, .protected = false }, .{ .immune = false, .protected = true } }) |case| {
@@ -262,9 +256,7 @@ test "Scolding replacement uses the normal owner and commits only at source impa
     defer host.deinit();
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -305,9 +297,7 @@ test "Scolding replacement uses the normal owner and commits only at source impa
 test "approved Soul casts use the canonical library and preserve outcomes charges and rollback" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(battle.spell_scene.max_file_size));
-    defer allocator.free(bytes);
-    const library = try battle.spell_scene.load(allocator, bytes);
+    const library = try h.fixtures.loadSpellScenes();
     defer library.deinit();
     const packet = &library.value;
     for ([_][]const u8{ "spell_26", "spell_27" }) |id| {

@@ -322,9 +322,7 @@ test "Dodge B C misses follow source signals and integer geometry without critic
     defer b_art.deinit();
     const c_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
     defer c_art.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     const Reference = struct {
         cases: []const struct { region: []const u8, actor: usize, target: usize, restored: bool, start: u16, retreat_start: u16, release: u16, samples: []const struct { position: battle.Position, pose: u16 } },
@@ -387,9 +385,7 @@ test "Dodge Double-Beat mixtures keep miss ordinary and critical draws with inde
     defer b_art.deinit();
     const c_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
     defer c_art.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var checked: usize = 0;
     inline for (.{ .{ b.value, b_art.value }, .{ c.value, c_art.value } }) |pair| {
@@ -596,9 +592,7 @@ test "Critical and ordinary B C hits retain source impact births damage and came
     defer b_art.deinit();
     const c_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
     defer c_art.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     const Reference = struct {
         camera: struct { updates: u16, target: struct { position: [3]i32, angles: [3]i32, c: [3]i32, d: [3]i32 } },
@@ -699,9 +693,7 @@ test "Critical Double-Beat combinations keep both damage draws and bind the seco
     defer ba.deinit();
     const ca = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
     defer ca.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     const Reference = struct { cases: []const struct { region: []const u8, actor: usize, target: usize, critical: bool, repeat_target: usize, repeat_focus_q12: [3]i32 } };
     const reference = try std.json.parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_impact_vectors.json"), .{ .ignore_unknown_fields = true });
@@ -745,9 +737,7 @@ test "Critical Killer threshold and lethal Pahn impacts preserve KO locks and ro
     defer data.deinit();
     const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
     defer art.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const packet = try battle.spell_scene.load(allocator, bytes);
+    const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     for ([_]bool{ false, true }) |killer| {
         var members: [6]battle.Member = undefined;
