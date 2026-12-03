@@ -623,7 +623,7 @@ pub const Host = struct {
     }
 
     pub fn save(self: *const Host, allocator: std.mem.Allocator) ![]u8 {
-        return std.json.Stringify.valueAlloc(allocator, self.snapshot(), .{});
+        return zon_load.stringifyAlloc(allocator, self.snapshot());
     }
 
     pub fn referenceFromSnapshot(

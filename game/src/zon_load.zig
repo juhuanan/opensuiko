@@ -87,10 +87,14 @@ fn parseFromSliceLeakyWithGpa(comptime T: type, gpa: std.mem.Allocator, arena: s
 }
 
 pub fn stringifyAlloc(allocator: std.mem.Allocator, value: anytype) ![]u8 {
+    return stringifyAllocOptions(allocator, value, .{});
+}
+
+pub fn stringifyAllocOptions(allocator: std.mem.Allocator, value: anytype, options: std.zon.stringify.SerializeOptions) ![]u8 {
     @setEvalBranchQuota(1_000_000);
     var aw: std.Io.Writer.Allocating = .init(allocator);
     errdefer aw.deinit();
-    try std.zon.stringify.serializeArbitraryDepth(value, .{}, &aw.writer);
+    try std.zon.stringify.serializeArbitraryDepth(value, options, &aw.writer);
     try aw.writer.writeByte('\n');
     return aw.toOwnedSlice();
 }

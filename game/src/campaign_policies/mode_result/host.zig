@@ -31,7 +31,7 @@ pub const Host = struct {
     /// whose pending owner no longer matches its store is rejected instead of
     /// silently dropping the owner.
     fn validate(self: Host, content: model.Sha) !void {
-        if (!std.mem.eql(u8, self.schema.slice(), model.schema)) return error.InvalidSnapshotSchema;
+        if (!self.schema.eql(schema_id) or !self.schema.valid()) return error.InvalidSnapshotSchema;
         if (!self.content_sha256.eql(content)) return error.SnapshotContentMismatch;
         self.store.validate() catch |err| switch (err) {
             error.InvalidStore, error.InvalidParty, error.InvalidMember => return error.InvalidSnapshot,
@@ -102,7 +102,7 @@ pub const Host = struct {
 
     pub fn save(self: Host, allocator: std.mem.Allocator) ![]u8 {
         try self.validate(self.content_sha256);
-        return std.json.Stringify.valueAlloc(allocator, self, .{});
+        return zon_load.stringifyAllocOptions(allocator, self, .{ .whitespace = false, .emit_default_optional_fields = false });
     }
 
     pub fn load(allocator: std.mem.Allocator, bytes: []const u8, content_sha256: model.Sha) !Host {

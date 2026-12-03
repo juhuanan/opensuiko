@@ -34,7 +34,7 @@ pub const status_bytes = 16;
 pub const record_rounds = 4;
 
 /// Short ordinary identity (character, item, encounter, entry or menu id).
-/// Printable ASCII only; the durable envelope stores it as a JSON string.
+/// Printable ASCII. Legacy JSON envelopes represent the identity as a string.
 pub const Id = struct {
     len: u8 = 0,
     bytes: [max_id_len]u8 = @splat(0),
@@ -48,6 +48,16 @@ pub const Id = struct {
         var id: Id = .{ .len = @intCast(text.len) };
         @memcpy(id.bytes[0..text.len], text);
         return id;
+    }
+
+    pub fn valid(self: Id) bool {
+        if (self.len > self.bytes.len) return false;
+        const canonical = init(self.slice()) catch return false;
+        return std.mem.eql(u8, &self.bytes, &canonical.bytes);
+    }
+
+    pub fn isSet(self: Id) bool {
+        return !self.isZero() and self.valid();
     }
 
     pub fn slice(self: *const Id) []const u8 {
@@ -168,18 +178,18 @@ pub const Member = struct {
     equipment: [equipment_slots]?Id = @splat(null),
 
     pub fn validate(self: Member) !void {
-        if (self.id.isZero()) return error.InvalidMember;
+        if (!self.id.isSet()) return error.InvalidMember;
         if (self.max_hp == 0 or self.hp > self.max_hp) return error.InvalidMember;
         if (self.level == 0 or self.level > 99 or self.weapon_level > 99) return error.InvalidMember;
         var empty = false;
         for (self.inventory) |maybe| {
             if (maybe) |stack| {
-                if (empty or stack.item.isZero()) return error.InvalidMember;
+                if (empty or !stack.item.isSet()) return error.InvalidMember;
             } else empty = true;
         }
         for (self.equipment, 0..) |maybe, index| {
             if (maybe) |item| {
-                if (item.isZero()) return error.InvalidMember;
+                if (!item.isSet()) return error.InvalidMember;
                 for (self.equipment[0..index]) |previous| {
                     if (previous) |other| if (other.eql(item)) return error.InvalidMember;
                 }
@@ -240,7 +250,7 @@ pub const Store = struct {
         try self.party.validate();
         for (self.shared, 0..) |maybe, index| {
             if (maybe) |item| {
-                if (item.isZero()) return error.InvalidStore;
+                if (!item.isSet()) return error.InvalidStore;
                 for (self.shared[0..index]) |previous| {
                     if (previous) |other| if (other.eql(item)) return error.InvalidStore;
                 }
@@ -249,7 +259,7 @@ pub const Store = struct {
         if (self.warehouse_count > max_warehouse_entries) return error.InvalidStore;
         for (self.warehouse, 0..) |entry, index| {
             if (index < self.warehouse_count) {
-                if (entry.item.isZero() or entry.quantity == 0 or entry.quantity > warehouse_capacity) return error.InvalidStore;
+                if (!entry.item.isSet() or entry.quantity == 0 or entry.quantity > warehouse_capacity) return error.InvalidStore;
                 for (self.warehouse[0..index]) |previous| {
                     if (previous.item.eql(entry.item)) return error.InvalidStore;
                 }
@@ -265,7 +275,7 @@ pub const Store = struct {
     }
 
     pub fn setWarehouse(self: *Store, item: Id, quantity: u16) !void {
-        if (item.isZero() or quantity > warehouse_capacity) return error.InvalidEffect;
+        if (!item.isSet() or quantity > warehouse_capacity) return error.InvalidEffect;
         for (self.warehouse[0..self.warehouse_count], 0..) |entry, index| {
             if (!entry.item.eql(item)) continue;
             if (quantity == 0) {
@@ -331,10 +341,10 @@ pub const Effect = struct {
             },
             .shared => |change| {
                 if (change.index >= shared_slots) return error.InvalidEffect;
-                if (change.item) |item| if (item.isZero()) return error.InvalidEffect;
+                if (change.item) |item| if (!item.isSet()) return error.InvalidEffect;
             },
             .warehouse => |change| {
-                if (change.item.isZero() or change.quantity > warehouse_capacity) return error.InvalidEffect;
+                if (!change.item.isSet() or change.quantity > warehouse_capacity) return error.InvalidEffect;
             },
             .story => |change| {
                 if (change.offset >= story_bytes) return error.InvalidEffect;
@@ -426,9 +436,9 @@ pub const Result = struct {
     effects: [max_effects]Effect = @splat(Effect{}),
 
     pub fn validate(self: Result) !void {
-        if (!std.mem.eql(u8, self.schema.slice(), result_schema)) return error.InvalidResult;
+        if (!self.schema.valid() or !std.mem.eql(u8, self.schema.slice(), result_schema)) return error.InvalidResult;
         if (ownerOf(self.kind) != self.owner) return error.InvalidResult;
-        if (self.entry_id.isZero()) return error.InvalidResult;
+        if (!self.entry_id.isSet()) return error.InvalidResult;
         if (self.expected.content_sha256.isZero()) return error.InvalidResult;
         if (self.expected.revision == std.math.maxInt(u64)) return error.InvalidResult;
         if (self.expected.money > money_cap) return error.InvalidResult;

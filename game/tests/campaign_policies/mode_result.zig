@@ -356,6 +356,11 @@ test "snapshot text is deterministic and round-trips the pending owner" {
     const second = try host.save(allocator);
     defer allocator.free(second);
     try std.testing.expectEqualStrings(first, second);
+    try std.testing.expect(std.mem.startsWith(u8, first, ".{"));
+    const legacy = try std.json.Stringify.valueAlloc(allocator, host, .{});
+    defer allocator.free(legacy);
+    const migrated = try mode_results.Host.load(allocator, legacy, fixtureContent());
+    try std.testing.expectEqualDeep(host, migrated);
     const loaded = try mode_results.Host.load(allocator, first, fixtureContent());
     try std.testing.expectEqual(mode_result_mod.storeDigest(host.store), mode_result_mod.storeDigest(loaded.store));
     try std.testing.expectEqual(mode_result_mod.Owner.travel, loaded.pending.?.result.owner);

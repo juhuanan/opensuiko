@@ -704,9 +704,7 @@ test "fresh-process snapshot rebinds the same active owner" {
     }, wrong));
 
     // A tampered construction cursor is refused at restore.
-    const parsed = try std.json.parseFromSlice(hostmod.Host.Snapshot, allocator, saved, .{ .ignore_unknown_fields = true });
-    defer parsed.deinit();
-    var tampered = parsed.value;
+    var tampered = host.snapshot();
     tampered.cursor = 255;
     try std.testing.expectError(error.InvalidSnapshot, hostmod.Host.restoreSnapshot(tampered, binding));
 }

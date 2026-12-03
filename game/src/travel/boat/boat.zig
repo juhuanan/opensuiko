@@ -101,12 +101,12 @@ pub const Session = struct {
 
     pub fn encode(self: Session, allocator: std.mem.Allocator, packet: data.Packet) ![]u8 {
         try self.validateStructure(packet);
-        return std.json.Stringify.valueAlloc(allocator, self, .{});
+        return zon_load.stringifyAlloc(allocator, self);
     }
 
     pub fn validateStructure(self: Session, packet: data.Packet) !void {
         if (!std.mem.eql(u8, self.schema, session_schema)) return error.InvalidBoatSession;
-        if (self.entry_id.isZero()) return error.InvalidBoatSession;
+        if (!self.entry_id.isSet()) return error.InvalidBoatSession;
         if (self.receipt == std.math.maxInt(u64)) return error.InvalidBoatSession;
         switch (self.status) {
             .underway => {
@@ -125,7 +125,7 @@ pub const Session = struct {
             },
         }
         if (self.vessel) |vessel| {
-            if (!vessel.entry_id.eql(self.entry_id)) return error.InvalidBoatSession;
+            if (!vessel.entry_id.valid() or !vessel.entry_id.eql(self.entry_id)) return error.InvalidBoatSession;
             if (vessel.remaining > 16) return error.InvalidBoatSession;
             if (vessel.camera.x < 0 or vessel.camera.y < 0 or
                 vessel.camera.x >= @as(i32, packet.water.width) or vessel.camera.y >= @as(i32, packet.water.height)) return error.InvalidBoatSession;
@@ -391,6 +391,7 @@ pub const Ledger = struct {
     pub fn validate(self: Ledger) !void {
         if (!std.mem.eql(u8, self.schema, ledger_schema)) return error.InvalidBoatLedger;
         if (self.retired_count > max_retired) return error.InvalidBoatLedger;
+        for (self.retired) |entry| if (!entry.valid()) return error.InvalidBoatLedger;
         for (self.retired[0..self.retired_count], 0..) |entry, index| {
             if (entry.isZero()) return error.InvalidBoatLedger;
             for (self.retired[0..index]) |other| if (other.eql(entry)) return error.InvalidBoatLedger;
@@ -449,7 +450,7 @@ pub fn saveFresh(allocator: std.mem.Allocator, ledger: Ledger, session: Session,
     try ledger.validate();
     try validateAgainst(&ledger, session, packet);
     const checkpoint = Checkpoint{ .ledger = ledger, .session = session };
-    return std.json.Stringify.valueAlloc(allocator, checkpoint, .{});
+    return zon_load.stringifyAlloc(allocator, checkpoint);
 }
 
 pub fn loadFresh(allocator: std.mem.Allocator, bytes: []const u8, packet: data.Packet) !Fresh {
