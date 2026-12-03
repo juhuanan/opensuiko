@@ -138,9 +138,9 @@ const area_suite = struct {
 
         fn init(alloc: std.mem.Allocator) !Fixtures {
             return .{
-                .content = try loadContent(alloc),
-                .actors = try loadActors(alloc),
-                .scenes = try loadScenes(alloc),
+                .content = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value,
+                .actors = try battle_fixtures.journeyActors(alloc),
+                .scenes = try battle_fixtures.loadJourneyScenes(alloc),
                 .items = (try field.items.load(alloc, field.items.zon)).value,
             };
         }
@@ -155,29 +155,6 @@ const area_suite = struct {
         state: *battle.State,
     };
 
-    fn loadContent(alloc: std.mem.Allocator) !battle.Content {
-        return (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
-    }
-
-    fn loadActors(alloc: std.mem.Allocator) !host.Bundle {
-        return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
-    }
-
-    fn loadScenes(alloc: std.mem.Allocator) !battle.spell_scene.Packet {
-        var base = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/spell_scene_library.json"), .{});
-        const patch = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/journey_unite_scenes_patch.json"), .{});
-        var fields = patch.value.object.iterator();
-        while (fields.next()) |entry| try base.value.object.put(alloc, entry.key_ptr.*, entry.value_ptr.*);
-        return (try battle.spell_scene.load(alloc, try std.json.Stringify.valueAlloc(alloc, base.value, .{}))).value;
-    }
-
-    fn findEncounter(content: battle.Content, id: []const u8) !usize {
-        for (content.encounters, 0..) |entry, idx| {
-            if (std.mem.eql(u8, entry.id, id)) return idx;
-        }
-        return error.MissingSourceEncounter;
-    }
-
     fn findEnemy(content: battle.Content, id: []const u8) !battle.Profile {
         for (content.enemies) |entry| {
             if (std.mem.eql(u8, entry.id, id)) return entry;
@@ -189,8 +166,7 @@ const area_suite = struct {
         const members = try alloc.create([6]battle.Member);
         const state = try alloc.create(battle.State);
         state.* = try battle.State.init(f.content, f.items, members, 1234);
-        state.encounter = try findEncounter(f.content, encounter_id);
-        state.startEncounter();
+        try battle_fixtures.startEncounter(state, encounter_id);
         return .{
             .content = f.content,
             .actors = &f.actors,
@@ -219,6 +195,13 @@ const area_suite = struct {
         for (s.state.partyCount()..s.state.partyCount() + s.state.enemyCount()) |actor| s.state.acted[actor] = false;
         s.state.phase = .resolving;
         s.state.coordinator = .{ .stage = .dispatch, .current_actor = s.state.partyCount() };
+    }
+
+    fn defendedEncounter(alloc: std.mem.Allocator, f: *const Fixtures, id: []const u8) !Setup {
+        var s = try setup(alloc, f, id);
+        try attachAll(&s);
+        prepareDefendingParty(&s, 9999);
+        return s;
     }
 
     fn hasSound(state: *const battle.State, sound_id: u16) bool {
@@ -325,8 +308,7 @@ test "area magic source admission verifies enemy stats flags drops all 10 format
     }
     bad_graphics_content.unite_graphics = filtered_graphics.items;
     var bad_state = try battle.State.init(bad_graphics_content, items, members, 1);
-    bad_state.encounter = try area_suite.findEncounter(content, "area_g_8");
-    bad_state.startEncounter();
+    try battle_fixtures.startEncounter(&bad_state, "area_g_8");
     try std.testing.expectError(error.InvalidUniteGraphics, bad_state.attachUniteActors(&actors));
     try std.testing.expect(bad_state.unite_actors == null);
 
@@ -339,8 +321,7 @@ test "area magic source admission verifies enemy stats flags drops all 10 format
     no_body_content.unite_graphics = filtered_body.items;
     no_body_content.presentation_ready = false;
     var no_body_state = try battle.State.init(no_body_content, items, members, 1);
-    no_body_state.encounter = try area_suite.findEncounter(content, "area_e_7");
-    no_body_state.startEncounter();
+    try battle_fixtures.startEncounter(&no_body_state, "area_e_7");
     try no_body_state.attachUniteActors(&actors);
     // Once presentation_ready is restored after validation, missing body pose refuses attach
     no_body_state.unite_actors = null;
@@ -369,9 +350,7 @@ test "area magic source admission verifies enemy stats flags drops all 10 format
     // All 10 admitted E/G/H formations execute clean round-trips
     const formations = [_][]const u8{ "area_e_7", "area_e_8", "area_e_9", "area_g_6", "area_g_8", "area_g_9", "area_h_7", "area_h_8", "area_h_9", "area_h_11" };
     for (formations) |enc_id| {
-        var s = try area_suite.setup(alloc, &f, enc_id);
-        try area_suite.attachAll(&s);
-        area_suite.prepareDefendingParty(&s, 9999);
+        const s = try area_suite.defendedEncounter(alloc, &f, enc_id);
         const values: [4096]u15 = @splat(51);
         var draws = battle.systems.Draws{ .values = &values };
         for (0..1800) |_| {
@@ -392,37 +371,29 @@ test "area magic AI uses front scan secondary special thresholds pending wait em
     const alloc = arena.allocator();
     const f = try area_suite.Fixtures.init(alloc);
 
-    // 1. Sorcerer front scan + secondary draw threshold: 16711 -> ordinary (50%), 16712 -> special (51%)
-    {
-        var ord_s = try area_suite.setup(alloc, &f, "area_e_7");
-        try area_suite.attachAll(&ord_s);
-        area_suite.prepareDefendingParty(&ord_s, 9999);
-        const owner = ord_s.state.partyCount();
-        var ord_draws = battle.systems.Draws{ .values = &.{ 51, 16711, 51, 51, 51 } };
-        ord_s.state.replay_draws = &ord_draws;
-        ord_s.state.sourceEnemyDecision(owner);
-        ord_s.state.replay_draws = null;
-        try std.testing.expectEqual(@as(usize, 3), ord_draws.cursor);
-        try std.testing.expect(ord_s.state.active.?.kind == .attack);
-        try std.testing.expect(!ord_s.state.unite_vm.hasEnemyMagic());
-
-        var spec_s = try area_suite.setup(alloc, &f, "area_e_7");
-        try area_suite.attachAll(&spec_s);
-        area_suite.prepareDefendingParty(&spec_s, 9999);
-        var spec_draws = battle.systems.Draws{ .values = &.{ 51, 16712, 51 } };
-        spec_s.state.replay_draws = &spec_draws;
-        spec_s.state.sourceEnemyDecision(owner);
-        spec_s.state.replay_draws = null;
-        try std.testing.expectEqual(@as(usize, 2), spec_draws.cursor);
-        try std.testing.expect(spec_s.state.active.?.kind == .enemy_magic);
-        try std.testing.expect(spec_s.state.unite_vm.enemy_magic_actions[owner] != null);
+    const Decision = struct { encounter: []const u8, values: []const u15, consumed: usize, special: bool };
+    for ([_]Decision{
+        .{ .encounter = "area_e_7", .values = &.{ 51, 16711, 51, 51, 51 }, .consumed = 3, .special = false },
+        .{ .encounter = "area_e_7", .values = &.{ 51, 16712, 51 }, .consumed = 2, .special = true },
+        .{ .encounter = "area_h_7", .values = &.{ 51, 23265, 51 }, .consumed = 2, .special = true },
+    }) |case| {
+        errdefer std.debug.print("encounter {s}, decision draw {d}\n", .{ case.encounter, case.values[1] });
+        const s = try area_suite.defendedEncounter(alloc, &f, case.encounter);
+        const owner = s.state.partyCount();
+        var draws = battle.systems.Draws{ .values = case.values };
+        s.state.replay_draws = &draws;
+        s.state.sourceEnemyDecision(owner);
+        s.state.replay_draws = null;
+        try std.testing.expectEqual(case.consumed, draws.cursor);
+        const expected: @TypeOf(s.state.active.?.kind) = if (case.special) .enemy_magic else .attack;
+        try std.testing.expectEqual(expected, s.state.active.?.kind);
+        try std.testing.expectEqual(case.special, s.state.unite_vm.hasEnemyMagic());
+        try std.testing.expectEqual(case.special, s.state.unite_vm.enemy_magic_actions[owner] != null);
     }
 
-    // 2. Pending target wait (coordinator lock on chosen front target) and empty scan turn consumption
+    // Pending target wait (coordinator lock on chosen front target) and empty scan turn consumption
     {
-        var wait_s = try area_suite.setup(alloc, &f, "area_e_7");
-        try area_suite.attachAll(&wait_s);
-        area_suite.prepareDefendingParty(&wait_s, 9999);
+        const wait_s = try area_suite.defendedEncounter(alloc, &f, "area_e_7");
         const owner = wait_s.state.partyCount();
         // Mark another living party member pending KO so branch waits before starting enemy magic
         wait_s.state.knockout_pending[1] = true;
@@ -448,11 +419,9 @@ test "area magic AI uses front scan secondary special thresholds pending wait em
         try std.testing.expect(wait_s.state.active == null);
     }
 
-    // 3. Earth Golem threshold 23264 (70% ordinary + rock child) vs 23265 (71% special) & dodge + cover
+    // At the last ordinary draw, Earth Golem spawns its rock child.
     {
-        var ord_g = try area_suite.setup(alloc, &f, "area_h_7");
-        try area_suite.attachAll(&ord_g);
-        area_suite.prepareDefendingParty(&ord_g, 9999);
+        const ord_g = try area_suite.defendedEncounter(alloc, &f, "area_h_7");
         const owner = ord_g.state.partyCount();
         var values: [512]u15 = @splat(51);
         values[1] = 23264;
@@ -472,22 +441,11 @@ test "area magic AI uses front scan secondary special thresholds pending wait em
             };
         }
         try std.testing.expect(saw_rock_child);
-
-        var spec_g = try area_suite.setup(alloc, &f, "area_h_7");
-        try area_suite.attachAll(&spec_g);
-        area_suite.prepareDefendingParty(&spec_g, 9999);
-        var spec_draws = battle.systems.Draws{ .values = &.{ 51, 23265, 51 } };
-        spec_g.state.replay_draws = &spec_draws;
-        spec_g.state.sourceEnemyDecision(owner);
-        spec_g.state.replay_draws = null;
-        try std.testing.expect(spec_g.state.active.?.kind == .enemy_magic);
     }
 
-    // 4. Siren ordinary spawns 5 children, dodge miss, and cover protector intercepts ordinary melee
+    // Siren ordinary spawns 5 children, dodge miss, and cover protector intercepts ordinary melee
     {
-        var siren_s = try area_suite.setup(alloc, &f, "area_g_8");
-        try area_suite.attachAll(&siren_s);
-        area_suite.prepareDefendingParty(&siren_s, 9999);
+        const siren_s = try area_suite.defendedEncounter(alloc, &f, "area_g_8");
         const owner = siren_s.state.partyCount();
         var values: [512]u15 = @splat(51);
         values[1] = 16711;
@@ -530,9 +488,7 @@ test "area magic AI uses front scan secondary special thresholds pending wait em
         cov_s.state.phase = .resolving;
         cov_s.state.coordinator = .{ .stage = .dispatch, .current_actor = owner };
         // Miss strike against sorcerer (dodges_attacks = true) check: beginPartyMelee(..., hit=false, critical=false) triggers dodge
-        var miss_s = try area_suite.setup(alloc, &f, "area_e_7");
-        try area_suite.attachAll(&miss_s);
-        area_suite.prepareDefendingParty(&miss_s, 9999);
+        const miss_s = try area_suite.defendedEncounter(alloc, &f, "area_e_7");
         miss_s.state.phase = .battle_menu;
         miss_s.state.acted = @splat(true);
         try miss_s.state.beginPartyMelee(0, owner, false, false);
@@ -743,9 +699,7 @@ test "Earth Golem special runs 6 rock arcs camera z pulses centered golem_impact
     const alloc = arena.allocator();
     const f = try area_suite.Fixtures.init(alloc);
 
-    var s = try area_suite.setup(alloc, &f, "area_h_7");
-    try area_suite.attachAll(&s);
-    area_suite.prepareDefendingParty(&s, 9999);
+    const s = try area_suite.defendedEncounter(alloc, &f, "area_h_7");
     for (0..s.state.partyCount()) |member| s.state.characterMut(member).rune = null;
     s.state.characterMut(1).rune = s.content.systems.?.runeIndex("earth"); // rune=6 -> target_rune_elements[5]=3 == element
     s.state.characterMut(2).rune = null; // fallback_by_slot -> slot 2 + 1 = 3 == element
@@ -813,9 +767,7 @@ test "Earth Golem special runs 6 rock arcs camera z pulses centered golem_impact
     try std.testing.expectEqual(d0, 9999 - s.members[4].hp);
 
     // Slot 2 with water rune (raw = 1 != 0) does NOT fall back to slot 3 -> full damage
-    var s2 = try area_suite.setup(alloc, &f, "area_h_7");
-    try area_suite.attachAll(&s2);
-    area_suite.prepareDefendingParty(&s2, 9999);
+    const s2 = try area_suite.defendedEncounter(alloc, &f, "area_h_7");
     for (0..s2.state.partyCount()) |member| s2.state.characterMut(member).rune = null;
     s2.state.characterMut(2).rune = s2.content.systems.?.runeIndex("water");
     for (0..s2.state.partyCount()) |i| s2.state.characterMut(i).stats.magic = 40;
@@ -833,13 +785,11 @@ test "area magic covers group protection Sleep Sacrificial Buddha revival RNG ro
     defer arena.deinit();
     const alloc = arena.allocator();
     const f = try area_suite.Fixtures.init(alloc);
-    const other_actors = try area_suite.loadActors(alloc);
+    const other_actors = try battle_fixtures.journeyActors(alloc);
 
     // 1. Group protection + Sleep + Sacrificial Buddha delayed revival (on Siren where reaction_update == damage_update == 198)
     {
-        var s = try area_suite.setup(alloc, &f, "area_g_8");
-        try area_suite.attachAll(&s);
-        area_suite.prepareDefendingParty(&s, 9999);
+        const s = try area_suite.defendedEncounter(alloc, &f, "area_g_8");
         s.members[0].hp = 1; // Sacrificial Buddha target
         s.members[0].inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
         s.state.protection = @splat(0);
@@ -871,9 +821,7 @@ test "area magic covers group protection Sleep Sacrificial Buddha revival RNG ro
 
     // 2. RNG exhaustion rollback on Sorcerer at u==1 (mid line-pool draw) and at damage_update (293)
     {
-        var s = try area_suite.setup(alloc, &f, "area_e_7");
-        try area_suite.attachAll(&s);
-        area_suite.prepareDefendingParty(&s, 9999);
+        const s = try area_suite.defendedEncounter(alloc, &f, "area_e_7");
         const owner = s.state.partyCount();
         try s.state.beginEnemyMagic(owner, 0);
         var values: [4096]u15 = @splat(1055);
@@ -929,9 +877,7 @@ test "area magic covers group protection Sleep Sacrificial Buddha revival RNG ro
         .{ .enc = "area_g_8", .pause_u = 50 },
         .{ .enc = "area_h_7", .pause_u = 80 },
     }) |spec| {
-        var s = try area_suite.setup(alloc, &f, spec.enc);
-        try area_suite.attachAll(&s);
-        area_suite.prepareDefendingParty(&s, 9999);
+        const s = try area_suite.defendedEncounter(alloc, &f, spec.enc);
         const owner = s.state.partyCount();
         try s.state.beginEnemyMagic(owner, 0);
         var values: [4096]u15 = @splat(1055);
