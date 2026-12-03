@@ -82,26 +82,14 @@ test "Beat recipient uses the source idle colors and refuses missing idle art" {
 test "Bumpy normal owners bind packet body footprint white palette phases and damage" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(bytes);
-    const content = try battle.load(allocator, bytes);
-    defer content.deinit();
-    const library_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(library_bytes);
-    const library = try battle.actor_host.loadBundle(allocator, library_bytes);
-    defer library.deinit();
-    const effects = try h.fixtures.loadSpellScenes();
-    defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    var view = content.value;
+    const packets = try h.fixtures.JourneyBattle.loadBlacksmith(allocator);
+    defer packets.deinit();
+    var view = packets.content.value;
     view.initial_party = &.{ "krin", "humphrey", "hero", "pahn", "gremio", "rubi" };
     for (0..2) |owner| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(view, items.value, &members, 17);
+        var combat = try packets.start(view, &members, 17);
         combat.integration = .{ .host = host };
-        try combat.attachUniteActors(&library.value);
-        try combat.attachSpellScenes(&effects.value);
         combat.enterRoundMenu();
         combat.selected_unites[owner] = 6;
         combat.choose(owner);
@@ -172,26 +160,14 @@ test "Bumpy normal owners bind packet body footprint white palette phases and da
 test "Fatal normal owners retain deferred Gen entry separate reactions damage and returns" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(bytes);
-    const content = try battle.load(allocator, bytes);
-    defer content.deinit();
-    const library_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(library_bytes);
-    const library = try battle.actor_host.loadBundle(allocator, library_bytes);
-    defer library.deinit();
-    const effects = try h.fixtures.loadSpellScenes();
-    defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    var view = content.value;
+    const packets = try h.fixtures.JourneyBattle.loadBlacksmith(allocator);
+    defer packets.deinit();
+    var view = packets.content.value;
     view.initial_party = &.{ "gen", "kamandol", "hero", "pahn", "gremio", "rubi" };
     for (0..2) |owner| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(view, items.value, &members, 17);
+        var combat = try packets.start(view, &members, 17);
         combat.integration = .{ .host = host };
-        try combat.attachUniteActors(&library.value);
-        try combat.attachSpellScenes(&effects.value);
         combat.enterRoundMenu();
         combat.selected_unites[owner] = 13;
         combat.choose(owner);
@@ -354,23 +330,13 @@ test "Beauty recipient sleep commits once after tint restoration and rolls back 
 test "Beauty normal owners run shared controller particles group sleep damage and forced returns" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(bytes);
-    const content = try battle.load(allocator, bytes);
-    defer content.deinit();
-    const library_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(library_bytes);
-    const library = try battle.actor_host.loadBundle(allocator, library_bytes);
-    defer library.deinit();
-    const effects = try h.fixtures.loadSpellScenes();
-    defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
+    const packets = try h.fixtures.JourneyBattle.loadBlacksmith(allocator);
+    defer packets.deinit();
     for ([_]u8{ 9, 25 }) |record| for (0..3) |owner| {
-        var view = content.value;
+        var view = packets.content.value;
         view.initial_party = if (record == 9) &.{ "cleo", "eileen", "valeria", "hero", "pahn", "gremio" } else &.{ "cleo", "eileen", "sonya", "hero", "pahn", "gremio" };
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(view, items.value, &members, 17);
+        var combat = try battle.State.init(view, packets.items.value, &members, 17);
         combat.integration = .{ .host = host };
         for (view.encounters, 0..) |encounter, index| if (encounter.enemies.len == 3) {
             combat.encounter = index;
@@ -378,8 +344,8 @@ test "Beauty normal owners run shared controller particles group sleep damage an
             break;
         };
         try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
-        try combat.attachUniteActors(&library.value);
-        try combat.attachSpellScenes(&effects.value);
+        try combat.attachUniteActors(&packets.actors.value);
+        try combat.attachSpellScenes(&packets.scenes.value);
         combat.enterRoundMenu();
         combat.selected_unites[owner] = record;
         combat.choose(owner);
@@ -473,26 +439,14 @@ test "Beauty normal owners run shared controller particles group sleep damage an
 test "Pretty Girl normal owners retain Tengaar redispatch airborne recipient and child-owned damage" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(bytes);
-    const content = try battle.load(allocator, bytes);
-    defer content.deinit();
-    const library_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(library_bytes);
-    const library = try battle.actor_host.loadBundle(allocator, library_bytes);
-    defer library.deinit();
-    const effects = try h.fixtures.loadSpellScenes();
-    defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    var view = content.value;
+    const packets = try h.fixtures.JourneyBattle.loadBlacksmith(allocator);
+    defer packets.deinit();
+    var view = packets.content.value;
     view.initial_party = &.{ "camille", "tengaar", "kasumi", "hero", "pahn", "gremio" };
     for (0..3) |owner| for (0..3) |loss| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(view, items.value, &members, 17);
+        var combat = try packets.start(view, &members, 17);
         combat.integration = .{ .host = host };
-        try combat.attachUniteActors(&library.value);
-        try combat.attachSpellScenes(&effects.value);
         combat.enterRoundMenu();
         combat.selected_unites[owner] = 8;
         combat.choose(owner);
@@ -551,7 +505,7 @@ test "Pretty Girl normal owners retain Tengaar redispatch airborne recipient and
                 try std.testing.expectEqual(combat.unite_flags[6], combat.unite_vm.actors[6].signals);
             }
             if (age == 160) {
-                try std.testing.expectEqualStrings("tengaar/unite_12", library.value.programs.programs[combat.unite_vm.members[1].?.program].id);
+                try std.testing.expectEqualStrings("tengaar/unite_12", packets.actors.value.programs.programs[combat.unite_vm.members[1].?.program].id);
                 try std.testing.expectEqual(@as(u16, 0), combat.unite_flags[2] & 16);
             }
             if (age == 181) try std.testing.expect(combat.unite_vm.members[0] == null);

@@ -34,13 +34,16 @@ test "BonBon source actor keeps the attack and return clocks" {
     try std.testing.expectEqualDeep(actors[0].home_q12, actors[0].position_q12);
 }
 
-test "Melee source hit and miss callbacks complete against all 78 party resources" {
+test "Melee hit, miss and Ant special callbacks complete against all 78 party resources" {
     const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.json"));
     defer parsed.deinit();
     const packet = parsed.value;
-    var cases: usize = 0;
-    for (packet.melee.?.enemies) |enemy| for (packet.melee.?.party_reactions) |party| for ([_]counter.Kind{ .ordinary_hit, .ordinary_miss }) |kind| {
+    var ordinary_cases: usize = 0;
+    var ant_special_cases: usize = 0;
+    for (packet.melee.?.enemies) |enemy| for (packet.melee.?.party_reactions) |party| for ([_]counter.Kind{ .ordinary_hit, .ordinary_miss, .special }) |kind| {
         if (std.mem.eql(u8, enemy.id, "strong_arm") or std.mem.eql(u8, enemy.id, "wild_boar")) continue; // Cooperation and camera/spin paths have separate checks.
+        if (kind == .special and !std.mem.eql(u8, enemy.id, "red_soldier_ant")) continue;
+        errdefer std.debug.print("melee {s} against {s}: {s}\n", .{ enemy.id, party.id, @tagName(kind) });
         var actors = [_]host.Actor{
             try host.Actor.init(packet.animations.find(party.id).?, .{ 120 * 4096, 40 * 4096, 0 }),
             try host.Actor.init(packet.animations.find(enemy.id).?, .{ -160 * 4096, -20 * 4096, 0 }),
@@ -54,13 +57,14 @@ test "Melee source hit and miss callbacks complete against all 78 party resource
         for (0..1000) |_| {
             try action.advance(packet, &runtime);
             if (action.stage == .contact) {
-                try std.testing.expectEqual(counter.Kind.ordinary_hit, kind);
+                try std.testing.expect(kind != .ordinary_miss);
                 contacts += 1;
                 try action.acknowledgeContact(packet, &runtime);
-                try std.testing.expectEqual(@as(u16, 1), actors[0].animation);
-                try std.testing.expect(actors[1].signals & 16 != 0);
+                if (kind == .ordinary_hit) try std.testing.expectEqual(@as(u16, 1), actors[0].animation);
+                try std.testing.expectEqual(kind == .ordinary_hit, actors[1].signals & 16 != 0);
             }
             if (action.returnReady(runtime)) {
+                if (kind == .special) try std.testing.expect(actors[1].released);
                 try action.beginReturn(packet, &runtime);
                 returning = true;
             }
@@ -70,7 +74,7 @@ test "Melee source hit and miss callbacks complete against all 78 party resource
         }
         if (action.stage != .released) std.debug.print("melee did not finish: {s} {s}, stage={s}\n", .{ party.id, @tagName(kind), @tagName(action.stage) });
         try std.testing.expect(returning and action.stage == .released);
-        try std.testing.expectEqual(@as(usize, @intFromBool(kind == .ordinary_hit)), contacts);
+        try std.testing.expectEqual(@as(usize, @intFromBool(kind != .ordinary_miss)), contacts);
         const poison = std.mem.eql(u8, enemy.id, "mosquito") and kind == .ordinary_hit;
         try std.testing.expectEqual(@as(usize, @intFromBool(poison)), sounds.status_count);
         if (poison) try std.testing.expectEqual(@as(?u16, 0), sounds.status_actor);
@@ -78,9 +82,10 @@ test "Melee source hit and miss callbacks complete against all 78 party resource
             try std.testing.expect(actor.machine.?.halted and actor.highlights == 0 and !actor.blue_trail_active);
             try std.testing.expectEqualDeep(actor.home_q12, actor.position_q12);
         }
-        cases += 1;
+        if (kind == .special) ant_special_cases += 1 else ordinary_cases += 1;
     };
-    try std.testing.expectEqual(@as(usize, 1092), cases);
+    try std.testing.expectEqual(@as(usize, 1092), ordinary_cases);
+    try std.testing.expectEqual(@as(usize, 78), ant_special_cases);
 }
 
 test "Wild boar source attack dust spin camera and return complete for all party resources" {
@@ -135,47 +140,6 @@ test "Wild boar source attack dust spin camera and return complete for all party
         cases += 1;
     };
     try std.testing.expectEqual(@as(usize, 156), cases);
-}
-
-test "Ant special source attack and recipient complete for all party resources" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.json"));
-    defer parsed.deinit();
-    const packet = parsed.value;
-    for (packet.melee.?.party_reactions) |party| {
-        var actors = [_]host.Actor{
-            try host.Actor.init(packet.animations.find(party.id).?, .{ 120 * 4096, 40 * 4096, 0 }),
-            try host.Actor.init(packet.animations.find("red_soldier_ant").?, .{ -160 * 4096, -20 * 4096, 0 }),
-        };
-        var children: [4]?host.Actor = @splat(null);
-        var sounds = Sounds{};
-        var runtime = host.Runtime{ .actors = &actors, .auxiliary = &children, .library = packet.library(), .external = .{ .context = &sounds, .command = Sounds.command, .previous_screen_position = Sounds.previous } };
-        var action = try counter.Action.beginFor(packet, &runtime, 1, 0, .special);
-        var contacts: usize = 0;
-        var released = false;
-        for (0..1000) |_| {
-            try action.advance(packet, &runtime);
-            if (action.stage == .contact) {
-                contacts += 1;
-                try action.acknowledgeContact(packet, &runtime);
-                try std.testing.expectEqual(@as(u16, 0), actors[1].signals & 16);
-            }
-            if (action.returnReady(runtime)) {
-                try std.testing.expect(actors[1].released);
-                try action.beginReturn(packet, &runtime);
-                released = true;
-            }
-            for (0..2) |actor| try runtime.stepActor(@intCast(actor));
-            for (0..children.len) |child| if (children[child] != null) try runtime.stepActor(@intCast(actors.len + child));
-            if (action.stage == .released) break;
-        }
-        if (action.stage != .released) std.debug.print("Ant special did not finish against {s}, stage={s}\n", .{ party.id, @tagName(action.stage) });
-        try std.testing.expect(released and action.stage == .released);
-        try std.testing.expectEqual(@as(usize, 1), contacts);
-        for (actors) |actor| {
-            try std.testing.expect(actor.machine.?.halted and actor.highlights == 0);
-            try std.testing.expectEqualDeep(actor.home_q12, actor.position_q12);
-        }
-    }
 }
 
 const Contact = enum { hit, protected, miss, knockout, revive };

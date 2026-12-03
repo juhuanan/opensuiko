@@ -133,26 +133,14 @@ test "live Unite auxiliary sweep retains actual Elf child lifetimes and checkpoi
 test "Elf Unite runs member and arrow programs without flattened tracks for every owner" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(bytes);
-    const parsed = try battle.load(allocator, bytes);
-    defer parsed.deinit();
-    const library_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(library_bytes);
-    const library = try battle.actor_host.loadBundle(allocator, library_bytes);
-    defer library.deinit();
-    const effects = try h.fixtures.loadSpellScenes();
-    defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    var content = parsed.value;
+    const packets = try h.fixtures.JourneyBattle.loadBlacksmith(allocator);
+    defer packets.deinit();
+    var content = packets.content.value;
     content.initial_party = &.{ "kirkis", "stallion", "sylvina", "hero", "gremio", "pahn" };
     for (0..3) |owner| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content, items.value, &members, 17);
+        var combat = try packets.start(content, &members, 17);
         combat.integration = .{ .host = host };
-        try combat.attachUniteActors(&library.value);
-        try combat.attachSpellScenes(&effects.value);
         for (0..3) |member| {
             try std.testing.expect(combat.partyProfile(member).uniteTrack(3) == null);
             try std.testing.expect(!combat.canAttackTarget(member, 0));
@@ -250,25 +238,15 @@ test "Elf Unite runs member and arrow programs without flattened tracks for ever
 test "Wild Arrow scenes bind source profiles group damage fans and returns for every owner" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(bytes);
-    const parsed = try battle.load(allocator, bytes);
-    defer parsed.deinit();
-    const library_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(library_bytes);
-    const library = try battle.actor_host.loadBundle(allocator, library_bytes);
-    defer library.deinit();
-    const effects = try h.fixtures.loadSpellScenes();
-    defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = library.value;
+    const packets = try h.fixtures.JourneyBattle.loadBlacksmith(allocator);
+    defer packets.deinit();
+    const bundle = packets.actors.value;
     for ([_]u8{ 2, 19, 20 }) |record| for (0..2) |owner| {
-        var content = parsed.value;
+        var content = packets.content.value;
         const hit: usize = if (record == 19) 102 else 107;
         content.initial_party = if (record == 2) &.{ "kirkis", "sylvina", "hero", "pahn", "gremio", "stallion" } else if (record == 19) &.{ "kirkis", "rubi", "hero", "pahn", "gremio", "sylvina" } else &.{ "kirkis", "stallion", "hero", "pahn", "gremio", "sylvina" };
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content, items.value, &members, 17);
+        var combat = try battle.State.init(content, packets.items.value, &members, 17);
         combat.integration = .{ .host = host };
         for (combat.content.encounters, 0..) |encounter, index| if (encounter.enemies.len == 3) {
             combat.encounter = index;
@@ -280,7 +258,7 @@ test "Wild Arrow scenes bind source profiles group damage fans and returns for e
         combat.enemy_hp[1] = 0;
         combat.enemy_hp[2] = 2000;
         try combat.attachUniteActors(&bundle);
-        try combat.attachSpellScenes(&effects.value);
+        try combat.attachSpellScenes(&packets.scenes.value);
         combat.selected_unites[owner] = record;
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
@@ -333,7 +311,7 @@ test "Wild Arrow scenes bind source profiles group damage fans and returns for e
             var prior: [2][3]i32 = undefined;
             if (age == hit and record == 19) for ([_]usize{ 6, 8 }, 0..) |target, index| {
                 const old = combat.unite_reactions[target].?;
-                const reaction = for (effects.value.unite_reactions) |r| {
+                const reaction = for (packets.scenes.value.unite_reactions) |r| {
                     if (r.record == 19 and r.variant == 0) break r;
                 } else unreachable;
                 prior[index] = battle.spell_scene.unitePosition(reaction, old.origin_q12, old.home_q12, combat.camera_ticks - old.started_at);
@@ -414,27 +392,17 @@ test "Wild Arrow scenes bind source profiles group damage fans and returns for e
 test "Ninja full scene binds recipient assist member phases and independent target release" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(bytes);
-    const content = try battle.load(allocator, bytes);
-    defer content.deinit();
-    const library_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(library_bytes);
-    const library = try battle.actor_host.loadBundle(allocator, library_bytes);
-    defer library.deinit();
-    const effects = try h.fixtures.loadSpellScenes();
-    defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = library.value;
-    var view = content.value;
+    const packets = try h.fixtures.JourneyBattle.loadBlacksmith(allocator);
+    defer packets.deinit();
+    const bundle = packets.actors.value;
+    var view = packets.content.value;
     view.initial_party = &.{ "kasumi", "fuma", "kage", "hero", "pahn", "gremio" };
     for (0..3) |owner| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(view, items.value, &members, 17);
+        var combat = try battle.State.init(view, packets.items.value, &members, 17);
         combat.integration = .{ .host = host };
         try combat.attachUniteActors(&bundle);
-        try combat.attachSpellScenes(&effects.value);
+        try combat.attachSpellScenes(&packets.scenes.value);
         combat.enterRoundMenu();
         combat.selected_unites[owner] = 28;
         combat.choose(owner);

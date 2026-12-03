@@ -169,6 +169,10 @@ pub const JourneyBattle = struct {
         return loadPackets(allocator, "journey_unites_battle.json", "journey_unites_actor_library.json", "spell_scene_library.json");
     }
 
+    pub fn loadBlacksmith(allocator: std.mem.Allocator) !JourneyBattle {
+        return loadPackets(allocator, "blacksmith_battle.json", "battle_actor_library.json", "spell_scene_library.json");
+    }
+
     pub fn loadCounter(allocator: std.mem.Allocator, kind: enum { counter, parry }) !JourneyBattle {
         return switch (kind) {
             .counter => loadPackets(allocator, "journey_battle.json", "battle_counter_library.json", "spell_scene_library.json"),
