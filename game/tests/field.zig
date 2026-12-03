@@ -1,5 +1,6 @@
 const std = @import("std");
 const field = @import("field");
+const zon = @import("zon_load");
 
 test "source camera pushes retain byte wrapping repeat clock and pre-settlement camera" {
     const Checkpoint = struct { update: u16, frame: [9]i32 };
@@ -66,9 +67,9 @@ test "source scenery instances preserve ordering staging collision and stored st
                 try std.testing.expectEqual(cell == '1', model.canStand(&state, x, y, @intCast(layer)));
             }
         }
-        const bytes = try std.json.Stringify.valueAlloc(std.testing.allocator, state, .{});
+        const bytes = try zon.stringifyAlloc(std.testing.allocator, state);
         defer std.testing.allocator.free(bytes);
-        const restored = try std.json.parseFromSlice(field.scenery.State, std.testing.allocator, bytes, .{});
+        const restored = try zon.parseFromSlice(field.scenery.State, std.testing.allocator, bytes, .{});
         defer restored.deinit();
         try restored.value.validate(model);
         try std.testing.expectEqualDeep(state, restored.value);

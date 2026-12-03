@@ -149,19 +149,6 @@ fn validPosition(x: u16, y: u16) bool {
     return x <= 2040 and y <= 2040 and x % 8 == 0 and y % 8 == 0;
 }
 
-pub const Stored = struct {
-    model_sha256: [32]u8,
-    instances: []const Instance,
-
-    pub fn restore(self: Stored) !State {
-        if (self.instances.len > max_instances) return error.InvalidFieldSceneryState;
-        var result: State = .{ .model_sha256 = self.model_sha256, .count = @intCast(self.instances.len) };
-        for (self.instances) |instance| if (!validPosition(instance.x, instance.y)) return error.InvalidFieldSceneryState;
-        @memcpy(result.instances[0..result.count], self.instances);
-        return result;
-    }
-};
-
 pub const State = struct {
     model_sha256: [32]u8,
     count: u16 = 0,
@@ -208,18 +195,5 @@ pub const State = struct {
             const object = model.objects[instance.object];
             if ((instance.x != object.x or instance.y != object.y) and instance.active()) return error.InvalidFieldSceneryState;
         }
-    }
-
-    pub fn stored(self: *const State) Stored {
-        return .{ .model_sha256 = self.model_sha256, .instances = self.instances[0..self.count] };
-    }
-    pub fn jsonStringify(self: *const State, writer: anytype) !void {
-        try writer.write(self.stored());
-    }
-    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !State {
-        return (try std.json.innerParse(Stored, allocator, source, options)).restore() catch return error.UnexpectedToken;
-    }
-    pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !State {
-        return (try std.json.innerParseFromValue(Stored, allocator, source, options)).restore() catch return error.UnexpectedToken;
     }
 };
