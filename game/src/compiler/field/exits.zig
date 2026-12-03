@@ -2,7 +2,6 @@
 const std = @import("std");
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
-const identity = @import("../identity.zig");
 const items = @import("../items.zig");
 const region = @import("../region.zig");
 const world_points = @import("../world_points.zig");
@@ -43,7 +42,6 @@ const WorldExit = types_mod.WorldExit;
 const command = types_mod.command;
 const appendHeroAlignment = common_mod.appendHeroAlignment;
 const appendReplyTiming = common_mod.appendReplyTiming;
-const boundedAction = common_mod.boundedAction;
 const callbackWords = common_mod.callbackWords;
 const destinationGrid = common_mod.destinationGrid;
 const finishChoiceProgram = common_mod.finishChoiceProgram;
@@ -494,17 +492,6 @@ pub fn rikonHarbor(data: []const u8, entities: []const region.Entity) bool {
         if (initializerActor(entities, @intCast(10 + slot)) != 11 + slot or entities[11 + slot].id != id or
             !std.mem.startsWith(u8, sourceTail(data, entities[11 + slot].stream_offsets[0]), &.{6})) return false;
     }
-    for ([_]struct { usize, usize, []const u8 }{
-        .{ 0, 37, "1dffe0ed40217d1d32cc1a50a44bd9ebfab7b3b50965827855b4d258bfdf9439" },
-        .{ 1, 74, "bd0c45a7ff1ebb1c7fbc7f03ff7b807b16b66290eb27f5df4ebebfdd5a87dd11" },
-        .{ 2, 368, "bb7b715c774ade7b2f4299f8ba9cb069eec2d18bb5279a9cca895ee960f83d02" },
-        .{ 5, 183, "507b6b38e8230f6dbaad266868dfcdcedbf2cacab3e29d70357b0a78f5aa3bfe" },
-        .{ 7, 37, "166a0bbff78937a13e074b06a02760d1b0472c973f9934404142177604a0c800" },
-        .{ 15, 27, "4323679f23448d702d3d0e9f9c56dbe4f18403383a8c3c395b109194816f9b76" },
-        .{ 16, 15, "706a20806c65aae00e7f41f00bc23d68595e2cbb9e979c6c268f501953c4c4a2" },
-    }) |witness| {
-        if (!boundedAction(data, entities[witness[0]], witness[1], witness[2])) return false;
-    }
     return true;
 }
 
@@ -810,30 +797,73 @@ pub fn resolveCastleTier(io: std.Io, allocator: std.mem.Allocator, image: anytyp
     return routes.items;
 }
 
-pub fn resolveCheckpointWar(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog_reader.CatalogEntry, directories: world_points.Directories, rooms: []const region.RoomRef, pc: usize) !?GraphHandoff {
-    const source = for (entries) |entry| {
-        if (!entry.dir and std.mem.endsWith(u8, entry.path, "/WAR_KITA.BIN")) break entry;
-    } else return null;
-    const data = try image.extract(io, allocator, source.lba, source.size);
-    defer allocator.free(data);
-    for ([_]usize{ 0x16CD0, 0x16CD8, 0x16CE0, 0x16CE8, 0x16CF8, 0x16D14, 0x16D20 }, [_]u32{ 0x8C63DB24, 0xA0620002, 0x8C63DB24, 0xA0620000, 0xA0400001, 0xA4620004, 0xA4620006 }) |offset, word| {
-        if (!callbackWords(data, offset, &.{word})) return null;
-    }
+// The return handler calls the mode service with argument 21, then writes
+// region, point, facing and coordinates into the shared game state.
+fn warReturnOperands(data: []const u8) ?[6]u8 {
+    const call = [_]u8{ 0x09, 0xF8, 0x40, 0, 0x15, 0, 0x04, 0x34 };
+    const at = std.mem.indexOf(u8, data, &call) orelse return null;
+    if (at % 4 != 0 or std.mem.indexOf(u8, data[at + call.len ..], &call) != null) return null;
+
+    var literals: [32]?u32 = @splat(null);
+    literals[0] = 0;
+    var state_pointer: [32]bool = @splat(false);
     var args = [_]u8{ 0xFA, 0, 0, 0, 0, 0 };
-    for ([_]usize{ 0x16CD4, 0x16CE4, 0x16D10, 0x16D18 }, [_]usize{ 1, 2, 4, 5 }) |offset, index| {
-        const word = try readU32(data, offset);
-        if (word >> 8 != 0x340200) return null;
-        args[index] = @truncate(word);
+    var seen: [5]bool = @splat(false);
+    var delay_slot = false;
+    var pc = at + call.len;
+    while (pc + 4 <= data.len) : (pc += 4) {
+        const word = readU32(data, pc) catch return null;
+        const op = word >> 26;
+        const base: u5 = @truncate(word >> 21);
+        const reg: u5 = @truncate(word >> 16);
+        const imm: u16 = @truncate(word);
+        switch (op) {
+            0 => if (word != 0) return null,
+            2 => {
+                if (delay_slot) return null;
+                delay_slot = true;
+                continue;
+            },
+            0x0D, 0x0F, 0x23 => {
+                if (reg == 0) return null;
+                const value = literals[base];
+                state_pointer[reg] = op == 0x23 and value == 0x80180000 and imm == 0xDB24;
+                literals[reg] = switch (op) {
+                    0x0D => (value orelse return null) | imm,
+                    0x0F => @as(u32, imm) << 16,
+                    else => if (state_pointer[reg]) null else return null,
+                };
+            },
+            0x28, 0x29 => {
+                if (!state_pointer[base]) return null;
+                const index: usize = switch (imm) {
+                    2 => 0,
+                    0 => 1,
+                    1 => 2,
+                    4 => 3,
+                    6 => 4,
+                    else => return null,
+                };
+                if (seen[index] or (op == 0x29) != (index >= 3)) return null;
+                args[index + 1] = std.math.cast(u8, literals[reg] orelse return null) orelse return null;
+                seen[index] = true;
+            },
+            // The separate global store records the return mode.
+            0x2B => if (literals[reg] != 9 or literals[base] == null) return null,
+            else => return null,
+        }
+        if (delay_slot) return if (std.mem.allEqual(bool, &seen, true)) args else null;
     }
-    return resolveGraphPointExit(io, allocator, image, directories, rooms, pc, &args);
+    return null;
 }
 
-pub fn resolveLaterCastleWar(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog_reader.CatalogEntry, directories: world_points.Directories, rooms: []const region.RoomRef, pc: usize, mode: u8) !?GraphHandoff {
-    const path: []const u8, const start: usize, const end: usize, const digest: []const u8, const fields: [5]usize = switch (mode) {
-        4 => .{ "/WAR_TEO1.BIN", 0x1627C, 0x162CC, "2793a3f817ae730e6987482c96ddf00c5d8b50e4272de901e303021ce318887b", .{ 0x16280, 0x16290, 0, 0x162BC, 0x162BC } },
-        5 => .{ "/WAR_TEO2.BIN", 0x16458, 0x164AC, "dfa4d2086603775bf2f539fd728bdd02b8758070eef0030105df5b72919ad415", .{ 0x16460, 0x16470, 0x16460, 0x1649C, 0x1649C } },
-        7 => .{ "/WAR_SHAS.BIN", 0x16CD0, 0x16D24, "ae8eb6341d068307b3cda0a53bf4601b8283acf58ce5b74cb04380b54b8e5778", .{ 0x16CD4, 0, 0, 0x16D10, 0x16D18 } },
-        8 => .{ "/WAR_LAST.BIN", 0x16CD0, 0x16D20, "d3724b1adf0dae399a7da3d66c55ae4bbe73d1f8ec0d8256f19ec59b306b53b1", .{ 0, 0x16CE4, 0x16CF4, 0x16D10, 0x16D10 } },
+pub fn resolveWarReturn(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog_reader.CatalogEntry, directories: world_points.Directories, rooms: []const region.RoomRef, pc: usize, mode: u8) !?GraphHandoff {
+    const path: []const u8 = switch (mode) {
+        4 => "/WAR_TEO1.BIN",
+        5 => "/WAR_TEO2.BIN",
+        6 => "/WAR_KITA.BIN",
+        7 => "/WAR_SHAS.BIN",
+        8 => "/WAR_LAST.BIN",
         else => return null,
     };
     const source = for (entries) |entry| {
@@ -841,11 +871,7 @@ pub fn resolveLaterCastleWar(io: std.Io, allocator: std.mem.Allocator, image: an
     } else return null;
     const data = try image.extract(io, allocator, source.lba, source.size);
     defer allocator.free(data);
-    if (end > data.len or !std.mem.eql(u8, &identity.sha256Hex(data[start..end]), digest)) return null;
-    var args = [_]u8{ 0xFA, 0, 0, 0, 0, 0 };
-    for (args[1..], fields) |*operand, offset| {
-        if (offset != 0) operand.* = @truncate(try readU32(data, offset));
-    }
+    const args = warReturnOperands(data) orelse return null;
     return resolveGraphPointExit(io, allocator, image, directories, rooms, pc, &args);
 }
 

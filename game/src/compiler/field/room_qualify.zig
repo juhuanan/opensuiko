@@ -63,7 +63,6 @@ const harborBriefing = exits.harborBriefing;
 const harborSailingChoice = exits.harborSailingChoice;
 const islandFlightExit = exits.islandFlightExit;
 const resolveGraphPointExit = exits.resolveGraphPointExit;
-const resolveLaterCastleWar = exits.resolveLaterCastleWar;
 const resolveMenuTarget = exits.resolveMenuTarget;
 const reviewedWarpRequest = exits.reviewedWarpRequest;
 const ruinedDockArrival = exits.ruinedDockArrival;
@@ -1374,15 +1373,16 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             if (row.op == 0x4B and story_scenes.graphReserveTail(graph, graph_index, spec.graph.party_ids)) has_reserve = true;
             if (row.op == 0x50 and inventory_cast != null and args.len == 2 and args[0] <= 1) has_inventory = true;
             if (later_castle and row.op == 0x47 and args.len == 2 and args[0] == 0xFF and args[1] >= 4) {
-                try handoffs.append(allocator, (try resolveLaterCastleWar(io, allocator, image, entries, directories, rooms, row.pc, args[1])) orelse return false);
+                if (args[1] == 6) return false;
+                try handoffs.append(allocator, (try exits.resolveWarReturn(io, allocator, image, entries, directories, rooms, row.pc, args[1])) orelse return false);
             }
             if (callback_scene_room == .palace_war and index == 3 and row.op == 0x47 and std.mem.eql(u8, args, &.{ 0xFF, 8 })) {
-                try handoffs.append(allocator, (try resolveLaterCastleWar(io, allocator, image, entries, directories, rooms, row.pc, 8)) orelse return false);
+                try handoffs.append(allocator, (try exits.resolveWarReturn(io, allocator, image, entries, directories, rooms, row.pc, 8)) orelse return false);
             }
             if (checkpoint_departure and row.op == 0x47 and std.mem.eql(u8, args, &.{ 0xFF, 6 }) and
                 std.mem.startsWith(u8, data[instruction.end..], &.{0xFD}))
             {
-                const route = (try exits.resolveCheckpointWar(io, allocator, image, entries, directories, rooms, row.pc)) orelse return false;
+                const route = (try exits.resolveWarReturn(io, allocator, image, entries, directories, rooms, row.pc, 6)) orelse return false;
                 if (!std.mem.eql(u8, route.target.destination, spec.id)) return false;
                 try handoffs.append(allocator, route);
             }
