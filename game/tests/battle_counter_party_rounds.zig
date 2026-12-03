@@ -8,26 +8,17 @@ const field = @import("field");
 const scenesWithOrdinaryDust = @import("battle_counter_fixtures.zig").scenesWithOrdinaryDust;
 
 test "opening journey source encounters complete mixed rounds with queued healing and statuses" {
-    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
+    defer fixture.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const packet = try scenesWithOrdinaryDust(arena.allocator(), scenes.value);
+    const packet = try scenesWithOrdinaryDust(arena.allocator(), fixture.scenes.value);
     var cases: usize = 0;
     for ([_][]const u8{ "area_a_1", "area_a_2", "area_a_4", "area_a_5", "area_a_6", "area_a_9" }) |encounter| for ([_]u15{ 51, 99 }) |roll| for (0..4) |condition| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(parsed.value, items.value, &members, 17);
-        combat.encounter = for (combat.content.encounters, 0..) |entry, index| {
-            if (std.mem.eql(u8, entry.id, encounter)) break index;
-        } else return error.MissingSourceEncounter;
-        combat.startEncounter();
-        try combat.attachUniteActors(&bundle.value);
+        var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
+        try battle_fixtures.startEncounter(&combat, encounter);
+        try combat.attachUniteActors(&fixture.actors.value);
         try combat.attachSpellScenes(&packet);
         combat.phase = .resolving;
         combat.acted = @splat(true);
@@ -130,33 +121,24 @@ test "opening journey source encounters complete mixed rounds with queued healin
 }
 
 test "opening journey source rounds mix spells healing items and enemy returns" {
-    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
+    defer fixture.deinit();
     const integration = try battle.IntegrationHost.init(allocator);
     defer integration.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const packet = try scenesWithOrdinaryDust(arena.allocator(), scenes.value);
-    const enemies = try arena.allocator().dupe(battle.Profile, parsed.value.enemies);
+    const packet = try scenesWithOrdinaryDust(arena.allocator(), fixture.scenes.value);
+    const enemies = try arena.allocator().dupe(battle.Profile, fixture.content.value.enemies);
     for (enemies) |*enemy| enemy.max_hp = 5000;
-    var content = parsed.value;
+    var content = fixture.content.value;
     content.enemies = enemies;
     var cases: usize = 0;
     for ([_][]const u8{ "area_a_1", "area_a_2", "area_a_4", "area_a_5", "area_a_6", "area_a_9" }) |encounter| for ([_]usize{ 0, 5 }) |caster| for ([_]bool{ false, true }) |healing| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content, items.value, &members, 17);
-        combat.encounter = for (content.encounters, 0..) |entry, index| {
-            if (std.mem.eql(u8, entry.id, encounter)) break index;
-        } else return error.MissingSourceEncounter;
-        combat.startEncounter();
+        var combat = try battle.State.init(content, fixture.items.value, &members, 17);
+        try battle_fixtures.startEncounter(&combat, encounter);
         combat.integration = .{ .host = integration };
-        try combat.attachUniteActors(&bundle.value);
+        try combat.attachUniteActors(&fixture.actors.value);
         try combat.attachSpellScenes(&packet);
         combat.phase = .resolving;
         combat.acted = @splat(true);
@@ -230,20 +212,14 @@ test "opening journey source rounds mix spells healing items and enemy returns" 
 }
 
 test "opening journey source rounds mix physical runes Fisherman and Medicine" {
-    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
+    defer fixture.deinit();
     const integration = try battle.IntegrationHost.init(allocator);
     defer integration.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const packet = try scenesWithOrdinaryDust(arena.allocator(), scenes.value);
-    const enemies = try arena.allocator().dupe(battle.Profile, parsed.value.enemies);
+    const packet = try scenesWithOrdinaryDust(arena.allocator(), fixture.scenes.value);
+    const enemies = try arena.allocator().dupe(battle.Profile, fixture.content.value.enemies);
     for (enemies) |*enemy| enemy.max_hp = 5000;
     var cases: usize = 0;
     var interruptions: usize = 0;
@@ -258,19 +234,16 @@ test "opening journey source rounds mix physical runes Fisherman and Medicine" {
         .{ .rune = "trick", .id = "juppo", .owner = 0, .numerator = 15, .impact = 111 },
     }) |technique| for ([_]bool{ false, true }) |physical_first| for ([_]bool{ false, true }) |protected| {
         var ids: [6][]const u8 = undefined;
-        for (&ids, parsed.value.initial_party.?) |*id, original| id.* = original;
+        for (&ids, fixture.content.value.initial_party.?) |*id, original| id.* = original;
         ids[technique.owner] = technique.id;
-        var content = parsed.value;
+        var content = fixture.content.value;
         content.initial_party = &ids;
         content.enemies = enemies;
         var members: [6]battle.Member = undefined;
-        combat.* = try battle.State.init(content, items.value, &members, 17);
-        combat.encounter = for (content.encounters, 0..) |entry, index| {
-            if (std.mem.eql(u8, entry.id, encounter)) break index;
-        } else return error.MissingSourceEncounter;
-        combat.startEncounter();
+        combat.* = try battle.State.init(content, fixture.items.value, &members, 17);
+        try battle_fixtures.startEncounter(combat, encounter);
         combat.integration = .{ .host = integration };
-        try combat.attachUniteActors(&bundle.value);
+        try combat.attachUniteActors(&fixture.actors.value);
         try combat.attachSpellScenes(&packet);
         if (std.mem.eql(u8, technique.id, "kasumi") or std.mem.eql(u8, technique.id, "valeria")) {
             try std.testing.expect(combat.partyProfile(technique.owner).rune_locked);

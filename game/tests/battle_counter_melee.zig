@@ -179,19 +179,13 @@ test "Ant special source attack and recipient complete for all party resources" 
 }
 
 test "BonBon journey source attack handles hit miss and protection" {
-    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
+    defer fixture.deinit();
     for (0..3) |scenario| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(parsed.value, items.value, &members, 17);
-        try combat.attachUniteActors(&bundle.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
+        try combat.attachUniteActors(&fixture.actors.value);
+        try combat.attachSpellScenes(&fixture.scenes.value);
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
@@ -261,17 +255,11 @@ test "BonBon journey source attack handles hit miss and protection" {
 }
 
 test "Wild boar journey source attack retains queued items damage protection misses knockout and rollback" {
-    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
+    defer fixture.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const scene_packet = try scenesWithOrdinaryDust(arena.allocator(), scenes.value);
+    const scene_packet = try scenesWithOrdinaryDust(arena.allocator(), fixture.scenes.value);
     var legacy = scene_packet;
     legacy.schema = "suikoden-spell-scenes/50";
     try std.testing.expectError(error.InvalidSpellScenes, legacy.validate(4096, 4096));
@@ -279,12 +267,12 @@ test "Wild boar journey source attack retains queued items damage protection mis
     for ([_]?field.items.Id{ null, .medicine, .mega_medicine, .antitoxin, .needle }) |queued_item| for ([_]bool{ false, true }) |low_hp| for ([_]bool{ false, true }) |party_first| for (0..4) |scenario| {
         if (queued_item == null and (low_hp or party_first)) continue;
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(parsed.value, items.value, &members, 17);
+        var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
         combat.encounter = for (combat.content.encounters, 0..) |entry, i| {
             if (std.mem.eql(u8, entry.id, "area_a_5")) break i;
         } else return error.MissingBoarEncounter;
         combat.startEncounter();
-        try combat.attachUniteActors(&bundle.value);
+        try combat.attachUniteActors(&fixture.actors.value);
         try combat.attachSpellScenes(&scene_packet);
         combat.phase = .resolving;
         combat.acted = @splat(true);
@@ -298,7 +286,7 @@ test "Wild boar journey source attack retains queued items damage protection mis
             combat.actions[1] = .{ .item = .{ .slot = 0, .target = 0, .id = id } };
             combat.acted[1] = false;
             combat.progress.party.at(1).inventory.slots = @splat(null);
-            combat.progress.party.at(1).inventory.slots[0] = .{ .id = id, .uses = items.value.consumable(id).?.uses };
+            combat.progress.party.at(1).inventory.slots[0] = .{ .id = id, .uses = fixture.items.value.consumable(id).?.uses };
             if (id == .antitoxin) combat.progress.party.at(0).status = .poisoned;
             if (id == .needle) combat.progress.party.at(0).balloons = 2;
         }
@@ -334,7 +322,7 @@ test "Wild boar journey source attack retains queued items damage protection mis
             values[3] = 99;
             values[4] = if (scenario == 2) 99 else 0;
         }
-        const healing: u16 = if (queued_item != null and scenario != 1 and scenario != 3) items.value.consumable(queued_item.?).?.heal_hp else 0;
+        const healing: u16 = if (queued_item != null and scenario != 1 and scenario != 3) fixture.items.value.consumable(queued_item.?).?.heal_hp else 0;
         const hp_at_attack = initial_hp + @as(u16, if (party_first) healing else 0);
         const guard: ?u8 = if (queued_item != null and scenario < 2 and hp_at_attack < combat.progress.party.at(0).max_hp / 4) 1 else null;
         const victim = guard orelse 0;
@@ -407,7 +395,7 @@ test "Wild boar journey source attack retains queued items damage protection mis
                 try std.testing.expectEqual(field.game_state.Status.healthy, combat.progress.party.at(0).status);
                 if (id == .needle) try std.testing.expectEqual(@as(u8, 1), combat.progress.party.at(0).balloons);
             }
-            const uses = items.value.consumable(id).?.uses - @as(u16, if (scenario == 3 and !party_first) 0 else 1);
+            const uses = fixture.items.value.consumable(id).?.uses - @as(u16, if (scenario == 3 and !party_first) 0 else 1);
             if (uses == 0) try std.testing.expect(combat.progress.party.at(1).inventory.slots[0] == null) else {
                 try std.testing.expectEqual(id, combat.progress.party.at(1).inventory.slots[0].?.id);
                 try std.testing.expectEqual(uses, combat.progress.party.at(1).inventory.slots[0].?.uses);
@@ -419,23 +407,14 @@ test "Wild boar journey source attack retains queued items damage protection mis
 }
 
 test "Crow journey source dive reaches every party row and retains contact rollback" {
-    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
+    defer fixture.deinit();
     for (0..6) |target| for (0..4) |scenario| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(parsed.value, items.value, &members, 17);
-        combat.encounter = for (combat.content.encounters, 0..) |entry, index| {
-            if (std.mem.eql(u8, entry.id, "area_a_4")) break index;
-        } else return error.MissingCrowEncounter;
-        combat.startEncounter();
-        try combat.attachUniteActors(&bundle.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
+        try battle_fixtures.startEncounter(&combat, "area_a_4");
+        try combat.attachUniteActors(&fixture.actors.value);
+        try combat.attachSpellScenes(&fixture.scenes.value);
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);

@@ -1,5 +1,6 @@
 const std = @import("std");
 const battle = @import("battle");
+const field = @import("field");
 
 pub fn loadSpellScenesAlloc(allocator: std.mem.Allocator) !battle.spell_scene.ParsedPacket {
     return battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
@@ -33,6 +34,37 @@ pub fn loadUnitesActorsAlloc(allocator: std.mem.Allocator) !ParsedActors {
 
 pub fn loadUnitesActors() !ParsedActors {
     return loadUnitesActorsAlloc(std.testing.allocator);
+}
+
+pub const JourneyBattle = struct {
+    content: battle.ParsedContent,
+    items: field.items.ParsedRules,
+    actors: ParsedActors,
+    scenes: battle.spell_scene.ParsedPacket,
+
+    pub fn load(allocator: std.mem.Allocator) !JourneyBattle {
+        const content = try loadUnitesBattleAlloc(allocator);
+        errdefer content.deinit();
+        const items = try field.items.load(allocator, field.items.zon);
+        errdefer items.deinit();
+        const actors = try loadUnitesActorsAlloc(allocator);
+        errdefer actors.deinit();
+        return .{ .content = content, .items = items, .actors = actors, .scenes = try loadSpellScenesAlloc(allocator) };
+    }
+
+    pub fn deinit(self: JourneyBattle) void {
+        self.scenes.deinit();
+        self.actors.deinit();
+        self.items.deinit();
+        self.content.deinit();
+    }
+};
+
+pub fn startEncounter(combat: *battle.State, id: []const u8) !void {
+    combat.encounter = for (combat.content.encounters, 0..) |entry, index| {
+        if (std.mem.eql(u8, entry.id, id)) break index;
+    } else return error.MissingSourceEncounter;
+    combat.startEncounter();
 }
 
 // Keep spell indices stable when validating a single modified program.

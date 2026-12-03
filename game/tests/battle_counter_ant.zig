@@ -6,23 +6,14 @@ const allocator = std.testing.allocator;
 const field = @import("field");
 
 test "Ant journey plays source ordinary and special attacks" {
-    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
+    defer fixture.deinit();
     for (0..10) |scenario| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(parsed.value, items.value, &members, 17);
-        combat.encounter = for (combat.content.encounters, 0..) |encounter, index| {
-            if (std.mem.eql(u8, encounter.id, "area_a_6")) break index;
-        } else return error.MissingAntEncounter;
-        combat.startEncounter();
-        try combat.attachUniteActors(&bundle.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
+        try battle_fixtures.startEncounter(&combat, "area_a_6");
+        try combat.attachUniteActors(&fixture.actors.value);
+        try combat.attachSpellScenes(&fixture.scenes.value);
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
@@ -95,23 +86,14 @@ test "Ant journey plays source ordinary and special attacks" {
 }
 
 test "Ant source coordinator delays selection while its special continues" {
-    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
+    defer fixture.deinit();
     for ([_]bool{ false, true }) |special| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(parsed.value, items.value, &members, 17);
-        combat.encounter = for (combat.content.encounters, 0..) |encounter, index| {
-            if (std.mem.eql(u8, encounter.id, "area_a_6")) break index;
-        } else return error.MissingAntEncounter;
-        combat.startEncounter();
-        try combat.attachUniteActors(&bundle.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
+        try battle_fixtures.startEncounter(&combat, "area_a_6");
+        try combat.attachUniteActors(&fixture.actors.value);
+        try combat.attachSpellScenes(&fixture.scenes.value);
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
@@ -161,25 +143,16 @@ test "Ant source coordinator delays selection while its special continues" {
 }
 
 test "Ant special starts the coordinator in an ordinary journey round" {
-    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
+    defer fixture.deinit();
     for (0..4) |mode| {
         const attack = mode == 1 or mode == 3;
         const item = mode == 2;
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(parsed.value, items.value, &members, 17);
-        combat.encounter = for (combat.content.encounters, 0..) |encounter, index| {
-            if (std.mem.eql(u8, encounter.id, "area_a_6")) break index;
-        } else return error.MissingAntEncounter;
-        combat.startEncounter();
-        try combat.attachUniteActors(&bundle.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
+        try battle_fixtures.startEncounter(&combat, "area_a_6");
+        try combat.attachUniteActors(&fixture.actors.value);
+        try combat.attachSpellScenes(&fixture.scenes.value);
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
@@ -249,22 +222,13 @@ test "Ant special starts the coordinator in an ordinary journey round" {
 }
 
 test "Ant coordinator retries rejected targets and rolls back an exhausted choice" {
-    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(parsed.value, items.value, &members, 17);
-    combat.encounter = for (combat.content.encounters, 0..) |encounter, index| {
-        if (std.mem.eql(u8, encounter.id, "area_a_6")) break index;
-    } else return error.MissingAntEncounter;
-    combat.startEncounter();
-    try combat.attachUniteActors(&bundle.value);
-    try combat.attachSpellScenes(&scenes.value);
+    var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
+    try battle_fixtures.startEncounter(&combat, "area_a_6");
+    try combat.attachUniteActors(&fixture.actors.value);
+    try combat.attachSpellScenes(&fixture.scenes.value);
     combat.phase = .resolving;
     combat.acted = @splat(true);
     combat.actions = @splat(.defend);
@@ -293,22 +257,13 @@ test "Ant coordinator retries rejected targets and rolls back an exhausted choic
 }
 
 test "Ant journey target retry keeps its selected actor and priority draw" {
-    const parsed = try battle_fixtures.loadUnitesBattleAlloc(allocator);
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(parsed.value, items.value, &members, 17);
-    combat.encounter = for (combat.content.encounters, 0..) |encounter, index| {
-        if (std.mem.eql(u8, encounter.id, "area_a_6")) break index;
-    } else return error.MissingAntEncounter;
-    combat.startEncounter();
-    try combat.attachUniteActors(&bundle.value);
-    try combat.attachSpellScenes(&scenes.value);
+    var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
+    try battle_fixtures.startEncounter(&combat, "area_a_6");
+    try combat.attachUniteActors(&fixture.actors.value);
+    try combat.attachSpellScenes(&fixture.scenes.value);
     combat.phase = .resolving;
     combat.acted = @splat(true);
     combat.actions = @splat(.defend);
