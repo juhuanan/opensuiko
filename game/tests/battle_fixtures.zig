@@ -36,6 +36,96 @@ pub fn loadUnitesActors() !ParsedActors {
     return loadUnitesActorsAlloc(std.testing.allocator);
 }
 
+pub fn journeyActors(arena: std.mem.Allocator) !battle.actor_host.Bundle {
+    return (try loadUnitesActorsAlloc(arena)).value;
+}
+
+pub fn loadJourneyScenes(arena: std.mem.Allocator) !battle.spell_scene.Packet {
+    const base = try loadSpellScenesAlloc(arena);
+    return journeyScenes(arena, base.value);
+}
+
+/// Source-exported journey changes over the shared spell fixture, without duplicating its cast programs.
+pub fn journeyScenes(alloc: std.mem.Allocator, base: battle.spell_scene.Packet) !battle.spell_scene.Packet {
+    const Patch = struct {
+        schema: []const u8,
+        entries: @TypeOf(base.entries),
+        needle_burst: @TypeOf(base.needle_burst),
+        enemy_magic_art: @TypeOf(base.enemy_magic_art),
+        status_icons: @TypeOf(base.status_icons),
+        unite_scenes: @TypeOf(base.unite_scenes),
+        hurt_poses: @TypeOf(base.hurt_poses),
+        unite_impacts: @TypeOf(base.unite_impacts),
+        unite_reactions: @TypeOf(base.unite_reactions),
+        physical_white_poses: @TypeOf(base.physical_white_poses),
+    };
+    const patch = try std.json.parseFromSliceLeaky(Patch, alloc, @embedFile("fixtures/journey_unite_scenes_patch.json"), .{});
+    var packet = base;
+    inline for (@typeInfo(Patch).@"struct".field_names) |name| @field(packet, name) = @field(patch, name);
+    try packet.validate(4096, 4096);
+    return packet;
+}
+
+/// Isolate one front-row enemy with synthetic balance for action timing tests.
+pub fn singleEnemyBattle(arena: std.mem.Allocator, comptime enemy: struct {
+    id: []const u8,
+    name: []const u8,
+    schema: []const u8,
+    action: @FieldType(battle.Profile, "action_policy"),
+    dodges: bool,
+}) !battle.Content {
+    var result = (try loadUnitesBattleAlloc(arena)).value;
+    result.schema = enemy.schema;
+    result.presentation_ready = false;
+    const profiles = try arena.dupe(battle.Profile, result.enemies[0..1]);
+    profiles[0].id = enemy.id;
+    profiles[0].name = enemy.name;
+    profiles[0].action_policy = enemy.action;
+    profiles[0].target_policy = .front_first;
+    profiles[0].dodges_attacks = enemy.dodges;
+    profiles[0].unavoidable_attack = false;
+    result.enemies = profiles;
+    const encounters = try arena.dupe(battle.Encounter, result.encounters[0..1]);
+    encounters[0].enemies = &.{enemy.id};
+    encounters[0].positions = &.{.{ .x = 80, .y = 0, .z = 0 }};
+    encounters[0].source_slots = &.{0};
+    encounters[0].enemy_rows = &.{.front};
+    result.encounters = encounters;
+    try result.validate();
+    return result;
+}
+
+/// Drive an enemy's ordinary or special action through the coordinator.
+pub fn expectDefendedRound(data: battle.Content, items: field.items.Rules, actors: *const battle.actor_host.Bundle, decision: u15) !bool {
+    var members: [6]battle.Member = undefined;
+    var state = try battle.State.init(data, items, &members, 1234);
+    try state.attachUniteActors(actors);
+    for (&members, 0..) |*member, i| {
+        member.hp = 9999;
+        member.max_hp = 9999;
+        state.actions[i] = .defend;
+    }
+    state.acted = @splat(true);
+    state.acted[state.partyCount()] = false;
+    state.phase = .resolving;
+    state.coordinator = .{ .stage = .dispatch, .current_actor = state.partyCount() };
+    var values: [128]u15 = @splat(0);
+    values[0] = 51;
+    values[1] = decision;
+    var draws = battle.systems.Draws{ .values = &values };
+    for (0..900) |tick| {
+        state.tickReplay(.{}, &draws) catch |err| {
+            std.debug.print("{s} round decision={d} tick={d} cursor={d}: {s}\n", .{ data.enemies[0].id, decision, tick, draws.cursor, @errorName(err) });
+            return err;
+        };
+        if (state.round == 2 and state.phase == .battle_menu and !state.unite_vm.hasActors()) break;
+    }
+    try std.testing.expectEqual(@as(u32, 2), state.round);
+    try std.testing.expect(state.phase == .battle_menu and state.active == null and !state.unite_vm.hasActors());
+    try std.testing.expect(members[0].hp < 9999);
+    return state.rune_blocked[0];
+}
+
 pub const JourneyBattle = struct {
     content: battle.ParsedContent,
     items: field.items.ParsedRules,

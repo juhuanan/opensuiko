@@ -6,16 +6,12 @@ const world = @import("world");
 const overlay = @import("world_battle");
 const allocator = std.testing.allocator;
 
-fn commanderActors(alloc: std.mem.Allocator) !battle.actor_host.Bundle {
-    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
-}
-
 test "Commander source admission validates art and plays normal solo and formation orders" {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
     const parsed = try battle_fixtures.loadUnitesBattleAlloc(alloc);
-    const library = try commanderActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var scenes = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/spell_scene_library.json"), .{});
     const patch = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/journey_unite_scenes_patch.json"), .{});
@@ -109,7 +105,7 @@ test "Commander live bridge completes its original three Squirrel formation thro
         enemy.action_policy = .source_melee;
         enemy.ordered_attack = null;
     };
-    const library = try commanderActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content, items.value, &members, 1234);
     try state.attachUniteActors(&library);
@@ -154,7 +150,7 @@ test "Commander live bridge retains protected defended Turtle and lethal recipie
     const data = try overlay.load(alloc, overlay.zon);
     const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
-    const library = try commanderActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     for ([_]bool{ false, true }) |lethal| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(content, items.value, &members, 1234);
@@ -203,7 +199,7 @@ test "Commander live bridge rolls back all group contacts and status children on
     const data = try overlay.load(alloc, overlay.zon);
     const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
-    const library = try commanderActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content, items.value, &members, 1234);
     try state.attachUniteActors(&library);
@@ -240,7 +236,7 @@ test "Commander live bridge validates bundle versions and omits absent checkpoin
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const library = try commanderActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     var invalid = library;
     invalid.schema = "suikoden-unite-actors/31";
     try std.testing.expectError(error.InvalidUniteBindings, invalid.validate());
@@ -269,8 +265,8 @@ test "Commander live bridge checkpoints rebind active child and ordered return a
     const data = try overlay.load(alloc, overlay.zon);
     const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
-    const first_library = try commanderActors(alloc);
-    const other_library = try commanderActors(alloc);
+    const first_library = try battle_fixtures.journeyActors(alloc);
+    const other_library = try battle_fixtures.journeyActors(alloc);
     const session = @import("combat_session");
     for ([_]bool{ false, true }) |group| for ([_]u32{ 24, 84, 100, 120, 150 }) |at| {
         if (!group and at == 150) continue;
@@ -326,7 +322,7 @@ test "Commander live bridge completes solo status and releases owner before reci
     const data = try overlay.load(alloc, overlay.zon);
     const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
-    const library = try commanderActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content, items.value, &members, 1234);
     try state.attachUniteActors(&library);
@@ -364,7 +360,7 @@ test "Commander live bridge dispatches zero through three allies with independen
     const data = try overlay.load(alloc, overlay.zon);
     const items = try field.items.load(alloc, field.items.zon);
     const content = try data.value.view(map.value, base.value);
-    const library = try commanderActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     for (0..4) |count| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(content, items.value, &members, 1234);

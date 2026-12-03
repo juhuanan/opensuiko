@@ -6,10 +6,6 @@ const world = @import("world");
 const overlay = @import("world_battle");
 const a = std.testing.allocator;
 
-fn rabbitActors(alloc: std.mem.Allocator) !battle.actor_host.Bundle {
-    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
-}
-
 fn rabbitContent(alloc: std.mem.Allocator) !battle.Content {
     const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
     const map = try world.load(alloc, world.zon);
@@ -19,21 +15,13 @@ fn rabbitContent(alloc: std.mem.Allocator) !battle.Content {
     return content;
 }
 
-fn normalScenes(alloc: std.mem.Allocator) !battle.spell_scene.Packet {
-    var base = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/spell_scene_library.json"), .{});
-    const patch = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/journey_unite_scenes_patch.json"), .{});
-    var fields = patch.value.object.iterator();
-    while (fields.next()) |entry| try base.value.object.put(alloc, entry.key_ptr.*, entry.value_ptr.*);
-    return (try battle.spell_scene.load(alloc, try std.json.Stringify.valueAlloc(alloc, base.value, .{}))).value;
-}
-
 test "Rabbit source admission composes both branches in all three normal B formations" {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
-    const library = try rabbitActors(alloc);
-    const scenes = try normalScenes(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
+    const scenes = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for ([_][]const u8{ "area_b_5", "area_b_7", "area_b_8" }) |id| for ([_]bool{ false, true }) |projectile| {
         var content = base.value;
@@ -87,7 +75,7 @@ test "Rabbit source admission refuses older missing bindings and missing rotated
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
-    const library = try rabbitActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var older = base.value;
     older.schema = "suikoden-battle-trial/36";
@@ -127,8 +115,8 @@ test "Rabbit source admission completes the three original formations through ro
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
-    const library = try rabbitActors(alloc);
-    const scenes = try normalScenes(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
+    const scenes = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for ([_][]const u8{ "area_b_5", "area_b_7", "area_b_8" }) |id| for ([_]bool{ false, true }) |mixed| {
         var content = base.value;
@@ -172,8 +160,8 @@ test "Rabbit source admission receives ordinary critical missed and lethal party
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
-    const library = try rabbitActors(alloc);
-    const scenes = try normalScenes(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
+    const scenes = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var content = base.value;
     const index = for (content.encounters, 0..) |encounter, ordinal| {
@@ -208,7 +196,7 @@ test "Rabbit live projectile owns damage protection reaction and source release 
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
-    const library = try rabbitActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for (0..5) |scenario| {
         var members: [6]battle.Member = undefined;
@@ -269,7 +257,7 @@ test "Rabbit live source packet versions and full auxiliary pool refuse without 
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
-    const library = try rabbitActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     var older = library;
     older.schema = "suikoden-unite-actors/32";
     try std.testing.expectError(error.InvalidUniteBindings, older.validate());
@@ -316,7 +304,7 @@ test "Rabbit live launch camera replaces moving channels before the same frame i
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
-    const library = try rabbitActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     const request = library.counterPacket().?.meleeEnemy("killer_rabbit").?.projectile.?.camera.?;
     for ([_]bool{ false, true }) |moving| for ([_]bool{ false, true }) |scheduled| {
@@ -353,7 +341,7 @@ test "Rabbit live AI selects all six projectile targets and its ordinary fallbac
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
-    const library = try rabbitActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for (0..7) |scenario| {
         var members: [6]battle.Member = undefined;
@@ -397,8 +385,8 @@ test "Rabbit live contact rolls back and checkpoints restore projectile and hurt
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
-    const library = try rabbitActors(alloc);
-    const other_library = try rabbitActors(alloc);
+    const library = try battle_fixtures.journeyActors(alloc);
+    const other_library = try battle_fixtures.journeyActors(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     const session = @import("combat_session");
     for ([_]u32{ 20, 50, 63, 64, 94, 110 }) |at| {

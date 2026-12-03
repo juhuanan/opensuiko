@@ -644,11 +644,7 @@ test "generated Wind of Sleep preserves KO gaps wards and HP protection and roll
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         combat.integration = .{ .host = host };
-        for (combat.content.encounters, 0..) |encounter, i| if (encounter.enemies.len == 3 and std.mem.eql(u8, encounter.enemies[0], "bonbon")) {
-            combat.encounter = i;
-            combat.startEncounter();
-            break;
-        };
+        try h.startEnemyFormation(&combat, "bonbon", 3);
         combat.enemy_hp[0] = 0;
         combat.protection[combat.partyCount() + 2] = 2;
         try combat.attachSpellScenes(&packet.value);

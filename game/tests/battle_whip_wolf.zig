@@ -5,10 +5,6 @@ const field = @import("field");
 const host = battle.actor_host;
 const counter = battle.counter;
 
-fn library(alloc: std.mem.Allocator) !host.Bundle {
-    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
-}
-
 fn content(alloc: std.mem.Allocator, rear: bool) !battle.Content {
     var result = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (result.encounters, 0..) |entry, i| {
@@ -20,14 +16,6 @@ fn content(alloc: std.mem.Allocator, rear: bool) !battle.Content {
     result.encounters = entries;
     try result.validate();
     return result;
-}
-
-fn scenes(alloc: std.mem.Allocator) !battle.spell_scene.Packet {
-    var base = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/spell_scene_library.json"), .{});
-    const patch = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/journey_unite_scenes_patch.json"), .{});
-    var fields = patch.value.object.iterator();
-    while (fields.next()) |entry| try base.value.object.put(alloc, entry.key_ptr.*, entry.value_ptr.*);
-    return (try battle.spell_scene.load(alloc, try std.json.Stringify.valueAlloc(alloc, base.value, .{}))).value;
 }
 
 fn prepare(state: *battle.State, members: []battle.Member) void {
@@ -45,7 +33,7 @@ test "Whip Wolf actor admission refuses missing body art before library custody"
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
@@ -63,9 +51,9 @@ test "Whip Wolf actor admission queues E1 orders through normal enemy priority a
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
@@ -97,13 +85,13 @@ test "Whip Wolf actor admission receives ranged hits criticals dodges and KO in 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     var data = try content(alloc, true);
     // Cleo's source long-range attack can reach E1's rear owner.
     const party = try alloc.dupe([]const u8, data.initial_party.?);
     party[0] = "cleo";
     data.initial_party = party;
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for (0..4) |mode| {
         var members: [6]battle.Member = undefined;
@@ -140,10 +128,10 @@ test "Whip Wolf actor front scan uses scaled draws across both rows and keeps an
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, false);
     const items = try field.items.load(alloc, field.items.zon);
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     for ([_]u15{ 51, 16711, 16712, 32767 }) |draw| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -189,10 +177,10 @@ test "Whip Wolf actor group orders preserve launch delay eligibility mapping pro
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     for (0..8) |mode| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -258,10 +246,10 @@ test "Whip Wolf actor front ordinary attacks complete defended and protected rou
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, false);
     const items = try field.items.load(alloc, field.items.zon);
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     for (0..6) |target| for ([_]bool{ false, true }) |protected| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -292,10 +280,10 @@ test "Whip Wolf actor ordered contacts roll back all simultaneous damage when dr
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);
@@ -333,11 +321,11 @@ test "Whip Wolf actor binding versions and independent-library checkpoint retain
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
-    const other = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
+    const other = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     var older = actors;
     older.schema = "suikoden-unite-actors/36";
     try std.testing.expectError(error.InvalidUniteBindings, older.validate());

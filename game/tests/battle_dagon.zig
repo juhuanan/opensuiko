@@ -2,49 +2,23 @@ const std = @import("std");
 const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
-const host = battle.actor_host;
 const counter = battle.counter;
 
-fn library(alloc: std.mem.Allocator) !host.Bundle {
-    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
-}
-
 fn content(alloc: std.mem.Allocator) !battle.Content {
-    var result = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
-    result.schema = "suikoden-battle-trial/39";
-    result.presentation_ready = false;
-    // Isolated synthetic balance; admission tests below use the source catalogue.
-    const enemies = try alloc.dupe(battle.Profile, result.enemies[0..1]);
-    enemies[0].id = "dagon";
-    enemies[0].name = "Dagon";
-    enemies[0].action_policy = .source_dagon;
-    enemies[0].target_policy = .front_first;
-    enemies[0].dodges_attacks = true;
-    enemies[0].unavoidable_attack = false;
-    result.enemies = enemies;
-    const encounters = try alloc.dupe(battle.Encounter, result.encounters[0..1]);
-    encounters[0].enemies = &.{"dagon"};
-    encounters[0].positions = &.{.{ .x = 80, .y = 0, .z = 0 }};
-    encounters[0].source_slots = &.{0};
-    encounters[0].enemy_rows = &.{.front};
-    result.encounters = encounters;
-    try result.validate();
-    return result;
-}
-
-fn scenes(alloc: std.mem.Allocator) !battle.spell_scene.Packet {
-    var base = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/spell_scene_library.json"), .{});
-    const patch = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/journey_unite_scenes_patch.json"), .{});
-    var fields = patch.value.object.iterator();
-    while (fields.next()) |entry| try base.value.object.put(alloc, entry.key_ptr.*, entry.value_ptr.*);
-    return (try battle.spell_scene.load(alloc, try std.json.Stringify.valueAlloc(alloc, base.value, .{}))).value;
+    return battle_fixtures.singleEnemyBattle(alloc, .{
+        .id = "dagon",
+        .name = "Dagon",
+        .schema = "suikoden-battle-trial/39",
+        .action = .source_dagon,
+        .dodges = true,
+    });
 }
 
 test "Dagon actor admission refuses missing body art before custody" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
@@ -62,9 +36,9 @@ test "Dagon actor admission completes all six G formations with ordinary and poi
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const base = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var cases: usize = 0;
     for (base.encounters, 0..) |entry, index| {
@@ -116,13 +90,13 @@ test "Dagon actor admission receives ordinary critical dodged lethal and counter
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     var data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (data.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_g_2")) break i;
     } else return error.MissingDagonFormation;
     data.encounters = data.encounters[index..][0..1];
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for (0..5) |scenario| {
         var members: [6]battle.Member = undefined;
@@ -167,7 +141,7 @@ test "Dagon actor special preserves half damage poison spin return and primary-c
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     const request = actors.counterPacket().?.meleeEnemy("dagon").?.special.?.return_camera.?;
@@ -244,7 +218,7 @@ test "Dagon actor AI uses modulo thresholds and refuses stale source bindings" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for ([_]u15{ 75, 76, 100, 32767 }) |secondary| {
@@ -288,7 +262,7 @@ test "Dagon actor primary HP and yielded recipient poison roll back the complete
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
@@ -326,32 +300,10 @@ test "Dagon actor ordinary and special finish full coordinator rounds" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc);
     const items = try field.items.load(alloc, field.items.zon);
-    for ([_]bool{ false, true }) |special| {
-        var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(data, items.value, &members, 1234);
-        try state.attachUniteActors(&actors);
-        for (&members, 0..) |*member, i| {
-            member.hp = 9999;
-            member.max_hp = 9999;
-            state.actions[i] = .defend;
-        }
-        state.acted = @splat(true);
-        state.acted[state.partyCount()] = false;
-        state.phase = .resolving;
-        state.coordinator = .{ .stage = .dispatch, .current_actor = state.partyCount() };
-        var values: [128]u15 = @splat(0);
-        values[0] = 51;
-        values[1] = if (special) 76 else 75;
-        var draws = battle.systems.Draws{ .values = &values };
-        for (0..900) |_| {
-            try state.tickReplay(.{}, &draws);
-            if (state.round == 2 and state.phase == .battle_menu and !state.unite_vm.hasActors()) break;
-        }
-        try std.testing.expectEqual(@as(u32, 2), state.round);
-        try std.testing.expect(state.phase == .battle_menu and state.active == null and !state.unite_vm.hasActors());
-        try std.testing.expect(members[0].hp < 9999);
+    for ([_]u15{ 75, 76 }) |decision| {
+        _ = try battle_fixtures.expectDefendedRound(data, items.value, &actors, decision);
     }
 }

@@ -25,6 +25,15 @@ pub fn encounterIndex(content: battle.Content, id: []const u8) !usize {
     return error.MissingSourceFormation;
 }
 
+pub fn startEnemyFormation(combat: *battle.State, lead_enemy: []const u8, count: ?usize) !void {
+    combat.encounter = for (combat.content.encounters, 0..) |encounter, index| {
+        const enemies = encounter.enemies;
+        if (enemies.len == 0 or (count != null and enemies.len != count.?)) continue;
+        if (std.mem.eql(u8, enemies[0], lead_enemy)) break index;
+    } else return error.MissingSourceFormation;
+    combat.startEncounter();
+}
+
 pub fn spellIndex(systems: rules.Systems, id: []const u8) !usize {
     for (systems.spells, 0..) |spell, i| if (std.mem.eql(u8, spell.id, id)) return i;
     return error.MissingSpell;
@@ -137,26 +146,7 @@ pub fn sourceRoundBoundary(combat: *battle.State, data: world_battle.Data) !void
     try std.testing.expect(combat.sourceRounds());
 }
 
-/// Source-exported journey changes over the shared spell fixture, without duplicating its cast programs.
-pub fn journeyScenes(alloc: std.mem.Allocator, base: battle.spell_scene.Packet) !battle.spell_scene.Packet {
-    const Patch = struct {
-        schema: []const u8,
-        entries: @TypeOf(base.entries),
-        needle_burst: @TypeOf(base.needle_burst),
-        enemy_magic_art: @TypeOf(base.enemy_magic_art),
-        status_icons: @TypeOf(base.status_icons),
-        unite_scenes: @TypeOf(base.unite_scenes),
-        hurt_poses: @TypeOf(base.hurt_poses),
-        unite_impacts: @TypeOf(base.unite_impacts),
-        unite_reactions: @TypeOf(base.unite_reactions),
-        physical_white_poses: @TypeOf(base.physical_white_poses),
-    };
-    const patch = try std.json.parseFromSliceLeaky(Patch, alloc, @embedFile("../fixtures/journey_unite_scenes_patch.json"), .{});
-    var packet = base;
-    inline for (@typeInfo(Patch).@"struct".field_names) |name| @field(packet, name) = @field(patch, name);
-    try packet.validate(4096, 4096);
-    return packet;
-}
+pub const journeyScenes = fixtures.journeyScenes;
 
 /// Dispatch a spell with the other participants already marked as acted.
 pub fn startSpellReplay(combat: *battle.State, spell: usize) rules.Draws {

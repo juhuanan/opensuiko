@@ -2,11 +2,6 @@ const std = @import("std");
 const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
-const host = battle.actor_host;
-
-fn library(alloc: std.mem.Allocator) !host.Bundle {
-    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
-}
 
 fn content(alloc: std.mem.Allocator, rear: bool) !battle.Content {
     var result = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
@@ -34,21 +29,13 @@ fn content(alloc: std.mem.Allocator, rear: bool) !battle.Content {
     return result;
 }
 
-fn scenes(alloc: std.mem.Allocator) !battle.spell_scene.Packet {
-    var base = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/spell_scene_library.json"), .{});
-    const patch = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/journey_unite_scenes_patch.json"), .{});
-    var fields = patch.value.object.iterator();
-    while (fields.next()) |entry| try base.value.object.put(alloc, entry.key_ptr.*, entry.value_ptr.*);
-    return (try battle.spell_scene.load(alloc, try std.json.Stringify.valueAlloc(alloc, base.value, .{}))).value;
-}
-
 test "Holly Fairy actor source admission completes healthy protected and Turtle D rounds" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const base = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var cases: usize = 0;
     for (base.encounters, 0..) |entry, index| {
@@ -101,13 +88,13 @@ test "Holly Fairy actor source body receives ordinary critical parry lethal and 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     var data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (data.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_d_2")) break i;
     } else return error.MissingHollyFormation;
     data.encounters = data.encounters[index..][0..1];
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for (0..5) |mode| {
         var members: [6]battle.Member = undefined;
@@ -151,7 +138,7 @@ test "Holly Fairy actor source admission refuses missing body art before custody
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
@@ -200,7 +187,7 @@ test "Holly Fairy actor source wave delegates front Holly allies with their own 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     var data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (data.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_d_3")) break i;
@@ -209,7 +196,7 @@ test "Holly Fairy actor source wave delegates front Holly allies with their own 
     // Source D3 is all front; this row override is an explicit rear-wave diagnostic.
     entries[0].enemy_rows = &.{ .front, .front, .back };
     data.encounters = entries;
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
@@ -248,7 +235,7 @@ test "Holly Fairy live actor front scan consumes rejected and empty scans" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, false);
     const items = try field.items.load(alloc, field.items.zon);
     for ([_]bool{ false, true }) |empty| {
@@ -277,7 +264,7 @@ test "Holly Fairy live actor rear wave delegates ordinary AI and completes a sou
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
@@ -321,7 +308,7 @@ test "Holly Fairy live actor source versions refuse before actor-library custody
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     var older = actors;
     older.schema = "suikoden-unite-actors/37";
     try std.testing.expectError(error.InvalidUniteBindings, older.validate());
@@ -359,7 +346,7 @@ test "Holly Fairy live actor front attack runs its source balloon recipient thro
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, false);
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
@@ -385,7 +372,7 @@ test "Holly Fairy live actor delegation rolls back complete ticks on exhausted t
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
@@ -422,8 +409,8 @@ test "Holly Fairy live actor wave checkpoints rebind independently owned librari
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
-    const other = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
+    const other = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
     for ([_]usize{ 0, 30, 31, 152 }) |at| {
@@ -456,7 +443,7 @@ test "Holly Fairy live actor refuses unqualified delegated decisions transaction
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     var data = try content(alloc, true);
     const enemies = try alloc.dupe(battle.Profile, data.enemies);
     enemies[0].action_policy = .unsupported;
@@ -483,7 +470,7 @@ test "Holly Fairy live idle keeps source Q12 bob and renderer clocks without own
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
@@ -514,7 +501,7 @@ test "Holly Fairy live idle hands pending bob to wave and returns without a roun
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
     for ([_]usize{ 2, 15, 31, 45, 61 }) |phase| {
@@ -552,8 +539,8 @@ test "Holly Fairy live idle checkpoints resume through signed residue and restar
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
-    const replacement = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
+    const replacement = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
     for ([_]usize{ 2, 15, 30, 31, 60, 61, 62 }) |at| {
@@ -584,8 +571,8 @@ test "Holly Fairy live idle preserves incoming raw motion through hurt counter p
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
-    const effects = try scenes(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     var data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (data.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_d_2")) break i;
@@ -637,7 +624,7 @@ test "Holly Fairy live idle checkpoint refuses changed program resource pose and
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
@@ -669,8 +656,8 @@ test "Holly Fairy live idle renderer yields to explicit spell and Unite motion t
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
-    const effects = try scenes(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     const data = try content(alloc, true);
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;

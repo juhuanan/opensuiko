@@ -2,49 +2,23 @@ const std = @import("std");
 const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
-const host = battle.actor_host;
 const counter = battle.counter;
 
-fn library(alloc: std.mem.Allocator) !host.Bundle {
-    return (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value;
-}
-
 fn content(alloc: std.mem.Allocator) !battle.Content {
-    var result = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
-    result.schema = "suikoden-battle-trial/38";
-    result.presentation_ready = false;
-    // Synthetic mechanics fixture; source stats, art and formations have a separate admission gate.
-    const enemy = try alloc.dupe(battle.Profile, result.enemies[0..1]);
-    enemy[0].id = "ninja_master";
-    enemy[0].name = "Ninja Master";
-    enemy[0].action_policy = .source_ninja;
-    enemy[0].target_policy = .front_first;
-    enemy[0].unavoidable_attack = false;
-    enemy[0].dodges_attacks = false;
-    result.enemies = enemy;
-    const encounter = try alloc.dupe(battle.Encounter, result.encounters[0..1]);
-    encounter[0].enemies = &.{"ninja_master"};
-    encounter[0].positions = &.{.{ .x = 80, .y = 0, .z = 0 }};
-    encounter[0].source_slots = &.{0};
-    encounter[0].enemy_rows = &.{.front};
-    result.encounters = encounter;
-    try result.validate();
-    return result;
-}
-
-fn scenes(alloc: std.mem.Allocator) !battle.spell_scene.Packet {
-    var base = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/spell_scene_library.json"), .{});
-    const patch = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/journey_unite_scenes_patch.json"), .{});
-    var fields = patch.value.object.iterator();
-    while (fields.next()) |entry| try base.value.object.put(alloc, entry.key_ptr.*, entry.value_ptr.*);
-    return (try battle.spell_scene.load(alloc, try std.json.Stringify.valueAlloc(alloc, base.value, .{}))).value;
+    return battle_fixtures.singleEnemyBattle(alloc, .{
+        .id = "ninja_master",
+        .name = "Ninja Master",
+        .schema = "suikoden-battle-trial/38",
+        .action = .source_ninja,
+        .dodges = false,
+    });
 }
 
 test "Ninja actor admission refuses missing afterimages and projectile pieces before custody" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for (0..2) |missing| {
@@ -68,9 +42,9 @@ test "Ninja actor admission composes both branches and enemy afterimages in all 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for ([_][]const u8{ "area_z_1", "area_z_2", "area_z_3", "area_z_4", "area_z_11", "area_z_12", "area_z_13" }) |id| for ([_]bool{ false, true }) |special| {
         var data = base.value;
@@ -127,9 +101,9 @@ test "Ninja actor admission completes all thirteen Z formations through mixed so
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var cases: usize = 0;
     for (base.value.encounters, 0..) |entry, index| {
@@ -175,13 +149,13 @@ test "Ninja actor admission receives party hits misses criticals KO and dispatch
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     var data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
     const index = for (data.encounters, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.id, "area_z_2")) break i;
     } else return error.MissingNinjaFormation;
     data.encounters = data.encounters[index..][0..1];
-    const effects = try scenes(alloc);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for (0..5) |scenario| {
         var members: [6]battle.Member = undefined;
@@ -213,7 +187,7 @@ test "Ninja actor special uses contact damage and its separate return for every 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for (0..6) |target| for (0..6) |mode| {
@@ -278,7 +252,7 @@ test "Ninja actor AI keeps threshold boundaries and waits without selecting anot
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     for (0..3) |scenario| {
@@ -326,7 +300,7 @@ test "Ninja actor contact rolls HP and rune block atomically and refuses stale b
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
@@ -389,36 +363,10 @@ test "Ninja actor ordinary and special decisions finish complete source-coordina
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const actors = try library(alloc);
+    const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc);
     const items = try field.items.load(alloc, field.items.zon);
-    for ([_]bool{ false, true }) |special| {
-        var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(data, items.value, &members, 1234);
-        try state.attachUniteActors(&actors);
-        for (&members, 0..) |*member, i| {
-            member.hp = 9999;
-            member.max_hp = 9999;
-            state.actions[i] = .defend;
-        }
-        state.acted = @splat(true);
-        state.acted[state.partyCount()] = false;
-        state.phase = .resolving;
-        state.coordinator = .{ .stage = .dispatch, .current_actor = state.partyCount() };
-        var values: [128]u15 = @splat(0);
-        values[0] = 51;
-        values[1] = if (special) 16712 else 0;
-        var draws = battle.systems.Draws{ .values = &values };
-        for (0..900) |update| {
-            state.tickReplay(.{}, &draws) catch |err| {
-                std.debug.print("Ninja full round special={} update={} cursor={}: {s}\n", .{ special, update, draws.cursor, @errorName(err) });
-                return err;
-            };
-            if (state.round >= 2 and state.phase == .battle_menu and !state.unite_vm.hasActors()) break;
-        }
-        try std.testing.expectEqual(@as(u32, 2), state.round);
-        try std.testing.expect(state.phase == .battle_menu and state.active == null and !state.unite_vm.hasActors());
-        try std.testing.expect(members[0].hp < 9999);
-        try std.testing.expectEqual(special, state.rune_blocked[0]);
+    for ([_]u15{ 0, 16712 }, [_]bool{ false, true }) |decision, rune_blocked| {
+        try std.testing.expectEqual(rune_blocked, try battle_fixtures.expectDefendedRound(data, items.value, &actors, decision));
     }
 }
