@@ -109,30 +109,27 @@ pub fn teoDuelRoom(room: []const u8) bool {
     return std.mem.eql(u8, room, "vb7d_room_0") or std.mem.eql(u8, room, "vb7d_room_1");
 }
 
+// The wrapper selects a group-zero entry, loads its descriptor into a0,
+// then calls the overlay loader through vtable slot 0x10.
+pub fn loadsDuel(data: []const u8, main: []const u8, entries: []const catalog_reader.CatalogEntry, index: u8, path: []const u8) !bool {
+    const wrapper = (try graphCallback(data, index)) orelse return false;
+    if (!callbackWords(data, wrapper + 0x18, &.{ 0x3C02801C, 0x8C42B4B8, 0, 0x8C420000, 0x3C03801C, 0x8C639BC4 }) or
+        !callbackWords(data, wrapper + 0x34, &.{ 0x8C620010, 0, 0x0040F809, 0x3C058008 })) return false;
+    if ((try readU32(data, wrapper + 0x10)) >> 26 != 3) return false; // jal with the selector in its delay slot
+    const select = try readU32(data, wrapper + 0x14);
+    const descriptor = try readU32(data, wrapper + 0x30);
+    if (select >> 16 != 0x3404 or (select & 0xFFFF) >= 8 or descriptor >> 16 != 0x8C44 or
+        (descriptor & 0xFFFF) != 4 * (select & 0xFFFF)) return false;
+    const extent = groupZeroExtent(main, descriptor & 0xFFFF) orelse return false;
+    const expected = common_mod.catalogSource(entries, path) catch return false;
+    return std.meta.eql(extent, expected);
+}
+
 pub fn teoDuelSource(data: []const u8, main_body: []const u8, number: u8, entries: []const catalog_reader.CatalogEntry) !bool {
-    // Pin the staging and action streams, entity records and overlay
-    // callback imports together: only this projection omits the pumps.
-    if (number > 1 or !std.mem.eql(u8, &identity.sha256Hex(data), "513af742c3525ed14ac6bfdf1be7cfa79e21cf35f9af7b88bda495a9384b8ec3")) return false;
-    const wrapper = (try graphCallback(data, 3 + number)) orelse return false;
-    if (wrapper != @as(usize, if (number == 0) 0x130 else 0x194)) return false;
-    // The directory displacement in the wrapper selects group-zero
-    // entry 4 (Pahn) or 5 (Hero). Match its loader record to the disc catalog.
-    const insn = try readU32(data, wrapper + 0x30);
-    if (insn != @as(u32, if (number == 0) 0x8C440010 else 0x8C440014)) return false;
-    const directory = try catalog_reader.vword(main_body, items.main_base, 0x8016B358);
-    const module = try catalog_reader.vword(main_body, items.main_base, directory + (insn & 0xFFFF));
-    const lba = try catalog_reader.vword(main_body, items.main_base, module + 4);
-    const size = try catalog_reader.vword(main_body, items.main_base, module);
-    const path = if (number == 0) "/PAN_TEO.BIN" else "/SHU_TEO.BIN";
-    for (entries) |entry| {
-        if (entry.dir or !std.mem.endsWith(u8, entry.path, path)) continue;
-        if (entry.lba != lba or entry.size != size) return false;
-        if (number == 0) return true;
-        // Selector 0x0F increments the Hero's Soul Eater level.
-        return try catalog_reader.vword(main_body, items.main_base, 0x800C1AFC) == 0x80141AC4 and
-            callbackWords(main_body, 0x80141AC4 - items.main_base, &.{ 0x3C038017, 0x8C63A0E4, 0, 0x94620018, 0, 0x24420001, 0x08050713, 0xA4620018 });
-    }
-    return false;
+    if (number > 1 or !try loadsDuel(data, main_body, entries, 3 + number, if (number == 0) "DATA/12_IKKI/PAN_TEO.BIN" else "DATA/12_IKKI/SHU_TEO.BIN")) return false;
+    // Selector 0x0F increments the Hero's Soul Eater level.
+    return number == 0 or (try catalog_reader.vword(main_body, items.main_base, 0x800C1AFC) == 0x80141AC4 and
+        callbackWords(main_body, 0x80141AC4 - items.main_base, &.{ 0x3C038017, 0x8C63A0E4, 0, 0x94620018, 0, 0x24420001, 0x08050713, 0xA4620018 }));
 }
 
 pub fn fixedDiceRoute(allocator: std.mem.Allocator, data: []const u8, entity: region.Entity, round: u8) !?DirectWarp {
@@ -666,6 +663,10 @@ pub fn graphServiceExtent(data: []const u8, main: []const u8, index: u8) ?Source
     const descriptor = readU32(data, callback + 0x5C) catch return null;
     const slot = descriptor & 0xFFFF;
     if (descriptor >> 16 != 0x8E04 or slot >= 32 or slot % 4 != 0) return null;
+    return groupZeroExtent(main, slot);
+}
+
+fn groupZeroExtent(main: []const u8, slot: u32) ?SourceExtent {
     const group = catalog_reader.vword(main, items.main_base, 0x8016B358) catch return null;
     const record = catalog_reader.vword(main, items.main_base, group +| slot) catch return null;
     const size = catalog_reader.vword(main, items.main_base, record) catch return null;

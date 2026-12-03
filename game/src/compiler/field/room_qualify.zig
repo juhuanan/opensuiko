@@ -45,7 +45,6 @@ const discoveredChest = common_mod.discoveredChest;
 const discoveredMoneyChest = common_mod.discoveredMoneyChest;
 const gateInitializer = common_mod.gateInitializer;
 const gateSwap = common_mod.gateSwap;
-const graphCallback = common_mod.graphCallback;
 const graphChestRecruit = common_mod.graphChestRecruit;
 const graphClosedInn = common_mod.graphClosedInn;
 const graphHasInn = common_mod.graphHasInn;
@@ -490,16 +489,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     const rikon = exits.rikonHarbor(data, entities);
     const scenery_scene = try initializers_mod.sceneryScene(data, spec.file, spec.number, section, record, entities);
     if (scenery_scene == .kwanda_resolution) {
-        // The room's 43 80 03 callback loads group-zero slot six.
-        const wrapper = (try graphCallback(data, 3)) orelse return false;
-        if (wrapper != 0x49C or !std.mem.eql(u8, &identity.sha256Hex(data[0x49C..0x500]), "eb5cc34aac9d6075c1a6700b021bdd256d691461222f597c8393464d4cbb6cb3")) return false;
-        const directory = try catalog_reader.vword(main_body, items.main_base, 0x8016B358);
-        const module = try catalog_reader.vword(main_body, items.main_base, directory + 24);
-        const size = try catalog_reader.vword(main_body, items.main_base, module);
-        const lba = try catalog_reader.vword(main_body, items.main_base, module + 4);
-        for (entries) |entry| {
-            if (!entry.dir and std.mem.endsWith(u8, entry.path, "/SHU_KWA.BIN") and entry.lba == lba and entry.size == size) break;
-        } else return false;
+        if (!try story_scenes.loadsDuel(data, main_body, entries, 3, "DATA/12_IKKI/SHU_KWA.BIN")) return false;
         graph_scenery = true;
     }
     const scenery_gate = initializers_mod.graphSceneryGate(data, entities, static_scenery, width, height);
