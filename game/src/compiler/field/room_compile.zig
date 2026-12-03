@@ -1404,12 +1404,10 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                 continue;
             }
             if (wheel) |media| if (std.mem.eql(u8, ref.id, "vb3_room_28")) {
-                const digest = identity.sha256Hex(data);
-                if (!std.mem.eql(u8, &digest, "67c548a5e5e7047da175e37c98c61506ec60da40ef9a990d63c93f8a464d3410") or
-                    entities.len != 7 or !present[20] or !present[29]) return error.UnsupportedRoom;
+                if (entities.len != 7) return error.UnsupportedRoom;
                 const warps: [7]?DirectWarp = .{
-                    try wheelDoor(data, main_body, entities[0], 0x431BC),
-                    try wheelDoor(data, main_body, entities[1], 0x431C8),
+                    try wheelDoor(data, main_body, entities[0]),
+                    try wheelDoor(data, main_body, entities[1]),
                     null,
                     null,
                     null,
@@ -1418,6 +1416,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                 };
                 for (warps[0..2]) |maybe_warp| {
                     const warp = maybe_warp.?;
+                    if (!present[warp.room]) return error.UnsupportedRoom;
                     const grid = (try destinationGrid(allocator, data, warp.room)) orelse return error.UnsupportedRoom;
                     defer grid.deinit(allocator);
                     const point = grid.nearestWalkable(warp.x, warp.y) orelse return error.UnsupportedRoom;

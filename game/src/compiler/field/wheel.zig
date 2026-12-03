@@ -82,11 +82,11 @@ pub fn readOptionalMetadata(dir: std.Io.Dir, io: std.Io, allocator: std.mem.Allo
     };
 }
 
-pub fn wheelDoor(data: []const u8, main_body: []const u8, entity: region.Entity, offset: usize) !DirectWarp {
+pub fn wheelDoor(data: []const u8, main_body: []const u8, entity: region.Entity) !DirectWarp {
     const tail = sourceTail(data, entity.stream_offsets[2]);
     // The paired music requests are omitted by the reference only at these
     // wheel exits. Do not widen localWarpPrefix for unrelated doors.
-    if (entity.stream_offsets[2] != offset or tail.len < 9 or
+    if (tail.len < 9 or
         !std.mem.startsWith(u8, tail, &.{ 0x41, 7, 0x41, 0x34, 3 }) or tail[8] != 0xFD or
         !reviewedWarpRequest(main_body, 7) or !reviewedWarpRequest(main_body, 0x34) or
         !isDirectWarpPredicate(sourceTail(data, entity.stream_offsets[1]))) return error.UnsupportedScript;
