@@ -308,7 +308,7 @@ test "queued offensive spells skip empty enemies without blocking ally spells" {
     }
 }
 
-test "the spell plan and bridge expose the same reviewed catalogue the spell path uses" {
+test "the integrated spell path uses the reviewed spell and unite catalogues" {
     const host = try hostFixture();
     defer host.deinit();
     const ruleset = host.spellRules();

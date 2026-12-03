@@ -1,16 +1,9 @@
-//! Focused port check: the 33 spell rules, the proven families, and the
-//! C bridge's atomic validate/apply contract.
-//!
-//! The expected rules come from the generator, but the generator cross-checks
-//! them against the D catalogue and asserted instruction words before exporting.
-//! The hosts below are hand-authored and independent of the exporter; they are
-//! the acceptance cases for charge, retarget, ordering and rollback.
+//! Spell catalogue, targeting, charge and impact rules.
 
 const std = @import("std");
 const spells = @import("battle_systems").spells;
 const rules = spells.rules;
 const plan = spells.plan;
-const bridge = spells.bridge;
 const asset = @import("battle_systems_data").spell_rules;
 const br = @import("battle_rules");
 
@@ -24,12 +17,21 @@ fn sideTarget(comptime side: plan.Side, id: u32, hp: u16, max_hp: u16) plan.Targ
     return .{ .id = id, .side = side, .hp = hp, .max_hp = max_hp };
 }
 
-fn add(host: *bridge.Host, target: plan.Target) void {
+const CastFixture = struct {
+    content_id: []const u8,
+    actor: plan.Actor,
+    rune_spells: [4]?usize,
+    targets: [plan.max_targets]plan.Target = undefined,
+    count: usize = 0,
+    draws: br.Draws,
+};
+
+fn add(host: *CastFixture, target: plan.Target) void {
     host.targets[host.count] = target;
     host.count += 1;
 }
 
-fn hostFor(content: []const u8, spell_index: usize) bridge.Host {
+fn hostFor(content: []const u8, spell_index: usize) CastFixture {
     return .{
         .content_id = content,
         .actor = .{ .id = 1, .rune_index = 0, .charges = .{ 2, 1, 1, 1 }, .magic = 10 },
@@ -39,37 +41,12 @@ fn hostFor(content: []const u8, spell_index: usize) bridge.Host {
     };
 }
 
-fn cast(ruleset: *const rules.Rules, host: *bridge.Host, native_id: u8, target_id: u32) !plan.EffectPlan {
+fn cast(ruleset: *const rules.Rules, host: *CastFixture, native_id: u8, target_id: u32) !plan.EffectPlan {
     const index = ruleset.spellIndex(native_id) orelse return error.UnknownSpell;
     host.rune_spells[0] = index;
     const selection = try plan.prepare(ruleset, host.content_id, host.rune_spells, host.actor, .{ .spell_index = index, .target_id = target_id }, host.targets[0..host.count]);
     const committed = try plan.commit(selection);
     return plan.resolve(ruleset, committed, host.content_id, host.rune_spells, host.actor, host.targets[0..host.count], host.draws);
-}
-
-fn sameHost(a: bridge.Host, b: bridge.Host) bool {
-    if (a.count != b.count or a.actor.id != b.actor.id or a.actor.magic != b.actor.magic) return false;
-    if (!std.mem.eql(u16, &a.actor.charges, &b.actor.charges)) return false;
-    for (a.targets[0..a.count], b.targets[0..b.count]) |left, right| {
-        if (!bridge.sameTarget(left, right)) return false;
-    }
-    if (a.draws.cursor != b.draws.cursor or a.draws.bios_state != b.draws.bios_state) return false;
-    if (!std.mem.eql(u8, a.content_id, b.content_id)) return false;
-    return true;
-}
-
-fn planEnvelope(content: []const u8, spell_index: usize, expected_charge: u16) plan.EffectPlan {
-    return .{
-        .content_id = content,
-        .actor_id = 1,
-        .request = .{ .spell_index = spell_index, .target_id = 1 },
-        .expected_charge = expected_charge,
-        .tier = 0,
-        .charge_after = expected_charge - 1,
-        .after = .{ .content_id = content, .actor_id = 1, .request = .{ .spell_index = spell_index, .target_id = 1 }, .tier = 0, .expected_charge = expected_charge, .expected_rune = 0, .stage = .impacted },
-        .draws_after = .{},
-        .count = 0,
-    };
 }
 
 // --- accounting -------------------------------------------------------------
@@ -183,7 +160,7 @@ test "retarget keeps a living selection and otherwise picks slot order" {
     try std.testing.expectEqual(@as(?u32, 5), try plan.retarget(ruleset, index, 4, host.targets[0..host.count]));
     try std.testing.expectEqual(@as(?u32, 6), try plan.retarget(ruleset, index, 6, host.targets[0..host.count]));
     // The retarget decision itself mutates nothing.
-    try std.testing.expect(sameHost(before, host));
+    try std.testing.expectEqualDeep(before.targets[0..before.count], host.targets[0..host.count]);
 
     var empty = hostFor("content", index);
     add(&empty, sideTarget(.enemy, 7, 0, 100));
@@ -292,6 +269,11 @@ test "Scolding is one selected enemy with the sixth affinity column" {
     const effect = try cast(ruleset, &host, 5, 1);
     // (70 + 10/2) / 2 = 37
     try std.testing.expectEqual(@as(u16, 63), effect.changes[0].after.hp);
+    host.targets[0].affinity[5] = .neutral;
+    const neutral = try cast(ruleset, &host, 5, 1);
+    try std.testing.expectEqual(@as(u16, 25), neutral.changes[0].after.hp);
+    try std.testing.expectEqual(@as(u16, 1), neutral.charge_after);
+    try std.testing.expectEqual(host.draws.cursor, neutral.draws_after.cursor);
 }
 
 test "Charm Arrow damages every living enemy and skips the knocked out" {
@@ -369,106 +351,6 @@ test "Guardian of Earth scales defence bonus and leaves HP and status unchanged"
     try std.testing.expectEqual(@as(u16, 80), effect.changes[0].after.hp);
 }
 
-// --- C bridge atomicity ------------------------------------------------------
-
-test "apply commits the target changes and the charge together" {
-    var parsed = try loadRules();
-    defer parsed.deinit();
-    const ruleset = &parsed.value;
-    var host = hostFor("content", 0);
-    add(&host, sideTarget(.enemy, 1, 100, 100));
-    const effect = try cast(ruleset, &host, 5, 1);
-    const draws_before = host.draws;
-    try bridge.apply(&host, effect);
-    // 70 power + 10 magic / 2 = 75 against a neutral sixth column.
-    try std.testing.expectEqual(@as(u16, 25), host.targets[0].hp);
-    try std.testing.expectEqual(@as(u16, 1), host.actor.charges[0]);
-    try std.testing.expectEqual(draws_before.cursor, host.draws.cursor);
-}
-
-test "a late failure keeps the exact before-state and the Draws cursor" {
-    var parsed = try loadRules();
-    defer parsed.deinit();
-    const ruleset = &parsed.value;
-    var host = hostFor("content", 0);
-    add(&host, sideTarget(.enemy, 1, 100, 100));
-    // Wind of Sleep draws exactly one number from the caller's tape.
-    var tape = [_]u15{ 1000, 2000, 3000 };
-    host.draws = .{ .values = &tape, .cursor = 1 };
-    const effect = try cast(ruleset, &host, 13, 1);
-    try std.testing.expectEqual(@as(usize, 2), effect.draws_after.cursor);
-    // A later same-update write changes a planned before-state.
-    host.targets[0].hp = 99;
-    try std.testing.expectError(error.StaleBeforeState, bridge.apply(&host, effect));
-    // The failure restored nothing because nothing was written: hp stays 99 and
-    // the Draws cursor is still 1.
-    try std.testing.expectEqual(@as(u16, 99), host.targets[0].hp);
-    try std.testing.expectEqual(@as(usize, 1), host.draws.cursor);
-    try std.testing.expectEqual(@as(u16, 2), host.actor.charges[0]);
-    // A plan built on the new before-state applies cleanly and consumes the draw.
-    var fresh = host;
-    const again = try cast(ruleset, &fresh, 13, 1);
-    try bridge.apply(&fresh, again);
-    try std.testing.expectEqual(@as(usize, 2), fresh.draws.cursor);
-    try std.testing.expectEqual(@as(u16, 1), fresh.actor.charges[0]);
-}
-
-test "stale charge, unknown target and duplicate changes are refused with no write" {
-    var parsed = try loadRules();
-    defer parsed.deinit();
-    const ruleset = &parsed.value;
-    const index = ruleset.spellIndex(5).?;
-
-    var host = hostFor("content", index);
-    add(&host, sideTarget(.enemy, 1, 100, 100));
-    add(&host, sideTarget(.enemy, 2, 100, 100));
-    const before = host;
-
-    var wrong_charge = planEnvelope("content", index, 5);
-    wrong_charge.changes[0] = .{ .before = host.targets[0], .after = host.targets[0] };
-    wrong_charge.count = 1;
-    try std.testing.expectError(error.StaleCharge, bridge.apply(&host, wrong_charge));
-    try std.testing.expect(sameHost(before, host));
-
-    var unknown = planEnvelope("content", index, 2);
-    unknown.changes[0] = .{ .before = sideTarget(.enemy, 99, 10, 10), .after = sideTarget(.enemy, 99, 5, 10) };
-    unknown.count = 1;
-    try std.testing.expectError(error.UnknownTarget, bridge.apply(&host, unknown));
-    try std.testing.expect(sameHost(before, host));
-
-    var duplicate = planEnvelope("content", index, 2);
-    duplicate.count = 2;
-    duplicate.changes[0] = .{ .before = host.targets[0], .after = host.targets[0] };
-    duplicate.changes[1] = .{ .before = host.targets[1], .after = host.targets[1] };
-    duplicate.changes[1].before.id = 1;
-    try std.testing.expectError(error.DuplicateChange, bridge.apply(&host, duplicate));
-    try std.testing.expect(sameHost(before, host));
-
-    var wrong_tier = planEnvelope("content", index, 2);
-    wrong_tier.count = 1;
-    wrong_tier.changes[0] = .{ .before = host.targets[0], .after = host.targets[0] };
-    host.rune_spells[0] = index + 1;
-    try std.testing.expectError(error.TierSpellMismatch, bridge.apply(&host, wrong_tier));
-    host.rune_spells[0] = index;
-    try std.testing.expect(sameHost(before, host));
-}
-
-test "a plan cannot smuggle a changed identity or capacity" {
-    var parsed = try loadRules();
-    defer parsed.deinit();
-    const ruleset = &parsed.value;
-    const index = ruleset.spellIndex(5).?;
-    var host = hostFor("content", index);
-    add(&host, sideTarget(.enemy, 1, 100, 100));
-    var effect = planEnvelope("content", index, 2);
-    effect.count = 1;
-    var after = host.targets[0];
-    after.max_hp = 200;
-    effect.changes[0] = .{ .before = host.targets[0], .after = after };
-    try std.testing.expectError(error.InvalidPlan, bridge.apply(&host, effect));
-    try std.testing.expectEqual(@as(u16, 100), host.targets[0].max_hp);
-}
-
 test "Voice of Earth skips airborne damage and wake while grounded and protected targets keep their rules" {
     var parsed = try loadRules();
     defer parsed.deinit();
@@ -488,6 +370,5 @@ test "Voice of Earth skips airborne damage and wake while grounded and protected
     try std.testing.expectEqual(@as(u8, 0), effect.changes[0].after.sleep);
     try std.testing.expectEqualDeep(airborne, effect.changes[1].after);
     try std.testing.expectEqual(@as(u16, 600), effect.changes[2].after.hp);
-    airborne.airborne = false;
-    try std.testing.expect(!bridge.sameTarget(airborne, effect.changes[1].before));
+    try std.testing.expect(effect.changes[1].before.airborne);
 }

@@ -26,7 +26,6 @@ pub const character_ids = data.character_ids;
 
 pub const rules = spells_mod.rules;
 pub const plan = spells_mod.plan;
-pub const bridge = spells_mod.bridge;
 pub const Catalogue = unite_mod.Catalogue;
 
 pub const Host = struct {
