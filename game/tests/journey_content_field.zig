@@ -58,9 +58,10 @@ fn expectHeroTrackResume(compact: bool) !void {
     try std.testing.expect(event.session.ordinary_track.?.state.active);
     try std.testing.expectEqual(@as(i32, if (compact) 0 else 64), event.session.movement_camera.?.x);
     try std.testing.expectEqual(@as(i32, if (compact) 0 else 16), event.session.movement_camera.?.y);
-    const bytes = try std.json.Stringify.valueAlloc(allocator, event.session.*, .{});
+    const bytes = try event.session.encodeCheckpoint(allocator);
     defer allocator.free(bytes);
-    const restored = try std.json.parseFromSlice(@TypeOf(event.session.*), allocator, bytes, .{});
+    try std.testing.expectEqual(.zon, try @import("zon_load").wireFormat(bytes));
+    const restored = try @TypeOf(event.session.*).decodeCheckpoint(allocator, bytes);
     defer restored.deinit();
     try restored.value.validate(event.binding.*);
     var invalid = restored.value;

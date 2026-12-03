@@ -21,6 +21,7 @@ const TextSpeed = fe.TextSpeed;
 const begin = @import("field_events_session.zig");
 const sources_mod = @import("field_events_sources.zig");
 const dispatch_mod = @import("field_events_dispatch.zig");
+const zon = @import("zon_load");
 const storage_mod = @import("field_events_storage.zig");
 const semanticEqual = sources_mod.semanticEqual;
 const MovementAccess = fe.MovementAccess;
@@ -135,40 +136,21 @@ pub const Session = struct {
     text_speed: TextSpeed,
     blocker: ?Blocker = null,
 
-    pub fn jsonStringify(self: Session, writer: anytype) !void {
-        const version: u8 = inline for (14..23) |v| {
-            if (std.mem.eql(u8, self.schema, comptime std.fmt.comptimePrint("suikoden-field-event/{d}", .{v}))) break v;
-        } else 0;
-        try writer.beginObject();
+    pub fn encodeCheckpoint(self: *const Session, allocator: std.mem.Allocator) ![]u8 {
+        var stored: StoredSession = undefined;
         inline for (comptime std.meta.fieldNames(StoredSession)) |name| {
-            const field_tag = comptime @field(std.meta.FieldEnum(StoredSession), name);
-            const emit = switch (field_tag) {
-                .construction_ground_identity => version >= 16,
-                .camera_push, .field_effect, .scripted_camera, .wheel_graphics => @field(self, name) != null,
-                .completed_event => version == 17,
-                .reconstruction => version == 18,
-                .position_history => version == 15 or version == 17,
-                .audio_identity, .audio_cached_command, .area_command, .audio_request => version == 14,
-                .room2_descriptor => version == 22,
-                .retained_selection => version >= 21,
-                else => true,
-            };
-            if (emit) {
-                try writer.objectField(name);
-                switch (field_tag) {
-                    .instance => try writer.write(if (self.instance) |*instance| StoredInstance.from(instance) else null),
-                    .ordinary_actors => try writer.write(if (self.ordinary_actors) |*actors| actors.stored() else null),
-                    else => try writer.write(@field(self, name)),
-                }
-            }
+            if (comptime !std.mem.eql(u8, name, "instance") and !std.mem.eql(u8, name, "ordinary_actors"))
+                @field(stored, name) = @field(self, name);
         }
-        try writer.endObject();
+        stored.instance = if (self.instance) |*instance| StoredInstance.from(instance) else null;
+        stored.ordinary_actors = if (self.ordinary_actors) |*actors| actors.stored() else null;
+        return zon.stringifyAlloc(allocator, stored);
     }
-    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Session {
-        return (try std.json.innerParse(StoredSession, allocator, source, options)).restore() catch return error.UnexpectedToken;
-    }
-    pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !Session {
-        return (try std.json.innerParseFromValue(StoredSession, allocator, source, options)).restore() catch return error.UnexpectedToken;
+
+    pub fn decodeCheckpoint(allocator: std.mem.Allocator, bytes: []const u8) !zon.Parsed(Session) {
+        const stored = try zon.parseAnyWire(StoredSession, allocator, bytes, .{});
+        errdefer stored.deinit();
+        return .{ .arena = stored.arena, .value = try stored.value.restore() };
     }
 
     pub fn busy(self: *const Session) bool {

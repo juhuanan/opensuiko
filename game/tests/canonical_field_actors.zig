@@ -274,9 +274,9 @@ test "camera push playback preserves its eight update wait and serialized owner"
             try std.testing.expect(session.instance.?.execution.active and session.instance.?.execution.wait.?.kind == .camera_push);
             try std.testing.expectEqual(@as(u16, @intCast(index + 1)), session.camera_push.?.model.elapsed);
             if (index == 3 or index == 7) {
-                const bytes = try std.json.Stringify.valueAlloc(allocator, session, .{});
+                const bytes = try session.encodeCheckpoint(allocator);
                 defer allocator.free(bytes);
-                const restored = try std.json.parseFromSlice(@import("field_events").Session, allocator, bytes, .{});
+                const restored = try @import("field_events").Session.decodeCheckpoint(allocator, bytes);
                 defer restored.deinit();
                 try restored.value.validate(binding);
                 var missing = restored.value;

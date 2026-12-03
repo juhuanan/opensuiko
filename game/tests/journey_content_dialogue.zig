@@ -74,9 +74,9 @@ test "package field battle stages movement, shared camera, portraits, and visibl
     try std.testing.expectEqual(base_camera.x - 1, state.fieldCamera().x);
     try std.testing.expectEqual(base_camera.y + 2, state.fieldCamera().y);
     const session = state.field_event.?.session;
-    const saved_session = try std.json.Stringify.valueAlloc(std.testing.allocator, session.*, .{});
+    const saved_session = try session.encodeCheckpoint(std.testing.allocator);
     defer std.testing.allocator.free(saved_session);
-    var restored = try std.json.parseFromSlice(@TypeOf(session.*), std.testing.allocator, saved_session, .{});
+    var restored = try @TypeOf(session.*).decodeCheckpoint(std.testing.allocator, saved_session);
     defer restored.deinit();
     try restored.value.validate(state.field_event.?.binding.*);
     try std.testing.expectEqualDeep(session.scripted_camera, restored.value.scripted_camera);
@@ -440,9 +440,9 @@ test "package field battle choices wait for confirmation and select battle or fi
         if (alternate) _ = try state.tickWithFieldEvents(.{ .field = .{ .menu_direction = .up } }, .{});
         try state.composeFieldBattleDialogue(loaded.ui.?, list);
         try std.testing.expectEqual(@as(i32, if (alternate) 168 else 156), list.pieces[list.length - 5].additive_fill.rect.y);
-        const checkpoint = try std.json.Stringify.valueAlloc(std.testing.allocator, session.*, .{});
+        const checkpoint = try session.encodeCheckpoint(std.testing.allocator);
         defer std.testing.allocator.free(checkpoint);
-        var restored = try std.json.parseFromSlice(@TypeOf(session.*), std.testing.allocator, checkpoint, .{});
+        var restored = try @TypeOf(session.*).decodeCheckpoint(std.testing.allocator, checkpoint);
         defer restored.deinit();
         try restored.value.validate(owner.binding.*);
         const wait = &restored.value.instance.?.execution.wait.?;
