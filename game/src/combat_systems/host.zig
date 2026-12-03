@@ -152,10 +152,6 @@ pub const Host = struct {
         return camera_mod.initBattle(&self.camera.value, preset_id);
     }
 
-    pub fn restoreCamera(self: *const Host, snapshot: camera_mod.Snapshot) !camera_mod.State {
-        return camera_mod.restore(&self.camera.value, snapshot);
-    }
-
     // -- Dialogue: dialogue ------------------------------------------------------
 
     pub fn beginDialogue(self: *const Host, scene_index: u8) !dialogue_mod.host.Host {
@@ -193,32 +189,6 @@ pub const Host = struct {
         return null;
     }
 };
-
-/// A capture of every mode seam the host hands out.  `fresh` restores it into a
-/// newly parsed host; a swapped content identity or a tampered capture is a
-/// typed refusal instead of a silent reset.
-pub const Snapshot = struct {
-    version: u16 = 1,
-    pose: ?poses_mod.Capture = null,
-    effect: ?effects_mod.Snapshot = null,
-    camera: ?camera_mod.Snapshot = null,
-    dialogue: ?dialogue_mod.host.Host.Snapshot = null,
-    menu: ?menu_mod.model.Snapshot = null,
-};
-
-pub const SnapshotError = error{ StaleCapture, InvalidCapture };
-
-pub fn restorePose(host: *const Host, capture: poses_mod.Capture) !poses_mod.Session {
-    return poses_mod.Session.restore(&host.poses, capture) catch |err| switch (err) {
-        error.StaleCapture => return error.StaleCapture,
-        error.InvalidCapture => return error.InvalidCapture,
-        else => return err,
-    };
-}
-
-pub fn restoreEffect(host: *const Host, snapshot: effects_mod.Snapshot) !effects_mod.Composer {
-    return effects_mod.Composer.restore(&host.effects.value, snapshot);
-}
 
 pub fn restoreDialogue(host: *const Host, snapshot: dialogue_mod.host.Host.Snapshot) !dialogue_mod.host.Host {
     var dialog = try host.beginDialogue(snapshot.scene_index);

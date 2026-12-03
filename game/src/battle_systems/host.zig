@@ -120,14 +120,6 @@ pub const ScriptedOutcome = struct {
         return self.host.resolve(self.battle, signal);
     }
 
-    pub fn commit(self: *ScriptedOutcome) !outcomes_mod.Receipt {
-        return self.host.commit();
-    }
-
-    pub fn capture(self: *const ScriptedOutcome) outcomes_mod.Capture {
-        return self.host.capture();
-    }
-
     pub fn restore(self: *ScriptedOutcome, snapshot: outcomes_mod.Capture) !void {
         if (snapshot.battle_len == 0 or snapshot.battle_len > snapshot.battle.len) return error.InvalidSnapshot;
         if (!std.mem.eql(u8, snapshot.battle[0..snapshot.battle_len], self.battle.id)) return error.BattleMismatch;
@@ -146,10 +138,4 @@ pub fn resumeScripted(asset: *const outcomes_mod.Asset, id: []const u8, snapshot
     var result = ScriptedOutcome{ .host = .{}, .battle = battle };
     try result.restore(snapshot);
     return result;
-}
-
-/// Ordinary (non-scripted) battle-end classification.  This is the production
-/// reward gate: rewards need both source result flags clear.
-pub fn classify(signal: outcomes_mod.Signal) outcomes_mod.Consequence {
-    return outcomes_mod.classify(signal);
 }

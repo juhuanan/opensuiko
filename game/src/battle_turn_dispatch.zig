@@ -1,6 +1,4 @@
 const std = @import("std");
-const status = @import("battle_status");
-const turn = @import("battle_turn");
 const battle_systems = @import("battle_systems");
 const technique_systems = battle_systems.techniques;
 const unite_systems = battle_systems.unite;
@@ -32,20 +30,11 @@ pub fn usesScriptedEnemyAction(self: *const State, actor: usize) bool {
     if (actor < self.partyCount()) return false;
     return self.hasSourceAnt(actor) or self.enemy(actor - self.partyCount()).action_policy.usesSourceDecision();
 }
-/// The round boundary handles departures and front vacancies before HP and status clocks.
-pub fn applyRoundBoundaryStatuses(self: *State) void {
-    status.applyRoundBoundaryStatuses(self);
-}
-
 pub fn beginDeparture(self: *State, actor: usize) void {
     if (!self.participates(actor) or self.knockout_pending[actor] or self.revivals[actor] != null) return;
     const origin = layout.worldPosition(self, actor);
     self.departures[actor] = .{ .started_at = self.camera_ticks, .origin = origin };
     self.departed[actor] = true;
-}
-
-pub fn resolveTick(self: *State) void {
-    turn.resolveTick(self);
 }
 
 pub fn attachEffects(self: *State, packet: *const combat_effects.Packet) void {

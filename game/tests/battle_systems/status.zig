@@ -494,6 +494,18 @@ test "Phero wraps before its ward checks live locks and ignores pending HP and s
     try std.testing.expectEqual(@as(?usize, 0), try interaction.selectProtector(ward, &party));
 }
 
+test "failed physical attack restores the PRNG after a partial draw" {
+    const attacker = partyMember(8, 1, 100, 20);
+    const defender = enemyMember(3, 8, 100);
+    var draws = battle_rules.Draws{ .cursor = std.math.maxInt(usize) - 1, .prng = .init(1234) };
+    var expected = draws;
+    var log = rules.DrawLog{};
+    try std.testing.expectError(error.RandomInputExhausted, interaction.resolvePhysical(attacker, defender, &.{}, 1, &draws, &log));
+    try std.testing.expectEqual(@as(usize, 0), log.count);
+    try std.testing.expectEqual(expected.cursor, draws.cursor);
+    try std.testing.expectEqual(try expected.next(), try draws.next());
+}
+
 test "Phero missing data restores accuracy draws and valid misses fall back to ordinary damage" {
     var target = partyMember(35, 1, 24, 10);
     target.rune = 26;

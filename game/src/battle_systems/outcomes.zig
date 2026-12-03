@@ -525,15 +525,7 @@ pub const Receipt = struct {
     }
 };
 
-pub const Capture = struct {
-    token: u64,
-    phase: Phase,
-    battle: [max_id]u8,
-    battle_len: u8,
-    pending: ?Consequence,
-    committed: ?Receipt,
-    commit_count: u32,
-};
+pub const Capture = Host;
 
 /// The host owns the transition.  `begin` takes a stable per-battle token; the
 /// token is the ownership, so a snapshot restored after a restart cannot be
@@ -543,9 +535,9 @@ pub const Capture = struct {
 /// outlive the host (the normal arrangement: one packet, one session).
 pub const Host = struct {
     token: u64 = 0,
+    phase: Phase = .idle,
     battle: [max_id]u8 = undefined,
     battle_len: u8 = 0,
-    phase: Phase = .idle,
     pending: ?Consequence = null,
     committed: ?Receipt = null,
     commit_count: u32 = 0,
@@ -602,15 +594,7 @@ pub const Host = struct {
     }
 
     pub fn capture(self: *const Host) Capture {
-        return .{
-            .token = self.token,
-            .phase = self.phase,
-            .battle = self.battle,
-            .battle_len = self.battle_len,
-            .pending = self.pending,
-            .committed = self.committed,
-            .commit_count = self.commit_count,
-        };
+        return self.*;
     }
 
     /// Restore into an idle host.  The snapshot carries the owner token, so a
@@ -621,13 +605,7 @@ pub const Host = struct {
         if (snapshot.phase == .idle) return error.InvalidSnapshot;
         if (snapshot.battle_len == 0 or snapshot.battle_len > max_id) return error.InvalidSnapshot;
         if (snapshot.phase == .committed and snapshot.committed == null) return error.InvalidSnapshot;
-        self.token = snapshot.token;
-        self.battle = snapshot.battle;
-        self.battle_len = snapshot.battle_len;
-        self.phase = snapshot.phase;
-        self.pending = snapshot.pending;
-        self.committed = snapshot.committed;
-        self.commit_count = snapshot.commit_count;
+        self.* = snapshot;
     }
 
     /// A second owner may not adopt a transition it did not begin.

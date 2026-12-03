@@ -1,10 +1,4 @@
-//! Draw and damage rules layered on the shared `battle_rules`.
-//!
-//! The shared module already owns the BIOS recurrence (`Draws`), the accuracy,
-//! critical, physical-damage and status-percent helpers.  This file only adds
-//! the two things the interaction resolver needs: a draw log that records the
-//! exact source order, and a cursor snapshot so a refused branch can restore
-//! the caller's stream instead of consuming its input.
+//! Ordered draw log for the physical interaction resolver.
 
 const std = @import("std");
 pub const battle_rules = @import("battle_rules");
@@ -39,17 +33,6 @@ pub const DrawLog = struct {
         return result;
     }
 };
-
-pub const Cursor = struct { cursor: usize, bios_state: ?u32 };
-
-pub fn mark(draws: *const battle_rules.Draws) Cursor {
-    return .{ .cursor = draws.cursor, .bios_state = draws.bios_state };
-}
-
-pub fn restore(draws: *battle_rules.Draws, cursor: Cursor) void {
-    draws.cursor = cursor.cursor;
-    draws.bios_state = cursor.bios_state;
-}
 
 pub fn pull(draws: *battle_rules.Draws, log: *DrawLog, step: DrawStep) !u15 {
     const value = try draws.next();

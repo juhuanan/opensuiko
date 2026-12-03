@@ -85,7 +85,7 @@ test "a pose capture continues in a freshly parsed host and refuses a stale one"
     const capture = session.capture();
     const fresh = try openHost();
     defer fresh.deinit();
-    var restored = try host_mod.restorePose(fresh, capture);
+    var restored = try poses_mod.Session.restore(&fresh.poses, capture);
     try std.testing.expectEqual(capture.cursor, restored.capture().cursor);
     try std.testing.expectEqual(capture.emitted, restored.capture().emitted);
     // No frame is replayed by the restore itself.
@@ -95,7 +95,7 @@ test "a pose capture continues in a freshly parsed host and refuses a stale one"
 
     var tampered = capture;
     tampered.frames[0].pose +%= 1;
-    try std.testing.expectError(error.InvalidCapture, host_mod.restorePose(fresh, tampered));
+    try std.testing.expectError(error.InvalidCapture, poses_mod.Session.restore(&fresh.poses, tampered));
 }
 
 // -- Effects -----------------------------------------------------------------
@@ -176,13 +176,13 @@ test "an effect snapshot continues in a fresh host without replaying a cue" {
 
     const fresh = try openHost();
     defer fresh.deinit();
-    var resumed = try host_mod.restoreEffect(fresh, snapshot);
+    var resumed = try effects_mod.Composer.restore(&fresh.effects.value, snapshot);
     try std.testing.expectEqual(@as(usize, 0), (try resumed.advanceTo(20)).len);
     try std.testing.expectEqual(@as(usize, 1), (try resumed.advanceTo(40)).len);
 
     var tampered = snapshot;
     tampered.contact_delivered = false;
-    try std.testing.expectError(error.InvalidSnapshot, host_mod.restoreEffect(fresh, tampered));
+    try std.testing.expectError(error.InvalidSnapshot, effects_mod.Composer.restore(&fresh.effects.value, tampered));
 }
 
 // -- Camera ------------------------------------------------------------------
@@ -212,7 +212,7 @@ test "a source field push moves the shared camera and a capture continues" {
     const snapshot = camera_mod.capture(&state);
     const fresh = try openHost();
     defer fresh.deinit();
-    var restored = try fresh.restoreCamera(snapshot);
+    var restored = try camera_mod.restore(&fresh.camera.value, snapshot);
     const continued = try camera_mod.project(&restored, world);
     try std.testing.expectEqual(after.x, continued.x);
     try std.testing.expectEqual(after.y, continued.y);
@@ -692,9 +692,9 @@ test "a mixed checkpoint restores in a fresh host and continues identically" {
     // A freshly parsed host continues every seam from the same checkpoint.
     const fresh = try openHost();
     defer fresh.deinit();
-    var pose2 = try host_mod.restorePose(fresh, checkpoint.pose);
-    var effect2 = try host_mod.restoreEffect(fresh, checkpoint.effect);
-    var camera2 = try fresh.restoreCamera(checkpoint.camera);
+    var pose2 = try poses_mod.Session.restore(&fresh.poses, checkpoint.pose);
+    var effect2 = try effects_mod.Composer.restore(&fresh.effects.value, checkpoint.effect);
+    var camera2 = try camera_mod.restore(&fresh.camera.value, checkpoint.camera);
     var scene2 = Scene{ .host = try host_mod.restoreDialogue(fresh, checkpoint.dialogue) };
     var menu2 = menu_mod.model.Menu.init(&.{});
     host_mod.restoreMenu(fresh, &menu2, owned, .{ .window_rows = 8, .columns = 26 }, checkpoint.menu);

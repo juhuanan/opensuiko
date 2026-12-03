@@ -228,7 +228,7 @@ fn liveEnemies(state: *const battle.State) u32 {
 /// The production reward gate for one battle end.  A victory with a set end or
 /// defeat flag is not a victory and is refused by the callers.
 fn consequenceOf(state: *const battle.State) outcomes_mod.Consequence {
-    return battle_host.classify(.{
+    return outcomes_mod.classify(.{
         .live_enemies = liveEnemies(state),
         .end_flag = state.phase == .escaped,
         .defeat_flag = state.phase == .defeat,

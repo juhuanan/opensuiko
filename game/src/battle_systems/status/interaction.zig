@@ -230,10 +230,10 @@ pub fn resolvePhysical(
     if (!attacker.canAct()) return error.ActorCannotAct;
     if (attacker.side == .party) try preflightParty(attacker, defender) else try preflightEnemy(defender);
 
-    const cursor = rules.mark(draws);
+    const saved_draws = draws.*;
     const start = log.count;
     errdefer {
-        rules.restore(draws, cursor);
+        draws.* = saved_draws;
         log.count = start;
     }
 

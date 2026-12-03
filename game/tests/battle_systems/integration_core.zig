@@ -40,7 +40,7 @@ test "scripted outcome commits exactly once and preserves its owner across a sna
     var scripted = try host_mod.ScriptedOutcome.begin(asset, battle_contract.id, 7);
     const consequence = try scripted.resolve(.{ .live_enemies = 0, .end_flag = false, .defeat_flag = false });
     try std.testing.expectEqual(outcomes_mod.Branch.victory, consequence.branch);
-    const captured = scripted.capture();
+    const captured = scripted.host;
     const another = outcomes_mod.battleById(asset, "va2-s5-e7") orelse return error.MissingBattle;
     try std.testing.expectError(error.BattleMismatch, host_mod.resumeScripted(asset, another.id, captured));
     var other = host_mod.ScriptedOutcome{ .host = .{}, .battle = another };
@@ -51,15 +51,15 @@ test "scripted outcome commits exactly once and preserves its owner across a sna
     malformed.battle_len = 255;
     try std.testing.expectError(error.InvalidSnapshot, host_mod.resumeScripted(asset, battle_contract.id, malformed));
     var resumed = try host_mod.resumeScripted(asset, battle_contract.id, captured);
-    const receipt = try resumed.commit();
+    const receipt = try resumed.host.commit();
     try std.testing.expectEqualStrings(battle_contract.id, receipt.id());
     try std.testing.expectEqual(@as(u32, 1), receipt.sequence);
-    try std.testing.expectError(error.AlreadyCommitted, resumed.commit());
+    try std.testing.expectError(error.AlreadyCommitted, resumed.host.commit());
     var foreign = try host_mod.ScriptedOutcome.begin(asset, battle_contract.id, 8);
     try std.testing.expectError(error.OwnershipMismatch, foreign.adopt(captured, 8));
     var pending = try host_mod.ScriptedOutcome.begin(asset, battle_contract.id, 9);
     _ = try pending.resolve(.{ .live_enemies = 1, .end_flag = false, .defeat_flag = false });
-    try std.testing.expectError(error.ResultPending, pending.commit());
+    try std.testing.expectError(error.ResultPending, pending.host.commit());
 }
 
 test "an ordinary round still rewards and returns through the integrated state" {
