@@ -6,8 +6,7 @@
 //! world suite uses.
 //!
 //! The cases are the host's acceptance facts, not a walkthrough:
-//!   * one host parses all seven catalogues once and records the committed
-//!     integrated / host-level / module-only state of each subsystem;
+//!   * one host parses all seven catalogues once;
 //!   * a field push moves the shared camera, projects a world point, and a
 //!     captured camera continues in a freshly parsed host;
 //!   * a cast uploads ten residency planes, delivers exactly one contact and one
@@ -31,7 +30,7 @@
 
 const std = @import("std");
 const combat_systems = @import("combat_systems");
-const host_mod = combat_systems.host;
+const fixtures = @import("fixtures.zig");
 const poses_mod = combat_systems.poses;
 const effects_mod = combat_systems.effects;
 const camera_mod = combat_systems.camera;
@@ -45,8 +44,8 @@ const rules = @import("battle_rules");
 
 const allocator = std.testing.allocator;
 
-fn openHost() !*host_mod.Host {
-    return host_mod.Host.init(allocator);
+fn openHost() !*fixtures.Fixture {
+    return fixtures.Fixture.init(allocator);
 }
 
 // -- Poses -------------------------------------------------------------------
@@ -57,7 +56,7 @@ test "a supported pose family emits each frame once and a blocked one refuses" {
     try std.testing.expectEqual(@as(usize, 107), host.poses.packet().actors.len);
     try std.testing.expectEqual(@as(usize, 64), host.poses.contentSha().len);
 
-    var session = try host.beginPose("hero", .hurt);
+    var session = try poses_mod.Session.begin(&host.poses, "hero", .hurt);
     const frames = session.frameCount();
     try std.testing.expect(frames > 0);
     var emissions: u16 = 0;
@@ -70,17 +69,17 @@ test "a supported pose family emits each frame once and a blocked one refuses" {
 
     // Humphrey's miss family is a recorded source block, not a substitute pose:
     // the typed refusal names the source reason.
-    try std.testing.expectError(error.UnsupportedFamily, host.beginPose("humphrey", .miss));
+    try std.testing.expectError(error.UnsupportedFamily, poses_mod.Session.begin(&host.poses, "humphrey", .miss));
     const reason = host.poseReason("humphrey", .miss).?;
     try std.testing.expect(reason.len > 0);
     // Victory is blocked for every actor: the art evidence does not exist yet.
-    try std.testing.expectError(error.UnsupportedFamily, host.beginPose("hero", .victory));
+    try std.testing.expectError(error.UnsupportedFamily, poses_mod.Session.begin(&host.poses, "hero", .victory));
 }
 
 test "a pose capture continues in a freshly parsed host and refuses a stale one" {
     const source = try openHost();
     defer source.deinit();
-    var session = try source.beginPose("gremio", .status_low_hp);
+    var session = try poses_mod.Session.begin(&source.poses, "gremio", .status_low_hp);
     _ = session.advance(3);
     const capture = session.capture();
     const fresh = try openHost();
@@ -190,7 +189,7 @@ test "an effect snapshot continues in a fresh host without replaying a cue" {
 test "a source field push moves the shared camera and a capture continues" {
     const host = try openHost();
     defer host.deinit();
-    var state = try host.fieldCamera(.{ .x = 40, .y = 30 }, .{ .x = 0, .y = 0 }, .{ .x = 40, .y = 30 });
+    var state = try camera_mod.initField(&host.camera.value, .{ .x = 40, .y = 30 }, .{ .x = 0, .y = 0 }, .{ .x = 40, .y = 30 });
     const world: camera_mod.Vec3 = .{ .x = 160 << 12, .y = 120 << 12, .z = 0 };
     const start = try camera_mod.project(&state, world);
     try std.testing.expectEqual(@as(f32, 1), start.depth);
@@ -222,8 +221,8 @@ test "a source field push moves the shared camera and a capture continues" {
 test "battle camera presets and unknown projections are typed refusals" {
     const host = try openHost();
     defer host.deinit();
-    var state = try host.battleCamera("battle.preset.0");
-    try std.testing.expectError(error.UnknownPreset, host.battleCamera("battle.preset.9"));
+    var state = try camera_mod.initBattle(&host.camera.value, "battle.preset.0");
+    try std.testing.expectError(error.UnknownPreset, camera_mod.initBattle(&host.camera.value, "battle.preset.9"));
     // A battle owner cannot accept a field push: the mode/owner guard is real.
     try std.testing.expectError(error.WrongMode, camera_mod.beginFieldPush(&host.camera.value, &state, 0, 1));
 }
@@ -233,7 +232,7 @@ test "battle camera presets and unknown projections are typed refusals" {
 const Scene = struct {
     host: dialogue_mod.host.Host,
 
-    fn begin(host: *host_mod.Host, index: u8) !Scene {
+    fn begin(host: *fixtures.Fixture, index: u8) !Scene {
         return .{ .host = try host.beginDialogue(index) };
     }
 
@@ -318,7 +317,7 @@ test "a mid-page dialogue snapshot restores in a fresh host without acknowledgin
     const snapshot = scene.host.snapshot();
     const fresh = try openHost();
     defer fresh.deinit();
-    var restored = Scene{ .host = try host_mod.restoreDialogue(fresh, snapshot) };
+    var restored = Scene{ .host = try fixtures.restoreDialogue(fresh, snapshot) };
     try std.testing.expectEqual(snapshot.cursor, restored.host.snapshot().cursor);
     try std.testing.expectEqual(snapshot.frame_count, restored.host.snapshot().frame_count);
     // Restore performs no input: the next update is the first one after restore.
@@ -352,7 +351,7 @@ const Sink = struct {
     }
 };
 
-fn rosterRows(host: *host_mod.Host, admitted: []const bool, active: []const []const u8, out: []menu_mod.model.Row) ![]menu_mod.model.Row {
+fn rosterRows(host: *fixtures.Fixture, admitted: []const bool, active: []const []const u8, out: []menu_mod.model.Row) ![]menu_mod.model.Row {
     return menu_mod.adapter.rosterRows(host.menus.packet(), admitted, active, out);
 }
 
@@ -462,7 +461,8 @@ test "a menu checkpoint reopens the same row id after the rows are rebuilt" {
     var shifted: [menu_mod.vocabulary.admitted_items]menu_mod.model.Row = undefined;
     @memcpy(shifted[0 .. owned.len - 2], owned[2..]);
     var fresh = menu_mod.model.Menu.init(&.{});
-    host_mod.restoreMenu(host, &fresh, shifted[0 .. owned.len - 2], .{ .window_rows = 8, .columns = 26 }, snapshot);
+    fresh.restore(snapshot);
+    fresh.open(snapshot.active, shifted[0 .. owned.len - 2], .{ .window_rows = 8, .columns = 26 });
     const selected = fresh.activeScreen().selectedId().?;
     try std.testing.expectEqualStrings(wanted, selected);
 
@@ -522,7 +522,7 @@ test "each proven stream emits disc-ordered frames and audio, then finishes with
     defer host.deinit();
     try std.testing.expectEqual(@as(usize, 3), host.streams.asset().streams.len);
     for (stream_cases) |case| {
-        var session = try host.beginStream(case.stream, case.caller, 0x5A17);
+        var session = try streams_mod.Session.begin(host.streams.asset(), case.stream, case.caller, 0x5A17);
         try session.tick(66_667);
         var frames: usize = 0;
         var audio: usize = 0;
@@ -548,15 +548,15 @@ test "each proven stream emits disc-ordered frames and audio, then finishes with
         // Teardown is bounded and idempotent.
         session.close();
     }
-    try std.testing.expectError(error.MissingCallerToken, host.beginStream("demo_logo", "site_a", 0));
-    try std.testing.expectError(error.CallerStreamMismatch, host.beginStream("demo_logo", "site_b", 1));
+    try std.testing.expectError(error.MissingCallerToken, streams_mod.Session.begin(host.streams.asset(), "demo_logo", "site_a", 0));
+    try std.testing.expectError(error.CallerStreamMismatch, streams_mod.Session.begin(host.streams.asset(), "demo_logo", "site_b", 1));
     try std.testing.expect(host.streamBlocker("stream_caller_mapping") != null);
 }
 
 test "a skip fades 15 frames and a cancel returns immediately" {
     const host = try openHost();
     defer host.deinit();
-    var skipped = try host.beginStream("demo_logo", "site_a", 0x11);
+    var skipped = try streams_mod.Session.begin(host.streams.asset(), "demo_logo", "site_a", 0x11);
     try skipped.skip();
     var reason: ?streams_mod.FinishReason = null;
     var fade: u8 = 0;
@@ -578,7 +578,7 @@ test "a skip fades 15 frames and a cancel returns immediately" {
     try std.testing.expectEqual(@as(u8, 15), fade);
     skipped.close();
 
-    var cancelled = try host.beginStream("demo_logo", "site_a", 0x12);
+    var cancelled = try streams_mod.Session.begin(host.streams.asset(), "demo_logo", "site_a", 0x12);
     try cancelled.tick(66_667);
     try cancelled.cancel();
     // Cancel finishes immediately in the source common tail: the queued outcome
@@ -598,25 +598,6 @@ test "a skip fades 15 frames and a cancel returns immediately" {
 
 // -- Mixed scenario / fresh continuation -------------------------------------
 
-test "the host records the committed integration state of every package" {
-    try std.testing.expectEqual(@as(usize, 7), host_mod.packs.len);
-    var integrated: usize = 0;
-    var host_level: usize = 0;
-    var module_only: usize = 0;
-    for (host_mod.packs) |pack| switch (pack.state) {
-        .integrated => integrated += 1,
-        .host_level => host_level += 1,
-        .module_only => module_only += 1,
-    };
-    try std.testing.expectEqual(@as(usize, 3), integrated);
-    try std.testing.expectEqual(@as(usize, 3), host_level);
-    try std.testing.expectEqual(@as(usize, 1), module_only);
-    // A host-level or module-only pack must name its exact blocker.
-    for (host_mod.packs) |pack| {
-        if (pack.state != .integrated) try std.testing.expect(pack.blocker != null);
-    }
-}
-
 const AudioSnapshot = audio_mod.Host(audio_mod.Unbound).Snapshot;
 
 const Checkpoint = struct {
@@ -635,7 +616,7 @@ test "a mixed checkpoint restores in a fresh host and continues identically" {
     defer host.deinit();
 
     // Field: a push is in flight when the checkpoint is taken.
-    var camera = try host.fieldCamera(.{ .x = 20, .y = 18 }, .{ .x = 0, .y = 0 }, .{ .x = 40, .y = 30 });
+    var camera = try camera_mod.initField(&host.camera.value, .{ .x = 20, .y = 18 }, .{ .x = 0, .y = 0 }, .{ .x = 40, .y = 30 });
     try camera_mod.beginFieldPush(&host.camera.value, &camera, 0, 2);
     _ = try camera_mod.tick(&host.camera.value, &camera);
 
@@ -644,7 +625,7 @@ test "a mixed checkpoint restores in a fresh host and continues identically" {
     _ = try effect.advanceTo(4);
 
     // Pose: a party hurt family is mid-frame.
-    var pose = try host.beginPose("hero", .hurt);
+    var pose = try poses_mod.Session.begin(&host.poses, "hero", .hurt);
     _ = pose.advance(2);
 
     // Dialogue: one page has been acknowledged.
@@ -670,7 +651,7 @@ test "a mixed checkpoint restores in a fresh host and continues identically" {
     _ = try audio.commit(.{ .batch = 11, .command = mixed_bank, .origin = 28 });
 
     // Stream: the first frame of the logo stream has been presented.
-    var stream = try host.beginStream("demo_logo", "site_a", 0x77);
+    var stream = try streams_mod.Session.begin(host.streams.asset(), "demo_logo", "site_a", 0x77);
     try stream.tick(66_667);
     var stream_frames: u16 = 0;
     while (stream.next()) |outcome| switch (outcome) {
@@ -695,9 +676,10 @@ test "a mixed checkpoint restores in a fresh host and continues identically" {
     var pose2 = try poses_mod.Session.restore(&fresh.poses, checkpoint.pose);
     var effect2 = try effects_mod.Composer.restore(&fresh.effects.value, checkpoint.effect);
     var camera2 = try camera_mod.restore(&fresh.camera.value, checkpoint.camera);
-    var scene2 = Scene{ .host = try host_mod.restoreDialogue(fresh, checkpoint.dialogue) };
+    var scene2 = Scene{ .host = try fixtures.restoreDialogue(fresh, checkpoint.dialogue) };
     var menu2 = menu_mod.model.Menu.init(&.{});
-    host_mod.restoreMenu(fresh, &menu2, owned, .{ .window_rows = 8, .columns = 26 }, checkpoint.menu);
+    menu2.restore(checkpoint.menu);
+    menu2.open(checkpoint.menu.active, owned, .{ .window_rows = 8, .columns = 26 });
     var audio2 = fresh.audioHost(.{ .available = true });
     try audio2.restore(checkpoint.audio);
 
@@ -727,7 +709,7 @@ test "a mixed checkpoint restores in a fresh host and continues identically" {
     try std.testing.expectEqual(audio.pending_receipts.len, audio2.pending_receipts.len);
 
     // A stream begun for the same caller/token is a fresh bounded lifecycle.
-    var stream2 = try fresh.beginStream("demo_logo", "site_a", 0x77);
+    var stream2 = try streams_mod.Session.begin(fresh.streams.asset(), "demo_logo", "site_a", 0x77);
     try stream2.tick(66_667);
     var frames2: u16 = 0;
     while (stream2.next()) |outcome| switch (outcome) {

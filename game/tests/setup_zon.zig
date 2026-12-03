@@ -116,7 +116,7 @@ test "native field and battle setup packets match their JSON references" {
 
 test "battle hosts admit the embedded native setup" {
     const a = std.testing.allocator;
-    const presentation = try combat.Host.init(a);
+    const presentation = try @import("combat_systems/fixtures.zig").Fixture.init(a);
     defer presentation.deinit();
     const rules = try battle.Host.init(a);
     defer rules.deinit();

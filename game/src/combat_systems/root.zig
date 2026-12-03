@@ -7,5 +7,3 @@ pub const dialogue = @import("dialogue/root.zig");
 pub const menu = @import("menu/root.zig");
 pub const audio = @import("audio/root.zig");
 pub const streams = @import("streams.zig");
-pub const host = @import("host.zig");
-pub const Host = host.Host;

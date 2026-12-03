@@ -8,7 +8,7 @@
 //! without replaying a frame, and a different content identity is refused.
 //!
 //! The module is deliberately pure data + validation: it imports no battle,
-//! world or save module, so `combat_systems.host` and presentation owners can
+//! world or save module, so presentation owners can
 //! wire it without a cycle.
 
 const family = @import("family.zig");

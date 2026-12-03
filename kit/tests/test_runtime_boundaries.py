@@ -159,7 +159,7 @@ def test_canonical_setup_does_not_use_legacy_json_inputs() -> None:
     owners = {
         'journey_boot.zig': ('Bundle.load(', 'verifyLegacyPackage(', 'legacyStateDirectory('),
         'audio_player.zig': ('route.readManifest(',),
-        'combat_systems/host.zig': ('.json',),
+        '../tests/combat_systems/fixtures.zig': ('.json',),
         'battle_systems/host.zig': ('spells_mod.asset.json', 'outcomes_data.json'),
         'battle_systems/unite/root.zig': ('data.unite_catalogue_json)',),
         'hq/host.zig': ('stages_data.stages_json', 'windows_data.json', 'roster_data.json', 'services_data.json'),
