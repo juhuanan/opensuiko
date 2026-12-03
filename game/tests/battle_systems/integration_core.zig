@@ -6,7 +6,6 @@ const Fixture = h.Fixture;
 const battle = h.battle;
 const rules = h.rules;
 const field = h.field;
-const host_mod = h.host_mod;
 const world_battle = h.world_battle;
 const combat_session = h.combat_session;
 const techniques_mod = h.techniques_mod;
@@ -35,31 +34,32 @@ test "host binds the reviewed spell, unite and outcome catalogues and the charac
 test "scripted outcome commits exactly once and preserves its owner across a snapshot" {
     const host = try hostFixture();
     defer host.deinit();
-    const asset = host.outcomeAsset();
+    const asset = host.outcomes.asset();
     const battle_contract = outcomes_mod.battleById(asset, "va2-s0-e11") orelse return error.MissingBattle;
-    var scripted = try host_mod.ScriptedOutcome.begin(asset, battle_contract.id, 7);
-    const consequence = try scripted.resolve(.{ .live_enemies = 0, .end_flag = false, .defeat_flag = false });
+    var scripted = outcomes_mod.Host{};
+    try scripted.begin(battle_contract, 7);
+    const consequence = try scripted.resolve(battle_contract, .{ .live_enemies = 0, .end_flag = false, .defeat_flag = false });
     try std.testing.expectEqual(outcomes_mod.Branch.victory, consequence.branch);
-    const captured = scripted.host;
+    const captured = scripted;
     const another = outcomes_mod.battleById(asset, "va2-s5-e7") orelse return error.MissingBattle;
-    try std.testing.expectError(error.BattleMismatch, host_mod.resumeScripted(asset, another.id, captured));
-    var other = host_mod.ScriptedOutcome{ .host = .{}, .battle = another };
-    try std.testing.expectError(error.BattleMismatch, other.restore(captured));
-    try std.testing.expectError(error.BattleMismatch, other.adopt(captured, captured.token));
-    try std.testing.expectEqual(outcomes_mod.Phase.idle, other.host.phase);
+    var resumed = outcomes_mod.Host{};
+    try std.testing.expectError(error.BattleMismatch, resumed.restore(another, captured, 7));
+    try std.testing.expectEqual(outcomes_mod.Phase.idle, resumed.phase);
     var malformed = captured;
     malformed.battle_len = 255;
-    try std.testing.expectError(error.InvalidSnapshot, host_mod.resumeScripted(asset, battle_contract.id, malformed));
-    var resumed = try host_mod.resumeScripted(asset, battle_contract.id, captured);
-    const receipt = try resumed.host.commit();
+    try std.testing.expectError(error.InvalidSnapshot, resumed.restore(battle_contract, malformed, 7));
+    try resumed.restore(battle_contract, captured, 7);
+    const receipt = try resumed.commit();
     try std.testing.expectEqualStrings(battle_contract.id, receipt.id());
     try std.testing.expectEqual(@as(u32, 1), receipt.sequence);
-    try std.testing.expectError(error.AlreadyCommitted, resumed.host.commit());
-    var foreign = try host_mod.ScriptedOutcome.begin(asset, battle_contract.id, 8);
-    try std.testing.expectError(error.OwnershipMismatch, foreign.adopt(captured, 8));
-    var pending = try host_mod.ScriptedOutcome.begin(asset, battle_contract.id, 9);
-    _ = try pending.resolve(.{ .live_enemies = 1, .end_flag = false, .defeat_flag = false });
-    try std.testing.expectError(error.ResultPending, pending.host.commit());
+    try std.testing.expectError(error.AlreadyCommitted, resumed.commit());
+    var foreign = outcomes_mod.Host{};
+    try foreign.begin(battle_contract, 8);
+    try std.testing.expectError(error.OwnershipMismatch, foreign.restore(battle_contract, captured, 8));
+    var pending = outcomes_mod.Host{};
+    try pending.begin(battle_contract, 9);
+    _ = try pending.resolve(battle_contract, .{ .live_enemies = 1, .end_flag = false, .defeat_flag = false });
+    try std.testing.expectError(error.ResultPending, pending.commit());
 }
 
 test "an ordinary round still rewards and returns through the integrated state" {

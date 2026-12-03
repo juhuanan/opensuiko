@@ -525,8 +525,6 @@ pub const Receipt = struct {
     }
 };
 
-pub const Capture = Host;
-
 /// The host owns the transition.  `begin` takes a stable per-battle token; the
 /// token is the ownership, so a snapshot restored after a restart cannot be
 /// committed by a second owner and a commit cannot run twice.
@@ -593,24 +591,16 @@ pub const Host = struct {
         return receipt;
     }
 
-    pub fn capture(self: *const Host) Capture {
-        return self.*;
-    }
-
     /// Restore into an idle host.  The snapshot carries the owner token, so a
     /// different owner cannot resume the transition.
-    pub fn restore(self: *Host, snapshot: Capture) !void {
+    pub fn restore(self: *Host, battle: *const Battle, snapshot: Host, owner: u64) !void {
+        if (snapshot.token != owner) return error.OwnershipMismatch;
         if (self.phase != .idle) return error.HostBusy;
         if (snapshot.token == 0) return error.OwnershipMissing;
         if (snapshot.phase == .idle) return error.InvalidSnapshot;
         if (snapshot.battle_len == 0 or snapshot.battle_len > max_id) return error.InvalidSnapshot;
+        if (!std.mem.eql(u8, snapshot.id(), battle.id)) return error.BattleMismatch;
         if (snapshot.phase == .committed and snapshot.committed == null) return error.InvalidSnapshot;
         self.* = snapshot;
-    }
-
-    /// A second owner may not adopt a transition it did not begin.
-    pub fn adopt(self: *Host, snapshot: Capture, token: u64) !void {
-        if (snapshot.token != token) return error.OwnershipMismatch;
-        try self.restore(snapshot);
     }
 };

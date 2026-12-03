@@ -28,7 +28,6 @@ pub const rules = spells_mod.rules;
 pub const plan = spells_mod.plan;
 pub const bridge = spells_mod.bridge;
 pub const Catalogue = unite_mod.Catalogue;
-pub const OutcomeHost = outcomes_mod.Host;
 
 pub const Host = struct {
     allocator: std.mem.Allocator,
@@ -61,10 +60,6 @@ pub const Host = struct {
 
     pub fn uniteCatalogue(self: *const Host) *const unite_mod.Catalogue {
         return &self.unite;
-    }
-
-    pub fn outcomeAsset(self: *const Host) *const outcomes_mod.Asset {
-        return self.outcomes.asset();
     }
 
     /// Rule index for a shared spell entry, matched by its exported name.  The
@@ -101,41 +96,3 @@ pub const Host = struct {
         return character_ids.idOf(buffer[0..length]);
     }
 };
-
-/// Host commit protocol for one declared scripted battle.  The ownership token
-/// is the stable per-battle identity; a restored snapshot is accepted only for
-/// the same token, and a commit is accepted exactly once.
-pub const ScriptedOutcome = struct {
-    host: outcomes_mod.Host,
-    battle: *const outcomes_mod.Battle,
-
-    pub fn begin(asset: *const outcomes_mod.Asset, id: []const u8, token: u64) !ScriptedOutcome {
-        const battle = outcomes_mod.battleById(asset, id) orelse return error.UnknownScriptedBattle;
-        var result = ScriptedOutcome{ .host = .{}, .battle = battle };
-        try result.host.begin(battle, token);
-        return result;
-    }
-
-    pub fn resolve(self: *ScriptedOutcome, signal: outcomes_mod.Signal) !outcomes_mod.Consequence {
-        return self.host.resolve(self.battle, signal);
-    }
-
-    pub fn restore(self: *ScriptedOutcome, snapshot: outcomes_mod.Capture) !void {
-        if (snapshot.battle_len == 0 or snapshot.battle_len > snapshot.battle.len) return error.InvalidSnapshot;
-        if (!std.mem.eql(u8, snapshot.battle[0..snapshot.battle_len], self.battle.id)) return error.BattleMismatch;
-        return self.host.restore(snapshot);
-    }
-
-    pub fn adopt(self: *ScriptedOutcome, snapshot: outcomes_mod.Capture, token: u64) !void {
-        if (snapshot.token != token) return error.OwnershipMismatch;
-        return self.restore(snapshot);
-    }
-};
-
-/// Resume a captured scripted transition into a fresh idle host.
-pub fn resumeScripted(asset: *const outcomes_mod.Asset, id: []const u8, snapshot: outcomes_mod.Capture) !ScriptedOutcome {
-    const battle = outcomes_mod.battleById(asset, id) orelse return error.UnknownScriptedBattle;
-    var result = ScriptedOutcome{ .host = .{}, .battle = battle };
-    try result.restore(snapshot);
-    return result;
-}

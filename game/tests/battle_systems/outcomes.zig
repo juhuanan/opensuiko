@@ -297,9 +297,9 @@ test "mid-result restart preserves ownership and the pending consequence" {
     try std.testing.expectEqual(outcomes_mod.Branch.no_reward_end, result.branch);
 
     // Restart between resolve and commit: the snapshot is all the host has.
-    const snapshot = first.capture();
+    const snapshot = first;
     var second = outcomes_mod.Host{};
-    try second.adopt(snapshot, 0xC0FFEE);
+    try second.restore(battle, snapshot, 0xC0FFEE);
     try std.testing.expectEqual(first.token, second.token);
     try std.testing.expectEqualStrings(battle.id, second.id());
     try std.testing.expectEqual(outcomes_mod.Phase.resolved, second.phase);
@@ -310,7 +310,7 @@ test "mid-result restart preserves ownership and the pending consequence" {
     try std.testing.expectError(error.AlreadyCommitted, second.commit());
 
     // The original host had not committed; a second snapshot cannot double it.
-    try std.testing.expectError(error.HostBusy, second.restore(snapshot));
+    try std.testing.expectError(error.HostBusy, second.restore(battle, snapshot, 0xC0FFEE));
 }
 
 test "a foreign owner cannot adopt or restore the transition" {
@@ -326,16 +326,16 @@ test "a foreign owner cannot adopt or restore the transition" {
         .end_flag = false,
         .defeat_flag = false,
     });
-    const snapshot = first.capture();
+    const snapshot = first;
 
     var foreign = outcomes_mod.Host{};
-    try std.testing.expectError(error.OwnershipMismatch, foreign.adopt(snapshot, 12));
+    try std.testing.expectError(error.OwnershipMismatch, foreign.restore(battle, snapshot, 12));
     try std.testing.expectEqual(outcomes_mod.Phase.idle, foreign.phase);
 
     // A snapshot without an owner is not a transition.
     var ownerless = snapshot;
     ownerless.token = 0;
-    try std.testing.expectError(error.OwnershipMissing, foreign.restore(ownerless));
+    try std.testing.expectError(error.OwnershipMissing, foreign.restore(battle, ownerless, 0));
 }
 
 test "pending and blocked states never become a generic victory" {
