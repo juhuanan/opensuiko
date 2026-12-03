@@ -29,21 +29,11 @@ test "generated Charm Arrow keeps erosion draws KO gaps protection damage224 and
     combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_8")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_8");
     combat.characterMut(0).rune = systems.runeIndex("resurrection").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell);
     try std.testing.expectEqual(@as(usize, 1), draws.cursor);
     var stop_draws: usize = 0;
     while (combat.active != null) {
@@ -59,13 +49,7 @@ test "generated Charm Arrow keeps erosion draws KO gaps protection damage224 and
             const short_values: [65536]u15 = @splat(0);
             const available: usize = if (age == 160) 1 else 3;
             var short_draws = rules.Draws{ .values = short_values[0 .. draws.cursor + available], .cursor = draws.cursor };
-            const before = try stateBytes(combat);
-            defer allocator.free(before);
-            try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short_draws));
-            const after = try stateBytes(combat);
-            defer allocator.free(after);
-            try std.testing.expectEqualSlices(u8, before, after);
-            try std.testing.expectEqual(draws.cursor, short_draws.cursor);
+            try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
         }
         if (age == 224) stop_draws = draws.cursor;
         if (age >= 225) try std.testing.expectEqual(stop_draws, draws.cursor);
@@ -101,23 +85,13 @@ test "generated Voice of Earth keeps grounded motion protection airborne immunit
         combat.asleep[living] = 1;
         try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
-        const spell = for (systems.spells, 0..) |entry, i| {
-            if (std.mem.eql(u8, entry.id, "spell_22")) break i;
-        } else unreachable;
+        const spell = try h.spellIndex(systems, "spell_22");
         combat.characterMut(0).rune = systems.runeIndex("earth").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         const casts: usize = if (airborne) 1 else 2;
         for (0..casts) |cast_index| {
-            combat.actions = @splat(.defend);
-            combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-            combat.acted = @splat(true);
-            combat.acted[0] = false;
-            combat.phase = .resolving;
-            var draws = rules.Draws{ .bios_state = 17 };
-            combat.replay_draws = &draws;
-            combat.nextAction();
-            combat.replay_draws = null;
+            var draws = h.startSpellReplay(&combat, spell);
             try std.testing.expect(combat.active.?.scene != null);
             while (combat.active != null) {
                 const age = combat.effectTicks();
@@ -149,15 +123,7 @@ test "generated Voice of Earth keeps grounded motion protection airborne immunit
 
         combat.enemy_hp[1] = 1;
         combat.enemy_hp[2] = 0;
-        combat.actions = @splat(.defend);
-        combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-        combat.acted = @splat(true);
-        combat.acted[0] = false;
-        combat.phase = .resolving;
-        var draws = rules.Draws{ .bios_state = 17 };
-        combat.replay_draws = &draws;
-        combat.nextAction();
-        combat.replay_draws = null;
+        var draws = h.startSpellReplay(&combat, spell);
         for (0..500) |_| {
             if (combat.phase == .victory) break;
             try combat.tickReplay(.{}, &draws);
@@ -190,9 +156,7 @@ test "generated Deadly Fingertips keeps retargeting immunity result306 charge an
         if (case.protected) combat.protection[target] = 2;
         try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
-        const spell = for (systems.spells, 0..) |entry, i| {
-            if (std.mem.eql(u8, entry.id, "spell_25")) break i;
-        } else unreachable;
+        const spell = try h.spellIndex(systems, "spell_25");
         // Test attachment does not open the campaign's Soul Eater story gate.
         const runes = try allocator.alloc(rules.Rune, systems.runes.len + 1);
         defer allocator.free(runes);
@@ -204,15 +168,7 @@ test "generated Deadly Fingertips keeps retargeting immunity result306 charge an
         combat.characterMut(0).rune = systems.runes.len;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        combat.actions = @splat(.defend);
-        combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-        combat.acted = @splat(true);
-        combat.acted[0] = false;
-        combat.phase = .resolving;
-        var draws = rules.Draws{ .bios_state = 17 };
-        combat.replay_draws = &draws;
-        combat.nextAction();
-        combat.replay_draws = null;
+        var draws = h.startSpellReplay(&combat, spell);
         try std.testing.expectEqual(target, combat.active.?.target);
         try std.testing.expect(combat.active.?.scene != null);
         try std.testing.expectEqual(@as(usize, 1), draws.cursor);
@@ -233,13 +189,7 @@ test "generated Deadly Fingertips keeps retargeting immunity result306 charge an
             if (age == 96) {
                 const short_values: [8192]u15 = @splat(0);
                 var short_draws = rules.Draws{ .values = short_values[0 .. draws.cursor + 3], .cursor = draws.cursor };
-                const before = try stateBytes(combat);
-                defer allocator.free(before);
-                try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short_draws));
-                const after = try stateBytes(combat);
-                defer allocator.free(after);
-                try std.testing.expectEqualSlices(u8, before, after);
-                try std.testing.expectEqual(draws.cursor, short_draws.cursor);
+                try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
             }
             if (age == 305) stopped = draws.cursor;
             if (age >= 306) try std.testing.expectEqual(stopped, draws.cursor);
@@ -263,9 +213,7 @@ test "Scolding replacement uses the normal owner and commits only at source impa
     combat.integration = .{ .host = host };
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_5")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_5");
     // Test-only attachment exercises the source effect without changing the playable rune table.
     const runes = [_]rules.Rune{.{ .id = "fire", .name = "Fire", .spell_names = .{ "Scolding", "-", "-", "-" }, .spells = .{ spell, null, null, null } }};
     var view = systems;
@@ -274,15 +222,7 @@ test "Scolding replacement uses the normal owner and commits only at source impa
     combat.characterMut(0).rune = 0;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell);
     try std.testing.expect(combat.active.?.scene != null);
     try std.testing.expect(combat.active.?.scene.?.target_height > 0);
     while (combat.active != null) {
@@ -327,9 +267,7 @@ test "approved Soul casts use the canonical library and preserve outcomes charge
             combat.protection[protected] = 2;
             try combat.attachSpellScenes(packet);
             const systems = combat.content.systems.?;
-            const spell = for (systems.spells, 0..) |entry, i| {
-                if (std.mem.eql(u8, entry.id, id)) break i;
-            } else unreachable;
+            const spell = try h.spellIndex(systems, id);
             // Test-only rune attachment preserves the campaign Soul Eater story gate.
             const runes = try allocator.alloc(rules.Rune, systems.runes.len + 1);
             defer allocator.free(runes);
@@ -343,15 +281,7 @@ test "approved Soul casts use the canonical library and preserve outcomes charge
             combat.characterMut(0).rune = systems.runes.len;
             combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
             combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-            combat.actions = @splat(.defend);
-            combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-            combat.acted = @splat(true);
-            combat.acted[0] = false;
-            combat.phase = .resolving;
-            var draws = rules.Draws{ .bios_state = 17 };
-            combat.replay_draws = &draws;
-            combat.nextAction();
-            combat.replay_draws = null;
+            var draws = h.startSpellReplay(&combat, spell);
             try std.testing.expect(combat.active.?.scene != null);
             try std.testing.expectEqual(@as(usize, 1), draws.cursor);
             while (combat.active != null) {

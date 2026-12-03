@@ -25,21 +25,11 @@ test "generated Angry Blow lands twice reacts189 damages240 and releases305" {
     };
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_17")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_17");
     combat.characterMut(0).rune = systems.runeIndex("lightning").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell);
     const before = draws.cursor;
     try std.testing.expectEqualDeep([2]i32{ -5, -13 }, combat.active.?.scene.?.target_idle_center);
     try std.testing.expectEqualDeep([2]i32{ 3, -9 }, combat.active.?.scene.?.target_center);
@@ -79,21 +69,11 @@ test "generated Rainstorm keeps KO formation gaps reacts289 damages345 and relea
     combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_18")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_18");
     combat.characterMut(0).rune = systems.runeIndex("lightning").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell);
     const before = draws.cursor;
     try std.testing.expectEqual(@as(u8, 2), combat.active.?.scene.?.target_count);
     try std.testing.expectEqual(@as(?u8, 1), combat.active.?.scene.?.targets[0].formation_slot);
@@ -161,21 +141,11 @@ test "arranged and contracting lightning preserve reaction windows, damage and r
         };
         try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
-        const spell = for (systems.spells, 0..) |entry, i| {
-            if (std.mem.eql(u8, entry.id, case.id)) break i;
-        } else unreachable;
+        const spell = try h.spellIndex(systems, case.id);
         combat.characterMut(0).rune = systems.runeIndex("lightning").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        combat.actions = @splat(.defend);
-        combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-        combat.acted = @splat(true);
-        combat.acted[0] = false;
-        combat.phase = .resolving;
-        var draws = rules.Draws{ .bios_state = 17 };
-        combat.replay_draws = &draws;
-        combat.nextAction();
-        combat.replay_draws = null;
+        var draws = h.startSpellReplay(&combat, spell);
         const before = draws.cursor;
         try std.testing.expectEqualDeep([2]i32{ -5, -13 }, combat.active.?.scene.?.target_idle_center);
         try std.testing.expectEqualDeep([2]i32{ 3, -9 }, combat.active.?.scene.?.target_center);
@@ -219,21 +189,11 @@ test "generated Storm keeps KO formation gaps reacts171 damages224 and releases2
     combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_16")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_16");
     combat.characterMut(0).rune = systems.runeIndex("wind").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell);
     const before = draws.cursor;
     try std.testing.expectEqual(@as(u8, 2), combat.active.?.scene.?.target_count);
     try std.testing.expectEqual(@as(?u8, 1), combat.active.?.scene.?.targets[0].formation_slot);
@@ -270,21 +230,11 @@ test "generated paired wind reacts163 damages208 and releases265 without visual 
     };
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_14")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_14");
     combat.characterMut(0).rune = systems.runeIndex("wind").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell);
     const before = draws.cursor;
     while (combat.active != null) {
         const age = combat.effectTicks();
@@ -322,21 +272,11 @@ test "generated Dancing Flames repeats target reactions preserves KO gaps damage
     combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_3")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_3");
     combat.characterMut(0).rune = systems.runeIndex("fire").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell);
     try std.testing.expectEqual(@as(usize, 31), draws.cursor);
     var stop_draws: usize = 0;
     while (combat.active != null) {
@@ -351,13 +291,7 @@ test "generated Dancing Flames repeats target reactions preserves KO gaps damage
         if (age == 237) {
             const short_values: [33]u15 = @splat(0);
             var short_draws = rules.Draws{ .values = &short_values, .cursor = draws.cursor };
-            const before = try stateBytes(combat);
-            defer allocator.free(before);
-            try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short_draws));
-            const after = try stateBytes(combat);
-            defer allocator.free(after);
-            try std.testing.expectEqualSlices(u8, before, after);
-            try std.testing.expectEqual(draws.cursor, short_draws.cursor);
+            try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
         }
         if (age == 429) stop_draws = draws.cursor;
         if (age >= 430) try std.testing.expectEqual(stop_draws, draws.cursor);
@@ -390,9 +324,7 @@ test "generated Judgment retargets KO respects protection and ignores death ward
         if (protected) combat.protection[combat.partyCount() + 1] = 2;
         try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
-        const spell = for (systems.spells, 0..) |entry, i| {
-            if (std.mem.eql(u8, entry.id, "spell_28")) break i;
-        } else unreachable;
+        const spell = try h.spellIndex(systems, "spell_28");
         // Soul Eater's story attachment remains separate from this scene fixture.
         const runes = try allocator.alloc(rules.Rune, systems.runes.len + 1);
         defer allocator.free(runes);
@@ -404,15 +336,7 @@ test "generated Judgment retargets KO respects protection and ignores death ward
         combat.characterMut(0).rune = systems.runes.len;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        combat.actions = @splat(.defend);
-        combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-        combat.acted = @splat(true);
-        combat.acted[0] = false;
-        combat.phase = .resolving;
-        var draws = rules.Draws{ .bios_state = 17 };
-        combat.replay_draws = &draws;
-        combat.nextAction();
-        combat.replay_draws = null;
+        var draws = h.startSpellReplay(&combat, spell);
         try std.testing.expectEqual(combat.partyCount() + 1, combat.active.?.target);
         try std.testing.expectEqual(@as(usize, 31), draws.cursor);
         var mote_spawns: usize = 0;
@@ -429,13 +353,7 @@ test "generated Judgment retargets KO respects protection and ignores death ward
             if (age == 288) {
                 const short_values: [32]u15 = @splat(0);
                 var short_draws = rules.Draws{ .values = &short_values, .cursor = draws.cursor };
-                const before = try stateBytes(combat);
-                defer allocator.free(before);
-                try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short_draws));
-                const after = try stateBytes(combat);
-                defer allocator.free(after);
-                try std.testing.expectEqualSlices(u8, before, after);
-                try std.testing.expectEqual(draws.cursor, short_draws.cursor);
+                try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
             }
             try combat.tickReplay(.{}, &draws);
         }
@@ -477,18 +395,8 @@ test "generated Shining Wind heals cures and damages384 with distinct reactions 
         combat.characterMut(0).rune = fixture.view.systems.?.runeIndex("cyclone");
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        const spell = for (fixture.view.systems.?.spells, 0..) |entry, i| {
-            if (std.mem.eql(u8, entry.id, "spell_31")) break i;
-        } else unreachable;
-        combat.actions = @splat(.defend);
-        combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-        combat.acted = @splat(true);
-        combat.acted[0] = false;
-        combat.phase = .resolving;
-        var draws = rules.Draws{ .bios_state = 17 };
-        combat.replay_draws = &draws;
-        combat.nextAction();
-        combat.replay_draws = null;
+        const spell = try h.spellIndex(fixture.view.systems.?, "spell_31");
+        var draws = h.startSpellReplay(&combat, spell);
         try std.testing.expectEqual(@as(usize, 121), draws.cursor);
         while (combat.active != null) {
             const age = combat.effectTicks();
@@ -522,13 +430,7 @@ test "generated Shining Wind heals cures and damages384 with distinct reactions 
             if (age == 96) {
                 const short_values: [123]u15 = @splat(0);
                 var short_draws = rules.Draws{ .values = &short_values, .cursor = draws.cursor };
-                const before = try stateBytes(combat);
-                defer allocator.free(before);
-                try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short_draws));
-                const after = try stateBytes(combat);
-                defer allocator.free(after);
-                try std.testing.expectEqualSlices(u8, before, after);
-                try std.testing.expectEqual(draws.cursor, short_draws.cursor);
+                try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
             }
             try combat.tickReplay(.{}, &draws);
         }
@@ -560,21 +462,11 @@ test "generated Explosion preserves RNG scale KO gaps protection damages448 and 
     combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_4")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_4");
     combat.characterMut(0).rune = systems.runeIndex("fire").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell);
     try std.testing.expectEqual(@as(usize, 71), draws.cursor);
     var first_flame: u16 = 320;
     var first_burst: u16 = 320;
@@ -595,13 +487,7 @@ test "generated Explosion preserves RNG scale KO gaps protection damages448 and 
             const short_values: [8192]u15 = @splat(0);
             const available: usize = if (age == 96 or first_flame <= first_burst) 2 else 3;
             var short_draws = rules.Draws{ .values = short_values[0 .. draws.cursor + available], .cursor = draws.cursor };
-            const before = try stateBytes(combat);
-            defer allocator.free(before);
-            try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short_draws));
-            const after = try stateBytes(combat);
-            defer allocator.free(after);
-            try std.testing.expectEqualSlices(u8, before, after);
-            try std.testing.expectEqual(draws.cursor, short_draws.cursor);
+            try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
         }
         if (age == 320) stop_draws = draws.cursor;
         if (age >= 321) try std.testing.expectEqual(stop_draws, draws.cursor);
@@ -633,21 +519,11 @@ test "generated Earthquake preserves bounce RNG KO gaps protection damages257 an
     combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_24")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_24");
     combat.characterMut(0).rune = systems.runeIndex("earth").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell);
     try std.testing.expectEqual(@as(usize, 101), draws.cursor);
     var stop_draws: usize = 0;
     while (combat.active != null) {
@@ -663,13 +539,7 @@ test "generated Earthquake preserves bounce RNG KO gaps protection damages257 an
             const short_values: [8192]u15 = @splat(0);
             const available: usize = 2;
             var short_draws = rules.Draws{ .values = short_values[0 .. draws.cursor + available], .cursor = draws.cursor };
-            const before = try stateBytes(combat);
-            defer allocator.free(before);
-            try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short_draws));
-            const after = try stateBytes(combat);
-            defer allocator.free(after);
-            try std.testing.expectEqualSlices(u8, before, after);
-            try std.testing.expectEqual(draws.cursor, short_draws.cursor);
+            try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
         }
         if (age == 256) stop_draws = draws.cursor;
         if (age >= 257) try std.testing.expectEqual(stop_draws, draws.cursor);
@@ -701,21 +571,11 @@ test "generated Thunder God keeps radial draws KO gaps protection damage484 and 
     combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_32")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_32");
     combat.characterMut(0).rune = systems.runeIndex("thunder").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell);
     try std.testing.expectEqual(@as(usize, 97), draws.cursor);
     var stop_draws: usize = 0;
     while (combat.active != null) {
@@ -731,13 +591,7 @@ test "generated Thunder God keeps radial draws KO gaps protection damage484 and 
             const short_values: [8192]u15 = @splat(0);
             const available: usize = if (age == 176) 1 else 5;
             var short_draws = rules.Draws{ .values = short_values[0 .. draws.cursor + available], .cursor = draws.cursor };
-            const before = try stateBytes(combat);
-            defer allocator.free(before);
-            try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short_draws));
-            const after = try stateBytes(combat);
-            defer allocator.free(after);
-            try std.testing.expectEqualSlices(u8, before, after);
-            try std.testing.expectEqual(draws.cursor, short_draws.cursor);
+            try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
         }
         if (age == 397) stop_draws = draws.cursor;
         if (age >= 398) try std.testing.expectEqual(stop_draws, draws.cursor);
@@ -769,21 +623,11 @@ test "generated Final Flame keeps staged draws KO gaps protection damage584 and 
     combat.protection[combat.partyCount() + 2] = 2;
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_29")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_29");
     combat.characterMut(0).rune = systems.runeIndex("rage").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell);
     try std.testing.expectEqual(@as(usize, 121), draws.cursor);
     var stop_draws: usize = 0;
     var focus_impulses: usize = 0;
@@ -824,13 +668,7 @@ test "generated Final Flame keeps staged draws KO gaps protection damage584 and 
             const short_values: [8192]u15 = @splat(0);
             const available: usize = if (age == 64) 1 else 3;
             var short_draws = rules.Draws{ .values = short_values[0 .. draws.cursor + available], .cursor = draws.cursor };
-            const before = try stateBytes(combat);
-            defer allocator.free(before);
-            try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short_draws));
-            const after = try stateBytes(combat);
-            defer allocator.free(after);
-            try std.testing.expectEqualSlices(u8, before, after);
-            try std.testing.expectEqual(draws.cursor, short_draws.cursor);
+            try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
         }
         if (age == 488) stop_draws = draws.cursor;
         if (age >= 489) try std.testing.expectEqual(stop_draws, draws.cursor);

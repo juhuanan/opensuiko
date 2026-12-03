@@ -25,6 +25,11 @@ pub fn encounterIndex(content: battle.Content, id: []const u8) !usize {
     return error.MissingSourceFormation;
 }
 
+pub fn spellIndex(systems: rules.Systems, id: []const u8) !usize {
+    for (systems.spells, 0..) |spell, i| if (std.mem.eql(u8, spell.id, id)) return i;
+    return error.MissingSpell;
+}
+
 pub const Tape = struct {
     values: [8192]u15 = undefined,
 
@@ -151,4 +156,28 @@ pub fn journeyScenes(alloc: std.mem.Allocator, base: battle.spell_scene.Packet) 
     inline for (@typeInfo(Patch).@"struct".field_names) |name| @field(packet, name) = @field(patch, name);
     try packet.validate(4096, 4096);
     return packet;
+}
+
+/// Dispatch a spell with the other participants already marked as acted.
+pub fn startSpellReplay(combat: *battle.State, spell: usize) rules.Draws {
+    var draws = rules.Draws{ .bios_state = 17 };
+    combat.actions = @splat(.defend);
+    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
+    combat.acted = @splat(true);
+    combat.acted[0] = false;
+    combat.phase = .resolving;
+    combat.replay_draws = &draws;
+    combat.nextAction();
+    combat.replay_draws = null;
+    return draws;
+}
+
+pub fn expectSpellDrawRollback(combat: *battle.State, short_draws: *rules.Draws, expected_cursor: usize) !void {
+    const before = try stateBytes(combat.*);
+    defer allocator.free(before);
+    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, short_draws));
+    const after = try stateBytes(combat.*);
+    defer allocator.free(after);
+    try std.testing.expectEqualSlices(u8, before, after);
+    try std.testing.expectEqual(expected_cursor, short_draws.cursor);
 }

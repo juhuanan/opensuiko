@@ -347,9 +347,7 @@ test "generated Copper Flesh protects a Turtle target at225 and releases449" {
     combat.integration = .{ .host = host };
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_23")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_23");
     combat.characterMut(0).rune = systems.runeIndex("earth").?;
     combat.characterMut(1).rune = systems.runeIndex("turtle").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
@@ -391,9 +389,7 @@ test "generated Mother Ocean binds fallen allies and heals once at366 before rel
     combat.integration = .{ .host = host };
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_30")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_30");
     combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
         var owns = false;
         for (rune.spells) |maybe| if (maybe == spell) {
@@ -479,9 +475,7 @@ test "generated Rain of Kindness heals living allies once396 and releases397" {
     combat.integration = .{ .host = host };
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
-    const spell = for (systems.spells, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, "spell_12")) break i;
-    } else unreachable;
+    const spell = try h.spellIndex(systems, "spell_12");
     combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
         var owns = false;
         for (rune.spells) |maybe| if (maybe == spell) {
@@ -542,9 +536,7 @@ test "generated sound scenes revive368 or heal364 and consume only scheduled dra
         combat.integration = .{ .host = host };
         try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
-        const spell = for (systems.spells, 0..) |entry, i| {
-            if (std.mem.eql(u8, entry.id, id)) break i;
-        } else unreachable;
+        const spell = try h.spellIndex(systems, id);
         combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
             var owns = false;
             for (rune.spells) |maybe| if (maybe == spell) {
@@ -595,9 +587,7 @@ test "generated Healing Wind respects HP protection cures288 and releases289 wit
         combat.integration = .{ .host = host };
         try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
-        const spell = for (systems.spells, 0..) |entry, i| {
-            if (std.mem.eql(u8, entry.id, "spell_15")) break i;
-        } else unreachable;
+        const spell = try h.spellIndex(systems, "spell_15");
         combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
             var owns = false;
             for (rune.spells) |maybe| if (maybe == spell) {
@@ -663,21 +653,11 @@ test "generated Wind of Sleep preserves KO gaps wards and HP protection and roll
         combat.protection[combat.partyCount() + 2] = 2;
         try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
-        const spell = for (systems.spells, 0..) |entry, i| {
-            if (std.mem.eql(u8, entry.id, "spell_13")) break i;
-        } else unreachable;
+        const spell = try h.spellIndex(systems, "spell_13");
         combat.characterMut(0).rune = systems.runeIndex("wind").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        combat.actions = @splat(.defend);
-        combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
-        combat.acted = @splat(true);
-        combat.acted[0] = false;
-        combat.phase = .resolving;
-        var draws = rules.Draws{ .bios_state = 17 };
-        combat.replay_draws = &draws;
-        combat.nextAction();
-        combat.replay_draws = null;
+        var draws = h.startSpellReplay(&combat, spell);
         try std.testing.expectEqual(@as(usize, 101), draws.cursor);
         var status_draw: usize = 0;
         var expected_sleep = [2]u8{ 0, 0 };
