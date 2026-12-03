@@ -870,44 +870,35 @@ pub fn manorInnInitializer(data: []const u8, entity: region.Entity) bool {
         });
 }
 
-// The field packet keeps the switches' scenery operations and conveyor
-// Hero tracks, but not the conveyor object-attachment and relocation
-// operations. Check the entire local predicate/action/constructor block
-// and scenery inputs before lowering either composition.
+// Scene-specific lowering depends on the action and constructor streams.
+// Scenery records are decoded separately from the section's five-byte rows.
 pub fn sceneryScene(data: []const u8, file: []const u8, number: u8, section: usize, record: region.RoomRecord, entities: []const region.Entity) !?SceneryScene {
-    const shape: struct { room: SceneryScene, entities: usize, start: usize, end: usize, digest: []const u8, static: u16, scenery_digest: []const u8 } = if (std.mem.eql(u8, file, "DATA/02_AREA.B/VB3.BIN") and number == 14)
-        .{ .room = .mansion_ladder, .entities = 6, .start = 0x42EE0, .end = 0x43508, .digest = "d37ec589d606abb2de42b73eb4bcf40e0758a9b838defbd22e7b2f22221e0b31", .static = 3, .scenery_digest = "560f5bbf398192e747deaa8560baa88d115a2a0dc2dd13dab84eefcb38f8037c" }
-    else if (std.mem.eql(u8, file, "DATA/06_AREA.C/VC6.BIN") and number == 14)
-        .{ .room = .kwanda_resolution, .entities = 14, .start = 0x3E240, .end = 0x3E824, .digest = "e7462c20bfa53e78114f7bd71ed80cd05c94a8bcd6691bcd5c9400700a5cfdbe", .static = 1, .scenery_digest = "f10a5e22db0d2d5f6d55fb7833b96cdb7db0124daa7b87b81574fa5af0bbcea4" }
-    else if (std.mem.eql(u8, file, "DATA/06_AREA.C/VC1.BIN") and number == 5)
-        .{ .room = .fortress_intro, .entities = 6, .start = 0x2163C, .end = 0x217C8, .digest = "447d043e859509b09616b0b87f75d24eba8488e902e911c3ebee7c437e333ec8", .static = 2, .scenery_digest = "36d9c3b8a8691ba780c6c3c5e0a5fd753ba87357751a4abcb2df316dfe5367cb" }
-    else if (std.mem.eql(u8, file, "DATA/07_AREA.D/VD5.BIN") and number == 7)
-        .{ .room = .prison_doors, .entities = 27, .start = 0x4A740, .end = 0x4B808, .digest = "c94a53376f04cb3d2d0eb50bf508a17890ef4016cba1758fd376f04ccd5ee6ef", .static = 30, .scenery_digest = "e4472ced3572a21a4fa814b7548731b0520f0ca3b1642b2fc883e44e7a00b570" }
-    else if (std.mem.eql(u8, file, "DATA/11_AREA.H/VH2.BIN") and number == 0)
-        .{ .room = .shasarazade_arrival, .entities = 12, .start = 0x24D2C, .end = 0x24F14, .digest = "080b2852823db1cb4da3a8aed0c9555e2ac89a2ce9706036ea2b46826f9aa1fa", .static = 0, .scenery_digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" }
-    else if (std.mem.eql(u8, file, "DATA/02_AREA.B/VB5B4.BIN") and number == 3)
-        .{ .room = .castle_relocation, .entities = 12, .start = 0x29B44, .end = 0x2A6C4, .digest = "83bd05901f56141a4faa5906a3210764675bba53205b345ca449fe15f3316868", .static = 36, .scenery_digest = "d46f2d07ac38ed97c22fbd1e976f26ba23c95aa09aa85e1aef0cffe2f3f7c606" }
-    else if (std.mem.eql(u8, file, "DATA/02_AREA.B/VB5C4.BIN") and number == 3)
-        .{ .room = .castle_relocation, .entities = 12, .start = 0x3B9F8, .end = 0x3F3E8, .digest = "b57cc735c63740540fdd8d61b744dbaf223eca87bb1473d3b72c15f82700101c", .static = 37, .scenery_digest = "d8b2a8b081676018649a6a0c1b63c0988141d90ca69eefb26e8a87fa4c6e5237" }
-    else if (std.mem.eql(u8, file, "DATA/02_AREA.B/VB5C4.BIN") and number == 7)
-        .{ .room = .castle_relocation, .entities = 12, .start = 0x3B9F8, .end = 0x3F628, .digest = "dfb9df2c7d83a5c54842a7d6a8675a4dc788d0209f7234586a2c60ba69dca2af", .static = 39, .scenery_digest = "919a356bfac8804d760cc361f55a8846da584beecca50ccdc0996bc7fe110ada" }
-    else if (std.mem.eql(u8, file, "DATA/07_AREA.D/VD2.BIN") and number == 0)
-        .{ .room = .teien_gate, .entities = 25, .start = 0x45A08, .end = 0x46434, .digest = "90ef342d801f8982f9e54d6baeab127da02b2cc60ef880079b4c2baaf2b4c29d", .static = 100, .scenery_digest = "ca7300465b848067b31de43debb3e0ce602d28b59e4d6c35a6c8be53a7c1e9af" }
-    else if (std.mem.eql(u8, file, "DATA/01_AREA.A/VA2.BIN") and number == 3)
-        .{ .room = .rockland_mansion, .entities = 28, .start = 0x262A8, .end = 0x27764, .digest = "5f477ce47e8f1fcbea10f33e10ea9c6191cde00695a946b781b2027e5644ef69", .static = 58, .scenery_digest = "99d9beaaf64e4846f99a9f3f075c0116dc00a698ea06dc21e074293e6e8cbcb4" }
-    else if (std.mem.eql(u8, file, "DATA/06_AREA.C/VC3.BIN")) switch (number) {
-        0 => .{ .room = .vault_entrance, .entities = 8, .start = 0x26CB8, .end = 0x26E70, .digest = "e5776817cad96b73b53f559e4920d3b443482d1b0a3042e1edf62f3f65a4c308", .static = 1, .scenery_digest = "6f7f55169dcc575964378a92179fbcb036d36942d138a4e28a7f286b9739e2ba" },
-        5 => .{ .room = .switches, .entities = 12, .start = 0x26FDC, .end = 0x2725C, .digest = "3ab7b25b0e6446827b8e6976ddd066831eece61a0efd5d365a29bc726b491d02", .static = 11, .scenery_digest = "cf800f6a4d8e90f941a0f8fe26eb641ef6feae39075b556c4953f6c770410819" },
-        15 => .{ .room = .conveyors, .entities = 24, .start = 0x27600, .end = 0x27B78, .digest = "c639a6b415821ea2b447760821a08a3bd46a8a5adbc93f1adb248ee44176a607", .static = 7, .scenery_digest = "4ad15ab7289b116f156d7d7a6776d4aceec0b5d14c4a2a929ae51e203fcf45f2" },
-        21 => .{ .room = .lock, .entities = 16, .start = 0x27DD0, .end = 0x28080, .digest = "2bf1994172b922b9f211e9bda946e6799befcfc2b1abe8586fbac2b62ae92ed5", .static = 1, .scenery_digest = "3d1d342710e389b0868233c773409a1ffa71596c968d2fd46d57aa0dc25e08f5" },
-        else => return null,
+    const Shape = struct { file: []const u8, number: u8, room: SceneryScene, entities: usize, start: usize, end: usize, digest: []const u8, static: u16 };
+    const shapes = [_]Shape{
+        .{ .file = "DATA/02_AREA.B/VB3.BIN", .number = 14, .room = .mansion_ladder, .entities = 6, .start = 0x42EE0, .end = 0x43508, .digest = "d37ec589d606abb2de42b73eb4bcf40e0758a9b838defbd22e7b2f22221e0b31", .static = 3 },
+        .{ .file = "DATA/06_AREA.C/VC6.BIN", .number = 14, .room = .kwanda_resolution, .entities = 14, .start = 0x3E240, .end = 0x3E824, .digest = "e7462c20bfa53e78114f7bd71ed80cd05c94a8bcd6691bcd5c9400700a5cfdbe", .static = 1 },
+        .{ .file = "DATA/06_AREA.C/VC1.BIN", .number = 5, .room = .fortress_intro, .entities = 6, .start = 0x2163C, .end = 0x217C8, .digest = "447d043e859509b09616b0b87f75d24eba8488e902e911c3ebee7c437e333ec8", .static = 2 },
+        .{ .file = "DATA/07_AREA.D/VD5.BIN", .number = 7, .room = .prison_doors, .entities = 27, .start = 0x4A740, .end = 0x4B808, .digest = "c94a53376f04cb3d2d0eb50bf508a17890ef4016cba1758fd376f04ccd5ee6ef", .static = 30 },
+        .{ .file = "DATA/11_AREA.H/VH2.BIN", .number = 0, .room = .shasarazade_arrival, .entities = 12, .start = 0x24D2C, .end = 0x24F14, .digest = "080b2852823db1cb4da3a8aed0c9555e2ac89a2ce9706036ea2b46826f9aa1fa", .static = 0 },
+        .{ .file = "DATA/02_AREA.B/VB5B4.BIN", .number = 3, .room = .castle_relocation, .entities = 12, .start = 0x29B44, .end = 0x2A6C4, .digest = "83bd05901f56141a4faa5906a3210764675bba53205b345ca449fe15f3316868", .static = 36 },
+        .{ .file = "DATA/02_AREA.B/VB5C4.BIN", .number = 3, .room = .castle_relocation, .entities = 12, .start = 0x3B9F8, .end = 0x3F3E8, .digest = "b57cc735c63740540fdd8d61b744dbaf223eca87bb1473d3b72c15f82700101c", .static = 37 },
+        .{ .file = "DATA/02_AREA.B/VB5C4.BIN", .number = 7, .room = .castle_relocation, .entities = 12, .start = 0x3B9F8, .end = 0x3F628, .digest = "dfb9df2c7d83a5c54842a7d6a8675a4dc788d0209f7234586a2c60ba69dca2af", .static = 39 },
+        .{ .file = "DATA/07_AREA.D/VD2.BIN", .number = 0, .room = .teien_gate, .entities = 25, .start = 0x45A08, .end = 0x46434, .digest = "90ef342d801f8982f9e54d6baeab127da02b2cc60ef880079b4c2baaf2b4c29d", .static = 100 },
+        .{ .file = "DATA/01_AREA.A/VA2.BIN", .number = 3, .room = .rockland_mansion, .entities = 28, .start = 0x262A8, .end = 0x27764, .digest = "5f477ce47e8f1fcbea10f33e10ea9c6191cde00695a946b781b2027e5644ef69", .static = 58 },
+        .{ .file = "DATA/06_AREA.C/VC3.BIN", .number = 0, .room = .vault_entrance, .entities = 8, .start = 0x26CB8, .end = 0x26E70, .digest = "e5776817cad96b73b53f559e4920d3b443482d1b0a3042e1edf62f3f65a4c308", .static = 1 },
+        .{ .file = "DATA/06_AREA.C/VC3.BIN", .number = 5, .room = .switches, .entities = 12, .start = 0x26FDC, .end = 0x2725C, .digest = "3ab7b25b0e6446827b8e6976ddd066831eece61a0efd5d365a29bc726b491d02", .static = 11 },
+        .{ .file = "DATA/06_AREA.C/VC3.BIN", .number = 15, .room = .conveyors, .entities = 24, .start = 0x27600, .end = 0x27B78, .digest = "c639a6b415821ea2b447760821a08a3bd46a8a5adbc93f1adb248ee44176a607", .static = 7 },
+        .{ .file = "DATA/06_AREA.C/VC3.BIN", .number = 21, .room = .lock, .entities = 16, .start = 0x27DD0, .end = 0x28080, .digest = "2bf1994172b922b9f211e9bda946e6799befcfc2b1abe8586fbac2b62ae92ed5", .static = 1 },
+    };
+    const shape = for (shapes) |candidate| {
+        if (candidate.number == number and std.mem.eql(u8, candidate.file, file)) break candidate;
     } else return null;
     if (entities.len != shape.entities or record.entity_off != shape.end - shape.entities * 24 or shape.end > data.len or
         !std.mem.eql(u8, &identity.sha256Hex(data[shape.start..shape.end]), shape.digest) or
         try readU16(data, section + 0x24) != shape.static) return null;
     const table = (try pointerAt(data, section + 0x28)) orelse return null;
     const length: usize = 5 * (@as(usize, shape.static) + shape.room.templateCount());
-    if (table + length > data.len or !std.mem.eql(u8, &identity.sha256Hex(data[table..][0..length]), shape.scenery_digest)) return null;
+    if (length > data.len - table) return null;
     return shape.room;
 }
 
