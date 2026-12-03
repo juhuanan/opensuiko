@@ -258,15 +258,8 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     if (teo_duel and !try story_scenes.teoDuelSource(data, main_body, spec.number, entries))
         return BlockerTrace.reject(spec.trace, "teo_duel_source");
     const toran_muster = story_scenes.toranMusterRoom(spec.id);
-    if (toran_muster) {
-        const start: usize, const end: usize, const digest: []const u8 = if (std.mem.eql(u8, spec.id, "vb5cg_room_2"))
-            .{ 0x49380, 0x4A350, "c581cdde3a1bb8b7d54f33696986b870255ee920bb9932fe9dacf31043e34eb0" }
-        else
-            .{ 0x48BD4, 0x49CDC, "fed406cc3e5f409b794ee742f966ed3ccca5d004b06bcda563897b44cdcd0ac6" };
-        if (entities.len != 27 or record.entity_off != end - 27 * 24 or data.len < end or
-            !std.mem.eql(u8, &identity.sha256Hex(data[start..end]), digest))
-            return BlockerTrace.reject(spec.trace, "toran_muster_source");
-    }
+    if (toran_muster and entities.len != 27)
+        return BlockerTrace.reject(spec.trace, "toran_muster_source");
     if (std.mem.eql(u8, spec.id, "vz1_room_0")) {
         if (!story_scenes.vz1DelayOnlyRoom(data, main_body, entities)) return BlockerTrace.reject(spec.trace, "vz1_delay_only_source");
         spec.setGraph(.motion, warps[0..entities.len], owners[0..entities.len]);
@@ -692,19 +685,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 staged_actors[actor.entity] = true;
             }
             scene_inits[index] = try allocator.dupe(InitEffect, placements[@as(usize, if (index == 41) 0 else 1)..]);
-            has_scene_init = true;
-            init_presentation = true;
-            continue;
-        }
-        if (toran_muster and index == 25) {
-            const raw = sourceTail(data, entity.stream_offsets[2]);
-            const actor = initializerActor(entities, raw[2]) orelse return false;
-            if (actor != 23 or raw[4] >= width or raw[8] >= height) return false;
-            scene_inits[index] = try allocator.dupe(InitEffect, &.{
-                .{ .actor_axis = .{ .entity = @intCast(actor), .x_axis = true, .cell = raw[4] } },
-                .{ .actor_axis = .{ .entity = @intCast(actor), .x_axis = false, .cell = raw[8] } },
-            });
-            staged_actors[actor] = true;
             has_scene_init = true;
             init_presentation = true;
             continue;

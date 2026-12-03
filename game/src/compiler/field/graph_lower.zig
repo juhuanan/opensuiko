@@ -304,7 +304,6 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const dragon_den_landing = std.mem.startsWith(u8, scene_raw, &.{ 9, 0xDC, 2, 0x11, 0x80, 2, 0x1B, 0, 0x32, 0x80, 4, 2, 0, 4, 5, 0x33 });
     const dragon_recruit = std.mem.startsWith(u8, scene_raw, &.{ 0x0B, 3, 0x12, 0, 55, 0x1C, 0, 3, 0, 2, 0x0C });
     const dragon_door = std.mem.startsWith(u8, scene_raw, &.{ 0x11, 0x80, 0, 0x42, 0x16, 0x0E, 0x0A, 5, 3, 1, 23, 43, 0xFD });
-    // The complete script and constructor block is pinned at admission.
     const toran_muster = motion != null and story_scenes.toranMusterRoom(room);
     const forest_map_room = motion != null and std.mem.eql(u8, room, "vc5_room_0");
     const gregminster_inn = motion != null and std.mem.eql(u8, room, "va1_room_3");
