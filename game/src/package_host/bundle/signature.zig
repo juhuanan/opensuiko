@@ -51,5 +51,5 @@ pub fn sign(allocator: std.mem.Allocator, manifest_bytes: []const u8, key: []con
         .manifest_sha256 = &manifest_hex,
         .value = &mac_hex,
     };
-    return std.json.Stringify.valueAlloc(allocator, envelope, .{});
+    return zon_load.stringifyAlloc(allocator, envelope);
 }

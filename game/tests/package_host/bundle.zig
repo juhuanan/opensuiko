@@ -146,7 +146,7 @@ test "signature fixture verifies and refuses a tampered manifest or MAC" {
 
     const sealed = try signature.sign(allocator, fixture_manifest, vector.key, vector.key_id);
     defer allocator.free(sealed);
-    var round_trip = try signature.parse(allocator, sealed);
+    var round_trip = try @import("zon_load").parseFromSlice(signature.Envelope, allocator, sealed, .{});
     defer round_trip.deinit();
     try signature.verify(&round_trip.value, fixture_manifest, vector.key);
 }
