@@ -108,28 +108,16 @@ test "Counter contact stays pending until HP commits and refuses early acknowled
 }
 
 test "Counter live ordinary miss commits one protected or lethal enemy result and preserves the defender queued turn" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
-    defer actors.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.loadCounter(allocator, .counter);
+    defer fixture.deinit();
     const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
     defer rebound.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
-    var content = parsed.value;
-    var encounter = content.encounters[0];
-    encounter.enemies = &.{ "bonbon", "red_soldier_ant" };
-    encounter.enemy_rows = &.{ .front, .front };
-    encounter.source_slots = null;
-    encounter.positions = &.{ .{ .x = -100, .y = 20, .z = 0 }, .{ .x = -140, .y = -20, .z = 0 } };
-    content.encounters = @as(*const [1]battle.Encounter, &encounter);
+    var content = fixture.content.value;
+    const encounters = [_]battle.Encounter{battle_fixtures.frontPair(content.encounters[0], &.{ "bonbon", "red_soldier_ant" })};
+    content.encounters = &encounters;
     for (0..4) |scenario| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content, items.value, &members, 17);
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try fixture.start(content, &members, 17);
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.acted[0] = false;
@@ -230,62 +218,64 @@ test "Counter live eligibility preserves source slot weapon Defend rune and rand
     const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
     defer actors.deinit();
     var content = parsed.value;
-    var encounter = content.encounters[0];
     var enemy_ids = [_][]const u8{ "red_soldier_ant", "red_soldier_ant" };
-    encounter.enemies = &enemy_ids;
-    encounter.enemy_rows = &.{ .front, .front };
-    encounter.source_slots = null;
-    encounter.positions = &.{ .{ .x = -100, .y = 20, .z = 0 }, .{ .x = -140, .y = -20, .z = 0 } };
-    content.encounters = @as(*const [1]battle.Encounter, &encounter);
+    const encounters = [_]battle.Encounter{battle_fixtures.frontPair(content.encounters[0], &enemy_ids)};
+    content.encounters = &encounters;
     const profiles = try allocator.dupe(battle.Profile, content.party);
     defer allocator.free(profiles);
     content.party = profiles;
-    for (0..8) |scenario| {
+    const Case = struct {
+        defend: bool = false,
+        rune: bool = false,
+        range: @FieldType(battle.Profile, "weapon_range") = .medium,
+        attacker: usize = 1,
+        enemy: []const u8 = "red_soldier_ant",
+        roll: u15 = 0,
+        available: ?bool,
+        draws: usize = 0,
+    };
+    for ([_]Case{
+        .{ .defend = true, .available = true },
+        .{ .available = false, .draws = 1 },
+        .{ .roll = 1, .available = true, .draws = 1 },
+        .{ .rune = true, .available = true },
+        .{ .rune = true, .range = .long, .available = false },
+        .{ .defend = true, .attacker = 0, .available = false },
+        .{ .defend = true, .enemy = "bonbon", .available = false },
+        .{ .defend = true, .range = null, .available = null },
+    }) |case| {
         profiles[0].weapon_range = .medium;
         enemy_ids[1] = "red_soldier_ant";
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(content, items.value, &members, 17);
         try combat.attachUniteActors(&actors.value);
-        combat.actions[0] = if (scenario == 0 or scenario == 5 or scenario == 6 or scenario == 7) .defend else .{ .attack = 0 };
-        if (scenario == 3 or scenario == 4) combat.characterMut(0).rune = for (content.systems.?.runes, 0..) |rune, index| {
+        combat.actions[0] = if (case.defend) .defend else .{ .attack = 0 };
+        if (case.rune) combat.characterMut(0).rune = for (content.systems.?.runes, 0..) |rune, index| {
             if (std.mem.eql(u8, rune.id, "counter")) break index;
         } else return error.MissingCounterRune;
-        if (scenario == 4) profiles[0].weapon_range = .long;
-        if (scenario == 6) enemy_ids[1] = "bonbon";
-        if (scenario == 7) profiles[0].weapon_range = null;
-        const values = [_]u15{if (scenario == 2) 1 else 0};
+        profiles[0].weapon_range = case.range;
+        enemy_ids[1] = case.enemy;
+        const values = [_]u15{case.roll};
         var draws = battle.systems.Draws{ .values = &values };
         combat.replay_draws = &draws;
-        const attacker = combat.partyCount() + @as(usize, if (scenario == 5) 0 else 1);
-        if (scenario == 7) {
+        const attacker = combat.partyCount() + case.attacker;
+        if (case.available == null) {
             try std.testing.expectError(error.MissingCounterWeaponRange, combat.counterAvailable(attacker, 0));
         } else {
-            try std.testing.expectEqual(scenario == 0 or scenario == 2 or scenario == 3, try combat.counterAvailable(attacker, 0));
+            try std.testing.expectEqual(case.available.?, try combat.counterAvailable(attacker, 0));
         }
-        try std.testing.expectEqual(@as(usize, if (scenario == 1 or scenario == 2) 1 else 0), draws.cursor);
+        try std.testing.expectEqual(case.draws, draws.cursor);
     }
 }
 
 test "Counter live starts through ordinary journey enemy selection and finishes the queued round" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
-    defer actors.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
-    var content = parsed.value;
-    var encounter = content.encounters[0];
-    encounter.enemies = &.{ "bonbon", "red_soldier_ant" };
-    encounter.enemy_rows = &.{ .front, .front };
-    encounter.source_slots = null;
-    encounter.positions = &.{ .{ .x = -100, .y = 20, .z = 0 }, .{ .x = -140, .y = -20, .z = 0 } };
-    content.encounters = @as(*const [1]battle.Encounter, &encounter);
+    const fixture = try battle_fixtures.JourneyBattle.loadCounter(allocator, .counter);
+    defer fixture.deinit();
+    var content = fixture.content.value;
+    const encounters = [_]battle.Encounter{battle_fixtures.frontPair(content.encounters[0], &.{ "bonbon", "red_soldier_ant" })};
+    content.encounters = &encounters;
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(content, items.value, &members, 17);
-    try combat.attachUniteActors(&actors.value);
-    try combat.attachSpellScenes(&scenes.value);
+    var combat = try fixture.start(content, &members, 17);
     combat.phase = .resolving;
     combat.acted = @splat(true);
     const attacker = combat.partyCount() + 1;
@@ -325,25 +315,13 @@ test "Counter live starts through ordinary journey enemy selection and finishes 
 }
 
 test "Counter and physical rune simultaneous callbacks consume variance in actor order" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
-    defer actors.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
-    var content = parsed.value;
-    var encounter = content.encounters[0];
-    encounter.enemies = &.{ "bonbon", "red_soldier_ant" };
-    encounter.enemy_rows = &.{ .front, .front };
-    encounter.source_slots = null;
-    encounter.positions = &.{ .{ .x = -100, .y = 20, .z = 0 }, .{ .x = -140, .y = -20, .z = 0 } };
-    content.encounters = @as(*const [1]battle.Encounter, &encounter);
+    const fixture = try battle_fixtures.JourneyBattle.loadCounter(allocator, .counter);
+    defer fixture.deinit();
+    var content = fixture.content.value;
+    const encounters = [_]battle.Encounter{battle_fixtures.frontPair(content.encounters[0], &.{ "bonbon", "red_soldier_ant" })};
+    content.encounters = &encounters;
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(content, items.value, &members, 17);
-    try combat.attachUniteActors(&actors.value);
-    try combat.attachSpellScenes(&scenes.value);
+    var combat = try fixture.start(content, &members, 17);
     combat.enemy_hp = @splat(5000);
     const recipient = combat.partyCount();
     const attacker = recipient + 1;

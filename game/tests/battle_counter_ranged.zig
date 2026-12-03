@@ -94,7 +94,26 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
     scene_packet.unite_impacts = impacts;
     scene_packet.schema = "suikoden-spell-scenes/46";
     const bundle = host.Bundle{ .schema = "suikoden-unite-actors/21", .programs = ranged.value.programs, .animations = ranged.value.animations, .unites = &.{}, .counter = .{ .defenders = &.{}, .enemies = &.{}, .ranged = .{ .attackers = ranged.value.bindings, .dodges = ranged.value.dodges, .critical_camera = ranged.value.critical_camera } } };
-    for ([_][]const u8{ "cleo", "ted", "juppo" }) |name| for (0..10) |scenario| for ([_]bool{ false, true }) |coordinated| {
+    const Case = struct {
+        id: enum { fire_weakness, miss, protected, knockout, critical, repeat_hit, miss_then_hit, hit_then_miss, retarget, no_target },
+        rolls: []const u15,
+        hits: usize,
+        projectiles: usize,
+        double_beat: bool = false,
+    };
+    const cases = [_]Case{
+        .{ .id = .fire_weakness, .rolls = &.{ 0, 99, 24 }, .hits = 1, .projectiles = 1 },
+        .{ .id = .miss, .rolls = &.{ 99, 99, 24 }, .hits = 0, .projectiles = 1 },
+        .{ .id = .protected, .rolls = &.{ 0, 99, 24 }, .hits = 0, .projectiles = 1 },
+        .{ .id = .knockout, .rolls = &.{ 0, 99, 24 }, .hits = 1, .projectiles = 1 },
+        .{ .id = .critical, .rolls = &.{ 0, 0, 24 }, .hits = 1, .projectiles = 1 },
+        .{ .id = .repeat_hit, .rolls = &.{ 0, 99, 24, 0, 99, 24 }, .hits = 2, .projectiles = 2, .double_beat = true },
+        .{ .id = .miss_then_hit, .rolls = &.{ 99, 0, 99, 24 }, .hits = 1, .projectiles = 2, .double_beat = true },
+        .{ .id = .hit_then_miss, .rolls = &.{ 0, 99, 24, 99 }, .hits = 1, .projectiles = 2, .double_beat = true },
+        .{ .id = .retarget, .rolls = &.{ 0, 99, 24, 0, 99, 24 }, .hits = 2, .projectiles = 2, .double_beat = true },
+        .{ .id = .no_target, .rolls = &.{ 0, 99, 24 }, .hits = 1, .projectiles = 1, .double_beat = true },
+    };
+    for ([_][]const u8{ "cleo", "ted", "juppo" }) |name| for (cases) |case| for ([_]bool{ false, true }) |coordinated| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(content.value, items.value, &members, 17);
         var profiles = try allocator.dupe(battle.Profile, content.value.party);
@@ -105,7 +124,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
         var encounters = try allocator.dupe(battle.Encounter, content.value.encounters);
         defer allocator.free(encounters);
         encounters[0].enemies = &.{"crow"};
-        if (scenario == 8) {
+        if (case.id == .retarget) {
             encounters[0].enemies = &.{ "crow", "crow" };
             encounters[0].positions = &.{ .{ .x = -100, .y = 0, .z = 0 }, .{ .x = -160, .y = 0, .z = 0 } };
             encounters[0].enemy_rows = null;
@@ -116,7 +135,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
         defer allocator.free(enemies);
         for (enemies) |*enemy| if (std.mem.eql(u8, enemy.id, "crow")) {
             enemy.max_hp = 5000;
-            if (scenario == 0) enemy.affinities = .{ .fire = .weak };
+            if (case.id == .fire_weakness) enemy.affinities = .{ .fire = .weak };
         };
         combat.content.enemies = enemies;
         const piece = [_]battle.Pose{profiles[0].sprite};
@@ -129,7 +148,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
         const graphics = [_]battle.UniteGraphic{ .{ .id = name, .poses = owner_poses }, .{ .id = "crow", .poses = target_poses } };
         combat.content.unite_graphics = &graphics;
         combat.startEncounter();
-        if (scenario == 0) combat.characterMut(0).extra = .{ .member_id = combat.progress.party.at(0).id, .weapon_element = .fire, .weapon_fragments = .{ 3, 0, 0, 0, 0 } };
+        if (case.id == .fire_weakness) combat.characterMut(0).extra = .{ .member_id = combat.progress.party.at(0).id, .weapon_element = .fire, .weapon_fragments = .{ 3, 0, 0, 0, 0 } };
         combat.unite_actors = &bundle;
         try combat.attachSpellScenes(&scene_packet);
         combat.phase = .resolving;
@@ -137,27 +156,16 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
         combat.acted[0] = false;
         combat.actions[0] = .{ .attack = 0 };
         if (coordinated) combat.coordinator = .{ .stage = .dispatch, .current_actor = 0 };
-        if (scenario >= 5) combat.characterMut(0).rune = for (combat.content.systems.?.runes, 0..) |rune, index| {
+        if (case.double_beat) combat.characterMut(0).rune = for (combat.content.systems.?.runes, 0..) |rune, index| {
             if (std.mem.eql(u8, rune.id, "double-beat")) break index;
         } else return error.MissingRune;
-        if (scenario == 2) combat.protection[combat.partyCount()] = 1;
-        if (scenario == 3 or scenario >= 8) combat.enemy_hp[0] = 1;
+        if (case.id == .protected) combat.protection[combat.partyCount()] = 1;
+        if (case.id == .knockout or case.id == .retarget or case.id == .no_target) combat.enemy_hp[0] = 1;
         const before_hp = combat.enemy_hp[0];
         var values: [256]u15 = @splat(99);
         const offset: usize = @intFromBool(!coordinated);
         values[0] = 0;
-        values[offset] = if (scenario == 1 or scenario == 6) 99 else 0;
-        values[offset + 1] = if (scenario == 4) 0 else 99;
-        values[offset + 2] = 24;
-        if (scenario == 5 or scenario == 8) {
-            values[offset + 3] = 0;
-            values[offset + 4] = 99;
-            values[offset + 5] = 24;
-        } else if (scenario == 6) {
-            values[offset + 1] = 0;
-            values[offset + 2] = 99;
-            values[offset + 3] = 24;
-        } else if (scenario == 7) values[offset + 3] = 99;
+        @memcpy(values[offset..][0..case.rolls.len], case.rolls);
         var draws = battle.systems.Draws{ .values = &values };
         var projectile = false;
         var projectile_live = false;
@@ -165,7 +173,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
         var reaction = false;
         var hit_count: usize = 0;
         var previous_hp = before_hp;
-        var previous_second_hp: u16 = if (scenario == 8) combat.enemy_hp[1] else 0;
+        var previous_second_hp: u16 = if (case.id == .retarget) combat.enemy_hp[1] else 0;
         var rolled_back = false;
         var repeat_rollback = false;
         var repeat_origin: ?[3]i32 = null;
@@ -175,7 +183,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
         var critical_impact = false;
         var critical_white = false;
         for (0..500) |_| {
-            if (scenario == 0 and !rolled_back) for (combat.unite_vm.counter_actions) |maybe| if (maybe) |playback| {
+            if (case.id == .fire_weakness and !rolled_back) for (combat.unite_vm.counter_actions) |maybe| if (maybe) |playback| {
                 if (playback.action == null or playback.action.?.stage != .approach or combat.unite_vm.actors[0].signals & 2 == 0) continue;
                 const before = combat.unite_vm;
                 const cursor = draws.cursor;
@@ -188,7 +196,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
                 rolled_back = true;
                 break;
             };
-            if (scenario == 5 and !repeat_rollback) for (combat.unite_vm.counter_actions) |maybe| if (maybe) |playback| {
+            if (case.id == .repeat_hit and !repeat_rollback) for (combat.unite_vm.counter_actions) |maybe| if (maybe) |playback| {
                 const target = combat.partyCount();
                 if (playback.action == null or playback.action.?.stage != .hurt or combat.unite_vm.actors[0].signals & 4 == 0 or combat.coordinatorLocked(target) or combat.unite_vm.ownsActor(target)) continue;
                 repeat_origin = combat.unite_vm.actors[0].position_q12;
@@ -206,7 +214,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
                 break;
             };
             try combat.tickReplay(.{}, &draws);
-            if (scenario == 4) {
+            if (case.id == .critical) {
                 if (combat.actor_camera) |camera_state| {
                     if (!critical_camera) {
                         const anchor = battle.layout.worldPosition(&combat, combat.partyCount());
@@ -225,7 +233,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
                 const recipient = combat.unite_vm.actors[combat.partyCount()];
                 if (recipient.palette == .shared and recipient.palette.shared == 0) critical_white = true;
             }
-            if (scenario == 9 and combat.enemy_hp[0] == 0 and combat.double_beat_pending[0]) retained_no_target = true;
+            if (case.id == .no_target and combat.enemy_hp[0] == 0 and combat.double_beat_pending[0]) retained_no_target = true;
             if (repeat_rollback and !combat.double_beat_pending[0] and !origin_verified) {
                 try std.testing.expectEqualDeep(repeat_origin.?, combat.unite_vm.actors[0].position_q12);
                 origin_verified = true;
@@ -241,37 +249,37 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
                 hit_count += 1;
                 previous_hp = combat.enemy_hp[0];
             }
-            if (scenario == 8 and combat.enemy_hp[1] != previous_second_hp) {
+            if (case.id == .retarget and combat.enemy_hp[1] != previous_second_hp) {
                 hit_count += 1;
                 previous_second_hp = combat.enemy_hp[1];
             }
             if (combat.phase != .resolving) break;
         }
-        if (!projectile or !reaction or combat.unite_vm.hasActors()) std.debug.print("ranged {s} scenario={d} coordinated={} phase={s} projectile={} reaction={} actors={} active={any} counter={any} clock={any}\n", .{ name, scenario, coordinated, @tagName(combat.phase), projectile, reaction, combat.unite_vm.hasActors(), combat.active, combat.unite_vm.counter_actions, combat.coordinator });
+        if (!projectile or !reaction or combat.unite_vm.hasActors()) std.debug.print("ranged {s} case={s} coordinated={} phase={s} projectile={} reaction={} actors={} active={any} counter={any} clock={any}\n", .{ name, @tagName(case.id), coordinated, @tagName(combat.phase), projectile, reaction, combat.unite_vm.hasActors(), combat.active, combat.unite_vm.counter_actions, combat.coordinator });
         try std.testing.expect(projectile and reaction and !combat.unite_vm.hasActors());
-        try std.testing.expectEqual(scenario == 0, rolled_back);
-        try std.testing.expectEqual(scenario == 5, repeat_rollback);
-        try std.testing.expectEqual(scenario == 5, origin_verified);
-        try std.testing.expectEqual(scenario == 9, retained_no_target);
-        try std.testing.expectEqual(scenario == 4, critical_camera);
-        try std.testing.expectEqual(scenario == 4, critical_impact);
-        try std.testing.expectEqual(scenario == 4, critical_white);
-        try std.testing.expectEqual(@as(usize, if (scenario == 5 or scenario == 8) 2 else if (scenario == 1 or scenario == 2) 0 else 1), hit_count);
-        try std.testing.expectEqual(@as(usize, if (scenario >= 5 and scenario <= 8) 2 else 1), projectile_births);
-        if (scenario >= 5 and scenario <= 8) try std.testing.expect(!combat.double_beat_pending[0]);
-        if (scenario == 3 or scenario == 9) {
+        try std.testing.expectEqual(case.id == .fire_weakness, rolled_back);
+        try std.testing.expectEqual(case.id == .repeat_hit, repeat_rollback);
+        try std.testing.expectEqual(case.id == .repeat_hit, origin_verified);
+        try std.testing.expectEqual(case.id == .no_target, retained_no_target);
+        try std.testing.expectEqual(case.id == .critical, critical_camera);
+        try std.testing.expectEqual(case.id == .critical, critical_impact);
+        try std.testing.expectEqual(case.id == .critical, critical_white);
+        try std.testing.expectEqual(case.hits, hit_count);
+        try std.testing.expectEqual(case.projectiles, projectile_births);
+        if (case.projectiles == 2) try std.testing.expect(!combat.double_beat_pending[0]);
+        if (case.id == .knockout or case.id == .no_target) {
             try std.testing.expectEqual(@as(u16, 0), combat.enemy_hp[0]);
             try std.testing.expect(combat.phase == .victory);
         } else {
-            if (combat.phase != .battle_menu) std.debug.print("ranged {s} scenario={d} coordinated={} phase={s} hp={d} actors={any} active={any} draws={d}\n", .{ name, scenario, coordinated, @tagName(combat.phase), combat.enemy_hp[0], combat.unite_vm.hasActors(), combat.active, draws.cursor });
+            if (combat.phase != .battle_menu) std.debug.print("ranged {s} case={s} coordinated={} phase={s} hp={d} actors={any} active={any} draws={d}\n", .{ name, @tagName(case.id), coordinated, @tagName(combat.phase), combat.enemy_hp[0], combat.unite_vm.hasActors(), combat.active, draws.cursor });
             try std.testing.expect(combat.phase == .battle_menu);
-            if (scenario == 1 or scenario == 2) try std.testing.expectEqual(before_hp, combat.enemy_hp[0]);
-            if (scenario == 0) {
+            if (case.id == .miss or case.id == .protected) try std.testing.expectEqual(before_hp, combat.enemy_hp[0]);
+            if (case.id == .fire_weakness) {
                 const raw = battle.physicalDamage(combat.stats(0).attack, combat.stats(combat.partyCount()).defense, 24, false);
                 const weakness = raw + raw / 2;
                 try std.testing.expectEqual(weakness + (weakness / 20) * 3, @as(u32, before_hp - combat.enemy_hp[0]));
             }
-            if (scenario == 4) try std.testing.expectEqual(battle.physicalDamage(combat.stats(0).attack, combat.stats(combat.partyCount()).defense, 24, false) * 3, @as(u32, before_hp - combat.enemy_hp[0]));
+            if (case.id == .critical) try std.testing.expectEqual(battle.physicalDamage(combat.stats(0).attack, combat.stats(combat.partyCount()).defense, 24, false) * 3, @as(u32, before_hp - combat.enemy_hp[0]));
         }
     };
 }

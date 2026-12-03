@@ -30,16 +30,10 @@ test "Parry bundles preserve legacy counter identities and require the new role 
 }
 
 test "Parry completes a queued party turn and Kobold counters through its own selected enemy policy" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/parry_battle.json"));
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
-    defer bundle.deinit();
-    const scenes = try battle_fixtures.loadParrySpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.loadCounter(allocator, .parry);
+    defer fixture.deinit();
     for (0..2) |scenario| {
-        var content = parsed.value;
+        var content = fixture.content.value;
         var encounter = content.encounters[0];
         if (scenario == 1) {
             encounter.enemies = &.{ "bonbon", "kobold_type_1" };
@@ -48,9 +42,7 @@ test "Parry completes a queued party turn and Kobold counters through its own se
             content.encounters = @as(*const [1]battle.Encounter, &encounter);
         }
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content, items.value, &members, 17);
-        try combat.attachUniteActors(&bundle.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try fixture.start(content, &members, 17);
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.progress.party.at(0).max_hp = 5000;
@@ -141,21 +133,13 @@ test "Parry source programs complete for all 58 melee attackers through the shar
 }
 
 test "Parry live party hurt protection KO Buddha and Double-Beat preserve source ownership and rollback" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/parry_battle.json"));
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
-    defer actors.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.loadCounter(allocator, .parry);
+    defer fixture.deinit();
     const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
     defer rebound.deinit();
-    const scenes = try battle_fixtures.loadParrySpellScenesAlloc(allocator);
-    defer scenes.deinit();
     for (0..6) |scenario| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(parsed.value, items.value, &members, 17);
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try fixture.start(fixture.content.value, &members, 17);
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions[0] = .{ .attack = 0 };
@@ -290,25 +274,13 @@ test "Parry live party hurt protection KO Buddha and Double-Beat preserve source
 }
 
 test "Parry and physical rune simultaneous contacts restore party HP after a later exhausted draw" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/parry_battle.json"));
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
-    defer actors.deinit();
-    const scenes = try battle_fixtures.loadParrySpellScenesAlloc(allocator);
-    defer scenes.deinit();
-    var content = parsed.value;
-    var encounter = content.encounters[0];
-    encounter.enemies = &.{ "kobold_type_1", "bonbon" };
-    encounter.enemy_rows = &.{ .front, .front };
-    encounter.source_slots = null;
-    encounter.positions = &.{ .{ .x = -100, .y = 20, .z = 0 }, .{ .x = -140, .y = -20, .z = 0 } };
-    content.encounters = @as(*const [1]battle.Encounter, &encounter);
+    const fixture = try battle_fixtures.JourneyBattle.loadCounter(allocator, .parry);
+    defer fixture.deinit();
+    var content = fixture.content.value;
+    const encounters = [_]battle.Encounter{battle_fixtures.frontPair(content.encounters[0], &.{ "kobold_type_1", "bonbon" })};
+    content.encounters = &encounters;
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(content, items.value, &members, 17);
-    try combat.attachUniteActors(&actors.value);
-    try combat.attachSpellScenes(&scenes.value);
+    var combat = try fixture.start(content, &members, 17);
     combat.enemy_hp = @splat(5000);
     combat.progress.party.at(0).max_hp = 5000;
     combat.progress.party.at(0).hp = 5000;

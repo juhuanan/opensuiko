@@ -133,13 +133,31 @@ pub const JourneyBattle = struct {
     scenes: battle.spell_scene.ParsedPacket,
 
     pub fn load(allocator: std.mem.Allocator) !JourneyBattle {
-        const content = try loadUnitesBattleAlloc(allocator);
+        return loadPackets(allocator, "journey_unites_battle.json", "journey_unites_actor_library.json", "spell_scene_library.json");
+    }
+
+    pub fn loadCounter(allocator: std.mem.Allocator, kind: enum { counter, parry }) !JourneyBattle {
+        return switch (kind) {
+            .counter => loadPackets(allocator, "journey_battle.json", "battle_counter_library.json", "spell_scene_library.json"),
+            .parry => loadPackets(allocator, "parry_battle.json", "battle_parry_library.json", "parry_spell_scene_library.json"),
+        };
+    }
+
+    fn loadPackets(allocator: std.mem.Allocator, comptime content_file: []const u8, comptime actor_file: []const u8, comptime scene_file: []const u8) !JourneyBattle {
+        const content = try battle.load(allocator, @embedFile("fixtures/" ++ content_file));
         errdefer content.deinit();
         const items = try field.items.load(allocator, field.items.zon);
         errdefer items.deinit();
-        const actors = try loadUnitesActorsAlloc(allocator);
+        const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/" ++ actor_file));
         errdefer actors.deinit();
-        return .{ .content = content, .items = items, .actors = actors, .scenes = try loadSpellScenesAlloc(allocator) };
+        return .{ .content = content, .items = items, .actors = actors, .scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/" ++ scene_file)) };
+    }
+
+    pub fn start(self: *const JourneyBattle, content: battle.Content, members: *[6]battle.Member, seed: u64) !battle.State {
+        var combat = try battle.State.init(content, self.items.value, members, seed);
+        try combat.attachUniteActors(&self.actors.value);
+        try combat.attachSpellScenes(&self.scenes.value);
+        return combat;
     }
 
     pub fn deinit(self: JourneyBattle) void {
@@ -149,6 +167,15 @@ pub const JourneyBattle = struct {
         self.content.deinit();
     }
 };
+
+pub fn frontPair(base: battle.Encounter, enemies: *const [2][]const u8) battle.Encounter {
+    var encounter = base;
+    encounter.enemies = enemies;
+    encounter.enemy_rows = &.{ .front, .front };
+    encounter.source_slots = null;
+    encounter.positions = &.{ .{ .x = -100, .y = 20, .z = 0 }, .{ .x = -140, .y = -20, .z = 0 } };
+    return encounter;
+}
 
 pub fn startEncounter(combat: *battle.State, id: []const u8) !void {
     combat.encounter = for (combat.content.encounters, 0..) |entry, index| {

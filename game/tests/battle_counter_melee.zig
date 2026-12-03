@@ -178,14 +178,29 @@ test "Ant special source attack and recipient complete for all party resources" 
     }
 }
 
+const Contact = enum { hit, protected, miss, knockout, revive };
+
+fn expectContactRollback(combat: *battle.State, members: *const [6]battle.Member, draws: *battle.systems.Draws) !void {
+    const before_members = members.*;
+    const before_vm = combat.unite_vm;
+    const before_effect = combat.active;
+    const cursor = draws.cursor;
+    const values = draws.values;
+    draws.values = values[0..cursor];
+    defer draws.values = values;
+    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, draws));
+    try std.testing.expectEqualDeep(before_members, members.*);
+    try std.testing.expectEqualDeep(before_vm, combat.unite_vm);
+    try std.testing.expectEqualDeep(before_effect, combat.active);
+    try std.testing.expectEqual(cursor, draws.cursor);
+}
+
 test "BonBon journey source attack handles hit miss and protection" {
     const fixture = try battle_fixtures.JourneyBattle.load(allocator);
     defer fixture.deinit();
-    for (0..3) |scenario| {
+    for ([_]Contact{ .hit, .protected, .miss }) |contact| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
-        try combat.attachUniteActors(&fixture.actors.value);
-        try combat.attachSpellScenes(&fixture.scenes.value);
+        var combat = try fixture.start(fixture.content.value, &members, 17);
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
@@ -193,13 +208,13 @@ test "BonBon journey source attack handles hit miss and protection" {
         combat.progress.party.at(0).inventory.slots = @splat(null);
         combat.progress.party.at(0).max_hp = 5000;
         combat.progress.party.at(0).hp = 5000;
-        if (scenario == 1) combat.protection[0] = 2;
+        if (contact == .protected) combat.protection[0] = 2;
         const enemy = combat.partyCount();
         combat.acted[enemy] = false;
         var values: [128]u15 = @splat(12345);
         values[0] = 0;
         values[1] = 99;
-        values[2] = if (scenario == 2) 99 else 0;
+        values[2] = if (contact == .miss) 99 else 0;
         values[3] = 24;
         var draws = battle.systems.Draws{ .values = &values };
         try combat.tickReplay(.{}, &draws);
@@ -211,17 +226,8 @@ test "BonBon journey source attack handles hit miss and protection" {
         var moved = false;
         for (0..700) |_| {
             for (combat.unite_vm.counter_actions) |maybe| if (maybe) |playback| {
-                if (playback.action == null or rollback or playback.action.?.stage != .approach or combat.unite_vm.actors[enemy].signals & 2 == 0 or scenario == 2) continue;
-                const before = combat;
-                const before_member = combat.progress.party.at(0).*;
-                const cursor = draws.cursor;
-                draws.values = values[0..cursor];
-                try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-                try std.testing.expectEqualDeep(before_member, combat.progress.party.at(0).*);
-                try std.testing.expectEqualDeep(before.unite_vm, combat.unite_vm);
-                try std.testing.expectEqualDeep(before.active, combat.active);
-                try std.testing.expectEqual(cursor, draws.cursor);
-                draws.values = &values;
+                if (playback.action == null or rollback or playback.action.?.stage != .approach or combat.unite_vm.actors[enemy].signals & 2 == 0 or contact == .miss) continue;
+                try expectContactRollback(&combat, &members, &draws);
                 rollback = true;
             };
             try combat.tickReplay(.{}, &draws);
@@ -245,12 +251,12 @@ test "BonBon journey source attack handles hit miss and protection" {
             if (combat.phase != .resolving) break;
         }
         try std.testing.expect(moved and combat.phase == .battle_menu and !combat.unite_vm.hasActors());
-        try std.testing.expectEqual(scenario == 2, saw_miss_feedback);
-        try std.testing.expectEqual(scenario != 2, rollback);
-        try std.testing.expectEqual(scenario != 2, saw_white);
+        try std.testing.expectEqual(contact == .miss, saw_miss_feedback);
+        try std.testing.expectEqual(contact != .miss, rollback);
+        try std.testing.expectEqual(contact != .miss, saw_white);
         const amount: u16 = @intCast(battle.physicalDamage(combat.stats(enemy).attack, combat.stats(0).defense, 24, true));
-        try std.testing.expectEqual(@as(u16, if (scenario == 0) 5000 - amount else 5000), combat.hp(0));
-        try std.testing.expectEqual(@as(usize, if (scenario == 2) 3 else 4), draws.cursor);
+        try std.testing.expectEqual(@as(u16, if (contact == .hit) 5000 - amount else 5000), combat.hp(0));
+        try std.testing.expectEqual(@as(usize, if (contact == .miss) 3 else 4), draws.cursor);
     }
 }
 
@@ -264,7 +270,7 @@ test "Wild boar journey source attack retains queued items damage protection mis
     legacy.schema = "suikoden-spell-scenes/50";
     try std.testing.expectError(error.InvalidSpellScenes, legacy.validate(4096, 4096));
     var cases: usize = 0;
-    for ([_]?field.items.Id{ null, .medicine, .mega_medicine, .antitoxin, .needle }) |queued_item| for ([_]bool{ false, true }) |low_hp| for ([_]bool{ false, true }) |party_first| for (0..4) |scenario| {
+    for ([_]?field.items.Id{ null, .medicine, .mega_medicine, .antitoxin, .needle }) |queued_item| for ([_]bool{ false, true }) |low_hp| for ([_]bool{ false, true }) |party_first| for ([_]Contact{ .hit, .protected, .miss, .knockout }) |contact| {
         if (queued_item == null and (low_hp or party_first)) continue;
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
@@ -279,8 +285,8 @@ test "Wild boar journey source attack retains queued items damage protection mis
         combat.actions = @splat(.defend);
         for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.progress.party.at(0).inventory.slots = @splat(null);
-        const initial_hp: u16 = if (scenario == 3) 1 else if (queued_item != null) (if (low_hp) @as(u16, 1000) else 2500) else 5000;
-        combat.progress.party.at(0).max_hp = if (scenario == 3) 1 else 5000;
+        const initial_hp: u16 = if (contact == .knockout) 1 else if (queued_item != null) (if (low_hp) @as(u16, 1000) else 2500) else 5000;
+        combat.progress.party.at(0).max_hp = if (contact == .knockout) 1 else 5000;
         combat.progress.party.at(0).hp = initial_hp;
         if (queued_item) |id| {
             combat.actions[1] = .{ .item = .{ .slot = 0, .target = 0, .id = id } };
@@ -298,7 +304,7 @@ test "Wild boar journey source attack retains queued items damage protection mis
             }
             try combat.swapFormation(1, 3);
         }
-        if (scenario == 1) {
+        if (contact == .protected) {
             combat.protection[0] = 2;
             combat.protection[1] = 2;
         }
@@ -308,23 +314,23 @@ test "Wild boar journey source attack retains queued items damage protection mis
         var values: [128]u15 = @splat(24);
         values[0] = 0;
         values[1] = 99;
-        values[2] = if (scenario == 2) 99 else 0;
+        values[2] = if (contact == .miss) 99 else 0;
         values[3] = 24;
         if (queued_item != null) {
             values[1] = 9; // The equal-speed boar wins priority over Gremio.
             values[2] = 99;
-            values[3] = if (scenario == 2) 99 else 0;
+            values[3] = if (contact == .miss) 99 else 0;
         }
         if (party_first) {
             values[0] = 9;
             values[1] = 0;
             values[2] = 0; // Next enemy priority, before its locked-target wait.
             values[3] = 99;
-            values[4] = if (scenario == 2) 99 else 0;
+            values[4] = if (contact == .miss) 99 else 0;
         }
-        const healing: u16 = if (queued_item != null and scenario != 1 and scenario != 3) fixture.items.value.consumable(queued_item.?).?.heal_hp else 0;
+        const healing: u16 = if (queued_item != null and contact != .protected and contact != .knockout) fixture.items.value.consumable(queued_item.?).?.heal_hp else 0;
         const hp_at_attack = initial_hp + @as(u16, if (party_first) healing else 0);
-        const guard: ?u8 = if (queued_item != null and scenario < 2 and hp_at_attack < combat.progress.party.at(0).max_hp / 4) 1 else null;
+        const guard: ?u8 = if (queued_item != null and (contact == .hit or contact == .protected) and hp_at_attack < combat.progress.party.at(0).max_hp / 4) 1 else null;
         const victim = guard orelse 0;
         var draws = battle.systems.Draws{ .values = &values };
         const initial_guard_hp = combat.hp(1);
@@ -341,17 +347,8 @@ test "Wild boar journey source attack retains queued items damage protection mis
             for (combat.unite_vm.counter_actions) |maybe| if (maybe) |playback| {
                 attack_started = true;
                 try std.testing.expectEqual(guard, playback.guard);
-                if (playback.action == null or rollback or playback.action.?.stage != .approach or combat.unite_vm.actors[enemy].signals & 2 == 0 or scenario == 2) continue;
-                const before = combat;
-                const before_members = members;
-                const cursor = draws.cursor;
-                draws.values = values[0..cursor];
-                try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-                try std.testing.expectEqualDeep(before_members, members);
-                try std.testing.expectEqualDeep(before.unite_vm, combat.unite_vm);
-                try std.testing.expectEqualDeep(before.active, combat.active);
-                try std.testing.expectEqual(cursor, draws.cursor);
-                draws.values = &values;
+                if (playback.action == null or rollback or playback.action.?.stage != .approach or combat.unite_vm.actors[enemy].signals & 2 == 0 or contact == .miss) continue;
+                try expectContactRollback(&combat, &members, &draws);
                 rollback = true;
             };
             try combat.tickReplay(.{}, &draws);
@@ -375,27 +372,27 @@ test "Wild boar journey source attack retains queued items damage protection mis
             if (combat.phase != .resolving) break;
         }
         try std.testing.expect(attack_started and moved and combat.phase == .battle_menu and !combat.unite_vm.hasActors());
-        try std.testing.expectEqual(scenario != 2, rollback);
-        try std.testing.expectEqual(scenario != 2, saw_spin);
+        try std.testing.expectEqual(contact != .miss, rollback);
+        try std.testing.expectEqual(contact != .miss, saw_spin);
         const amount: u16 = @intCast(battle.physicalDamage(combat.stats(enemy).attack, combat.stats(0).defense, 24, true));
-        const damage: u16 = if (scenario == 0 and guard == null) amount else 0;
-        try std.testing.expectEqual(@as(u16, if (scenario == 3) 0 else initial_hp - damage + healing), combat.hp(0));
-        try std.testing.expectEqual(@as(usize, if (scenario == 2) 3 else 4) + @as(usize, if (queued_item != null) 2 else 0), draws.cursor);
+        const damage: u16 = if (contact == .hit and guard == null) amount else 0;
+        try std.testing.expectEqual(@as(u16, if (contact == .knockout) 0 else initial_hp - damage + healing), combat.hp(0));
+        try std.testing.expectEqual(@as(usize, if (contact == .miss) 3 else 4) + @as(usize, if (queued_item != null) 2 else 0), draws.cursor);
         if (queued_item) |id| {
-            const guard_damage: u16 = if (guard != null and scenario == 0) @intCast(battle.physicalDamage(combat.stats(enemy).attack, combat.stats(1).defense, 24, false)) else 0;
+            const guard_damage: u16 = if (guard != null and contact == .hit) @intCast(battle.physicalDamage(combat.stats(enemy).attack, combat.stats(1).defense, 24, false)) else 0;
             try std.testing.expectEqual(initial_guard_hp - guard_damage, combat.hp(1));
             try std.testing.expect(combat.acted[1]);
-            if (item_started != (party_first or scenario != 3)) std.debug.print("Wild boar item={s} low_hp={any} party_first={any} scenario={d} owner_hp={d} target_hp={d} status={s}\n", .{ @tagName(id), low_hp, party_first, scenario, combat.hp(1), combat.hp(0), @tagName(combat.progress.party.at(0).status) });
-            try std.testing.expectEqual(party_first or scenario != 3, item_started);
-            if (party_first or scenario != 3) {
+            if (item_started != (party_first or contact != .knockout)) std.debug.print("Wild boar item={s} low_hp={any} party_first={any} contact={s} owner_hp={d} target_hp={d} status={s}\n", .{ @tagName(id), low_hp, party_first, @tagName(contact), combat.hp(1), combat.hp(0), @tagName(combat.progress.party.at(0).status) });
+            try std.testing.expectEqual(party_first or contact != .knockout, item_started);
+            if (party_first or contact != .knockout) {
                 try std.testing.expect(item_waited);
                 try std.testing.expect(item_completed);
             }
-            if (scenario != 3) {
+            if (contact != .knockout) {
                 try std.testing.expectEqual(field.game_state.Status.healthy, combat.progress.party.at(0).status);
                 if (id == .needle) try std.testing.expectEqual(@as(u8, 1), combat.progress.party.at(0).balloons);
             }
-            const uses = fixture.items.value.consumable(id).?.uses - @as(u16, if (scenario == 3 and !party_first) 0 else 1);
+            const uses = fixture.items.value.consumable(id).?.uses - @as(u16, if (contact == .knockout and !party_first) 0 else 1);
             if (uses == 0) try std.testing.expect(combat.progress.party.at(1).inventory.slots[0] == null) else {
                 try std.testing.expectEqual(id, combat.progress.party.at(1).inventory.slots[0].?.id);
                 try std.testing.expectEqual(uses, combat.progress.party.at(1).inventory.slots[0].?.uses);
@@ -409,7 +406,7 @@ test "Wild boar journey source attack retains queued items damage protection mis
 test "Crow journey source dive reaches every party row and retains contact rollback" {
     const fixture = try battle_fixtures.JourneyBattle.load(allocator);
     defer fixture.deinit();
-    for (0..6) |target| for (0..4) |scenario| {
+    for (0..6) |target| for ([_]Contact{ .hit, .protected, .miss, .knockout }) |contact| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
         try battle_fixtures.startEncounter(&combat, "area_a_4");
@@ -420,16 +417,16 @@ test "Crow journey source dive reaches every party row and retains contact rollb
         combat.actions = @splat(.defend);
         for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.progress.party.at(target).inventory.slots = @splat(null);
-        const hp: u16 = if (scenario == 3) 1 else 5000;
+        const hp: u16 = if (contact == .knockout) 1 else 5000;
         combat.progress.party.at(target).hp = hp;
         combat.progress.party.at(target).max_hp = hp;
-        if (scenario == 1) combat.protection[target] = 2;
+        if (contact == .protected) combat.protection[target] = 2;
         const enemy = combat.partyCount();
         combat.acted[enemy] = false;
         var values: [128]u15 = @splat(24);
         @memset(values[0 .. target + 1], 0);
         values[target + 1] = 99;
-        values[target + 2] = if (scenario == 2) 99 else 0;
+        values[target + 2] = if (contact == .miss) 99 else 0;
         var draws = battle.systems.Draws{ .values = &values };
         try combat.tickReplay(.{}, &draws);
         try std.testing.expect(combat.active != null and combat.active.?.counter_attack);
@@ -438,17 +435,8 @@ test "Crow journey source dive reaches every party row and retains contact rollb
         var rollback = false;
         for (0..700) |_| {
             for (combat.unite_vm.counter_actions) |maybe| if (maybe) |playback| {
-                if (scenario == 2 or rollback or playback.action == null or playback.action.?.stage != .approach or combat.unite_vm.actors[enemy].signals & 2 == 0) continue;
-                const before = combat;
-                const before_members = members;
-                const cursor = draws.cursor;
-                draws.values = values[0..cursor];
-                try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-                try std.testing.expectEqualDeep(before_members, members);
-                try std.testing.expectEqualDeep(before.unite_vm, combat.unite_vm);
-                try std.testing.expectEqualDeep(before.active, combat.active);
-                try std.testing.expectEqual(cursor, draws.cursor);
-                draws.values = &values;
+                if (contact == .miss or rollback or playback.action == null or playback.action.?.stage != .approach or combat.unite_vm.actors[enemy].signals & 2 == 0) continue;
+                try expectContactRollback(&combat, &members, &draws);
                 rollback = true;
             };
             try combat.tickReplay(.{}, &draws);
@@ -456,10 +444,10 @@ test "Crow journey source dive reaches every party row and retains contact rollb
             if (combat.phase != .resolving) break;
         }
         try std.testing.expect(saw_dive and combat.phase == .battle_menu and !combat.unite_vm.hasActors());
-        try std.testing.expectEqual(scenario != 2, rollback);
+        try std.testing.expectEqual(contact != .miss, rollback);
         const damage: u16 = @intCast(battle.physicalDamage(combat.stats(enemy).attack, combat.stats(target).defense, 24, true));
-        try std.testing.expectEqual(@as(u16, if (scenario == 0) hp - damage else if (scenario == 3) 0 else hp), combat.hp(target));
-        try std.testing.expectEqual(target + @as(usize, if (scenario == 2) 3 else 4), draws.cursor);
+        try std.testing.expectEqual(@as(u16, if (contact == .hit) hp - damage else if (contact == .knockout) 0 else hp), combat.hp(target));
+        try std.testing.expectEqual(target + @as(usize, if (contact == .miss) 3 else 4), draws.cursor);
     };
 }
 
@@ -472,7 +460,7 @@ test "Melee live source selection hit miss protected KO and Buddha preserve cont
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadParrySpellScenesAlloc(allocator);
     defer scenes.deinit();
-    for (0..5) |scenario| {
+    for ([_]Contact{ .hit, .protected, .miss, .knockout, .revive }) |contact| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(parsed.value, items.value, &members, 17);
         try combat.attachUniteActors(&bundle.value);
@@ -483,15 +471,15 @@ test "Melee live source selection hit miss protected KO and Buddha preserve cont
         combat.progress.party.at(0).inventory.slots = @splat(null);
         combat.progress.party.at(0).max_hp = 5000;
         combat.progress.party.at(0).hp = 5000;
-        if (scenario == 1) combat.protection[0] = 2;
-        if (scenario == 2 or scenario == 3) {
+        if (contact == .protected) combat.protection[0] = 2;
+        if (contact == .knockout or contact == .revive) {
             combat.progress.party.at(0).hp = 1;
             for (combat.progress.party.items()[1..]) |member| {
                 member.hp = 0;
                 member.status = .unconscious;
             }
         }
-        if (scenario == 3) combat.progress.party.at(0).inventory.slots[0] = .{ .id = combat.rules.automatic_revival.?.id, .uses = 0 };
+        if (contact == .revive) combat.progress.party.at(0).inventory.slots[0] = .{ .id = combat.rules.automatic_revival.?.id, .uses = 0 };
         const hp = combat.hp(0);
         const enemy = combat.partyCount();
         combat.acted[enemy] = false;
@@ -499,7 +487,7 @@ test "Melee live source selection hit miss protected KO and Buddha preserve cont
         // Queued actor priority, source target scan, accuracy, contact variance.
         values[0] = 0;
         values[1] = 99;
-        values[2] = if (scenario == 4) 99 else 0;
+        values[2] = if (contact == .miss) 99 else 0;
         values[3] = 24;
         var draws = battle.systems.Draws{ .values = &values };
         try combat.tickReplay(.{}, &draws);
@@ -511,17 +499,8 @@ test "Melee live source selection hit miss protected KO and Buddha preserve cont
         var saw_revival = false;
         for (0..700) |_| {
             for (combat.unite_vm.counter_actions) |maybe| if (maybe) |playback| {
-                if (playback.action == null or rollback or playback.action.?.stage != .approach or combat.unite_vm.actors[enemy].signals & 2 == 0 or scenario == 4) continue;
-                const before = combat;
-                const before_member = combat.progress.party.at(0).*;
-                const cursor = draws.cursor;
-                draws.values = values[0..cursor];
-                try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-                try std.testing.expectEqualDeep(before_member, combat.progress.party.at(0).*);
-                try std.testing.expectEqualDeep(before.unite_vm, combat.unite_vm);
-                try std.testing.expectEqualDeep(before.active, combat.active);
-                try std.testing.expectEqual(cursor, draws.cursor);
-                draws.values = &values;
+                if (playback.action == null or rollback or playback.action.?.stage != .approach or combat.unite_vm.actors[enemy].signals & 2 == 0 or contact == .miss) continue;
+                try expectContactRollback(&combat, &members, &draws);
                 rollback = true;
             };
             try combat.tickReplay(.{}, &draws);
@@ -530,21 +509,21 @@ test "Melee live source selection hit miss protected KO and Buddha preserve cont
                 if (actor.palette == .shared and actor.palette.shared == 0) saw_white = true;
             }
             if (combat.revivalAge(0) != null) saw_revival = true;
-            if (scenario == 3) try std.testing.expect(combat.phase != .defeat);
+            if (contact == .revive) try std.testing.expect(combat.phase != .defeat);
             if (combat.phase != .resolving) break;
         }
-        try std.testing.expectEqual(scenario != 4, rollback);
-        try std.testing.expectEqual(scenario != 4, saw_white);
-        try std.testing.expectEqual(scenario == 3, saw_revival);
+        try std.testing.expectEqual(contact != .miss, rollback);
+        try std.testing.expectEqual(contact != .miss, saw_white);
+        try std.testing.expectEqual(contact == .revive, saw_revival);
         try std.testing.expect(!combat.unite_vm.hasActors() and !combat.hasPendingRevival());
-        try std.testing.expectEqual(@as(usize, if (scenario == 4) 3 else 4), draws.cursor);
-        if (scenario == 2) {
+        try std.testing.expectEqual(@as(usize, if (contact == .miss) 3 else 4), draws.cursor);
+        if (contact == .knockout) {
             try std.testing.expect(combat.phase == .defeat and combat.hp(0) == 0);
         } else {
             try std.testing.expect(combat.phase == .battle_menu and combat.round == 2);
-            if (scenario == 1 or scenario == 4) try std.testing.expectEqual(hp, combat.hp(0));
-            if (scenario == 0) try std.testing.expectEqual(@as(u16, @intCast(hp - battle.physicalDamage(combat.stats(enemy).attack, combat.stats(0).defense, 24, true))), combat.hp(0));
-            if (scenario == 3) try std.testing.expectEqual(@as(u16, 2500), combat.hp(0));
+            if (contact == .protected or contact == .miss) try std.testing.expectEqual(hp, combat.hp(0));
+            if (contact == .hit) try std.testing.expectEqual(@as(u16, @intCast(hp - battle.physicalDamage(combat.stats(enemy).attack, combat.stats(0).defense, 24, true))), combat.hp(0));
+            if (contact == .revive) try std.testing.expectEqual(@as(u16, 2500), combat.hp(0));
         }
     }
 }
