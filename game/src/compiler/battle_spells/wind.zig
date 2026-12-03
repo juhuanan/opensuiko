@@ -57,35 +57,49 @@ pub fn stormAndShreddingProgram(spell: *source.SpellSource, in: fx.SpellInput) !
     for (res.facts.phases) |p| end_u += @intCast(p.updates.?);
     const duration = end_u + 1;
 
-    if (rows.len == 6) {
-        const origin = [3]i32{ fx.signedWord(image.body, 0x8016B80C), fx.signedWord(image.body, 0x8016B810), -60 };
+    if (rows.len != 6 and rows.len != 16) return null;
+    const storm = rows.len == 6;
+    const moving_strips: usize = if (storm) 1 else 2;
+    const impact: u16 = if (storm) 224 else 208;
+    const caster = try arena.alloc(assets.CompactSample, duration);
+    var tracks = try arena.alloc([]const assets.CompactSample, 1 + rows.len);
+    var samples = try arena.alloc([]assets.CompactSample, rows.len);
+    var edges = try arena.alloc([][][2][3]i32, rows.len);
+    for (0..rows.len) |i| {
+        samples[i] = try arena.alloc(assets.CompactSample, duration);
+        edges[i] = try arena.alloc([][2][3]i32, if (i < moving_strips) duration else 1);
+    }
+    const colors = try arena.alloc(?[3]u16, duration);
+    const tints = if (storm) null else try source.sourceTints(spell, duration);
+    for (0..duration) |u| {
+        const ui: i32 = @intCast(u);
+        const f: i32 = @min(@max(ui - 64, 0), 32);
+        const tint: [3]u16 = if (tints) |values| values[u] else blk: {
+            const level = if (u > 96) 128 - 2 * @min(ui - 96, 64) else 2 * @min(ui, 64) - 4 * f;
+            break :blk @splat(@as(u16, @intCast(level & 255)));
+        };
+        caster[u] = .{ .piece = if (u > 0 and u < 96) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -60 * 4096 - 400 * @divFloor(f * (f + 1), 2) }, .tint = tint };
+        colors[u] = if (u > 0 and u < end_u) blk: {
+            const level = @max(0, (4096 * @as(i32, @min(ui, 64)) - 4681 * @as(i32, @min(@max(ui - impact, 0), 56))) >> 12);
+            break :blk @splat(@as(u16, @intCast(level)));
+        } else null;
+    }
+
+    const origin: [3]i32 = if (storm)
+        .{ fx.signedWord(image.body, 0x8016B80C), fx.signedWord(image.body, 0x8016B810), -60 }
+    else
+        .{ 0, 0, -60 };
+    if (storm) {
         const delta: i32 = (fx.signedWord(image.body, 0x8016B814) - origin[0]) * 4096;
         const amp0: i32 = @bitCast((((try image.word(0x8010AA3C)) & 0xFFFF) << 16) | ((try image.word(0x8010AA44)) & 0xFFFF));
         const rw0: i32 = @bitCast((((try image.word(0x8010AA4C)) & 0xFFFF) << 16) | ((try image.word(0x8010AA50)) & 0xFFFF));
 
-        const caster = try arena.alloc(assets.CompactSample, duration);
-        var tracks = try arena.alloc([]const assets.CompactSample, 1 + rows.len);
-        var samples = try arena.alloc([]assets.CompactSample, rows.len);
-        var edges = try arena.alloc([][][2][3]i32, rows.len);
-        for (0..rows.len) |i| {
-            samples[i] = try arena.alloc(assets.CompactSample, duration);
-            edges[i] = try arena.alloc([][2][3]i32, if (i == 0) duration else 1);
-        }
         var history: [6]?[3]i32 = @splat(null);
         var running = false;
         var clock: i32 = 0;
-        const colors = try arena.alloc(?[3]u16, duration);
-        const wash = try arena.alloc([3]u16, duration);
-        @memset(wash, .{ 0, 0, 0 });
 
         for (0..duration) |u| {
             const ui: i32 = @intCast(u);
-            var tint: i32 = if (u > 96) @as(i32, 128) - 2 * @as(i32, @min(ui - 96, 64)) else 2 * @as(i32, @min(ui, 64)) - 4 * @as(i32, @min(@max(ui - 64, 0), 32));
-            const t_u: u16 = @intCast(tint & 255);
-            const f: i32 = @min(@max(ui - 64, 0), 32);
-            caster[u] = .{ .piece = if (u > 0 and u < 96) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -60 * 4096 - 400 * @divFloor(f * (f + 1), 2) }, .tint = .{ t_u, t_u, t_u } };
-            _ = &tint;
-
             if (u == 97) history[0] = .{ 0, 0, 0 };
             if (u == 161) running = true;
             if (running) {
@@ -111,58 +125,15 @@ pub fn stormAndShreddingProgram(spell: *source.SpellSource, in: fx.SpellInput) !
                     edges[i][u] = try stripEdges(arena, am, wd, row.height, row.segments);
                 }
             }
-            colors[u] = if (u > 0 and u < end_u) blk: {
-                const cw: u16 = @intCast(@max(0, (@as(i32, 4096) * @as(i32, @min(ui, 64)) - @as(i32, 4681) * @as(i32, @min(@max(ui - 224, 0), 56))) >> 12));
-                break :blk .{ cw, cw, cw };
-            } else null;
         }
-        tracks[0] = caster;
-        for (0..rows.len) |i| tracks[1 + i] = samples[i];
-        var meshes = try arena.alloc(assets.SceneMesh, rows.len);
-        for (rows, 0..) |row, i| {
-            meshes[i] = .{ .kind = .strip, .anchor = .world, .origin = origin, .track = @intCast(i + 1), .start = 97, .stop = @intCast(end_u), .radius = row.amplitude, .segments = row.segments, .inner = .{ 0, 0, 0 }, .outer = .{ 0, 0, 0 }, .strip_edges = edges[i] };
-        }
-        const objs = try arena.alloc(assets.SceneObject, 1);
-        objs[0] = .{ .anchor = .caster, .track = 0 };
-        const sws = try arena.alloc(assets.ScreenWash, 1);
-        sws[0] = .{ .depth = 7, .blend = .subtractive, .colors = colors };
-        return .{
-            .group = true,
-            .impact = 224,
-            .duration = @intCast(duration),
-            .initial_draws = 0,
-            .center_after_reaction = false,
-            .tracks = tracks,
-            .objects = objs,
-            .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
-            .meshes = meshes,
-            .wash = wash,
-            .wash_blend = .additive,
-            .screen_washes = sws,
-            .reaction = try reactions.windReaction(arena, image.body, 171),
-        };
-    } else if (rows.len == 16) {
-        const tints = try source.sourceTints(spell, duration);
-        const caster = try arena.alloc(assets.CompactSample, duration);
-        var tracks = try arena.alloc([]const assets.CompactSample, 1 + rows.len);
-        var samples = try arena.alloc([]assets.CompactSample, rows.len);
-        var edges = try arena.alloc([][][2][3]i32, rows.len);
-        for (0..rows.len) |i| {
-            samples[i] = try arena.alloc(assets.CompactSample, duration);
-            edges[i] = try arena.alloc([][2][3]i32, if (i < 2) duration else 1);
-        }
+    } else {
         const Hist = struct { pos: [3]i32, tw: [3]i32 };
         var history: [16]?Hist = @splat(null);
         var running = false;
         var clock: i32 = 0;
-        const colors = try arena.alloc(?[3]u16, duration);
-        const wash = try arena.alloc([3]u16, duration);
-        @memset(wash, .{ 0, 0, 0 });
 
         for (0..duration) |u| {
             const ui: i32 = @intCast(u);
-            const f: i32 = @min(@max(ui - 64, 0), 32);
-            caster[u] = .{ .piece = if (u > 0 and u < 96) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -60 * 4096 - 400 * @divFloor(f * (f + 1), 2) }, .tint = tints[u] };
             if (u == 97) {
                 history[0] = .{ .pos = .{ 0, 0, 0 }, .tw = .{ 0, 0, 0 } };
                 history[1] = .{ .pos = .{ 0, 0, 0 }, .tw = .{ 0, 0, 0 } };
@@ -195,38 +166,36 @@ pub fn stormAndShreddingProgram(spell: *source.SpellSource, in: fx.SpellInput) !
                     edges[i][u] = try stripEdges(arena, am, wd, row.height, row.segments);
                 }
             }
-            colors[u] = if (u > 0 and u < end_u) blk: {
-                const cw: u16 = @intCast(@max(0, (@as(i32, 4096) * @as(i32, @min(ui, 64)) - @as(i32, 4681) * @as(i32, @min(@max(ui - 208, 0), 56))) >> 12));
-                break :blk .{ cw, cw, cw };
-            } else null;
         }
-        tracks[0] = caster;
-        for (0..rows.len) |i| tracks[1 + i] = samples[i];
-        var meshes = try arena.alloc(assets.SceneMesh, rows.len);
-        for (rows, 0..) |row, i| {
-            meshes[i] = .{ .kind = .strip, .anchor = .caster, .origin = .{ 0, 0, -60 }, .track = @intCast(i + 1), .start = 97, .stop = @intCast(end_u), .radius = row.amplitude, .segments = row.segments, .inner = .{ 0, 0, 0 }, .outer = .{ 0, 0, 0 }, .strip_edges = edges[i] };
-        }
-        const objs = try arena.alloc(assets.SceneObject, 1);
-        objs[0] = .{ .anchor = .caster, .track = 0 };
-        const sws = try arena.alloc(assets.ScreenWash, 1);
-        sws[0] = .{ .depth = 7, .blend = .subtractive, .colors = colors };
-        return .{
-            .group = false,
-            .impact = 208,
-            .duration = @intCast(duration),
-            .initial_draws = 0,
-            .center_after_reaction = false,
-            .tracks = tracks,
-            .objects = objs,
-            .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
-            .meshes = meshes,
-            .wash = wash,
-            .wash_blend = .additive,
-            .screen_washes = sws,
-            .reaction = try reactions.windReaction(arena, image.body, 163),
-        };
     }
-    return null;
+
+    tracks[0] = caster;
+    for (0..rows.len) |i| tracks[1 + i] = samples[i];
+    var meshes = try arena.alloc(assets.SceneMesh, rows.len);
+    for (rows, 0..) |row, i| {
+        meshes[i] = .{ .kind = .strip, .anchor = if (storm) .world else .caster, .origin = origin, .track = @intCast(i + 1), .start = 97, .stop = @intCast(end_u), .radius = row.amplitude, .segments = row.segments, .inner = .{ 0, 0, 0 }, .outer = .{ 0, 0, 0 }, .strip_edges = edges[i] };
+    }
+    const wash = try arena.alloc([3]u16, duration);
+    @memset(wash, .{ 0, 0, 0 });
+    const objs = try arena.alloc(assets.SceneObject, 1);
+    objs[0] = .{ .anchor = .caster, .track = 0 };
+    const sws = try arena.alloc(assets.ScreenWash, 1);
+    sws[0] = .{ .depth = 7, .blend = .subtractive, .colors = colors };
+    return .{
+        .group = storm,
+        .impact = impact,
+        .duration = @intCast(duration),
+        .initial_draws = 0,
+        .center_after_reaction = false,
+        .tracks = tracks,
+        .objects = objs,
+        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .meshes = meshes,
+        .wash = wash,
+        .wash_blend = .additive,
+        .screen_washes = sws,
+        .reaction = try reactions.windReaction(arena, image.body, if (storm) 171 else 163),
+    };
 }
 
 pub fn healingTrailProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
