@@ -361,8 +361,9 @@ test "field residents use room collision, constructor facing and idle clocks acr
         fingerprint.update(resident.id);
         fingerprint.update(&.{ resident.facing, @intFromBool(resident.animate_at_rest) });
     }
-    try std.testing.expectEqual(@as(usize, 1161), constructors.items.len);
-    try std.testing.expectEqualStrings("5bc2d4f291cf880cd6aa06a6d9b046cd7c36eca4551d21c1dcaf309c36bf7af0", &std.fmt.bytesToHex(fingerprint.finalResult(), .lower));
+    // Includes the five staged constructors in VB5B4 room 0, entities 9 and 11–14.
+    try std.testing.expectEqual(@as(usize, 1166), constructors.items.len);
+    try std.testing.expectEqualStrings("9805ed4a41e7e195ce6f5cd056b9a583abfe6ddc1cf7bb69c67936c05211a9c4", &std.fmt.bytesToHex(fingerprint.finalResult(), .lower));
 
     const village = rooms.bindingFor("vc2_room_11").?;
     const room = state.package.roomIndex(village.room).?;
