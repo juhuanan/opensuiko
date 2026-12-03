@@ -12,7 +12,7 @@ const field = @import("field");
 const world = @import("world");
 const view = @import("world_view");
 
-const hex32 = control_draws_mod.draws.hex32;
+const zon_load = @import("zon_load");
 
 /// The focused test reads the tracked authored content from the repository
 /// root instead of embedding it: `@embedFile` cannot reach outside the module
@@ -23,7 +23,7 @@ fn readTracked(path: []const u8) ![]u8 {
 }
 
 fn digestHex(digest: [32]u8) [64]u8 {
-    return hex32(digest);
+    return std.fmt.bytesToHex(digest, .lower);
 }
 
 fn expectDigest(expected_hex: []const u8, actual: [32]u8) !void {
@@ -289,7 +289,7 @@ test "party logical frame is text rows and a screen tag" {
 // Reload equality: retained resources and the plan both survive a checkpoint.
 // ---------------------------------------------------------------------------
 
-test "a captured logical frame verifies after a JSON save/load round trip" {
+test "a captured logical frame verifies after a ZON save/load round trip" {
     var packets = try loadPackets();
     defer packets.manifest.deinit();
     defer packets.vectors.deinit();
@@ -298,19 +298,20 @@ test "a captured logical frame verifies after a JSON save/load round trip" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const saved = try control_draws_mod.DrawState.capture(arena.allocator(), 2, &plan, &packets.resources);
-    const text = try std.json.Stringify.valueAlloc(arena.allocator(), saved, .{});
-    const restored = try std.json.parseFromSlice(control_draws_mod.DrawState, arena.allocator(), text, .{});
-    try restored.value.verify(&plan, &packets.resources);
+    const text = try zon_load.stringifyAlloc(arena.allocator(), saved);
+    const restored = try zon_load.parseFromSliceLeaky(control_draws_mod.DrawState, arena.allocator(), text, .{});
+    try std.testing.expectEqualDeep(saved, restored);
+    try restored.verify(&plan, &packets.resources);
 
     // A content revision substitution changes every binding and is refused.
     var changed = packets.resources;
     try changed.bindAllHex("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
-    try std.testing.expectError(error.DrawResourceMismatch, restored.value.verify(&plan, &changed));
+    try std.testing.expectError(error.DrawResourceMismatch, restored.verify(&plan, &changed));
 
     // A different logical frame with the same resource table is refused.
     var other = control_draws_mod.Plan{};
     try control_draws_mod.draws.composeParty(&other, 1, 5);
-    try std.testing.expectError(error.DrawPlanMismatch, restored.value.verify(&other, &packets.resources));
+    try std.testing.expectError(error.DrawPlanMismatch, restored.verify(&other, &packets.resources));
 }
 
 test "a field plan captured before reload recomposes identically afterwards" {

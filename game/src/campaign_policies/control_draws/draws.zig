@@ -225,16 +225,6 @@ fn parseHex(text: []const u8) ![32]u8 {
     return out;
 }
 
-pub fn hex32(value: [32]u8) [64]u8 {
-    const alphabet = "0123456789abcdef";
-    var out: [64]u8 = undefined;
-    for (value, 0..) |byte, i| {
-        out[i * 2] = alphabet[byte >> 4];
-        out[i * 2 + 1] = alphabet[byte & 0x0f];
-    }
-    return out;
-}
-
 // ---------------------------------------------------------------------------
 // Composers.  Each one mirrors one existing view list; order is the draw order.
 // ---------------------------------------------------------------------------
@@ -467,87 +457,6 @@ pub const State = struct {
         const digest = plan.digest(resources);
         if (!std.mem.eql(u8, &self.plan_digest, &digest)) return error.DrawPlanMismatch;
     }
-
-    pub fn jsonStringify(self: State, writer: anytype) !void {
-        try writer.beginObject();
-        try writer.objectField("schema");
-        try writer.write(self.schema);
-        try writer.objectField("owner");
-        try writer.write(self.owner);
-        try writer.objectField("screen");
-        try writer.write(self.screen);
-        try writer.objectField("entry_count");
-        try writer.write(self.entry_count);
-        try writer.objectField("shadows");
-        try writer.write(self.shadows);
-        try writer.objectField("text_rows");
-        try writer.write(self.text_rows);
-        const hex = hex32(self.plan_digest);
-        try writer.objectField("plan_digest");
-        try writer.write(&hex);
-        try writer.objectField("resources");
-        try writer.beginArray();
-        for (self.resources) |binding| {
-            try writer.beginObject();
-            try writer.objectField("id");
-            try writer.write(binding.id);
-            const sha = hex32(binding.sha256);
-            try writer.objectField("sha256");
-            try writer.write(&sha);
-            try writer.endObject();
-        }
-        try writer.endArray();
-        try writer.endObject();
-    }
-
-    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !State {
-        return jsonParseFromValue(allocator, try std.json.innerParse(std.json.Value, allocator, source, options), options);
-    }
-
-    pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !State {
-        _ = options;
-        if (source != .object) return error.UnexpectedToken;
-        const object = source.object;
-        var result = State{};
-        if (object.get("schema")) |value| {
-            result.schema = switch (value) {
-                .string => |text| try allocator.dupe(u8, text),
-                else => return error.UnexpectedToken,
-            };
-        }
-        if (object.get("owner")) |value| result.owner = @intCast(value.integer);
-        if (object.get("screen")) |value| result.screen = @intCast(value.integer);
-        if (object.get("entry_count")) |value| result.entry_count = @intCast(value.integer);
-        if (object.get("shadows")) |value| result.shadows = @intCast(value.integer);
-        if (object.get("text_rows")) |value| result.text_rows = @intCast(value.integer);
-        if (object.get("plan_digest")) |value| {
-            result.plan_digest = parseHex(switch (value) {
-                .string => |text| text,
-                else => return error.UnexpectedToken,
-            }) catch return error.UnexpectedToken;
-        }
-        if (object.get("resources")) |value| {
-            if (value != .array) return error.UnexpectedToken;
-            const list = try allocator.alloc(Binding, value.array.items.len);
-            for (value.array.items, 0..) |item, index| {
-                if (item != .object) return error.UnexpectedToken;
-                const id = item.object.get("id") orelse return error.MissingField;
-                const sha = item.object.get("sha256") orelse return error.MissingField;
-                list[index] = .{
-                    .id = try allocator.dupe(u8, switch (id) {
-                        .string => |text| text,
-                        else => return error.UnexpectedToken,
-                    }),
-                    .sha256 = parseHex(switch (sha) {
-                        .string => |text| text,
-                        else => return error.UnexpectedToken,
-                    }) catch return error.UnexpectedToken,
-                };
-            }
-            result.resources = list;
-        }
-        return result;
-    }
 };
 
 // ---------------------------------------------------------------------------
@@ -691,20 +600,6 @@ test "capture and verify reject a substituted resource or plan" {
     // Same resources, different logical frame.
     plan.entries[0].dx += 1;
     try std.testing.expectError(error.DrawPlanMismatch, state.verify(&plan, &resources));
-}
-
-test "state survives a JSON round trip" {
-    var resources = try fakeResources();
-    var plan = Plan{};
-    try composeParty(&plan, 7, 11);
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const state = try State.capture(arena.allocator(), 2, &plan, &resources);
-    const text = try std.json.Stringify.valueAlloc(arena.allocator(), state, .{});
-    const parsed = try std.json.parseFromSlice(State, arena.allocator(), text, .{});
-    try parsed.value.verify(&plan, &resources);
-    try std.testing.expectEqual(@as(u8, 2), parsed.value.owner);
-    try std.testing.expectEqual(@as(u16, 11), parsed.value.text_rows);
 }
 
 test "party logical frame is text only" {
