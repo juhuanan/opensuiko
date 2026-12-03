@@ -18,11 +18,12 @@
 //!   * Setup Cancel discards the draft; a failed write keeps the previous
 //!     committed profile and retains the draft for retry.
 //!   * Settings are a separate store and are untouched by the campaign flows.
+pub const view = @import("view.zig");
 const std = @import("std");
-const name = @import("name.zig");
-const slots = @import("slots.zig");
-const setup = @import("setup.zig");
-const policy = @import("policy.zig");
+pub const name = @import("name.zig");
+pub const slots = @import("slots.zig");
+pub const setup = @import("setup.zig");
+pub const policy = @import("policy.zig");
 
 pub const Phase = enum { title, name_entry, name_confirm, load_slots, save_slots, overwrite_confirm, setup, inactive };
 pub const Surface = enum { title, pause_menu };

@@ -7,7 +7,7 @@
 const std = @import("std");
 const party_actions_mod = @import("campaign_policies").party_actions;
 const packet = party_actions_mod.actions;
-const adapter = party_actions_mod.adapter;
+const adapter = party_actions_mod;
 
 const StepKind = enum { event, boundary, effect };
 

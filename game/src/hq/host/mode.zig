@@ -1,5 +1,6 @@
 const hq_host = @import("../host.zig");
 const results = @import("campaign_policies").mode_result;
+const mode_results = @import("campaign_policies").mode_result_host;
 
 const Host = hq_host.Host;
 const arcade_status_story_index: usize = 160;
@@ -94,7 +95,7 @@ pub fn modeProjection(self: *Host) results.Store {
 
 /// Publish one optional-game result through the shared transaction.  The
 /// mode facts are written back only after the store is committed.
-pub fn publishMode(self: *Host, result: results.Result) !results.Outcome {
+pub fn publishMode(self: *Host, result: results.Result) !mode_results.Outcome {
     try self.result_host.begin(result);
     const outcome = try self.result_host.commit();
     const committed = self.result_host.store;

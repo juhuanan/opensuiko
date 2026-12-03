@@ -271,6 +271,18 @@ pub fn accuracyThreshold(skill: u16, target_skill: u16, halved: bool) u16 {
     return threshold;
 }
 
+pub fn hits(skill: u16, target_skill: u16, roll: u15) bool {
+    return hitsWithAccuracyPenalty(skill, target_skill, roll, false);
+}
+
+pub fn hitsWithAccuracyPenalty(skill: u16, target_skill: u16, roll: u15, halved: bool) bool {
+    return roll % 100 < accuracyThreshold(skill, target_skill, halved);
+}
+
+pub fn priority(speed: u16, roll: u15) i32 {
+    return @as(i32, speed) * 10 - 5 + @as(i32, roll % 10);
+}
+
 /// `clamp((skill+luck)/8, 3, 25)`, doubled by the Killer rune *after* the
 /// clamp (MAIN 0x800F835C).
 pub fn criticalChance(skill: u16, luck: u16, killer: bool) u32 {

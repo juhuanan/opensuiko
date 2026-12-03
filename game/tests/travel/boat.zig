@@ -4,6 +4,7 @@
 const std = @import("std");
 const boat_mod = @import("travel").boat;
 const mode_result_mod = @import("campaign_policies").mode_result;
+const mode_results = @import("campaign_policies").mode_result_host;
 const event_runtime = @import("event_runtime");
 const world = @import("world");
 
@@ -215,7 +216,7 @@ test "board publishes a real travel_board result through the mode-result host" {
     var ledger: boat_mod.Ledger = .{};
     const vb8 = packet.board("vb8_room0_entry0").?;
     const outcome = try boat_mod.board(packet, &ledger, vb8.id, "voyage_1", .foot, factsFor(vb8), .board, try expectedFor(store));
-    var host = try mode_result_mod.Host.init(store, content);
+    var host = try mode_results.Host.init(store, content);
     try host.begin(outcome.result.?);
     const committed = try host.commit();
     try std.testing.expectEqual(@as(u64, 1), committed.receipt);
@@ -240,7 +241,7 @@ test "stale expected before-facts are refused before any mutation" {
     const expected = try expectedFor(try baseStore());
     const outcome = try boat_mod.board(packet, &ledger, vb8.id, "voyage_1", .foot, factsFor(vb8), .board, expected);
     try std.testing.expectEqual(@as(u64, 1), outcome.receipt);
-    var host = try mode_result_mod.Host.init(try baseStore(), try contentSha());
+    var host = try mode_results.Host.init(try baseStore(), try contentSha());
     var stale_receipt = outcome.result.?;
     stale_receipt.receipt = 5;
     stale_receipt.expected.receipt = 4;
@@ -397,7 +398,7 @@ test "disembark publishes the field camera and keeps heading and field facing ap
     var store = try baseStore();
     store.receipts[0] = 1;
     store.camera = .{ .x = 44, .y = 95, .facing = .north, .place = .world };
-    var host = try mode_result_mod.Host.init(store, content);
+    var host = try mode_results.Host.init(store, content);
     var ledger: boat_mod.Ledger = .{};
     var session = try sessionAt("voyage_1", .{ .x = 0, .y = 0 }, .east, false);
     session.vessel.?.heading = .north;
@@ -558,7 +559,7 @@ test "reboarding is a new source invocation and the retired identity is refused"
     try std.testing.expect(second.session() != null);
     try std.testing.expectEqual(world.Direction.east, second.vessel.?.heading);
     try std.testing.expectEqual(@as(u8, 2), second.vessel.?.spriteSlot(packet));
-    var host = try mode_result_mod.Host.init(store, try contentSha());
+    var host = try mode_results.Host.init(store, try contentSha());
     try host.begin(second.result.?);
     _ = try host.commit();
     try std.testing.expectEqual(@as(u64, 3), host.store.receipts[0]);

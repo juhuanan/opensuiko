@@ -1,5 +1,4 @@
 const std = @import("std");
-const damage_rules = @import("battle_damage");
 const camera = @import("battle_camera");
 const turn = @import("battle_turn");
 const dispatch = @import("battle_turn_dispatch.zig");
@@ -7,7 +6,7 @@ const battle = @import("battle.zig");
 const attack = @import("battle_actions.zig");
 const types_mod = @import("battle_types.zig");
 const State = battle.State;
-const priority = damage_rules.priority;
+const priority = @import("battle_rules").priority;
 const PartyAttackTiming = types_mod.PartyAttackTiming;
 const Coordinator = types_mod.Coordinator;
 

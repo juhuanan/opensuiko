@@ -12,7 +12,6 @@ const hq_services = @import("hq").services;
 const services_data = @import("hq_data").service_callers;
 const data = frontiers_mod.data;
 const entry = frontiers_mod.entry;
-const consumers = frontiers_mod.consumers;
 
 const allocator = std.testing.allocator;
 
@@ -234,7 +233,7 @@ test "warehouse host frontier: source row admits only the non-canonical overlay"
     const stale = try frontiers_mod.warehouse(packet, .area_c_vc2, access, 0);
     try std.testing.expectEqual(hq_services.BlockReason.invalid_revision, expectBlocked(stale).reason);
     // A castle room cannot present the warehouse row.
-    try std.testing.expectError(consumers.WarehouseError.UnknownRoom, consumers.warehouse(packet, .castle_vb5b1, access, 4));
+    try std.testing.expectError(frontiers_mod.WarehouseError.UnknownRoom, frontiers_mod.warehouse(packet, .castle_vb5b1, access, 4));
 }
 
 test "no invented route, quest, war or media content is claimed" {

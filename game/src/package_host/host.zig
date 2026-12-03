@@ -1,40 +1,14 @@
-//! Package host glue.
-//!
-//! This file bridges the package_host modules to the shared owners.  It adds no
-//! second loader, save owner, input filter or scheduler: each helper calls the
-//! underlying module and returns its typed value or error to the owner that
-//! already performs the operation.
-//!
-//! * `resolveContent`   -- standalone resource discovery (no source-tree path).
-//! * `verifyPackage`    -- closed manifest/hash/schema validation, used only
-//!                         when the root carries its package manifest.
-//! * `stateDirectory`   -- validated per-user override for canonical startup.
-//! * `slotInfos`        -- slot snapshot adapter over `save_slots.Summary`.
-//! * `tabletPortrait`   -- FACE resource join over the tablet view.
-//! * `warehouseEntry`   -- AZUKARI admission, deliberately unreachable from
-//!                         ordinary play (the NPC conversation is undecoded).
-
+//! Package discovery, validation, save slots, and headquarters resources.
 const std = @import("std");
 const validation = @import("validation");
 const zon_load = @import("zon_load");
-const entry_mod = @import("entry/root.zig");
-const discovery_mod = @import("discovery/root.zig");
-const bundle_mod = @import("bundle/root.zig");
-const frontiers_mod = @import("frontiers/root.zig");
-const frontiers_data = @import("frontiers/table.zig");
-const hq_tablet = @import("hq").tablet;
+pub const entry = @import("entry/entry.zig");
+pub const discovery = @import("discovery/discovery.zig");
+pub const bundle = @import("bundle/bundle.zig");
+pub const frontiers = @import("frontiers/consumers.zig");
 const summaries = @import("pause_menu").save_slots;
 
-pub const Diagnostic = discovery_mod.Diagnostic;
-
-pub const Content = struct {
-    location: discovery_mod.Location,
-
-    pub fn deinit(self: *Content) void {
-        self.location.deinit();
-        self.* = undefined;
-    }
-};
+pub const Diagnostic = discovery.Diagnostic;
 
 /// Resolve the content root through package discovery.  `explicit` wins; otherwise the
 /// documented executable-relative / environment candidates are used.  There is
@@ -45,9 +19,9 @@ pub fn resolveContent(
     executable_dir: []const u8,
     explicit: ?[]const u8,
     environ: *const std.process.Environ.Map,
-    diagnostic: *discovery_mod.Diagnostic,
-) !Content {
-    var location = try discovery_mod.discovery.contentRoot(allocator, io, .{
+    diagnostic: *discovery.Diagnostic,
+) !discovery.Location {
+    var location = try discovery.contentRoot(allocator, io, .{
         .explicit = explicit,
         .environment = environ.get("SUIKODEN_CONTENT"),
         .executable_dir = executable_dir,
@@ -57,7 +31,7 @@ pub fn resolveContent(
         if (err != error.DiscSourceMismatch) return err;
         return diagnostic.fail(.provenance_invalid, "disc-source.zon", "the package and executable have different disc sources", .{}, "use the executable built for this content package");
     };
-    return .{ .location = location };
+    return location;
 }
 
 /// The executable embeds some rules at build time. Check the receipt before
@@ -106,7 +80,7 @@ pub fn verifyPackage(
     io: std.Io,
     root: []const u8,
     check_journey_files: bool,
-    diagnostic: *discovery_mod.Diagnostic,
+    diagnostic: *discovery.Diagnostic,
 ) !PackageKind {
     var directory = try std.Io.Dir.cwd().openDir(io, root, .{});
     defer directory.close(io);
@@ -117,7 +91,7 @@ pub fn verifyPackage(
         else => return err,
     };
     file.close(io);
-    try discovery_mod.package.verifyNativeJourney(allocator, io, root, check_journey_files, diagnostic);
+    try discovery.package.verifyNativeJourney(allocator, io, root, check_journey_files, diagnostic);
     return .journey_manifest;
 }
 
@@ -127,7 +101,7 @@ pub fn verifyLegacyPackage(
     io: std.Io,
     root: []const u8,
     check_journey_files: bool,
-    diagnostic: *discovery_mod.Diagnostic,
+    diagnostic: *discovery.Diagnostic,
 ) !PackageKind {
     const path = try std.fs.path.join(allocator, &.{ root, "manifest.json" });
     defer allocator.free(path);
@@ -145,11 +119,11 @@ pub fn verifyLegacyPackage(
     const parsed = zon_load.parseAnyWire(Version, allocator, bytes, .{ .ignore_unknown_fields = true }) catch return error.MalformedManifest;
     defer parsed.deinit();
     if (std.mem.eql(u8, parsed.value.schema, "suikoden-journey-manifest/1")) {
-        if (check_journey_files) try discovery_mod.package.verifyJourneyFiles(allocator, io, root, bytes, diagnostic);
+        if (check_journey_files) try discovery.package.verifyJourneyFiles(allocator, io, root, bytes, diagnostic);
         return .journey_manifest;
     }
-    if (!std.mem.eql(u8, parsed.value.schema, discovery_mod.schema)) return error.UnsupportedManifestSchema;
-    var opened = try discovery_mod.open(allocator, io, root, .{}, diagnostic);
+    if (!std.mem.eql(u8, parsed.value.schema, discovery.package.schema)) return error.UnsupportedManifestSchema;
+    var opened = try discovery.package.open(allocator, io, root, .{}, diagnostic);
     opened.deinit();
     return .validated_package;
 }
@@ -164,13 +138,13 @@ pub fn stateDirectory(
     diagnostic: *Diagnostic,
 ) !?[]u8 {
     if (environ.get("SUIKODEN_USER_DATA")) |override| {
-        var user = try discovery_mod.discovery.userDataRoot(allocator, io, .{ .environment = override, .environ = environ }, diagnostic);
+        var user = try discovery.userDataRoot(allocator, io, .{ .environment = override, .environ = environ }, diagnostic);
         errdefer user.deinit();
-        try discovery_mod.discovery.validateSeparation(content_root, user.path, diagnostic);
-        if (discovery_mod.discovery.macBundleRoot(executable_dir)) |bundle| {
-            const real_bundle = try std.Io.Dir.cwd().realPathFileAlloc(io, bundle, allocator);
+        try discovery.validateSeparation(content_root, user.path, diagnostic);
+        if (discovery.macBundleRoot(executable_dir)) |bundle_root| {
+            const real_bundle = try std.Io.Dir.cwd().realPathFileAlloc(io, bundle_root, allocator);
             defer allocator.free(real_bundle);
-            try discovery_mod.discovery.validateSeparation(real_bundle, user.path, diagnostic);
+            try discovery.validateSeparation(real_bundle, user.path, diagnostic);
         }
         return user.path;
     }
@@ -192,10 +166,10 @@ pub fn legacyStateDirectory(
         else => return err,
     };
     defer allocator.free(bytes);
-    var parsed = bundle_mod.manifest.Manifest.parse(allocator, bytes) catch return null;
+    var parsed = bundle.manifest.Manifest.parse(allocator, bytes) catch return null;
     defer parsed.deinit();
     parsed.value.validate(allocator) catch return null;
-    const scheme = bundle_mod.state.Scheme.fromManifest(parsed.value) catch return null;
+    const scheme = bundle.state.Scheme.fromManifest(parsed.value) catch return null;
     const home = environ.get("HOME") orelse environ.get("USERPROFILE") orelse return null;
     if (!std.fs.path.isAbsolute(home)) return null;
     return try scheme.rootPath(allocator, home);
@@ -205,15 +179,14 @@ pub fn legacyStateDirectory(
 /// is used as stored; the prototype `Adventure N` label is not a save identity,
 /// so a ready/backup slot that still carries it is reported as damaged instead
 /// of being presented as a named save.
-pub fn slotInfos(buffer: *[3]entry_mod.slots.SlotInfo, items: []const summaries.Summary) [3]entry_mod.slots.SlotInfo {
-    for (items, 0..) |_, index| {
-        const entry = &items[index];
+pub fn slotInfos(buffer: *[3]entry.slots.SlotInfo, items: []const summaries.Summary) [3]entry.slots.SlotInfo {
+    for (items, 0..) |*item, index| {
         const default = summaries.defaultLabel(index);
-        const name = entry.name.text();
+        const name = item.name.text();
         const is_default = std.mem.eql(u8, name, default.text());
         const named = !is_default and name.len != 0;
         buffer[index] = .{
-            .status = switch (entry.status) {
+            .status = switch (item.status) {
                 .empty => .empty,
                 .ready => if (named) .ready else .damaged,
                 .backup => if (named) .backup else .damaged,
@@ -221,10 +194,10 @@ pub fn slotInfos(buffer: *[3]entry_mod.slots.SlotInfo, items: []const summaries.
                 .future => .future,
             },
             .name = if (named) name else "",
-            .scene = entry.scene,
-            .level = entry.level,
-            .seconds = entry.seconds,
-            .order = @intCast(entry.seconds),
+            .scene = item.scene,
+            .level = item.level,
+            .seconds = item.seconds,
+            .order = @intCast(item.seconds),
             .roster_total = 0,
             .party = &.{},
         };
@@ -235,8 +208,8 @@ pub fn slotInfos(buffer: *[3]entry_mod.slots.SlotInfo, items: []const summaries.
 /// Resolve the portrait resource for one revealed tablet row.  The reveal gate
 /// belongs to `hq.tablet`; this only joins the revealed (page, cell) to the source FACE
 /// page descriptor.  No pixels are decoded or cached here.
-pub fn tabletPortrait(flags: [frontiers_data.tablet_entry_count]u8, tablet_entry: u8) !?frontiers_mod.FaceResource {
-    const session = try frontiers_mod.tablet(flags);
+pub fn tabletPortrait(flags: [frontiers.data.tablet_entry_count]u8, tablet_entry: u8) !?frontiers.entry.FaceResource {
+    const session = try frontiers.tablet(flags);
     return session.portrait(tablet_entry);
 }
 
@@ -250,7 +223,7 @@ pub const StartSeedCheck = struct {
 /// A mismatch is a typed refusal, not a silent prototype start.
 pub fn verifyStartSeed(opening_json: []const u8) StartSeedCheck {
     const digest = validation.sha256(opening_json);
-    return .{ .ok = std.mem.eql(u8, &digest, &entry_mod.policy.start_seed_sha256), .digest = digest };
+    return .{ .ok = std.mem.eql(u8, &digest, &entry.policy.start_seed_sha256), .digest = digest };
 }
 
 pub const WarehouseAdmission = struct {
@@ -269,8 +242,8 @@ pub fn warehouseAdmission(revision: u64) WarehouseAdmission {
 test "a default slot label is not accepted as a save identity" {
     var items: [3]summaries.Summary = summaries.emptySummaries();
     items[0] = .{ .status = .ready, .name = summaries.defaultLabel(0), .scene = "village", .level = 1 };
-    var buffer: [3]entry_mod.slots.SlotInfo = undefined;
+    var buffer: [3]entry.slots.SlotInfo = undefined;
     const infos = slotInfos(&buffer, items);
-    try std.testing.expectEqual(entry_mod.slots.Status.damaged, infos[0].status);
+    try std.testing.expectEqual(entry.slots.Status.damaged, infos[0].status);
     try std.testing.expectEqualStrings("", infos[0].name);
 }

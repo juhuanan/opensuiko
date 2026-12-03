@@ -57,38 +57,12 @@ pub fn pull(draws: *battle_rules.Draws, log: *DrawLog, step: DrawStep) !u15 {
     return value;
 }
 
-/// `clamp(skill - (target_skill - 80), 60, 99)`, the clamped accuracy threshold
-/// of MAIN 0x800F7D5C.  A halved threshold is the same value with the source
-/// sign-bias/sra pair; both thresholds are strictly positive, so it is `>> 1`.
-/// Promoted the formula into the shared `battle_rules` module; this
-/// wrapper keeps the package contract and cannot drift from the owner.
-pub fn accuracyThreshold(skill: u16, target_skill: u16, halved: bool) u16 {
-    return battle_rules.accuracyThreshold(skill, target_skill, halved);
-}
-
-/// Physical hit test; the shared owner carries the threshold.
-pub fn hit(skill: u16, target_skill: u16, roll: u15, halved: bool) bool {
-    return roll % 100 < battle_rules.accuracyThreshold(skill, target_skill, halved);
-}
-
-/// `clamp((skill+luck)/8, 3, 25)`, doubled by the Killer rune (0x0F) *after* the
-/// clamp, exactly as MAIN 0x800F835C does.
-pub fn criticalChance(skill: u16, luck: u16, killer: bool) u32 {
-    return battle_rules.criticalChance(skill, luck, killer);
-}
-
-pub fn criticalHit(skill: u16, luck: u16, killer: bool, roll: u15) bool {
-    return battle_rules.criticalHit(skill, luck, killer, roll);
-}
-
-/// MAIN 0x800F7E90, shared with the battle owner via the battle-systems integration.
-pub fn physicalDamage(attack: u16, defense: u16, roll: u15, defending: bool) u32 {
-    return battle_rules.physicalDamage(attack, defense, roll, defending);
-}
-
-pub fn statusPercent(roll: u15) u32 {
-    return battle_rules.statusPercent(roll);
-}
+pub const accuracyThreshold = battle_rules.accuracyThreshold;
+pub const hit = battle_rules.hitsWithAccuracyPenalty;
+pub const criticalChance = battle_rules.criticalChance;
+pub const criticalHit = battle_rules.criticalHit;
+pub const physicalDamage = battle_rules.physicalDamage;
+pub const statusPercent = battle_rules.statusPercent;
 
 test "accuracy thresholds match the shared helper at the clamp boundaries" {
     const cases = [_]struct { skill: u16, target: u16, halved: bool, threshold: u16, hit: u15, miss: u15 }{

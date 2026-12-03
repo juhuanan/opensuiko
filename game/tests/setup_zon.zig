@@ -139,16 +139,16 @@ test "native Journey manifest verifies hashes, rejects duplicates and closes the
     defer a.free(bytes);
     try tmp.dir.writeFile(io, .{ .sub_path = manifest.filename, .data = bytes });
     try tmp.dir.writeFile(io, .{ .sub_path = file.path, .data = contents });
-    var diagnostic = package_host.host.Diagnostic.init(a);
+    var diagnostic = package_host.Diagnostic.init(a);
     defer diagnostic.deinit();
-    try std.testing.expectEqual(.journey_manifest, try package_host.host.verifyPackage(a, io, root, true, &diagnostic));
+    try std.testing.expectEqual(.journey_manifest, try package_host.verifyPackage(a, io, root, true, &diagnostic));
 
     try tmp.dir.writeFile(io, .{ .sub_path = "unlisted.zon", .data = contents });
-    try std.testing.expectError(error.PackageRejected, package_host.host.verifyPackage(a, io, root, true, &diagnostic));
+    try std.testing.expectError(error.PackageRejected, package_host.verifyPackage(a, io, root, true, &diagnostic));
     try std.testing.expectEqual(.resource_unlisted, diagnostic.code);
     try tmp.dir.deleteFile(io, "unlisted.zon");
     try tmp.dir.writeFile(io, .{ .sub_path = file.path, .data = "tampered" });
-    try std.testing.expectError(error.PackageRejected, package_host.host.verifyPackage(a, io, root, true, &diagnostic));
+    try std.testing.expectError(error.PackageRejected, package_host.verifyPackage(a, io, root, true, &diagnostic));
     try std.testing.expectEqual(.resource_hash_mismatch, diagnostic.code);
 
     var duplicate = doc;
@@ -156,7 +156,7 @@ test "native Journey manifest verifies hashes, rejects duplicates and closes the
     const bad = try zon.stringifyAlloc(a, duplicate);
     defer a.free(bad);
     try tmp.dir.writeFile(io, .{ .sub_path = manifest.filename, .data = bad });
-    try std.testing.expectError(error.PackageRejected, package_host.host.verifyPackage(a, io, root, false, &diagnostic));
+    try std.testing.expectError(error.PackageRejected, package_host.verifyPackage(a, io, root, false, &diagnostic));
     try std.testing.expectEqual(.manifest_malformed, diagnostic.code);
 }
 

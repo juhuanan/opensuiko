@@ -117,7 +117,7 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
         return err;
     };
     defer content_location.deinit();
-    const path = try allocator.dupe(u8, content_location.location.path);
+    const path = try allocator.dupe(u8, content_location.path);
     errdefer allocator.free(path);
     _ = package_host.verifyPackage(allocator, init.io, path, check_journey_files, &content_diagnostic) catch |err| {
         std.log.err("Content package ({s}): {s} -- {s}", .{ content_diagnostic.subject orelse "", content_diagnostic.message orelse @errorName(err), content_diagnostic.hint orelse "" });

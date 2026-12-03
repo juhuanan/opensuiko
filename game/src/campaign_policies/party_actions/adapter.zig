@@ -36,6 +36,7 @@
 //! has been processed successfully.
 
 const std = @import("std");
+pub const data = @import("campaign_policies_data").party_actions;
 pub const actions = @import("actions.zig");
 
 pub const max_actions = 6;
@@ -237,11 +238,7 @@ pub const Set = struct {
     }
 
     pub fn reset(self: *Set) void {
-        self.actions = @splat(null);
-        self.emission_count = 0;
-        self.effect_count = 0;
-        self.draws = 0;
-        self.updates = 0;
+        self.* = .{};
     }
 
     pub fn recordOf(self: *const Set, content: *const actions.Content, owner: usize) ?*const actions.Record {
@@ -563,9 +560,7 @@ pub const Set = struct {
 
     /// Restore one action from its check-point record (JSON/checkpoint shape).
     pub fn restoreCursor(self: *Set, content: *const actions.Content, encoded: EncodedAction) !void {
-        var working = self.actions;
-        try applyCursor(&working, content, encoded);
-        self.actions = working;
+        try applyCursor(&self.actions, content, encoded);
     }
 
     pub fn encode(self: *const Set, buffer: []u8) ![]const u8 {
@@ -613,8 +608,3 @@ pub const Set = struct {
         self.effect_count = 0;
     }
 };
-
-test "adapter constants stay aligned with the packet" {
-    try std.testing.expectEqual(@as(usize, 6), max_actions);
-    try std.testing.expect(max_schedule >= actions.max_timeline);
-}

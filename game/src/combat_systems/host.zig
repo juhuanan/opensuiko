@@ -142,24 +142,6 @@ pub const Host = struct {
         return binding.reason;
     }
 
-    pub fn poseContentSha(self: *const Host) []const u8 {
-        return self.poses.contentSha();
-    }
-
-    // -- Effects: effect composition -------------------------------------------
-
-    pub fn beginCast(self: *const Host, spell_id: []const u8, contact: u16, finish: u16) !effects_mod.Composer {
-        return effects_mod.beginCast(&self.effects.value, spell_id, contact, finish);
-    }
-
-    pub fn beginAttack(self: *const Host, attack_id: []const u8, contact: u16, finish: u16, resource_ready: bool) !effects_mod.Composer {
-        return effects_mod.beginAttack(&self.effects.value, attack_id, contact, finish, resource_ready);
-    }
-
-    pub fn effectPacket(self: *const Host) *const effects_mod.Packet {
-        return &self.effects.value;
-    }
-
     // -- Camera: shared camera -------------------------------------------------
 
     pub fn fieldCamera(self: *const Host, focus_cell: camera_mod.Vec2, offset_px: camera_mod.Vec2, section_cells: camera_mod.Vec2) !camera_mod.State {
@@ -170,22 +152,11 @@ pub const Host = struct {
         return camera_mod.initBattle(&self.camera.value, preset_id);
     }
 
-    /// Project one world position through the *one* camera state the caller
-    /// owns.  An unknown projection is the package's typed refusal.
-    pub fn project(self: *const Host, state: *const camera_mod.State, world_q12: camera_mod.Vec3) !camera_mod.ScreenPoint {
-        _ = self;
-        return camera_mod.project(state, world_q12);
-    }
-
     pub fn restoreCamera(self: *const Host, snapshot: camera_mod.Snapshot) !camera_mod.State {
         return camera_mod.restore(&self.camera.value, snapshot);
     }
 
     // -- Dialogue: dialogue ------------------------------------------------------
-
-    pub fn dialogueSceneCount(self: *const Host) usize {
-        return self.dialogue.value.scenes.len;
-    }
 
     pub fn beginDialogue(self: *const Host, scene_index: u8) !dialogue_mod.host.Host {
         var sha: [32]u8 = undefined;
@@ -197,10 +168,6 @@ pub const Host = struct {
 
     pub fn battleCommandRows(self: *const Host, enabled: []const bool, out: []menu_mod.model.Row) ![]menu_mod.model.Row {
         return menu_mod.adapter.serviceRows(self.menus.packet(), "battle_commands", enabled, out);
-    }
-
-    pub fn menuPacket(self: *const Host) *const menu_mod.vocabulary.Packet {
-        return self.menus.packet();
     }
 
     // -- Audio: logical audio ------------------------------------------------
@@ -217,10 +184,6 @@ pub const Host = struct {
 
     pub fn beginStream(self: *const Host, stream_id: []const u8, caller_id: []const u8, token: u32) !streams_mod.Session {
         return streams_mod.Session.begin(self.streams.asset(), stream_id, caller_id, token);
-    }
-
-    pub fn streamCount(self: *const Host) usize {
-        return self.streams.asset().streams.len;
     }
 
     pub fn streamBlocker(self: *const Host, id: []const u8) ?[]const u8 {

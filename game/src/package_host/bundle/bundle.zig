@@ -6,7 +6,9 @@
 //! candidate file that collides with one is rejected by the manifest contract.
 const std = @import("std");
 const zon_load = @import("zon_load");
-const manifest = @import("manifest.zig");
+pub const signature = @import("signature.zig");
+pub const state = @import("state.zig");
+pub const manifest = @import("manifest.zig");
 
 pub const Report = struct {
     files: usize = 0,

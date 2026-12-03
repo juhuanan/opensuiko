@@ -11,6 +11,7 @@
 //! sibling checkout, the build scratch tree, the working directory or source tree.
 const std = @import("std");
 const builtin = @import("builtin");
+pub const package = @import("package.zig");
 const diagnostics = @import("diagnostic.zig");
 
 pub const Diagnostic = diagnostics.Diagnostic;
@@ -285,4 +286,38 @@ pub fn validateSeparation(content: []const u8, user: []const u8, diag: *Diagnost
     diag.clear();
     if (isWithin(content, user) or isWithin(user, content))
         return diag.fail(.roots_overlap, user, "user-data root overlaps the content root", .{}, user_hint);
+}
+
+pub const BootOptions = struct {
+    content: ContentOptions,
+    user: UserDataOptions,
+    package: package.Options = .{},
+};
+
+pub const Loaded = struct {
+    content: Location,
+    user: Location,
+    package: package.Package,
+
+    pub fn deinit(self: *Loaded) void {
+        self.package.deinit();
+        self.user.deinit();
+        self.content.deinit();
+        self.* = undefined;
+    }
+};
+
+/// Discover both roots, prove they are disjoint, validate the package and
+/// prove the user-data root is writable.  No window, no scripting runtime, no disc image and no
+/// source-tree path is consulted.
+pub fn boot(allocator: std.mem.Allocator, io: std.Io, options: BootOptions, diag: *Diagnostic) !Loaded {
+    var content = try contentRoot(allocator, io, options.content, diag);
+    errdefer content.deinit();
+    var user = try userDataRoot(allocator, io, options.user, diag);
+    errdefer user.deinit();
+    try validateSeparation(content.path, user.path, diag);
+    var opened = try package.open(allocator, io, content.path, options.package, diag);
+    errdefer opened.deinit();
+    try prepareUserData(allocator, io, user.path, diag);
+    return .{ .content = content, .user = user, .package = opened };
 }

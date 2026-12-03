@@ -3,6 +3,7 @@
 //! transaction.  No emulator, no original instructions, no game window.
 const std = @import("std");
 const mode_result_mod = @import("campaign_policies").mode_result;
+const mode_results = @import("campaign_policies").mode_result_host;
 const asset = @import("campaign_policies_data").mode_result_host;
 
 test "mode-result durable identities parse from the nested world-session value form" {
@@ -26,7 +27,7 @@ const Step = struct {
     content_sha256: ?[]const u8 = null,
     expect_error: ?[]const u8 = null,
     expect_store_digest: ?[]const u8 = null,
-    expect_receipts: ?[mode_result_mod.model.owner_count]u64 = null,
+    expect_receipts: ?[mode_result_mod.owner_count]u64 = null,
     expect_pending: ?bool = null,
     expect_pending_owner: ?mode_result_mod.Owner = null,
 };
@@ -223,7 +224,7 @@ test "conformance vectors execute" {
     for (vectors.cases) |case| {
         std.testing.expect(case.id.len != 0) catch return error.InvalidVector;
         const content = try mode_result_mod.Sha.initHex(case.content_sha256);
-        var host = try mode_result_mod.Host.init(case.store, content);
+        var host = try mode_results.Host.init(case.store, content);
         for (case.steps) |step| {
             const outcome: anyerror!void = blk: {
                 switch (step.op) {
@@ -233,11 +234,11 @@ test "conformance vectors execute" {
                     .abandon => host.abandon(step.owner.?) catch |err| break :blk err,
                     .save_load => {
                         const bytes = host.save(arena) catch |err| break :blk err;
-                        host = mode_result_mod.Host.load(arena, bytes, content) catch |err| break :blk err;
+                        host = mode_results.Host.load(arena, bytes, content) catch |err| break :blk err;
                     },
                     .load_bytes => {
                         const bound = if (step.content_sha256) |hex| mode_result_mod.Sha.initHex(hex) catch |err| break :blk err else content;
-                        host = mode_result_mod.Host.load(arena, step.snapshot.?, bound) catch |err| break :blk err;
+                        host = mode_results.Host.load(arena, step.snapshot.?, bound) catch |err| break :blk err;
                     },
                 }
                 break :blk {};
@@ -269,7 +270,7 @@ test "conformance vectors execute" {
 
 test "fixture commit is one canonical mutation" {
     const store = fixtureStore();
-    var host = try mode_result_mod.Host.init(store, fixtureContent());
+    var host = try mode_results.Host.init(store, fixtureContent());
     try host.begin(fixtureResult(store));
     const before = mode_result_mod.storeDigest(host.store);
     const outcome = try host.commit();
@@ -290,11 +291,11 @@ test "fixture commit is one canonical mutation" {
 test "commit-time staleness keeps the pending owner and a pre-result restore retries" {
     const allocator = std.testing.allocator;
     const store = fixtureStore();
-    var host = try mode_result_mod.Host.init(store, fixtureContent());
+    var host = try mode_results.Host.init(store, fixtureContent());
     try host.begin(fixtureResult(store));
     const snapshot = try host.save(allocator);
     defer allocator.free(snapshot);
-    const expected_store = try mode_result_mod.Host.load(allocator, snapshot, fixtureContent());
+    const expected_store = try mode_results.Host.load(allocator, snapshot, fixtureContent());
     defer _ = expected_store;
 
     host.store.money += 1;
@@ -302,13 +303,13 @@ test "commit-time staleness keeps the pending owner and a pre-result restore ret
     try std.testing.expect(host.pending != null);
     try std.testing.expectEqual(mode_result_mod.Owner.travel, host.pending.?.result.owner);
 
-    var resumed = try mode_result_mod.Host.load(allocator, snapshot, fixtureContent());
+    var resumed = try mode_results.Host.load(allocator, snapshot, fixtureContent());
     try std.testing.expect(resumed.pending != null);
     try std.testing.expectEqual(@as(u64, 0), resumed.pending.?.attempts);
     const outcome = try resumed.retry();
     try std.testing.expectEqual(@as(u64, 3), outcome.receipt);
 
-    var direct = try mode_result_mod.Host.init(store, fixtureContent());
+    var direct = try mode_results.Host.init(store, fixtureContent());
     try direct.begin(fixtureResult(store));
     _ = try direct.commit();
     try std.testing.expectEqual(mode_result_mod.storeDigest(direct.store), mode_result_mod.storeDigest(resumed.store));
@@ -316,7 +317,7 @@ test "commit-time staleness keeps the pending owner and a pre-result restore ret
 
 test "a tampered pending result is stale and remains rejectable" {
     const store = fixtureStore();
-    var host = try mode_result_mod.Host.init(store, fixtureContent());
+    var host = try mode_results.Host.init(store, fixtureContent());
     try host.begin(fixtureResult(store));
     host.pending.?.result.effects[0].payload.camera.x = 0;
     try std.testing.expectError(error.StaleResult, host.commit());
@@ -327,7 +328,7 @@ test "a tampered pending result is stale and remains rejectable" {
 
 test "retry exhaustion and owner-scoped abandon" {
     const store = fixtureStore();
-    var host = try mode_result_mod.Host.init(store, fixtureContent());
+    var host = try mode_results.Host.init(store, fixtureContent());
     try host.begin(fixtureResult(store));
     host.pending.?.attempts = mode_result_mod.max_retries;
     try std.testing.expectError(error.RetryExhausted, host.retry());
@@ -339,7 +340,7 @@ test "retry exhaustion and owner-scoped abandon" {
 
 test "pending owner is exclusive and a second begin is refused" {
     const store = fixtureStore();
-    var host = try mode_result_mod.Host.init(store, fixtureContent());
+    var host = try mode_results.Host.init(store, fixtureContent());
     try host.begin(fixtureResult(store));
     try std.testing.expectError(error.PendingOwnerBusy, host.begin(fixtureResult(store)));
     try std.testing.expectEqual(mode_result_mod.storeDigest(store), mode_result_mod.storeDigest(host.store));
@@ -348,14 +349,14 @@ test "pending owner is exclusive and a second begin is refused" {
 test "snapshot text is deterministic and round-trips the pending owner" {
     const allocator = std.testing.allocator;
     const store = fixtureStore();
-    var host = try mode_result_mod.Host.init(store, fixtureContent());
+    var host = try mode_results.Host.init(store, fixtureContent());
     try host.begin(fixtureResult(store));
     const first = try host.save(allocator);
     defer allocator.free(first);
     const second = try host.save(allocator);
     defer allocator.free(second);
     try std.testing.expectEqualStrings(first, second);
-    const loaded = try mode_result_mod.Host.load(allocator, first, fixtureContent());
+    const loaded = try mode_results.Host.load(allocator, first, fixtureContent());
     try std.testing.expectEqual(mode_result_mod.storeDigest(host.store), mode_result_mod.storeDigest(loaded.store));
     try std.testing.expectEqual(mode_result_mod.Owner.travel, loaded.pending.?.result.owner);
     try std.testing.expectEqual(host.pending.?.digest, loaded.pending.?.digest);
@@ -364,10 +365,10 @@ test "snapshot text is deterministic and round-trips the pending owner" {
 test "duplicate party identities and an empty replacement party are refused" {
     var store = fixtureStore();
     store.party.members[1].id = store.party.members[0].id;
-    try std.testing.expectError(error.InvalidStore, mode_result_mod.Host.init(store, fixtureContent()));
+    try std.testing.expectError(error.InvalidStore, mode_results.Host.init(store, fixtureContent()));
     var hidden = fixtureStore();
     hidden.party.members[2].hp = 1;
-    try std.testing.expectError(error.InvalidStore, mode_result_mod.Host.init(hidden, fixtureContent()));
+    try std.testing.expectError(error.InvalidStore, mode_results.Host.init(hidden, fixtureContent()));
     var bad = fixtureResult(fixtureStore());
     bad.effects[0] = .{ .kind = .party, .payload = .{ .party = .{ .count = 0 } } };
     try std.testing.expectError(error.InvalidEffect, bad.validate());
@@ -388,7 +389,7 @@ test "unbound story is a typed rejection, not a defaulted write" {
     store.story_bound = false;
     var result = fixtureResult(store);
     result.effects[1] = .{ .kind = .story, .payload = .{ .story = .{ .offset = 40, .byte = 1 } } };
-    var host = try mode_result_mod.Host.init(store, fixtureContent());
+    var host = try mode_results.Host.init(store, fixtureContent());
     try std.testing.expectError(error.UnboundStory, host.begin(result));
     try std.testing.expect(host.pending == null);
 }

@@ -7,15 +7,14 @@
 //! packaged `entry_policy.json` bytes (bound through the generated `data`
 //! module).
 const std = @import("std");
-const entry_mod = @import("package_host").entry;
+const entry = @import("package_host").entry;
 const data = @import("package_host_data");
 
 const allocator = std.testing.allocator;
-const slots = entry_mod.slots;
-const setup = entry_mod.setup;
-const entry = entry_mod.entry;
-const view = entry_mod.view;
-const name = entry_mod.name;
+const slots = entry.slots;
+const setup = entry.setup;
+const view = entry.view;
+const name = entry.name;
 
 const long_name = "Abcdefghij Klmnopqrstuvwxyz 0123";
 const second_name = "Tir Mcdohl With A Very Long";
@@ -51,29 +50,29 @@ fn confirmYes(state: *entry.Entry) entry.Command {
 }
 
 test "the packaged policy loads and matches the compiled contract" {
-    const loaded = try entry_mod.policy.load(allocator, data.entry_policy_zon);
+    const loaded = try entry.policy.load(allocator, data.entry_policy_zon);
     try std.testing.expectEqual(@as(usize, 3), loaded.slot_count);
     try std.testing.expectEqual(@as(u8, 32), loaded.name_max);
     try std.testing.expectEqual(@as(usize, 1), loaded.default_row);
-    try std.testing.expect(loaded.seedMatches(entry_mod.policy.start_seed_sha256));
+    try std.testing.expect(loaded.seedMatches(entry.policy.start_seed_sha256));
 
     // A drifted packaged document fails closed.
     const tampered = try allocator.dupe(u8, data.entry_policy_zon);
     defer allocator.free(tampered);
     const at = std.mem.indexOf(u8, tampered, "entry_policy") orelse return error.MissingPack;
     tampered[at + 4] = 'X';
-    try std.testing.expectError(error.InvalidPolicy, entry_mod.policy.load(allocator, tampered));
+    try std.testing.expectError(error.InvalidPolicy, entry.policy.load(allocator, tampered));
 
     const wrong_seed = try allocator.dupe(u8, data.entry_policy_zon);
     defer allocator.free(wrong_seed);
     const digest_at = std.mem.indexOf(u8, wrong_seed, "47243f2f") orelse return error.MissingDigest;
     wrong_seed[digest_at] = '5';
-    try std.testing.expectError(error.InvalidPolicy, entry_mod.policy.load(allocator, wrong_seed));
+    try std.testing.expectError(error.InvalidPolicy, entry.policy.load(allocator, wrong_seed));
 }
 
 test "the title opens on Continue game and New game starts an empty name" {
     const items = emptySnapshot();
-    const loaded = try entry_mod.policy.load(allocator, data.entry_policy_zon);
+    const loaded = try entry.policy.load(allocator, data.entry_policy_zon);
     var state = try entry.Entry.init(&items, .{}, null, false);
     try state.bindPolicy(loaded);
 
@@ -81,7 +80,7 @@ test "the title opens on Continue game and New game starts an empty name" {
     try std.testing.expectEqualStrings("New game", rows[0].label);
     try std.testing.expectEqualStrings("Continue game", rows[1].label);
     try std.testing.expect(rows[1].selected);
-    try std.testing.expectEqual(entry_mod.policy.Provenance.port_extension, rows[2].provenance);
+    try std.testing.expectEqual(entry.policy.Provenance.port_extension, rows[2].provenance);
 
     try std.testing.expect(isNone(state.tick(.{ .up = true })));
     try std.testing.expect(view.titleItems(&state)[0].selected);
@@ -169,7 +168,7 @@ test "New Game confirmation defaults to No and refuses non-canonical seeds" {
     switch (command) {
         .begin_campaign => |plan| {
             try std.testing.expectEqualStrings("Tir", plan.text());
-            try std.testing.expectEqualSlices(u8, &entry_mod.policy.start_seed_sha256, &plan.seed_sha256);
+            try std.testing.expectEqualSlices(u8, &entry.policy.start_seed_sha256, &plan.seed_sha256);
         },
         else => return error.ExpectedBegin,
     }

@@ -35,6 +35,7 @@ const services_mod = @import("services/root.zig");
 const tablet_mod = @import("tablet/root.zig");
 const service_engines = @import("services/engines.zig");
 const results = @import("campaign_policies").mode_result;
+const mode_results = @import("campaign_policies").mode_result_host;
 
 const population_host = @import("host/population.zig");
 const recruit_host = @import("host/recruit.zig");
@@ -149,7 +150,7 @@ pub const Host = struct {
     roster_packet: roster_mod.source.ParsedPacket,
     services: services_mod.ParsedPacket,
     roster: roster_mod.roster.Roster,
-    result_host: results.Host,
+    result_host: mode_results.Host,
     recruit: [flag_slots]u8,
     mode_facts: ModeFacts = .{},
     content_sha: results.Sha,
@@ -216,7 +217,7 @@ pub const Host = struct {
         errdefer self.services.deinit();
         self.content_sha = try contentIdentity();
         self.content_hex = std.fmt.bytesToHex(self.content_sha.bytes, .lower);
-        self.result_host = try results.Host.init(self.modeProjection(), self.content_sha);
+        self.result_host = try mode_results.Host.init(self.modeProjection(), self.content_sha);
         try self.validateInitial();
         try self.rebuild();
         return self;
@@ -509,7 +510,7 @@ pub const Host = struct {
         return mode_host.modeProjection(self);
     }
 
-    pub fn publishMode(self: *Host, result: results.Result) !results.Outcome {
+    pub fn publishMode(self: *Host, result: results.Result) !mode_results.Outcome {
         return mode_host.publishMode(self, result);
     }
 

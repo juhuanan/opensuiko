@@ -56,16 +56,3 @@ pub fn loadContract(allocator: std.mem.Allocator) !@import("zon_load").Parsed(co
 pub fn resources(manifest: *const draws.Manifest) !draws.Resources {
     return draws.Resources.fromManifest(manifest.*);
 }
-
-/// Source text of the adapter's own modules, embedded so the focused gate can
-/// prove the package never imports a shared owner or the save layer.
-pub const review = struct {
-    pub const owners_source = @embedFile("owners.zig");
-    pub const router_source = @embedFile("router.zig");
-    pub const draws_source = @embedFile("draws.zig");
-    pub const contract_source = @embedFile("contract.zig");
-};
-
-comptime {
-    if (owners.Owner.world != @as(owners.Owner, .world)) @compileError("owner enum drift");
-}

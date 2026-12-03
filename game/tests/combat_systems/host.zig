@@ -55,7 +55,7 @@ test "a supported pose family emits each frame once and a blocked one refuses" {
     const host = try openHost();
     defer host.deinit();
     try std.testing.expectEqual(@as(usize, 107), host.poses.packet().actors.len);
-    try std.testing.expectEqual(@as(usize, 64), host.poseContentSha().len);
+    try std.testing.expectEqual(@as(usize, 64), host.poses.contentSha().len);
 
     var session = try host.beginPose("hero", .hurt);
     const frames = session.frameCount();
@@ -103,14 +103,14 @@ test "a pose capture continues in a freshly parsed host and refuses a stale one"
 test "a cast uploads ten planes and delivers one contact and one finish" {
     const host = try openHost();
     defer host.deinit();
-    const packet = host.effectPacket();
+    const packet = &host.effects.value;
     const spell = for (packet.spells) |*entry| {
         if (std.mem.eql(u8, entry.id, "spell_1")) break entry;
     } else return error.MissingSpell;
     try std.testing.expectEqual(@as(u16, 10), spell.upload_ticks);
     try std.testing.expectEqual(@as(usize, 33), packet.spells.len);
 
-    var composer = try host.beginCast("spell_1", 11, 40);
+    var composer = try effects_mod.beginCast(&host.effects.value, "spell_1", 11, 40);
     for (0..10) |tick| {
         const frame = composer.frameAt(@intCast(tick));
         var planes: usize = 0;
@@ -145,7 +145,7 @@ test "a cast uploads ten planes and delivers one contact and one finish" {
 test "a skip to the end charges contact then finish exactly once" {
     const host = try openHost();
     defer host.deinit();
-    var composer = try host.beginCast("spell_1", 11, 40);
+    var composer = try effects_mod.beginCast(&host.effects.value, "spell_1", 11, 40);
     const delivery = try composer.advanceTo(200);
     try std.testing.expectEqual(@as(usize, 2), delivery.len);
     try std.testing.expectEqual(.contact, delivery.slice()[0].kind);
@@ -156,19 +156,19 @@ test "a skip to the end charges contact then finish exactly once" {
 test "an attack with a live handler acknowledges its contact; a missing track refuses" {
     const host = try openHost();
     defer host.deinit();
-    var live = try host.beginAttack("physical_attack", 20, 52, true);
+    var live = try effects_mod.beginAttack(&host.effects.value, "physical_attack", 20, 52, true);
     const delivery = try live.advanceTo(52);
     try std.testing.expectEqual(@as(usize, 2), delivery.len);
     try std.testing.expect(delivery.slice()[0].acknowledged);
     try std.testing.expect(delivery.slice()[1].acknowledged);
-    try std.testing.expectError(error.ResourceUnavailable, host.beginAttack("physical_attack", 20, 52, false));
-    try std.testing.expectError(error.UnknownAttack, host.beginAttack("magic_sword", 20, 52, true));
+    try std.testing.expectError(error.ResourceUnavailable, effects_mod.beginAttack(&host.effects.value, "physical_attack", 20, 52, false));
+    try std.testing.expectError(error.UnknownAttack, effects_mod.beginAttack(&host.effects.value, "magic_sword", 20, 52, true));
 }
 
 test "an effect snapshot continues in a fresh host without replaying a cue" {
     const host = try openHost();
     defer host.deinit();
-    var composer = try host.beginCast("spell_1", 11, 40);
+    var composer = try effects_mod.beginCast(&host.effects.value, "spell_1", 11, 40);
     _ = try composer.advanceTo(20);
     const snapshot = composer.snapshot();
     try std.testing.expect(snapshot.contact_delivered);
@@ -192,7 +192,7 @@ test "a source field push moves the shared camera and a capture continues" {
     defer host.deinit();
     var state = try host.fieldCamera(.{ .x = 40, .y = 30 }, .{ .x = 0, .y = 0 }, .{ .x = 40, .y = 30 });
     const world: camera_mod.Vec3 = .{ .x = 160 << 12, .y = 120 << 12, .z = 0 };
-    const start = try host.project(&state, world);
+    const start = try camera_mod.project(&state, world);
     try std.testing.expectEqual(@as(f32, 1), start.depth);
     const start_focus = state.mode.field.focus_cell;
 
@@ -207,13 +207,13 @@ test "a source field push moves the shared camera and a capture continues" {
     // The push record moves the focus and compensates the pixel offset, which
     // is why the clamped scroll is held while the camera owner is busy.
     try std.testing.expect(state.mode.field.focus_cell.x != start_focus.x or state.mode.field.focus_cell.y != start_focus.y);
-    const after = try host.project(&state, world);
+    const after = try camera_mod.project(&state, world);
 
     const snapshot = camera_mod.capture(&state);
     const fresh = try openHost();
     defer fresh.deinit();
     var restored = try fresh.restoreCamera(snapshot);
-    const continued = try fresh.project(&restored, world);
+    const continued = try camera_mod.project(&restored, world);
     try std.testing.expectEqual(after.x, continued.x);
     try std.testing.expectEqual(after.y, continued.y);
     try std.testing.expectEqual(snapshot.owner, camera_mod.capture(&restored).owner);
@@ -353,13 +353,13 @@ const Sink = struct {
 };
 
 fn rosterRows(host: *host_mod.Host, admitted: []const bool, active: []const []const u8, out: []menu_mod.model.Row) ![]menu_mod.model.Row {
-    return menu_mod.adapter.rosterRows(host.menuPacket(), admitted, active, out);
+    return menu_mod.adapter.rosterRows(host.menus.packet(), admitted, active, out);
 }
 
 test "a full roster and bag scroll with the selection visible and clipped labels" {
     const host = try openHost();
     defer host.deinit();
-    const packet = host.menuPacket();
+    const packet = host.menus.packet();
     try std.testing.expectEqual(@as(usize, 78), packet.roster.len);
     try std.testing.expectEqual(@as(usize, menu_mod.vocabulary.admitted_items), packet.items.len);
 
@@ -520,7 +520,7 @@ const stream_cases = [_]StreamCase{
 test "each proven stream emits disc-ordered frames and audio, then finishes with its token" {
     const host = try openHost();
     defer host.deinit();
-    try std.testing.expectEqual(@as(usize, 3), host.streamCount());
+    try std.testing.expectEqual(@as(usize, 3), host.streams.asset().streams.len);
     for (stream_cases) |case| {
         var session = try host.beginStream(case.stream, case.caller, 0x5A17);
         try session.tick(66_667);
@@ -640,7 +640,7 @@ test "a mixed checkpoint restores in a fresh host and continues identically" {
     _ = try camera_mod.tick(&host.camera.value, &camera);
 
     // Battle: a cast is mid-upload.
-    var effect = try host.beginCast("spell_1", 11, 40);
+    var effect = try effects_mod.beginCast(&host.effects.value, "spell_1", 11, 40);
     _ = try effect.advanceTo(4);
 
     // Pose: a party hurt family is mid-frame.

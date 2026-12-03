@@ -3,8 +3,8 @@
 const std = @import("std");
 const frontiers = @import("package_host").frontiers;
 
-pub const schema = frontiers.schema;
-pub const version = frontiers.version;
+pub const schema = frontiers.data.schema;
+pub const version = frontiers.data.version;
 pub const asset_sha256 = "2377e678c6c9187aaaa0cc13c36ffdfa15c542d6a4933c4eb6cf214aa944802b";
 
 pub const ResourceRow = struct { slot: u16, table_index: u16, descriptor: u32, offset: u32, path: []const u8, lba: u32, size: u32 };
@@ -177,7 +177,7 @@ pub const Error = error{
     UnknownModuleOperand,
 };
 
-pub fn roomFileName(room: frontiers.Room) []const u8 {
+pub fn roomFileName(room: frontiers.entry.Room) []const u8 {
     return switch (room) {
         .castle_vb5b1 => castle_room_path,
         .area_c_vc2 => warehouse_room_paths[0],
@@ -186,8 +186,8 @@ pub fn roomFileName(room: frontiers.Room) []const u8 {
 }
 
 pub const Evidence = struct {
-    resource: frontiers.Resource,
-    room: frontiers.Room,
+    resource: frontiers.entry.Resource,
+    room: frontiers.entry.Room,
     path: []const u8,
     descriptor: u32,
     table_index: u16,
@@ -223,7 +223,7 @@ pub const Evidence = struct {
     }
 };
 
-pub fn warehouseRow(room: frontiers.Room) ?RoomRow {
+pub fn warehouseRow(room: frontiers.entry.Room) ?RoomRow {
     for (warehouse_rows) |row| {
         if (std.mem.eql(u8, row.path, roomFileName(room))) return row;
     }
@@ -243,7 +243,7 @@ pub fn tabletEvidence() Evidence {
     };
 }
 
-pub fn warehouseEvidence(room: frontiers.Room) ?Evidence {
+pub fn warehouseEvidence(room: frontiers.entry.Room) ?Evidence {
     const row = warehouseRow(room) orelse return null;
     return .{
         .resource = .warehouse,

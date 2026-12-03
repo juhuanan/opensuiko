@@ -1,28 +1,11 @@
-//! Shared mode-result publication and retry transaction.
-//!
-//! One pending result at a time.  `begin` revalidates a self-contained result
-//! against the canonical store and retains it; `stage` revalidates it again and
-//! builds the candidate post-state without touching the store; `publish` is the
-//! single canonical mutation (store plus cleared pending owner).  `commit` is
-//! stage+publish; `retry` repeats stage+publish for a retained pending result.
-//!
-//! The durable `Snapshot` carries the store and the pending result, including
-//! its owner and before-facts, so a pre-result save restores a retryable owner
-//! and a post-result save restores the settled receipt without a second award.
+//! A pending result survives save/load until its effects and receipt commit together.
 const std = @import("std");
 const zon_load = @import("zon_load");
 const model = @import("model.zig");
 
 pub const max_snapshot_bytes = 256 * 1024;
 
-pub const schema_id: model.Id = blk: {
-    var id: model.Id = .{};
-    const text = model.schema;
-    if (text.len > model.max_id_len) @compileError("mode-result snapshot schema is too long");
-    id.len = @intCast(text.len);
-    @memcpy(id.bytes[0..text.len], text);
-    break :blk id;
-};
+const schema_id = model.Id.init(model.schema) catch unreachable;
 
 pub const Pending = struct {
     result: model.Result,
@@ -32,42 +15,22 @@ pub const Pending = struct {
     attempts: u16 = 0,
 };
 
-pub const Staged = struct {
-    store: model.Store,
-    digest: u64,
-    baseline_digest: u64,
-    baseline_revision: u64,
-    baseline_receipt: u64,
-    revision: u64,
-    receipt: u64,
-    owner: model.Owner,
-};
-
 pub const Outcome = struct {
     revision: u64,
     receipt: u64,
     owner: model.Owner,
 };
 
-pub const Snapshot = struct {
+pub const Host = struct {
     schema: model.Id = .{},
     content_sha256: model.Sha = .{},
     store: model.Store = .{},
     pending: ?Pending = null,
 
-    pub fn capture(host: Host) Snapshot {
-        return .{
-            .schema = schema_id,
-            .content_sha256 = host.content_sha256,
-            .store = host.store,
-            .pending = host.pending,
-        };
-    }
-
     /// Revalidate the envelope exactly as a fresh process would.  A snapshot
     /// whose pending owner no longer matches its store is rejected instead of
     /// silently dropping the owner.
-    pub fn validate(self: Snapshot, content: model.Sha) !void {
+    fn validate(self: Host, content: model.Sha) !void {
         if (!std.mem.eql(u8, self.schema.slice(), model.schema)) return error.InvalidSnapshotSchema;
         if (!self.content_sha256.eql(content)) return error.SnapshotContentMismatch;
         self.store.validate() catch |err| switch (err) {
@@ -83,19 +46,13 @@ pub const Snapshot = struct {
         _ = try candidateAfter(self.store, pending.result);
         if (pending.attempts > model.max_retries) return error.InvalidSnapshot;
     }
-};
-
-pub const Host = struct {
-    content_sha256: model.Sha,
-    store: model.Store,
-    pending: ?Pending = null,
 
     pub fn init(store: model.Store, content_sha256: model.Sha) !Host {
         if (content_sha256.isZero()) return error.StaleContent;
         store.validate() catch |err| switch (err) {
             error.InvalidStore, error.InvalidParty, error.InvalidMember => return error.InvalidStore,
         };
-        return .{ .content_sha256 = content_sha256, .store = store };
+        return .{ .schema = schema_id, .content_sha256 = content_sha256, .store = store };
     }
 
     pub fn storeDigest(self: Host) u64 {
@@ -106,56 +63,25 @@ pub const Host = struct {
     /// the pending owner and its exact before-facts until commit or abandon.
     pub fn begin(self: *Host, result: model.Result) !void {
         if (self.pending != null) return error.PendingOwnerBusy;
-        try result.validate();
-        try verifyExpected(result.expected, self.store, self.content_sha256);
-        const index = model.ownerIndex(result.owner);
-        const settled = self.store.receipts[index];
-        if (result.receipt <= settled) return error.RepeatedReceipt;
-        if (result.expected.receipt != settled) return error.StaleReceipt;
-        // Reject a result that could not publish later for a static reason.
-        _ = try candidateAfter(self.store, result);
+        _ = try self.checkedCandidate(result);
         self.pending = .{ .result = result, .digest = model.resultDigest(result) };
     }
 
-    /// Revalidate the retained result and build the candidate store without
-    /// mutating live state.  Any error leaves the pending owner retryable.
-    pub fn stage(self: *Host) !Staged {
-        const pending = self.pending orelse return error.NoPendingResult;
-        if (model.resultDigest(pending.result) != pending.digest) return error.StaleResult;
-        try pending.result.validate();
-        try verifyExpected(pending.result.expected, self.store, self.content_sha256);
-        const index = model.ownerIndex(pending.result.owner);
-        const settled = self.store.receipts[index];
-        if (pending.result.receipt <= settled) return error.RepeatedReceipt;
-        if (pending.result.expected.receipt != settled) return error.StaleReceipt;
-        const candidate = try candidateAfter(self.store, pending.result);
-        return .{
-            .store = candidate,
-            .digest = pending.digest,
-            .baseline_digest = model.storeDigest(self.store),
-            .baseline_revision = self.store.revision,
-            .baseline_receipt = settled,
-            .revision = candidate.revision,
-            .receipt = pending.result.receipt,
-            .owner = pending.result.owner,
-        };
-    }
-
-    /// The one canonical mutation: publish the staged store and clear the owner.
-    pub fn publish(self: *Host, staged: Staged) !Outcome {
-        const pending = self.pending orelse return error.NoPendingResult;
-        if (staged.digest != pending.digest or staged.owner != pending.result.owner) return error.StaleResult;
-        if (self.store.revision != staged.baseline_revision) return error.StaleRevision;
-        if (self.store.receipts[model.ownerIndex(pending.result.owner)] != staged.baseline_receipt) return error.StaleReceipt;
-        if (model.storeDigest(self.store) != staged.baseline_digest) return error.StaleResult;
-        self.store = staged.store;
-        self.pending = null;
-        return .{ .revision = staged.revision, .receipt = staged.receipt, .owner = staged.owner };
+    fn checkedCandidate(self: *const Host, result: model.Result) !model.Store {
+        try result.validate();
+        try verifyExpected(result.expected, self.store, self.content_sha256);
+        const settled = self.store.receipts[model.ownerIndex(result.owner)];
+        if (result.receipt <= settled) return error.RepeatedReceipt;
+        if (result.expected.receipt != settled) return error.StaleReceipt;
+        return candidateAfter(self.store, result);
     }
 
     pub fn commit(self: *Host) !Outcome {
-        const staged = try self.stage();
-        return self.publish(staged);
+        const pending = self.pending orelse return error.NoPendingResult;
+        if (model.resultDigest(pending.result) != pending.digest) return error.StaleResult;
+        self.store = try self.checkedCandidate(pending.result);
+        self.pending = null;
+        return .{ .revision = self.store.revision, .receipt = pending.result.receipt, .owner = pending.result.owner };
     }
 
     /// Retry a valid pending result after a transient failure or a restore.
@@ -164,8 +90,7 @@ pub const Host = struct {
             if (pending.attempts >= model.max_retries) return error.RetryExhausted;
             pending.attempts += 1;
         } else return error.NoPendingResult;
-        const staged = try self.stage();
-        return self.publish(staged);
+        return self.commit();
     }
 
     /// Explicit rejection by the host that owns the pending result.
@@ -176,26 +101,19 @@ pub const Host = struct {
     }
 
     pub fn save(self: Host, allocator: std.mem.Allocator) ![]u8 {
-        const snapshot = Snapshot.capture(self);
-        try snapshot.validate(self.content_sha256);
-        return std.json.Stringify.valueAlloc(allocator, snapshot, .{});
-    }
-
-    /// Rebuild a host from a host-owned envelope value (the world-session save
-    /// path already holds the parsed value, so it does not reserialize).
-    pub fn fromSnapshot(snapshot: Snapshot, content_sha256: model.Sha) !Host {
-        try snapshot.validate(content_sha256);
-        return .{ .content_sha256 = content_sha256, .store = snapshot.store, .pending = snapshot.pending };
+        try self.validate(self.content_sha256);
+        return std.json.Stringify.valueAlloc(allocator, self, .{});
     }
 
     pub fn load(allocator: std.mem.Allocator, bytes: []const u8, content_sha256: model.Sha) !Host {
         if (bytes.len > max_snapshot_bytes) return error.SnapshotTooLarge;
-        const parsed = zon_load.parseAnyWire(Snapshot, allocator, bytes, .{}) catch |err| switch (err) {
+        const parsed = zon_load.parseAnyWire(Host, allocator, bytes, .{}) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => return error.InvalidSnapshot,
         };
         defer parsed.deinit();
-        return fromSnapshot(parsed.value, content_sha256);
+        try parsed.value.validate(content_sha256);
+        return parsed.value;
     }
 };
 

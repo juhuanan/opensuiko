@@ -3,7 +3,7 @@ const owner_state = @import("owner_state_hq");
 const hq_host = @import("../host.zig");
 const roster_mod = @import("../roster/root.zig");
 const tablet_mod = @import("../tablet/root.zig");
-const results = @import("campaign_policies").mode_result;
+const mode_results = @import("campaign_policies").mode_result_host;
 
 const Host = hq_host.Host;
 
@@ -76,7 +76,7 @@ pub fn restore(self: *Host, snapshot: hq_host.Snapshot) !void {
     next.roster = try roster_mod.roster.Roster.restore(next.restore_arena.allocator(), next.roster_packet.value, snapshot.roster_json);
     next.recruit = snapshot.recruit;
     next.mode_facts = snapshot.mode;
-    next.result_host = try results.Host.init(next.modeProjection(), next.content_sha);
+    next.result_host = try mode_results.Host.init(next.modeProjection(), next.content_sha);
     next.revision = snapshot.revision;
     next.room = snapshot.room;
     next.screen = snapshot.screen;

@@ -1,16 +1,4 @@
-//! C bridge: validate and apply a D spell effect plan atomically.
-//!
-//! C owns coordinator order, impact timing and owner/target locks. This module is
-//! the apply half: it takes the host view of the battle state, revalidates the
-//! plan against that exact view, and commits every target change, the tier
-//! charge and the calls-after Draws together — or nothing at all.
-//!
-//! Atomicity is structural: `apply` mutates only a local copy of the host and
-//! assigns it back at a single point after the whole plan succeeded. Any named
-//! error returns with the original host byte-identical, including the Draws
-//! cursor/state, so an insufficient charge, a retarget decision or a late
-//! failure can never leave a half-applied update behind.
-
+//! Revalidate an impact plan against the current battle before publishing its effects.
 const std = @import("std");
 const plan = @import("plan.zig");
 const br = @import("battle_rules");
@@ -37,14 +25,10 @@ pub const Host = struct {
 };
 
 pub fn sameTarget(a: plan.Target, b: plan.Target) bool {
-    if (a.id != b.id or a.side != b.side or a.hp != b.hp or a.max_hp != b.max_hp) return false;
-    if (a.ko != b.ko or a.airborne != b.airborne or a.death_immune != b.death_immune or a.protection != b.protection) return false;
-    if (a.status != b.status or a.sleep != b.sleep) return false;
-    if (a.skill_bonus != b.skill_bonus or a.defense_bonus != b.defense_bonus) return false;
-    return std.mem.eql(br.Affinity, &a.affinity, &b.affinity);
+    return std.meta.eql(a, b);
 }
 
-fn stage(host: *Host, effect: plan.EffectPlan) !void {
+pub fn apply(host: *Host, effect: plan.EffectPlan) !void {
     if (effect.version != plan.version or effect.family_version != plan.family_version) return error.ContractMismatch;
     if (effect.boundary != .impact) return error.WrongBoundary;
     if (!std.mem.eql(u8, effect.content_id, host.content_id)) return error.ContentMismatch;
@@ -68,17 +52,10 @@ fn stage(host: *Host, effect: plan.EffectPlan) !void {
         if (change.after.hp > change.after.max_hp) return error.InvalidPlan;
     }
 
-    // Past this point nothing can fail, so the staged copy is a complete update.
+    // All targets and charges have passed validation.
     for (effect.changes[0..effect.count]) |change| {
         host.find(change.before.id).?.* = change.after;
     }
     host.actor.charges[effect.tier] = effect.charge_after;
     host.draws = effect.draws_after;
-}
-
-/// Validate and commit the whole plan, or leave the host exactly as it was.
-pub fn apply(host: *Host, effect: plan.EffectPlan) !void {
-    var staged = host.*;
-    try stage(&staged, effect);
-    host.* = staged;
 }

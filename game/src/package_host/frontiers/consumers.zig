@@ -5,8 +5,8 @@
 //! admits the warehouse overlay only for non-castle warehouse rooms through
 //! `hq.services`'s explicitly non-canonical `openOverlay` path.
 const std = @import("std");
-const data = @import("table.zig");
-const entry = @import("entry.zig");
+pub const data = @import("table.zig");
+pub const entry = @import("entry.zig");
 const hq = @import("hq");
 const hq_services = hq.services;
 const hq_tablet = hq.tablet;

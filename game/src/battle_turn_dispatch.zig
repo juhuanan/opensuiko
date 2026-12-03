@@ -1,7 +1,5 @@
 const std = @import("std");
 const status = @import("battle_status");
-const damage_rules = @import("battle_damage");
-const presentation_flow = @import("battle_presentation_flow");
 const turn = @import("battle_turn");
 const battle_systems = @import("battle_systems");
 const technique_systems = battle_systems.techniques;
@@ -14,7 +12,7 @@ const battle = @import("battle.zig");
 const camera = @import("battle_camera");
 const types_mod = @import("battle_types.zig");
 const State = battle.State;
-const priority = damage_rules.priority;
+const priority = systems.priority;
 const Coordinator = types_mod.Coordinator;
 const antSpecial = types_mod.antSpecial;
 
@@ -55,16 +53,37 @@ pub fn attachEffects(self: *State, packet: *const combat_effects.Packet) void {
 }
 
 pub fn beginCastPresentation(self: *State, spell_id: []const u8) void {
-    presentation_flow.beginCastPresentation(self, spell_id);
+    self.presentation = null;
+    self.presentation_refusal = "";
+    const effects = self.effects orelse return;
+    self.presentation = combat_effects.beginCast(effects.packet, spell_id, self.impactTick(), self.actionDuration()) catch |err| {
+        self.presentation_refusal = @errorName(err);
+        return;
+    };
 }
+
 pub fn beginAttackPresentation(self: *State, actor: usize) void {
-    presentation_flow.beginAttackPresentation(self, actor);
+    self.presentation = null;
+    self.presentation_refusal = "";
+    const effects = self.effects orelse return;
+    const ready = self.actionMotion(actor) != null;
+    self.presentation = combat_effects.beginAttack(effects.packet, "physical_attack", self.memberImpact(actor), self.memberDuration(actor), ready) catch |err| {
+        self.presentation_refusal = @errorName(err);
+        return;
+    };
 }
+
 pub fn advancePresentation(self: *State, boundary: u16) void {
-    presentation_flow.advancePresentation(self, boundary);
+    const composer = if (self.presentation) |*value| value else return;
+    _ = composer.advanceTo(boundary) catch |err| {
+        self.presentation_refusal = @errorName(err);
+        self.presentation = null;
+    };
 }
+
 pub fn effectFrame(self: *const State, boundary: u16) ?combat_effects.Frame {
-    return presentation_flow.effectFrame(self, boundary);
+    const composer = if (self.presentation) |*value| value else return null;
+    return composer.frameAt(boundary);
 }
 
 pub fn queuedSpell(self: *const State, actor: usize, cast: anytype) ?*const systems.Spell {

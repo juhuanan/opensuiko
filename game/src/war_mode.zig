@@ -75,7 +75,7 @@ pub fn run(init: std.process.Init, selector_arg: ?[]const u8, root: ?[]const u8)
     rl.initAudioDevice();
     const device = rl.isAudioDeviceReady();
     defer if (device) rl.closeAudioDevice();
-    var player = try audio.Platform.openForPlayback(init.io, allocator, package.location.path, device);
+    var player = try audio.Platform.openForPlayback(init.io, allocator, package.path, device);
     defer player.deinit();
     const default_dir = if (init.environ_map.get("SUIKODEN_USER_DATA") == null) saves.defaultDirectory(allocator, init.environ_map) catch null else null;
     defer if (default_dir) |dir| allocator.free(dir);

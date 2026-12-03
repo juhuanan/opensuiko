@@ -7,12 +7,11 @@
 //! the bundle generator (`--vectors`); this gate recomputes every value
 //! independently instead of trusting the Python output.
 const std = @import("std");
-const bundle_mod = @import("package_host").bundle;
+const bundle = @import("package_host").bundle;
 const zon_load = @import("zon_load");
-const manifest = bundle_mod.manifest;
-const signature = bundle_mod.signature;
-const state = bundle_mod.state;
-const bundle = bundle_mod.bundle;
+const manifest = bundle.manifest;
+const signature = bundle.signature;
+const state = bundle.state;
 
 const io = std.testing.io;
 const allocator = std.testing.allocator;

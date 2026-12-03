@@ -1,6 +1,5 @@
 const std = @import("std");
 const status = @import("battle_status");
-const damage_rules = @import("battle_damage");
 const camera = @import("battle_camera");
 const field = @import("field");
 const battle_systems = @import("battle_systems");
@@ -10,8 +9,8 @@ const systems = @import("battle_rules");
 const battle = @import("battle.zig");
 const types_mod = @import("battle_types.zig");
 const State = battle.State;
-const hitsWithAccuracyPenalty = damage_rules.hitsWithAccuracyPenalty;
-const critical = damage_rules.critical;
+const hitsWithAccuracyPenalty = systems.hitsWithAccuracyPenalty;
+const critical = systems.criticalHit;
 const Protection = types_mod.Protection;
 const Effect = types_mod.Effect;
 

@@ -39,9 +39,9 @@ const required = [_]Fixture{
 };
 
 const Variant = struct {
-    schema: []const u8 = discovery_mod.schema,
-    format_version: u32 = discovery_mod.format_version,
-    content_schema: []const u8 = discovery_mod.content_schema,
+    schema: []const u8 = discovery_mod.package.schema,
+    format_version: u32 = discovery_mod.package.format_version,
+    content_schema: []const u8 = discovery_mod.package.content_schema,
     content_version: []const u8 = "discovery-test",
     status: []const u8 = "candidate",
 };
@@ -57,8 +57,8 @@ fn writeFile(dir: std.Io.Dir, path: []const u8, data: []const u8) !void {
     try dir.writeFile(io, .{ .sub_path = path, .data = data });
 }
 
-fn resourceEntries(files: []const Fixture) ![]discovery_mod.Resource {
-    const entries = try allocator.alloc(discovery_mod.Resource, files.len);
+fn resourceEntries(files: []const Fixture) ![]discovery_mod.package.Resource {
+    const entries = try allocator.alloc(discovery_mod.package.Resource, files.len);
     for (files, 0..) |file, index| {
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(file.bytes, &digest, .{});
@@ -73,13 +73,13 @@ fn resourceEntries(files: []const Fixture) ![]discovery_mod.Resource {
     return entries;
 }
 
-fn freeEntries(entries: []discovery_mod.Resource) void {
+fn freeEntries(entries: []discovery_mod.package.Resource) void {
     for (entries) |entry| allocator.free(entry.sha256);
     allocator.free(entries);
 }
 
-fn manifestJson(variant: Variant, entries: []const discovery_mod.Resource) ![]u8 {
-    const manifest = discovery_mod.Manifest{
+fn manifestJson(variant: Variant, entries: []const discovery_mod.package.Resource) ![]u8 {
+    const manifest = discovery_mod.package.Manifest{
         .schema = variant.schema,
         .format_version = variant.format_version,
         .content_schema = variant.content_schema,
@@ -103,7 +103,7 @@ fn install(dir: std.Io.Dir, files: []const Fixture, variant: Variant) !void {
 fn expectCode(root: []const u8, code: discovery_mod.Code) !void {
     var diagnostic = discovery_mod.Diagnostic.init(allocator);
     defer diagnostic.deinit();
-    try std.testing.expectError(error.PackageRejected, discovery_mod.open(allocator, io, root, .{}, &diagnostic));
+    try std.testing.expectError(error.PackageRejected, discovery_mod.package.open(allocator, io, root, .{}, &diagnostic));
     try std.testing.expectEqual(code, diagnostic.code);
     try std.testing.expect(diagnostic.hint != null);
     try std.testing.expect(diagnostic.hint.?.len > 0);
@@ -124,10 +124,10 @@ test "valid package opens, verifies every declared byte and reads a resource" {
 
     var diagnostic = discovery_mod.Diagnostic.init(allocator);
     defer diagnostic.deinit();
-    var package = try discovery_mod.open(allocator, io, root, .{}, &diagnostic);
+    var package = try discovery_mod.package.open(allocator, io, root, .{}, &diagnostic);
     defer package.deinit();
     try std.testing.expect(diagnostic.isOk());
-    try std.testing.expectEqualStrings(discovery_mod.schema, package.manifest.schema);
+    try std.testing.expectEqualStrings(discovery_mod.package.schema, package.manifest.schema);
     try std.testing.expectEqual(@as(usize, files.len), package.manifest.resources.len);
     try std.testing.expect(package.declaredBytes() > 0);
     const bytes = try package.read(io, "room", allocator, 4096, &diagnostic);
@@ -186,7 +186,7 @@ test "duplicate ids and paths are rejected" {
     defer temp.cleanup();
     const entries = try resourceEntries(&required);
     defer freeEntries(entries);
-    var duplicated = try allocator.alloc(discovery_mod.Resource, required.len + 1);
+    var duplicated = try allocator.alloc(discovery_mod.package.Resource, required.len + 1);
     defer allocator.free(duplicated);
     @memcpy(duplicated[0..required.len], entries);
     duplicated[required.len] = entries[0];
@@ -315,13 +315,13 @@ test "a manifest with an unknown field is rejected" {
         content_schema: []const u8,
         content_version: []const u8,
         status: []const u8,
-        resources: []const discovery_mod.Resource,
+        resources: []const discovery_mod.package.Resource,
         surprise: bool,
     };
     const bytes = try std.json.Stringify.valueAlloc(allocator, Unexpected{
-        .schema = discovery_mod.schema,
-        .format_version = discovery_mod.format_version,
-        .content_schema = discovery_mod.content_schema,
+        .schema = discovery_mod.package.schema,
+        .format_version = discovery_mod.package.format_version,
+        .content_schema = discovery_mod.package.content_schema,
         .content_version = "test",
         .status = "candidate",
         .resources = entries,
@@ -406,36 +406,36 @@ test "content discovery uses explicit, environment and executable-relative roots
 
     var diagnostic = discovery_mod.Diagnostic.init(allocator);
     defer diagnostic.deinit();
-    var by_relative = try discovery_mod.discovery.contentRoot(allocator, io, .{ .executable_dir = bin }, &diagnostic);
+    var by_relative = try discovery_mod.contentRoot(allocator, io, .{ .executable_dir = bin }, &diagnostic);
     defer by_relative.deinit();
     try std.testing.expectEqual(discovery_mod.Source.executable_relative, by_relative.source);
     try std.testing.expect(std.mem.endsWith(u8, by_relative.path, "content"));
 
-    var by_explicit = try discovery_mod.discovery.contentRoot(allocator, io, .{ .explicit = explicit, .executable_dir = bin }, &diagnostic);
+    var by_explicit = try discovery_mod.contentRoot(allocator, io, .{ .explicit = explicit, .executable_dir = bin }, &diagnostic);
     defer by_explicit.deinit();
     try std.testing.expectEqual(discovery_mod.Source.explicit, by_explicit.source);
 
-    var by_environment = try discovery_mod.discovery.contentRoot(allocator, io, .{ .environment = explicit, .executable_dir = bin }, &diagnostic);
+    var by_environment = try discovery_mod.contentRoot(allocator, io, .{ .environment = explicit, .executable_dir = bin }, &diagnostic);
     defer by_environment.deinit();
     try std.testing.expectEqual(discovery_mod.Source.environment, by_environment.source);
 
     // A named but missing explicit root must fail, even though a sibling
     // content directory exists and is the executable-relative default.
-    try std.testing.expectError(error.PackageRejected, discovery_mod.discovery.contentRoot(allocator, io, .{
+    try std.testing.expectError(error.PackageRejected, discovery_mod.contentRoot(allocator, io, .{
         .explicit = missing,
         .executable_dir = bin,
     }, &diagnostic));
     try std.testing.expectEqual(discovery_mod.Code.content_root_missing, diagnostic.code);
 
     // A relative root is refused instead of being resolved against the cwd.
-    try std.testing.expectError(error.PackageRejected, discovery_mod.discovery.contentRoot(allocator, io, .{
+    try std.testing.expectError(error.PackageRejected, discovery_mod.contentRoot(allocator, io, .{
         .explicit = "content",
         .executable_dir = bin,
     }, &diagnostic));
     try std.testing.expectEqual(discovery_mod.Code.content_root_not_absolute, diagnostic.code);
 
     // The same no-fallback rule applies to an environment value.
-    try std.testing.expectError(error.PackageRejected, discovery_mod.discovery.contentRoot(allocator, io, .{
+    try std.testing.expectError(error.PackageRejected, discovery_mod.contentRoot(allocator, io, .{
         .environment = missing,
         .executable_dir = bin,
     }, &diagnostic));
@@ -446,7 +446,7 @@ test "content discovery uses explicit, environment and executable-relative roots
     try temp.dir.createDirPath(io, "isolated/bin");
     const isolated_bin = try std.fs.path.join(allocator, &.{ base, "isolated/bin" });
     defer allocator.free(isolated_bin);
-    try std.testing.expectError(error.PackageRejected, discovery_mod.discovery.contentRoot(allocator, io, .{
+    try std.testing.expectError(error.PackageRejected, discovery_mod.contentRoot(allocator, io, .{
         .executable_dir = isolated_bin,
     }, &diagnostic));
     try std.testing.expectEqual(discovery_mod.Code.no_content_root, diagnostic.code);
@@ -463,7 +463,7 @@ test "macOS bundle layout is discovered from Contents/MacOS" {
     defer allocator.free(macos);
     var diagnostic = discovery_mod.Diagnostic.init(allocator);
     defer diagnostic.deinit();
-    var location = try discovery_mod.discovery.contentRoot(allocator, io, .{ .executable_dir = macos }, &diagnostic);
+    var location = try discovery_mod.contentRoot(allocator, io, .{ .executable_dir = macos }, &diagnostic);
     defer location.deinit();
     try std.testing.expectEqual(discovery_mod.Source.bundle_resources, location.source);
     try std.testing.expect(std.mem.endsWith(u8, location.path, "Contents/Resources/content"));
@@ -486,7 +486,7 @@ test "user-data discovery is explicit first, then environment, then platform def
 
     var diagnostic = discovery_mod.Diagnostic.init(allocator);
     defer diagnostic.deinit();
-    var explicit = try discovery_mod.discovery.userDataRoot(allocator, io, .{
+    var explicit = try discovery_mod.userDataRoot(allocator, io, .{
         .explicit = requested,
         .environment = from_env,
         .environ = &environment,
@@ -495,14 +495,14 @@ test "user-data discovery is explicit first, then environment, then platform def
     try std.testing.expectEqual(discovery_mod.Source.explicit, explicit.source);
     try std.testing.expect(std.mem.endsWith(u8, explicit.path, "wanted"));
 
-    var by_env = try discovery_mod.discovery.userDataRoot(allocator, io, .{
+    var by_env = try discovery_mod.userDataRoot(allocator, io, .{
         .environment = from_env,
         .environ = &environment,
     }, &diagnostic);
     defer by_env.deinit();
     try std.testing.expectEqual(discovery_mod.Source.environment, by_env.source);
 
-    var by_default = try discovery_mod.discovery.userDataRoot(allocator, io, .{ .environ = &environment }, &diagnostic);
+    var by_default = try discovery_mod.userDataRoot(allocator, io, .{ .environ = &environment }, &diagnostic);
     defer by_default.deinit();
     try std.testing.expectEqual(discovery_mod.Source.platform_default, by_default.source);
 }
@@ -520,11 +520,11 @@ test "overlapping content and user-data roots are refused" {
     defer allocator.free(other);
     var diagnostic = discovery_mod.Diagnostic.init(allocator);
     defer diagnostic.deinit();
-    try std.testing.expectError(error.PackageRejected, discovery_mod.discovery.validateSeparation(root, nested, &diagnostic));
+    try std.testing.expectError(error.PackageRejected, discovery_mod.validateSeparation(root, nested, &diagnostic));
     try std.testing.expectEqual(discovery_mod.Code.roots_overlap, diagnostic.code);
-    try std.testing.expectError(error.PackageRejected, discovery_mod.discovery.validateSeparation(root, root, &diagnostic));
+    try std.testing.expectError(error.PackageRejected, discovery_mod.validateSeparation(root, root, &diagnostic));
     try std.testing.expectEqual(discovery_mod.Code.roots_overlap, diagnostic.code);
-    try discovery_mod.discovery.validateSeparation(root, other, &diagnostic);
+    try discovery_mod.validateSeparation(root, other, &diagnostic);
     try std.testing.expect(diagnostic.isOk());
 }
 
@@ -538,7 +538,7 @@ test "the user-data write probe disappears and leaves existing files alone" {
     defer allocator.free(user);
     var diagnostic = discovery_mod.Diagnostic.init(allocator);
     defer diagnostic.deinit();
-    try discovery_mod.discovery.prepareUserData(allocator, io, user, &diagnostic);
+    try discovery_mod.prepareUserData(allocator, io, user, &diagnostic);
     try std.testing.expect(diagnostic.isOk());
     const kept = try temp.dir.readFileAlloc(io, "user/keep.txt", allocator, .limited(16));
     defer allocator.free(kept);
@@ -579,7 +579,7 @@ test "boot loads a validated package with a private user-data root" {
 test "open refuses a relative package root" {
     var diagnostic = discovery_mod.Diagnostic.init(allocator);
     defer diagnostic.deinit();
-    try std.testing.expectError(error.PackageRejected, discovery_mod.open(allocator, io, "content", .{}, &diagnostic));
+    try std.testing.expectError(error.PackageRejected, discovery_mod.package.open(allocator, io, "content", .{}, &diagnostic));
     try std.testing.expectEqual(discovery_mod.Code.content_root_not_absolute, diagnostic.code);
 }
 

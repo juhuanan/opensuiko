@@ -36,24 +36,9 @@ pub const Frame = coordinator.Frame;
 pub const Event = coordinator.Event;
 pub const Snapshot = coordinator.Snapshot;
 
-pub fn maskOf(class: Class) u16 {
-    return status.maskOf(class);
-}
-
-pub fn selectProtector(defender: Combatant, party: []const Combatant) !?usize {
-    return interaction.selectProtector(defender, party);
-}
-
-pub fn resolvePhysical(
-    attacker: Combatant,
-    defender: Combatant,
-    party: []const Combatant,
-    party_count: u8,
-    draws: *@import("battle_rules").Draws,
-    log: *rules.DrawLog,
-) !Outcome {
-    return interaction.resolvePhysical(attacker, defender, party, party_count, draws, log);
-}
+pub const maskOf = status.maskOf;
+pub const selectProtector = interaction.selectProtector;
+pub const resolvePhysical = interaction.resolvePhysical;
 
 test {
     std.testing.refAllDecls(@This());

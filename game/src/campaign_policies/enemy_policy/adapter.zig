@@ -107,13 +107,7 @@ pub const Decision = union(enum) {
 
 pub fn decide(record: *const Record, party: []const PartyRow, own: OwnSlot, draws: *systems.Draws) !Decision {
     const saved = draws.*;
-    return decideInner(record, party, own, draws) catch |err| {
-        draws.* = saved;
-        return err;
-    };
-}
-
-fn decideInner(record: *const Record, party: []const PartyRow, own: OwnSlot, draws: *systems.Draws) !Decision {
+    errdefer draws.* = saved;
     const start = draws.cursor;
     const policy = &record.policy;
     if (policy.family == .blocked) return .{ .blocked = policy.blocker.? };
@@ -121,63 +115,25 @@ fn decideInner(record: *const Record, party: []const PartyRow, own: OwnSlot, dra
     if (party.len > slot_count) return error.InvalidParty;
     for (party) |member| if (member.slot >= slot_count) return error.InvalidFormationSlot;
 
-    var scan_state = ScanState{ .policy = policy, .party = party, .draws = draws };
+    if (policy.family == .own_row_special and !own.front)
+        return .{ .special = specialAction(&policy.special.?, null, draws, start) };
+
     var eligible_seen = false;
+    const target = try scanTargets(policy.scan.?, party, draws, &eligible_seen) orelse
+        return noSelection(policy, eligible_seen, draws, start);
 
-    const chosen: ?Chosen = switch (policy.family) {
+    const use_special = switch (policy.family) {
         .blocked => unreachable,
-        .random_target => try scan_state.scan(&eligible_seen),
-        .target_then_script_chance, .target_then_special_chance => try scan_state.scan(&eligible_seen),
-        .own_row_special => if (!own.front) null else try scan_state.scan(&eligible_seen),
-        .target_row_special, .always_special => try scan_state.scan(&eligible_seen),
-    };
-
-    switch (policy.family) {
-        .blocked => unreachable,
-        .random_target => {
-            if (chosen) |target| return .{ .attack = .{
-                .target = target.index,
-                .target_slot = target.slot,
-                .draws_used = draws.cursor - start,
-            } };
-            return noSelection(policy, eligible_seen, draws, start);
-        },
-        .target_then_script_chance, .target_then_special_chance => {
-            if (chosen == null) return noSelection(policy, eligible_seen, draws, start);
+        .random_target, .own_row_special => false,
+        .target_then_script_chance, .target_then_special_chance => blk: {
             const second = policy.second_draw.?;
-            const roll = try draws.next();
-            if (drawValue(second.kind, roll) >= second.threshold) {
-                return .{ .special = specialAction(&policy.special.?, chosen, draws, start) };
-            }
-            return .{ .attack = .{
-                .target = chosen.?.index,
-                .target_slot = chosen.?.slot,
-                .draws_used = draws.cursor - start,
-            } };
+            break :blk drawValue(second.kind, try draws.next()) >= second.threshold;
         },
-        .own_row_special => {
-            if (!own.front) return .{ .special = specialAction(&policy.special.?, null, draws, start) };
-            if (chosen) |target| return .{ .attack = .{
-                .target = target.index,
-                .target_slot = target.slot,
-                .draws_used = draws.cursor - start,
-            } };
-            return noSelection(policy, eligible_seen, draws, start);
-        },
-        .target_row_special => {
-            if (chosen == null) return noSelection(policy, eligible_seen, draws, start);
-            if (!chosen.?.front) return .{ .special = specialAction(&policy.special.?, chosen, draws, start) };
-            return .{ .attack = .{
-                .target = chosen.?.index,
-                .target_slot = chosen.?.slot,
-                .draws_used = draws.cursor - start,
-            } };
-        },
-        .always_special => {
-            if (chosen == null) return noSelection(policy, eligible_seen, draws, start);
-            return .{ .special = specialAction(&policy.special.?, chosen, draws, start) };
-        },
-    }
+        .target_row_special => !target.front,
+        .always_special => true,
+    };
+    if (use_special) return .{ .special = specialAction(&policy.special.?, target, draws, start) };
+    return .{ .attack = .{ .target = target.index, .target_slot = target.slot, .draws_used = draws.cursor - start } };
 }
 
 pub const Chosen = struct { index: u8, slot: u8, front: bool };
@@ -193,16 +149,6 @@ pub fn scanTargets(shape: policy_data.Scan, party: []const PartyRow, draws: anyt
     }
     return null;
 }
-
-const ScanState = struct {
-    policy: *const policy_data.Policy,
-    party: []const PartyRow,
-    draws: *systems.Draws,
-
-    fn scan(self: *ScanState, eligible_seen: *bool) !?Chosen {
-        return scanTargets(self.policy.scan.?, self.party, self.draws, eligible_seen);
-    }
-};
 
 fn noSelection(policy: *const policy_data.Policy, eligible_seen: bool, draws: *systems.Draws, start: usize) Decision {
     return switch (policy.no_selection.?) {
@@ -305,21 +251,7 @@ pub fn settle(
     if (ledger.awarded(token)) return error.RewardAlreadyAwarded;
     if (ledger.len >= ledger.tokens.len) return error.AwardLedgerFull;
     const saved = draws.*;
-    const receipt = settleInner(catalogue, present, money_runes, balance, draws) catch |err| {
-        draws.* = saved;
-        return err;
-    };
-    ledger.push(token);
-    return receipt;
-}
-
-fn settleInner(
-    catalogue: *const Packet,
-    present: []const Present,
-    money_runes: []const bool,
-    balance: u32,
-    draws: *systems.Draws,
-) !Receipt {
+    errdefer draws.* = saved;
     const start = draws.cursor;
     var delta: u32 = 0;
     var eligible_count: u8 = 0;
@@ -347,6 +279,7 @@ fn settleInner(
             }
         }
     }
+    ledger.push(token);
     return .{
         .money_delta = delta,
         .balance_after = after,

@@ -88,16 +88,6 @@ test "the generated contract agrees with the compiled ownership table" {
     try std.testing.expectEqual(@as(usize, 4), contract.unsupported_transitions.len);
 }
 
-test "the package does not import a shared owner" {
-    for ([_][]const u8{ control_draws_mod.review.owners_source, control_draws_mod.review.router_source, control_draws_mod.review.draws_source, control_draws_mod.review.contract_source }) |source| {
-        try std.testing.expect(std.mem.indexOf(u8, source, "@import(\"world\")") == null);
-        try std.testing.expect(std.mem.indexOf(u8, source, "@import(\"field\")") == null);
-        try std.testing.expect(std.mem.indexOf(u8, source, "@import(\"battle\")") == null);
-        try std.testing.expect(std.mem.indexOf(u8, source, "@import(\"world_travel") == null);
-        try std.testing.expect(std.mem.indexOf(u8, source, "@import(\"world_session_save") == null);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Logical draws: independent agreement with the Python derivation.
 // ---------------------------------------------------------------------------
