@@ -4,59 +4,18 @@ const battle = @import("battle");
 const field = @import("field");
 const host = battle.actor_host;
 
-const Fixtures = struct {
-    content: battle.Content,
-    actors: host.Bundle,
-    scenes: battle.spell_scene.Packet,
-    items: field.items.Rules,
-
-    fn init(alloc: std.mem.Allocator) !Fixtures {
-        var base = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/spell_scene_library.json"), .{});
-        const patch = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/journey_unite_scenes_patch.json"), .{});
-        var it = patch.value.object.iterator();
-        while (it.next()) |entry| try base.value.object.put(alloc, entry.key_ptr.*, entry.value_ptr.*);
-        return .{
-            .content = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value,
-            .actors = (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value,
-            .scenes = (try battle.spell_scene.load(alloc, try std.json.Stringify.valueAlloc(alloc, base.value, .{}))).value,
-            .items = (try field.items.load(alloc, field.items.zon)).value,
-        };
-    }
-
-    fn findEncounter(self: Fixtures, id: []const u8) !usize {
-        for (self.content.encounters, 0..) |entry, idx| if (std.mem.eql(u8, entry.id, id)) return idx;
-        return error.MissingSourceEncounter;
-    }
-
-    fn findEnemy(self: Fixtures, id: []const u8) !battle.Profile {
-        for (self.content.enemies) |entry| if (std.mem.eql(u8, entry.id, id)) return entry;
-        return error.MissingEnemyProfile;
-    }
-
-    fn setupState(self: *const Fixtures, alloc: std.mem.Allocator, encounter_id: []const u8) !struct { state: *battle.State, members: *[6]battle.Member } {
-        const members = try alloc.create([6]battle.Member);
-        const state = try alloc.create(battle.State);
-        state.* = try battle.State.init(self.content, self.items, members, 1234);
-        state.encounter = try self.findEncounter(encounter_id);
-        state.startEncounter();
-        try state.attachUniteActors(&self.actors);
-        try state.attachSpellScenes(&self.scenes);
-        return .{ .state = state, .members = members };
-    }
-};
+fn setupState(self: *const battle_fixtures.EnemyFixtures, alloc: std.mem.Allocator, encounter_id: []const u8) !struct { state: *battle.State, members: *[6]battle.Member } {
+    const members = try alloc.create([6]battle.Member);
+    const state = try alloc.create(battle.State);
+    state.* = try battle.State.init(self.content, self.items, members, 1234);
+    try battle_fixtures.startEncounter(state, encounter_id);
+    try state.attachUniteActors(&self.actors);
+    try state.attachSpellScenes(&self.scenes);
+    return .{ .state = state, .members = members };
+}
 
 fn prepareDefendingParty(state: *battle.State, members: *[6]battle.Member, hp: u16) void {
-    for (members, 0..) |*member, idx| {
-        member.max_hp = hp;
-        member.hp = hp;
-        member.status = .healthy;
-        member.balloons = 0;
-        member.inventory.slots = @splat(null);
-        state.actions[idx] = .defend;
-    }
-    state.acted = @splat(true);
-    for (state.partyCount()..state.partyCount() + state.enemyCount()) |actor| state.acted[actor] = false;
-    state.phase = .resolving;
+    battle_fixtures.prepareDefendingParty(state, members, hp);
     state.round_start_pending = false;
     state.coordinator = .{ .stage = .select, .current_actor = state.partyCount() };
 }
@@ -69,7 +28,7 @@ test "regional enemy source admission verifies stats flags drops all 15 formatio
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const f = try Fixtures.init(alloc);
+    const f = try battle_fixtures.EnemyFixtures.init(alloc);
 
     try std.testing.expectEqual(@as(usize, 53), f.content.party.len);
     try std.testing.expectEqual(@as(usize, 32), f.content.enemies.len);
@@ -112,7 +71,7 @@ test "regional enemy source admission verifies stats flags drops all 15 formatio
         "area_f_4", "area_f_5", "area_f_6", "area_f_7",  "area_f_8",
         "area_h_4", "area_h_5", "area_h_6", "area_h_10", "area_h_12",
     };
-    for (expected_encounters) |enc_id| _ = try f.findEncounter(enc_id);
+    for (expected_encounters) |enc_id| _ = try battle_fixtures.encounterIndex(f.content, enc_id);
 
     // Every battle party member must carry clip 3 + pose art and all 78 party_reactions carry return_program.
     const packet = f.actors.counterPacket().?;
@@ -153,11 +112,11 @@ test "D3 Creeper ordinary counter vs Suikomi delay cross_side_pending shrink_spi
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const f = try Fixtures.init(alloc);
+    const f = try battle_fixtures.EnemyFixtures.init(alloc);
 
     // 1. Ordinary branch (< 51) can miss and be countered cleanly without delay or shrink.
     {
-        const s = try f.setupState(alloc, "area_d_7");
+        const s = try setupState(&f, alloc, "area_d_7");
         prepareDefendingParty(s.state, s.members, 4000);
         // slot 0 misses -> countered if hero has counter? Use hero default; test direct ordinary hit & miss.
         var values: [256]u15 = @splat(51);
@@ -176,7 +135,7 @@ test "D3 Creeper ordinary counter vs Suikomi delay cross_side_pending shrink_spi
 
     // 2. Suikomi special (>= 51) holds second Creeper in area_d_8 via cross_side_pending, shrinks, deals 3 hits, expands and commits lethal KO.
     {
-        const s = try f.setupState(alloc, "area_d_8");
+        const s = try setupState(&f, alloc, "area_d_8");
         prepareDefendingParty(s.state, s.members, 2000);
         s.members[0].hp = 1; // lethal on hit 1 while hits 2 and 3 still roll RNG
         var values: [1024]u15 = @splat(20051);
@@ -222,7 +181,7 @@ test "D3 Creeper ordinary counter vs Suikomi delay cross_side_pending shrink_spi
 
     // 3. Suikomi protection=1 negates HP damage while consuming 3 RNG rolls and completes cleanly.
     {
-        const s = try f.setupState(alloc, "area_d_7");
+        const s = try setupState(&f, alloc, "area_d_7");
         prepareDefendingParty(s.state, s.members, 2000);
         s.state.protection[0] = 1;
         var values: [512]u15 = @splat(20051);
@@ -239,7 +198,7 @@ test "D3 Creeper ordinary counter vs Suikomi delay cross_side_pending shrink_spi
 
     // 4. A failed later contact preserves the first hit and can resume on the same tick.
     {
-        const s = try f.setupState(alloc, "area_d_7");
+        const s = try setupState(&f, alloc, "area_d_7");
         prepareDefendingParty(s.state, s.members, 2000);
         const values: [512]u15 = @splat(20051);
         // One priority draw, one target draw, one branch draw and one contact.
@@ -283,11 +242,11 @@ test "F2 Shadow Man front scan camera shake 80-tick fade tail_return on Hero and
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const f = try Fixtures.init(alloc);
+    const f = try battle_fixtures.EnemyFixtures.init(alloc);
 
     // 1. Direct attack against Hero: cross_side_pending, camera shake +-0x5000, fade=80 ticks, tail_return -> KO commit after return.
     {
-        const s = try f.setupState(alloc, "area_f_4");
+        const s = try setupState(&f, alloc, "area_f_4");
         prepareDefendingParty(s.state, s.members, 2000);
         s.state.actions[0] = .defend;
         s.state.protection[0] = 1; // shadow_man is unavoidable_attack & direct (no cover/parry), protection negates HP if buffered
@@ -407,7 +366,7 @@ test "F3 Mirage vs H2 Mirage separate qualification any_row front ordinary rear 
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const f = try Fixtures.init(alloc);
+    const f = try battle_fixtures.EnemyFixtures.init(alloc);
 
     // 1. Rear-row special comparison between F3 Mirage (area_f_6) and H2 Mirage (area_h_4)
     var ticks_f: usize = 0;
@@ -415,7 +374,7 @@ test "F3 Mirage vs H2 Mirage separate qualification any_row front ordinary rear 
     var sounds_f = std.AutoHashMap(u16, void).init(alloc);
     var sounds_h = std.AutoHashMap(u16, void).init(alloc);
     for ([2][]const u8{ "area_f_6", "area_h_4" }, 0..) |enc_id, idx| {
-        const s = try f.setupState(alloc, enc_id);
+        const s = try setupState(&f, alloc, enc_id);
         prepareDefendingParty(s.state, s.members, 2000);
         // Disable front row by making slot 3 active in back row; force roll >= 51 on slot 3 only by keeping slot 3 only alive.
         for (0..3) |front_slot| {
@@ -524,7 +483,7 @@ test "F3 Mirage vs H2 Mirage separate qualification any_row front ordinary rear 
 
     // 2. Front-row ordinary branch can miss and target dodges cleanly
     {
-        const s = try f.setupState(alloc, "area_h_4");
+        const s = try setupState(&f, alloc, "area_h_4");
         prepareDefendingParty(s.state, s.members, 2000);
         s.state.accuracy_reduced[0] = false;
         const values: [512]u15 = @splat(99); // Pass target selection, then miss the accuracy check.
@@ -552,7 +511,7 @@ test "F3 Mirage vs H2 Mirage separate qualification any_row front ordinary rear 
 
     // 3. Full round completion across mixed regional encounters area_d_12, area_f_8, area_h_12
     for ([_][]const u8{ "area_d_12", "area_f_8", "area_h_12" }) |mixed| {
-        const s = try f.setupState(alloc, mixed);
+        const s = try setupState(&f, alloc, mixed);
         prepareDefendingParty(s.state, s.members, 5000);
         var values: [4096]u15 = @splat(20051);
         var draws = battle.systems.Draws{ .values = &values };
@@ -569,7 +528,7 @@ test "regional playback consumes changed target and actor settings from its bund
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    var f = try Fixtures.init(alloc);
+    var f = try battle_fixtures.EnemyFixtures.init(alloc);
     const bindings = try alloc.dupe(host.RegionalBinding, f.actors.enemy_regional.?);
     f.actors.enemy_regional = bindings;
     for (bindings) |*binding| {
@@ -594,7 +553,7 @@ test "regional playback consumes changed target and actor settings from its bund
         }
     }
 
-    const creeper = try f.setupState(alloc, "area_d_7");
+    const creeper = try setupState(&f, alloc, "area_d_7");
     prepareDefendingParty(creeper.state, creeper.members, 2000);
     var scan_draws = battle.systems.Draws{ .values = &.{ 51, 52 } };
     creeper.state.replay_draws = &scan_draws;
@@ -624,7 +583,7 @@ test "regional playback consumes changed target and actor settings from its bund
     try std.testing.expectEqual(battle.Phase.battle_menu, creeper.state.phase);
     try std.testing.expectEqual(@as(i32, 4096), creeper.state.actor_sizes[0]);
 
-    const shadow = try f.setupState(alloc, "area_f_4");
+    const shadow = try setupState(&f, alloc, "area_f_4");
     prepareDefendingParty(shadow.state, shadow.members, 2000);
     draws = .{ .values = &values };
     var saw_shake = false;
@@ -645,7 +604,7 @@ test "regional playback consumes changed target and actor settings from its bund
     try std.testing.expect(saw_shake and saw_fade);
     try std.testing.expectEqual(battle.Phase.battle_menu, shadow.state.phase);
 
-    const mirage = try f.setupState(alloc, "area_f_6");
+    const mirage = try setupState(&f, alloc, "area_f_6");
     prepareDefendingParty(mirage.state, mirage.members, 2000);
     for (mirage.members[0..3]) |*member| {
         member.hp = 0;

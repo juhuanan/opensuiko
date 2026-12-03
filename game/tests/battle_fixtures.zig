@@ -126,6 +126,39 @@ pub fn expectDefendedRound(data: battle.Content, items: field.items.Rules, actor
     return state.rune_blocked[0];
 }
 
+pub const EnemyFixtures = struct {
+    content: battle.Content,
+    actors: battle.actor_host.Bundle,
+    scenes: battle.spell_scene.Packet,
+    items: field.items.Rules,
+
+    pub fn init(alloc: std.mem.Allocator) !EnemyFixtures {
+        return .{
+            .content = (try loadUnitesBattleAlloc(alloc)).value,
+            .actors = try journeyActors(alloc),
+            .scenes = try loadJourneyScenes(alloc),
+            .items = (try field.items.load(alloc, field.items.zon)).value,
+        };
+    }
+    pub fn findEnemy(self: *const EnemyFixtures, id: []const u8) !battle.Profile {
+        return self.content.enemies[self.content.enemyIndex(id) orelse return error.MissingEnemyProfile];
+    }
+};
+
+pub fn prepareDefendingParty(state: *battle.State, members: *[6]battle.Member, hp: u16) void {
+    for (members, 0..) |*member, idx| {
+        member.max_hp = hp;
+        member.hp = hp;
+        member.status = .healthy;
+        member.balloons = 0;
+        member.inventory.slots = @splat(null);
+        state.actions[idx] = .defend;
+    }
+    state.acted = @splat(true);
+    for (state.partyCount()..state.partyCount() + state.enemyCount()) |actor| state.acted[actor] = false;
+    state.phase = .resolving;
+}
+
 pub const JourneyBattle = struct {
     content: battle.ParsedContent,
     items: field.items.ParsedRules,
@@ -177,10 +210,14 @@ pub fn frontPair(base: battle.Encounter, enemies: *const [2][]const u8) battle.E
     return encounter;
 }
 
-pub fn startEncounter(combat: *battle.State, id: []const u8) !void {
-    combat.encounter = for (combat.content.encounters, 0..) |entry, index| {
+pub fn encounterIndex(content: battle.Content, id: []const u8) !usize {
+    return for (content.encounters, 0..) |entry, index| {
         if (std.mem.eql(u8, entry.id, id)) break index;
     } else return error.MissingSourceEncounter;
+}
+
+pub fn startEncounter(combat: *battle.State, id: []const u8) !void {
+    combat.encounter = try encounterIndex(combat.content, id);
     combat.startEncounter();
 }
 

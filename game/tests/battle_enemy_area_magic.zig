@@ -130,22 +130,6 @@ test "area magic actor ordinary batch closes Siren facing children and shared Go
 const area_suite = struct {
     const field = @import("field");
 
-    const Fixtures = struct {
-        content: battle.Content,
-        actors: host.Bundle,
-        scenes: battle.spell_scene.Packet,
-        items: field.items.Rules,
-
-        fn init(alloc: std.mem.Allocator) !Fixtures {
-            return .{
-                .content = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value,
-                .actors = try battle_fixtures.journeyActors(alloc),
-                .scenes = try battle_fixtures.loadJourneyScenes(alloc),
-                .items = (try field.items.load(alloc, field.items.zon)).value,
-            };
-        }
-    };
-
     const Setup = struct {
         content: battle.Content,
         actors: *const host.Bundle,
@@ -155,14 +139,7 @@ const area_suite = struct {
         state: *battle.State,
     };
 
-    fn findEnemy(content: battle.Content, id: []const u8) !battle.Profile {
-        for (content.enemies) |entry| {
-            if (std.mem.eql(u8, entry.id, id)) return entry;
-        }
-        return error.MissingEnemyProfile;
-    }
-
-    fn setup(alloc: std.mem.Allocator, f: *const Fixtures, encounter_id: []const u8) !Setup {
+    fn setup(alloc: std.mem.Allocator, f: *const battle_fixtures.EnemyFixtures, encounter_id: []const u8) !Setup {
         const members = try alloc.create([6]battle.Member);
         const state = try alloc.create(battle.State);
         state.* = try battle.State.init(f.content, f.items, members, 1234);
@@ -183,21 +160,11 @@ const area_suite = struct {
     }
 
     fn prepareDefendingParty(s: *Setup, hp: u16) void {
-        for (s.members, 0..) |*member, idx| {
-            member.max_hp = hp;
-            member.hp = hp;
-            member.status = .healthy;
-            member.balloons = 0;
-            member.inventory.slots = @splat(null);
-            s.state.actions[idx] = .defend;
-        }
-        s.state.acted = @splat(true);
-        for (s.state.partyCount()..s.state.partyCount() + s.state.enemyCount()) |actor| s.state.acted[actor] = false;
-        s.state.phase = .resolving;
+        battle_fixtures.prepareDefendingParty(s.state, s.members, hp);
         s.state.coordinator = .{ .stage = .dispatch, .current_actor = s.state.partyCount() };
     }
 
-    fn defendedEncounter(alloc: std.mem.Allocator, f: *const Fixtures, id: []const u8) !Setup {
+    fn defendedEncounter(alloc: std.mem.Allocator, f: *const battle_fixtures.EnemyFixtures, id: []const u8) !Setup {
         var s = try setup(alloc, f, id);
         try attachAll(&s);
         prepareDefendingParty(&s, 9999);
@@ -229,7 +196,7 @@ test "area magic source admission verifies enemy stats flags drops all 10 format
     defer arena.deinit();
     const alloc = arena.allocator();
 
-    const f = try area_suite.Fixtures.init(alloc);
+    const f = try battle_fixtures.EnemyFixtures.init(alloc);
     const content = f.content;
     const actors = f.actors;
     const scenes = f.scenes;
@@ -255,7 +222,7 @@ test "area magic source admission verifies enemy stats flags drops all 10 format
     };
     for (cases) |case| {
         errdefer std.debug.print("Area magic enemy {s}\n", .{case.id});
-        const enemy = try area_suite.findEnemy(content, case.id);
+        const enemy = try f.findEnemy(case.id);
         try std.testing.expectEqual(case.level, enemy.level);
         try std.testing.expectEqual(case.hp, enemy.max_hp);
         try std.testing.expectEqualDeep(case.stats, enemy.stats);
@@ -369,7 +336,7 @@ test "area magic AI uses front scan secondary special thresholds pending wait em
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const f = try area_suite.Fixtures.init(alloc);
+    const f = try battle_fixtures.EnemyFixtures.init(alloc);
 
     const Decision = struct { encounter: []const u8, values: []const u15, consumed: usize, special: bool };
     for ([_]Decision{
@@ -524,7 +491,7 @@ test "Sorcerer special drives 20 psxSqrt lines 32 beam sprites centered impact s
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const f = try area_suite.Fixtures.init(alloc);
+    const f = try battle_fixtures.EnemyFixtures.init(alloc);
 
     // Test slots 0..3 with runes: 0=null, 1=soul_eater (rune 1 -> selector 7 -> halved), 2=resurrection (rune 7 -> selector 6 == element -> halved), 3=water (rune 3 -> selector 2 != 6 -> full)
     var damages: [4]u32 = undefined;
@@ -616,7 +583,7 @@ test "Siren special runs 20-tick warmup camera 4 columns 16 sirenNote quads 8 wa
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const f = try area_suite.Fixtures.init(alloc);
+    const f = try battle_fixtures.EnemyFixtures.init(alloc);
 
     var s = try area_suite.setup(alloc, &f, "area_g_8");
     try area_suite.attachAll(&s);
@@ -697,7 +664,7 @@ test "Earth Golem special runs 6 rock arcs camera z pulses centered golem_impact
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const f = try area_suite.Fixtures.init(alloc);
+    const f = try battle_fixtures.EnemyFixtures.init(alloc);
 
     const s = try area_suite.defendedEncounter(alloc, &f, "area_h_7");
     for (0..s.state.partyCount()) |member| s.state.characterMut(member).rune = null;
@@ -784,7 +751,7 @@ test "area magic covers group protection Sleep Sacrificial Buddha revival RNG ro
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const f = try area_suite.Fixtures.init(alloc);
+    const f = try battle_fixtures.EnemyFixtures.init(alloc);
     const other_actors = try battle_fixtures.journeyActors(alloc);
 
     // 1. Group protection + Sleep + Sacrificial Buddha delayed revival (on Siren where reaction_update == damage_update == 198)
