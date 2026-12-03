@@ -1,3 +1,4 @@
+const zon_load = @import("zon_load");
 const std = @import("std");
 const field = @import("field");
 pub const Raw = struct { connected: bool = false, x: f32 = 0, y: f32 = 0, dpad: ?field.Direction = null, physical_up: bool = false, confirm: bool = false, cancel: bool = false, menu: bool = false };
@@ -10,26 +11,10 @@ pub const Output = struct {
     physical_up: bool = false,
 
     pub fn jsonStringify(self: Output, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(Output)) |name| {
-            if (comptime std.mem.eql(u8, name, "physical_up")) {
-                if (self.physical_up) {
-                    try writer.objectField(name);
-                    try writer.write(true);
-                }
-            } else {
-                const value = @field(self, name);
-                const emit = if (comptime @typeInfo(@TypeOf(value)) == .optional)
-                    writer.options.emit_null_optional_fields or value != null
-                else
-                    true;
-                if (emit) {
-                    try writer.objectField(name);
-                    try writer.write(value);
-                }
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{"physical_up"},
+            .respect_null_option = true,
+        });
     }
 };
 pub const State = struct {

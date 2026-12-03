@@ -228,17 +228,11 @@ pub const Encounter = struct {
             try writer.objectField(name);
             try writer.write(@field(self, name));
         }
-        if (self.music) |music| {
-            try writer.objectField("music");
-            try writer.write(music);
-        }
-        if (self.bribe_cost) |cost| {
-            try writer.objectField("bribe_cost");
-            try writer.write(cost);
-        }
-        if (self.battlefield) |id| {
-            try writer.objectField("battlefield");
-            try writer.write(id);
+        inline for (.{ "music", "bribe_cost", "battlefield" }) |name| {
+            if (@field(self, name)) |value| {
+                try writer.objectField(name);
+                try writer.write(value);
+            }
         }
         if (self.reward_policy != .standard) {
             try writer.objectField("reward_policy");
@@ -442,21 +436,11 @@ pub const UniteGraphicPose = struct {
             try writer.objectField("pieces");
             try writer.write(self.pieces);
         }
-        if (self.white) |pose| {
-            try writer.objectField("white");
-            try writer.write(pose);
-        }
-        if (self.flash) |poses| {
-            try writer.objectField("flash");
-            try writer.write(poses);
-        }
-        if (self.ordinary) |pose| {
-            try writer.objectField("ordinary");
-            try writer.write(pose);
-        }
-        if (self.trail) |poses| {
-            try writer.objectField("trail");
-            try writer.write(poses);
+        inline for (.{ "white", "flash", "ordinary", "trail" }) |name| {
+            if (@field(self, name)) |value| {
+                try writer.objectField(name);
+                try writer.write(value);
+            }
         }
         try writer.endObject();
     }

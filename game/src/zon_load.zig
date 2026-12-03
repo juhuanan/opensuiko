@@ -167,6 +167,7 @@ fn parseLeakyWithFormat(comptime T: type, gpa: std.mem.Allocator, arena: std.mem
 }
 
 pub const JsonObjectOptions = struct {
+    respect_null_option: bool = false,
     omit_default: []const []const u8 = &.{},
     skip: []const []const u8 = &.{},
 };
@@ -213,6 +214,8 @@ pub fn writeJsonObject(self: anytype, writer: anytype, comptime opts: JsonObject
         const value = @field(self, name);
         const emit = if (comptime containsFieldName(opts.omit_default, name))
             !isDefaultFieldValue(FieldType, attrs, value)
+        else if (comptime opts.respect_null_option and @typeInfo(FieldType) == .optional)
+            writer.options.emit_null_optional_fields or value != null
         else
             true;
         if (emit) {
@@ -260,18 +263,24 @@ test "writeJsonObject omits defaults, slices, and skipped fields while preservin
         mode: Mode = .alpha,
         counts: [4]u16 = @splat(0),
         internal: u8 = 7,
+        legacy_flag: ?bool = null,
 
         pub fn jsonStringify(self: @This(), writer: anytype) !void {
             return writeJsonObject(self, writer, .{
                 .omit_default = &.{ "opt", "items", "flag", "enabled", "threshold", "mode", "counts" },
                 .skip = &.{"internal"},
+                .respect_null_option = true,
             });
         }
     };
     const allocator = std.testing.allocator;
-    const defaults_only = try std.json.Stringify.valueAlloc(allocator, Sample{ .id = "hero" }, .{});
+    const defaults_only = try std.json.Stringify.valueAlloc(allocator, Sample{ .id = "hero" }, .{ .emit_null_optional_fields = false });
     defer allocator.free(defaults_only);
     try std.testing.expectEqualStrings("{\"id\":\"hero\"}", defaults_only);
+
+    const explicit_null = try std.json.Stringify.valueAlloc(allocator, Sample{ .id = "hero" }, .{ .emit_null_optional_fields = true });
+    defer allocator.free(explicit_null);
+    try std.testing.expectEqualStrings("{\"id\":\"hero\",\"legacy_flag\":null}", explicit_null);
 
     const non_defaults = try std.json.Stringify.valueAlloc(allocator, Sample{
         .id = "hero",
@@ -283,10 +292,11 @@ test "writeJsonObject omits defaults, slices, and skipped fields while preservin
         .mode = .beta,
         .counts = .{ 0, 1, 0, 0 },
         .internal = 99,
+        .legacy_flag = false,
     }, .{});
     defer allocator.free(non_defaults);
     try std.testing.expectEqualStrings(
-        "{\"id\":\"hero\",\"opt\":9,\"items\":[1],\"flag\":true,\"enabled\":false,\"threshold\":4,\"mode\":\"beta\",\"counts\":[0,1,0,0]}",
+        "{\"id\":\"hero\",\"opt\":9,\"items\":[1],\"flag\":true,\"enabled\":false,\"threshold\":4,\"mode\":\"beta\",\"counts\":[0,1,0,0],\"legacy_flag\":false}",
         non_defaults,
     );
 }

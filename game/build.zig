@@ -286,7 +286,7 @@ pub fn build(b: *std.Build) !void {
         .{ "battle", "src/battle.zig", &.{ "content_identity", "character", "field", "game", "validation", "battle_rules", "battle_rewards", "battle_status", "battle_turn", "battle_camera", "combat_systems", "battle_systems", "zon_load" } },
         .{ "combat_session", "src/combat_session/session.zig", &.{ "content_identity", "battle", "battle_rules", "battle_systems" } },
         .{ "combat_world_gate", "src/combat_session/world_gate.zig", &.{ "combat_session", "battle", "world" } },
-        .{ "pause_menu", "src/pause_menu.zig", &.{ "field", "battle", "audio_route", "settings" } },
+        .{ "pause_menu", "src/pause_menu.zig", &.{ "field", "battle", "audio_route", "settings", "zon_load" } },
         .{ "world_field", "src/world_field.zig", &.{ "world", "field" } },
         .{ "world_battle", "src/world_battle.zig", &.{ "content_identity", "world", "world_field", "battle", "combat_session", "combat_world_gate", "world_battle_data", "battle_systems", "zon_load" } },
         .{ "world_view", "src/world_view.zig", &.{ "world", "field", "world_art_data", "zon_load" } },

@@ -65,16 +65,10 @@ pub const Draw = struct {
     scenery_object: ?u16 = null,
 
     pub fn jsonStringify(self: Draw, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(Draw)) |name| {
-            const value = @field(self, name);
-            const emit = if (comptime std.mem.eql(u8, name, "scenery_object") or std.mem.eql(u8, name, "room_conditions") or std.mem.eql(u8, name, "prop")) value != null else if (comptime @typeInfo(@TypeOf(value)) == .optional) value != null or writer.options.emit_null_optional_fields else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(value);
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "scenery_object", "room_conditions", "prop" },
+            .respect_null_option = true,
+        });
     }
 
     pub fn sampleVisible(self: Draw, state: *const State) ?Draw {
@@ -195,23 +189,10 @@ pub const Exit = struct {
     }
 
     pub fn jsonStringify(self: Exit, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(Exit)) |name| {
-            const value = @field(self, name);
-            const emit = if (comptime (std.mem.eql(u8, name, "world_exit") or std.mem.eql(u8, name, "source_arrival")))
-                value
-            else if (comptime std.mem.eql(u8, name, "conditions") or std.mem.eql(u8, name, "room_conditions") or std.mem.eql(u8, name, "arrival_facing"))
-                value != null
-            else if (comptime @typeInfo(@TypeOf(value)) == .optional)
-                value != null or writer.options.emit_null_optional_fields
-            else
-                true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(value);
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{ "world_exit", "source_arrival", "conditions", "room_conditions", "arrival_facing" },
+            .respect_null_option = true,
+        });
     }
 };
 pub const Room = struct {

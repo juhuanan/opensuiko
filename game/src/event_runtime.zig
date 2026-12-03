@@ -438,32 +438,18 @@ pub const Command = struct {
     }
 
     pub fn jsonStringify(self: Command, writer: anytype) !void {
-        @setEvalBranchQuota(4000);
-        try writer.beginObject();
-        inline for (comptime std.meta.fieldNames(Command)) |name| {
-            if (comptime std.mem.eql(u8, name, "push") or std.mem.eql(u8, name, "effect") or std.mem.eql(u8, name, "music") or std.mem.eql(u8, name, "destination") or std.mem.eql(u8, name, "arrival_facing") or std.mem.eql(u8, name, "rune") or std.mem.eql(u8, name, "inventory") or std.mem.eql(u8, name, "escape_target") or std.mem.eql(u8, name, "defeat_target") or std.mem.eql(u8, name, "amount") or std.mem.eql(u8, name, "item_id") or std.mem.eql(u8, name, "item_name") or std.mem.eql(u8, name, "failure_target") or std.mem.eql(u8, name, "scenery_object") or std.mem.eql(u8, name, "if_actor_constructed") or std.mem.eql(u8, name, "shop_items") or std.mem.eql(u8, name, "facility")) {
-                if (@field(self, name)) |id| {
-                    try writer.objectField(name);
-                    try writer.write(id);
-                }
-            } else if (comptime std.mem.eql(u8, name, "defeat_ends_run") or std.mem.eql(u8, name, "hp_only") or std.mem.eql(u8, name, "source_arrival") or std.mem.eql(u8, name, "return_to_entry") or std.mem.eql(u8, name, "retain_world_region")) {
-                if (@field(self, name)) {
-                    try writer.objectField(name);
-                    try writer.write(true);
-                }
-            } else {
-                const value = @field(self, name);
-                const emit = if (comptime @typeInfo(@TypeOf(value)) == .optional)
-                    writer.options.emit_null_optional_fields or value != null
-                else
-                    true;
-                if (emit) {
-                    try writer.objectField(name);
-                    try writer.write(value);
-                }
-            }
-        }
-        try writer.endObject();
+        @setEvalBranchQuota(30_000);
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{
+                "push",            "effect",              "music",                "destination",
+                "arrival_facing",  "rune",                "inventory",            "escape_target",
+                "defeat_target",   "amount",              "item_id",              "item_name",
+                "failure_target",  "scenery_object",      "if_actor_constructed", "shop_items",
+                "facility",        "defeat_ends_run",     "hp_only",              "source_arrival",
+                "return_to_entry", "retain_world_region",
+            },
+            .respect_null_option = true,
+        });
     }
 };
 

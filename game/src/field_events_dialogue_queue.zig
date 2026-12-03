@@ -276,16 +276,10 @@ pub const PartyFollower = struct {
     custom_track: ?u8 = null,
     sprite: ?SpriteState = null,
     pub fn jsonStringify(self: PartyFollower, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(PartyFollower).@"struct".field_names) |name| {
-            const value = @field(self, name);
-            const include = if (comptime std.mem.eql(u8, name, "custom_track")) value != null else if (comptime @typeInfo(@TypeOf(value)) == .optional) value != null or writer.options.emit_null_optional_fields else true;
-            if (include) {
-                try writer.objectField(name);
-                try writer.write(value);
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{
+            .omit_default = &.{"custom_track"},
+            .respect_null_option = true,
+        });
     }
     pub fn face(self: *PartyFollower, direction: motion.Direction) void {
         self.flags = switch (direction) {
