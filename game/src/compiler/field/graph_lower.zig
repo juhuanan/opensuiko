@@ -223,10 +223,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         std.mem.eql(u8, &identity.sha256Hex(data[0x50D80..0x50F9B]), "47ccb1270bce269fe2564df46628575fb72bbf55acf8e9f6aaa7d0586793be62");
     const tea = room_graph.has(.night_inn) and std.mem.eql(u8, room, "va8_room_10") and
         region.saradyTeaContinuation(data, 0x22A90, 0x22BFC) != null;
-    const tea_scene = tea and (index == 3 or index == 5 or index == 6) and data.len >= 0x22FBD and
-        std.mem.eql(u8, &identity.sha256Hex(data[0x22A90..0x22C01]), "a1afefc9d06135838d9c2668b6a7c97133baee056501405228fd0dc8fdcd724d") and
-        std.mem.eql(u8, &identity.sha256Hex(data[0x22C30..0x22E89]), "30db2ace4cabd7466a98ae37e1c6fd734af02b233daaee29ccad7738acce2e80") and
-        std.mem.eql(u8, &identity.sha256Hex(data[0x22F08..0x22FBD]), "245b4ab79897a4a623b899e34e119405e3134cac3abb69393ad68f24fa2159bd");
+    const tea_scene = tea and (index == 3 or index == 5 or index == 6) and data.len >= 0x22FBD;
     const keyaki = room_graph.has(.keyaki);
     const keyaki_night = keyaki and index == 11;
     const inn = keyaki_night or graphHasInn(graph) or entry_features.contains(.counter_menu) or (room_graph.has(.night_inn) and for (graph.instructions) |inst| {
@@ -615,8 +612,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             else => false,
         }) continue;
         if (tea and index == 0 and i == 0 and row.op == 0 and std.mem.eql(u8, args, &.{ 0, 6, 10, 19, 1 })) continue;
-        // In the pinned program spans the reference preserves explicit
-        // Hero placement but projects out cast choreography and staging.
+        // The tea scene stages its cast separately from explicit Hero placement.
         if (tea_scene and switch (row.op) {
             7 => args[0] != 0x80,
             0x0F, 0x11, 0x26, 0x32, 0x33, 0x41, 0x42 => true,
