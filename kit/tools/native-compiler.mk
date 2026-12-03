@@ -25,8 +25,8 @@ test-disc-compiler:
 	( $(ZIG_BUILD) compile-inn -- --verify-lzss ../kit/tests/fixtures/lzss )
 
 .PHONY: duels-data-zig test-duels-compiler
-# The three duel overlays' LBA/size/sha256 and the fighter family contexts
-# (from kit/tools/ikki_clut_trace.py) are pinned in game/src/compiler/duels.zig.
+# The duel compiler resolves overlay files through the disc catalog and
+# validates the sizes and fighter contexts traced by ikki_clut_trace.py.
 duels-data-zig:
 	@mkdir -p kit/work/build/duels-zig
 	@set -eu; \
