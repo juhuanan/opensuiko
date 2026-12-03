@@ -34,8 +34,8 @@ const event_schema = @import("event_runtime").schema;
 
 const types_mod = @import("types.zig");
 const common_mod = @import("common.zig");
-const exits_mod = @import("exits.zig");
-const initializers_mod = @import("initializers.zig");
+const exits = @import("exits.zig");
+const initializers = @import("initializers.zig");
 const ActionRoom = types_mod.ActionRoom;
 const ActorList = types_mod.ActorList;
 const Compiled = types_mod.Compiled;
@@ -53,20 +53,16 @@ const GateReset = types_mod.GateReset;
 const GraphHandoff = types_mod.GraphHandoff;
 const GraphMotion = types_mod.GraphMotion;
 const GraphService = types_mod.GraphService;
-const GuardedChoices = types_mod.GuardedChoices;
 const LinearSpatialReply = types_mod.LinearSpatialReply;
 const MenuTarget = types_mod.MenuTarget;
-const OrdinaryCastScene = types_mod.OrdinaryCastScene;
 const PartyDeparture = types_mod.PartyDeparture;
 const PlacementCell = types_mod.PlacementCell;
 const PopulationEntities = types_mod.PopulationEntities;
 const PopulationPrograms = types_mod.PopulationPrograms;
 const QualifiedAction = types_mod.QualifiedAction;
-const RecruitConversation = types_mod.RecruitConversation;
 const RoomGraph = types_mod.RoomGraph;
 const SceneryRelocation = types_mod.SceneryRelocation;
 const SeifuBattle = types_mod.SeifuBattle;
-const SeifuSequence = types_mod.SeifuSequence;
 const ServiceExtents = types_mod.ServiceExtents;
 const SimpleInteraction = types_mod.SimpleInteraction;
 const SlotJoin = types_mod.SlotJoin;
@@ -82,7 +78,6 @@ const appendHeroAlignment = common_mod.appendHeroAlignment;
 const appendPartyChange = common_mod.appendPartyChange;
 const appendWarHandoff = common_mod.appendWarHandoff;
 const authoredDialogue = common_mod.authoredDialogue;
-const boundedAction = common_mod.boundedAction;
 const callbackWords = common_mod.callbackWords;
 const chestGuard = common_mod.chestGuard;
 const destinationGrid = common_mod.destinationGrid;
@@ -108,11 +103,7 @@ const startsWithAny = common_mod.startsWithAny;
 const storyFlagEdit = common_mod.storyFlagEdit;
 const takeBytes = common_mod.takeBytes;
 const worldTransition = common_mod.worldTransition;
-const graphResetExit = exits_mod.graphResetExit;
-const reviewedWarpRequest = exits_mod.reviewedWarpRequest;
-const terminalSelfAlign = exits_mod.terminalSelfAlign;
-const toranDeparturePhase = exits_mod.toranDeparturePhase;
-const gregminsterReturnPhase = initializers_mod.gregminsterReturnPhase;
+const reviewedWarpRequest = exits.reviewedWarpRequest;
 
 pub fn teoDuelRoom(room: []const u8) bool {
     return std.mem.eql(u8, room, "vb7d_room_0") or std.mem.eql(u8, room, "vb7d_room_1");
@@ -381,22 +372,6 @@ pub fn graphGateReset(data: []const u8, entities: []const region.Entity, count: 
     }
     if (pairs != 0) return null;
     return result;
-}
-
-pub fn greatForestGreeting(data: []const u8, start: usize) bool {
-    return start == 0x348F4 and
-        matchesDigest(data[start..], 0x34941 - 0x348F4, "e9e62dcb4d57b0cfe2ba06fd8ba62397d8821a6ecad9d8116d4e480076e04f80");
-}
-
-pub fn greatForestEntry(data: []const u8, main_body: []const u8, entities: []const region.Entity, room: []const u8) bool {
-    if (!std.mem.eql(u8, room, "vb6_room_0") or entities.len != 10) return false;
-    const greeting = entities[7];
-    return greeting.flags == 3 and greeting.id == 136 and
-        std.mem.startsWith(u8, sourceTail(data, greeting.stream_offsets[1]), &.{ 0x0B, 30, 36, 0x0C, 37, 37, 7, 15, 8, 8, 15, 0x10, 6 }) and
-        greatForestGreeting(data, greeting.stream_offsets[2] orelse return false) and
-        std.mem.startsWith(u8, sourceTail(data, entities[0].stream_offsets[2]), &.{ 0x41, 0x6C, 3, 1, 3, 30, 0xFD }) and
-        (catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x6C) catch return false) == 0x0445 and
-        std.mem.startsWith(u8, sourceTail(data, entities[1].stream_offsets[2]), &.{ 9, 39, 16, 3, 0xFB, 1, 86, 85, 0xFD });
 }
 
 // This projection keeps the loaded bit and join, not the temporary cast.
@@ -778,17 +753,6 @@ pub fn keyakiInnSource(data: []const u8, entities: []const region.Entity) bool {
             !std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[1]), &.{ 5, 7, 6, 32, 6 }) or
             !std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[2]), &.{ 0x17, @as(u8, 3) - id, 0x12, 1, id, 4, 1, text_entry, 2, 0x18, 0xFD })) return false;
     }
-    for ([_]struct { usize, usize, []const u8 }{
-        .{ 4, 13, "1f63bcba3f4e6be9ae6c17cbb986a67c67b253ebe205eb585ed2eb41d281c027" },
-        .{ 5, 162, "50bb77f9eaf575a63bccb1fd0ebadfcdabdd94df0b0da3aca75d434de5449bfc" },
-        .{ 7, 20, "a1c67ba35bb2ab1370d760ec0b665bc24263977877ce213d7caaf86321fafbc8" },
-        .{ 8, 74, "a60d316c2bf8481da9e7f1b17083d3e95f6924024a6a744f37e695e2ed3baea4" },
-        .{ 9, 96, "4164d13412e4caa6428c5e71e4d8c9140bd2ec25fd9b38611ac3cfe16fb2b06a" },
-        .{ 11, 602, "7ee54d37b0eeafe5e1dcb057ad2502b069135108212493e6a8a32fdb496c4fd1" },
-        .{ 15, 35, "46c6ec68b0fe75d6d153299f99fd8bc86852fb65b8c8038af3008a8241071a45" },
-    }) |w| {
-        if (!boundedAction(data, entities[w[0]], w[1], w[2])) return false;
-    }
     return true;
 }
 
@@ -1030,7 +994,7 @@ pub fn graphReserveTail(graph: region.FieldGraph, i: usize, party_ids: []const ?
 pub fn releasesRecruitedActor(graph: region.FieldGraph, i: usize, party_ids: []const ?[]const u8) bool {
     const rows = graph.instructions;
     if (i < 2 or rows[i].row.op != 0x3A) return false;
-    if (rows[i - 1].row.op == 0x24) return graphFadeReserve(graph, i - 2, party_ids);
+    if (rows[i - 1].row.op == 0x24) return graphFadeJoin(graph, i - 2) or graphFadeReserve(graph, i - 2, party_ids);
     if (i < 3 or rows[i - 1].row.op != 0x33) return false;
     const growth = if (rows[i - 3].row.op == 0x4C and i >= 4) i - 4 else i - 3;
     return graphReserveTail(graph, growth, party_ids);
@@ -1051,149 +1015,42 @@ pub fn graphFadeJoin(graph: region.FieldGraph, i: usize) bool {
     return rows[i + 1].row.op == 0x24 and rows[i + 2].row.op == 0x3A and rows[i + 2].row.operands[0] < 0x40 and rows[i + 3].row.op == 0x25;
 }
 
-// A placed recruit's completion uses toggle, optional join, fade, release.
-// Prove the trigger and inherited replies before admitting these linear rooms.
-pub fn placedFadeRecruitRoom(data: []const u8, entities: []const region.Entity, owners: []const ?usize, programs: usize, exits: usize, has_chests: bool) bool {
-    if (entities.len < 4 or owners.len < entities.len or entities[0].flags != 3) return false;
-    const member = entities[0].id;
-    const guard = sourceTail(data, entities[0].stream_offsets[1]);
-    var raw = sourceTail(data, entities[0].stream_offsets[2]);
-    if (member != 57 and member != 64 and member != 100) return false;
-    const id: u8 = @intCast(member);
-    if (!std.mem.startsWith(u8, sourceTail(data, entities[0].stream_offsets[0]), &.{ 0x11, id, 6 }) or owners[1] != 0) return false;
-    const reply_guard = sourceTail(data, entities[1].stream_offsets[1]);
-    const reply = sourceTail(data, entities[1].stream_offsets[2]);
-    const bank: u8, const line: u8, const award_bank: u8 = switch (id) {
-        57 => blk: {
-            if (has_chests or entities.len != 4 or programs != 3 or exits != 1 or owners[2] != 0 or
-                !std.mem.startsWith(u8, guard, &.{ 0x14, 0xFF, 2, 7, 0xA1, 1, 0x17, 0x9B, 5, 6 }) or
-                !std.mem.startsWith(u8, reply_guard, &.{ 0x14, 0xFF, 2, 7, 0xA1, 1, 5, 6 }) or
-                !std.mem.startsWith(u8, reply, &.{ 0x0B, 0, 0x12, 0, id, 0x1C, 0, 3, 0x11, 2, 0x0C, 0x46, 0xFD }) or
-                !std.mem.startsWith(u8, sourceTail(data, entities[2].stream_offsets[1]), &.{ 5, 6 }) or
-                !std.mem.startsWith(u8, sourceTail(data, entities[2].stream_offsets[2]), &.{ 9, 0xA1, 1, 0x0B, 0, 0x12, 0, id, 0x1C, 0, 3, 0x10, 2, 0x0C, 0x46, 0xFD }) or
-                !takeBytes(&raw, &.{ 0x49, 0xFD, 0x9B })) return false;
-            break :blk .{ 3, 0x12, 2 };
-        },
-        64 => blk: {
-            if (has_chests or entities.len != 5 or programs != 2 or exits != 3 or
-                !std.mem.startsWith(u8, guard, &.{ 0x14, 0xFF, 4, 5, 6 }) or
-                !std.mem.startsWith(u8, reply_guard, &.{ 5, 6 }) or
-                !std.mem.startsWith(u8, reply, &.{ 0x0B, 0, 0x12, 0, id, 0x1C, 0, 2, 0x0F, 2, 0x0C, 0xFD })) return false;
-            break :blk .{ 2, 0x10, 3 };
-        },
-        100 => blk: {
-            if (!has_chests or entities.len != 6 or programs != 3 or exits != 3 or discoveredChest(data, entities[2]) == null or
-                !std.mem.startsWith(u8, guard, &.{ 0x11, id, 0x14, 0xFF, 2, 0x0E, 28, 5, 6 }) or
-                !std.mem.startsWith(u8, reply_guard, &.{ 0x11, id, 5, 6 }) or
-                !std.mem.startsWith(u8, reply, &.{ 0x0B, 0, 0x12, 0, id, 0x1C, 0, 2, 6, 2, 0x0C, 0xFD })) return false;
-            break :blk .{ 2, 7, 1 };
-        },
-        else => unreachable,
+pub fn placedFadeRecruit(graph: region.FieldGraph, entity: region.Entity) bool {
+    const member = std.math.cast(u8, entity.id) orelse return false;
+    const rows = graph.instructions;
+    if (entity.flags != 3 or rows.len < 5) return false;
+    const fade = rows.len - 4;
+    if (rows[fade].row.op != 0x24 or rows[fade + 1].row.op != 0x3A or
+        rows[fade + 2].row.op != 0x25 or rows[fade + 3].row.op != 0xFD) return false;
+    var toggle = fade - 1;
+    const join = rows[toggle].row;
+    if (join.op == 0x4B) {
+        if (toggle == 0 or join.operands.len != 3 or join.operands[0] != 0 or join.operands[1] != member) return false;
+        toggle -= 1;
+    }
+    return rows[toggle].row.op == 0x45 and std.mem.eql(u8, rows[toggle].row.operands, &.{member});
+}
+
+pub fn challengeDialogue(graph: region.FieldGraph) bool {
+    if (!graph.hasInstruction(0x47, &.{0})) return false;
+    for (graph.instructions) |inst| if (inst.row.op == 0x2F and inst.successors.len == 2) return true;
+    return false;
+}
+
+// A resident opens a card game after setting a story flag. Preserve that
+// write with the service, and leave scripts with any other effects to the VM.
+pub fn cardGameFlag(graph: region.FieldGraph) ?[2]u8 {
+    const rows = graph.instructions;
+    if (rows.len < 5) return null;
+    const tail = rows[rows.len - 5 ..];
+    if (tail[0].row.op != 9 or tail[1].row.op != 0x41 or tail[1].row.operands[0] != 6 or
+        tail[2].row.op != 0x24 or tail[3].row.op != 0x47 or
+        !std.mem.eql(u8, tail[3].row.operands, &.{ 0xFF, 15 }) or tail[4].row.op != 0xFD) return null;
+    for (rows[0 .. rows.len - 5]) |inst| switch (inst.row.op) {
+        2, 0x0B, 0x0C, 0x12, 0x1C => {},
+        else => return null,
     };
-    if (!takeBytes(&raw, &.{ 0x0B, 0, 0x12, 0, id, 0x1C, 0, bank, line, 2, 0x0C })) return false;
-    if (id != 64 and !takeBytes(&raw, &.{0x46})) return false;
-    if (id != 100 and !takeBytes(&raw, &.{ 0x0A, 5 })) return false;
-    if (!takeBytes(&raw, &.{ 0x41, 0x96, 0, 0, 10, 10, 12, 2, 0x12, 0, id, 0x1C, 0, award_bank, 1, 2, 1, 0, 0x46, 0x45, id })) return false;
-    if (id == 64 and !takeBytes(&raw, &.{ 0x4B, 0, id, 49 })) return false;
-    return std.mem.startsWith(u8, raw, &.{ 0x24, 0x3A, 0, 0x25, 0xFD });
-}
-
-// Both conversations build a transient party cast before a linear sequence
-// of dialogue, alignment and recruitment. Match the full bounded stream
-// before projecting its source-only cast choreography.
-pub fn recruitConversation(data: []const u8, entities: []const region.Entity) ?RecruitConversation {
-    if (entities.len != 2 and entities.len != 3) return null;
-    const actor = entities[0];
-    if (actor.flags != 3) return null;
-    const guard = sourceTail(data, actor.stream_offsets[1]);
-    const class = sourceTail(data, actor.stream_offsets[0]);
-    const raw = sourceTail(data, actor.stream_offsets[2]);
-    if (actor.id == 34 and entities.len == 2 and
-        std.mem.startsWith(u8, guard, &.{ 7, 0xC3, 4, 8, 0xC3, 8, 5, 6 }) and
-        std.mem.startsWith(u8, class, &.{ 7, 0xC3, 4, 8, 0xC3, 8, 6 }) and
-        matchesDigest(raw, 275, "0b233ef3d17005a325e7feb961c87ea2c374604e03f18a2d7dbab57afef4dc99")) return .retreat;
-    if (actor.id != 24 or entities.len != 3 or
-        !std.mem.startsWith(u8, guard, &.{ 7, 0xC7, 0x20, 8, 0xC8, 1, 5, 6 }) or
-        !std.mem.startsWith(u8, class, &.{ 7, 0xC7, 0x20, 8, 0xC8, 1, 6 }) or
-        !matchesDigest(raw, 196, "d53edd1287f55c8e013aebbebee659802bf34e973c1f9e886197b3d84f91ee0e")) return null;
-    const recruit = entities[1];
-    const reply = sourceTail(data, recruit.stream_offsets[2]);
-    if (recruit.flags != 3 or recruit.id != 102 or
-        !std.mem.startsWith(u8, sourceTail(data, recruit.stream_offsets[0]), &.{ 0x11, 102, 0x14, 0xFF, 3, 7, 0xA2, 2, 7, 0xA2, 4, 6 }) or
-        !std.mem.startsWith(u8, sourceTail(data, recruit.stream_offsets[1]), &.{ 5, 6 }) or
-        !matchesDigest(reply, 51, "e3033b3f49ad056c7ad468771b0b2bb91dc9c6d5443bd30a54eaf42cde44e90d")) return null;
-    return .return_to_town;
-}
-
-// The ordinary cast program is linear; check it in full and bind it to
-// its original guard and resident before admitting the room composition.
-pub fn ordinaryCastScene(data: []const u8, entities: []const region.Entity, index: usize) ?OrdinaryCastScene {
-    const actor = entities[index];
-    const guard = sourceTail(data, actor.stream_offsets[1]);
-    const raw = sourceTail(data, actor.stream_offsets[2]);
-    if (actor.flags == 0 and actor.id == 0 and actor.x_half == 0 and actor.y_half == 0 and actor.stream_offsets[0] == null) {
-        if (entities.len == 7 and index == 4 and
-            std.mem.startsWith(u8, guard, &.{ 7, 8, 0x40, 8, 8, 0x80, 6 }) and
-            boundedAction(data, actor, 0x7D, "a8b38eaad05e9106897ee98c8e75642a6d0082b930eb82f32e7303e92cd805e4")) return .sarady_arrival;
-        if (entities.len == 11 and index >= 2 and index <= 4) {
-            const shape: struct { guard: []const u8, len: usize, digest: []const u8 } = switch (index) {
-                2 => .{ .guard = &.{ 0x0B, 26, 36, 0x0C, 19, 19, 7, 10, 8, 8, 10, 16, 6 }, .len = 0x16B, .digest = "201e8187ee18e7443c4ff2648fd5d09ef2991691c5487fab1c0b81426f00c430" },
-                3 => .{ .guard = &.{ 0x0B, 26, 36, 0x0C, 19, 19, 8, 33, 64, 8, 10, 8, 6 }, .len = 0x2C, .digest = "ca3e4f3c5cc770bf0ef391d51e995371f147887185b62bc0b525c29c5252621f" },
-                4 => .{ .guard = &.{ 0x0B, 28, 34, 0x0C, 21, 21, 8, 33, 64, 7, 10, 16, 6 }, .len = 0x28, .digest = "6b0e5161e23210371af354f6b3ef44d9243a972817c7d907814e31ce96306fa2" },
-                else => unreachable,
-            };
-            if (std.mem.startsWith(u8, guard, shape.guard) and boundedAction(data, actor, shape.len, shape.digest)) return .kwaba_gate;
-            return null;
-        }
-    }
-    if (entities.len == 8 and index >= 3 and index <= 5 and actor.flags == 0 and actor.id == 0 and
-        actor.x_half == 0 and actor.y_half == 0 and actor.stream_offsets[0] == null)
-    {
-        const shape: struct { guard: []const u8, len: usize, hash: []const u8 } = switch (index) {
-            3 => .{ .guard = &.{ 0x0B, 8, 22, 0x0C, 24, 24, 7, 14, 8, 8, 14, 16, 8, 14, 32, 6 }, .len = 99, .hash = "fe4b5e8e50e09ad11687db1aaa865663b59fafd8e3f3c79cd140d3a5861bfec6" },
-            4 => .{ .guard = &.{ 0x0B, 8, 22, 0x0C, 24, 24, 7, 14, 8, 8, 14, 16, 7, 14, 32, 6 }, .len = 89, .hash = "0a5c6c371e4f8b922a39c2bfe35116986bc73ae54ce16439261eafe6cf10f63b" },
-            5 => .{ .guard = &.{ 0x0B, 8, 22, 0x0C, 24, 24, 7, 14, 8, 7, 14, 16, 8, 14, 32, 8, 46, 64, 6 }, .len = 96, .hash = "e46f69ec74723eb22806d3946a29be25a9875a819960d4cf57775fa3c84230cd" },
-            else => unreachable,
-        };
-        if (std.mem.startsWith(u8, guard, shape.guard) and matchesDigest(raw, shape.len, shape.hash)) return .kouan_storehouse;
-        return null;
-    }
-    if (!std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[0]), &.{6})) return null;
-    if (entities.len == 3 and index == 2 and actor.flags == 3 and actor.id == 14 and actor.x_half == 254 and actor.y_half == 254 and
-        std.mem.startsWith(u8, guard, &.{ 0x0B, 26, 26, 0x0C, 26, 31, 8, 0x10, 4, 7, 0x10, 2, 6 }) and
-        matchesDigest(raw, 102, "6c0317939ec0a2b7b7648cf6497c8a7ec78a97af32ead21a301617dab449c752")) return .forest;
-    if (entities.len == 6 and index == 1 and actor.flags == 7 and actor.id == 125 and actor.x_half == 13 and actor.y_half == 17 and
-        std.mem.startsWith(u8, guard, &.{ 8, 0x25, 0x20, 0x0E, 76, 6 }) and
-        matchesDigest(raw, 155, "9fa045e5cce0169376dce07215d4e387d925c45d7eaebc3f137b8581415c90b5")) return .party_visit;
-    return null;
-}
-
-// Both rooms contain a guarded ordinary completion beside a fully
-// resolved interaction choice and inherited replies. Their effects
-// remain distinct; only the checked action spans receive special lowering.
-pub fn guardedChoices(data: []const u8, entities: []const region.Entity, owners: []const ?usize) ?GuardedChoices {
-    if (entities.len == 10 and owners[3] == 1 and entities[1].flags == 3 and entities[1].id == 11 and
-        std.mem.startsWith(u8, sourceTail(data, entities[1].stream_offsets[0]), &.{ 8, 0x25, 2, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entities[1].stream_offsets[1]), &.{ 7, 0x25, 4, 7, 0x2D, 0x20, 8, 0x25, 2, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entities[2].stream_offsets[1]), &.{ 7, 0x25, 4, 8, 0x25, 2, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entities[3].stream_offsets[1]), &.{ 0x0E, 32, 0x0E, 38, 0x14, 0xFF, 3, 5, 6 }) and
-        boundedAction(data, entities[1], 135, "6902398ac06a1d76fd2459544fce9cacd4fff6c53c1ca5b89c691650883cc84c") and
-        boundedAction(data, entities[2], 18, "b874677dccb7cf8bb1e1bbea6a139a035374b4af88cd0812d0883d4a66a33aee") and
-        boundedAction(data, entities[3], 92, "c0b809a950ed540b81dedd17e055073d2b2af65d8387c817997b6930f65cb307")) return .challenge;
-    if (entities.len != 11 or owners[5] != 4 or owners[6] != 4 or owners[7] != 4 or owners[9] != 8 or
-        entities[4].flags != 3 or entities[4].id != 125 or entities[8].flags != 3 or entities[8].id != 84 or
-        !std.mem.startsWith(u8, sourceTail(data, entities[5].stream_offsets[1]), &.{ 0x11, 54, 7, 0xA3, 0x10, 0x17, 0xA0, 5, 6 }) or
-        !std.mem.startsWith(u8, sourceTail(data, entities[8].stream_offsets[1]), &.{ 7, 0xA3, 0x40, 8, 0xA3, 0x80, 6 }) or
-        !std.mem.startsWith(u8, sourceTail(data, entities[9].stream_offsets[1]), &.{ 5, 6 }) or
-        !boundedAction(data, entities[5], 46, "97479bd94d541b3f20d415fbc3258a958dcc3b8bc03d12b7c11e66b3b8758e45") or
-        !boundedAction(data, entities[8], 48, "69a63fb1072ff48bafb2b67163de8b40b00845e911dfc6daa05295fe8d348397") or
-        !boundedAction(data, entities[9], 21, "d1925bfd8b8d7b093a93492048b6d5e7a73bd4c5cb064fff0eb7912cb94fc610")) return null;
-    for (entities[1..4]) |inn| {
-        if (inn.flags != 2 or inn.id != 0 or inn.stream_offsets[0] != null or
-            !std.mem.startsWith(u8, sourceTail(data, inn.stream_offsets[1]), &.{ 5, 6 }) or
-            !boundedAction(data, inn, 38, "32e060ef31b40e443a354484fc09b3d4ac94f2705d1342b62e552271802ee52d")) return null;
-    }
-    return .inn_trade;
+    return tail[0].row.operands[0..2].*;
 }
 
 pub fn graphRecoveryJoin(graph: region.FieldGraph, i: usize) bool {
@@ -1484,7 +1341,7 @@ pub fn mansionReload(data: []const u8, graph: region.FieldGraph, instruction: re
     return graph.instructions.len > 8 and graph.instructions[0].row.op == 0x10 and
         std.mem.eql(u8, graph.instructions[0].row.operands, instruction.row.operands[1..]) and
         instruction.row.pc >= 3 and std.mem.eql(u8, data[instruction.row.pc - 3 .. instruction.row.pc], &.{ 0x24, 0x0A, 30 }) and
-        terminalSelfAlign(data, instruction, false) and
+        exits.terminalSelfAlign(data, instruction, false) and
         std.mem.startsWith(u8, sourceTail(data, graph.instructions[0].row.pc), &.{ 0x10, 10, 36, 0x11, 0x80, 3, 7, 0, 1, 10, 7, 0, 2, 36 });
 }
 
@@ -1631,18 +1488,18 @@ pub fn compileVaultLock(allocator: std.mem.Allocator, dialogue: *DialoguePool, r
     return finishChoiceProgram(allocator, id, index, if (index == 2) .interaction else .none, conditions, selection, cmds, &anchors);
 }
 
-pub fn rocklandScript(data: []const u8, room: []const u8, index: usize, start: usize) bool {
+// The courtyard stages actors around story edits and optional fights.
+// The graph still lowers the completion flag, choice, warp and battle.
+pub fn courtyardEvent(room: []const u8, graph: region.FieldGraph) bool {
     if (!std.mem.eql(u8, room, "va2_room_0")) return false;
-    const span: struct { usize, usize, []const u8 } = switch (index) {
-        22 => .{ 0x264B8, 0x265D3, "8c5edc26caebda1fa7d2e8010aed6ef67969ce628a467bfdaf25454db189bb02" },
-        23 => .{ 0x266DC, 0x26783, "0b91b7d73e084d79151233b1329337fa3691c3d521a394d10f7a8aa80ecf5319" },
-        32 => .{ 0x26600, 0x266DC, "f50e078fe84730f4198ef9bb622665733dcc8eddf54cbdcd155960273c1807ae" },
-        35 => .{ 0x267B4, 0x267FB, "035ec0021a738254d605d9d0f4778848abb45351541a42c0a9137b99f7a45d9d" },
-        36 => .{ 0x267FC, 0x26849, "8d39f15bc07ca030f0702f98c6567e2f955c03ee3000f5a16fa2cf250ec15c2b" },
-        37 => .{ 0x2684C, 0x2689E, "db518872a584ef99a9428ce6ddd10121b22e6bae2ada79912b825fd6170f13dc" },
-        else => return false,
+    var writes_flag = false;
+    var stages_actors = false;
+    for (graph.instructions) |inst| switch (inst.row.op) {
+        9 => writes_flag = true,
+        0x32, 0x47 => stages_actors = true,
+        else => {},
     };
-    return start == span[0] and data.len >= span[1] and std.mem.eql(u8, &identity.sha256Hex(data[start..span[1]]), span[2]);
+    return writes_flag and stages_actors;
 }
 
 pub fn rocklandCupGame(data: []const u8, room: []const u8, entity: region.Entity) bool {
@@ -1761,52 +1618,17 @@ pub fn seifuEntrancePrep(data: []const u8, main_body: []const u8, entity: region
         callbackWords(main_body, 0x80141AF8 - items.main_base, &.{ 0x3C038018, 0x8C63DB24, 0, 0x906201B6, 0, 0x34420002, 0x08050713, 0xA06201B6 });
 }
 
-pub fn seifuSequence(data: []const u8, entity: region.Entity, room: u8) ?SeifuSequence {
-    if (room == 0) {
-        if (entity.flags != 3 or entity.id != 114 or entity.x_half != 254 or entity.y_half != 254) return null;
-        const action = sourceTail(data, entity.stream_offsets[2]);
-        const guard = sourceTail(data, entity.stream_offsets[1]);
-        if (entity.stream_offsets[2] == 0x24918 and
-            std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[0]), &.{ 6, 0xFF, 1, 0 }) and
-            std.mem.startsWith(u8, guard, &.{ 0x0B, 28, 28, 0x0C, 36, 40, 7, 3, 0x20, 8, 3, 0x40, 6 }) and
-            matchesDigest(action, 170, "f76493cbae90529229b16b40ff4993313c65781c6835e43f4fc425bca34fbac3"))
-            return .entrance;
-        if (entity.stream_offsets[2] == 0x249C4 and entity.stream_offsets[0] == null and
-            std.mem.startsWith(u8, guard, &.{ 7, 4, 1, 8, 24, 0x80, 6 }) and
-            matchesDigest(action, 68, "1ebbc77e518974a7758f6c6f6f74b64c329bd75eb0dbb7fe7589268ae0a59c1a"))
-            return .summit_return;
-        return null;
-    }
-    if (entity.flags != 0 or entity.id != 0 or entity.x_half != 0 or entity.y_half != 0 or entity.stream_offsets[0] != null) return null;
-    const pc = entity.stream_offsets[2] orelse return null;
-    const shape: struct { phase: SeifuSequence, guard: [13]u8, len: usize, digest: []const u8 } = switch (room) {
-        9 => switch (pc) {
-            0x24F80 => .{ .phase = .ant_first, .guard = .{ 7, 3, 0x20, 0x0B, 42, 43, 0x0C, 22, 22, 8, 3, 0x80, 6 }, .len = 12, .digest = "28e5b32ea31dd82010c775ecb350e092444a392b1d819ba3acb64ac30174d02b" },
-            0x24F8C => .{ .phase = .ant_second, .guard = .{ 7, 3, 0x20, 0x0B, 31, 31, 0x0C, 20, 20, 8, 3, 0x80, 6 }, .len = 281, .digest = "28ae25887059a0dd8a77078b0ca95609310dd0479beb2402190665e30b9bda2c" },
-            0x250D8 => .{ .phase = .ant_reply, .guard = .{ 7, 3, 0x20, 0x0B, 31, 31, 0x0C, 23, 23, 8, 3, 0x80, 6 }, .len = 105, .digest = "7d1f21d0063088cb98bb2288d8ff46b69c6acb909b281e0c5f95269685e7b532" },
-            else => return null,
-        },
-        13 => switch (pc) {
-            0x25400 => .{ .phase = .bandits, .guard = .{ 7, 3, 0x20, 0x0B, 25, 25, 0x0C, 40, 40, 8, 4, 1, 6 }, .len = 386, .digest = "b7a2f268a2cf8bab55d529735a3ced7ba6b1e62354af74936aa97734bc6a7de4" },
-            0x255B0 => .{ .phase = .bosses, .guard = .{ 7, 3, 0x20, 0x0B, 27, 27, 0x0C, 29, 29, 8, 4, 1, 6 }, .len = 51, .digest = "21a6a814ed73da4351b1c6e510ca167fb50190a86a4ecd9cf80763c584b01978" },
-            0x25620 => .{ .phase = .bandit_reply, .guard = .{ 7, 3, 0x20, 0x0B, 27, 27, 0x0C, 27, 27, 8, 4, 1, 6 }, .len = 192, .digest = "7f364aa3e466b2c228f7540a992a9c591bde16abdc56938b289802172fbf5a89" },
-            else => return null,
-        },
+// Bind field battles to the same formation directories used by the battle package.
+pub fn seifuBattle(data: []const u8, section: usize, selector: u8) !?SeifuBattle {
+    const directory = (try singleBattleDirectory(data, section, selector)) orelse return null;
+    const battle: SeifuBattle = switch (directory) {
+        0x5BDF8 => .{ .selector = selector, .id = "va7_r9_b0", .x = 40, .y = 22 },
+        0x5BE14 => .{ .selector = selector, .id = "va7_r9_b1", .x = 31, .y = 23, .solo = true },
+        0x5BE4C => .{ .selector = selector, .id = "va7_r13_b0", .x = 27, .y = 29 },
+        0x5BE30 => .{ .selector = selector, .id = "va7_r13_b1", .x = 27, .y = 27 },
         else => return null,
     };
-    if (!std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &shape.guard) or pc > data.len or
-        !matchesDigest(data[pc..], shape.len, shape.digest)) return null;
-    return shape.phase;
-}
-
-pub fn seifuBattle(phase: SeifuSequence) ?SeifuBattle {
-    return switch (phase) {
-        .ant_first => .{ .selector = 0, .directory = 0x5BDF8, .id = "va7_r9_b0", .x = 40, .y = 22 },
-        .ant_second => .{ .selector = 1, .directory = 0x5BE14, .id = "va7_r9_b1", .x = 31, .y = 23 },
-        .bandits => .{ .selector = 0, .directory = 0x5BE4C, .id = "va7_r13_b0", .x = 27, .y = 29 },
-        .bosses => .{ .selector = 1, .directory = 0x5BE30, .id = "va7_r13_b1", .x = 27, .y = 27 },
-        .entrance, .summit_return, .ant_reply, .bandit_reply => null,
-    };
+    return battle;
 }
 
 pub fn kirovBattleDirectory(data: []const u8, section: usize) !?usize {
@@ -2038,6 +1860,21 @@ pub fn graphReserveGrowth(data: []const u8, entity: region.Entity, graph: region
     return null;
 }
 
+// Field dialogue and warp programs can mix staging with real VM effects.
+// The lowerer still validates each effect and resolves its operands.
+pub fn dialogueOrWarp(graph: region.FieldGraph) bool {
+    var has_action = false;
+    for (graph.instructions) |instruction| {
+        switch (instruction.row.op) {
+            0x03, 0x04, 0x1C => has_action = true,
+            7 => if (instruction.row.operands[0] >= 0x80 or instruction.row.operands[1] > 3) return false,
+            0x00, 0x01, 0x02, 0x05, 0x06, 0x08, 0x09...0x0C, 0x10, 0x11, 0x12, 0x14, 0x15, 0x17, 0x18, 0x23...0x25, 0x29, 0x2D...0x34, 0x36...0x3B, 0x41, 0x45, 0x46, 0x4B, 0x4D, 0xF8...0xFD => {},
+            else => return false,
+        }
+    }
+    return has_action;
+}
+
 /// A complete linear talk stream, optionally followed by one built-in service.
 /// Qualify box framing here rather than letting the graph lowerer's legacy
 /// projection silently discard arbitrary box or actor instructions.
@@ -2167,18 +2004,16 @@ pub fn lowerFieldBattle(allocator: std.mem.Allocator, data: []const u8, room: []
         }
         return;
     }
-    if (index >= 35 and rocklandScript(data, room, index, graph.instructions[0].row.pc)) {
+    if (courtyardEvent(room, graph)) {
         if (ctx.interaction or !std.mem.eql(u8, args, &.{0}) or
             try singleBattleDirectory(data, ctx.section, 0) != 0x40604) return error.UnsupportedScript;
         return appendFieldBattle(allocator, cmds, "va2_s0_e11");
     }
-    if (ctx.seifu_sequence) |phase| {
-        const seam = seifuBattle(phase) orelse return error.UnsupportedScript;
+    if (ctx.seifu_battle) |seam| {
         if (!std.mem.eql(u8, args, &.{seam.selector}) or ctx.interaction or
-            !std.mem.startsWith(u8, data[instruction.end..], &.{0xFD}) or
-            try singleBattleDirectory(data, ctx.section, seam.selector) != seam.directory) return error.UnsupportedScript;
+            !std.mem.startsWith(u8, data[instruction.end..], &.{0xFD})) return error.UnsupportedScript;
         try appendFieldBattle(allocator, cmds, seam.id);
-        if (phase == .ant_second) {
+        if (seam.solo) {
             // The existing package restores the cast order after
             // the solo Ted encounter, not as part of field opcode 47.
             for ([_][]const u8{ "hero", "ted", "gremio", "pahn", "cleo", "ted" }, 0..) |member, j| {
@@ -2194,7 +2029,7 @@ pub fn lowerFieldBattle(allocator: std.mem.Allocator, data: []const u8, room: []
         return appendFieldBattle(allocator, cmds, "war:scarleticia_pollen");
     }
     if (ctx.battle_directory) |directory| {
-        const challenge = ctx.room.guarded_choices == .challenge and index == 3;
+        const challenge = ctx.room.guarded_challenge != null and ctx.interaction and challengeDialogue(graph);
         const selector: u8 = if (callback_scene == .kouan_rescue) 1 else 0;
         if (!std.mem.eql(u8, args, &.{selector}) or
             (!challenge and (ctx.interaction or !std.mem.startsWith(u8, data[instruction.end..], &.{0xFD})))) return error.UnsupportedScript;
@@ -2356,14 +2191,14 @@ pub fn lowerCastleRelocation(allocator: std.mem.Allocator, data: []const u8, roo
             else => false,
         },
         6 => switch (row.op) {
-            0x07, 0x11, 0x20, 0x32, 0x33 => true,
+            0x07, 0x11, 0x32, 0x33 => true,
             0x41 => ctx.room_number == 3 and args[0] == 0x50,
             else => false,
         },
         7, 8 => row.op == 0x32 or row.op == 0x33 or row.op == 0x3A or
             (ctx.room_number == 3 and (row.op == 7 or row.op == 0x26 or row.op == 0x41)),
         11 => switch (row.op) {
-            0x00, 0x07, 0x20, 0x32, 0x33, 0x3A, 0x40, 0x41, 0x45 => true,
+            0x00, 0x07, 0x32, 0x33, 0x3A, 0x40, 0x41, 0x45 => true,
             else => false,
         },
         else => false,
@@ -2387,17 +2222,17 @@ pub fn lowerPrisonDoor(allocator: std.mem.Allocator, data: []const u8, section: 
     };
 }
 
-pub fn battleDirectoryFor(self: *const RoomGraph, data: []const u8, entities: []const region.Entity, scenes: []const ?CallbackScene, index: usize) ?usize {
+pub fn battleDirectoryFor(self: *const RoomGraph, graph: region.FieldGraph, data: []const u8, entities: []const region.Entity, scenes: []const ?CallbackScene, index: usize) ?usize {
     if (self.has(.kouan_rescue) and (index == 13 or index == 14)) return self.battle_directory;
     if ((self.staged_chest == .golem and index == 3) or (self.staged_chest == .neclord and index == 9)) return self.track_battle_directory;
-    if (self.guarded_choices == .challenge and index == 3) return self.guarded_challenge;
+    if (self.guarded_challenge != null and challengeDialogue(graph)) return self.guarded_challenge;
 
     const entity = entities[index];
     const tail = sourceTail(data, entity.stream_offsets[2]);
     const flagged = flaggedScene(data, entity);
     if (flagged == .scripted_battle or flagged == .chest_with_battle or
-        (self.has(.toran_departure) and toranDeparturePhase(tail) == .fight) or
-        gregminsterReturnPhase(tail) == .fight or scenes[index] == .castle_battle or
+        (self.has(.toran_departure) and exits.toranDeparturePhase(tail) == .fight) or
+        initializers.gregminsterReturnPhase(tail) == .fight or scenes[index] == .castle_battle or
         scenes[index] == .castle_rescue_battle or scenes[index] == .kirov_battle or
         ruinedCapitalBattle(entity, tail)) return self.battle_directory;
 
@@ -2420,7 +2255,7 @@ pub fn inspectQualifiedAction(data: []const u8, graph: region.FieldGraph, room: 
     return .{
         .graph = graph,
         .service = identifyGraphService(data, graph),
-        .reset_exit_masks = graphResetExit(data, entity),
+        .reset_exit_masks = exits.graphResetExit(data, entity),
         .temporary = temporary,
         .slot_join = graphSlotJoin(data, room.section, entity, graph, temporary),
         .count_join = join,

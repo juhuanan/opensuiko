@@ -138,9 +138,7 @@ pub const RoomGraph = struct {
     battle_directory: ?usize = null,
     track_battle_directory: ?usize = null,
     linear_spatial_reply: ?LinearSpatialReply = null,
-    recruit_conversation: ?RecruitConversation = null,
-    ordinary_cast_scene: ?OrdinaryCastScene = null,
-    guarded_choices: ?GuardedChoices = null,
+    cast_dialogue: bool = false,
     guarded_challenge: ?usize = null,
     gate: ?SceneryGate = null,
     service_extents: ServiceExtents = .{},
@@ -465,13 +463,11 @@ pub const GraphMotion = struct {
     main_body: []const u8 = &.{},
     temporary: ?TemporaryCast = null,
     crystal_gift: ?CrystalGifts = null,
-    recruit_conversation: ?RecruitConversation = null,
-    ordinary_cast_scene: ?OrdinaryCastScene = null,
     reserve_growth_pc: ?usize = null,
     fade_placement: ?FadePlacement = null,
     party_departure: ?PartyDeparture = null,
     battle_directory: ?usize = null,
-    seifu_sequence: ?SeifuSequence = null,
+    seifu_battle: ?SeifuBattle = null,
     tracks: ?*EventTracks = null,
     section: usize = 0,
     entities: []const region.Entity = &.{},
@@ -595,12 +591,6 @@ pub const DepartureSource = struct {
     destination: u8,
 };
 
-pub const RecruitConversation = choreography.RecruitConversation;
-
-pub const OrdinaryCastScene = choreography.OrdinaryCastScene;
-
-pub const GuardedChoices = enum { challenge, inn_trade };
-
 pub const SceneryScene = enum {
     kwanda_resolution,
     switches,
@@ -631,14 +621,9 @@ pub const SceneryScene = enum {
 
 pub const StagedChest = choreography.StagedChest;
 
-// Mt. Seifu's existing field packet projects cast blocking and tracks out of
-// these six streams. Bind those omissions to the full reviewed stream and
-// predicate, not to an opcode allowlist for the entire room.
-pub const SeifuSequence = enum { entrance, summit_return, ant_first, ant_second, ant_reply, bandits, bosses, bandit_reply };
-
 pub const SeifuBattle = struct {
+    solo: bool = false,
     selector: u8,
-    directory: usize,
     id: []const u8,
     x: u8,
     y: u8,

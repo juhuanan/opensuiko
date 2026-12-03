@@ -2,8 +2,30 @@
 const std = @import("std");
 const region = @import("region.zig");
 
-pub const RecruitConversation = enum { retreat, return_to_town };
-pub const OrdinaryCastScene = enum { forest, party_visit, kouan_storehouse, sarady_arrival, kwaba_gate };
+fn castStaging(row: region.EventRow) bool {
+    return switch (row.op) {
+        7 => row.operands[0] < 0x80 and (row.operands[1] == 1 or row.operands[1] == 2),
+        8 => row.operands[0] < 0x80,
+        0x11, 0x30...0x34, 0x36...0x3B => true,
+        0x4D => (row.operands[0] == 0 or row.operands[0] == 2) and row.operands[1] < 0x80,
+        else => false,
+    };
+}
+
+/// A linear conversation between staged actors. Any other effect needs
+/// its own lowering before the room can use this projection.
+pub fn castDialogue(graph: region.FieldGraph) bool {
+    var dialogue = false;
+    var track = false;
+    for (graph.instructions) |inst| switch (inst.row.op) {
+        4, 0x1C => dialogue = true,
+        0x32, 0x3B => track = true,
+        0...3, 9...0x0C, 0x10, 0x12, 0x17, 0x18, 0x24, 0x25, 0x41, 0x45, 0x46, 0x4B, 0xFD => {},
+        else => if (!castStaging(inst.row)) return false,
+    };
+    return dialogue and track;
+}
+
 pub const StagedChest = enum { golem, reserve, neclord, fire_spear, juppo };
 
 pub const FlaggedScene = enum { scripted_battle, chest_with_battle, vault_reward, moravia_chest, moravia_recruit };
@@ -176,8 +198,7 @@ pub const Room = struct {
 };
 
 pub const Cast = struct {
-    recruit: ?RecruitConversation = null,
-    ordinary: ?OrdinaryCastScene = null,
+    ordinary: bool = false,
     keyaki: bool = false,
     rikon: bool = false,
     chest: ?StagedChest = null,
@@ -186,32 +207,7 @@ pub const Cast = struct {
 
     pub fn omits(self: Cast, index: usize, row: region.EventRow) bool {
         const args = row.operands;
-        if (self.recruit != null and switch (row.op) {
-            7, 0x11, 0x32, 0x33, 0x36, 0x37, 0x38, 0x3B => true,
-            0x41 => self.recruit == .return_to_town and (args[0] == 0x53 or args[0] == 0x41),
-            else => false,
-        }) return true;
-
-        if (self.ordinary) |scene| {
-            const omitted = switch (scene) {
-                .forest => switch (row.op) {
-                    7, 8, 0x11, 0x32, 0x33, 0x36, 0x37, 0x38, 0x3A, 0x3B => true,
-                    0x41 => args[0] == 0x9D,
-                    else => false,
-                },
-                .kouan_storehouse => switch (row.op) {
-                    0x11, 0x30...0x34, 0x39, 0x3B => true,
-                    else => false,
-                },
-                .sarady_arrival, .kwaba_gate => switch (row.op) {
-                    0x11, 0x32...0x34, 0x39, 0x3B => true,
-                    7, 0x3A, 0x4D => scene == .kwaba_gate,
-                    else => false,
-                },
-                .party_visit => false,
-            };
-            if (omitted) return true;
-        }
+        if (self.ordinary and castStaging(row)) return true;
         if (self.keyaki and switch (index) {
             1, 2 => row.op == 0x41 or row.op == 0x40 or row.op == 0x10,
             5, 8 => switch (row.op) {
@@ -236,7 +232,7 @@ pub const Cast = struct {
             7, 0x11, 0x1F, 0x30, 0x31, 0x32, 0x33, 0x36, 0x37, 0x38, 0x3B, 0x40, 0x41 => true,
             else => false,
         }) return true;
-        if (self.challenge and index == 3 and switch (row.op) {
+        if (self.challenge and switch (row.op) {
             0x11, 0x33, 0x36, 0x37, 0x38, 0x3B => true,
             else => false,
         }) return true;
@@ -290,4 +286,14 @@ test "Neclord room seven actor two omits the source release at 0x4c5fe" {
     try std.testing.expect(!cast.omits(9, row));
     row.op = 0x3b;
     try std.testing.expect(!cast.omits(2, row));
+}
+
+test "cast dialogue permits actor staging and leaves hero placement to motion lowering" {
+    var script = [_]u8{ 7, 0, 1, 24, 0x32, 0, 0, 3, 5, 0x33, 0x17, 0, 4, 1, 0, 2, 0x18, 0xFD };
+    for ([_]u8{ 0, 0x80 }) |actor| {
+        script[1] = actor;
+        const graph = try region.fieldGraph(std.testing.allocator, &script, 0, 32);
+        defer graph.deinit(std.testing.allocator);
+        try std.testing.expectEqual(actor != 0x80, castDialogue(graph));
+    }
 }

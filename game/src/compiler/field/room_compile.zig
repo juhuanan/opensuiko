@@ -56,12 +56,11 @@ const event_schema = @import("event_runtime").schema;
 const types_mod = @import("types.zig");
 const common_mod = @import("common.zig");
 const exits_mod = @import("exits.zig");
-const initializers_mod = @import("initializers.zig");
-const presentationOnlyInitializer = initializers_mod.presentationOnlyInitializer;
-const story_scenes_mod = @import("story_scenes.zig");
+const initializers = @import("initializers.zig");
+const story_scenes = @import("story_scenes.zig");
 const wheel_mod = @import("wheel.zig");
-const graph_lower_mod = @import("graph_lower.zig");
-const room_qualify_mod = @import("room_qualify.zig");
+const graph_lower = @import("graph_lower.zig");
+const room_qualify = @import("room_qualify.zig");
 const ActionRoom = types_mod.ActionRoom;
 const ActorList = types_mod.ActorList;
 const BlockerTrace = types_mod.BlockerTrace;
@@ -158,84 +157,25 @@ const sharedShopResident = common_mod.sharedShopResident;
 const simpleSavePoint = common_mod.simpleSavePoint;
 const sourceTail = common_mod.sourceTail;
 const storyFlagEdit = common_mod.storyFlagEdit;
-const applyDirectWarpApproach = exits_mod.applyDirectWarpApproach;
-const arrivalPlacement = exits_mod.arrivalPlacement;
-const castleMusterWithoutArt = exits_mod.castleMusterWithoutArt;
 const compileCrossExit = exits_mod.compileCrossExit;
-const compileHarborSailingChoice = exits_mod.compileHarborSailingChoice;
-const compilePointExit = exits_mod.compilePointExit;
 const compileQualifiedWarp = exits_mod.compileQualifiedWarp;
-const compileRoomTransition = exits_mod.compileRoomTransition;
-const compileWorldExit = exits_mod.compileWorldExit;
-const crossAreaSource = exits_mod.crossAreaSource;
 const crossExitAlignment = exits_mod.crossExitAlignment;
 const directWarp = exits_mod.directWarp;
-const harborSailingChoice = exits_mod.harborSailingChoice;
 const outsidePredicate = exits_mod.outsidePredicate;
-const prefixedCrossExit = exits_mod.prefixedCrossExit;
-const resolveBoatTarget = exits_mod.resolveBoatTarget;
 const resolveMenuTarget = exits_mod.resolveMenuTarget;
-const scriptedArrival = exits_mod.scriptedArrival;
-const seekValleyLanding = exits_mod.seekValleyLanding;
-const siblingRoomId = exits_mod.siblingRoomId;
-const toranDeckReturn = exits_mod.toranDeckReturn;
-const valeriaReturn = exits_mod.valeriaReturn;
-const addFoundingAuthored = initializers_mod.addFoundingAuthored;
-const compileSceneInitializer = initializers_mod.compileSceneInitializer;
-const compileSceneryStages = initializers_mod.compileSceneryStages;
-const fieldAudience = initializers_mod.fieldAudience;
-const graphCouncil = initializers_mod.graphCouncil;
-const graphStageStream = initializers_mod.graphStageStream;
-const graphStoryInit = initializers_mod.graphStoryInit;
-const hasDepartureStage = initializers_mod.hasDepartureStage;
-const kasumiCastleBriefing = initializers_mod.kasumiCastleBriefing;
-const lorimarGateStage = initializers_mod.lorimarGateStage;
-const standaloneStoryInit = initializers_mod.standaloneStoryInit;
-const townRehearsal = initializers_mod.townRehearsal;
-const addCastleRescue = story_scenes_mod.addCastleRescue;
-const battleDirectoryFor = story_scenes_mod.battleDirectoryFor;
-const castleDockKirkis = story_scenes_mod.castleDockKirkis;
-const castleDockRescue = story_scenes_mod.castleDockRescue;
-const compileDockUpgrade = story_scenes_mod.compileDockUpgrade;
-const compileFixedDiceRoute = story_scenes_mod.compileFixedDiceRoute;
-const compileGraphCustomization = story_scenes_mod.compileGraphCustomization;
-const dockUpgrade = story_scenes_mod.dockUpgrade;
-const flaggedScene = story_scenes_mod.flaggedScene;
-const graphBathhouse = story_scenes_mod.graphBathhouse;
-const graphCoordinateReply = story_scenes_mod.graphCoordinateReply;
-const graphCounterMenu = story_scenes_mod.graphCounterMenu;
-const graphDepartureSource = story_scenes_mod.graphDepartureSource;
-const graphEntryScene = story_scenes_mod.graphEntryScene;
-const graphFadePlacement = story_scenes_mod.graphFadePlacement;
-const graphGuardedGift = story_scenes_mod.graphGuardedGift;
-const graphOptionalGame = story_scenes_mod.graphOptionalGame;
-const graphPartyProxy = story_scenes_mod.graphPartyProxy;
-const graphRecruitServiceProxy = story_scenes_mod.graphRecruitServiceProxy;
-const graphSavePoint = story_scenes_mod.graphSavePoint;
-const hideoutViktor = story_scenes_mod.hideoutViktor;
-const identifyEntityScenes = story_scenes_mod.identifyEntityScenes;
-const inspectQualifiedAction = story_scenes_mod.inspectQualifiedAction;
-const kalekkaSeedProxy = story_scenes_mod.kalekkaSeedProxy;
-const koboldVillage = story_scenes_mod.koboldVillage;
-const laterCastleSetupGuard = story_scenes_mod.laterCastleSetupGuard;
-const manorUnboundReply = story_scenes_mod.manorUnboundReply;
-const nightInnHiddenReply = story_scenes_mod.nightInnHiddenReply;
-const nightInnPosition = story_scenes_mod.nightInnPosition;
-const ordinaryCastScene = story_scenes_mod.ordinaryCastScene;
-const prisonBattle = story_scenes_mod.prisonBattle;
-const reunionDeparture = story_scenes_mod.reunionDeparture;
-const reviewedFlaggedInteraction = story_scenes_mod.reviewedFlaggedInteraction;
-const rocklandCupGame = story_scenes_mod.rocklandCupGame;
-const saradyTeaPosition = story_scenes_mod.saradyTeaPosition;
-const seifuBattle = story_scenes_mod.seifuBattle;
-const seifuSequence = story_scenes_mod.seifuSequence;
-const simpleInteraction = story_scenes_mod.simpleInteraction;
-const toranMusterRoom = story_scenes_mod.toranMusterRoom;
+const compileSceneInitializer = initializers.compileSceneInitializer;
+const compileSceneryStages = initializers.compileSceneryStages;
+const graphStageStream = initializers.graphStageStream;
+const flaggedScene = story_scenes.flaggedScene;
+const graphDepartureSource = story_scenes.graphDepartureSource;
+const graphEntryScene = story_scenes.graphEntryScene;
+const graphSavePoint = story_scenes.graphSavePoint;
+const kalekkaSeedProxy = story_scenes.kalekkaSeedProxy;
+const reviewedFlaggedInteraction = story_scenes.reviewedFlaggedInteraction;
 const appendWheelActors = wheel_mod.appendWheelActors;
 const compileWheelScene = wheel_mod.compileWheelScene;
 const wheelDoor = wheel_mod.wheelDoor;
-const compileGraphDialogue = graph_lower_mod.compileGraphDialogue;
-const qualifyGraphRoom = room_qualify_mod.qualifyGraphRoom;
+const compileGraphDialogue = graph_lower.compileGraphDialogue;
 
 // Command projections retain explicit field presence for the historical digest.
 pub const EventIdentity = struct {
@@ -332,7 +272,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
         .half_height = half_height,
         .scenery_count = try readU16(data, section + 0x24),
     };
-    const scenes = spec.entity_scenes orelse try identifyEntityScenes(allocator, data, entities);
+    const scenes = spec.entity_scenes orelse try story_scenes.identifyEntityScenes(allocator, data, entities);
     defer if (spec.entity_scenes == null) allocator.free(scenes);
     const graph_owned = spec.graph.mode != .none and for (spec.graph.owners) |owner| {
         if (owner != null) break true;
@@ -372,31 +312,42 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
 
     for (entities, 0..) |source_entity, index| {
         var entity = source_entity;
-        const tea_position = if (spec.graph.has(.night_inn)) saradyTeaPosition(data, entity) else null;
-        const night_position = if (spec.graph.has(.night_inn)) tea_position orelse nightInnPosition(data, entity) else null;
+        const tea_position = if (spec.graph.has(.night_inn)) story_scenes.saradyTeaPosition(data, entity) else null;
+        const night_position = if (spec.graph.has(.night_inn)) tea_position orelse story_scenes.nightInnPosition(data, entity) else null;
         if (night_position) |position| {
             entity.x_half = position[0];
             entity.y_half = position[1];
         }
         if (spec.trace) |trace| trace.locate("lower_classifier_predicate", index, entity.stream_offsets[0], null);
         const classification = try decodePredicate(allocator, data, entity.stream_offsets[0]);
-        const counter_menu = if (spec.graph.has(.counter)) graphCounterMenu(data, entity) else null;
-        const coordinate_reply = spec.graph.has(.counter) and graphCoordinateReply(data, entity);
-        const viktor_proxy = spec.graph.has(.hideout_raid) and hideoutViktor(data, entity);
+        const counter_menu = if (spec.graph.has(.counter)) story_scenes.graphCounterMenu(data, entity) else null;
+        const coordinate_reply = spec.graph.has(.counter) and story_scenes.graphCoordinateReply(data, entity);
+        const viktor_proxy = spec.graph.has(.hideout_raid) and story_scenes.hideoutViktor(data, entity);
         const staged_party_guard = spec.graph.has(.later_castle) and entity.flags == 0x10;
         const hall_guard = spec.graph.has(.toran_welcome_hall) and (index == 5 or index == 6 or index == 13);
-        const party_proxy = (spec.graph.has(.toran_welcome_hall) and (index == 5 or index == 6)) or (spec.graph.has(.counter) and graphPartyProxy(data, entity)) or
+        const party_proxy = (spec.graph.has(.toran_welcome_hall) and (index == 5 or index == 6)) or (spec.graph.has(.counter) and story_scenes.graphPartyProxy(data, entity)) or
             (spec.graph.has(.kouan_rescue) and (index == 13 or index == 14)) or
             (spec.room_scene == .forest_gate and entity.flags == 0 and entity.id == 0 and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 0x0F, 4, 0x0F, 9, 0x0F, 75, 0x0F, 51, 0x0B, 60, 60, 6 }) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 3, 1, 3, 30, 0xFD })) or
             viktor_proxy or staged_party_guard or
             (spec.graph.hydra_return != null and entity.flags == 0 and entity.id == 0 and entity.stream_offsets[0] == null);
-        const recruit_proxy = spec.graph.has(.departure) and graphRecruitServiceProxy(data, entity);
+        const recruit_proxy = spec.graph.has(.departure) and story_scenes.graphRecruitServiceProxy(data, entity);
         if (spec.trace) |trace| trace.locate("lower_event_predicate", index, entity.stream_offsets[1], null);
         // The legacy packet omits the random term on the stage-qualified
         // flag setter. Both setters close their own guard without moving.
         var event = try decodePredicateProjected(allocator, data, entity.stream_offsets[1], hall_guard or counter_menu != null or coordinate_reply or (spec.graph.has(.rikon) and index == 17));
+        const sentinel_arrival = scenes[index] == .tigerwolf_entry and
+            std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 0x0B, 253, 255, 0x0C, 253, 255 });
+        if (sentinel_arrival) {
+            // The incoming local warp normalizes (254,254) on this room's ground grid.
+            const spawn = ground.?.nearestWalkable(254, 254) orelse return error.UnsupportedRoom;
+            for (event.terms) |*term| if (term.coordinate) |*range| {
+                const cell: u8 = @intCast(@divExact(if (range.axis == .x) spawn.x else spawn.y, 8));
+                range.first = cell;
+                range.last = cell;
+            };
+        }
         if (std.mem.eql(u8, spec.id, "va1_room_3") and spec.graph.mode == .motion and index == 11) {
             // Match the reference's explicit exclusion of the earlier
             // patron after the later inn state takes over.
@@ -452,14 +403,14 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
             if (!replaced) return error.UnsupportedPredicate;
             event.terms = terms;
         }
-        if (spec.graph.has(.valeria_return) and valeriaReturn(sourceTail(data, entity.stream_offsets[2])) and
+        if (spec.graph.has(.valeria_return) and exits_mod.valeriaReturn(sourceTail(data, entity.stream_offsets[2])) and
             std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 0x12, 6, 8, 16, 2, 7, 18, 4, 6 }))
         {
             // The reference leaves the source party-count gate out of this
             // packet; retain the two story terms, not a new choice.
             event.terms = event.terms[1..];
         }
-        if (spec.graph.has(.later_castle) and entity.stream_offsets[2] != null and kasumiCastleBriefing(data, entity.stream_offsets[2].?)) {
+        if (spec.graph.has(.later_castle) and entity.stream_offsets[2] != null and initializers.kasumiCastleBriefing(data, entity.stream_offsets[2].?)) {
             if (!std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 233, 64 })) return error.UnsupportedPredicate;
             var terms: std.ArrayList(Term) = .empty;
             try terms.appendSlice(allocator, event.terms[1..]);
@@ -468,7 +419,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
             }
             event.terms = try terms.toOwnedSlice(allocator);
         }
-        try applyDirectWarpApproach(spec, index, event);
+        try exits_mod.applyDirectWarpApproach(spec, index, event);
         const interaction = hasInteraction(event.terms);
         // The night cast includes Krin, whose source character ID is zero.
         const night_krin = index == 14 and std.mem.eql(u8, spec.id, "vb5a2_room_4");
@@ -489,7 +440,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
         const standalone_story: ?[2]u8 = if (spec.graph.has(.gregminster_opening) and index == 41)
             sourceTail(data, entity.stream_offsets[2])[2..4].*
         else if (spec.graph.mode != .none)
-            standaloneStoryInit(data, entity)
+            initializers.standaloneStoryInit(data, entity)
         else
             null;
         const initializer_actor = (spec.staged_actors.len != 0 and spec.staged_actors[index]) or parked: for (spec.scene_initializers) |effects| {
@@ -500,9 +451,9 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
         } else false;
         const stage_stream = if (init_graph and spec.graph.has(.scenery)) blk: {
             const count = try readU16(data, section + 0x24);
-            break :blk graphStageStream(data, entity, count) orelse if (spec.room_scene == .lorimar_gate) lorimarGateStage(data, entity, count, half_width, half_height) else null;
+            break :blk graphStageStream(data, entity, count) orelse if (spec.room_scene == .lorimar_gate) initializers.lorimarGateStage(data, entity, count, half_width, half_height) else null;
         } else null;
-        const story_init = if (init_graph and use_story_initializer) graphStoryInit(data, entity) else null;
+        const story_init = if (init_graph and use_story_initializer) initializers.graphStoryInit(data, entity) else null;
         const relocation_init = init_graph and spec.graph.relocation != null and entity.stream_offsets[2] == spec.graph.relocation.?.init_pc;
         const companion = spec.companion_warps.len != 0 and spec.companion_warps[index] != null;
         const companion_arrival = if (spec.companion_arrivals.len != 0) spec.companion_arrivals[index] else null;
@@ -553,8 +504,8 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                 alignment = try collision.outsideBoxWalkable(allocator, ground.?, @intCast(x_range.first), @intCast(x_range.last), @intCast(y_range.first), @intCast(y_range.last)) orelse return error.UnsupportedScript;
             }
         }
-        if (!qualified and ((spec.graph.has(.manor_recruit) and manorUnboundReply(data, entity)) or
-            (spec.graph.has(.night_inn) and nightInnHiddenReply(data, entity))))
+        if (!qualified and ((spec.graph.has(.manor_recruit) and story_scenes.manorUnboundReply(data, entity)) or
+            (spec.graph.has(.night_inn) and story_scenes.nightInnHiddenReply(data, entity))))
         {
             // The reference interns the reply text before the owner
             // post-pass removes the program; later text IDs depend on it.
@@ -567,20 +518,20 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
             _ = try internBodyText(allocator, &content_texts, spec.id, tokens);
         }
         const compiled: ?Compiled = if (!qualified) null else if (spec.fixed_dice_target) |target|
-            try compileFixedDiceRoute(allocator, target, index, program_id, conditions, selection)
+            try story_scenes.compileFixedDiceRoute(allocator, target, index, program_id, conditions, selection)
         else if (spec.wheel != null) switch (index) {
             0, 1 => try compileQualifiedWarp(allocator, data, spec, index, entity, program_id, conditions, selection, null),
             2...4 => try compileWheelScene(allocator, data, main_body, record, spec, index, entity, program_id, conditions, selection, bindings, &content_texts, &content_tracks, half_width, half_height),
             5 => try compileStoryProgram(allocator, data, index, entity, program_id, conditions, selection, .none, false),
             else => unreachable,
-        } else if (harborSailingChoice(data, entity)) |landing|
-            try compileHarborSailingChoice(allocator, spec.id, index, program_id, conditions, selection, landing, &content_texts)
+        } else if (exits_mod.harborSailingChoice(data, entity)) |landing|
+            try exits_mod.compileHarborSailingChoice(allocator, spec.id, index, program_id, conditions, selection, landing, &content_texts)
         else if (companion_cross) |exit|
             try compileCrossExit(allocator, exit, index, program_id, conditions, selection)
         else if (world_exit) |exit|
-            try compileWorldExit(allocator, exit, index, program_id, conditions, selection)
+            try exits_mod.compileWorldExit(allocator, exit, index, program_id, conditions, selection)
         else if (point_exit) |exit|
-            try compilePointExit(allocator, exit, index, program_id, conditions, selection)
+            try exits_mod.compilePointExit(allocator, exit, index, program_id, conditions, selection)
         else if (companion_stage) |stages|
             try compileSceneryStages(allocator, spec, entities, index, program_id, conditions, stages)
         else if (companion_departure or companion_arrival != null) blk: {
@@ -650,8 +601,8 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                 }
                 if (spec.graph.has(.closed_inn) and graphClosedInn(data, entity))
                     break :blk try compileGraphClosedInn(allocator, spec.id, index, program_id, conditions, selection, &recruit_dialogue);
-                if (spec.graph.has(.dock_upgrade) and dockUpgrade(data, entity))
-                    break :blk try compileDockUpgrade(allocator, spec.id, program_id, index, conditions, selection, &recruit_dialogue);
+                if (spec.graph.has(.dock_upgrade) and story_scenes.dockUpgrade(data, entity))
+                    break :blk try story_scenes.compileDockUpgrade(allocator, spec.id, program_id, index, conditions, selection, &recruit_dialogue);
                 const owner: ?[]const u8 = if (spec.graph.owners[index]) |i| try std.fmt.allocPrint(allocator, "{s}_actor_{d:0>2}_{d:0>3}", .{ spec.id, i, entities[i].id }) else null;
                 if (spec.graph.staged_chest == .fire_spear and index == 2) {
                     // The reference wraps the source grant in authored
@@ -673,35 +624,36 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                     try cmds.append(allocator, command(.end_stream));
                     break :blk try finishChoiceProgram(allocator, id, index, .interaction, conditions, selection, cmds, &local_anchors);
                 }
-                const card_game = spec.graph.guarded_choices == .inn_trade and index == 9;
+                const qualified_action = if (spec.qualified_actions.len != 0) spec.qualified_actions[index] else null;
+                const action = qualified_action orelse story_scenes.inspectQualifiedAction(data, try region.fieldGraph(allocator, data, entity.stream_offsets[2].?, 512), action_room, index);
+                const graph = action.graph;
+                defer if (qualified_action == null) graph.deinit(allocator);
+                const card_flag = story_scenes.cardGameFlag(graph);
                 const cup_game = spec.room_scene == .kirov_battle and scenes[index] == .kirov_cups;
-                if (interaction and (card_game or cup_game)) {
+                if (interaction and (card_flag != null or cup_game)) {
                     const actor = owner orelse return error.UnsupportedScript;
                     var commands: CommandList = .empty;
-                    try commands.append(allocator, try storyFlagEdit(allocator, .set, if (card_game) 0xA3 else 0xA2, 0x20));
-                    try commands.append(allocator, .from(.{ .kind = .service, .facility = if (card_game) ServiceKind.card_game else ServiceKind.cup_game }));
+                    const flag = card_flag orelse [2]u8{ 0xA2, 0x20 };
+                    try commands.append(allocator, try storyFlagEdit(allocator, .set, flag[0], flag[1]));
+                    try commands.append(allocator, .from(.{ .kind = .service, .facility = if (card_flag != null) ServiceKind.card_game else ServiceKind.cup_game }));
                     try commands.append(allocator, command(.end_stream));
                     var anchors_unused: DialogueAnchors = .empty;
                     var game = try finishChoiceProgram(allocator, program_id, index, .interaction, conditions, selection, commands, &anchors_unused);
                     game.program.owner_actors = try allocator.dupe([]const u8, &.{actor});
                     break :blk game;
                 }
-                const qualified_action = if (spec.qualified_actions.len != 0) spec.qualified_actions[index] else null;
-                const action = qualified_action orelse inspectQualifiedAction(data, try region.fieldGraph(allocator, data, entity.stream_offsets[2].?, 512), action_room, index);
-                const graph = action.graph;
-                defer if (qualified_action == null) graph.deinit(allocator);
                 switch (action.service) {
                     .recovery => |menu| if (spec.graph.has(.recovery) and interaction)
                         break :blk try compileGraphRecovery(allocator, data, record, menu, spec.id, index, program_id, conditions, selection, &content_texts),
                     .customization => |facility| {
                         if (!spec.facilities.contains(facility)) return error.UnsupportedScript;
-                        break :blk try compileGraphCustomization(allocator, spec.id, index, program_id, conditions, selection, &recruit_dialogue, facility);
+                        break :blk try story_scenes.compileGraphCustomization(allocator, spec.id, index, program_id, conditions, selection, &recruit_dialogue, facility);
                     },
                     .none => {},
                 }
                 if (interaction) {
-                    const returns_from_cups = rocklandCupGame(data, spec.id, entity);
-                    const optional: ?ServiceKind = if (returns_from_cups) .cup_game else if (spec.graph.has(.departure)) graphOptionalGame(data, entity) else null;
+                    const returns_from_cups = story_scenes.rocklandCupGame(data, spec.id, entity);
+                    const optional: ?ServiceKind = if (returns_from_cups) .cup_game else if (spec.graph.has(.departure)) story_scenes.graphOptionalGame(data, entity) else null;
                     if (optional) |facility| {
                         var commands: CommandList = .empty;
                         var service = command(.service);
@@ -726,27 +678,29 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                 const y = selectionRange(selection, .hero_y_inclusive);
                 const temporary = if (spec.graph.has(.temporary)) action.temporary else null;
                 const count_join = if (spec.graph.has(.count_join) and interaction) action.count_join else null;
-                const seifu = if (spec.graph.has(.seifu)) seifuSequence(data, entity, spec.number) else null;
-                const cast = if (!interaction and spec.graph.ordinary_cast_scene != null) ordinaryCastScene(data, entities, index) else null;
+                const seifu = if (spec.graph.has(.seifu) and !interaction) for (graph.instructions) |inst| {
+                    if (inst.row.op == 0x47 and inst.row.operands.len == 1)
+                        break try story_scenes.seifuBattle(data, section, inst.row.operands[0]);
+                } else null else null;
                 const motion: ?GraphMotion = if (spec.graph.mode == .motion) .{
                     .room = &spec.graph,
                     .entry_features = .init(.{
-                        .council = (spec.graph.has(.departure) or spec.graph.has(.later_castle)) and graphCouncil(graph),
-                        .bathhouse = spec.graph.has(.departure) and interaction and graphBathhouse(data, entity),
+                        .council = (spec.graph.has(.departure) or spec.graph.has(.later_castle)) and initializers.graphCouncil(graph),
+                        .bathhouse = spec.graph.has(.departure) and interaction and story_scenes.graphBathhouse(data, entity),
                         .counter_menu = counter_menu != null or (spec.graph.has(.toran_welcome_hall) and index == 5),
                         .counter_reply = coordinate_reply,
-                        .gift = spec.graph.has(.departure) and graphGuardedGift(data, entity),
+                        .gift = spec.graph.has(.departure) and story_scenes.graphGuardedGift(data, entity),
                         .reply_hero_track = index == 3 and spec.graph.linear_spatial_reply == .resident_track,
-                        .placed_fade_recruit = index == 0 and spec.graph.has(.placed_fade_recruit),
+                        .placed_fade_recruit = spec.graph.has(.placed_fade_recruit) and story_scenes.placedFadeRecruit(graph, entity),
                         .checks_funds = interaction and for (graph.instructions) |instruction| {
                             if (instruction.binary_query == .currency) break true;
                         } else false,
                         .story_choice = spec.graph.relocation != null and !interaction and
                             std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0, 0, 3, 19, 20, 3 }),
                         .reset_exit = spec.graph.relocation != null and action.reset_exit_masks != null,
-                        .town_recruit_scene = spec.graph.has(.town_recruit_scene) and (interaction or townRehearsal(data, entity)),
-                        .audience = spec.graph.has(.audience) and (!interaction or fieldAudience(data, entity)),
-                        .party_reunion = spec.graph.has(.party_reunion) and (!interaction or reunionDeparture(data, entity)),
+                        .town_recruit_scene = spec.graph.has(.town_recruit_scene) and (interaction or initializers.townRehearsal(data, entity)),
+                        .audience = spec.graph.has(.audience) and (!interaction or initializers.fieldAudience(data, entity)),
+                        .party_reunion = spec.graph.has(.party_reunion) and (!interaction or story_scenes.reunionDeparture(data, entity)),
                         .kirinji_reward = spec.graph.has(.kirinji_reward) and index == 1,
                     }),
                     .callback_scene = graphEntryScene(data, graph, entity, scenes[index]),
@@ -761,36 +715,23 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                     .count_join = count_join,
                     .count_reward = if (spec.graph.has(.count_reward) and count_join != null) action.count_reward else null,
                     .crystal_gift = if (index == 1 or index == 2) spec.graph.crystal_gifts else null,
-                    .recruit_conversation = if (interaction) spec.graph.recruit_conversation else null,
-                    .ordinary_cast_scene = cast,
                     .reserve_growth_pc = if (spec.graph.has(.reserve_growth)) action.reserve_growth_pc else null,
                     .gate_swap_pc = if (spec.graph.has(.gate_reset) and !interaction and gateSwap(data, entity, try readU16(data, section + 0x24), half_width, half_height) != null)
                         entity.stream_offsets[2].? + 3
                     else
                         null,
                     .fade_placement = if (spec.graph.has(.fade_placement) and interaction and entity.flags == 2 and entity.id == 0 and entity.stream_offsets[0] == null)
-                        graphFadePlacement(data, graph, try readU16(data, section + 0x24), half_width, half_height)
+                        story_scenes.graphFadePlacement(data, graph, try readU16(data, section + 0x24), half_width, half_height)
                     else
                         null,
                     .party_departure = if (spec.graph.has(.party_departure) and interaction) action.departure else null,
-                    .seifu_sequence = seifu,
-                    .battle_directory = battleDirectoryFor(&spec.graph, data, entities, scenes, index),
+                    .seifu_battle = seifu,
+                    .battle_directory = story_scenes.battleDirectoryFor(&spec.graph, graph, data, entities, scenes, index),
                     .tracks = &content_tracks,
                     .section = section,
                     .entities = entities,
                     .trace = spec.trace,
-                    .escape = if (cast == .kwaba_gate and (index == 3 or index == 4)) escape: {
-                        // The checked legacy refusal programs exit the
-                        // trigger on the Hero's approach side, not the
-                        // first cell returned by the generic search.
-                        const bx = x orelse return error.UnsupportedPredicate;
-                        const by = y orelse return error.UnsupportedPredicate;
-                        const cell_x: usize = @intCast(@divTrunc(bx.first + bx.last, 2));
-                        const cell_y: usize = @intCast(by.first + @as(i64, if (index == 3) -2 else 2));
-                        const grid = ground.?;
-                        if (cell_x >= grid.width or cell_y >= grid.height or grid.cells[cell_y * grid.width + cell_x] != 1) return error.UnsupportedRoom;
-                        break :escape .{ .x = @as(i64, @intCast(cell_x)) * 8, .y = @as(i64, @intCast(cell_y)) * 8 };
-                    } else if ((x != null or y != null) and !spec.graph.has(.hideout_raid) and !(spec.graph.has(.keyaki) and index == 15) and !(spec.graph.has(.rikon) and (index == 17 or index == 18)) and
+                    .escape = if (!sentinel_arrival and (x != null or y != null) and !spec.graph.has(.hideout_raid) and !(spec.graph.has(.keyaki) and index == 15) and !(spec.graph.has(.rikon) and (index == 17 or index == 18)) and
                         !(spec.graph.scenery_scene == .castle_relocation and std.mem.eql(u8, spec.id, "vb5b4_room_3") and index >= 6 and index <= 8) and
                         !(spec.graph.has(.night_inn) and (index == 3 or index == 5) and region.saradyTeaContinuation(data, 0x22A90, 0x22BFC) != null) and
                         !callback_scenes.lorimarProjection(scenes[index]) and
@@ -801,9 +742,9 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                         scenes[index] != .scouting_battle and !(spec.graph.has(.night_inn) and !interaction and
                         std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0, 0, 5, 10, 20, 1 })) and !(spec.graph.has(.town_performance) and !interaction and
                         std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0x41, 6, 0x17 })) and
-                        (if (seifu) |phase| seifuBattle(phase) == null else true) and spec.graph.scenery_scene != .conveyors and
+                        seifu == null and spec.graph.scenery_scene != .conveyors and
                         spec.graph.scenery_scene != .mansion_ladder and !(spec.graph.scenery_scene == .lock and index >= 5 and index <= 14) and
-                        !(spec.graph.scenery_scene == .prison_doors and prisonBattle(index) != null))
+                        !(spec.graph.scenery_scene == .prison_doors and story_scenes.prisonBattle(index) != null))
                         try outsidePredicate(allocator, ground.?, event.terms)
                     else
                         null,
@@ -819,7 +760,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                     const warp = shop.offer.reload.?;
                     const grid = (try destinationGrid(allocator, data, warp.room)) orelse return error.UnsupportedRoom;
                     defer grid.deinit(allocator);
-                    break :reload .{ .destination = try siblingRoomId(allocator, spec.id, warp.room), .spawn = grid.nearestWalkable(warp.x, warp.y) orelse return error.UnsupportedRoom };
+                    break :reload .{ .destination = try exits_mod.siblingRoomId(allocator, spec.id, warp.room), .spawn = grid.nearestWalkable(warp.x, warp.y) orelse return error.UnsupportedRoom };
                 } else null;
                 break :blk try compileSharedShop(allocator, data, record, shop, spec, entity, index, program_id, conditions, selection, &content_texts, bindings, if (inherited_actor) spec.shop_owner else null, reload);
             } else if (spec.recruit_offer != null and spec.recruit_offer.?.entity == index)
@@ -863,7 +804,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
             .conversation, .speaker_conversation, .mixed_story => if (interaction) blk: {
                 const graph = try region.fieldGraph(allocator, data, entity.stream_offsets[2] orelse return error.UnsupportedScript, 512);
                 defer graph.deinit(allocator);
-                if (simpleInteraction(graph) != .dialogue) return error.UnsupportedScript;
+                if (story_scenes.simpleInteraction(graph) != .dialogue) return error.UnsupportedScript;
                 const point = conversationAnchor(entity, placed, selection, half_width, half_height);
                 const speaker: graph_text.ResidentSpeaker = switch (spec.kind) {
                     .conversation => .unlabelled,
@@ -885,7 +826,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
             .ordinary_dialogue_transition => if (index == spec.dialogue_entity)
                 try compileOrdinaryDialogue(allocator, data, spec, index, entity, program_id, conditions, selection, alignment.?, half_width, half_height, &content_texts)
             else
-                try compileRoomTransition(allocator, data, spec, index, entity, program_id, conditions, selection, transition_ground.?),
+                try exits_mod.compileRoomTransition(allocator, data, spec, index, entity, program_id, conditions, selection, transition_ground.?),
             // Parity-only: Python freezes 0B00/0B80 dialogue anchors to source
             // positions; source descriptor/Hero anchoring remains unresolved.
             .conversation_transition => if (spec.service_entity != 255 and index == spec.service_entity)
@@ -912,7 +853,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
         // The reference also counts the ordinary inherited event e02
         // when retaining its constructor's complete visibility terms.
         const graph_actor_owner = spec.graph.mode != .none and
-            (std.mem.indexOfScalar(?usize, spec.graph.owners, index) != null or (toranMusterRoom(spec.id) and index == 1));
+            (std.mem.indexOfScalar(?usize, spec.graph.owners, index) != null or (story_scenes.toranMusterRoom(spec.id) and index == 1));
         if (tea_position != null) {
             classification_terms = conditions;
         } else if (night_position != null) {
@@ -994,7 +935,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
         } else if (party_proxy or (spec.graph.has(.founding_council) and (index == 5 or index == 6))) filtered: {
             var terms: std.ArrayList(Term) = .empty;
             for (event.terms) |term| {
-                if (term.kind != .party_excludes or (staged_party_guard and scene_init.len != 0 and laterCastleSetupGuard(sourceTail(data, entity.stream_offsets[1])))) {
+                if (term.kind != .party_excludes or (staged_party_guard and scene_init.len != 0 and story_scenes.laterCastleSetupGuard(sourceTail(data, entity.stream_offsets[1])))) {
                     try terms.append(allocator, term);
                 }
             }
@@ -1020,7 +961,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
             },
             .classification = populationPredicate(classification_out),
             .event_selection = populationPredicate(event_out),
-            .trigger = if (is_initialization) .initialization else if (interaction) .interaction else .ordinary,
+            .trigger = if (is_initialization) .initialization else if (interaction) .interaction else if (sentinel_arrival) .area_entry else .ordinary,
             .initialization_order = init_ord,
             .event = .{
                 .reference = try std.fmt.allocPrint(allocator, "{s}_entity_{d:0>2}_stream", .{ spec.id, index }),
@@ -1031,6 +972,11 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
 
         if (compiled) |binding| {
             var program = binding;
+            if (sentinel_arrival) {
+                program.program.trigger = .area_entry;
+                // The population entry owns the spawn predicate for area arrivals.
+                program.program.selection = &.{};
+            }
             if (initializer_actor and interaction and !inherited_actor) {
                 const actor = try std.fmt.allocPrint(allocator, "{s}_actor_{d:0>2}_{d:0>3}", .{ spec.id, index, entity.id });
                 program.program.owner_actor = actor;
@@ -1061,7 +1007,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                 if (owner_index == index) break true;
             } else false);
         const seek_cast = qualified and entity.flags == 0x0403 and entity.id == 255 and
-            seekValleyLanding(sourceTail(data, entity.stream_offsets[2]));
+            exits_mod.seekValleyLanding(sourceTail(data, entity.stream_offsets[2]));
         const dragon_cast = spec.graph.has(.dragon_return) and qualified and entity.flags == 0x0403 and entity.id == 255;
         const castle_cast = qualified and entity.flags == 3 and entity.id == 10 and entity.x_half == 255 and entity.y_half == 255 and
             scenes[index] == .castle_battle;
@@ -1071,8 +1017,8 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
             scenes[index] == .qlon_release;
         const lorimar_cast = qualified and entity.flags == 3 and entity.id == 35 and entity.x_half == 254 and entity.y_half == 254 and
             scenes[index] == .lorimar_reply;
-        const entrance_cast = spec.graph.has(.seifu) and spec.number == 0 and seifuSequence(data, entity, 0) == .entrance;
-        if (is_character and (placed or (spec.wheel != null and index == 6) or staged_owner or initializer_actor or seek_cast or dragon_cast or castle_cast or rescue_cast or qlon_cast or lorimar_cast or entrance_cast or castleDockKirkis(data, entity))) {
+        const entrance_cast = spec.graph.has(.seifu) and spec.number == 0 and entity.flags == 3 and entity.id == 114 and entity.stream_offsets[0] != null;
+        if (is_character and (placed or (spec.wheel != null and index == 6) or staged_owner or initializer_actor or seek_cast or dragon_cast or castle_cast or rescue_cast or qlon_cast or lorimar_cast or entrance_cast or story_scenes.castleDockKirkis(data, entity))) {
             const clip_key = try std.fmt.allocPrint(allocator, "{s}_character_{d:0>3}", .{ spec.id, entity.id });
             if (duplicate_shop_actor and !(if (clips.get(clip_key)) |art| art.resident_animations else false)) continue;
             const clip = clips.get(clip_key) orelse {
@@ -1108,9 +1054,9 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                 if (spec.room_scene == .qlon_release and (entity.id == 35 or entity.id == 17) and
                     std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[0]), &.{ 7, 0xE7, 2, 8, 0xC5, 8, 6, 0xFF, 1 }) and
                     std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{0xFD})) continue;
-                if (night_position != null or (spec.graph.has(.castle_muster) and castleMusterWithoutArt(data, entity)) or
-                    castleDockRescue(sourceTail(data, entity.stream_offsets[2])) or
-                    (spec.graph.has(.toran_departure) and toranDeckReturn(data, entity)) or
+                if (night_position != null or (spec.graph.has(.castle_muster) and exits_mod.castleMusterWithoutArt(data, entity)) or
+                    story_scenes.castleDockRescue(sourceTail(data, entity.stream_offsets[2])) or
+                    (spec.graph.has(.toran_departure) and exits_mod.toranDeckReturn(data, entity)) or
                     (entity.flags == 0x0203 and reviewedFlaggedInteraction(data, entity)) or
                     flaggedScene(data, entity) == .scripted_battle or flaggedScene(data, entity) == .chest_with_battle or
                     (spec.graph.flagged_scene == .moravia_recruit and entity.id == 27 and !qualified)) continue;
@@ -1153,8 +1099,8 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
     }
 
     if (spec.wheel) |media| try appendWheelActors(allocator, data, media, &actors, &content_actors);
-    if (spec.graph.has(.founding_council)) try addFoundingAuthored(allocator, data, section, spec, initialization_order, &recruit_dialogue, &anchors, &population_entities, &population_programs, &content_programs, &story_indices);
-    if (spec.graph.has(.later_castle) or spec.founding_prison_grants) try addCastleRescue(allocator, data, spec.id, &content_texts, &anchors, &actors, &content_actors, &population_entities, &population_programs, &content_programs, &story_indices);
+    if (spec.graph.has(.founding_council)) try initializers.addFoundingAuthored(allocator, data, section, spec, initialization_order, &recruit_dialogue, &anchors, &population_entities, &population_programs, &content_programs, &story_indices);
+    if (spec.graph.has(.later_castle) or spec.founding_prison_grants) try story_scenes.addCastleRescue(allocator, data, spec.id, &content_texts, &anchors, &actors, &content_actors, &population_entities, &population_programs, &content_programs, &story_indices);
     const all_texts = try std.mem.concat(allocator, EventText, &.{ prefix_texts.items, content_texts.rows.items });
 
     var population_story: std.ArrayList(population_types.StoryValue) = .empty;
@@ -1231,7 +1177,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
 
     // Keyaki's initializer-owned reply already has a Hero anchor. It
     // carries an owner for eligibility but needs no dynamic point anchor.
-    const village_recap = koboldVillage(spec.id) and for (anchors.items) |anchor| {
+    const village_recap = story_scenes.koboldVillage(spec.id) and for (anchors.items) |anchor| {
         if (anchor.actor != null) break true;
     } else false;
     const dialogue_schema = if (village_recap)
@@ -1380,13 +1326,13 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                         if (err == error.OutOfMemory) return err;
                         break :scripted;
                     };
-                    if (try scriptedArrival(data, main_body, scratch.allocator(), graph, entity, &party_ids)) |arrival| {
+                    if (try exits_mod.scriptedArrival(data, main_body, scratch.allocator(), graph, entity, &party_ids)) |arrival| {
                         companion_arrivals[index] = arrival;
                         spec.companion_arrivals = companion_arrivals[0..entities.len];
                         continue;
                     }
                 }
-                if (prefixedCrossExit(data, main_body, entity)) |cross| {
+                if (exits_mod.prefixedCrossExit(data, main_body, entity)) |cross| {
                     if (try resolveMenuTarget(io, scratch.allocator(), image, directories, discovered, spec.file, cross.warp)) |target| {
                         if (target.spawn.x != @as(i64, cross.warp.x) * 8 or target.spawn.y != @as(i64, cross.warp.y) * 8) continue;
                         const grid = try collision.loadGroundGrid(scratch.allocator(), data, section);
@@ -1397,7 +1343,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                     continue;
                 }
                 if (graphDepartureSource(data, entity, scenery_count)) |departure| {
-                    if (!hasDepartureStage(data, entities, scenery_count, departure) or
+                    if (!initializers.hasDepartureStage(data, entities, scenery_count, departure) or
                         try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0xAF) != 0x0548) continue;
                     for (discovered) |target| {
                         if (departure.destination == target.room and std.mem.eql(u8, spec.file, target.file)) break;
@@ -1412,7 +1358,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                     if (warp.room == target.room and std.mem.eql(u8, spec.file, target.file)) break;
                 } else continue;
                 if (warp.local_prefix == 5 and std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[2]), &.{ 0x11, 0x80, 0, 0x41, 0x64 })) {
-                    warp.arrival = try arrivalPlacement(data, scratch.allocator(), warp);
+                    warp.arrival = try exits_mod.arrivalPlacement(data, scratch.allocator(), warp);
                 }
                 companion_warps[index] = warp;
             }
@@ -1514,7 +1460,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                 var programs: [255]u8 = undefined;
                 var spec: RoomSpec = .{ .file = file, .number = ref.room, .id = ref.id, .kind = .transition, .facilities = facilities, .graph = .{ .party_ids = graph_party_ids, .service_extents = service_extents } };
                 if (report_blockers) spec.trace = &graph_trace;
-                const admitted_graph = qualifyGraphRoom(candidate, data, main_body, record, entities, &present, &spec, &graph_warps, &owners, &programs, clips, directories, io, image, discovered, catalog, toran_media) catch |err| {
+                const admitted_graph = room_qualify.qualifyGraphRoom(candidate, data, main_body, record, entities, &present, &spec, &graph_warps, &owners, &programs, clips, directories, io, image, discovered, catalog, toran_media) catch |err| {
                     try graph_trace.candidateFailed(err, required);
                     break :graph_room;
                 };
@@ -1603,7 +1549,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                 const box = sourceTail(data, entities[choice.index].stream_offsets[1]);
                 if (box[2] >= grid.width or box[5] >= grid.height) break :boat_room;
                 const alignment = (try collision.outsideBoxWalkable(allocator, grid, box[1], box[2], box[4], box[5])) orelse break :boat_room;
-                const target = (try resolveBoatTarget(io, allocator, image, catalog, main_body, choice.menu)) orelse break :boat_room;
+                const target = (try exits_mod.resolveBoatTarget(io, allocator, image, catalog, main_body, choice.menu)) orelse break :boat_room;
                 const spec: RoomSpec = .{
                     .file = file,
                     .number = ref.room,
@@ -1697,7 +1643,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
             }
             for (entities, 0..) |entity, index| {
                 fallback_trace.locate("terminal_entity", index, entity.stream_offsets[2], null);
-                if (presentationOnlyInitializer(data, entity)) continue;
+                if (initializers.presentationOnlyInitializer(data, entity)) continue;
                 if (shop_character != 0) {
                     if (sharedShopResident(data, entity, shop_character)) continue;
                     if (shared_events[index] == null) shared_events[index] = sharedShopCompanion(data, entity, shop_character);
@@ -1782,7 +1728,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                 };
                 if (warp.point) |point| {
                     if (shop_character != 0) continue :next_room;
-                    const dest = crossAreaSource(directories, file, point) orelse {
+                    const dest = exits_mod.crossAreaSource(directories, file, point) orelse {
                         rejected[@backingInt(Reject.destination)] += 1;
                         continue :next_room;
                     };

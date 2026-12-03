@@ -32,9 +32,9 @@ const world_maps = @import("../world_maps.zig");
 
 const types_mod = @import("types.zig");
 const common_mod = @import("common.zig");
-const exits_mod = @import("exits.zig");
-const initializers_mod = @import("initializers.zig");
-const story_scenes_mod = @import("story_scenes.zig");
+const exits = @import("exits.zig");
+const initializers = @import("initializers.zig");
+const story_scenes = @import("story_scenes.zig");
 const BranchFixup = types_mod.BranchFixup;
 const Compiled = types_mod.Compiled;
 const EventTracks = types_mod.EventTracks;
@@ -75,76 +75,25 @@ const storyFlagCommand = common_mod.storyFlagCommand;
 const toranFacing = common_mod.toranFacing;
 const toranNightActorName = common_mod.toranNightActorName;
 const worldTransition = common_mod.worldTransition;
-const constructorReload = exits_mod.constructorReload;
-const dragonCastleReturn = exits_mod.dragonCastleReturn;
-const dragonTakeoff = exits_mod.dragonTakeoff;
-const fortressDeparture = exits_mod.fortressDeparture;
-const galleryExitPrefix = exits_mod.galleryExitPrefix;
-const hallArrival = exits_mod.hallArrival;
-const harborCounterAlign = exits_mod.harborCounterAlign;
-const islandFlightExit = exits_mod.islandFlightExit;
-const returnToWorld = exits_mod.returnToWorld;
-const ruinedDockArrival = exits_mod.ruinedDockArrival;
-const seekValleyLanding = exits_mod.seekValleyLanding;
-const siblingRoomId = exits_mod.siblingRoomId;
-const terminalSelfAlign = exits_mod.terminalSelfAlign;
-const tierDeparturePrelude = exits_mod.tierDeparturePrelude;
-const toranDeparturePhase = exits_mod.toranDeparturePhase;
-const valeriaReturn = exits_mod.valeriaReturn;
-const antidoteMusterSite = initializers_mod.antidoteMusterSite;
-const appendKakuBoardingTrack = initializers_mod.appendKakuBoardingTrack;
-const councilRoomSixReset = initializers_mod.councilRoomSixReset;
-const councilSentinelAlignment = initializers_mod.councilSentinelAlignment;
-const gregminsterMusterSelector = initializers_mod.gregminsterMusterSelector;
-const gregminsterMusterStage = initializers_mod.gregminsterMusterStage;
-const gregminsterReturnPhase = initializers_mod.gregminsterReturnPhase;
-const isCouncilDismissal = initializers_mod.isCouncilDismissal;
-const kakuBoarding = initializers_mod.kakuBoarding;
-const kasumiCastleBriefing = initializers_mod.kasumiCastleBriefing;
-const lowerSceneryDevice = initializers_mod.lowerSceneryDevice;
-const ruinedCapitalCouncil = initializers_mod.ruinedCapitalCouncil;
-const alternateDiceProjection = story_scenes_mod.alternateDiceProjection;
-const appendGraphHeroPlacement = story_scenes_mod.appendGraphHeroPlacement;
-const appendManorPlacement = story_scenes_mod.appendManorPlacement;
-const appendPartyLoadAndGrowth = story_scenes_mod.appendPartyLoadAndGrowth;
-const castleDockRescue = story_scenes_mod.castleDockRescue;
-const castleDockScene = story_scenes_mod.castleDockScene;
-const castleGateResetRequest = story_scenes_mod.castleGateResetRequest;
-const compileStoryOverride = story_scenes_mod.compileStoryOverride;
-const endingBattleHandoff = story_scenes_mod.endingBattleHandoff;
-const fixedCharacterGrowth = story_scenes_mod.fixedCharacterGrowth;
-const fixedGrowthJoin = story_scenes_mod.fixedGrowthJoin;
-const graphCeremonyReturn = story_scenes_mod.graphCeremonyReturn;
-const graphContinuationCallback = story_scenes_mod.graphContinuationCallback;
-const graphCounterCallback = story_scenes_mod.graphCounterCallback;
-const graphCounterReturn = story_scenes_mod.graphCounterReturn;
-const graphHeroChoiceCallback = story_scenes_mod.graphHeroChoiceCallback;
-const graphHeroChoiceTrack = story_scenes_mod.graphHeroChoiceTrack;
-const graphInventoryCast = story_scenes_mod.graphInventoryCast;
-const graphOverlayFacility = story_scenes_mod.graphOverlayFacility;
-const graphRelocationBody = story_scenes_mod.graphRelocationBody;
-const graphTerminalReplyCallback = story_scenes_mod.graphTerminalReplyCallback;
-const greatForestGreeting = story_scenes_mod.greatForestGreeting;
-const hallDeparture = story_scenes_mod.hallDeparture;
-const hallDepartureCallback = story_scenes_mod.hallDepartureCallback;
-const koboldVillage = story_scenes_mod.koboldVillage;
-const laterCastleSelector = story_scenes_mod.laterCastleSelector;
-const lowerCastleRelocation = story_scenes_mod.lowerCastleRelocation;
-const lowerFieldBattle = story_scenes_mod.lowerFieldBattle;
-const lowerPrisonDoor = story_scenes_mod.lowerPrisonDoor;
-const manorInnReset = story_scenes_mod.manorInnReset;
-const mansionReload = story_scenes_mod.mansionReload;
-const pairedPlacement = story_scenes_mod.pairedPlacement;
-const palaceFlightScene = story_scenes_mod.palaceFlightScene;
-const partyMember = story_scenes_mod.partyMember;
-const releasesRecruitedActor = story_scenes_mod.releasesRecruitedActor;
-const reserveRecruit = story_scenes_mod.reserveRecruit;
-const rocklandScript = story_scenes_mod.rocklandScript;
-const sceneDelayRequest = story_scenes_mod.sceneDelayRequest;
-const simpleInteraction = story_scenes_mod.simpleInteraction;
-const sonyaDialogueReply = story_scenes_mod.sonyaDialogueReply;
-const teoDuelRoom = story_scenes_mod.teoDuelRoom;
-const toranMusterRoom = story_scenes_mod.toranMusterRoom;
+const dragonTakeoff = exits.dragonTakeoff;
+const harborCounterAlign = exits.harborCounterAlign;
+const returnToWorld = exits.returnToWorld;
+const siblingRoomId = exits.siblingRoomId;
+const terminalSelfAlign = exits.terminalSelfAlign;
+const antidoteMusterSite = initializers.antidoteMusterSite;
+const councilRoomSixReset = initializers.councilRoomSixReset;
+const appendGraphHeroPlacement = story_scenes.appendGraphHeroPlacement;
+const appendManorPlacement = story_scenes.appendManorPlacement;
+const appendPartyLoadAndGrowth = story_scenes.appendPartyLoadAndGrowth;
+const endingBattleHandoff = story_scenes.endingBattleHandoff;
+const graphCeremonyReturn = story_scenes.graphCeremonyReturn;
+const graphCounterReturn = story_scenes.graphCounterReturn;
+const graphHeroChoiceCallback = story_scenes.graphHeroChoiceCallback;
+const graphOverlayFacility = story_scenes.graphOverlayFacility;
+const graphRelocationBody = story_scenes.graphRelocationBody;
+const laterCastleSelector = story_scenes.laterCastleSelector;
+const pairedPlacement = story_scenes.pairedPlacement;
+const partyMember = story_scenes.partyMember;
 
 /// Decides how the source actor movement contributes to the emitted program.
 pub const ActorMovement = struct {
@@ -164,7 +113,7 @@ pub const ActorMovement = struct {
         const args = row.operands;
         const ctx = self.motion orelse {
             // A linear service script omits its opening facing instruction.
-            if (i == 0 and row.op == 0x11 and simpleInteraction(self.graph) == .service) return .omit;
+            if (i == 0 and row.op == 0x11 and story_scenes.simpleInteraction(self.graph) == .service) return .omit;
             return error.UnsupportedScript;
         };
         const room = ctx.room;
@@ -237,49 +186,38 @@ pub const ActorMovement = struct {
         if (ctx.entry_features.contains(.reply_hero_track) and row.op == 0x32 and
             std.mem.eql(u8, args, &.{ 0x80, 2, 3, 5 })) return .omit;
         if (choreography.reviewedMotion(row, .{ .temporary_slots = slots, .allow_reverse = slots != 0 and ctx.slot_join != null })) return .omit;
-        if (self.hero_choice and row.op == 0x32 and graphHeroChoiceTrack(args) and
+        if (self.hero_choice and row.op == 0x32 and story_scenes.graphHeroChoiceTrack(args) and
             std.mem.startsWith(u8, self.data[instruction.end..], &.{0x33})) return .omit;
         return error.UnsupportedScript;
     }
 };
-
-// Ordinary conversations keep their text, control flow and story writes.
-fn ordinaryDialogue(graph: region.FieldGraph) bool {
-    var has_dialogue = false;
-    for (graph.instructions) |instruction| {
-        switch (instruction.row.op) {
-            0x04, 0x1C => has_dialogue = true,
-            0x00, 0x01, 0x02, 0x05, 0x09...0x0C, 0x11, 0x12, 0x14, 0x15, 0x17, 0x18, 0x23, 0x29, 0x2F, 0x32, 0x33, 0x3A, 0x46, 0xF8...0xFD => {},
-            else => return false,
-        }
-    }
-    return has_dialogue;
-}
 
 pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main_body: []const u8, record: region.RoomRecord, room: []const u8, graph: region.FieldGraph, classifier: ?usize, index: usize, program_id: []const u8, conditions: []const Term, selection: []const field_ast.Selection, point: collision.Point, dialogue: *DialoguePool, bindings: *const ItemBindings, options: GraphDialogueOptions, motion: ?GraphMotion) !Compiled {
     const room_graph: *const RoomGraph = if (motion) |ctx| ctx.room else &.{};
     const entry_features: GraphMotion.EntryFeatures = if (motion) |ctx| ctx.entry_features else .empty;
     const owner = options.owner;
     const scene_raw = data[graph.instructions[0].row.pc..];
-    const town = TownScene.identify(scene_raw, motion != null, room_graph.guarded_choices == .inn_trade and index == 5);
+    const town = TownScene.identify(scene_raw, motion != null, graph.hasInstruction(0x49, &.{0x9F}));
     const callback_scene = if (motion) |ctx| ctx.callback_scene else null;
-    const ordinary_dialogue = callback_scene == null and ordinaryDialogue(graph);
+    const ordinary_dialogue = callback_scene == null and story_scenes.dialogueOrWarp(graph);
+    const actor_side = motion != null and motion.?.interaction and for (graph.instructions) |instruction| {
+        if (instruction.callback == .actor_side) break true;
+    } else false;
     const kouan_guard_departure = callback_scene == .kouan_exterior and index == 18 and std.mem.eql(u8, room, "vb3_room_0");
     if (motion) |*ctx| {
-        if (try compileStoryOverride(allocator, data, room, program_id, index, graph, conditions, selection, dialogue, ctx, callback_scene)) |program| return program;
+        if (try story_scenes.compileStoryOverride(allocator, data, room, program_id, index, graph, conditions, selection, dialogue, ctx, callback_scene)) |program| return program;
     }
     const gregminster_opening = room_graph.has(.gregminster_opening);
-    const kobold_village = motion != null and koboldVillage(room);
+    const kobold_village = motion != null and story_scenes.koboldVillage(room);
     const village_choreography = kobold_village and (index == 5 or index == 7 or index == 9 or index == 10 or index == 17);
-    const teo_duel = motion != null and teoDuelRoom(room);
+    const teo_duel = motion != null and story_scenes.teoDuelRoom(room);
     const seika_school = motion != null and std.mem.eql(u8, room, "vb1_room_5");
     const rematch = teo_duel and motion.?.room_number == 1;
     const founding_council = room_graph.has(.founding_council);
     const flik_council = for (graph.instructions) |instruction| {
         if (instruction.callback == .toran_cast) break true;
     } else false;
-    const rockland_script = rocklandScript(data, room, index, graph.instructions[0].row.pc);
-    const forest_greeting = std.mem.eql(u8, room, "vb6_room_0") and greatForestGreeting(data, graph.instructions[0].row.pc);
+    const rockland_script = story_scenes.courtyardEvent(room, graph);
     const palace_audience = std.mem.eql(u8, room, "vaa_room_2") and
         graph.instructions[0].row.pc == 0x50D80 and data.len >= 0x50F9B and
         std.mem.eql(u8, &identity.sha256Hex(data[0x50D80..0x50F9B]), "47ccb1270bce269fe2564df46628575fb72bbf55acf8e9f6aaa7d0586793be62");
@@ -294,11 +232,11 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const inn = keyaki_night or graphHasInn(graph) or entry_features.contains(.counter_menu) or (room_graph.has(.night_inn) and for (graph.instructions) |inst| {
         if (inst.row.op == 0x43 and std.mem.eql(u8, inst.row.operands, &.{ 7, 0xFF })) break true;
     } else false);
-    const tier_departure = motion != null and tierDeparturePrelude(data, graph);
-    const kasumi_briefing = room_graph.has(.later_castle) and kasumiCastleBriefing(data, graph.instructions[0].row.pc);
+    const tier_departure = motion != null and exits.tierDeparturePrelude(data, graph);
+    const kasumi_briefing = room_graph.has(.later_castle) and initializers.kasumiCastleBriefing(data, graph.instructions[0].row.pc);
     const scripted = if (motion) |ctx| ctx.scripted_arrival else null;
     const temporary = if (motion) |ctx| ctx.temporary orelse (if (scripted) |arrival| arrival.cast else null) else null;
-    const inventory_cast = if (motion) |ctx| graphInventoryCast(graph, room_graph.party_ids, ctx.count_reward != null) else null;
+    const inventory_cast = if (motion) |ctx| story_scenes.graphInventoryCast(graph, room_graph.party_ids, ctx.count_reward != null) else null;
     const hero_choice = if (room_graph.has(.departure) and !motion.?.interaction) for (graph.instructions) |instruction| {
         const row = instruction.row;
         if (row.op == 0x43 and row.operands[0] == 0x80 and graphHeroChoiceCallback(data, row.operands[1])) break true;
@@ -315,12 +253,12 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const toran_banquet = toran_welcome_hall and index == 15;
     const toran_night = motion != null and std.mem.eql(u8, room, "vb5a2_room_4");
     const island = motion != null and (for (graph.instructions) |instruction| {
-        if (islandFlightExit(data, instruction)) break true;
+        if (exits.islandFlightExit(data, instruction)) break true;
     } else false);
     const island_reply = motion != null and std.mem.startsWith(u8, data[graph.instructions[0].row.pc..], &.{
         7, 0x80, 1, 20, 7, 0x80, 2, 0xF8, 7, 0, 1, 20, 7, 0, 2, 0xFB, 0x11, 0x80, 2, 0x1B, 0,
     });
-    const island_delay = sceneDelayRequest(data[graph.instructions[0].row.pc..]);
+    const island_delay = story_scenes.sceneDelayRequest(data[graph.instructions[0].row.pc..]);
     const island_door = std.mem.startsWith(u8, data[graph.instructions[0].row.pc..], &.{ 0x41, 0x31, 3, 1, 25, 59, 0xFD });
     // In each of these programs the same character is tested, loaded by
     // 1F, and made mandatory by the sole 4A add. Use that roster operand
@@ -334,43 +272,43 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const castle_war = callback_scene == .palace_war or if (room_graph.has(.later_castle)) for (graph.instructions) |inst| {
         if (inst.row.op == 0x47) break true;
     } else false else false;
-    const hall_depart = hallDeparture(scene_raw);
-    const hall_arrival = hallArrival(scene_raw);
+    const hall_depart = story_scenes.hallDeparture(scene_raw);
+    const hall_arrival = exits.hallArrival(scene_raw);
     const ending_battle = for (graph.instructions) |instruction| {
         if (endingBattleHandoff(data, instruction)) break true;
     } else false;
     const palace_return = std.mem.startsWith(u8, scene_raw, &.{ 6, 2, 0x80, 2, 0x16, 0, 2, 0x16, 7, 0, 0, 0, 3, 0xFC, 0, 0, 101, 7, 0xFD });
     const palace_door = std.mem.startsWith(u8, scene_raw, &.{ 0x41, 0x10, 3, 0, 39, 92, 0xFD });
-    const valeria_return = valeriaReturn(scene_raw);
+    const valeria_return = exits.valeriaReturn(scene_raw);
     const valeria_recruit = valeria_return and
         std.mem.indexOf(u8, scene_raw[0..@min(scene_raw.len, 0xD0)], &.{ 0x42, 5, 0x42, 6, 0x1F, 0, 0x4B, 1, 36, 2, 0x4A, 0, 36 }) != null;
-    const fortress = fortressDeparture(scene_raw);
+    const fortress = exits.fortressDeparture(scene_raw);
     const dragon_flight = for (graph.instructions) |instruction| {
         if (instruction.row.op == 0x42 and dragonTakeoff(data[instruction.row.pc..])) break true;
     } else false;
-    const seek_landing = seekValleyLanding(scene_raw);
-    const ruined_council = ruinedCapitalCouncil(scene_raw);
-    const ruined_dock = ruinedDockArrival(scene_raw);
+    const seek_landing = exits.seekValleyLanding(scene_raw);
+    const ruined_council = initializers.ruinedCapitalCouncil(scene_raw);
+    const ruined_dock = exits.ruinedDockArrival(scene_raw);
     const ruined_dock_exit = std.mem.startsWith(u8, scene_raw, &.{ 0x41, 7, 0x41, 0x35, 3, 9, 13, 44, 0xFD });
-    const kaku_boarding = kakuBoarding(scene_raw);
-    const alternate_dice = alternateDiceProjection(data, graph);
-    const palace_flight = palaceFlightScene(scene_raw);
+    const kaku_boarding = initializers.kakuBoarding(scene_raw);
+    const alternate_dice = story_scenes.alternateDiceProjection(data, graph);
+    const palace_flight = story_scenes.palaceFlightScene(scene_raw);
     const kaku_meg = std.mem.startsWith(u8, scene_raw, &.{ 0x0B, 11, 0x12, 0, 76, 0x1C, 0, 2, 14, 2, 0x0C, 0x46, 0x10, 63, 19, 0x11, 0x80, 0, 0x11, 11, 2, 0x3B });
     const kaku_stagehand = std.mem.startsWith(u8, scene_raw, &.{ 0x0B, 0x80, 4, 0, 12, 2, 0x0C, 0, 0, 10, 10, 13 });
     const capital_battle = motion != null and motion.?.battle_directory != null and scene_raw[0] == 0x32;
-    const dock_intro = castleDockScene(scene_raw);
-    const dock_rescue = castleDockRescue(scene_raw);
+    const dock_intro = story_scenes.castleDockScene(scene_raw);
+    const dock_rescue = story_scenes.castleDockRescue(scene_raw);
     const vincent_meal = entry_features.contains(.checks_funds) and std.mem.startsWith(u8, scene_raw, &.{ 0x41, 0x57, 9, 0xC3, 0x10 });
     const dock_staging = std.mem.startsWith(u8, scene_raw, &.{ 0x10, 17, 42, 0x3B, 2, 8, 4, 0x34, 1, 4, 2, 17, 42 });
     const dock_dialogue = std.mem.startsWith(u8, scene_raw, &.{ 0x10, 17, 29, 0x0B, 1, 0x12, 0, 15, 0x1C, 0, 1, 0 });
     const boarding_choice = motion != null and (std.mem.startsWith(u8, scene_raw, &.{ 0x17, 0x80, 0x12, 1, 8, 0x1C, 1, 3, 0, 5, 0, 2, 1, 0x18, 0x2F, 0x82, 0xFC, 0x42, 12, 3, 0xFB, 9, 100, 75 }) or
         std.mem.startsWith(u8, scene_raw, &.{ 0x11, 0x80, 1, 0x17, 0x80, 0x12, 1, 8, 0x1C, 1, 5, 0, 5, 0, 2, 1, 0x18, 0x46, 0x2F, 0x82, 0xFC, 0x42, 12, 3, 0xFB, 9, 119, 75 }));
-    const dragon_return = dragonCastleReturn(scene_raw);
+    const dragon_return = exits.dragonCastleReturn(scene_raw);
     const dragon_den_landing = std.mem.startsWith(u8, scene_raw, &.{ 9, 0xDC, 2, 0x11, 0x80, 2, 0x1B, 0, 0x32, 0x80, 4, 2, 0, 4, 5, 0x33 });
     const dragon_recruit = std.mem.startsWith(u8, scene_raw, &.{ 0x0B, 3, 0x12, 0, 55, 0x1C, 0, 3, 0, 2, 0x0C });
     const dragon_door = std.mem.startsWith(u8, scene_raw, &.{ 0x11, 0x80, 0, 0x42, 0x16, 0x0E, 0x0A, 5, 3, 1, 23, 43, 0xFD });
     // The complete script and constructor block is pinned at admission.
-    const toran_muster = motion != null and toranMusterRoom(room);
+    const toran_muster = motion != null and story_scenes.toranMusterRoom(room);
     const forest_map_room = motion != null and std.mem.eql(u8, room, "vc5_room_0");
     const gregminster_inn = motion != null and std.mem.eql(u8, room, "va1_room_3");
     const council_reset = for (graph.instructions) |instruction| {
@@ -388,8 +326,8 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         if (instruction.row.op == 3 and std.mem.eql(u8, instruction.row.operands, &.{ 0xFC, 25, 9, 255, 255 }) and
             std.mem.startsWith(u8, scene_raw, &.{ 0x17, 14, 0x12, 1, 118, 0x1C, 1, 8 })) break true;
     } else false;
-    const toran_phase = if (motion != null) toranDeparturePhase(scene_raw) else null;
-    const gregminster_phase = if (motion != null) gregminsterReturnPhase(scene_raw) else null;
+    const toran_phase = if (motion != null) exits.toranDeparturePhase(scene_raw) else null;
+    const gregminster_phase = if (motion != null) initializers.gregminsterReturnPhase(scene_raw) else null;
     const toran_deck = motion != null and std.mem.startsWith(u8, scene_raw, &.{ 3, 0xFF, 0xFD, 0, 0x10, 40, 47 });
     const fortress_return = for (graph.instructions) |instruction| {
         if (instruction.row.op == 0x45 and std.mem.startsWith(u8, data[instruction.row.pc..], &.{
@@ -428,12 +366,11 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         .toran_muster = toran_muster,
     };
     const cast_staging: choreography.Cast = if (motion) |ctx| .{
-        .recruit = ctx.recruit_conversation,
-        .ordinary = ctx.ordinary_cast_scene,
+        .ordinary = ctx.room.cast_dialogue and choreography.castDialogue(graph),
         .keyaki = room_graph.has(.keyaki),
         .rikon = room_graph.has(.rikon),
         .chest = room_graph.staged_chest,
-        .challenge = room_graph.guarded_choices == .challenge,
+        .challenge = room_graph.guarded_challenge != null and ctx.interaction and story_scenes.challengeDialogue(graph),
         .kirinji_reward = entry_features.contains(.kirinji_reward),
     } else .{};
     var cmds: CommandList = .empty;
@@ -472,7 +409,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         if (room_graph.has(.vz1_delay_only) and row.op != 0x0A and row.op != 0xFD) continue;
         try indices.put(row.pc, cmds.items.len);
         const is_target = targets.contains(row.pc);
-        if (row.op == 0x3A and motion != null and (kouan_guard_departure or releasesRecruitedActor(graph, i, room_graph.party_ids))) {
+        if (row.op == 0x3A and motion != null and (kouan_guard_departure or story_scenes.releasesRecruitedActor(graph, i, room_graph.party_ids))) {
             // The Kouan scene releases the guards before setting the exit flag.
             const actor = initializerActor(motion.?.entities, args[0]) orelse return error.UnsupportedScript;
             if (!kouan_guard_departure and actor != index) return error.UnsupportedScript;
@@ -595,7 +532,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             else => false,
         }) continue;
         if (motion) |*ctx| {
-            if (try lowerSceneryDevice(allocator, data, room, program_id, index, ctx, instruction, is_target, &cmds)) continue;
+            if (try initializers.lowerSceneryDevice(allocator, data, room, program_id, index, ctx, instruction, is_target, &cmds)) continue;
         }
         if (room_graph.scenery_scene == .kwanda_resolution and switch (row.op) {
             7, 0x32, 0x33 => index == 2 or index == 9,
@@ -614,12 +551,26 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         if (motion != null and std.mem.eql(u8, room, "vb6_room_0") and !is_target and
             row.op == 0x41 and row.pc == 0x348BC and std.mem.startsWith(u8, data[row.pc..], &.{ 0x41, 0x6C, 3, 1, 3, 30, 0xFD }) and
             (try catalog_reader.vhalf(motion.?.main_body, items.main_base, 0x80171C2C + 2 * 0x6C)) == 0x0445) continue;
-        // The reference keeps the greeting but not its temporary cast.
-        if (forest_greeting and !is_target and switch (row.op) {
-            0x11, 0x30...0x33, 0x36...0x38, 0x3A, 0x3B => true,
-            else => false,
-        }) continue;
-        if (room_graph.scenery_scene == .vault_entrance and index == 3 and (row.op == 0x32 or row.op == 0x33)) continue;
+        if ((room_graph.scenery_scene == .vault_entrance and owner != null) or callback_scene == .warriors_tengaar) {
+            const ctx = motion.?;
+            if (row.op == 0x32) {
+                // Only actors placed in the room can block the player's way out.
+                // Party slots and parked scene actors use separate choreography.
+                if (initializerActor(ctx.entities, args[0])) |actor| {
+                    const resident = ctx.entities[actor];
+                    if (resident.x_half < 254 and resident.y_half < 254) {
+                        const actor_id = try std.fmt.allocPrint(allocator, "{s}_actor_{d:0>2}_{d:0>3}", .{ room, actor, resident.id });
+                        const track_id = try std.fmt.allocPrint(allocator, "{s}_move_{x}", .{ program_id, row.pc });
+                        try queueActorTrack(allocator, ctx.tracks orelse return error.UnsupportedScript, &cmds, track_id, actor_id, args);
+                        continue;
+                    }
+                }
+            }
+            if (row.op == 0x33 and cmds.items.len != 0 and cmds.items[cmds.items.len - 1].value.kind == .queue_track) {
+                try cmds.append(allocator, command(.wait_tracks));
+                continue;
+            }
+        }
         if (room_graph.scenery_scene == .teien_gate and switch (index) {
             // Preserve the dialogue and waits without replaying the omitted
             // temporary cast, actor release, or world mode request.
@@ -635,12 +586,12 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         }) continue;
         if (motion) |*ctx| {
             if (room_graph.scenery_scene == .castle_relocation and !ctx.interaction and
-                try lowerCastleRelocation(allocator, data, room, index, ctx, instruction, &cmds)) continue;
+                try story_scenes.lowerCastleRelocation(allocator, data, room, index, ctx, instruction, &cmds)) continue;
         }
         if (room_graph.scenery_scene == .shasarazade_arrival and index == 1 and (row.op == 0x11 or row.op == 0x32 or row.op == 0x33)) continue;
         if (motion) |*ctx| {
             if (room_graph.scenery_scene == .prison_doors and
-                try lowerPrisonDoor(allocator, data, ctx.section, row, &cmds)) continue;
+                try story_scenes.lowerPrisonDoor(allocator, data, ctx.section, row, &cmds)) continue;
         }
         // The reference keeps Rockland's dialogue, story writes and Hero
         // alignments, not its actor and scenery choreography.
@@ -671,11 +622,10 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             0x0F, 0x11, 0x26, 0x32, 0x33, 0x41, 0x42 => true,
             else => false,
         }) continue;
-        if (motion) |ctx| if (ctx.seifu_sequence) |phase| {
+        if (motion) |ctx| if (room_graph.has(.seifu) and !ctx.interaction) {
             if (switch (row.op) {
                 0x07, 0x11, 0x32, 0x33, 0x3A, 0x4D => true,
-                0x36, 0x37, 0x38, 0x3B => phase == .entrance,
-                0x41 => phase == .bandit_reply and i == 0,
+                0x36, 0x37, 0x38, 0x3B => true,
                 else => false,
             }) continue;
         };
@@ -746,6 +696,12 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         const placement_scene = callback_scene == .late_village_arrival or callback_scene == .tigerwolf_entry or callback_scene == .tigerwolf_terrace or
             (callback_scene == .seek_rescue and std.mem.eql(u8, args, &.{ 0x80, 1, 24 })) or
             (callback_scene == .siege_arrival and std.mem.eql(u8, args, &.{ 0x80, 1, 23 }));
+        if (callback_scene == .tigerwolf_entry and row.op == 7 and args[0] < 0x40 and args[1] == 1 and args[2] == 254 and
+            std.mem.startsWith(u8, data[instruction.end..], &.{ 7, args[0], 2, 254 }))
+        {
+            try appendManorPlacement(allocator, &cmds, room, motion.?.entities, args[0], 254, 254);
+            continue;
+        }
         if (placement_scene and row.op == 7 and args.len == 3 and args[0] == 0x80 and args[1] == 1) {
             const tail = data[instruction.end..];
             if (is_target or tail.len < 4 or !std.mem.startsWith(u8, tail, &.{ 7, 0x80, 2 })) return error.UnsupportedScript;
@@ -765,7 +721,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             const ctx = motion orelse return error.UnsupportedScript;
             if (ctx.entities.len != 21 or !std.mem.eql(u8, args, &.{ 0x80, 0, 20, 5 })) return error.UnsupportedScript;
             const stage = sourceTail(data, ctx.entities[14].stream_offsets[2]);
-            if (!gregminsterMusterStage(stage)) return error.UnsupportedScript;
+            if (!initializers.gregminsterMusterStage(stage)) return error.UnsupportedScript;
             const x = stage[4];
             const y = stage[8] - args[2];
             const target = ctx.grid.nearestWalkable(x, y) orelse return error.UnsupportedRoom;
@@ -784,7 +740,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             }
             continue;
         }
-        if (callback_scenes.moraviaRecruit(callback_scene) and (row.op == 0x32 or row.op == 0x33 or row.op == 7)) {
+        if (actor_side and (row.op == 0x32 or row.op == 0x33 or row.op == 7)) {
             if (row.op == 0x33) {
                 try cmds.append(allocator, command(.wait_tracks));
                 continue;
@@ -808,14 +764,16 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             }
             continue;
         }
-        if (callback_scenes.omitsInstruction(callback_scene, instruction, is_target)) continue;
-        if (galleryExitPrefix(scene_raw) and (row.op == 0x32 or row.op == 0x33) and !is_target) continue;
+        // indices already maps this PC to the next emitted command, including
+        // when a branch lands on presentation that produces no VM instruction.
+        if (callback_scene) |scene| if (callback_scenes.sourceOnly(scene, instruction)) continue;
+        if (exits.galleryExitPrefix(scene_raw) and (row.op == 0x32 or row.op == 0x33) and !is_target) continue;
         if ((hall_depart or hall_arrival) and !is_target and switch (row.op) {
             7, 0x11, 0x30, 0x31, 0x32, 0x33 => true,
             0x41 => args[0] == 0x4E or (hall_depart and args[0] == 0xF1),
             0x40 => hall_depart and args[0] == 0xFE,
             0x0F => hall_depart and (args[0] == 1 or args[0] == 2),
-            0x3D => hall_depart and hallDepartureCallback(instruction),
+            0x3D => hall_depart and story_scenes.hallDepartureCallback(instruction),
             else => false,
         }) continue;
         if ((kaku_meg or kaku_stagehand) and switch (row.op) {
@@ -851,7 +809,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         }) continue;
         if (kaku_boarding and row.op == 0x32) {
             const ctx = motion orelse return error.UnsupportedScript;
-            try appendKakuBoardingTrack(allocator, ctx.tracks orelse return error.UnsupportedScript, &cmds, room, program_id, args);
+            try initializers.appendKakuBoardingTrack(allocator, ctx.tracks orelse return error.UnsupportedScript, &cmds, room, program_id, args);
             continue;
         }
         if (kaku_boarding and row.op == 0x33) {
@@ -919,7 +877,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 continue;
             }
         };
-        if (std.mem.eql(u8, room, "va1_room_7") and sonyaDialogueReply(scene_raw) and
+        if (std.mem.eql(u8, room, "va1_room_7") and story_scenes.sonyaDialogueReply(scene_raw) and
             (row.op == 0x11 or row.op == 0x16)) continue;
         if (seika_school) {
             // The room qualifier checks the complete scene span. Cast,
@@ -934,6 +892,12 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 else => {},
             }
         }
+        // Ordinary dialogue uses transient cast descriptors for its staging.
+        // Any persistent actor effects above have already been lowered.
+        if (ordinary_dialogue and switch (row.op) {
+            6, 8, 0x30, 0x31, 0x4D => true,
+            else => false,
+        }) continue;
         switch (row.op) {
             // Box selection, pad waits and byte labels are projected onto
             // the canonical box lifecycle and source-PC targets.
@@ -958,7 +922,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 if (dragon_return and instruction.callback == .castle_tier and
                     std.mem.startsWith(u8, data[instruction.end..], &.{ 0x2F, 4, 0xFB, 0xFC, 0xF9 })) continue;
                 if (instruction.callback == .actor_side) {
-                    if (!ctx.interaction or !callback_scenes.moraviaRecruit(callback_scene) or initializerActor(ctx.entities, args[1]) != index) return error.UnsupportedScript;
+                    if (!ctx.interaction or !actor_side or initializerActor(ctx.entities, args[1]) != index) return error.UnsupportedScript;
                     continue;
                 }
                 if (instruction.callback == .toran_cast or instruction.callback == .party_member or
@@ -968,105 +932,23 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 if (i + 1 >= graph.instructions.len or !query_permissions.allows(graph.instructions[i + 1].binary_query)) return error.UnsupportedScript;
             },
             0x00, 0x11, 0x32, 0x33, 0x3A => switch (actor_movement.classify(i, is_target) catch |err| {
-                if (err == error.UnsupportedScript and ordinary_dialogue and !is_target) continue;
+                if (err == error.UnsupportedScript and (ordinary_dialogue or (actor_side and row.op == 0))) continue;
                 return err;
             }) {
                 .omit => {},
                 .play_hero_track => |tracks| try appendHeroTrack(allocator, tracks, &cmds, program_id, row),
             },
-            0x34 => if (!(motion != null and ((room_graph.has(.manor_recruit) and !motion.?.interaction and std.mem.eql(u8, args, &.{0xFF})) or
-                (room_graph.has(.hideout_raid) and ((args.len == 5 and std.mem.eql(u8, args, &.{ 1, 2, 0xFF, 0, 0 })) or
-                    (args.len == 9 and args[0] == 2 and args[1] == 2 and args[5] == 1) or
-                    (args.len == 13 and args[0] == 3 and args[1] == 2 and args[5] == 1 and args[9] == 35))) or
-                (room_graph.hydra_return != null and std.mem.eql(u8, args, &.{ 2, 35, 0, 19, 35, 17, 0, 19, 35 })) or
-                (room_graph.has(.manor_inn) and std.mem.eql(u8, args, &.{ 3, 2, 3, 6, 12, 1, 1, 6, 18, 35, 1, 9, 18 })))))
-            {
-                if (temporary == null or row.pc != temporary.?.place_pc or is_target) return error.UnsupportedScript;
-            },
-            0x3B, 0x36, 0x39 => {
-                // The legacy council dialogue does not instantiate or
-                // dispose the temporary party descriptors it names.
-                const ctx = motion orelse return error.UnsupportedScript;
-                if (room_graph.has(.later_castle) and !is_target) {
-                    if (row.op == 0x3B and (std.mem.eql(u8, args, &.{ 1, 8 }) or std.mem.eql(u8, args, &.{ 3, 8, 17, 21 }))) continue;
-                    if (row.op == 0x36 and i != 0 and graph.instructions[i - 1].row.op == 0x3B and
-                        graph.instructions[i - 1].end == row.pc) continue;
-                    if (row.op == 0x39 and std.mem.startsWith(u8, data[instruction.end..], &.{ 9, 29, 1 })) continue;
+            // Decoding verifies the descriptor count and consumes every record.
+            // These operations construct, queue or release the temporary cast.
+            // Persistent recruitment and inventory edits have separate opcodes.
+            0x34, 0x36...0x39 => if (motion == null) return error.UnsupportedScript,
+            0x3B => {
+                if (motion == null or args[0] > 6) return error.UnsupportedScript;
+                const cast = args[1..];
+                for (cast, 0..) |member, slot| {
+                    if (member == 0xFF or std.mem.indexOfScalar(u8, cast[0..slot], member) != null)
+                        return error.UnsupportedScript;
                 }
-                if (room_graph.has(.hideout_raid) and !is_target) {
-                    if (row.op == 0x3B and (std.mem.eql(u8, args, &.{ 4, 8, 2, 1, 35 }) or
-                        std.mem.eql(u8, args, &.{ 3, 8, 2, 1 })) and
-                        std.mem.startsWith(u8, data[instruction.end..], &.{0x34})) continue;
-                    if (row.op == 0x39) continue;
-                }
-                if (room_graph.has(.manor_recruit) and !ctx.interaction) {
-                    if (row.op == 0x3B and !is_target and std.mem.eql(u8, args, &.{ 5, 8, 2, 1, 35, 30 }) and
-                        std.mem.startsWith(u8, data[instruction.end..], &.{ 0x34, 0xFF })) continue;
-                    if (row.op == 0x39 and (std.mem.startsWith(u8, data[instruction.end..], &.{0x30}) or
-                        std.mem.startsWith(u8, data[instruction.end..], &.{ 0x3A, 3 }))) continue;
-                }
-                if (room_graph.has(.night_inn) and !ctx.interaction and row.op == 0x3B and
-                    std.mem.eql(u8, args, &.{ 5, 8, 2, 1, 35, 109 }) and
-                    std.mem.startsWith(u8, data[instruction.end..], &.{ 0x36, 0x33 })) continue;
-                if (room_graph.has(.manor_inn) and !is_target) {
-                    if (row.op == 0x3B and std.mem.eql(u8, args, &.{ 4, 8, 2, 1, 35 }) and
-                        std.mem.startsWith(u8, data[instruction.end..], &.{0x34})) continue;
-                    if (row.op == 0x39 and std.mem.startsWith(u8, data[instruction.end..], &.{ 9, 13 })) continue;
-                }
-                if (room_graph.hydra_return != null and !ctx.interaction and row.op == 0x39 and
-                    std.mem.startsWith(u8, data[instruction.end..], &.{ 0x30, 7, 0x80 })) continue;
-                if (inventory_cast) |cast| {
-                    if (((row.op == 0x3B and row.pc == cast.order_pc) or (row.op == 0x36 and row.pc == cast.place_pc)) and
-                        !is_target) continue;
-                }
-                if (temporary) |cast| {
-                    if ((row.op == 0x3B and row.pc == cast.order_pc and !is_target) or
-                        (row.op == 0x36 and scripted != null and row.pc == cast.place_pc and !is_target) or
-                        (row.op == 0x39 and row.pc == cast.release_pc and i != 0 and graph.instructions[i - 1].row.op == 0x33 and
-                            graph.instructions[i - 1].end == row.pc and !is_target)) continue;
-                    if (row.op == 0x39 and scripted != null and row.pc == cast.release_pc and i != 0 and
-                        graph.instructions[i - 1].row.op == 7 and graph.instructions[i - 1].end == row.pc and !is_target) continue;
-                }
-                if (room_graph.has(.town_performance) and !is_target) {
-                    if (row.op == 0x3B and std.mem.eql(u8, args, &.{ 3, 8, 2, 4 }) and
-                        std.mem.startsWith(u8, data[instruction.end..], &.{0x36})) continue;
-                    if (row.op == 0x36 and i != 0 and graph.instructions[i - 1].row.op == 0x3B and
-                        graph.instructions[i - 1].end == row.pc) continue;
-                    if (row.op == 0x39 and std.mem.startsWith(u8, data[instruction.end..], &.{ 0x11, 0x80, 2, 0x41 })) continue;
-                }
-                if (room_graph.has(.castle_muster) and !is_target and
-                    ((row.op == 0x3B and std.mem.eql(u8, args, &.{ 5, 8, 2, 4, 35, 14 }) and std.mem.startsWith(u8, data[instruction.end..], &.{ 0x36, 0x33 })) or
-                        (row.op == 0x36 and i != 0 and graph.instructions[i - 1].row.op == 0x3B))) continue;
-                if (!entry_features.contains(.council) and !entry_features.contains(.audience) and !room_graph.has(.night_inn)) return error.UnsupportedScript;
-                if (row.op == 0x3B) {
-                    if (args.len < 2 or args.len > 7 or args[0] != args.len - 1 or
-                        !std.mem.startsWith(u8, data[instruction.end..], &.{ 0x36, 0x33 })) return error.UnsupportedScript;
-                    var slots: [256]bool = @splat(false);
-                    for (args[1..]) |member| {
-                        if (member >= room_graph.party_ids.len or room_graph.party_ids[member] == null or slots[member]) return error.UnsupportedScript;
-                        slots[member] = true;
-                    }
-                } else if (row.op == 0x36) {
-                    if (i == 0 or graph.instructions[i - 1].row.op != 0x3B or
-                        graph.instructions[i - 1].end != row.pc or is_target) return error.UnsupportedScript;
-                } else {
-                    if (row.pc == 0 or data[row.pc - 1] != 0x24 or
-                        !std.mem.startsWith(u8, data[instruction.end..], &.{9})) return error.UnsupportedScript;
-                    for (graph.instructions[0..i]) |earlier| {
-                        if (earlier.row.op == 0x3B) break;
-                    } else return error.UnsupportedScript;
-                }
-            },
-            0x37, 0x38 => {
-                if (motion != null and (room_graph.has(.later_castle) or room_graph.has(.castle_muster) or room_graph.has(.town_performance) or room_graph.has(.night_inn) or (entry_features.contains(.audience) and motion.?.interaction)) and !is_target) {
-                    const paired = if (row.op == 0x37) std.mem.startsWith(u8, data[instruction.end..], &.{0x38}) else i != 0 and graph.instructions[i - 1].row.op == 0x37 and graph.instructions[i - 1].end == row.pc;
-                    if (paired) continue;
-                }
-                if (scripted) |arrival| {
-                    if (row.op == 0x38 and arrival.cast != null and row.pc + 3 == arrival.warp_pc and !is_target) continue;
-                }
-                const cast = inventory_cast orelse return error.UnsupportedScript;
-                if (row.pc != cast.release_pc + @as(usize, row.op - 0x37) or is_target) return error.UnsupportedScript;
             },
             0x50 => {
                 if (args.len != 2 or args[0] > 1) return error.UnsupportedScript;
@@ -1196,6 +1078,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                             graph.instructions[i - 1].end == row.pc) continue;
                     }
                 }
+                if (ordinary_dialogue) continue;
                 // Legacy Python projects static actor positioning out of
                 // these scenes. Require a complete, contiguous X/Y pair,
                 // not the Hero or party-descriptor forms.
@@ -1249,7 +1132,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try appendPartyLoadAndGrowth(allocator, &cmds, args, room_graph.party_ids);
                     continue;
                 }
-                if ((room_graph.guarded_choices == .challenge and index == 1 and !ctx.interaction and args.len == 3 and args[0] == 0) or
+                if ((room_graph.guarded_challenge != null and !ctx.interaction and args.len == 3 and args[0] == 0 and graph.hasInstruction(0x45, args[1..2])) or
                     (room_graph.scenery_scene == .teien_gate and index == 1 and std.mem.eql(u8, args, &.{ 0, 66, 46 })))
                 {
                     try cmds.append(allocator, partyJoin(try partyMember(room_graph.party_ids, args[1]), args[2]));
@@ -1326,7 +1209,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                         continue;
                     }
                 }
-                if (!inn and !is_target) if (reserveRecruit(graph, i, room_graph.party_ids)) |member| {
+                if (!inn and !is_target) if (story_scenes.reserveRecruit(graph, i, room_graph.party_ids)) |member| {
                     var advance = command(.advance_character);
                     advance.set(.character, member);
                     advance.set(.level_advances, args[2]);
@@ -1334,8 +1217,8 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try cmds.append(allocator, advance);
                     continue;
                 };
-                if (!fixedGrowthJoin(graph, i, ctx, is_target)) {
-                    try cmds.append(allocator, try fixedCharacterGrowth(args, room_graph.party_ids));
+                if (!story_scenes.fixedGrowthJoin(graph, i, ctx, is_target)) {
+                    try cmds.append(allocator, try story_scenes.fixedCharacterGrowth(args, room_graph.party_ids));
                     continue;
                 }
                 if (ctx.reserve_growth_pc == row.pc) {
@@ -1591,7 +1474,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                         if (row.pc != arrival.warp_pc) return error.UnsupportedScript;
                         break :blk arrival.point;
                     } else grid.nearestWalkable(args[args.len - 2], args[args.len - 1]) orelse return error.UnsupportedRoom;
-                    const inn_reset = room_graph.has(.manor_inn) and manorInnReset(data, row.pc) and terminalSelfAlign(data, instruction, false);
+                    const inn_reset = room_graph.has(.manor_inn) and story_scenes.manorInnReset(data, row.pc) and terminalSelfAlign(data, instruction, false);
                     if (destination == ctx.room_number and ((callback_scene == .fortress_recruit and std.mem.eql(u8, args, &.{ 2, 23, 23 })) or
                         (callback_scene == .lorimar_recruit and std.mem.eql(u8, args, &.{ 0, 35, 55 }))))
                     {
@@ -1599,12 +1482,12 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                         try cmds.append(allocator, command(.end_stream));
                         continue;
                     }
-                    if (destination == ctx.room_number and !vincent_meal and !toran_night and !(rockland_script and index == 22) and callback_scene != .siege_choice and callback_scene != .kirov_arrival and !constructorReload(data, classifier, graph, instruction) and
+                    if (destination == ctx.room_number and !vincent_meal and !toran_night and !rockland_script and callback_scene != .siege_choice and callback_scene != .kirov_arrival and !exits.constructorReload(data, classifier, graph, instruction) and
                         !(inn_reset and classifier != null) and
-                        !(room_graph.has(.mansion_reunion) and mansionReload(data, graph, instruction)))
+                        !(room_graph.has(.mansion_reunion) and story_scenes.mansionReload(data, graph, instruction)))
                     {
                         if (!terminalSelfAlign(data, instruction, ctx.interaction) and !inn_reset and !harborCounterAlign(data, instruction) and
-                            !councilSentinelAlignment(data, instruction) and
+                            !initializers.councilSentinelAlignment(data, instruction) and
                             !(ctx.room_number == 6 and councilRoomSixReset(data, instruction))) return error.UnsupportedScript;
                         try appendHeroAlignment(allocator, &cmds, spawn);
                         try cmds.append(allocator, command(.end_stream));
@@ -1731,7 +1614,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 } else return error.UnsupportedScript;
             },
             0x0A => try appendReplyTiming(allocator, &cmds, .{ .ticks = args[0] }),
-            0x47 => try lowerFieldBattle(allocator, data, room, index, graph, i, &(motion orelse return error.UnsupportedScript), callback_scene, &cmds, &transitions),
+            0x47 => try story_scenes.lowerFieldBattle(allocator, data, room, index, graph, i, &(motion orelse return error.UnsupportedScript), callback_scene, &cmds, &transitions),
             0x0E => {
                 const ctx = motion orelse return error.UnsupportedScript;
                 if (!room_graph.has(.gate_reset) or ctx.interaction or row.pc < 6 or
@@ -1751,71 +1634,39 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 try cmds.append(allocator, try recruitFlagCommand(args));
             },
             0x46 => try appendReplyTiming(allocator, &cmds, .{ .wait = true }),
-            // The shared HQ greeting request is validated against MAIN by
-            // admission. The canonical packet does not emit its sound.
-            0x41 => if (args[0] != 0x57 and !(motion != null and (args[0] == 0x96 or args[0] == 0x78))) {
-                const ctx = motion orelse return error.UnsupportedScript;
-                if (i == 0 and args[0] == 0x20 and std.mem.eql(u8, room, "vb5b1_room_1") and castleGateResetRequest(scene_raw, ctx.main_body)) continue;
-                if (ctx.crystal_gift == .separate_flag and args[0] == 0x74) continue;
-                if (room_graph.flagged_scene == .chest_with_battle and args[0] == 6 and
-                    std.mem.startsWith(u8, data[instruction.end..], &.{ 0x47, 0, 0xFD })) continue;
-                if (room_graph.has(.later_castle) and switch (args[0]) {
-                    6, 7, 8, 0x19, 0x20, 0x21, 0x28, 0x48, 0x4D, 0x50, 0xAF, 0xFA => true,
+            0x41 => {
+                // The field audio dispatcher reads a request halfword from MAIN.
+                // The audio pipeline handles stop, XA, stream, voice and timed effects.
+                const selector = args[0];
+                const request = catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + @as(u32, selector) * 2) catch 0;
+                switch (request) {
+                    0x14, 0x15, 0x301...0x306, 0x401...0x445, 0x501...0x5FF, 0x801...0x825 => continue,
+                    else => {},
+                }
+                // These control requests also occur in scripts with a separate
+                // room handoff. The handoff is emitted by the warp instruction.
+                const ctx = motion orelse {
+                    if (selector == 0x57) continue;
+                    return error.UnsupportedScript;
+                };
+                if (selector == 0x57 or selector == 0x78 or selector == 0x96) continue;
+                // MAIN 0x800C6C50 saves the audio selection. 0x800C6D2C restores it via modes 11/12.
+                if (request == 0xA0 or request == 0xA1) continue;
+                if (i == 0 and selector == 0x20 and story_scenes.castleGateResetRequest(scene_raw, ctx.main_body)) continue;
+                if (room_graph.has(.later_castle) and switch (selector) {
+                    8, 0x19, 0x20, 0x21, 0xFA => true,
                     else => false,
                 }) continue;
-                if (room_graph.has(.capital_departure) and (args[0] == 7 or args[0] == 0x18 or args[0] == 0x19 or args[0] == 0x56 or args[0] == 0x8B)) continue;
-                if (tier_departure and (args[0] == 0x19 or args[0] == 0xA5 or args[0] == 3 or args[0] == 8)) continue;
-                if (entry_features.contains(.audience) and ((ctx.interaction and args[0] == 0x40 and std.mem.startsWith(u8, data[instruction.end..], &.{0xFD})) or
-                    (!ctx.interaction and args[0] == 0x35 and std.mem.startsWith(u8, data[instruction.end..], &.{3})))) continue;
-                if (room_graph.has(.town_performance) and !is_target and
-                    (args[0] == 7 or args[0] == 0x50 or args[0] == 0x36 or args[0] == 0x25 or (i == 0 and args[0] == 6))) continue;
-                if (entry_features.contains(.party_reunion) and !ctx.interaction and args[0] == 0x25 and i == 1 and
-                    graph.instructions[0].row.op == 0x24 and std.mem.startsWith(u8, data[instruction.end..], &.{ 0x0A, 30, 3 })) continue;
-                if (room_graph.has(.dock_upgrade) and !ctx.interaction and i == 0 and args[0] == 0x60 and
-                    std.mem.startsWith(u8, data[instruction.end..], &.{ 9, 0xE7, 0x80, 0x32 })) continue;
-                if (room_graph.has(.dock_upgrade) and !ctx.interaction and i == 0 and args[0] == 0x19 and
-                    std.mem.startsWith(u8, data[instruction.end..], &.{ 0x0A, 0x19, 0x32 })) continue;
-                if (room_graph.has(.manor_recruit) and !is_target and
-                    (args[0] == 0x53 or args[0] == 0x4F or args[0] == 0x89 or args[0] == 0x85 or args[0] == 0x33 or args[0] == 7)) continue;
-                if (room_graph.has(.mansion_reunion) and !ctx.interaction and !is_target and
-                    (args[0] == 0x4A or args[0] == 6 or args[0] == 0x65)) continue;
-                if (room_graph.has(.night_inn) and !is_target and (args[0] == 0x4D or args[0] == 0x64 or args[0] == 0x65)) continue;
-                if (room_graph.has(.manor_inn) and (args[0] == 0x52 or args[0] == 6 or args[0] == 0x59 or args[0] == 0x53 or args[0] == 0x64)) continue;
-                if (room_graph.has(.hideout_raid) and (args[0] == 6 or args[0] == 7 or args[0] == 0x4B or args[0] == 0x50 or args[0] == 0x61 or args[0] == 0x9C)) continue;
-                if (room_graph.hydra_return != null and !ctx.interaction and switch (args[0]) {
-                    3, 6, 0x4C, 0x5A, 0x67, 0x8B, 0x8C, 0x91, 0xDD...0xE4, 0xE6, 0xE8 => true,
-                    else => false,
-                }) continue;
-                if (room_graph.has(.palace_library) and !ctx.interaction) {
-                    const next = sourceTail(data, instruction.end);
-                    if (args[0] == 0xAE and next.len >= 5 and next[0] == 0x0A and
-                        (next[1] == 4 or next[1] == 10) and std.mem.startsWith(u8, next[2..], &.{ 0x41, 0x10, 3 })) continue;
-                    if (args[0] == 0xAE and std.mem.startsWith(u8, data[instruction.end..], &.{ 0x41, 0x10, 3 })) continue;
-                    if (args[0] == 0x10 and std.mem.startsWith(u8, data[instruction.end..], &.{3})) continue;
-                }
-                if (entry_features.contains(.town_recruit_scene) and !ctx.interaction and args[0] == 0x65 and
-                    i != 0 and graph.instructions[i - 1].row.op == 0x11 and
-                    std.mem.startsWith(u8, data[instruction.end..], &.{ 0x0A, 0x19, 0x25 })) continue;
-                if (scripted) |arrival| {
-                    if (args[0] == 0x64 and (row.pc + 2 == arrival.warp_pc or row.pc + 7 == arrival.warp_pc)) continue;
-                    if (args[0] == 0x73 and arrival.cast != null and row.pc > arrival.cast.?.place_pc and row.pc < arrival.cast.?.release_pc and
-                        std.mem.startsWith(u8, data[instruction.end..], &.{ 7, 0, 1, 0xFE, 7, 0, 2, 0xFE })) continue;
-                }
-                if (ctx.slot_join != null and (args[0] == 7 or args[0] == 0x52 or args[0] == 0x33)) continue;
-                if (entry_features.contains(.story_choice) and args[0] == 0xEF and row.pc >= 6 and
-                    std.mem.eql(u8, data[row.pc - 6 .. row.pc], &.{ 0, 0, 3, 20, 20, 2 })) continue;
-                if (room_graph.relocation) |relocation| {
-                    if (entry_features.contains(.story_choice) and args[0] == 0xF3 and graphRelocationBody(data, instruction.end + 1, relocation)) continue;
-                }
-                const council_request = entry_features.contains(.council) and ((args[0] == 0x4D and row.pc >= 5 and isCouncilDismissal(data, row.pc - 5)) or
-                    (args[0] == 0x50 and row.pc >= 3 and std.mem.eql(u8, data[row.pc - 3 .. row.pc], &.{ 0x11, 0x80, 2 })));
-                const ceremony_request = ceremony and ((args[0] == 8 and graphCeremonyReturn(data, instruction.end)) or
-                    (args[0] == 0x19 and i == 0 and std.mem.startsWith(u8, data[instruction.end..], &.{ 0x0A, 0x19, 0x0B })) or
-                    (room_graph.has(.counter) and args[0] == 2 and graphCounterReturn(data, instruction.end + 2)));
-                if (!council_request and !ceremony_request) {
-                    const departure = ctx.departure orelse return error.UnsupportedScript;
-                    if (args[0] != 0xAF or row.pc != departure.request_pc) return error.UnsupportedScript;
-                }
+                if (room_graph.has(.capital_departure) and (selector == 0x18 or selector == 0x19)) continue;
+                if (tier_departure and (selector == 3 or selector == 8 or selector == 0x19)) continue;
+                if (room_graph.has(.dock_upgrade) and selector == 0x19 and i == 0) continue;
+                if (room_graph.hydra_return != null and !ctx.interaction and selector == 3) continue;
+                if (room_graph.has(.palace_library) and !ctx.interaction and selector == 0x10 and
+                    std.mem.startsWith(u8, data[instruction.end..], &.{3})) continue;
+                if (ceremony and ((selector == 8 and graphCeremonyReturn(data, instruction.end)) or
+                    (selector == 0x19 and i == 0 and std.mem.startsWith(u8, data[instruction.end..], &.{ 0x0A, 0x19, 0x0B })) or
+                    (selector == 2 and room_graph.has(.counter) and graphCounterReturn(data, instruction.end + 2)))) continue;
+                return error.UnsupportedScript;
             },
             0x20 => {
                 const ctx = motion orelse return error.UnsupportedScript;
@@ -1852,11 +1703,13 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try appendPartyChange(allocator, &cmds, .party_leave, try partyMember(room_graph.party_ids, 35));
                     continue;
                 }
-                if ((toran_banquet or callback_scene == .castle_founding or callback_scene == .gregminster_muster) and std.mem.eql(u8, args, &.{0xFF})) {
+                if ((toran_banquet or callback_scene == .castle_founding or callback_scene == .gregminster_muster or
+                    room_graph.scenery_scene == .castle_relocation) and std.mem.eql(u8, args, &.{0xFF}))
+                {
                     try cmds.append(allocator, command(.party_dismiss));
                     continue;
                 }
-                if (ctx.seifu_sequence == .ant_second and args.len == 2 and args[0] == 0xFC) {
+                if (ctx.seifu_battle != null and ctx.seifu_battle.?.solo and args.len == 2 and args[0] == 0xFC) {
                     try appendPartyChange(allocator, &cmds, .party_leave, try partyMember(room_graph.party_ids, args[1]));
                     continue;
                 }
@@ -1923,7 +1776,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                         else => return error.UnsupportedScript,
                     };
                     try appendPartyChange(allocator, &cmds, .party_leave, member);
-                } else if (!entry_features.contains(.council) or !isCouncilDismissal(data, row.pc)) return error.UnsupportedScript;
+                } else if (!entry_features.contains(.council) or !initializers.isCouncilDismissal(data, row.pc)) return error.UnsupportedScript;
             },
             0x4F => {
                 if (reunion_prize == null or !std.mem.eql(u8, args, &.{ 0, 23, 14 })) return error.UnsupportedScript;
@@ -2193,7 +2046,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 if (!graphRelocationBody(data, swap_pc, relocation)) return error.UnsupportedScript;
             },
             0x43 => {
-                if (callback_scene == .gregminster_muster and std.mem.eql(u8, args, &.{ 0xFF, 7 }) and gregminsterMusterSelector(data)) {
+                if (callback_scene == .gregminster_muster and std.mem.eql(u8, args, &.{ 0xFF, 7 }) and initializers.gregminsterMusterSelector(data)) {
                     try cmds.append(allocator, command(.party_select));
                     continue;
                 }
@@ -2265,13 +2118,13 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try cmds.append(allocator, service);
                 } else if (room_graph.has(.counter) and args[0] == 0xFF and
                     (motion.?.interaction or entry_features.contains(.counter_menu) or entry_features.contains(.counter_reply)) and
-                    std.mem.startsWith(u8, data[instruction.end..], &.{0xFD}) and graphCounterCallback(data, args[1]))
+                    std.mem.startsWith(u8, data[instruction.end..], &.{0xFD}) and story_scenes.graphCounterCallback(data, args[1]))
                 {
                     // The reference retains the waits and branch arms,
                     // but does not emit a runtime service for these callbacks.
                 } else if (room_graph.has(.departure) and std.mem.startsWith(u8, data[instruction.end..], &.{0xFD}) and
                     ((args[0] == 0x80 and !motion.?.interaction and graphHeroChoiceCallback(data, args[1])) or
-                        (args[0] == 0xFF and motion.?.interaction and graphTerminalReplyCallback(data, args[1]))))
+                        (args[0] == 0xFF and motion.?.interaction and story_scenes.graphTerminalReplyCallback(data, args[1]))))
                 {
                     // Canonical graph has no service for these wrappers.
                 } else if (room_graph.has(.departure) and motion.?.interaction and args[0] == 0x80 and
@@ -2281,7 +2134,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                         var service = command(.service);
                         service.set(.facility, facility);
                         try cmds.append(allocator, service);
-                    } else if (!(owner != null and graphContinuationCallback(data, args[1], 12))) return error.UnsupportedScript;
+                    } else if (!(owner != null and story_scenes.graphContinuationCallback(data, args[1], 12))) return error.UnsupportedScript;
                 } else if (!(inn and std.mem.eql(u8, args, &.{ 7, 0xFF }))) {
                     try cmds.append(allocator, try serviceCommand(allocator, data, args[0], args[1], bindings));
                 }
