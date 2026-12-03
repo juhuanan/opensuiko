@@ -13,6 +13,7 @@ fn needsFieldMedicine(member: battle.Member, medicine_id: field.items.Id) bool {
 
 pub fn prepareWithCarriedMedicine(state: *journey.State, medicine_id: field.items.Id) !void {
     for (0..12) |_| {
+        if (state.field_event != null) return;
         const wounded = for (state.combat.progress.party.items()) |member| {
             if (needsFieldMedicine(member.*, medicine_id)) break true;
         } else false;
@@ -23,7 +24,10 @@ pub fn prepareWithCarriedMedicine(state: *journey.State, medicine_id: field.item
             } else false;
             if (has_medicine) break index;
         } else break;
-        try restoreWithOwnedMedicine(state, owner, medicine_id, true, null);
+        restoreWithOwnedMedicine(state, owner, medicine_id, true, null) catch |err| switch (err) {
+            error.FieldEventOwnsInput => return,
+            else => return err,
+        };
     }
 }
 
@@ -55,6 +59,7 @@ pub fn restoreWithOwnedMedicine(state: *journey.State, owner: usize, medicine_id
     } else return error.MissingMedicine;
     const confirm: pause_menu.Input = .{ .field = .{ .action = true } };
     _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
+    if (state.menu.phase == .closed and state.field_event != null) return error.FieldEventOwnsInput;
     try std.testing.expectEqual(.root, state.menu.phase);
     while (state.menu.selected != .item) _ = try state.tickWithFieldEvents(.{ .field = .{ .menu_direction = .up } }, .{});
     _ = try state.tickWithFieldEvents(confirm, .{});
@@ -191,12 +196,17 @@ fn travelCombatInput(combat: *const battle.State) battle.Input {
     var group_spell: ?usize = null;
     var spell_tier: ?usize = null;
     if (combat.rune(combat.actor)) |rune| {
+        const charges = combat.progress.party.at(combat.actor).rune_charges;
+        const use_death_magic = palace_guards or moravia or
+            (charges[0] == 0 and charges[1] == 0 and for (0..combat.enemyCount()) |slot| {
+                if (combat.enemy_hp[slot] > 0 and !(combat.enemy(slot).death_immune orelse false)) break true;
+            } else false);
         if (prefer_group_damage) for (rune.spells, 0..) |entry, tier| {
             const index = entry orelse continue;
             const spell = combat.content.systems.?.spells[index];
             if (spell.group and !spell.allies and combat.canSelectSpell(index) and
                 (spell.kind == .damage or std.mem.eql(u8, spell.name, "Black Shadow") or
-                    ((palace_guards or moravia) and std.mem.eql(u8, spell.name, "Hell")))) group_spell = tier;
+                    (use_death_magic and std.mem.eql(u8, spell.name, "Hell")))) group_spell = tier;
         };
         for (rune.spells, 0..) |entry, tier| if (entry) |index| {
             if (combat.content.systems.?.spells[index].kind == .sleep and combat.enemyCount() >= 4 and awake >= 3 and combat.canSelectSpell(index)) {

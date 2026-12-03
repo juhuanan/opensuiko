@@ -172,6 +172,8 @@ pub fn walkFromExpandedCouncilToDock(allocator: std.mem.Allocator, state: *journ
         .{ .want = "vb5c3_room_0", .x = 136, .y = 224, .choices = &.{} },
         .{ .want = "vb5c3_room_2", .x = 376, .y = 56, .choices = &.{} },
         .{ .want = "vb5c2_room_0", .x = 136, .y = 224, .choices = &.{} },
+        // Cross the hallway below Sergei’s elevator before walking up to the stairs.
+        .{ .want = null, .x = 184, .y = 80, .choices = &.{} },
         .{ .want = "vb5c2_room_3", .x = 184, .y = 56, .choices = &.{} },
         .{ .want = "vb5c1_room_0", .x = 136, .y = 224, .choices = &.{} },
         .{ .want = "vb5c1_room_7", .x = 344, .y = 56, .choices = &.{} },

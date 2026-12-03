@@ -95,14 +95,25 @@ pub fn walkStep(state: *journey.State, dir: field.Direction, choices: []const u8
             } else {
                 _ = try state.tickWithFieldEvents(.{ .field = .{ .direction = dir } }, .{});
             }
-            if (state.mode != .field) return event_ran;
+            if (state.mode != .field or state.party_selection != null) return event_ran;
         }
         if (event_ran or state.field_state.room != prev_room or state.field_state.x != prev_x or state.field_state.y != prev_y) return event_ran;
     }
     return event_ran;
 }
 
+fn wanderingResidentAt(state: *const journey.State, point: field.Point) bool {
+    const rooms = state.room_battles orelse return false;
+    const binding = rooms.bindingFor(currentRoomName(state)) orelse return false;
+    const visit = rooms.settledForVisit(binding, state.field_state.room_entries) orelse return false;
+    return visit.state.occupiedByResident(binding.ordinary.?, point.x, point.y, null, true);
+}
+
 pub fn walkTo(allocator: std.mem.Allocator, state: *journey.State, target_room: ?[]const u8, target_x: i32, target_y: i32, choices: []const u8) !void {
+    try navigate(allocator, state, target_room, target_x, target_y, choices, .wait);
+}
+
+fn navigate(allocator: std.mem.Allocator, state: *journey.State, target_room: ?[]const u8, target_x: i32, target_y: i32, choices: []const u8, wanderers: enum { wait, try_another_approach }) !void {
     errdefer std.debug.print("Navigation from {s} at ({d}, {d}) toward {?s} ({d}, {d})\n", .{
         currentRoomName(state), state.field_state.x, state.field_state.y, target_room, target_x, target_y,
     });
@@ -152,8 +163,9 @@ pub fn walkTo(allocator: std.mem.Allocator, state: *journey.State, target_room: 
     const dy = [_]i32{ 1, -1, 0, 0 };
     const dirs = [_]field.Direction{ .down, .up, .left, .right };
 
+    var wandering_block: ?field.Point = null;
     // A source stair route can require more than sixteen separate pushes.
-    for (0..@min(total, 256)) |_| {
+    route: for (0..@min(total, 256)) |_| {
         const start_tx: usize = @intCast(@divTrunc(state.field_state.x, 8));
         const start_ty: usize = @intCast(@divTrunc(state.field_state.y, 8));
         if (start_tx >= cols or start_ty >= rows) return error.UnreachableTile;
@@ -237,7 +249,20 @@ pub fn walkTo(allocator: std.mem.Allocator, state: *journey.State, target_room: 
             }
         }
         const use_exit = parent[goal_idx] == std.math.maxInt(usize);
-        if (use_exit and exit_idx == null) return error.UnreachableTile;
+        if (use_exit and exit_idx == null) {
+            if (wanderers == .try_another_approach) return error.UnreachableTile;
+            const point = wandering_block orelse return error.UnreachableTile;
+            // A resident can take several hundred field ticks to leave a narrow passage.
+            for (0..3600) |_| {
+                if (!wanderingResidentAt(state, point)) break;
+                _ = try state.tickWithFieldEvents(.{}, .{});
+                if (state.field_event != null) _ = try drainFieldEventCursor(state, choices, &choice_cursor);
+                if (state.mode != .field or state.party_selection != null or state.field_state.room != start_room_idx) break :route;
+            } else return error.UnreachableTile;
+            @memset(blocked, .empty);
+            wandering_block = null;
+            continue;
+        }
 
         var steps: std.ArrayListUnmanaged(field.Direction) = .empty;
         defer steps.deinit(allocator);
@@ -255,12 +280,16 @@ pub fn walkTo(allocator: std.mem.Allocator, state: *journey.State, target_room: 
             if (target_room == null and state.field_state.x == target_x and state.field_state.y == target_y) break;
             const before = field.Point{ .x = state.field_state.x, .y = state.field_state.y };
             const event_ran = try walkStep(state, dir, choices, &choice_cursor);
+            if (state.party_selection != null) return;
             if (event_ran) @memset(blocked, .empty);
             if (!event_ran and state.field_state.room == start_room_idx and state.mode == .field and state.party_selection == null and
                 state.field_state.x == before.x and state.field_state.y == before.y)
             {
                 const cell: usize = @intCast(@divExact(before.y, 8) * @as(i32, @intCast(cols)) + @divExact(before.x, 8));
                 blocked[cell].insert(dir);
+                const d = @backingInt(dir);
+                const target = field.Point{ .x = before.x + dx[d] * 8, .y = before.y + dy[d] * 8 };
+                if (wanderingResidentAt(state, target)) wandering_block = target;
                 replan = true;
                 break;
             }
@@ -299,6 +328,40 @@ pub fn walkTo(allocator: std.mem.Allocator, state: *journey.State, target_room: 
     if (state.mode == .field and state.party_selection == null) {
         try std.testing.expectEqual(choices.len, choice_cursor);
     }
+}
+
+pub fn talkToResident(allocator: std.mem.Allocator, state: *journey.State, entity: u8, choices: []const u8) !void {
+    const rooms = state.room_battles.?;
+    const binding = rooms.bindingFor(currentRoomName(state)) orelse return error.MissingResidentBinding;
+    const program = binding.population.entities[entity].event.program_id orelse return error.MissingResidentInteraction;
+    const room = state.package.rooms[state.field_state.room];
+    const visit = rooms.settledForVisit(binding, state.field_state.room_entries) orelse return error.MissingResidentInteraction;
+    for (0..16) |_| {
+        const point = binding.interactionPosition(entity, &visit.state) orelse return error.MissingResidentInteraction;
+        for (std.enums.values(field.Direction)) |direction| {
+            const player = .{ .x = state.field_state.x, .y = state.field_state.y, .facing = direction };
+            if (!field.interactionReaches(player, state.package, point.x, point.y)) continue;
+            _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true, .direction = direction } }, .{});
+            if (state.field_event) |event| {
+                try std.testing.expectEqualStrings(program, event.session.instance.?.program_id);
+                _ = try drainFieldEvent(state, choices);
+                return;
+            }
+        }
+        for (std.enums.values(field.Direction)) |direction| {
+            const offset = state.package.interaction_offsets[@backingInt(direction)];
+            const x = point.x - offset.x;
+            const y = point.y - offset.y;
+            const scenery = if (state.field_state.room_scenery) |*value| value else null;
+            if (!room.canStandWithScenery(scenery, x, y)) continue;
+            navigate(allocator, state, null, x, y, &.{}, .try_another_approach) catch |err| switch (err) {
+                error.UnreachableTile => continue,
+                else => return err,
+            };
+            break;
+        }
+    }
+    return error.UnreachableResident;
 }
 
 pub fn interactFacing(state: *journey.State, facing: field.Direction, choices: []const u8) !void {

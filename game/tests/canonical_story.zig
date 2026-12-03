@@ -95,6 +95,7 @@ test "Toran rescue briefing gives Mathiu's letter and forged orders through fiel
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try harness.newState(&members);
     defer state.deinitActiveModes();
+    setScenarioBit(&state, 18, 8);
     setScenarioBit(&state, 194, 1);
     state.field_state.enterRoom(state.package.roomIndex("vb5b3_room_0").?, .{ .x = 464, .y = 160 });
     state.enterEncounterRoom();
@@ -102,9 +103,65 @@ test "Toran rescue briefing gives Mathiu's letter and forged orders through fiel
     try std.testing.expect(!scenarioBitSet(&state, 230, 64));
     try std.testing.expect(!carriesSharedItem(&state, "mathiu_s_letter__source_90"));
     try receivePrisonPapers(&state, .letter);
+    try walkTo(std.testing.allocator, &state, null, 344, 408, &.{});
+    try interactFacing(&state, .down, &.{});
+    try std.testing.expect(scenarioBitSet(&state, 44, 2));
+    _ = try state.tickWithFieldEvents(.{}, .{});
+    try finishHeadquartersPartySelection(&state, null, null);
     setScenarioBit(&state, 195, 8);
     try std.testing.expect(!carriesSharedItem(&state, "fake_orders"));
     try receivePrisonPapers(&state, .orders);
+}
+
+test "Neclord castle residents clear the path during Viktor's farewell" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try harness.newState(&members);
+    defer state.deinitActiveModes();
+    try state.joinPartyMember(state.party_catalog.?, state.party_bindings, "viktor");
+    setScenarioBit(&state, 204, 1);
+    setScenarioBit(&state, 206, 1 | 2 | 16);
+    try enterCallbackRoom(&state, "ve6_room_0", .{ .x = 312, .y = 80 });
+    state.field_state.setWorldEntry(state.package, "world_e_point_5");
+    const visit = state.field_state.room_entries;
+    _ = try state.tickWithFieldEvents(.{}, .{});
+    _ = try drainFieldEvent(&state, &.{1});
+    try std.testing.expect(scenarioBitSet(&state, 206, 4));
+    try std.testing.expectEqual(visit, state.field_state.room_entries);
+    try walkTo(std.testing.allocator, &state, "world_e", 312, 496, &.{});
+    try std.testing.expectEqualStrings("world_e", currentRoomName(&state));
+}
+
+test "Tigerwolf sentinel doorway runs arrival only on its incoming cell" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    for ([_]bool{ false, true }) |from_door| {
+        var members: [battle.Party.roster_capacity]battle.Member = undefined;
+        var state = try harness.newState(&members);
+        defer state.deinitActiveModes();
+        setScenarioBit(&state, 210, 2);
+        if (from_door) {
+            setScenarioBit(&state, 210, 1);
+            try enterCallbackRoom(&state, "va9_room_0", .{ .x = 184, .y = 360 });
+            try walkTo(std.testing.allocator, &state, "va9_room_1", 184, 368, &.{});
+            try std.testing.expectEqualStrings("va9_room_1", currentRoomName(&state));
+            _ = try state.tickWithFieldEvents(.{}, .{});
+            _ = try drainFieldEvent(&state, &.{});
+            try std.testing.expect(scenarioBitSet(&state, 210, 1));
+            try std.testing.expectEqual(@as(i32, 248), state.field_state.x);
+            try std.testing.expectEqual(@as(i32, 48), state.field_state.y);
+            try walkTo(std.testing.allocator, &state, "va9_room_0", 248, 32, &.{});
+            try std.testing.expectEqualStrings("va9_room_0", currentRoomName(&state));
+        } else {
+            try enterCallbackRoom(&state, "va9_room_1", .{ .x = 376, .y = 272 });
+            _ = try state.tickWithFieldEvents(.{}, .{});
+            try walkTo(std.testing.allocator, &state, null, 384, 272, &.{});
+            _ = try state.tickWithFieldEvents(.{}, .{});
+            try std.testing.expect(!scenarioBitSet(&state, 210, 1));
+            try std.testing.expect(state.field_event == null);
+        }
+    }
 }
 
 test "canonical dragon audience checks whether Liukan is in the party" {
@@ -347,4 +404,59 @@ test "canonical Neclord paintings require the original sequence to open the pass
             try std.testing.expect(!scenarioBitSet(&state, 206, 8));
         }
     }
+}
+
+test "Dwarves' Vault guard opens the way from the world entrance" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try harness.newState(&members);
+    defer state.deinitActiveModes();
+    setScenarioBit(&state, 16, 8);
+    try enterCallbackRoom(&state, "vc3_room_0", .{ .x = 184, .y = 216 });
+    try walkTo(std.testing.allocator, &state, null, 200, 72, &.{});
+    try interactFacing(&state, .left, &.{});
+    try std.testing.expect(scenarioBitSet(&state, 16, 16));
+    try walkTo(std.testing.allocator, &state, "vc3_room_1", 184, 96, &.{});
+    try std.testing.expectEqualStrings("vc3_room_1", currentRoomName(&state));
+}
+
+test "Toran night briefing returns travelling companions to the selectable roster" {
+    var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
+    defer harness.deinit();
+    for ([_][]const u8{ "vb5c4_room_3", "vb5c4_room_7" }) |room| {
+        var members: [battle.Party.roster_capacity]battle.Member = undefined;
+        var state = try harness.newState(&members);
+        defer state.deinitActiveModes();
+        try state.joinPartyMember(state.party_catalog.?, state.party_bindings, "hix");
+        state.field_state.auxiliary_party = .{ 63, 255, 255, 255, 255, 255 };
+        setScenarioBit(&state, 31, 16);
+        try enterCallbackRoom(&state, room, .{ .x = 40, .y = 88 });
+        for (0..2) |_| {
+            _ = try state.tickWithFieldEvents(.{}, .{});
+            _ = try drainFieldEvent(&state, &.{});
+            if (scenarioBitSet(&state, 31, 32)) break;
+        }
+        try std.testing.expect(scenarioBitSet(&state, 31, 32));
+        try expectPartyOrder(&state, &.{"hero"});
+        try std.testing.expect(std.mem.indexOfScalar(u8, &state.field_state.auxiliary_party.?, 63) == null);
+    }
+}
+
+test "recruiting Hellion opens the way to the Blinking Mirror on the same visit" {
+    const allocator = std.testing.allocator;
+    var harness = try CanonicalHarness.load(allocator, std.testing.io);
+    defer harness.deinit();
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var state = try harness.newState(&members);
+    defer state.deinitActiveModes();
+    state.combat.progress.story.scenario.?.castle_tier = 2;
+    try enterCallbackRoom(&state, "vd2_room_4", .{ .x = 304, .y = 104 });
+    const visit = state.field_state.room_entries;
+    try interactFacing(&state, .up, &.{0});
+    try expectPartyOrder(&state, &.{ "hero", "hellion" });
+    try walkTo(allocator, &state, null, 328, 96, &.{});
+    try interactFacing(&state, .up, &.{});
+    try std.testing.expect(canonical_party.carriesPartyItem(&state, .blinking_mirror));
+    try std.testing.expectEqual(visit, state.field_state.room_entries);
 }

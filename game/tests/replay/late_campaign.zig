@@ -189,7 +189,6 @@ pub noinline fn playFireSpearArc(allocator: std.mem.Allocator, state: *journey.S
     const kirov_gear = [_]struct { item: field.items.Id, slot: battle.systems.EquipmentSlot }{
         .{ .item = .head_gear, .slot = .head },
         .{ .item = .ninja_suit, .slot = .body },
-        .{ .item = .silver_ring, .slot = .accessory_one },
     };
     for (kirov_gear) |gear| {
         const price = kirov_rules.offerGood(gear.item).?.price;
@@ -493,10 +492,11 @@ noinline fn playTeoRematchAndRegionE(allocator: std.mem.Allocator, state: *journ
     try interactFacing(state, .up, &.{});
     try std.testing.expectEqual(house_visit + 1, state.field_state.room_entries);
     try std.testing.expect(scenarioBitSet(state, 203, 2));
-    try walkContinuousRoute(allocator, state, &.{
-        .{ .want = null, .x = 248, .y = 264, .choices = &.{} },
-        .{ .want = null, .x = 312, .y = 72, .choices = &.{} },
-    });
+    try walkContinuousHop(allocator, state, null, 224, 256, &.{});
+    _ = try state.tickWithFieldEvents(.{}, .{});
+    _ = try drainFieldEvent(state, &.{});
+    try std.testing.expect(scenarioBitSet(state, 203, 4 | 8));
+    try walkContinuousHop(allocator, state, null, 312, 72, &.{});
     try interactFacing(state, .up, &.{});
     try std.testing.expect(scenarioBitSet(state, 203, 16));
     try walkContinuousHop(allocator, state, "ve1_room_0", 136, 424, &.{});
@@ -643,8 +643,9 @@ noinline fn playTeoRematchAndRegionE(allocator: std.mem.Allocator, state: *journ
     try walkContinuousRoute(allocator, state, &.{
         .{ .want = "world_e", .x = 344, .y = 704, .choices = &.{} },
         .{ .want = "ve6_room_0", .x = 424, .y = 624, .choices = &.{} },
-        .{ .want = null, .x = 440, .y = 136, .choices = &.{1} },
     });
+    try walkTo(allocator, state, null, 440, 136, &.{1});
+    if (state.party_selection != null) try makeRoomForRecruit(state, null);
     try drainStoryAndEvents(state, "ve3_room_1", &.{});
     try walkToNeclordTowerEntry(allocator, state);
     try solveNeclordPaintings(allocator, state);
@@ -848,13 +849,17 @@ noinline fn playDragonKnightsAndMoravia(allocator: std.mem.Allocator, state: *jo
     _ = try state.tickWithFieldEvents(.{}, .{});
     try drainStoryAndEvents(state, "vb5b4_room_3", &.{});
     try std.testing.expect(scenarioBitSet(state, 29, 2));
+    try expectPartyOrder(state, &.{"hero"});
     try walkContinuousRoute(allocator, state, &.{
         .{ .want = "vb5b4_room_1", .x = 360, .y = 272, .choices = &.{} },
         .{ .want = "vb5b4_room_0", .x = 360, .y = 128, .choices = &.{} },
         .{ .want = "vb5b4_room_2", .x = 216, .y = 56, .choices = &.{} },
         .{ .want = "vb5b3_room_0", .x = 136, .y = 224, .choices = &.{} },
-        .{ .want = null, .x = 544, .y = 424, .choices = &.{} },
     });
+    try canonical_field_input.talkToResident(allocator, state, 8, &.{});
+    _ = try state.tickWithFieldEvents(.{}, .{});
+    try finishHeadquartersPartySelectionFill(state, "tai_ho", &.{ "cleo", "hix", "tengaar", "futch" }, 6);
+    try walkContinuousHop(allocator, state, null, 544, 424, &.{});
     try interactFacing(state, .left, &.{0});
     try std.testing.expectEqualStrings("vh2_room_0", currentRoomName(state));
     try drainStoryAndEvents(state, "vd7_room_0", &.{});
@@ -918,6 +923,7 @@ noinline fn playDragonKnightsAndMoravia(allocator: std.mem.Allocator, state: *jo
         .{ .want = null, .x = 240, .y = 120, .choices = &.{} },
     });
     try interactService(state, .up);
+    try std.testing.expectEqual(@as(usize, 6), state.combat.partyCount());
     for ([_]usize{ 1, 2, 5 }) |member| {
         const inventory = &state.combat.progress.party.at(member).inventory;
         for (0..2) |_| {
@@ -949,7 +955,9 @@ noinline fn playDragonKnightsAndMoravia(allocator: std.mem.Allocator, state: *jo
         .{ .want = "ve2_room_0", .x = 272, .y = 304, .choices = &.{} },
         .{ .want = "ve2_room_1", .x = 384, .y = 432, .choices = &.{} },
     });
-    try talkToRecruit(allocator, state, 216, 96, .up, &.{}, 93); // Hugo
+    try std.testing.expect(carriesPartyItem(state, .war_scroll));
+    try canonical_field_input.talkToResident(allocator, state, 1, &.{});
+    try std.testing.expectEqual(@as(u8, 1), state.combat.progress.story.scenario.?.recruit_flags[93] & 3);
     try std.testing.expect(!carriesPartyItem(state, .war_scroll));
     try walkContinuousRoute(allocator, state, &.{
         .{ .want = "ve2_room_0", .x = 328, .y = 512, .choices = &.{} },
@@ -964,7 +972,7 @@ noinline fn playDragonKnightsAndMoravia(allocator: std.mem.Allocator, state: *jo
 
 fn buyGregminsterSupplies(allocator: std.mem.Allocator, state: *journey.State) !void {
     try attachGregminsterEarthRune(allocator, state);
-    try clearGregminsterPackSpace(state);
+    try replay_recruitment.clearPackSpace(state, state.combat.partyCount(), 5);
     try walkContinuousHop(allocator, state, "vac_room_6", 1088, 608, &.{});
     try walkContinuousHop(allocator, state, null, 408, 152, &.{});
     try interactService(state, .up);
@@ -1042,40 +1050,6 @@ fn attachGregminsterEarthRune(allocator: std.mem.Allocator, state: *journey.Stat
     try walkContinuousHop(allocator, state, "vac_room_0", 184, 240, &.{});
 }
 
-fn clearGregminsterPackSpace(state: *journey.State) !void {
-    const confirm: pause_menu.Input = .{ .field = .{ .action = true } };
-    const down: pause_menu.Input = .{ .field = .{ .menu_direction = .down } };
-    _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
-    try std.testing.expectEqual(.root, state.menu.phase);
-    while (state.menu.selected != .item) _ = try state.tickWithFieldEvents(down, .{});
-    _ = try state.tickWithFieldEvents(confirm, .{});
-    for (0..state.combat.partyCount()) |member| {
-        while (state.menu.member != member) _ = try state.tickWithFieldEvents(.{ .right = true }, .{});
-        const inventory = &state.combat.progress.party.at(member).inventory;
-        while (inventory.count() > 5) {
-            const slot = for (inventory.slots[0..inventory.count()], 0..) |entry, i| {
-                const item = entry.?.id;
-                if (item == .blinking_mirror or item == .sacrificial_buddha or state.combat.itemEquipped(member, i)) continue;
-                if (state.field_state.item_rules.?.consumable(item)) |good| {
-                    if (!good.field_usable) continue;
-                }
-                break i;
-            } else break;
-            const before = inventory.count();
-            while (state.menu.slot != slot) _ = try state.tickWithFieldEvents(down, .{});
-            _ = try state.tickWithFieldEvents(confirm, .{});
-            _ = try state.tickWithFieldEvents(.{ .field = .{ .menu_direction = .up } }, .{});
-            _ = try state.tickWithFieldEvents(confirm, .{});
-            try std.testing.expectEqual(.confirm_discard, state.menu.phase);
-            _ = try state.tickWithFieldEvents(.{ .right = true }, .{});
-            _ = try state.tickWithFieldEvents(confirm, .{});
-            try std.testing.expectEqual(before - 1, inventory.count());
-            _ = try state.tickWithFieldEvents(confirm, .{});
-        }
-    }
-    _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
-}
-
 fn restOutsideGregminster(allocator: std.mem.Allocator, state: *journey.State) !void {
     try walkContinuousRoute(allocator, state, &.{
         .{ .want = "vad_room_10", .x = 312, .y = 744, .choices = &.{} },
@@ -1144,10 +1118,13 @@ noinline fn playShasarazadeWar(allocator: std.mem.Allocator, state: *journey.Sta
     _ = try state.tickWithFieldEvents(.{}, .{});
     try drainStoryAndEvents(state, "vb5c4_room_3", &.{});
     try std.testing.expect(scenarioBitSet(state, 31, 32));
+    try expectPartyOrder(state, &.{"hero"});
     try walkContinuousRoute(allocator, state, &.{
         .{ .want = "vb5c4_room_1", .x = 360, .y = 272, .choices = &.{} },
         .{ .want = "vb5c4_room_0", .x = 360, .y = 128, .choices = &.{} },
     });
+    try openCouncilPartySelection(allocator, state, true);
+    try finishHeadquartersPartySelectionFill(state, "tai_ho", &.{ "cleo", "hix", "tengaar", "futch" }, 6);
     try walkFromExpandedCouncilToDock(allocator, state);
     try drainStoryAndEvents(state, "vb5c4_room_0", &.{});
     try drainStoryAndEvents(state, null, &.{1});

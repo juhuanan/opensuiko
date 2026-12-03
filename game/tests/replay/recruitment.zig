@@ -192,19 +192,52 @@ pub fn leaveRecruitmentSlots(allocator: std.mem.Allocator, state: *journey.State
     try finishHeadquartersPartySelection(state, null, null);
 }
 
+fn seekEnemyDrop(allocator: std.mem.Allocator, state: *journey.State, item: field.items.Id, route: [2]field.Point) !void {
+    var end: usize = 0;
+    for (0..2000) |_| {
+        if (carriesPartyItem(state, item)) return;
+        try canonical_combat.prepareWithCarriedMedicine(state, .mega_medicine);
+        try canonical_combat.prepareWithCarriedMedicine(state, .medicine);
+        const point = route[end];
+        try walkTo(allocator, state, null, point.x, point.y, &.{});
+        if (state.mode == .battle) {
+            const can_drop = found: for (0..state.combat.enemyCount()) |i| {
+                const drops = state.combat.enemy(i).drops orelse continue;
+                for (drops) |drop| if (drop.item == item) break :found true;
+            } else false;
+            try finishBattleWithInput(state, if (can_drop or !state.combat.canEscape()) .travel else .retreat);
+        } else end = 1 - end;
+    }
+    return error.RecruitmentItemNotFound;
+}
+
 pub fn recruitTeienAndAntei(allocator: std.mem.Allocator, state: *journey.State) !void {
-    try leaveRecruitmentSlots(allocator, state, 3);
+    try selectRecruitParty(allocator, state, &.{ "cleo", "tai_ho" }, 3);
     try crossToranToRegionD(allocator, state);
     try walkContinuousHop(allocator, state, "vd2_room_0", 968, 456, &.{});
     try talkToRecruit(allocator, state, 776, 72, .up, &.{0}, 66); // Eikei
     try walkContinuousHop(allocator, state, "vd2_room_4", 144, 368, &.{});
     try talkToRecruit(allocator, state, 304, 104, .up, &.{0}, 59); // Hellion
     try walkContinuousHop(allocator, state, null, 328, 96, &.{});
+    try clearPackSpace(state, 1, 8); // Keep the mirror with Hero through party changes.
     try interactFacing(state, .up, &.{}); // Blinking Mirror
-    try std.testing.expect(carriesPartyItem(state, .blinking_mirror));
+    try std.testing.expect(for (state.combat.progress.party.at(0).inventory.slots) |item| {
+        if (item != null and item.?.id == .blinking_mirror) break true;
+    } else false);
+    try walkContinuousHop(allocator, state, null, 176, 144, &.{});
+    try interactFacing(state, .up, &.{0}); // Teien inn before hunting Nightmares.
     try walkContinuousRoute(allocator, state, &.{
         .{ .want = "vd2_room_0", .x = 184, .y = 232, .choices = &.{} },
         .{ .want = "world_d", .x = 16, .y = 128, .choices = &.{} },
+    });
+    if (!carriesPartyItem(state, .opal)) {
+        try walkContinuousHop(allocator, state, "vd6_room_0", 392, 472, &.{});
+        try walkContinuousHop(allocator, state, "vd6_room_1", 312, 528, &.{});
+        try seekEnemyDrop(allocator, state, .opal, .{ .{ .x = 64, .y = 288 }, .{ .x = 416, .y = 288 } });
+        try walkContinuousHop(allocator, state, "vd6_room_0", 232, 416, &.{});
+        try walkContinuousHop(allocator, state, "world_d", 312, 720, &.{});
+    }
+    try walkContinuousRoute(allocator, state, &.{
         .{ .want = "vd1_room_0", .x = 608, .y = 408, .choices = &.{} },
         .{ .want = "vd1_room_6", .x = 544, .y = 448, .choices = &.{} },
         .{ .want = "vd1_room_7", .x = 48, .y = 80, .choices = &.{} },
@@ -277,6 +310,40 @@ pub fn teleportFromToran(allocator: std.mem.Allocator, state: *journey.State, de
     for (0..index % catalogue.rows_per_page) |_| _ = try state.tickWithFieldEvents(.{ .field = .{ .menu_direction = .down } }, .{});
     _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true } }, .{});
     try std.testing.expect(state.teleport_session == null);
+}
+
+pub fn clearPackSpace(state: *journey.State, members: usize, max_items: usize) !void {
+    const confirm: pause_menu.Input = .{ .field = .{ .action = true } };
+    const down: pause_menu.Input = .{ .field = .{ .menu_direction = .down } };
+    _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
+    try std.testing.expectEqual(.root, state.menu.phase);
+    while (state.menu.selected != .item) _ = try state.tickWithFieldEvents(down, .{});
+    _ = try state.tickWithFieldEvents(confirm, .{});
+    for (0..members) |member| {
+        while (state.menu.member != member) _ = try state.tickWithFieldEvents(.{ .right = true }, .{});
+        const inventory = &state.combat.progress.party.at(member).inventory;
+        while (inventory.count() > max_items) {
+            const slot = for (inventory.slots[0..inventory.count()], 0..) |entry, i| {
+                const item = entry.?.id;
+                if (item == .blinking_mirror or item == .sacrificial_buddha or state.combat.itemEquipped(member, i)) continue;
+                if (state.field_state.item_rules.?.consumable(item)) |good| {
+                    if (!good.field_usable) continue;
+                }
+                break i;
+            } else break;
+            const before = inventory.count();
+            while (state.menu.slot != slot) _ = try state.tickWithFieldEvents(down, .{});
+            _ = try state.tickWithFieldEvents(confirm, .{});
+            _ = try state.tickWithFieldEvents(.{ .field = .{ .menu_direction = .up } }, .{});
+            _ = try state.tickWithFieldEvents(confirm, .{});
+            try std.testing.expectEqual(.confirm_discard, state.menu.phase);
+            _ = try state.tickWithFieldEvents(.{ .right = true }, .{});
+            _ = try state.tickWithFieldEvents(confirm, .{});
+            try std.testing.expectEqual(before - 1, inventory.count());
+            _ = try state.tickWithFieldEvents(confirm, .{});
+        }
+    }
+    _ = try state.tickWithFieldEvents(.{ .menu = true }, .{});
 }
 
 fn returnToToranByMirror(allocator: std.mem.Allocator, state: *journey.State) !void {
@@ -361,7 +428,6 @@ pub fn recruitRegionB(allocator: std.mem.Allocator, state: *journey.State) !void
         .{ .want = null, .x = 168, .y = 224, .choices = &.{} },
         .{ .want = null, .x = 168, .y = 152, .choices = &.{} },
         .{ .want = null, .x = 176, .y = 152, .choices = &.{} },
-        .{ .want = null, .x = 176, .y = 120, .choices = &.{} },
         .{ .want = null, .x = 152, .y = 120, .choices = &.{} },
         .{ .want = null, .x = 152, .y = 64, .choices = &.{} },
         .{ .want = "vb3_room_13", .x = 152, .y = 56, .choices = &.{} },
@@ -412,7 +478,7 @@ fn walkFromRikonUpstairsToWorld(allocator: std.mem.Allocator, state: *journey.St
 }
 
 pub fn recruitRikon(allocator: std.mem.Allocator, state: *journey.State) !void {
-    try selectRecruitParty(allocator, state, &.{ "flik", "tai_ho" }, 2);
+    try selectRecruitParty(allocator, state, &.{ "flik", "tai_ho", "pahn" }, 2); // Pahn carries an urn for Jabba.
     try walkFromExpandedCouncilToDock(allocator, state);
     try teleportFromToran(allocator, state, "viki_destination_14"); // Rikon
     try std.testing.expect(carriesPartyItem(state, .nameless_urn));
@@ -429,8 +495,7 @@ pub fn recruitRikon(allocator: std.mem.Allocator, state: *journey.State) !void {
     try returnToToranByMirror(allocator, state);
 
     try teleportFromToran(allocator, state, "viki_destination_01"); // Kaku
-    try walkContinuousHop(allocator, state, null, 432, 192, &.{});
-    try interactFacing(state, .up, &.{});
+    try canonical_field_input.talkToResident(allocator, state, 33, &.{}); // Lotte’s cat in Kaku.
     try std.testing.expect(scenarioBitSet(state, 43, 32));
     try crossKakuToToran(allocator, state, null);
     try teleportFromToran(allocator, state, "viki_destination_14");
@@ -701,16 +766,14 @@ fn buyQuestItem(state: *journey.State, facing: field.Direction, item: field.item
 
 pub fn recruitSarah(allocator: std.mem.Allocator, state: *journey.State) !void {
     try teleportFromToran(allocator, state, "viki_destination_24"); // Kirov
-    try walkContinuousHop(allocator, state, null, 352, 296, &.{});
-    try interactFacing(state, .up, &.{0});
-    const traders = [_]struct { x: i32, y: i32, flag: u8, good: field.items.Id }{
-        .{ .x = 368, .y = 128, .flag = 2, .good = .soap },
-        .{ .x = 184, .y = 208, .flag = 4, .good = .soy_sauce },
-        .{ .x = 416, .y = 472, .flag = 8, .good = .salt },
+    try canonical_field_input.talkToResident(allocator, state, 25, &.{0});
+    const traders = [_]struct { request: u8, trade: u8, flag: u8, good: field.items.Id }{
+        .{ .request = 12, .trade = 11, .flag = 2, .good = .soap },
+        .{ .request = 16, .trade = 15, .flag = 4, .good = .soy_sauce },
+        .{ .request = 20, .trade = 19, .flag = 8, .good = .salt },
     };
     for (traders) |trader| {
-        try walkContinuousHop(allocator, state, null, trader.x, trader.y, &.{});
-        try interactFacing(state, .up, &.{});
+        try canonical_field_input.talkToResident(allocator, state, trader.request, &.{});
         try std.testing.expect(scenarioBitSet(state, 163, trader.flag));
     }
     try walkContinuousRoute(allocator, state, &.{
@@ -721,20 +784,19 @@ pub fn recruitSarah(allocator: std.mem.Allocator, state: *journey.State) !void {
     try walkContinuousRoute(allocator, state, &.{
         .{ .want = "vg1_room_0", .x = 184, .y = 240, .choices = &.{} },
         .{ .want = "vg1_room_5", .x = 248, .y = 120, .choices = &.{} },
-        .{ .want = null, .x = 320, .y = 152, .choices = &.{} },
     });
-    try interactFacing(state, .up, &.{});
+    try canonical_field_input.talkToResident(allocator, state, 6, &.{});
     try std.testing.expect(scenarioBitSet(state, 163, 16));
-    try interactFacing(state, .up, &.{});
+    try canonical_field_input.talkToResident(allocator, state, 5, &.{});
     try std.testing.expect(carriesPartyItem(state, .yardstick));
     try walkContinuousHop(allocator, state, "vg1_room_0", 184, 336, &.{});
     for (0..traders.len) |i| {
         const trader = traders[traders.len - 1 - i];
-        try walkContinuousHop(allocator, state, null, trader.x, trader.y, &.{});
-        try interactFacing(state, .up, &.{});
+        try canonical_field_input.talkToResident(allocator, state, trader.trade, &.{});
         try std.testing.expect(carriesPartyItem(state, trader.good));
     }
-    try talkToRecruit(allocator, state, 352, 296, .up, &.{}, 54);
+    try canonical_field_input.talkToResident(allocator, state, 24, &.{});
+    try std.testing.expectEqual(@as(u8, 1), state.combat.progress.story.scenario.?.recruit_flags[54] & 3);
     try walkContinuousHop(allocator, state, "world_g", 136, 48, &.{});
     try returnToToranByMirror(allocator, state);
 }
@@ -774,7 +836,8 @@ pub fn recruitZen(allocator: std.mem.Allocator, state: *journey.State) !void {
     });
     try returnToToranByMirror(allocator, state);
     try teleportFromToran(allocator, state, "viki_destination_19"); // Qlon
-    try talkToRecruit(allocator, state, 696, 128, .up, &.{}, 90);
+    try canonical_field_input.talkToResident(allocator, state, 3, &.{}); // Zen accepts the three seeds.
+    try std.testing.expectEqual(@as(u8, 1), state.combat.progress.story.scenario.?.recruit_flags[90] & 3);
     try walkContinuousHop(allocator, state, "world_e", 384, 728, &.{});
     try returnToToranByMirror(allocator, state);
 }

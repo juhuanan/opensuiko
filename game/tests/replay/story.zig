@@ -18,6 +18,7 @@ const scenarioBitSet = canonical_field_input.scenarioBitSet;
 const drainFieldEvent = canonical_field_input.drainFieldEvent;
 const walkStep = canonical_field_input.walkStep;
 const walkTo = canonical_field_input.walkTo;
+const talkToResident = canonical_field_input.talkToResident;
 const interactFacing = canonical_field_input.interactFacing;
 const stepToCoord = canonical_field_input.stepToCoord;
 const canonical_harness = @import("../canonical/harness.zig");
@@ -59,40 +60,6 @@ const restInKaku = replay_travel.restInKaku;
 const crossToranToRegionD = replay_travel.crossToranToRegionD;
 const crossToranToKaku = replay_travel.crossToranToKaku;
 const sellExcessDropsAtShop = replay_travel.sellExcessDropsAtShop;
-
-fn talkToResident(allocator: std.mem.Allocator, state: *journey.State, entity: u8) !void {
-    const rooms = state.room_battles.?;
-    const binding = rooms.bindingFor(currentRoomName(state)) orelse return error.MissingResidentBinding;
-    const program = binding.population.entities[entity].event.program_id orelse return error.MissingResidentInteraction;
-    const room = state.package.rooms[state.field_state.room];
-    const visit = rooms.settledForVisit(binding, state.field_state.room_entries) orelse return error.MissingResidentInteraction;
-    for (0..16) |_| {
-        const point = binding.interactionPosition(entity, &visit.state) orelse return error.MissingResidentInteraction;
-        for (std.enums.values(field.Direction)) |direction| {
-            const player = .{ .x = state.field_state.x, .y = state.field_state.y, .facing = direction };
-            if (!field.interactionReaches(player, state.package, point.x, point.y)) continue;
-            _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true, .direction = direction } }, .{});
-            if (state.field_event) |event| {
-                try std.testing.expectEqualStrings(program, event.session.instance.?.program_id);
-                _ = try drainFieldEvent(state, &.{});
-                return;
-            }
-        }
-        for (std.enums.values(field.Direction)) |direction| {
-            const offset = state.package.interaction_offsets[@backingInt(direction)];
-            const x = point.x - offset.x;
-            const y = point.y - offset.y;
-            const scenery = if (state.field_state.room_scenery) |*value| value else null;
-            if (!room.canStandWithScenery(scenery, x, y)) continue;
-            walkTo(allocator, state, null, x, y, &.{}) catch |err| switch (err) {
-                error.UnreachableTile => continue,
-                else => return err,
-            };
-            break;
-        }
-    }
-    return error.UnreachableResident;
-}
 
 noinline fn dumpCampaignReplayState(state: *const journey.State) void {
     const flags = &state.field_state.progress.story.scenario.?.scenario;
@@ -676,7 +643,7 @@ pub fn replayNewGameThroughCredits() !void {
     }
     try walkTo(allocator, &state, "vb1_room_0", 248, 240, &.{});
     try walkTo(allocator, &state, "vb1_room_5", 392, 144, &.{});
-    try talkToResident(allocator, &state, 5);
+    try talkToResident(allocator, &state, 5, &.{});
     try std.testing.expect(scenarioBitSet(&state, 20, 8));
     try walkTo(allocator, &state, "vb1_room_0", 208, 448, &.{});
     try walkTo(allocator, &state, null, 336, 320, &.{});
@@ -748,7 +715,7 @@ pub fn replayNewGameThroughCredits() !void {
     try std.testing.expect(scenarioBitSet(&state, 11, 64));
     try walkTo(allocator, &state, "vb2_room_5", 232, 64, &.{});
     try walkTo(allocator, &state, "vb2_room_0", 184, 240, &.{});
-    try talkToResident(allocator, &state, 21);
+    try talkToResident(allocator, &state, 21, &.{});
     try std.testing.expectEqualStrings("world_j", currentRoomName(&state));
     try std.testing.expect(state.auto_travel != null);
     for (0..400) |_| {
@@ -1163,8 +1130,8 @@ pub fn replayNewGameThroughCredits() !void {
     try walkTo(allocator, &state, "world_c", 320, 744, &.{});
     try walkThroughEncounters(allocator, &state, "vc3_room_0", 1096, 272, &.{}, .prepared_retreat);
     try std.testing.expectEqualStrings("world_c_point_2", state.field_state.worldEntry(state.package).?.id);
-    try walkTo(allocator, &state, null, 184, 88, &.{});
-    try interactFacing(&state, .up, &.{});
+    try walkTo(allocator, &state, null, 200, 72, &.{});
+    try interactFacing(&state, .left, &.{});
     try std.testing.expect(scenarioBitSet(&state, 16, 16));
     for (0..6) |_| {
         var level_sum: u32 = 0;
@@ -1803,9 +1770,13 @@ pub fn replayNewGameThroughCredits() !void {
     const expanded_rescue = std.mem.eql(u8, currentRoomName(&state), "vb5b3_room_0");
     try receivePrisonPapers(&state, .letter);
 
-    try walkTo(allocator, &state, null, if (expanded_rescue) 464 else 544, if (expanded_rescue) 160 else 288, &.{});
     for ([_][]const u8{ "kirkis", "cleo" }) |id| {
-        try interactFacing(&state, .up, &.{});
+        if (expanded_rescue) {
+            try talkToResident(allocator, &state, 8, &.{});
+        } else {
+            try walkTo(allocator, &state, null, 544, 288, &.{});
+            try interactFacing(&state, .up, &.{});
+        }
         _ = try state.tickWithFieldEvents(.{}, .{});
         try finishHeadquartersPartySelection(&state, id, null);
     }
@@ -1969,14 +1940,7 @@ pub fn replayNewGameThroughCredits() !void {
     for ([_]u8{ 35, 17 }) |character| {
         try std.testing.expect(std.mem.indexOfScalar(u8, &state.field_state.auxiliary_party.?, character) == null);
     }
-    try finishFieldOrEncountersUntilRoom(allocator, &state, &.{
-        .{ .want = "vd6_room_3", .x = 192, .y = 312 },
-        .{ .want = "vd6_room_2", .x = 232, .y = 208 },
-        .{ .want = "vd6_room_1", .x = 72, .y = 448 },
-        .{ .want = "vd6_room_0", .x = 232, .y = 416 },
-        .{ .want = "world_d", .x = 312, .y = 720 },
-    }, .prepared_retreat);
-    try crossRegionDToToran(allocator, &state);
+    try std.testing.expectEqualStrings("vb5bg_room_0", currentRoomName(&state));
     try walkFromToranDockToCouncil(allocator, &state);
     try std.testing.expect(scenarioBitSet(&state, 197, 1));
     try verifyPahnWin(allocator, &state);
