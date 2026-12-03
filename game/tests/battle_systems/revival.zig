@@ -123,14 +123,7 @@ test "Buddha waits for lethal Roc hurt and holds the ward through protector revi
     defer source.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.content.enemies = source.value.enemies;
-    const roc_encounter = for (source.value.encounters) |encounter| {
-        if (encounter.enemies.len == 1 and std.mem.eql(u8, encounter.enemies[0], "roc")) break encounter;
-    } else return error.MissingRocFixture;
-    var encounters = [_]battle.Encounter{roc_encounter};
-    combat.content.encounters = &encounters;
-    combat.content.protection = source.value.protection;
-    combat.encounter = 0;
+    try h.selectEnemyContent(&combat, source.value, .roc);
     combat.enemy_hp[0] = combat.enemy(0).max_hp;
     const timing = combat.enemy(0).ordinary_timing.?;
     combat.phase = .resolving;

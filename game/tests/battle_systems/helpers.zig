@@ -34,6 +34,24 @@ pub fn startEnemyFormation(combat: *battle.State, lead_enemy: []const u8, count:
     combat.startEncounter();
 }
 
+pub const EnemyFormation = enum { rabbit, roc };
+
+pub fn selectEnemyContent(combat: *battle.State, source: world_battle.Data, enemy: EnemyFormation) !void {
+    combat.content.enemies = source.enemies;
+    combat.content.protection = source.protection;
+    for (source.encounters, 0..) |encounter, index| {
+        const matches = switch (enemy) {
+            .rabbit => encounter.enemies.len >= 2 and std.mem.eql(u8, encounter.enemies[0], "killer_rabbit"),
+            .roc => encounter.enemies.len == 1 and std.mem.eql(u8, encounter.enemies[0], "roc"),
+        };
+        if (matches) {
+            combat.content.encounters = source.encounters[index..][0..1];
+            break;
+        }
+    } else return error.MissingSourceFormation;
+    combat.encounter = 0;
+}
+
 pub fn spellIndex(systems: rules.Systems, id: []const u8) !usize {
     for (systems.spells, 0..) |spell, i| if (std.mem.eql(u8, spell.id, id)) return i;
     return error.MissingSpell;

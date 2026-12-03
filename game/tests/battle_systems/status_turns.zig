@@ -301,22 +301,18 @@ test "Roc source contact accepts sleep and protection without curing a surviving
     defer source.deinit();
     const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_roc_art.json"));
     defer art.deinit();
-    const encounter = for (source.value.encounters) |entry| {
-        if (entry.enemies.len == 1 and std.mem.eql(u8, entry.enemies[0], "roc")) break entry;
-    } else return error.MissingRocFixture;
-    var encounters = [_]battle.Encounter{encounter};
-    for (0..8) |scenario| {
-        const mode = scenario % 4;
-        const sleeping = mode != 1;
-        const protected = mode == 1 or mode == 2;
+    const Case = struct { sleeping: bool = true, protected: bool = false, poisoned: bool = false, lethal: bool = false };
+    for ([_]bool{ false, true }) |with_art| for ([_]Case{
+        .{},
+        .{ .sleeping = false, .protected = true },
+        .{ .protected = true, .poisoned = true },
+        .{ .lethal = true },
+    }) |case| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         combat.integration = .{ .host = host };
-        combat.content.enemies = source.value.enemies;
-        combat.content.encounters = &encounters;
-        combat.content.protection = source.value.protection;
-        if (scenario >= 4) combat.content.world_art = art.value;
-        combat.encounter = 0;
+        try h.selectEnemyContent(&combat, source.value, .roc);
+        if (with_art) combat.content.world_art = art.value;
         combat.startEncounter();
         combat.active = null;
         combat.phase = .resolving;
@@ -331,10 +327,10 @@ test "Roc source contact accepts sleep and protection without curing a surviving
             combat.progress.party.at(member).status = .unconscious;
         }
         combat.progress.party.at(0).max_hp = 1000;
-        combat.progress.party.at(0).hp = if (mode == 3) 1 else 1000;
-        combat.progress.party.at(0).status = if (mode == 2) .poisoned else .healthy;
-        combat.asleep[0] = @intFromBool(sleeping);
-        combat.protection[0] = if (protected) 2 else 0;
+        combat.progress.party.at(0).hp = if (case.lethal) 1 else 1000;
+        combat.progress.party.at(0).status = if (case.poisoned) .poisoned else .healthy;
+        combat.asleep[0] = @intFromBool(case.sleeping);
+        combat.protection[0] = if (case.protected) 2 else 0;
         const hp = combat.hp(0);
         var draws = rules.Draws{ .values = &.{ 51, 0, 51 } };
         var contact = false;
@@ -359,12 +355,12 @@ test "Roc source contact accepts sleep and protection without curing a surviving
             if (!contact and draws.cursor == 3) {
                 contact = true;
                 try std.testing.expectEqual(combat.enemy(0).ordinary_timing.?.impact_tick, combat.effectTicks());
-                if (protected) try std.testing.expectEqual(hp, combat.hp(0)) else try std.testing.expect(combat.hp(0) < hp);
-                try std.testing.expectEqual(@as(u8, @intFromBool(sleeping)), combat.asleep[0]);
+                if (case.protected) try std.testing.expectEqual(hp, combat.hp(0)) else try std.testing.expect(combat.hp(0) < hp);
+                try std.testing.expectEqual(@as(u8, @intFromBool(case.sleeping)), combat.asleep[0]);
             }
-            if (contact and mode != 3) {
-                try std.testing.expectEqual(@as(u8, @intFromBool(sleeping)), combat.asleep[0]);
-                if (mode == 2) try std.testing.expectEqual(field.game_state.Status.poisoned, combat.progress.party.at(0).status);
+            if (contact and !case.lethal) {
+                try std.testing.expectEqual(@as(u8, @intFromBool(case.sleeping)), combat.asleep[0]);
+                if (case.poisoned) try std.testing.expectEqual(field.game_state.Status.poisoned, combat.progress.party.at(0).status);
             }
             if (contact and combat.active == null) {
                 returned = true;
@@ -373,10 +369,10 @@ test "Roc source contact accepts sleep and protection without curing a surviving
         }
         try std.testing.expect(contact and returned and rollback);
         try std.testing.expectEqual(@as(usize, 3), draws.cursor);
-        if (mode == 3) {
+        if (case.lethal) {
             try std.testing.expectEqual(@as(u16, 0), combat.hp(0));
             try std.testing.expectEqual(@as(u8, 0), combat.asleep[0]);
             try std.testing.expectEqual(field.game_state.Status.unconscious, combat.progress.party.at(0).status);
         }
-    }
+    };
 }

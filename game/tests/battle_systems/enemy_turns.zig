@@ -8,6 +8,20 @@ const battle_systems = h.battle_systems;
 const world_battle = h.world_battle;
 const sourceRoundBoundary = h.sourceRoundBoundary;
 
+fn enemyTurn(fixture: *const Fixture, members: *[6]battle.Member, source: world_battle.Data, enemy: h.EnemyFormation) !battle.State {
+    var combat = try battle.State.init(fixture.view, fixture.items.value, members, 17);
+    try h.selectEnemyContent(&combat, source, enemy);
+    combat.startEncounter();
+    combat.phase = .resolving;
+    if (enemy == .roc) {
+        const owner = combat.partyCount();
+        combat.acted = @splat(true);
+        combat.acted[owner] = false;
+        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner };
+    }
+    return combat;
+}
+
 test "Legacy archer waits for pending front knockouts without target draws" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
@@ -48,18 +62,8 @@ test "Rabbit live and shared decisions agree on source projectile target boundar
     defer effects.deinit();
     const policies = try @import("campaign_policies").enemy_policy.load(allocator);
     defer policies.deinit();
-    const rabbit_encounter = for (source.value.encounters) |encounter| {
-        if (encounter.enemies.len >= 2 and std.mem.eql(u8, encounter.enemies[0], "killer_rabbit")) break encounter;
-    } else return error.MissingRabbitFixture;
-    var encounters = [_]battle.Encounter{rabbit_encounter};
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.content.enemies = source.value.enemies;
-    combat.content.encounters = &encounters;
-    combat.content.protection = source.value.protection;
-    combat.encounter = 0;
-    combat.startEncounter();
-    combat.phase = .resolving;
+    var combat = try enemyTurn(&fixture, &members, source.value, .rabbit);
     const owner = combat.partyCount();
     var rows: [6]battle_systems.enemy.PartyRow = undefined;
     for (&rows, 0..) |*row, slot| row.* = .{ .slot = @intCast(slot), .front = combat.partyRow(slot) == .front, .active = true, .locked = false };
@@ -86,19 +90,8 @@ test "Rabbit checks locked projectile and ordinary targets before drawing" {
     defer fixture.deinit();
     const source = try world_battle.load(allocator, world_battle.zon);
     defer source.deinit();
-    const rabbit_encounter = for (source.value.encounters) |encounter| {
-        if (encounter.enemies.len >= 2 and std.mem.eql(u8, encounter.enemies[0], "killer_rabbit")) break encounter;
-    } else return error.MissingRabbitFixture;
-    var encounters = [_]battle.Encounter{rabbit_encounter};
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.content.enemies = source.value.enemies;
-    combat.content.encounters = &encounters;
-    combat.content.protection = source.value.protection;
-    combat.encounter = 0;
-    combat.startEncounter();
-    combat.active = null;
-    combat.phase = .resolving;
+    var combat = try enemyTurn(&fixture, &members, source.value, .rabbit);
     const owner = combat.partyCount();
     combat.front_projectiles[0] = .{ .actor = owner + 1, .target = 0 };
     // Projectile chooses locked Hero, then ordinary fallback skips Hero and selects Gremio.
@@ -116,19 +109,10 @@ test "Rabbit retries locked and pending-knockout fronts without target draws" {
     defer fixture.deinit();
     const source = try world_battle.load(allocator, world_battle.zon);
     defer source.deinit();
-    const rabbit_encounter = for (source.value.encounters) |encounter| {
-        if (encounter.enemies.len >= 2 and std.mem.eql(u8, encounter.enemies[0], "killer_rabbit")) break encounter;
-    } else return error.MissingRabbitFixture;
-    var encounters = [_]battle.Encounter{rabbit_encounter};
     for ([_]enum { locked, pending_knockout, inactive }{ .locked, .pending_knockout, .inactive }) |case| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.content.enemies = source.value.enemies;
-        combat.content.encounters = &encounters;
-        combat.encounter = 0;
-        combat.startEncounter();
-        combat.active = null;
-        combat.phase = .resolving;
+        var combat = try enemyTurn(&fixture, &members, source.value, .rabbit);
+        combat.content.protection = fixture.view.protection;
         const owner = combat.partyCount();
         for (1..combat.partyCount()) |member| if (combat.partyRow(member) == .front) {
             combat.progress.party.at(member).hp = 0;
@@ -167,24 +151,10 @@ test "Roc skips its turn when no living front target remains" {
     defer fixture.deinit();
     const source = try world_battle.load(allocator, world_battle.zon);
     defer source.deinit();
-    const roc_encounter = for (source.value.encounters) |encounter| {
-        if (encounter.enemies.len == 1 and std.mem.eql(u8, encounter.enemies[0], "roc")) break encounter;
-    } else return error.MissingRocFixture;
-    var encounters = [_]battle.Encounter{roc_encounter};
     for ([_]bool{ false, true }) |party_defeated| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.content.enemies = source.value.enemies;
-        combat.content.encounters = &encounters;
-        combat.content.protection = source.value.protection;
-        combat.encounter = 0;
-        combat.startEncounter();
-        combat.active = null;
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
+        var combat = try enemyTurn(&fixture, &members, source.value, .roc);
         const owner = combat.partyCount();
-        combat.acted[owner] = false;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner };
         for (0..combat.partyCount()) |member| if (combat.partyRow(member) == .front or party_defeated) {
             combat.progress.party.at(member).hp = 0;
             combat.progress.party.at(member).status = .unconscious;
@@ -209,40 +179,30 @@ test "Roc retries a locked or RNG-rejected front target without another priority
     defer fixture.deinit();
     const source = try world_battle.load(allocator, world_battle.zon);
     defer source.deinit();
-    const roc_encounter = for (source.value.encounters) |encounter| {
-        if (encounter.enemies.len == 1 and std.mem.eql(u8, encounter.enemies[0], "roc")) break encounter;
-    } else return error.MissingRocFixture;
-    var encounters = [_]battle.Encounter{roc_encounter};
-    for ([_]bool{ false, true }) |locked| {
+    const Case = struct { locked: bool, rolls: []const u15, draws_before_retry: usize };
+    for ([_]Case{
+        .{ .locked = false, .rolls = &.{ 50, 51, 0 }, .draws_before_retry = 1 },
+        .{ .locked = true, .rolls = &.{ 51, 0 }, .draws_before_retry = 0 },
+    }) |case| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.content.enemies = source.value.enemies;
-        combat.content.encounters = &encounters;
-        combat.content.protection = source.value.protection;
-        combat.encounter = 0;
-        combat.startEncounter();
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
+        var combat = try enemyTurn(&fixture, &members, source.value, .roc);
         const owner = combat.partyCount();
-        combat.acted[owner] = false;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner };
         for (1..combat.partyCount()) |member| {
             combat.progress.party.at(member).hp = 0;
             combat.progress.party.at(member).status = .unconscious;
         }
-        combat.active = if (locked) .{ .actor = 0, .target = 0, .kind = .defend } else null;
-        const values = [_]u15{ 50, 51, 0 };
-        var draws = rules.Draws{ .values = if (locked) values[1..] else &values };
+        combat.active = if (case.locked) .{ .actor = 0, .target = 0, .kind = .defend } else null;
+        var draws = rules.Draws{ .values = case.rolls };
         combat.replay_draws = &draws;
         combat.rocDecision(owner);
-        try std.testing.expectEqual(if (locked) @as(?usize, null) else owner, combat.pending_enemy_actor);
+        try std.testing.expectEqual(if (case.locked) @as(?usize, null) else owner, combat.pending_enemy_actor);
         try std.testing.expect(!combat.acted[owner] and combat.coordinator.?.stage == .dispatch);
-        try std.testing.expectEqual(@as(usize, if (locked) 0 else 1), draws.cursor);
+        try std.testing.expectEqual(case.draws_before_retry, draws.cursor);
         combat.active = null;
         combat.rocDecision(owner);
         try std.testing.expect(combat.pending_enemy_actor == null and combat.acted[owner]);
         try std.testing.expect(combat.active.?.kind == .attack and combat.active.?.target == 0);
-        try std.testing.expectEqual(@as(usize, if (locked) 2 else 3), draws.cursor);
+        try std.testing.expectEqual(case.rolls.len, draws.cursor);
     }
 }
 
@@ -251,22 +211,9 @@ test "Roc waits while an active target reaction advances and then attacks" {
     defer fixture.deinit();
     const source = try world_battle.load(allocator, world_battle.zon);
     defer source.deinit();
-    const roc_encounter = for (source.value.encounters) |encounter| {
-        if (encounter.enemies.len == 1 and std.mem.eql(u8, encounter.enemies[0], "roc")) break encounter;
-    } else return error.MissingRocFixture;
-    var encounters = [_]battle.Encounter{roc_encounter};
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.content.enemies = source.value.enemies;
-    combat.content.encounters = &encounters;
-    combat.content.protection = source.value.protection;
-    combat.encounter = 0;
-    combat.startEncounter();
-    combat.phase = .resolving;
-    combat.acted = @splat(true);
+    var combat = try enemyTurn(&fixture, &members, source.value, .roc);
     const owner = combat.partyCount();
-    combat.acted[owner] = false;
-    combat.coordinator = .{ .stage = .dispatch, .current_actor = owner };
     for (1..combat.partyCount()) |member| {
         combat.progress.party.at(member).hp = 0;
         combat.progress.party.at(member).status = .unconscious;
@@ -291,24 +238,10 @@ test "Roc waits for a front knockout to settle or revive before deciding its tar
     defer fixture.deinit();
     const source = try world_battle.load(allocator, world_battle.zon);
     defer source.deinit();
-    const roc_encounter = for (source.value.encounters) |encounter| {
-        if (encounter.enemies.len == 1 and std.mem.eql(u8, encounter.enemies[0], "roc")) break encounter;
-    } else return error.MissingRocFixture;
-    var encounters = [_]battle.Encounter{roc_encounter};
     for ([_]bool{ false, true }) |revives| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.content.enemies = source.value.enemies;
-        combat.content.encounters = &encounters;
-        combat.content.protection = source.value.protection;
-        combat.encounter = 0;
-        combat.startEncounter();
-        combat.active = null;
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
+        var combat = try enemyTurn(&fixture, &members, source.value, .roc);
         const owner = combat.partyCount();
-        combat.acted[owner] = false;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner };
         for (0..combat.partyCount()) |member| if (member != 3) {
             combat.progress.party.at(member).hp = 0;
             combat.progress.party.at(member).status = .unconscious;
