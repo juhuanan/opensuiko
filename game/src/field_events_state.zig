@@ -136,15 +136,33 @@ pub const Session = struct {
     blocker: ?Blocker = null,
 
     pub fn jsonStringify(self: Session, writer: anytype) !void {
-        var stored: StoredSession = undefined;
+        const version: u8 = inline for (14..23) |v| {
+            if (std.mem.eql(u8, self.schema, comptime std.fmt.comptimePrint("suikoden-field-event/{d}", .{v}))) break v;
+        } else 0;
+        try writer.beginObject();
         inline for (comptime std.meta.fieldNames(StoredSession)) |name| {
-            if (comptime std.mem.eql(u8, name, "instance")) {
-                stored.instance = if (self.instance != null) StoredInstance.from(&self.instance.?) else null;
-            } else if (comptime std.mem.eql(u8, name, "ordinary_actors")) {
-                stored.ordinary_actors = if (self.ordinary_actors) |*actors| actors.stored() else null;
-            } else @field(stored, name) = @field(self, name);
+            const field_tag = comptime @field(std.meta.FieldEnum(StoredSession), name);
+            const emit = switch (field_tag) {
+                .construction_ground_identity => version >= 16,
+                .camera_push, .field_effect, .scripted_camera, .wheel_graphics => @field(self, name) != null,
+                .completed_event => version == 17,
+                .reconstruction => version == 18,
+                .position_history => version == 15 or version == 17,
+                .audio_identity, .audio_cached_command, .area_command, .audio_request => version == 14,
+                .room2_descriptor => version == 22,
+                .retained_selection => version >= 21,
+                else => true,
+            };
+            if (emit) {
+                try writer.objectField(name);
+                switch (field_tag) {
+                    .instance => try writer.write(if (self.instance) |*instance| StoredInstance.from(instance) else null),
+                    .ordinary_actors => try writer.write(if (self.ordinary_actors) |*actors| actors.stored() else null),
+                    else => try writer.write(@field(self, name)),
+                }
+            }
         }
-        try writer.write(stored);
+        try writer.endObject();
     }
     pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Session {
         return (try std.json.innerParse(StoredSession, allocator, source, options)).restore() catch return error.UnexpectedToken;
