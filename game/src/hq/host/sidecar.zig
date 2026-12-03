@@ -1,50 +1,10 @@
 const std = @import("std");
-const owner_state = @import("owner_state_hq");
 const hq_host = @import("../host.zig");
 const roster_mod = @import("../roster/root.zig");
 const tablet_mod = @import("../tablet/root.zig");
 const mode_results = @import("campaign_policies").mode_result_host;
 
 const Host = hq_host.Host;
-
-fn copyFields(comptime Target: type, source: anytype) Target {
-    var out: Target = undefined;
-    inline for (@typeInfo(Target).@"struct".fields) |field| {
-        @field(out, field.name) = @field(source, field.name);
-    }
-    return out;
-}
-
-/// The caller owns `roster_json`; the world-session capture passes its own
-/// arena so the sidecar never leaks into the session allocator.
-pub fn captureOwnerState(self: *Host, allocator: std.mem.Allocator) !owner_state.HqState {
-    const snapshot = try capture(self, allocator);
-    return .{
-        .content_sha256 = snapshot.content_sha256,
-        .recruit = snapshot.recruit,
-        .roster_json = snapshot.roster_json,
-        .tablet = if (snapshot.tablet) |tablet| copyFields(owner_state.Tablet, tablet) else null,
-        .mode = copyFields(owner_state.ModeFacts, snapshot.mode),
-        .screen = @fromBackingInt(@intCast(@backingInt(snapshot.screen))),
-        .room = snapshot.room,
-        .cursor = snapshot.cursor,
-        .revision = snapshot.revision,
-    };
-}
-
-pub fn applyOwnerState(self: *Host, state: owner_state.HqState) !void {
-    try restore(self, .{
-        .content_sha256 = state.content_sha256,
-        .recruit = state.recruit,
-        .roster_json = state.roster_json,
-        .tablet = if (state.tablet) |tablet| copyFields(tablet_mod.Snapshot, tablet) else null,
-        .mode = copyFields(hq_host.ModeFacts, state.mode),
-        .screen = @fromBackingInt(@intCast(@backingInt(state.screen))),
-        .room = state.room,
-        .cursor = state.cursor,
-        .revision = state.revision,
-    });
-}
 
 pub fn capture(self: *Host, allocator: std.mem.Allocator) !hq_host.Snapshot {
     const roster_bytes = try self.roster.save(allocator);

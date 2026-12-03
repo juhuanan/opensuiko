@@ -31,16 +31,20 @@ pub const Tablet = struct {
     scroll_target: i16,
     checksum: u32,
 };
-pub const HqState = struct {
-    schema: []const u8 = sidecar_schema,
-    version: u8 = sidecar_version,
-    content_sha256: []const u8 = "",
-    recruit: [flag_slots]u8 = @splat(0),
-    roster_json: []const u8 = "",
-    tablet: ?Tablet = null,
-    mode: ModeFacts = .{},
-    screen: Screen = .field,
-    room: u8 = 0,
-    cursor: u8 = 0,
-    revision: u64 = 0,
-};
+pub const HqState = Sidecar(Tablet);
+
+pub fn Sidecar(comptime TabletSnapshot: type) type {
+    return struct {
+        schema: []const u8 = sidecar_schema,
+        version: u8 = sidecar_version,
+        content_sha256: []const u8 = "",
+        recruit: [flag_slots]u8 = @splat(0),
+        roster_json: []const u8 = "",
+        tablet: ?TabletSnapshot = null,
+        mode: ModeFacts = .{},
+        screen: Screen = .field,
+        room: u8 = 0,
+        cursor: u8 = 0,
+        revision: u64 = 0,
+    };
+}

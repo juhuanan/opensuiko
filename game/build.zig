@@ -387,7 +387,6 @@ pub fn build(b: *std.Build) !void {
         .{ "journey_boot", "src/journey_boot.zig", &.{ "field", "battle", "engine", "journey", "journey_content", "new_game", "party_content", "package_host", "save_file", "audio_route", "field_audio" } },
         .{ "journey_persistence", "src/journey_persistence.zig", &.{ "engine", "pause_menu" } },
         .{ "journey_frame", "src/journey_frame.zig", &.{ "journey_clock", "journey_content", "field", "battle", "pause_menu", "raylib", "raylib_app", "platform_recovery", "journey_persistence", "journey", "journey_boot", "game", "audio_route", "ui", "menu_layout", "battle_camera", "world_view", "world", "war_content", "war_view", "war_view_platform", "war_audio_platform", "settings_platform", "war_manifest_data", "endings", "zon_load" } },
-        .{ "hq_session", "src/hq_session.zig", &.{ "hq", "journey" } },
         .{ "campaign", "src/campaign/root.zig", &.{ "zon_load", "campaign_content_zon", "opening_ledger", "middle_assets", "journey" } },
     };
     for (top_modules) |spec| r.add(spec[0], spec[1], spec[2]);
@@ -708,8 +707,9 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/ending_source.zig",
     }, &.{}, false);
     compiler_tests.dependOn(ui_media_tests);
-    _ = r.addTest(b.step("test-hq-launch", "Check the production HQ context entry point"), "tests/hq/launch.zig", &.{"hq"}, false);
-    _ = r.addTest(b.step("test-hq-session", "Check the production HQ constructor"), "tests/hq/session.zig", &.{"hq_session"}, false);
+    const hq_launch_test = b.step("test-hq-launch", "Check the production HQ context entry point");
+    _ = r.addTest(hq_launch_test, "tests/hq/launch.zig", &.{"hq"}, false);
+    b.step("test-hq-session", "Check the production HQ constructor").dependOn(hq_launch_test);
 
     const canonical_test_deps: []const []const u8 = &.{ "battle", "event_runtime", "field", "field_actors", "field_dialogue", "field_events", "journey", "journey_boot", "journey_content", "opening_data", "party_content", "party_data", "party_session", "pause_menu", "zon_load" };
     r.addTests(campaign_test, &.{
@@ -747,7 +747,7 @@ pub fn build(b: *std.Build) !void {
         "tests/battle_systems_unites.zig",
     }, battle_system_test_deps, true);
     _ = r.addTest(campaign_test, "tests/combat_systems_suite.zig", &.{ "reference_fixtures", "combat_systems", "combat_systems_data", "battle", "battle_rules", "field", "zon_load" }, true);
-    _ = r.addTest(campaign_test, "tests/hq_suite.zig", &.{ "reference_fixtures", "hq", "hq_data", "event_runtime", "scene_population", "battle", "field", "party_session", "optional_game_contracts", "hq_session", "zon_load" }, true);
+    _ = r.addTest(campaign_test, "tests/hq_suite.zig", &.{ "reference_fixtures", "hq", "hq_data", "event_runtime", "scene_population", "battle", "field", "party_session", "optional_game_contracts", "zon_load" }, true);
     _ = r.addTest(campaign_test, "tests/package_host_suite.zig", &.{ "reference_fixtures", "zon_load", "world_graph", "package_host", "package_host_data", "platform_recovery", "pause_menu", "field", "hq", "hq_data", "opening_data" }, true);
     _ = r.addTest(campaign_test, "tests/endings.zig", &.{ "endings", "ending_data", "zon_load" }, true);
     _ = r.addTest(campaign_test, "tests/campaign_status.zig", &.{"campaign"}, false);

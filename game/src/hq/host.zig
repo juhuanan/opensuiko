@@ -50,19 +50,19 @@ const roster_data = hq_assets.roster;
 const services_data = hq_assets.service_callers;
 
 pub const schema = "suikoden-hq/1";
-pub const sidecar_schema = "suikoden-hq-sidecar/1";
-pub const sidecar_version: u8 = 1;
+pub const sidecar_schema = owner_state.sidecar_schema;
+pub const sidecar_version = owner_state.sidecar_version;
 pub const max_interactions = 64;
 pub const max_rooms = 64;
 pub const max_actors = 512;
 pub const max_service_ops = 8;
-pub const flag_slots: usize = 108;
+pub const flag_slots: usize = owner_state.flag_slots;
 pub const identity_slots: usize = 108;
 
 pub const story_castle_index: u8 = 15;
 pub const story_castle_mask: u8 = 0x02;
 
-pub const Screen = enum { field, party, service, tablet, mode, recruit };
+pub const Screen = owner_state.Screen;
 pub const Intent = enum { up, down, left, right, confirm, cancel };
 
 /// A non-canonical entry must be requested explicitly.  `canonical` is refused
@@ -104,16 +104,7 @@ pub const ModeReceipt = struct { receipt: u64, money: u32 };
 /// The durable optional-game projection.  The shared store is built
 /// from these facts for one transaction and written back after publication, so
 /// there is exactly one stored mode-result owner.
-pub const ModeFacts = struct {
-    net: i32 = 0,
-    status: [16]u8 = @splat(0),
-    retained: u32 = 0,
-    best: [4]u32 = @splat(0),
-    draws_cursor: u64 = 0,
-    draws_bios: ?u32 = null,
-    receipts: [4]u64 = @splat(0),
-    revision: u64 = 0,
-};
+pub const ModeFacts = owner_state.ModeFacts;
 
 /// The optional-game seam.  The core host never imports the optional-game module, so
 /// this file compiles from this checkout alone; `mode.zig` supplies the driver
@@ -127,19 +118,7 @@ pub const ModeDriver = struct {
     finish: *const fn (*anyopaque) anyerror!void,
 };
 
-pub const Snapshot = struct {
-    schema: []const u8 = sidecar_schema,
-    version: u8 = sidecar_version,
-    content_sha256: []const u8 = "",
-    recruit: [flag_slots]u8 = @splat(0),
-    roster_json: []const u8 = "",
-    tablet: ?tablet_mod.Snapshot = null,
-    mode: ModeFacts = .{},
-    screen: Screen = .field,
-    room: u8 = 0,
-    cursor: u8 = 0,
-    revision: u64 = 0,
-};
+pub const Snapshot = owner_state.Sidecar(tablet_mod.Snapshot);
 
 pub const Host = struct {
     allocator: std.mem.Allocator,
@@ -552,21 +531,8 @@ pub const Host = struct {
 
     // -- durable sidecar ----------------------------------------------------
 
-    pub fn captureOwnerState(self: *Host, allocator: std.mem.Allocator) !owner_state.HqState {
-        return sidecar_host.captureOwnerState(self, allocator);
-    }
-
-    pub fn applyOwnerState(self: *Host, state: owner_state.HqState) !void {
-        return sidecar_host.applyOwnerState(self, state);
-    }
-
-    pub fn capture(self: *Host, allocator: std.mem.Allocator) !Snapshot {
-        return sidecar_host.capture(self, allocator);
-    }
-
-    pub fn restore(self: *Host, snapshot: Snapshot) !void {
-        return sidecar_host.restore(self, snapshot);
-    }
+    pub const capture = sidecar_host.capture;
+    pub const restore = sidecar_host.restore;
 
     // -- diagnostics --------------------------------------------------------
 

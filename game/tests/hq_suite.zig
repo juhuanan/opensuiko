@@ -10,5 +10,4 @@ comptime {
     _ = @import("hq/optional_games.zig");
     _ = @import("hq/host.zig");
     _ = @import("hq/launch.zig");
-    _ = @import("hq/session.zig");
 }

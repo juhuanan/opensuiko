@@ -33,8 +33,8 @@ pub const Departure = struct {
     source: []const u8,
 };
 pub const MemberState = struct {
-    presence: Presence = .reserve,
-    loaded: bool = false,
+    presence: Presence,
+    loaded: bool,
     departure: ?Departure = null,
     /// HP held before a knockout.  Knockout writes HP0 to the canonical
     /// record; this sidecar value lets a revive restore the member without
@@ -66,7 +66,7 @@ pub const Journal = struct {
 
 pub const Roster = struct {
     snapshot: party.Snapshot,
-    states: [max_members]MemberState = @splat(.{}),
+    states: [max_members]MemberState = @splat(.{ .presence = .reserve, .loaded = false }),
     noncombatants: [max_noncombatants]?NoncombatantState = @splat(null),
     source_digest: [32]u8,
     revision: u64 = 0,
@@ -528,46 +528,31 @@ pub const Roster = struct {
     // Bounded save/restore.  The canonical snapshot is carried verbatim; the
     // sidecar adds only the presence/loaded/departure ledger.
     // ------------------------------------------------------------------
-    const PersistedDeparture = struct { kind: LeaveKind, return_order: u8, source: []const u8 };
-    const PersistedState = struct { presence: Presence, loaded: bool, departure: ?PersistedDeparture = null, revive_hp: ?u16 = null };
     const Persisted = struct {
         schema: []const u8 = save_schema,
         source_digest: [64]u8,
         revision: u64,
         last_receipt: ?u64 = null,
         snapshot: party.Snapshot,
-        states: [max_members]PersistedState,
+        states: [max_members]MemberState,
         noncombatants: [max_noncombatants]?NoncombatantState,
     };
 
     pub fn save(self: *const Roster, allocator: std.mem.Allocator) ![]u8 {
         const hex = std.fmt.bytesToHex(self.source_digest, .lower);
-        var persisted = Persisted{
+        return zon_load.stringifyAlloc(allocator, Persisted{
             .source_digest = hex,
             .revision = self.revision,
             .last_receipt = self.last_receipt,
             .snapshot = self.snapshot,
-            .states = undefined,
+            .states = self.states,
             .noncombatants = self.noncombatants,
-        };
-        for (self.states, 0..) |state, i| {
-            persisted.states[i] = .{
-                .presence = state.presence,
-                .loaded = state.loaded,
-                .departure = if (state.departure) |departure| .{
-                    .kind = departure.kind,
-                    .return_order = departure.return_order,
-                    .source = departure.source,
-                } else null,
-                .revive_hp = state.revive_hp,
-            };
-        }
-        return std.json.Stringify.valueAlloc(allocator, persisted, .{});
+        });
     }
 
     pub fn restore(allocator: std.mem.Allocator, packet: source.Packet, bytes: []const u8) !Roster {
         if (bytes.len > max_save_bytes) return error.SaveTooLarge;
-        const parsed = try zon_load.parseAnyWireLeaky(Persisted, allocator, allocator, bytes, .{ .ignore_unknown_fields = true });
+        const parsed = try zon_load.parseAnyWireLeaky(Persisted, allocator, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false });
         if (!std.mem.eql(u8, parsed.schema, save_schema)) return error.InvalidSave;
         const expected = std.fmt.bytesToHex(source.digest(packet), .lower);
         if (!std.mem.eql(u8, &parsed.source_digest, &expected)) return error.InvalidSave;
@@ -576,20 +561,9 @@ pub const Roster = struct {
             .source_digest = source.digest(packet),
             .revision = parsed.revision,
             .last_receipt = parsed.last_receipt,
+            .states = parsed.states,
+            .noncombatants = parsed.noncombatants,
         };
-        for (parsed.states, 0..) |state, i| {
-            result.states[i] = .{
-                .presence = state.presence,
-                .loaded = state.loaded,
-                .departure = if (state.departure) |departure| .{
-                    .kind = departure.kind,
-                    .return_order = departure.return_order,
-                    .source = departure.source,
-                } else null,
-                .revive_hp = state.revive_hp,
-            };
-        }
-        result.noncombatants = parsed.noncombatants;
         try result.validate(packet);
         return result;
     }

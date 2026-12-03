@@ -334,36 +334,25 @@ test "save tampering and invalid packets are refused" {
     const fixture = try makeFixture(p, 6, p.profiles.len);
     const value = try roster.Roster.init(p, fixture.snapshot, &fixture.noncombatants);
     const bytes = try value.save(arena.allocator());
-    var failed = false;
-    _ = roster.Roster.restore(arena.allocator(), p, bytes[0 .. bytes.len / 2]) catch {
-        failed = true;
+    try std.testing.expectError(error.ParseZon, roster.Roster.restore(arena.allocator(), p, bytes[0 .. bytes.len / 2]));
+    try std.testing.expectError(error.InvalidWireDocumentPrefix, roster.Roster.restore(arena.allocator(), p, "invalid"));
+
+    const legacy = .{
+        .schema = @as([]const u8, roster.save_schema),
+        .source_digest = std.fmt.bytesToHex(value.source_digest, .lower),
+        .revision = value.revision,
+        .snapshot = value.snapshot,
+        .states = value.states,
+        .noncombatants = value.noncombatants,
     };
-    try std.testing.expect(failed);
-    // Malformed JSON is refused regardless of fixture length.
-    const copy = try arena.allocator().dupe(u8, bytes);
-    copy[0] ^= 0x40;
-    _ = roster.Roster.restore(arena.allocator(), p, copy) catch {
-        failed = true;
-    };
-    try std.testing.expect(failed);
-    // A tampered schema header is refused.
-    const schema_offset = std.mem.indexOf(u8, bytes, "\"schema\"").?;
-    const schema_colon = std.mem.indexOfScalarPos(u8, bytes, schema_offset, ':').?;
-    const schema_quote = std.mem.indexOfScalarPos(u8, bytes, schema_colon, '"').?;
-    try std.testing.expect(schema_quote + 2 < bytes.len);
-    const bad_schema = try arena.allocator().dupe(u8, bytes);
-    bad_schema[schema_quote + 1] = if (bad_schema[schema_quote + 1] == 'x') 'y' else 'x';
+    const saved = try std.json.Stringify.valueAlloc(arena.allocator(), legacy, .{});
+    const restored = try roster.Roster.restore(arena.allocator(), p, saved);
+    try std.testing.expectEqualDeep(value, restored);
+
+    const bad_schema = try std.mem.replaceOwned(u8, arena.allocator(), saved, roster.save_schema, "unknown");
     try std.testing.expectError(error.InvalidSave, roster.Roster.restore(arena.allocator(), p, bad_schema));
-    // A structurally valid save with a different packet digest is refused.
-    failed = false;
-    const digest_offset = std.mem.indexOf(u8, bytes, "source_digest").?;
-    const colon = std.mem.indexOfScalarPos(u8, bytes, digest_offset, ':').?;
-    const quote = std.mem.indexOfScalarPos(u8, bytes, colon, '"').?;
-    try std.testing.expect(quote + 2 < bytes.len);
-    const tampered = try arena.allocator().dupe(u8, bytes);
-    tampered[quote + 1] = if (tampered[quote + 1] == 'a') 'b' else 'a';
-    _ = roster.Roster.restore(arena.allocator(), p, tampered) catch {
-        failed = true;
-    };
-    try std.testing.expect(failed);
+    var stale = value;
+    stale.source_digest[0] ^= 1;
+    const wrong_packet = try stale.save(arena.allocator());
+    try std.testing.expectError(error.InvalidSave, roster.Roster.restore(arena.allocator(), p, wrong_packet));
 }
