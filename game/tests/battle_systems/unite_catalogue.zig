@@ -42,6 +42,14 @@ const TestBattle = struct {
         return .{ .party = self.party[0..self.party_count], .enemies = self.enemies[0..self.enemy_count] };
     }
 
+    fn impact(self: *TestBattle, boundary: *unite_mod.Boundary, cat: *const unite_mod.Catalogue) unite_mod.Impact {
+        return boundary.impact(cat, self.view(), self.host(), &self.draws);
+    }
+
+    fn impactEnemy(self: *TestBattle, boundary: *const unite_mod.Boundary, cat: *const unite_mod.Catalogue, enemy: usize) unite_mod.Impact {
+        return unite_mod.impactSequenceTarget(boundary, cat, self.view(), self.host(), &self.draws, .{ .enemy = enemy });
+    }
+
     fn host(self: *TestBattle) unite_mod.Host {
         return .{
             .context = self,
@@ -278,10 +286,7 @@ test "combined physical unites reserve each member and apply one hit" {
         var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = case.record, .target = .{ .enemy = 0 } });
         try std.testing.expectEqual(case.members.len, boundary.count);
         try boundary.commit(battle.host());
-        switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
-            .applied => |amount| try std.testing.expectEqual(case.damage, amount),
-            else => return error.ExpectedApplied,
-        }
+        try std.testing.expectEqual(unite_mod.Impact{ .applied = case.damage }, battle.impact(&boundary, &cat));
         try std.testing.expectEqual(@as(u32, 1), battle.damage_calls);
         try std.testing.expectEqual(unite_mod.Target{ .enemy = 0 }, battle.damage_target);
         try std.testing.expectEqual(case.damage, battle.damage_amount);
@@ -389,10 +394,7 @@ test "second-stage Unite callbacks resolve Warriors Couple and both Beauty recor
         battle.draws = .{ .values = &values };
         var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = index, .target = .{ .enemy = 0 } });
         try boundary.commit(battle.host());
-        switch (boundary.impact(&cat, battle.view(), battle.host(), &battle.draws)) {
-            .applied => {},
-            else => return error.ExpectedApplied,
-        }
+        try std.testing.expect(battle.impact(&boundary, &cat) == .applied);
         const targets: u32 = if (record.all_enemies) 3 else 1;
         try std.testing.expectEqual(targets, battle.damage_calls);
         try std.testing.expectEqual(@as(u32, record.member_count) * 10 * record.multiplier / 10, battle.damage_amount);
@@ -409,10 +411,7 @@ test "a group Unite stages all targets before a late draw failure" {
     battle.draws = .{ .values = &values };
     var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = 9, .target = .{ .enemy = 0 } });
     try boundary.commit(battle.host());
-    switch (boundary.impact(&cat, battle.view(), battle.host(), &battle.draws)) {
-        .failed => {},
-        else => return error.ExpectedFailure,
-    }
+    try std.testing.expect(battle.impact(&boundary, &cat) == .failed);
     try std.testing.expectEqual(@as(u32, 0), battle.damage_calls);
     try std.testing.expectEqual(@as(usize, 0), battle.draws.cursor);
 }
@@ -428,10 +427,7 @@ test "partial draw exhaustion rolls back the whole boundary" {
 
     var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = 3, .target = .{ .enemy = 0 } });
     try boundary.commit(battle.host());
-    switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
-        .failed => |failure| try std.testing.expectEqual(error.RandomInputExhausted, failure.random),
-        else => return error.ExpectedFailure,
-    }
+    try std.testing.expectEqual(unite_mod.Impact{ .failed = .{ .random = error.RandomInputExhausted } }, battle.impact(&boundary, &cat));
     try std.testing.expectEqual(unite_mod.Stage.rolled_back, boundary.stage);
     try std.testing.expectEqual(@as(u32, 0), battle.damage_calls);
     // The cursor is restored, so the coordinator can retry another action.
@@ -452,10 +448,7 @@ test "a participant down after initialization remains in the fixed combined dama
     try boundary.commit(battle.host());
     battle.party[1].active = false;
     battle.party[1].hp = 0;
-    switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
-        .applied => |amount| try std.testing.expectEqual(@as(u32, 22), amount),
-        else => return error.ExpectedApplied,
-    }
+    try std.testing.expectEqual(unite_mod.Impact{ .applied = 22 }, battle.impact(&boundary, &cat));
     try std.testing.expectEqual(@as(u32, 1), battle.damage_calls);
     try std.testing.expectEqual(@as(u32, 2), battle.physical_calls);
     try std.testing.expectEqual(@as(usize, 2), battle.draws.cursor);
@@ -500,10 +493,7 @@ test "damage consumes hit flags without inventing return readiness" {
     try boundary.commit(battle.host());
     battle.party[0].actor_flags = unite_mod.ActorFlags.fromMask(2);
     battle.party[1].actor_flags = unite_mod.ActorFlags.fromMask(6);
-    switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
-        .applied => {},
-        else => return error.ExpectedApplied,
-    }
+    try std.testing.expect(battle.impact(&boundary, &cat) == .applied);
     try std.testing.expectEqual(@as(u16, 0), battle.party[0].actor_flags.toMask());
     try std.testing.expectEqual(@as(u16, 4), battle.party[1].actor_flags.toMask());
 }
@@ -517,10 +507,7 @@ test "a clear leader hit flag skips damage but the action still completes" {
 
     var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = 0, .target = .{ .enemy = 1 } });
     try boundary.commit(battle.host());
-    switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
-        .skipped => |skip| try std.testing.expectEqual(unite_mod.Skip.leader_hit_flag_clear, skip),
-        else => return error.ExpectedSkip,
-    }
+    try std.testing.expectEqual(unite_mod.Impact{ .skipped = .leader_hit_flag_clear }, battle.impact(&boundary, &cat));
     try std.testing.expectEqual(@as(u32, 0), battle.damage_calls);
     try std.testing.expectEqual(@as(usize, 0), battle.draws.cursor);
     // Talisman completes without the Fisherman recovery tail.
@@ -538,10 +525,7 @@ test "a group Unite skips an inactive enemy and hits the remaining enemies" {
     var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = 2, .target = .none });
     try boundary.commit(battle.host());
     battle.enemies[1].active = false;
-    switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
-        .applied => {},
-        else => return error.ExpectedApplied,
-    }
+    try std.testing.expect(battle.impact(&boundary, &cat) == .applied);
     try std.testing.expectEqual(@as(u32, 2), battle.damage_calls);
     try std.testing.expectEqual(@as(usize, 4), battle.draws.cursor);
 }
@@ -586,10 +570,7 @@ test "the successful path reports one HP commit and the boundary schema" {
 
     var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = 26, .target = .{ .enemy = 0 } });
     try boundary.commit(battle.host());
-    switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
-        .applied => |amount| try std.testing.expectEqual(@as(u32, 27), amount), // (2+3+4)*30/10
-        else => return error.ExpectedApplied,
-    }
+    try std.testing.expectEqual(unite_mod.Impact{ .applied = 27 }, battle.impact(&boundary, &cat)); // (2+3+4)*30/10
     try std.testing.expectEqual(@as(u32, 1), battle.damage_calls);
     try boundary.finish(battle.view(), battle.host());
     try std.testing.expectEqual(unite_mod.Stage.finished, boundary.stage);
@@ -661,10 +642,8 @@ test "Master pupil excludes initially inactive or hidden enemies and does not re
     try boundary.commit(battle.host());
     for (0..230) |tick| {
         if (tick == 100) battle.enemies[1].active = false;
-        if (boundary.advanceSequence(&cat, battle.view(), battle.host(), &battle.draws, @intCast(tick))) |result| switch (result) {
-            .applied => {},
-            else => return error.ExpectedApplied,
-        };
+        if (boundary.advanceSequence(&cat, battle.view(), battle.host(), &battle.draws, @intCast(tick))) |result|
+            try std.testing.expect(result == .applied);
     }
     try std.testing.expectEqual(@as(u32, 1), battle.damage_calls);
     try std.testing.expectEqual(unite_mod.Target{ .enemy = 0 }, battle.damage_target);
@@ -745,18 +724,12 @@ test "Unite hit gates select the command owner or the source member ordinal" {
         try std.testing.expectEqual(selected, boundary.hitActor(record).?);
         battle.hit_ready = @splat(true);
         battle.hit_ready[selected] = false;
-        switch (boundary.impact(&cat, battle.view(), battle.host(), &battle.draws)) {
-            .skipped => {},
-            else => return error.ExpectedSkip,
-        }
+        try std.testing.expect(battle.impact(&boundary, &cat) == .skipped);
         try std.testing.expectEqual(@as(usize, 0), battle.draws.cursor);
         try std.testing.expectEqual(@as(u32, 0), battle.damage_calls);
         battle.hit_ready = @splat(false);
         battle.hit_ready[selected] = true;
-        switch (boundary.impact(&cat, battle.view(), battle.host(), &battle.draws)) {
-            .applied => {},
-            else => return error.ExpectedApplied,
-        }
+        try std.testing.expect(battle.impact(&boundary, &cat) == .applied);
         try std.testing.expectEqual(@as(u32, 1), battle.damage_calls);
         try std.testing.expectEqual(@as(usize, record.member_count), battle.draws.cursor);
     }
@@ -780,33 +753,28 @@ test "Unite catalogue rejects missing or malformed hit actor bindings" {
 test "participant status changes after initialization do not cancel a later combined hit" {
     var cat = try catalogue();
     defer cat.deinit(std.testing.allocator);
-    for ([_]u16{ 0, unite_mod.rules.recovery_mask, 0x20, 0x21 }) |mask| {
+    const cases = [_]struct { member: usize, returned: bool, extra_status: ?u16 = null }{
+        .{ .member = 2, .returned = true, .extra_status = 0 },
+        .{ .member = 2, .returned = true, .extra_status = unite_mod.rules.recovery_mask },
+        .{ .member = 2, .returned = true, .extra_status = 0x20 },
+        .{ .member = 2, .returned = true, .extra_status = 0x21 },
+        .{ .member = 2, .returned = false },
+        .{ .member = 0, .returned = true },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("member {d}, returned {}, extra status {?x}\n", .{ case.member, case.returned, case.extra_status });
         var battle = TestBattle.init(&.{ 3, 33, 23 });
         var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = 8, .target = .{ .enemy = 0 } });
         try boundary.commit(battle.host());
-        try boundary.finishMember(battle.view(), battle.host(), 2);
-        try std.testing.expect(battle.party[2].status.recovering);
-        battle.party[2].status = unite_mod.StatusFlags.fromMask(battle.party[2].status.toMask() | mask);
-        var draws = rng.Draws{ .values = &.{ 0, 0, 0 } };
-        const result = boundary.impact(&cat, battle.view(), battle.host(), &draws);
-        switch (result) {
-            .applied => try std.testing.expectEqual(@as(usize, 3), draws.cursor),
-            else => return error.ExpectedApplied,
-        }
-        try std.testing.expectEqual(@as(u32, 3), battle.physical_calls);
-    }
-    for ([_]bool{ false, true }) |returned| {
-        var battle = TestBattle.init(&.{ 3, 33, 23 });
-        var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = 8, .target = .{ .enemy = 0 } });
-        try boundary.commit(battle.host());
-        const member: usize = if (returned) 0 else 2;
-        if (returned) try boundary.finishMember(battle.view(), battle.host(), member);
-        battle.party[member].status = .{ .recovering = true };
-        var draws = rng.Draws{ .values = &.{ 0, 0, 0 } };
-        switch (boundary.impact(&cat, battle.view(), battle.host(), &draws)) {
-            .applied => try std.testing.expectEqual(@as(usize, 3), draws.cursor),
-            else => return error.ExpectedApplied,
-        }
+        if (case.returned) try boundary.finishMember(battle.view(), battle.host(), case.member);
+        const status = &battle.party[case.member].status;
+        if (case.extra_status) |mask| {
+            try std.testing.expect(status.recovering);
+            status.* = unite_mod.StatusFlags.fromMask(status.toMask() | mask);
+        } else status.* = .{ .recovering = true };
+        battle.draws = .{ .values = &.{ 0, 0, 0 } };
+        try std.testing.expect(battle.impact(&boundary, &cat) == .applied);
+        try std.testing.expectEqual(@as(usize, 3), battle.draws.cursor);
         try std.testing.expectEqual(@as(u32, 3), battle.physical_calls);
     }
 }
@@ -821,31 +789,19 @@ test "Trick sequence contacts hit only the selected enemy without clearing parti
     var boundary = try planOk(&cat, &battle, .{ .actor = 0, .record = 14, .target = .{ .enemy = 0 } });
     try boundary.commit(battle.host());
     const flags = battle.party[0].actor_flags;
-    switch (unite_mod.impactSequenceTarget(&boundary, &cat, battle.view(), battle.host(), &battle.draws, .{ .enemy = 1 })) {
-        .applied => |amount| try std.testing.expectEqual(@as(u32, 30), amount),
-        else => return error.ExpectedApplied,
-    }
+    try std.testing.expectEqual(unite_mod.Impact{ .applied = 30 }, battle.impactEnemy(&boundary, &cat, 1));
     try std.testing.expectEqual(@as(u32, 1), battle.damage_calls);
     try std.testing.expectEqual(unite_mod.Target{ .enemy = 1 }, battle.damage_target);
     try std.testing.expectEqual(@as(usize, 2), battle.draws.cursor);
     try std.testing.expectEqual(flags, battle.party[0].actor_flags);
     battle.enemies[0].active = false;
-    switch (unite_mod.impactSequenceTarget(&boundary, &cat, battle.view(), battle.host(), &battle.draws, .{ .enemy = 0 })) {
-        .skipped => {},
-        else => return error.ExpectedSkipped,
-    }
+    try std.testing.expect(battle.impactEnemy(&boundary, &cat, 0) == .skipped);
     battle.enemies[0].active = true;
     battle.enemies[0].status_byte = 1;
-    switch (unite_mod.impactSequenceTarget(&boundary, &cat, battle.view(), battle.host(), &battle.draws, .{ .enemy = 0 })) {
-        .skipped => {},
-        else => return error.ExpectedSkipped,
-    }
+    try std.testing.expect(battle.impactEnemy(&boundary, &cat, 0) == .skipped);
     try std.testing.expectEqual(@as(usize, 2), battle.draws.cursor);
     try std.testing.expectEqual(@as(u32, 1), battle.damage_calls);
-    switch (unite_mod.impactSequenceTarget(&boundary, &cat, battle.view(), battle.host(), &battle.draws, .{ .enemy = 2 })) {
-        .applied => |amount| try std.testing.expectEqual(@as(u32, 70), amount),
-        else => return error.ExpectedApplied,
-    }
+    try std.testing.expectEqual(unite_mod.Impact{ .applied = 70 }, battle.impactEnemy(&boundary, &cat, 2));
     try std.testing.expectEqual(@as(u32, 2), battle.damage_calls);
     try std.testing.expectEqual(unite_mod.Target{ .enemy = 2 }, battle.damage_target);
     try std.testing.expectEqual(@as(usize, 4), battle.draws.cursor);
@@ -868,23 +824,14 @@ test "Talisman and Fisherman retain migrated combined-damage vectors and one com
         try boundary.commit(battle.host());
         battle.party[0].actor_flags = unite_mod.ActorFlags.fromMask(10);
         battle.party[1].actor_flags = unite_mod.ActorFlags.fromMask(6);
-        switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
-            .applied => |amount| try std.testing.expectEqual(case.amounts[record_index], amount),
-            else => return error.ExpectedApplied,
-        }
+        try std.testing.expectEqual(unite_mod.Impact{ .applied = case.amounts[record_index] }, battle.impact(&boundary, &cat));
         try std.testing.expectEqual(@as(u32, 2), battle.physical_calls);
         try std.testing.expectEqual(@as(u32, 1), battle.damage_calls);
         try std.testing.expectEqual(unite_mod.Target{ .enemy = 1 }, battle.damage_target);
         try std.testing.expectEqual(case.amounts[record_index], battle.damage_amount);
         try std.testing.expectEqual(@as(u16, 8), battle.party[0].actor_flags.toMask());
         try std.testing.expectEqual(@as(u16, 4), battle.party[1].actor_flags.toMask());
-        switch (unite_mod.impact(&boundary, &cat, battle.view(), battle.host(), &battle.draws)) {
-            .failed => |failure| switch (failure) {
-                .refusal => |reason| try std.testing.expectEqual(unite_mod.Refusal.not_committed, reason),
-                else => return error.ExpectedRefusal,
-            },
-            else => return error.ExpectedRefusal,
-        }
+        try std.testing.expectEqual(unite_mod.Impact{ .failed = .{ .refusal = .not_committed } }, battle.impact(&boundary, &cat));
         try std.testing.expectEqual(@as(usize, 2), battle.draws.cursor);
         try std.testing.expectEqual(@as(u32, 2), battle.physical_calls);
         try std.testing.expectEqual(@as(u32, 1), battle.damage_calls);
