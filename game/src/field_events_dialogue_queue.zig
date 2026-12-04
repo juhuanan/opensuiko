@@ -259,14 +259,7 @@ pub const SpriteState = struct {
         if (!moving and self.animation.frame != 1 and self.animation.frame != 3) self.animation.tick(graphics.clips[variant]);
     }
 };
-pub fn graphicVariant(direction: motion.Direction) u2 {
-    return switch (direction) {
-        .down => 0,
-        .up => 1,
-        .left => 2,
-        .right => 3,
-    };
-}
+pub const graphicVariant = motion.Direction.graphicVariant;
 pub const PartyFollower = struct {
     character: u8,
     position: motion.ActorMotion,
@@ -324,9 +317,8 @@ pub const PartyQueue = struct {
         if (follower_index >= self.count) return false;
         const follower = &self.followers[follower_index].?;
         if (follower.track.active) return false;
-        var commands: [64]motion.TrackCommand = undefined;
         const previous_motion = follower.position.speed;
-        follower.track = try motion.TrackState.start(try ordinary.TrackJob.trackData(source, &commands), previous_motion);
+        follower.track = try motion.TrackState.start(try ordinary.TrackJob.checkedTrack(source), previous_motion);
         follower.custom_track = @intCast(index);
         follower.position.offset_x = 0;
         follower.position.offset_y = 0;
@@ -338,13 +330,12 @@ pub const PartyQueue = struct {
         for (self.followers[0..self.count], 0..) |*slot, index| {
             const follower = &slot.*.?;
             if (follower.sprite != null and (packet.graphics == null or packet.graphics.?.resource(follower.character) == null)) return error.InvalidFieldPartyGraphics;
-            var commands: [64]motion.TrackCommand = undefined;
             const track = if (follower.custom_track) |custom| blk: {
                 const source = content orelse return error.MissingFieldPartyTrack;
                 if (!packet.isRoom() or custom >= source.tracks.len) return error.InvalidFieldPartyQueue;
                 const target = runtime.partyActorIndex(source.tracks[custom].actor) orelse return error.InvalidFieldPartyQueue;
                 if (target != index) return error.InvalidFieldPartyQueue;
-                break :blk try ordinary.TrackJob.trackData(source.tracks[custom], &commands);
+                break :blk try ordinary.TrackJob.checkedTrack(source.tracks[custom]);
             } else packet.tracks[self.trackIndex(index)];
             if (try follower.track.tick(track, follower.position.moving())) |effect| {
                 if (effect.kind == .vertical_offset) {

@@ -6,6 +6,34 @@ pub const Direction = enum {
     right,
     down,
     left,
+    pub fn fromPadMask(mask: u16) ?Direction {
+        return switch (mask) {
+            0x1000 => .up,
+            0x2000 => .right,
+            0x4000 => .down,
+            0x8000 => .left,
+            else => null,
+        };
+    }
+
+    pub fn toPadMask(self: Direction) u16 {
+        return switch (self) {
+            .up => 0x1000,
+            .right => 0x2000,
+            .down => 0x4000,
+            .left => 0x8000,
+        };
+    }
+
+    pub fn graphicVariant(direction: Direction) u2 {
+        return switch (direction) {
+            .down => 0,
+            .up => 1,
+            .left => 2,
+            .right => 3,
+        };
+    }
+
     fn opposite(self: Direction) Direction {
         return switch (self) {
             .up => .down,
@@ -277,12 +305,7 @@ pub const Avatar = struct {
         self.sprite = SpriteAnimation.start(animation.clips[variant]);
     }
     pub fn face(self: *Avatar, content: anytype, direction: Direction) !void {
-        const variant: u8 = switch (direction) {
-            .down => 0,
-            .up => 1,
-            .left => 2,
-            .right => 3,
-        };
+        const variant: u8 = direction.graphicVariant();
         self.orientation_flags = switch (variant) {
             0 => self.orientation_flags & 2,
             1 => self.orientation_flags | 1,

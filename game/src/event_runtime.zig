@@ -36,46 +36,10 @@ pub const max_commands_per_step = 256;
 pub const max_batch_effects = 64;
 
 pub const HorizontalSide = enum { left, right };
-pub const Direction = enum {
-    up,
-    right,
-    down,
-    left,
-
-    pub fn fromPadMask(mask: u16) ?Direction {
-        return switch (mask) {
-            0x1000 => .up,
-            0x2000 => .right,
-            0x4000 => .down,
-            0x8000 => .left,
-            else => null,
-        };
-    }
-
-    pub fn toPadMask(self: Direction) u16 {
-        return switch (self) {
-            .up => 0x1000,
-            .right => 0x2000,
-            .down => 0x4000,
-            .left => 0x8000,
-        };
-    }
-};
-
-pub const TrackCommand = struct {
-    kind: enum { move, advance, set_motion, finish, hold, hop },
-    direction: ?Direction = null,
-    cells: ?u8 = null,
-    motion: ?u8 = null,
-    updates: ?u16 = null,
-
-    // Omit the new field on legacy commands so existing scene identities stay stable.
-    pub fn jsonStringify(self: TrackCommand, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"updates"} });
-    }
-};
-
-pub const Track = struct { id: []const u8, actor: []const u8, commands: []const TrackCommand };
+const motion = @import("field_motion");
+pub const Direction = motion.Direction;
+pub const TrackCommand = motion.TrackCommand;
+pub const Track = motion.Track;
 pub const Token = struct {
     kind: enum { glyph, newline, page, pace, countdown, player_name },
     text: ?[]const u8 = null,

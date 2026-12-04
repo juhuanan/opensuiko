@@ -272,28 +272,9 @@ pub const TrackJob = struct {
         }
     }
 
-    pub fn trackData(source: runtime.Track, commands: *[64]motion.TrackCommand) !motion.Track {
-        if (source.commands.len == 0 or source.commands.len > commands.len) return error.InvalidFieldActorTrack;
-        for (source.commands, 0..) |command, i| commands[i] = .{
-            .kind = switch (command.kind) {
-                .move => .move,
-                .advance => .advance,
-                .set_motion => .set_motion,
-                .finish => .finish,
-                .hold => .hold,
-                .hop => .hop,
-            },
-            .direction = if (command.direction) |direction| switch (direction) {
-                .up => .up,
-                .right => .right,
-                .down => .down,
-                .left => .left,
-            } else null,
-            .cells = command.cells,
-            .motion = command.motion,
-            .updates = command.updates,
-        };
-        return .{ .id = source.id, .actor = source.actor, .commands = commands[0..source.commands.len] };
+    pub fn checkedTrack(track: motion.Track) !motion.Track {
+        if (track.commands.len == 0 or track.commands.len > 64) return error.InvalidFieldActorTrack;
+        return track;
     }
 
     pub fn start(actors: *State, packet: Packet, content: runtime.Content, id: []const u8) !TrackJob {
@@ -306,8 +287,7 @@ pub const TrackJob = struct {
             if (std.mem.eql(u8, definition.id, track.actor)) break i;
         } else return error.UnknownFieldActor;
         const avatar = try actors.actor(packet, track.actor);
-        var commands: [64]motion.TrackCommand = undefined;
-        const current = try motion.TrackState.start(try trackData(track, &commands), avatar.motion.speed);
+        const current = try motion.TrackState.start(try checkedTrack(track), avatar.motion.speed);
         avatar.motion.speed = 2;
         avatar.motion.offset_x = 0;
         avatar.motion.offset_y = 0;
@@ -319,8 +299,7 @@ pub const TrackJob = struct {
             if (std.mem.eql(u8, track.id, id)) break i;
         } else return error.UnknownEventTrack;
         if (index > 255 or !std.mem.eql(u8, content.tracks[index].actor, "hero")) return error.InvalidFieldActorTrack;
-        var commands: [64]motion.TrackCommand = undefined;
-        const current = try motion.TrackState.start(try trackData(content.tracks[index], &commands), hero.motion.speed);
+        const current = try motion.TrackState.start(try checkedTrack(content.tracks[index]), hero.motion.speed);
         hero.motion.speed = 2;
         hero.motion.offset_x = 0;
         hero.motion.offset_y = 0;
@@ -350,8 +329,7 @@ pub const TrackJob = struct {
     }
 
     fn tickAvatar(self: *TrackJob, avatar: *motion.Avatar, animation: motion.Animation, track: runtime.Track, permit: anytype, hero: bool, trace: ?*HeroTickTrace) !bool {
-        var commands: [64]motion.TrackCommand = undefined;
-        const source = try trackData(track, &commands);
+        const source = try checkedTrack(track);
         const moving = avatar.motion.moving();
         var next = self.state;
         const effect = try next.tick(source, moving);
@@ -366,12 +344,7 @@ pub const TrackJob = struct {
                 if (!decision and action.kind == .advance) return false;
                 move = decision;
             }
-            if (action.kind != .advance) selectAvatar(avatar, animation, switch (action.direction) {
-                .down => 0,
-                .up => 1,
-                .left => 2,
-                .right => 3,
-            }, action.kind == .face, if (hero) trace else null);
+            if (action.kind != .advance) selectAvatar(avatar, animation, action.direction.graphicVariant(), action.kind == .face, if (hero) trace else null);
             if (move) avatar.motion.step(action.direction);
         };
         avatar.motion.speed = next.motion;
