@@ -31,7 +31,6 @@ const dispatch = @import("journey/dispatch.zig");
 const events_host = @import("journey/events_host.zig");
 const exploration = @import("journey/exploration.zig");
 const modes = @import("journey/modes.zig");
-const progress_owner = @import("journey/progress.zig");
 
 pub const Trigger = struct { id: []const u8, room: []const u8, x: i32, y: i32, w: i32, h: i32, encounter: []const u8, flag: Flag };
 pub const Treasure = struct { npc: []const u8, room: []const u8, item: field.items.Id, uses: u16, flag: Flag };
@@ -262,53 +261,65 @@ pub const State = struct {
         return .{ .package = package, .data = data, .field_state = world, .combat = combat, .route = initialRoute(package), .episode_objectives = start == .episode, .field_encounter_clock = battle_flow.initialFieldEncounterClock(data.field_encounters, world.progress.story.scenario) };
     }
 
+    /// Combat owns persistent progress. Field state mirrors it between transactions.
     pub fn progress(self: *const State) *const field.game_state.Progress {
-        return progress_owner.current(self);
+        return &self.combat.progress;
     }
 
     pub fn progressInSync(self: *const State) bool {
-        return progress_owner.inSync(self);
+        return self.combat.progress.equal(self.field_state.progress);
     }
 
     pub fn syncProgressToField(self: *State) void {
-        progress_owner.publishToField(self);
+        self.field_state.progress = self.combat.progress;
     }
 
     pub fn syncProgressFromField(self: *State) void {
-        progress_owner.commitFromField(self);
+        self.combat.progress = self.field_state.progress;
     }
 
     pub fn commitProgress(self: *State, next: field.game_state.Progress) void {
-        progress_owner.commitProgress(self, next);
+        self.combat.progress = next;
+        self.field_state.progress = next;
     }
 
     pub fn stageField(self: *const State) field.State {
-        return progress_owner.stageField(self);
+        var staged = self.field_state;
+        staged.progress = self.combat.progress;
+        return staged;
     }
 
     pub fn commitFieldTransaction(self: *State, next_field: field.State) void {
-        progress_owner.commitFieldTransaction(self, next_field);
+        self.field_state = next_field;
+        self.combat.progress = next_field.progress;
     }
 
     pub fn setScenarioStory(self: *State, story: field.game_state.event_runtime.StoryState) void {
-        progress_owner.setScenarioStory(self, story);
+        self.combat.progress.story.scenario = story;
+        self.field_state.progress.story.scenario = story;
     }
 
     pub fn completeStoryFlag(self: *State, flag: Flag) void {
-        progress_owner.completeStoryFlag(self, flag);
+        self.combat.progress.story.complete(flag);
+        self.syncProgressToField();
     }
 
     pub fn commitStoryFromField(self: *State) void {
-        progress_owner.commitStoryFromField(self);
+        self.combat.progress.story = self.field_state.progress.story;
+        self.syncProgressToField();
     }
 
     pub fn recordPahnDuel(self: *State, outcome: u8) void {
-        progress_owner.recordPahnDuel(self, outcome);
+        if (self.combat.progress.story.scenario) |*story| {
+            roster.recordPahnDuel(story, outcome);
+            self.field_state.progress.story.scenario = story.*;
+        } else if (self.field_state.progress.story.scenario) |*story| {
+            roster.recordPahnDuel(story, outcome);
+            self.combat.progress.story.scenario = story.*;
+        }
     }
 
-    pub fn modalOwner(self: *const State, input: pause.Input) ModalOwner {
-        return dispatch.modalOwner(self, input);
-    }
+    pub const modalOwner = dispatch.modalOwner;
 
     pub fn enterEncounterRoom(self: *State) void {
         const initial_story = if (self.room_battles) |rooms| rooms.initial_story else null;
@@ -326,13 +337,8 @@ pub const State = struct {
         self.menu.combat = &self.combat;
     }
 
-    pub fn initializeRoomVisit(self: *State) !void {
-        return events_host.initializeRoomVisit(self);
-    }
-
-    pub fn deinitActiveModes(self: *State) void {
-        modes.deinitActiveModes(self);
-    }
+    pub const initializeRoomVisit = events_host.initializeRoomVisit;
+    pub const deinitActiveModes = modes.deinitActiveModes;
 
     pub fn releaseRestoredSave(self: *State) void {
         self.deinitActiveModes();
@@ -428,17 +434,9 @@ pub const State = struct {
     }
 
     // The scene owner retains its binding and session through the battle return.
-    pub fn attachFieldEvent(self: *State, session: *field_events.Session, binding: *const field_events.Binding) !void {
-        return events_host.attachFieldEvent(self, session, binding);
-    }
-
-    pub fn beginScriptedBattle(self: *State, event: *field_events.Session, binding: field_events.Binding) !void {
-        return events_host.beginScriptedBattle(self, event, binding);
-    }
-
-    pub fn resumeScriptedBattle(self: *State, event: *field_events.Session, binding: field_events.Binding) !void {
-        return events_host.resumeScriptedBattle(self, event, binding);
-    }
+    pub const attachFieldEvent = events_host.attachFieldEvent;
+    pub const beginScriptedBattle = events_host.beginScriptedBattle;
+    pub const resumeScriptedBattle = events_host.resumeScriptedBattle;
 
     pub fn packagedOpeningRoute(self: *const State) ?field_events.BattleRooms.OpeningRoute {
         return if (self.room_battles) |rooms| rooms.opening_route else null;
@@ -595,18 +593,9 @@ pub const State = struct {
         self.syncProgressFromField();
     }
 
-    pub fn validateScenePartyChanges(self: *const State) !void {
-        return events_host.validateScenePartyChanges(self);
-    }
-
-    pub fn bindSharedItems(self: *const State, slots: SharedItems) !SharedItems {
-        return events_host.bindSharedItems(self, slots);
-    }
-
-    pub fn sharedItemNames(self: *const State) SharedItems {
-        return events_host.sharedItemNames(self);
-    }
-
+    pub const validateScenePartyChanges = events_host.validateScenePartyChanges;
+    pub const bindSharedItems = events_host.bindSharedItems;
+    pub const sharedItemNames = events_host.sharedItemNames;
     pub const advanceSimulation = dispatch.advanceSimulation;
     pub const preTickDiceMusic = dispatch.preTickDiceMusic;
 
@@ -636,45 +625,16 @@ pub const State = struct {
         return step;
     }
 
-    pub fn startDuelById(self: *State, allocator: std.mem.Allocator, duel_id: []const u8) !void {
-        return modes.startDuelById(self, allocator, duel_id);
-    }
-
-    pub fn startDuel(self: *State, allocator: std.mem.Allocator, duel_id: []const u8, fighters: [2]duel.FighterState, random: duel.Random) !void {
-        return modes.startDuel(self, allocator, duel_id, fighters, random);
-    }
-
-    pub fn chooseDuelCommand(self: *State, command: duel.Command) !void {
-        return modes.chooseDuelCommand(self, command);
-    }
-
-    pub fn tickDuel(self: *State, up: bool, down: bool, confirm: bool) !void {
-        return modes.tickDuel(self, up, down, confirm);
-    }
-
-    pub fn startEnding(self: *State, allocator: std.mem.Allocator) !void {
-        return modes.startEnding(self, allocator);
-    }
-
-    pub fn tickEnding(self: *State, up: bool, down: bool, confirm: bool) !void {
-        return modes.tickEnding(self, up, down, confirm);
-    }
-
-    pub fn startWar(self: *State, allocator: std.mem.Allocator, entry: war_session.Entry) !void {
-        return modes.startWar(self, allocator, entry);
-    }
-
-    pub fn startWarById(self: *State, allocator: std.mem.Allocator, scenario_id: []const u8, rng_state: u32) !void {
-        return modes.startWarById(self, allocator, scenario_id, rng_state);
-    }
-
-    pub fn tickWar(self: *State, input: war_session.Input) !void {
-        return modes.tickWar(self, input);
-    }
-
-    pub fn episodeObjective(self: *const State) ?[]const u8 {
-        return exploration.episodeObjective(self);
-    }
+    pub const startDuelById = modes.startDuelById;
+    pub const startDuel = modes.startDuel;
+    pub const chooseDuelCommand = modes.chooseDuelCommand;
+    pub const tickDuel = modes.tickDuel;
+    pub const startEnding = modes.startEnding;
+    pub const tickEnding = modes.tickEnding;
+    pub const startWar = modes.startWar;
+    pub const startWarById = modes.startWarById;
+    pub const tickWar = modes.tickWar;
+    pub const episodeObjective = exploration.episodeObjective;
 };
 
 pub const Snapshot = @import("journey_save").Snapshot;
