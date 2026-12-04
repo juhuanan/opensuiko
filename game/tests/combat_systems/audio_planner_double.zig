@@ -33,45 +33,44 @@ const Voice = struct {
     owner: events.VoiceOwner = .free,
 };
 
-const DoubleState = struct {
-    queue: [31]u8,
-    loader: Loader,
-    phase: Phase,
-    request: u8,
-    generation: u32,
-    remaining: u32,
-    chunk: u32,
-    resident: [3]?u8,
-    selected: u8,
-    desired: u8,
-    sequences_open: bool,
-    voices: [24]Voice,
-    cue_context: ?u8,
-};
-
 pub const Double = struct {
-    pub const Snapshot = DoubleState;
+    pub const Snapshot = struct {
+        queue: [31]u8,
+        loader: Loader,
+        phase: Phase,
+        request: u8,
+        generation: u32,
+        remaining: u32,
+        chunk: u32,
+        resident: [3]?u8,
+        selected: u8,
+        desired: u8,
+        sequences_open: bool,
+        voices: [24]Voice,
+        cue_context: ?u8,
+    };
 
     plan: *const plan.Projection,
-    queue: [31]u8 = @splat(0),
-    sentinel: u8 = 0,
-    loader: Loader = .none,
-    phase: Phase = .idle,
-    request: u8 = 0,
-    generation: u32 = 0,
-    remaining: u32 = 0,
-    chunk: u32 = 0,
-    resident: [3]?u8 = .{ null, null, null },
-    selected: u8 = 0,
-    desired: u8 = 0,
-    sequences_open: bool = false,
-    voices: [24]Voice = @splat(.{}),
-    cue_context: ?u8 = null,
+    state: Snapshot = .{
+        .queue = @splat(0),
+        .loader = .none,
+        .phase = .idle,
+        .request = 0,
+        .generation = 0,
+        .remaining = 0,
+        .chunk = 0,
+        .resident = .{ null, null, null },
+        .selected = 0,
+        .desired = 0,
+        .sequences_open = false,
+        .voices = @splat(.{}),
+        .cue_context = null,
+    },
 
     pub fn init(projection: *const plan.Projection) Double {
         var self = Double{ .plan = projection };
-        self.voices[22] = .{ .active = true, .owner = .{ .direct = 22 } };
-        self.voices[23] = .{ .active = true, .owner = .{ .direct = 23 } };
+        self.state.voices[22] = .{ .active = true, .owner = .{ .direct = 22 } };
+        self.state.voices[23] = .{ .active = true, .owner = .{ .direct = 23 } };
         return self;
     }
 
@@ -91,18 +90,17 @@ pub const Double = struct {
         }
         var index: usize = self.plan.queue.dedupe_first;
         while (index <= self.plan.queue.dedupe_last) : (index += 1) {
-            if (self.queue[index] == action) {
+            if (self.state.queue[index] == action) {
                 var shift = index;
                 while (shift < self.plan.queue.dequeue_copies) : (shift += 1) {
-                    self.queue[shift] = self.queue[shift + 1];
+                    self.state.queue[shift] = self.state.queue[shift + 1];
                 }
-                self.sentinel = 0;
             }
         }
         index = self.plan.queue.append_first;
         while (index <= self.plan.queue.append_last) : (index += 1) {
-            if (self.queue[index] == 0) {
-                self.queue[index] = action;
+            if (self.state.queue[index] == 0) {
+                self.state.queue[index] = action;
                 return;
             }
         }
@@ -110,11 +108,11 @@ pub const Double = struct {
     }
 
     fn dequeue(self: *Double) ?u8 {
-        const head = self.queue[0];
+        const head = self.state.queue[0];
         if (head == 0) return null;
         var index: usize = 0;
         while (index < self.plan.queue.dequeue_copies) : (index += 1) {
-            self.queue[index] = self.queue[index + 1];
+            self.state.queue[index] = self.state.queue[index + 1];
         }
         return head;
     }
@@ -122,26 +120,26 @@ pub const Double = struct {
     pub fn requestBank(self: *Double, request: u8, effects: *events.PlanEffects) !events.Outcome {
         _ = effects;
         const record = self.bankRecord(request) orelse return error.UnknownResource;
-        if (self.loader != .none or self.cue_context != null) return .gated;
+        if (self.state.loader != .none or self.state.cue_context != null) return .gated;
         try self.enqueue(7);
-        self.request = request;
-        self.generation +%= 1;
-        self.loader = .bank;
-        self.phase = .requested;
-        self.remaining = record.request_bytes;
-        self.chunk = 0;
+        self.state.request = request;
+        self.state.generation +%= 1;
+        self.state.loader = .bank;
+        self.state.phase = .requested;
+        self.state.remaining = record.request_bytes;
+        self.state.chunk = 0;
         return .accepted;
     }
 
     pub fn requestScore(self: *Double, cue: u8, effects: *events.PlanEffects) !void {
         _ = self.scoreRecord(cue) orelse return error.UnknownScore;
-        self.desired = cue;
-        if (self.selected == cue) return;
-        if (self.cue_context) |active| {
+        self.state.desired = cue;
+        if (self.state.selected == cue) return;
+        if (self.state.cue_context) |active| {
             try effects.push(.{ .cue_context_stop = .{ .cue = active } });
-            self.cue_context = null;
+            self.state.cue_context = null;
         }
-        if (self.selected != 0) try self.enqueue(4);
+        if (self.state.selected != 0) try self.enqueue(4);
         try self.enqueue(1);
     }
 
@@ -149,7 +147,7 @@ pub const Double = struct {
         if (configured > 24) return error.InvalidVoiceCount;
         if (command != 0x00B0 and command != 0x00B1) return error.UnknownRequest;
         if (command == 0x00B0) {
-            for (0..4) |index| self.voices[index].active = false;
+            for (0..4) |index| self.state.voices[index].active = false;
             try effects.push(.{ .voice_reset = .{ .count = configured } });
         }
     }
@@ -174,12 +172,12 @@ pub const Double = struct {
 
     pub fn requestSequenceOpen(self: *Double, effects: *events.PlanEffects) !void {
         _ = effects;
-        if (self.loader != .none) return error.LoaderBusy;
+        if (self.state.loader != .none) return error.LoaderBusy;
         try self.enqueue(self.plan.sequence_open.action);
-        self.generation +%= 1;
-        self.loader = .sequence;
-        self.phase = .requested;
-        self.chunk = 0;
+        self.state.generation +%= 1;
+        self.state.loader = .sequence;
+        self.state.phase = .requested;
+        self.state.chunk = 0;
     }
 
     fn tokenKindForPhase(phase: Phase) ?events.TokenKind {
@@ -192,20 +190,20 @@ pub const Double = struct {
     }
 
     pub fn pending(self: *const Double) ?events.Pending {
-        if (self.loader != .bank) return null;
-        const kind = tokenKindForPhase(self.phase) orelse return null;
+        if (self.state.loader != .bank) return null;
+        const kind = tokenKindForPhase(self.state.phase) orelse return null;
         return .{
             .kind = kind,
-            .request = self.request,
-            .generation = self.generation,
-            .chunk = self.chunk,
-            .phase = @tagName(self.phase),
+            .request = self.state.request,
+            .generation = self.state.generation,
+            .chunk = self.state.chunk,
+            .phase = @tagName(self.state.phase),
         };
     }
 
     pub fn pendingSequence(self: *const Double) ?events.Pending {
-        if (self.loader != .sequence) return null;
-        const kind: events.TokenKind = switch (self.phase) {
+        if (self.state.loader != .sequence) return null;
+        const kind: events.TokenKind = switch (self.state.phase) {
             .sequence_transfer => .transfer_ready,
             .sequence_dma => .dma_ready,
             else => return null,
@@ -213,46 +211,46 @@ pub const Double = struct {
         return .{
             .kind = kind,
             .request = 0,
-            .generation = self.generation,
+            .generation = self.state.generation,
             .chunk = 0,
-            .phase = @tagName(self.phase),
+            .phase = @tagName(self.state.phase),
         };
     }
 
     pub fn service(self: *Double, effects: *events.PlanEffects) !void {
-        if (self.loader == .sequence) {
-            switch (self.phase) {
-                .requested => self.phase = .sequence_transfer,
+        if (self.state.loader == .sequence) {
+            switch (self.state.phase) {
+                .requested => self.state.phase = .sequence_transfer,
                 .sequence_open => {
                     try effects.push(.{ .sequences_open = {} });
-                    self.sequences_open = true;
-                    self.loader = .none;
-                    self.phase = .idle;
+                    self.state.sequences_open = true;
+                    self.state.loader = .none;
+                    self.state.phase = .idle;
                     _ = self.dequeue();
                     for (0..4) |index| {
-                        self.voices[index] = .{ .active = true, .owner = .{ .sequence = @intCast(index) } };
+                        self.state.voices[index] = .{ .active = true, .owner = .{ .sequence = @intCast(index) } };
                     }
                 },
                 else => {},
             }
             return;
         }
-        const head = self.queue[0];
+        const head = self.state.queue[0];
         if (head == 0) return;
         switch (head) {
             1 => {
-                const row = self.scoreRecord(self.desired) orelse return error.NoDesiredScore;
-                if (self.loader != .none or !self.sequences_open) return error.ScoreNotAdmissible;
-                if (self.resident[row.slot] == null) return error.BankNotResident;
+                const row = self.scoreRecord(self.state.desired) orelse return error.NoDesiredScore;
+                if (self.state.loader != .none or !self.state.sequences_open) return error.ScoreNotAdmissible;
+                if (self.state.resident[row.slot] == null) return error.BankNotResident;
                 try effects.push(.{ .score_play = .{ .cue = row.cue, .slot = row.slot } });
                 try effects.push(.{ .score_select = .{ .cue = row.cue } });
-                self.selected = row.cue;
+                self.state.selected = row.cue;
                 _ = self.dequeue();
             },
             4 => {
                 for (0..4) |owner| {
                     try effects.push(.{ .score_release = .{ .owner = @intCast(owner) } });
-                    for (&self.voices) |*voice| {
+                    for (&self.state.voices) |*voice| {
                         if (!voice.active) continue;
                         switch (voice.owner) {
                             .sequence => |value| {
@@ -262,58 +260,58 @@ pub const Double = struct {
                         }
                     }
                 }
-                self.selected = 0;
+                self.state.selected = 0;
                 try effects.push(.{ .score_clear = {} });
                 _ = self.dequeue();
             },
             5 => _ = self.dequeue(),
             7 => {
-                const row = self.bankRecord(self.request) orelse return error.UnknownResource;
-                if (self.phase == .requested) {
-                    self.resident[row.slot] = null;
+                const row = self.bankRecord(self.state.request) orelse return error.UnknownResource;
+                if (self.state.phase == .requested) {
+                    self.state.resident[row.slot] = null;
                     try effects.push(.{ .bank_close = .{ .request = row.request, .slot = row.slot } });
                     try effects.push(.{ .bank_header = .{ .request = row.request, .slot = row.slot } });
-                    self.phase = .header_transfer;
-                } else if (self.phase == .header_open) {
-                    self.phase = .body_transfer;
-                    try effects.push(.{ .bank_body = .{ .request = row.request, .slot = row.slot, .chunk = self.chunk } });
+                    self.state.phase = .header_transfer;
+                } else if (self.state.phase == .header_open) {
+                    self.state.phase = .body_transfer;
+                    try effects.push(.{ .bank_body = .{ .request = row.request, .slot = row.slot, .chunk = self.state.chunk } });
                 }
             },
             8 => {
-                if (self.phase == .requested) self.phase = .sequence_transfer;
+                if (self.state.phase == .requested) self.state.phase = .sequence_transfer;
             },
             else => return error.UnmodeledAction,
         }
     }
 
     pub fn complete(self: *Double, token: events.Token, effects: *events.PlanEffects) !void {
-        if (self.loader != .bank) return error.NoPendingTransfer;
-        if (token.request != self.request or token.generation != self.generation) {
+        if (self.state.loader != .bank) return error.NoPendingTransfer;
+        if (token.request != self.state.request or token.generation != self.state.generation) {
             return error.WrongTransferOwner;
         }
-        if (token.chunk != self.chunk) return error.WrongTransferChunk;
-        const expected = tokenKindForPhase(self.phase) orelse return error.NoPendingTransfer;
+        if (token.chunk != self.state.chunk) return error.WrongTransferChunk;
+        const expected = tokenKindForPhase(self.state.phase) orelse return error.NoPendingTransfer;
         if (token.kind != expected) return error.WrongTransferKind;
-        const record = self.bankRecord(self.request) orelse return error.UnknownResource;
-        switch (self.phase) {
-            .header_transfer => self.phase = .header_dma,
+        const record = self.bankRecord(self.state.request) orelse return error.UnknownResource;
+        switch (self.state.phase) {
+            .header_transfer => self.state.phase = .header_dma,
             .header_dma => {
-                try effects.push(.{ .bank_open = .{ .request = record.request, .slot = record.slot, .generation = self.generation } });
-                self.resident[record.slot] = record.request;
-                self.phase = .header_open;
+                try effects.push(.{ .bank_open = .{ .request = record.request, .slot = record.slot, .generation = self.state.generation } });
+                self.state.resident[record.slot] = record.request;
+                self.state.phase = .header_open;
             },
-            .body_transfer => self.phase = .body_dma,
-            .body_dma => self.phase = .body_commit,
+            .body_transfer => self.state.phase = .body_dma,
+            .body_dma => self.state.phase = .body_commit,
             .body_commit => {
-                if (self.remaining > self.plan.chunk_bytes) {
-                    self.remaining -= self.plan.chunk_bytes;
-                    self.chunk += 1;
-                    self.phase = .body_transfer;
+                if (self.state.remaining > self.plan.chunk_bytes) {
+                    self.state.remaining -= self.plan.chunk_bytes;
+                    self.state.chunk += 1;
+                    self.state.phase = .body_transfer;
                 } else {
-                    self.remaining = 0;
-                    try effects.push(.{ .bank_loaded = .{ .request = record.request, .slot = record.slot, .generation = self.generation } });
-                    self.loader = .none;
-                    self.phase = .idle;
+                    self.state.remaining = 0;
+                    try effects.push(.{ .bank_loaded = .{ .request = record.request, .slot = record.slot, .generation = self.state.generation } });
+                    self.state.loader = .none;
+                    self.state.phase = .idle;
                     _ = self.dequeue();
                 }
             },
@@ -323,48 +321,48 @@ pub const Double = struct {
 
     pub fn completeSequence(self: *Double, token: events.Token, effects: *events.PlanEffects) !void {
         _ = effects;
-        if (self.loader != .sequence) return error.NoPendingTransfer;
-        if (token.generation != self.generation or token.chunk != 0) return error.WrongTransferOwner;
-        switch (self.phase) {
+        if (self.state.loader != .sequence) return error.NoPendingTransfer;
+        if (token.generation != self.state.generation or token.chunk != 0) return error.WrongTransferOwner;
+        switch (self.state.phase) {
             .sequence_transfer => {
                 if (token.kind != .transfer_ready) return error.WrongTransferKind;
-                self.phase = .sequence_dma;
+                self.state.phase = .sequence_dma;
             },
             .sequence_dma => {
                 if (token.kind != .dma_ready) return error.WrongTransferKind;
-                self.phase = .sequence_open;
+                self.state.phase = .sequence_open;
             },
             else => return error.NoPendingTransfer,
         }
     }
 
     pub fn stopCueContext(self: *Double, effects: *events.PlanEffects) !void {
-        if (self.cue_context) |active| {
-            self.cue_context = null;
+        if (self.state.cue_context) |active| {
+            self.state.cue_context = null;
             try effects.push(.{ .cue_context_stop = .{ .cue = active } });
         }
     }
 
     pub fn voiceActive(self: *const Double, index: usize) bool {
-        if (index >= self.voices.len) return false;
-        return self.voices[index].active;
+        if (index >= self.state.voices.len) return false;
+        return self.state.voices[index].active;
     }
 
     pub fn activeVoices(self: *const Double) usize {
         var count: usize = 0;
-        for (self.voices) |voice| if (voice.active) {
+        for (self.state.voices) |voice| if (voice.active) {
             count += 1;
         };
         return count;
     }
 
     pub fn generationValue(self: *const Double) u32 {
-        return self.generation;
+        return self.state.generation;
     }
 
     pub fn activeSequenceVoices(self: *const Double) usize {
         var count: usize = 0;
-        for (self.voices) |voice| {
+        for (self.state.voices) |voice| {
             if (!voice.active) continue;
             switch (voice.owner) {
                 .sequence => count += 1,
@@ -375,21 +373,7 @@ pub const Double = struct {
     }
 
     pub fn snapshot(self: *const Double) Snapshot {
-        return .{
-            .queue = self.queue,
-            .loader = self.loader,
-            .phase = self.phase,
-            .request = self.request,
-            .generation = self.generation,
-            .remaining = self.remaining,
-            .chunk = self.chunk,
-            .resident = self.resident,
-            .selected = self.selected,
-            .desired = self.desired,
-            .sequences_open = self.sequences_open,
-            .voices = self.voices,
-            .cue_context = self.cue_context,
-        };
+        return self.state;
     }
 
     pub fn restore(self: *Double, state: Snapshot) !void {
@@ -413,22 +397,6 @@ pub const Double = struct {
                 .free => {},
             }
         }
-        self.* = .{
-            .plan = self.plan,
-            .queue = state.queue,
-            .sentinel = 0,
-            .loader = state.loader,
-            .phase = state.phase,
-            .request = state.request,
-            .generation = state.generation,
-            .remaining = state.remaining,
-            .chunk = state.chunk,
-            .resident = state.resident,
-            .selected = state.selected,
-            .desired = state.desired,
-            .sequences_open = state.sequences_open,
-            .voices = state.voices,
-            .cue_context = state.cue_context,
-        };
+        self.state = state;
     }
 };
