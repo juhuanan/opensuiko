@@ -22,42 +22,20 @@ fn single(content: battle.Content, id: []const u8) !usize {
 }
 
 test "later enemy source formations finish defended rounds including self sleep" {
-    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
-    defer content.deinit();
-    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
-    defer actors.deinit();
-    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer effects.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
+    const fixture = try h.fixtures.EnemyFixtures.init(arena.allocator());
     const host = try h.hostFixture();
     defer host.deinit();
     var cases: usize = 0;
-    for (content.value.encounters, 0..) |entry, index| {
+    for (fixture.content.encounters, 0..) |entry, index| {
         if (!later(entry.enemies[0])) continue;
         const bird = std.mem.eql(u8, entry.enemies[0], "rabbit_bird");
         const ivy = std.mem.eql(u8, entry.enemies[0], "ivy") or std.mem.eql(u8, entry.enemies[0], "mad_ivy");
         for (0..3) |variant| {
             var members: [6]battle.Member = undefined;
-            var combat = try battle.State.init(content.value, items.value, &members, 17);
-            combat.encounter = index;
-            combat.startEncounter();
-            combat.integration = .{ .host = host };
-            try combat.attachUniteActors(&actors.value);
-            try combat.attachSpellScenes(&packet);
-            for (combat.progress.party.items(), 0..) |member, slot| {
-                member.max_hp = 5000;
-                member.hp = 5000;
-                combat.characterMut(slot).rune = if (variant == 2) combat.content.systems.?.runeIndex("turtle").? else null;
-                combat.actions[slot] = .defend;
-            }
-            combat.phase = .resolving;
-            combat.round_start_pending = false;
-            combat.acted = @splat(false);
-            combat.coordinator = .{ .stage = .select, .current_actor = 0, .completed = true, .remaining = 0 };
+            var combat = try h.startEnemyBattle(&fixture, host, &members, index);
+            h.defendEnemyRound(&combat, variant == 2);
             const initial = members;
             var values: [16384]u15 = @splat(if (variant == 0) 51 else 16384);
             var draws = h.rules.Draws{ .values = &values };
@@ -134,31 +112,18 @@ test "later enemy source formations finish defended rounds including self sleep"
 }
 
 test "later enemy source hurt ward knockout and miss routes finish queued party turns" {
-    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
-    defer content.deinit();
-    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
-    defer actors.deinit();
-    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer effects.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
+    const fixture = try h.fixtures.EnemyFixtures.init(arena.allocator());
     const host = try h.hostFixture();
     defer host.deinit();
     var cases: usize = 0;
     for (names) |name| for (0..4) |variant| {
-        const profile = content.value.enemies[content.value.enemyIndex(name).?];
+        const profile = try fixture.findEnemy(name);
         const orc_parry = variant == 3 and std.mem.eql(u8, name, "orc");
         if (variant == 3 and !profile.dodges_attacks and !orc_parry) continue;
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content.value, items.value, &members, 17);
-        combat.encounter = try single(content.value, name);
-        combat.startEncounter();
-        combat.integration = .{ .host = host };
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&packet);
+        var combat = try h.startEnemyBattle(&fixture, host, &members, try single(fixture.content, name));
         for (combat.progress.party.items()) |member| {
             member.max_hp = 5000;
             member.hp = 5000;
@@ -207,30 +172,17 @@ test "later enemy source hurt ward knockout and miss routes finish queued party 
 }
 
 test "later enemy counterable species retain first slot refusal and live second slot counters" {
-    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
-    defer content.deinit();
-    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
-    defer actors.deinit();
-    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer effects.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
+    const fixture = try h.fixtures.EnemyFixtures.init(arena.allocator());
     const host = try h.hostFixture();
     defer host.deinit();
     for ([_][]const u8{ "hell_hound", "grizzly_bear", "orc" }) |name| {
-        const index = for (content.value.encounters, 0..) |entry, slot| {
+        const index = for (fixture.content.encounters, 0..) |entry, slot| {
             if (entry.enemies.len == 2 and std.mem.eql(u8, entry.enemies[0], name) and std.mem.eql(u8, entry.enemies[1], name)) break slot;
         } else return error.MissingSourceFormation;
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content.value, items.value, &members, 17);
-        combat.encounter = index;
-        combat.startEncounter();
-        combat.integration = .{ .host = host };
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&packet);
+        var combat = try h.startEnemyBattle(&fixture, host, &members, index);
         combat.progress.party.at(0).max_hp = 5000;
         combat.progress.party.at(0).hp = 5000;
         combat.enemy_hp = @splat(5000);
@@ -267,30 +219,15 @@ test "later enemy counterable species retain first slot refusal and live second 
 }
 
 test "later enemy spell recipients bind their source hurt art and spend one charge" {
-    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
-    defer content.deinit();
-    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
-    defer actors.deinit();
-    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer effects.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
+    const fixture = try h.fixtures.EnemyFixtures.init(arena.allocator());
     const host = try h.hostFixture();
     defer host.deinit();
-    const fire = for (content.value.systems.?.spells, 0..) |spell, index| {
-        if (std.mem.eql(u8, spell.id, "spell_1")) break index;
-    } else return error.MissingSpell;
+    const fire = try h.spellIndex(fixture.content.systems.?, "spell_1");
     for (names) |name| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content.value, items.value, &members, 17);
-        combat.encounter = try single(content.value, name);
-        combat.startEncounter();
-        combat.integration = .{ .host = host };
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&packet);
+        var combat = try h.startEnemyBattle(&fixture, host, &members, try single(fixture.content, name));
         combat.phase = .resolving;
         combat.round_start_pending = false;
         combat.acted = @splat(true);
@@ -312,89 +249,59 @@ test "later enemy spell recipients bind their source hurt art and spend one char
     }
 }
 
-test "Orc source painting rewards enter inventory without dropping their identity" {
+test "source enemy drops retain inventory identity through award, appraisal and sale" {
     const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
-    for ([_]h.field.items.Id{ .graffiti, .lover_s_garden, .beauties_of_nature }, 0..) |id, slot| {
+    const Drop = struct { enemy: []const u8, roll: u15, id: h.field.items.Id, unidentified_name: ?[]const u8 = null, price: ?u32 = null };
+    const drops = [_]Drop{
+        .{ .enemy = "orc", .roll = 0, .id = .graffiti, .unidentified_name = "? painting" },
+        .{ .enemy = "orc", .roll = 1, .id = .lover_s_garden, .unidentified_name = "? painting" },
+        .{ .enemy = "orc", .roll = 2, .id = .beauties_of_nature, .unidentified_name = "? painting" },
+        .{ .enemy = "flying_squirrel", .roll = 0, .id = .holy_crystal },
+        .{ .enemy = "roc", .roll = 0, .id = .feather },
+        .{ .enemy = "ivy", .roll = 0, .id = .hex_doll, .unidentified_name = "? ornament", .price = 120 },
+        .{ .enemy = "ivy", .roll = 1, .id = .peeing_boy, .unidentified_name = "? ornament", .price = 32000 },
+        .{ .enemy = "ivy", .roll = 2, .id = .knight_statue, .unidentified_name = "? ornament", .price = 60000 },
+    };
+    for (drops) |drop| {
+        errdefer std.debug.print("reward case {s}, roll {d}, item {s}\n", .{ drop.enemy, drop.roll, @tagName(drop.id) });
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(content.value, items.value, &members, 17);
-        combat.encounter = try single(content.value, "orc");
+        combat.encounter = try single(content.value, drop.enemy);
         combat.startEncounter();
-        for (0..combat.partyCount()) |member| combat.characterMut(member).level = 99;
-        for (0..combat.partyCount()) |member| combat.characterMut(member).experience = 0;
+        for (0..combat.partyCount()) |member| {
+            combat.characterMut(member).level = 99;
+            combat.characterMut(member).experience = 0;
+        }
         var values: [256]u15 = @splat(0);
-        values[0] = @intCast(slot);
+        values[0] = drop.roll;
         var draws = h.rules.Draws{ .values = &values };
         combat.replay_draws = &draws;
         combat.commitRewards();
         combat.replay_draws = null;
-        try std.testing.expect(combat.drop_received and combat.dropped_item.?.id == id and !combat.dropped_item.?.identified);
-        const owner = combat.loot_recipient.?;
-        const inventory = members[owner].inventory;
-        try std.testing.expectEqual(id, inventory.slots[inventory.count() - 1].?.id);
-        try std.testing.expectEqualStrings("? painting", inventory.slots[inventory.count() - 1].?.name());
-        try combat.progress.validate();
-        try combat.progress.appraise(items.value, owner, inventory.count() - 1);
-        try std.testing.expectEqual(id, members[owner].inventory.slots[inventory.count() - 1].?.id);
-        try std.testing.expect(members[owner].inventory.slots[inventory.count() - 1].?.identified);
-    }
-}
 
-test "region B source crystal and equipment rewards preserve inventory identity" {
-    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
-    defer content.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    for ([_][]const u8{ "flying_squirrel", "roc" }, [_]h.field.items.Id{ .holy_crystal, .feather }) |name, id| {
-        var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content.value, items.value, &members, 17);
-        combat.encounter = try single(content.value, name);
-        combat.startEncounter();
-        for (0..combat.partyCount()) |member| combat.characterMut(member).level = 99;
-        for (0..combat.partyCount()) |member| combat.characterMut(member).experience = 0;
-        var values: [256]u15 = @splat(0);
-        var draws = h.rules.Draws{ .values = &values };
-        combat.replay_draws = &draws;
-        combat.commitRewards();
-        combat.replay_draws = null;
-        try std.testing.expect(combat.drop_received and combat.dropped_item.?.id == id and combat.dropped_item.?.identified);
-        const owner = combat.loot_recipient.?;
-        const inventory = members[owner].inventory;
-        try std.testing.expectEqual(id, inventory.slots[inventory.count() - 1].?.id);
-        try combat.progress.validate();
-    }
-}
-
-test "Ivy source ornament rewards retain unidentified appraisal and sale state" {
-    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
-    defer content.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    for ([_]h.field.items.Id{ .hex_doll, .peeing_boy, .knight_statue }, [_]u32{ 120, 32000, 60000 }, 0..) |id, price, slot| {
-        var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content.value, items.value, &members, 17);
-        combat.encounter = try single(content.value, "ivy");
-        combat.startEncounter();
-        for (0..combat.partyCount()) |member| combat.characterMut(member).level = 99;
-        for (0..combat.partyCount()) |member| combat.characterMut(member).experience = 0;
-        var values: [256]u15 = @splat(0);
-        values[0] = @intCast(slot);
-        var draws = h.rules.Draws{ .values = &values };
-        combat.replay_draws = &draws;
-        combat.commitRewards();
-        combat.replay_draws = null;
-        try std.testing.expect(combat.drop_received and combat.dropped_item.?.id == id and !combat.dropped_item.?.identified);
+        try std.testing.expect(combat.drop_received);
+        try std.testing.expectEqual(drop.id, combat.dropped_item.?.id);
+        try std.testing.expectEqual(drop.unidentified_name == null, combat.dropped_item.?.identified);
         const owner = combat.loot_recipient.?;
         const index = members[owner].inventory.count() - 1;
-        try std.testing.expectEqualStrings("? ornament", members[owner].inventory.slots[index].?.name());
-        const money = combat.progress.money;
-        try std.testing.expectError(error.CannotSell, combat.progress.sellItem(items.value, owner, index));
-        try combat.progress.appraise(items.value, owner, index);
-        try std.testing.expect(members[owner].inventory.slots[index].?.identified);
-        try combat.progress.sellItem(items.value, owner, index);
-        try std.testing.expectEqual(money - 500 + price / 2, combat.progress.money);
+        const slot = &members[owner].inventory.slots[index];
+        try std.testing.expectEqual(drop.id, slot.*.?.id);
+        try combat.progress.validate();
+        if (drop.unidentified_name) |name| {
+            try std.testing.expectEqualStrings(name, slot.*.?.name());
+            const money = combat.progress.money;
+            if (drop.price != null) try std.testing.expectError(error.CannotSell, combat.progress.sellItem(items.value, owner, index));
+            try combat.progress.appraise(items.value, owner, index);
+            try std.testing.expectEqual(drop.id, slot.*.?.id);
+            try std.testing.expect(slot.*.?.identified);
+            if (drop.price) |price| {
+                try combat.progress.sellItem(items.value, owner, index);
+                try std.testing.expectEqual(money - 500 + price / 2, combat.progress.money);
+            }
+        }
     }
 }
 

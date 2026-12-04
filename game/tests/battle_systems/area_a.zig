@@ -5,42 +5,20 @@ const battle = h.battle;
 const allocator = std.testing.allocator;
 
 test "all nine Area A formations complete source enemy rounds with poison and Turtle" {
-    const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
-    defer content.deinit();
-    const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
-    defer actors.deinit();
-    const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer effects.deinit();
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
-    const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
+    const fixture = try h.fixtures.EnemyFixtures.init(arena.allocator());
     const host = try h.hostFixture();
     defer host.deinit();
     var cases: usize = 0;
-    for (content.value.encounters, 0..) |encounter, encounter_index| {
+    for (fixture.content.encounters, 0..) |encounter, encounter_index| {
         if (!std.mem.startsWith(u8, encounter.id, "area_a_")) continue;
         var has_mosquito = false;
         for (encounter.enemies) |id| has_mosquito = has_mosquito or std.mem.eql(u8, id, "mosquito");
         for (0..3) |variant| {
             var members: [6]battle.Member = undefined;
-            var combat = try battle.State.init(content.value, items.value, &members, 17);
-            combat.encounter = encounter_index;
-            combat.startEncounter();
-            combat.integration = .{ .host = host };
-            try combat.attachUniteActors(&actors.value);
-            try combat.attachSpellScenes(&packet);
-            for (combat.progress.party.items(), 0..) |member, index| {
-                member.max_hp = 5000;
-                member.hp = 5000;
-                combat.characterMut(index).rune = if (variant == 2) combat.content.systems.?.runeIndex("turtle").? else null;
-                combat.actions[index] = .defend;
-            }
-            combat.phase = .resolving;
-            combat.round_start_pending = false;
-            combat.acted = @splat(false);
-            combat.coordinator = .{ .stage = .select, .current_actor = 0, .completed = true, .remaining = 0 };
+            var combat = try h.startEnemyBattle(&fixture, host, &members, encounter_index);
+            h.defendEnemyRound(&combat, variant == 2);
             const charges = members;
             var values: [16384]u15 = @splat(if (variant == 1) 6554 else 51);
             var draws = h.rules.Draws{ .values = &values };

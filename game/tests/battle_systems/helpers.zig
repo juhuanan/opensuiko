@@ -20,6 +20,29 @@ pub fn hostFixture() !*host_mod.Host {
     return host_mod.Host.init(allocator);
 }
 
+pub fn startEnemyBattle(fixture: *const fixtures.EnemyFixtures, host: *host_mod.Host, members: *[6]battle.Member, encounter: usize) !battle.State {
+    var combat = try battle.State.init(fixture.content, fixture.items, members, 17);
+    combat.encounter = encounter;
+    combat.startEncounter();
+    combat.integration = .{ .host = host };
+    try combat.attachUniteActors(&fixture.actors);
+    try combat.attachSpellScenes(&fixture.scenes);
+    return combat;
+}
+
+pub fn defendEnemyRound(combat: *battle.State, turtle: bool) void {
+    for (combat.progress.party.items(), 0..) |member, index| {
+        member.max_hp = 5000;
+        member.hp = 5000;
+        combat.characterMut(index).rune = if (turtle) combat.content.systems.?.runeIndex("turtle").? else null;
+        combat.actions[index] = .defend;
+    }
+    combat.phase = .resolving;
+    combat.round_start_pending = false;
+    combat.acted = @splat(false);
+    combat.coordinator = .{ .stage = .select, .current_actor = 0, .completed = true, .remaining = 0 };
+}
+
 pub fn encounterIndex(content: battle.Content, id: []const u8) !usize {
     for (content.encounters, 0..) |entry, index| if (std.mem.eql(u8, entry.id, id)) return index;
     return error.MissingSourceFormation;
