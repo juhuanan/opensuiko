@@ -161,6 +161,35 @@ pub const Fixture = struct {
     }
 };
 
+pub const SpellBattle = struct {
+    lead_enemy: ?[]const u8,
+    host: *host_mod.Host,
+    source: Fixture,
+    scenes: battle.spell_scene.ParsedPacket,
+
+    pub fn open(lead_enemy: ?[]const u8) !SpellBattle {
+        const host = try hostFixture();
+        errdefer host.deinit();
+        var fixture = try Fixture.open(if (lead_enemy) |id| .{ .id = id, .max_hp = 5000 } else null);
+        errdefer fixture.deinit();
+        return .{ .lead_enemy = lead_enemy, .host = host, .source = fixture, .scenes = try fixtures.loadSpellScenes() };
+    }
+
+    pub fn start(self: *const SpellBattle, members: *[6]battle.Member, enemy_count: ?usize) !battle.State {
+        var combat = try battle.State.init(self.source.view, self.source.items.value, members, 17);
+        combat.integration = .{ .host = self.host };
+        if (self.lead_enemy) |id| try startEnemyFormation(&combat, id, enemy_count);
+        try combat.attachSpellScenes(&self.scenes.value);
+        return combat;
+    }
+
+    pub fn deinit(self: *SpellBattle) void {
+        self.scenes.deinit();
+        self.source.deinit();
+        self.host.deinit();
+    }
+};
+
 pub const RoundMode = enum { ordinary, spell, rune, unite };
 
 pub fn queueRound(state: *battle.State, mode: RoundMode) !void {

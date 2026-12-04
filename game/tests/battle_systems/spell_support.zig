@@ -8,33 +8,6 @@ const rules = h.rules;
 const field = h.field;
 const world_battle = h.world_battle;
 
-const SupportBattle = struct {
-    host: *h.host_mod.Host,
-    fixture: Fixture,
-    scenes: battle.spell_scene.ParsedPacket,
-
-    fn open() !SupportBattle {
-        const host = try hostFixture();
-        errdefer host.deinit();
-        var fixture = try Fixture.open(null);
-        errdefer fixture.deinit();
-        return .{ .host = host, .fixture = fixture, .scenes = try h.fixtures.loadSpellScenes() };
-    }
-
-    fn start(self: *const SupportBattle, members: *[6]battle.Member) !battle.State {
-        var combat = try battle.State.init(self.fixture.view, self.fixture.items.value, members, 17);
-        combat.integration = .{ .host = self.host };
-        try combat.attachSpellScenes(&self.scenes.value);
-        return combat;
-    }
-
-    fn deinit(self: *SupportBattle) void {
-        self.scenes.deinit();
-        self.fixture.deinit();
-        self.host.deinit();
-    }
-};
-
 fn runeForSpell(systems: rules.Systems, spell: usize) !usize {
     for (systems.runes, 0..) |rune, index| {
         if (std.mem.indexOfScalar(?usize, &rune.spells, spell) != null) return index;
@@ -43,10 +16,10 @@ fn runeForSpell(systems: rules.Systems, spell: usize) !usize {
 }
 
 test "generated Water heals living allies at246 and binds four orbits per party slot" {
-    var fixture = try SupportBattle.open();
+    var fixture = try h.SpellBattle.open(null);
     defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try fixture.start(&members);
+    var combat = try fixture.start(&members, null);
     combat.characterMut(0).rune = combat.content.systems.?.runeIndex("water");
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
@@ -232,11 +205,11 @@ test "source Earth spell buffs preserve ailments and accept a Turtle target" {
 }
 
 test "generated Clay applies one Turtle-compatible buff and rolls back a late particle draw failure" {
-    var fixture = try SupportBattle.open();
+    var fixture = try h.SpellBattle.open(null);
     defer fixture.deinit();
     for ([_]bool{ true, false }) |exhaust| {
         var members: [6]battle.Member = undefined;
-        var combat = try fixture.start(&members);
+        var combat = try fixture.start(&members, null);
         combat.characterMut(0).rune = combat.content.systems.?.runeIndex("earth").?;
         combat.characterMut(1).rune = combat.content.systems.?.runeIndex("turtle").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
@@ -277,10 +250,10 @@ test "generated Clay applies one Turtle-compatible buff and rolls back a late pa
 }
 
 test "generated Guardian of Earth buffs living allies once at289 and releases353" {
-    var fixture = try SupportBattle.open();
+    var fixture = try h.SpellBattle.open(null);
     defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try fixture.start(&members);
+    var combat = try fixture.start(&members, null);
     const systems = combat.content.systems.?;
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.name, "Guardian of Earth")) break i;
@@ -313,10 +286,10 @@ test "generated Guardian of Earth buffs living allies once at289 and releases353
 }
 
 test "generated Copper Flesh protects a Turtle target at225 and releases449" {
-    var fixture = try SupportBattle.open();
+    var fixture = try h.SpellBattle.open(null);
     defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try fixture.start(&members);
+    var combat = try fixture.start(&members, null);
     const systems = combat.content.systems.?;
     const spell = try h.spellIndex(systems, "spell_23");
     combat.characterMut(0).rune = systems.runeIndex("earth").?;
@@ -341,10 +314,10 @@ test "generated Copper Flesh protects a Turtle target at225 and releases449" {
 }
 
 test "generated Mother Ocean binds fallen allies and heals once at366 before release431" {
-    var fixture = try SupportBattle.open();
+    var fixture = try h.SpellBattle.open(null);
     defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try fixture.start(&members);
+    var combat = try fixture.start(&members, null);
     const systems = combat.content.systems.?;
     const spell = try h.spellIndex(systems, "spell_30");
     combat.characterMut(0).rune = try runeForSpell(systems, spell);
@@ -415,10 +388,10 @@ test "generated Mother Ocean binds fallen allies and heals once at366 before rel
 }
 
 test "generated Rain of Kindness heals living allies once396 and releases397" {
-    var fixture = try SupportBattle.open();
+    var fixture = try h.SpellBattle.open(null);
     defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try fixture.start(&members);
+    var combat = try fixture.start(&members, null);
     const systems = combat.content.systems.?;
     const spell = try h.spellIndex(systems, "spell_12");
     combat.characterMut(0).rune = try runeForSpell(systems, spell);
@@ -455,7 +428,7 @@ test "generated Rain of Kindness heals living allies once396 and releases397" {
 }
 
 test "generated sound scenes revive368 or heal364 and consume only scheduled draws" {
-    var fixture = try SupportBattle.open();
+    var fixture = try h.SpellBattle.open(null);
     defer fixture.deinit();
     const Case = struct { id: []const u8, hp: u16, status: field.game_state.Status, impact: u16, draws: usize };
     for ([_]Case{
@@ -464,7 +437,7 @@ test "generated sound scenes revive368 or heal364 and consume only scheduled dra
     }) |case| {
         errdefer std.debug.print("support spell {s}\n", .{case.id});
         var members: [6]battle.Member = undefined;
-        var combat = try fixture.start(&members);
+        var combat = try fixture.start(&members, null);
         const systems = combat.content.systems.?;
         const spell = try h.spellIndex(systems, case.id);
         combat.characterMut(0).rune = try runeForSpell(systems, spell);
@@ -490,11 +463,11 @@ test "generated sound scenes revive368 or heal364 and consume only scheduled dra
 }
 
 test "generated Healing Wind respects HP protection cures288 and releases289 without visual draws" {
-    var fixture = try SupportBattle.open();
+    var fixture = try h.SpellBattle.open(null);
     defer fixture.deinit();
     for ([_]u8{ 0, 2 }) |protection| {
         var members: [6]battle.Member = undefined;
-        var combat = try fixture.start(&members);
+        var combat = try fixture.start(&members, null);
         const systems = combat.content.systems.?;
         const spell = try h.spellIndex(systems, "spell_15");
         combat.characterMut(0).rune = try runeForSpell(systems, spell);

@@ -1,113 +1,13 @@
 const std = @import("std");
 const h = @import("helpers.zig");
 const allocator = h.allocator;
-const hostFixture = h.hostFixture;
-const Fixture = h.Fixture;
 const battle = h.battle;
 const rules = h.rules;
 const field = h.field;
-const stateBytes = h.stateBytes;
 
-test "generated Angry Blow lands twice reacts189 damages240 and releases305" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "crow", .max_hp = 5000 });
+test "Angry Blow, arranged lightning and contracting lightning preserve hit and release timing" {
+    var fixture = try h.SpellBattle.open("crow");
     defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
-    var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    try h.startEnemyFormation(&combat, "crow", null);
-    try combat.attachSpellScenes(&packet.value);
-    const systems = combat.content.systems.?;
-    const spell = try h.spellIndex(systems, "spell_17");
-    combat.characterMut(0).rune = systems.runeIndex("lightning").?;
-    combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-    combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    var draws = h.startSpellReplay(&combat, spell, 0);
-    const before = draws.cursor;
-    try std.testing.expectEqualDeep([2]i32{ -5, -13 }, combat.active.?.scene.?.target_idle_center);
-    try std.testing.expectEqualDeep([2]i32{ 3, -9 }, combat.active.?.scene.?.target_center);
-    const pose = for (packet.value.hurt_poses) |entry| {
-        if (std.mem.eql(u8, entry.id, "crow")) break entry;
-    } else unreachable;
-    while (combat.active != null) {
-        const age = combat.effectTicks();
-        try std.testing.expectEqual(@as(u16, if (age < 240) 5000 else 4818), combat.enemy_hp[0]);
-        if (age < 240) try std.testing.expectEqual(before + @as(usize, if (age < 177) 0 else if (age < 189) 2 else if (age < 201) 5 else 6), draws.cursor);
-        try std.testing.expectEqual(@as(u8, if (age < 240) 9 else 8), combat.progress.party.at(0).rune_charges[0]);
-        const reaction = combat.spellReaction(combat.partyCount());
-        if (age < 189 or age >= 223) try std.testing.expect(reaction == null) else try std.testing.expect(reaction != null);
-        if (age == 192) try std.testing.expectEqual(pose.shock_entries.?[0], reaction.?.entry.?);
-        try combat.tickReplay(.{}, &draws);
-    }
-    try std.testing.expectEqual(@as(u16, 305), combat.action_ticks);
-}
-
-test "generated Rainstorm keeps KO formation gaps reacts289 damages345 and releases409" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
-    var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    try h.startEnemyFormation(&combat, "bonbon", 3);
-    try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
-    combat.enemy_hp[0] = 0;
-    combat.protection[combat.partyCount() + 2] = 2;
-    try combat.attachSpellScenes(&packet.value);
-    const systems = combat.content.systems.?;
-    const spell = try h.spellIndex(systems, "spell_18");
-    combat.characterMut(0).rune = systems.runeIndex("lightning").?;
-    combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-    combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    var draws = h.startSpellReplay(&combat, spell, 0);
-    const before = draws.cursor;
-    try std.testing.expectEqual(@as(u8, 2), combat.active.?.scene.?.target_count);
-    try std.testing.expectEqual(@as(?u8, 1), combat.active.?.scene.?.targets[0].formation_slot);
-    try std.testing.expectEqual(@as(?u8, 2), combat.active.?.scene.?.targets[1].formation_slot);
-    while (combat.active != null) {
-        const age = combat.effectTicks();
-        try std.testing.expectEqual(@as(u16, 0), combat.enemy_hp[0]);
-        try std.testing.expectEqual(@as(u16, if (age < 345) 5000 else 4868), combat.enemy_hp[1]);
-        try std.testing.expectEqual(@as(u16, 5000), combat.enemy_hp[2]);
-        if (age >= 289) try std.testing.expectEqual(before + 30, draws.cursor);
-        try std.testing.expectEqual(@as(u8, if (age < 345) 9 else 8), combat.progress.party.at(0).rune_charges[1]);
-        try std.testing.expect(combat.spellReaction(combat.partyCount()) == null);
-        const reaction = combat.spellReaction(combat.partyCount() + 1);
-        if (age < 289 or age >= 323) try std.testing.expect(reaction == null) else try std.testing.expect(reaction != null);
-        if (age == 288) {
-            const short_values: [32]u15 = @splat(0);
-            var short_draws = rules.Draws{ .values = short_values[0 .. draws.cursor + 2], .cursor = draws.cursor };
-            const state_before = try stateBytes(combat);
-            defer allocator.free(state_before);
-            try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short_draws));
-            const state_after = try stateBytes(combat);
-            defer allocator.free(state_after);
-            try std.testing.expectEqualSlices(u8, state_before, state_after);
-            try std.testing.expectEqual(draws.cursor, short_draws.cursor);
-        }
-        if (age == 289) {
-            try std.testing.expect(!combat.active.?.scene.?.particles[0].splash_active);
-            try std.testing.expect(combat.active.?.scene.?.particles[1].splash_active);
-            try std.testing.expect(combat.active.?.scene.?.particles[2].splash_active);
-        }
-        try combat.tickReplay(.{}, &draws);
-    }
-    try std.testing.expectEqual(@as(u16, 409), combat.action_ticks);
-}
-
-test "arranged and contracting lightning preserve reaction windows, damage and release timing" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "crow", .max_hp = 5000 });
-    defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
     const Window = struct { start: u16, end: u16 };
     const cases = [_]struct {
         id: []const u8,
@@ -117,17 +17,16 @@ test "arranged and contracting lightning preserve reaction windows, damage and r
         reactions: []const Window,
         shock_tick: u16,
         release_tick: u16,
+        draw_bursts: []const struct { tick: u16, count: usize } = &.{},
     }{
+        .{ .id = "spell_17", .damage_tick = 240, .hp_after = 4818, .charge_slot = 0, .reactions = &.{.{ .start = 189, .end = 223 }}, .shock_tick = 192, .release_tick = 305, .draw_bursts = &.{ .{ .tick = 177, .count = 2 }, .{ .tick = 189, .count = 3 }, .{ .tick = 201, .count = 1 } } },
         .{ .id = "spell_19", .damage_tick = 337, .hp_after = 4368, .charge_slot = 2, .reactions = &.{.{ .start = 268, .end = 302 }}, .shock_tick = 272, .release_tick = 401 },
         .{ .id = "spell_20", .damage_tick = 384, .hp_after = 3968, .charge_slot = 3, .reactions = &.{ .{ .start = 225, .end = 259 }, .{ .start = 261, .end = 295 }, .{ .start = 297, .end = 331 } }, .shock_tick = 264, .release_tick = 385 },
     };
     for (cases) |case| {
         errdefer std.debug.print("Lightning scene {s}\n", .{case.id});
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
-        try h.startEnemyFormation(&combat, "crow", null);
-        try combat.attachSpellScenes(&packet.value);
+        var combat = try fixture.start(&members, null);
         const systems = combat.content.systems.?;
         const spell = try h.spellIndex(systems, case.id);
         combat.characterMut(0).rune = systems.runeIndex("lightning").?;
@@ -137,13 +36,19 @@ test "arranged and contracting lightning preserve reaction windows, damage and r
         const before = draws.cursor;
         try std.testing.expectEqualDeep([2]i32{ -5, -13 }, combat.active.?.scene.?.target_idle_center);
         try std.testing.expectEqualDeep([2]i32{ 3, -9 }, combat.active.?.scene.?.target_center);
-        const pose = for (packet.value.hurt_poses) |entry| {
+        const pose = for (fixture.scenes.value.hurt_poses) |entry| {
             if (std.mem.eql(u8, entry.id, "crow")) break entry;
         } else unreachable;
         while (combat.active != null) {
             const age = combat.effectTicks();
             try std.testing.expectEqual(@as(u16, if (age < case.damage_tick) 5000 else case.hp_after), combat.enemy_hp[0]);
-            try std.testing.expectEqual(before, draws.cursor);
+            if (case.draw_bursts.len == 0 or age < case.damage_tick) {
+                var expected = before;
+                for (case.draw_bursts) |burst| {
+                    if (age >= burst.tick) expected += burst.count;
+                }
+                try std.testing.expectEqual(expected, draws.cursor);
+            }
             try std.testing.expectEqual(@as(u8, if (age < case.damage_tick) 9 else 8), combat.progress.party.at(0).rune_charges[case.charge_slot]);
             const reaction = combat.spellReaction(combat.partyCount());
             const reacting = for (case.reactions) |window| {
@@ -157,58 +62,75 @@ test "arranged and contracting lightning preserve reaction windows, damage and r
     }
 }
 
-test "generated Storm keeps KO formation gaps reacts171 damages224 and releases281" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+test "Rainstorm and Storm preserve KO formation gaps, reactions, protection and release timing" {
+    var fixture = try h.SpellBattle.open("bonbon");
     defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
-    var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    try h.startEnemyFormation(&combat, "bonbon", 3);
-    try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
-    combat.enemy_hp[0] = 0;
-    combat.protection[combat.partyCount() + 2] = 2;
-    try combat.attachSpellScenes(&packet.value);
-    const systems = combat.content.systems.?;
-    const spell = try h.spellIndex(systems, "spell_16");
-    combat.characterMut(0).rune = systems.runeIndex("wind").?;
-    combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-    combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    var draws = h.startSpellReplay(&combat, spell, 0);
-    const before = draws.cursor;
-    try std.testing.expectEqual(@as(u8, 2), combat.active.?.scene.?.target_count);
-    try std.testing.expectEqual(@as(?u8, 1), combat.active.?.scene.?.targets[0].formation_slot);
-    try std.testing.expectEqual(@as(?u8, 2), combat.active.?.scene.?.targets[1].formation_slot);
-    while (combat.active != null) {
-        const age = combat.effectTicks();
-        try std.testing.expectEqual(@as(u16, 0), combat.enemy_hp[0]);
-        try std.testing.expectEqual(@as(u16, if (age < 224) 5000 else 4468), combat.enemy_hp[1]);
-        try std.testing.expectEqual(@as(u16, 5000), combat.enemy_hp[2]);
-        if (age >= 224) try std.testing.expectEqual(before, draws.cursor);
-        try std.testing.expectEqual(@as(u8, if (age < 224) 9 else 8), combat.progress.party.at(0).rune_charges[3]);
-        try std.testing.expect(combat.spellReaction(combat.partyCount()) == null);
-        const reaction = combat.spellReaction(combat.partyCount() + 1);
-        if (age < 171 or age >= 186) try std.testing.expect(reaction == null) else try std.testing.expect(reaction != null);
-        try combat.tickReplay(.{}, &draws);
+    const cases = [_]struct {
+        spell: []const u8,
+        rune: []const u8,
+        charge: usize,
+        reaction_start: u16,
+        reaction_end: u16,
+        damage_tick: u16,
+        remaining_hp: u16,
+        release_tick: u16,
+        draws_from: u16,
+        draws_used: usize,
+        splash_tick: ?u16 = null,
+    }{
+        .{ .spell = "spell_18", .rune = "lightning", .charge = 1, .reaction_start = 289, .reaction_end = 323, .damage_tick = 345, .remaining_hp = 4868, .release_tick = 409, .draws_from = 289, .draws_used = 30, .splash_tick = 289 },
+        .{ .spell = "spell_16", .rune = "wind", .charge = 3, .reaction_start = 171, .reaction_end = 186, .damage_tick = 224, .remaining_hp = 4468, .release_tick = 281, .draws_from = 224, .draws_used = 0 },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("Storm scene {s}\n", .{case.spell});
+        var members: [6]battle.Member = undefined;
+        var combat = try fixture.start(&members, 3);
+        try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
+        combat.enemy_hp[0] = 0;
+        combat.protection[combat.partyCount() + 2] = 2;
+        const systems = combat.content.systems.?;
+        const spell = try h.spellIndex(systems, case.spell);
+        combat.characterMut(0).rune = systems.runeIndex(case.rune).?;
+        combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
+        combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
+        var draws = h.startSpellReplay(&combat, spell, 0);
+        const before = draws.cursor;
+        try std.testing.expectEqual(@as(u8, 2), combat.active.?.scene.?.target_count);
+        try std.testing.expectEqual(@as(?u8, 1), combat.active.?.scene.?.targets[0].formation_slot);
+        try std.testing.expectEqual(@as(?u8, 2), combat.active.?.scene.?.targets[1].formation_slot);
+        while (combat.active != null) {
+            const age = combat.effectTicks();
+            try std.testing.expectEqual(@as(u16, 0), combat.enemy_hp[0]);
+            try std.testing.expectEqual(@as(u16, if (age < case.damage_tick) 5000 else case.remaining_hp), combat.enemy_hp[1]);
+            try std.testing.expectEqual(@as(u16, 5000), combat.enemy_hp[2]);
+            if (age >= case.draws_from) try std.testing.expectEqual(before + case.draws_used, draws.cursor);
+            try std.testing.expectEqual(@as(u8, if (age < case.damage_tick) 9 else 8), combat.progress.party.at(0).rune_charges[case.charge]);
+            try std.testing.expect(combat.spellReaction(combat.partyCount()) == null);
+            const reaction = combat.spellReaction(combat.partyCount() + 1);
+            try std.testing.expectEqual(age >= case.reaction_start and age < case.reaction_end, reaction != null);
+            if (case.splash_tick) |tick| {
+                if (age == tick - 1) {
+                    const short_values: [32]u15 = @splat(0);
+                    var short_draws = rules.Draws{ .values = short_values[0 .. draws.cursor + 2], .cursor = draws.cursor };
+                    try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
+                }
+                if (age == tick) {
+                    try std.testing.expect(!combat.active.?.scene.?.particles[0].splash_active);
+                    try std.testing.expect(combat.active.?.scene.?.particles[1].splash_active);
+                    try std.testing.expect(combat.active.?.scene.?.particles[2].splash_active);
+                }
+            }
+            try combat.tickReplay(.{}, &draws);
+        }
+        try std.testing.expectEqual(case.release_tick, combat.action_ticks);
     }
-    try std.testing.expectEqual(@as(u16, 281), combat.action_ticks);
 }
 
 test "generated paired wind reacts163 damages208 and releases265 without visual draws" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    var fixture = try h.SpellBattle.open("bonbon");
     defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    try h.startEnemyFormation(&combat, "bonbon", null);
-    try combat.attachSpellScenes(&packet.value);
+    var combat = try fixture.start(&members, null);
     const systems = combat.content.systems.?;
     const spell = try h.spellIndex(systems, "spell_14");
     combat.characterMut(0).rune = systems.runeIndex("wind").?;
@@ -246,23 +168,16 @@ test "generated Dancing Flames repeats target reactions preserves KO gaps damage
 }
 
 test "generated Judgment retargets KO respects protection and ignores death ward damages504 releases505" {
-    const host = try hostFixture();
-    defer host.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
+    var fixture = try h.SpellBattle.open("bonbon");
+    defer fixture.deinit();
+    for (fixture.source.profiles.?) |*profile| if (std.mem.eql(u8, profile.id, "bonbon")) {
+        profile.death_immune = true;
+    };
     for ([_]bool{ false, true }) |protected| {
-        var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-        defer fixture.deinit();
-        for (fixture.profiles.?) |*profile| if (std.mem.eql(u8, profile.id, "bonbon")) {
-            profile.death_immune = true;
-        };
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
-        try h.startEnemyFormation(&combat, "bonbon", 3);
+        var combat = try fixture.start(&members, 3);
         combat.enemy_hp[0] = 0;
         if (protected) combat.protection[combat.partyCount() + 1] = 2;
-        try combat.attachSpellScenes(&packet.value);
         const systems = combat.content.systems.?;
         const spell = try h.spellIndex(systems, "spell_28");
         // Soul Eater's story attachment remains separate from this scene fixture.
@@ -303,20 +218,14 @@ test "generated Judgment retargets KO respects protection and ignores death ward
 }
 
 test "generated Shining Wind heals cures and damages384 with distinct reactions and releases385" {
-    const host = try hostFixture();
-    defer host.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
+    var fixture = try h.SpellBattle.open("bonbon");
+    defer fixture.deinit();
+    for (fixture.source.profiles.?) |*profile| if (std.mem.eql(u8, profile.id, "bonbon")) {
+        profile.affinities = .{};
+    };
     for ([_]bool{ false, true }) |protected| {
-        var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-        defer fixture.deinit();
-        for (fixture.profiles.?) |*profile| if (std.mem.eql(u8, profile.id, "bonbon")) {
-            profile.affinities = .{};
-        };
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
-        try h.startEnemyFormation(&combat, "bonbon", 3);
+        var combat = try fixture.start(&members, 3);
         combat.enemy_hp[0] = 0;
         if (protected) combat.protection[combat.partyCount() + 1] = 2;
         for (combat.progress.party.items(), 0..) |member, i| {
@@ -327,11 +236,10 @@ test "generated Shining Wind heals cures and damages384 with distinct reactions 
         combat.protection[3] = 2;
         combat.rune_blocked[4] = true;
         combat.accuracy_reduced[4] = true;
-        try combat.attachSpellScenes(&packet.value);
-        combat.characterMut(0).rune = fixture.view.systems.?.runeIndex("cyclone");
+        combat.characterMut(0).rune = combat.content.systems.?.runeIndex("cyclone");
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        const spell = try h.spellIndex(fixture.view.systems.?, "spell_31");
+        const spell = try h.spellIndex(combat.content.systems.?, "spell_31");
         var draws = h.startSpellReplay(&combat, spell, 0);
         try std.testing.expectEqual(@as(usize, 121), draws.cursor);
         while (combat.active != null) {
@@ -424,23 +332,16 @@ fn checkFlameCamera(combat: *battle.State, packet: *const battle.spell_scene.Pac
 }
 
 fn checkAreaSpell(case: AreaSpell) !void {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    var fixture = try h.SpellBattle.open("bonbon");
     defer fixture.deinit();
-    for (fixture.profiles.?) |*profile| if (std.mem.eql(u8, profile.id, "bonbon")) {
+    for (fixture.source.profiles.?) |*profile| if (std.mem.eql(u8, profile.id, "bonbon")) {
         profile.fire_affinity = .neutral;
         profile.affinities = .{};
     };
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    try h.startEnemyFormation(&combat, "bonbon", 3);
+    var combat = try fixture.start(&members, 3);
     combat.enemy_hp[0] = 0;
     combat.protection[combat.partyCount() + 2] = 2;
-    try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
     const spell = try h.spellIndex(systems, case.spell);
     combat.characterMut(0).rune = systems.runeIndex(case.rune).?;
@@ -463,7 +364,7 @@ fn checkAreaSpell(case: AreaSpell) !void {
         } else false;
         try std.testing.expectEqual(reacting, combat.spellReaction(combat.partyCount() + 1) != null);
         if (case.special == .final_flame and age != 0 and combat.active.?.scene.?.last_landing == age) {
-            try checkFlameCamera(&combat, &packet.value, age, focus_impulses == 0);
+            try checkFlameCamera(&combat, &fixture.scenes.value, age, focus_impulses == 0);
             focus_impulses += 1;
         }
         const available = for (case.rollback) |probe| {
