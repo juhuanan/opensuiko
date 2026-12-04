@@ -373,7 +373,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             reviewedWarpRequest(main_body, 0x33) and reviewedWarpRequest(main_body, 0x59) and
             try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x85) == 0x0518) break scene;
         if (scene == .seika_entrance and try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x4E) == 0x0427) break scene;
-        if (scene == .castle_council_transfer or scene == .late_toran_departure or scene == .krin_departure or scene == .shasarazade_entry) break scene;
+        if (scene == .toran_ceremony_transfer or scene == .krin_departure or scene == .shasarazade_entry) break scene;
         if (scene == .manor_rune or scene == .kirov_battle or scene == .warriors_hix or scene == .lorimar_gate or scene == .qlon_release or scene == .fortress_search or scene == .dragon_grass or scene == .scouting_party or scene == .soniere_escape or scene == .siege_arrival or scene == .moravia_gate or scene == .hermitage_abduction or scene == .village_departure or scene == .castle_staging or scene == .castle_battle or scene == .late_village_arrival or
             scene == .tigerwolf_terrace or scene == .tigerwolf_entry or scene == .seek_rescue or scene == .castle_rescue_battle or scene == .gallery_rehearsal or scene == .castle_founding or
             scene == .dock_transfer or scene == .dock_transfer_mode or scene == .inn_early_reply or scene == .bandit_intro or scene == .forest_gate or scene == .capital_patrol_warning or scene == .astral_reward or scene == .manor_escort) break scene;
@@ -1448,7 +1448,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                         continue;
                     }
                     var route: DirectWarp = .{ .point = args[1], .room = args[2], .x = args[3], .y = args[4] };
-                    if (scenes[index] == .late_toran_departure and route.room == 1) {
+                    if (scenes[index] == .toran_ceremony_transfer and route.point == 43 and route.room == 1) {
                         const dest = crossAreaSource(directories, spec.file, args[1]) orelse return false;
                         if (!std.mem.endsWith(u8, dest.path, "/VB9.BIN")) return false;
                         const cinematic = try image.extract(io, allocator, dest.lba, dest.size);
@@ -1679,30 +1679,22 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     const dialogue_handoff = has_ordinary and only_dialogue and handoffs.items.len != 0;
     const dialogue_motion = ordinary_action != null and story_scenes.dialogueOrWarp(ordinary_action.?.graph);
     const motion = dialogue_motion or dialogue_handoff or specialized_motion or cast_dialogue or recruit_dialogue;
-    const council_transfer = council: {
-        if (callback_scene_room != .castle_council_transfer) break :council false;
-        const shape: struct { init: usize, pc: usize, point: u8, destination: []const u8 } =
-            if (std.mem.eql(u8, spec.id, "vb5b3_room_2") and entities.len == 8)
-                .{ .init = 4, .pc = 0x2FC09, .point = 24, .destination = "vb5bg_room_2" }
-            else if (std.mem.eql(u8, spec.id, "vb5c3_room_2") and entities.len == 6)
-                .{ .init = 2, .pc = 0x318A9, .point = 16, .destination = "vb5cg_room_2" }
-            else
-                break :council false;
-        if (scene_inits[shape.init].len != 6) break :council false;
-        for (handoffs.items) |route| {
-            if (route.pc == shape.pc and route.point == shape.point and std.mem.eql(u8, route.target.destination, shape.destination) and
-                route.target.spawn.x == 368 and route.target.spawn.y == 400) break :council true;
+    const toran_transfer = callback_scene_room == .toran_ceremony_transfer and for (handoffs.items) |route| {
+        if (!graphCeremonyReturn(data, route.pc)) continue;
+        if (route.point == 43) {
+            if (warp_count == 1 and program_count == 4 and handoffs.items.len == 1 and
+                std.mem.eql(u8, route.target.destination, "vb9_room_0") and route.target.spawn.x == 160 and route.target.spawn.y == 160) break true;
+            continue;
         }
-        break :council false;
-    };
-    const late_toran_departure = toran: {
-        if (callback_scene_room != .late_toran_departure or warp_count != 1 or program_count != 4 or handoffs.items.len != 1) break :toran false;
-        const route = handoffs.items[0];
-        break :toran route.point == 43 and std.mem.eql(u8, route.target.destination, "vb9_room_0") and
-            route.target.spawn.x == 160 and route.target.spawn.y == 160;
-    };
-    if ((has_deferred_init or (has_point_handoff and !dock_transfer and !ceremony_dock and !council_transfer and !late_toran_departure and !toran_muster) or counter_room or has_hub_services) and !has_departure and !has_dock_upgrade) return BlockerTrace.reject(spec.trace, "departure_required");
-    if (callback_scene_room == .late_toran_departure and !late_toran_departure) return BlockerTrace.reject(spec.trace, "late_toran_composition");
+        const destination: []const u8 = switch (route.point orelse continue) {
+            24 => if (entities.len == 8 and scene_inits[4].len == 6) "vb5bg_room_2" else continue,
+            16 => if (entities.len == 6 and scene_inits[2].len == 6) "vb5cg_room_2" else continue,
+            else => continue,
+        };
+        if (std.mem.eql(u8, route.target.destination, destination) and route.target.spawn.x == 368 and route.target.spawn.y == 400) break true;
+    } else false;
+    if (callback_scene_room == .toran_ceremony_transfer and !toran_transfer) return BlockerTrace.reject(spec.trace, "toran_ceremony_composition");
+    if ((has_deferred_init or (has_point_handoff and !dock_transfer and !ceremony_dock and !toran_transfer and !toran_muster) or counter_room or has_hub_services) and !has_departure and !has_dock_upgrade) return BlockerTrace.reject(spec.trace, "departure_required");
     if (forest_map_room) {
         if (!has_terminal_world or !has_save_point or has_cross_exit or has_point_exit or
             warp_count != 4 or !std.mem.eql(u8, programs[0..program_count], &.{ 5, 6, 7 }))

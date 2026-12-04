@@ -74,8 +74,7 @@ pub const Scene = enum {
     castle_founding,
     dock_transfer,
     dock_transfer_mode,
-    castle_council_transfer,
-    late_toran_departure,
+    toran_ceremony_transfer,
     inn_early_reply,
     bandit_intro,
     bandit_door,
@@ -106,6 +105,24 @@ fn matches(raw: []const u8, prefix: []const u8, len: usize, digest: []const u8) 
 // listed operations are omitted; dialogue, flags, waits and exits still go
 // through the normal graph projection. The graph checks callback bodies.
 pub fn identify(raw: []const u8) ?Scene {
+    if (std.mem.startsWith(u8, raw, &.{ 0x41, 25, 0x0A, 25 })) {
+        var pc: usize = 4;
+        while (pc < raw.len) {
+            const inst = region.readFieldInstruction(raw, pc, .compile) catch break;
+            const args = inst.row.operands;
+            switch (inst.row.op) {
+                9 => {
+                    const tail = raw[inst.end..];
+                    if (std.mem.eql(u8, args, &.{ 31, 4 }) and std.mem.startsWith(u8, tail, &.{ 0x42, 20, 0x0A, 15, 0x41, 8, 3, 0xFC })) return .toran_ceremony_transfer;
+                    if (std.mem.eql(u8, args, &.{ 31, 1 }) and std.mem.startsWith(u8, tail, &.{ 0x42, 20, 0x24, 0x0A, 15, 0x41, 8, 3, 0xFC, 43 })) return .toran_ceremony_transfer;
+                    break;
+                },
+                2, 0x0A...0x0C, 0x12, 0x17, 0x18, 0x1C, 0x24, 0x32, 0x33, 0x46, 0x4D => {},
+                else => break,
+            }
+            pc = inst.end;
+        }
+    }
     if (matches(raw, &.{ 0x0B, 2, 0x12, 0, 98, 0x1C, 0, 3, 6, 2, 0x0C }, 0x5B, "e330badd5bdf10bace13924cb41790cd81fb4e6d9c0e36a3d0e49fc0fe72b5e9")) return .milich_town_choice;
     if (std.mem.startsWith(u8, raw, &.{ 0x0B, 2, 0x12, 0, 61, 0x1C, 0, 3 })) {
         if (hasDigest(raw, 0x22C, "4fa8f60c5682e438537ccb06770eab34002f5779c3ef0cf9aaba807b48c78b95")) return .mina_dance;
@@ -121,11 +138,6 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 0x0A, 40, 8, 2, 100, 0x0A, 20 }, 0x4C, "18c61ac40fd14cacf07c5dc595d7f80c914cf53236422d82779ed38212582d98")) return .final_court_council;
     if (std.mem.startsWith(u8, raw, &.{ 0x4D, 3, 6, 1, 0x4D, 2, 6 }) and raw.len >= 0x93 and raw[0x92] == 0xFD and
         std.mem.eql(u8, &identity.sha256Hex(raw[0..0x92]), "e3cf92f5eb5880ad96bc9aa929eeea4581f105d379c7197613979605296110bd")) return .final_court_departure;
-    if (std.mem.startsWith(u8, raw, &.{ 0x41, 25, 0x0A, 25, 0x0A, 15, 0x4D, 0, 5 }) and raw.len >= 0xB7) {
-        const digest = identity.sha256Hex(raw[0..0xB7]);
-        if (std.mem.eql(u8, &digest, "3240b31ca254876b73e4beba1062b5c2b8ec27e5710b01af0c37bfc6e6849983") or
-            std.mem.eql(u8, &digest, "017092ac042f266c221685aef3575cb2c8359dcaa141b355d646e79d603d5020")) return .late_toran_departure;
-    }
     if (matches(raw, &.{ 0x41, 0x69, 9, 0xCD, 4 }, 0x95, "3bd3212826efd4c6dff867e4cebff4e6efc553020e28e5758be8d6c7e97a3b4b")) return .village_departure;
     if (matches(raw, &.{ 9, 0xCD, 0x10, 0x42, 0x11 }, 0x129, "5bae888c89d1b29c61bd5751414e5df9e2296e91ee7e94b53061bcb9cac9b760")) return .village_return;
     if (matches(raw, &.{ 9, 0xD6, 4, 0x10, 19, 45 }, 0x13E, "6ab6ac6367181bdf8dbe4f50e663f903d4bd2e6b92bcbf5d342cf56959f40c43")) return .castle_staging;
@@ -212,11 +224,6 @@ pub fn identify(raw: []const u8) ?Scene {
         if (std.mem.eql(u8, &digest, "5a7701e44ff919ed380bf11c13b9ac737a7d921a240b91415556c26f9638e90d")) return .dock_transfer;
         if (std.mem.eql(u8, &digest, "6c5d8bf3f236299eba766499cd3d3e8d1bd83edd6f91ce568e5084762bad4883")) return .dock_transfer_mode;
     }
-    if (std.mem.startsWith(u8, raw, &.{ 0x41, 25, 0x0A, 25, 0x32, 1, 0, 23 }) and raw.len >= 0x78) {
-        const digest = identity.sha256Hex(raw[0..0x78]);
-        if (std.mem.eql(u8, &digest, "a4c05a50b36048c1dad5d0a9afbdc8788a4df06fda40553bda27cba14edd2d83") or
-            std.mem.eql(u8, &digest, "eba5e09dc1ce4d9fc3e5e211e0d02bfae017c2daa5118833980c141cf58cea1d")) return .castle_council_transfer;
-    }
     if (matches(raw, &.{ 0x17, 0, 0x12, 1, 46, 0x1C, 1, 4, 0 }, 0x28, "23ec67744501843a036a0f9763ab1fa0b00a16493f0bb3b4350ca69d93349b91")) return .inn_early_reply;
     if (matches(raw, &.{ 0x10, 47, 82, 0x3B, 4, 8, 2, 1, 35 }, 0x70, "7acf9be54703a350a32bba28dc6c2ac547a2f8cdbde650349557531ce87bec2b")) return .bandit_intro;
     if (raw.len >= 13 and std.mem.startsWith(u8, raw, &.{ 0x11, 0x80, 0, 0x0E, 0x0A, 2, 0x41 }) and
@@ -293,7 +300,7 @@ pub fn sourceOnly(scene: Scene, instruction: region.FieldInstruction) bool {
             else => false,
         },
         0x42 => switch (scene) {
-            .final_court_departure, .kouan_rescue, .late_toran_departure, .castle_council_transfer, .manor_departure, .dragon_grass, .village_departure, .village_return, .late_village_choice, .tigerwolf_terrace, .tigerwolf_flight, .castle_battle => true,
+            .final_court_departure, .kouan_rescue, .toran_ceremony_transfer, .manor_departure, .dragon_grass, .village_departure, .village_return, .late_village_choice, .tigerwolf_terrace, .tigerwolf_flight, .castle_battle => true,
             .warriors_hix => args[0] != 5 and args[0] != 6,
             else => warriorsProjection(scene) or fortressProjection(scene),
         },
