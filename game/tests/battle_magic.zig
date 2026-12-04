@@ -1,19 +1,17 @@
 const std = @import("std");
 const battle = @import("battle");
-const field = @import("field");
 const allocator = std.testing.allocator;
 const battle_fixtures = @import("battle_fixtures.zig");
 const choose = battle_fixtures.choose;
+const TrialBattle = battle_fixtures.TrialBattle;
 
 test "canonical Firestorm applies damage to an enemy" {
     const host = try battle.IntegrationHost.init(allocator);
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     state.characterMut(0).rune = 0;
     state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
@@ -28,12 +26,10 @@ test "canonical Firestorm applies damage to an enemy" {
 }
 
 test "canonical Drops of Kindness heals an ally and spends a charge" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     state.characterMut(0).rune = 1;
     state.progress.party.at(0).rune_charges = .{ 9, 0, 0, 0 };
     state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
@@ -69,11 +65,9 @@ test "canonical Drops of Kindness heals an ally and spends a charge" {
 test "canonical rune spells apply damage or connect and spend a charge" {
     const host = try battle.IntegrationHost.init(allocator);
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
-    const systems = content.value.systems.?;
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
+    const systems = fixture.content.value.systems.?;
     for (systems.spells, 0..) |spell, spell_index| {
         if (spell.kind == .source_rule) continue;
         errdefer std.debug.print("spell {s} at index {d}\n", .{ spell.name, spell_index });
@@ -87,7 +81,7 @@ test "canonical rune spells apply damage or connect and spend a charge" {
         }
         try std.testing.expect(rune_index != null);
         var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(content.value, rules.value, &members, 17);
+        var state = try fixture.start(&members, 17);
         state.characterMut(0).rune = rune_index;
         state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
@@ -117,12 +111,10 @@ test "canonical rune spells apply damage or connect and spend a charge" {
 }
 
 test "canonical unite owners resolve their partners" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     const Pair = struct { owner: usize, partner: usize, name: ?[]const u8 = null };
     for ([_]Pair{ .{ .owner = 2, .partner = 1 }, .{ .owner = 5, .partner = 4, .name = "Fisherman attack" } }) |pair| {
         const definition = state.uniteDefinition(pair.owner) orelse return error.MissingUnite;
@@ -152,16 +144,14 @@ test "source-rule spell vocabulary requires battle schema sixteen" {
 }
 
 test "programmed Drops rolls back exhausted setup draws and heals at callback 306" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     const tape: [64]u15 = @splat(100);
     for ([_]usize{ 18, tape.len }) |available| {
         var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(content.value, rules.value, &members, 17);
+        var state = try fixture.start(&members, 17);
         try state.attachSpellScenes(&scenes.value);
         state.characterMut(0).rune = 1;
         state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
@@ -213,21 +203,19 @@ test "programmed Drops rolls back exhausted setup draws and heals at callback 30
 test "source sleep honors the exported ward before drawing" {
     const host = try battle.IntegrationHost.init(allocator);
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
-    const profiles = try allocator.dupe(battle.Profile, content.value.enemies);
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
+    const profiles = try allocator.dupe(battle.Profile, fixture.content.value.enemies);
     defer allocator.free(profiles);
     for (profiles) |*profile| profile.death_immune = true;
-    var view = content.value;
+    var view = fixture.content.value;
     view.enemies = profiles;
     const systems = view.systems.?;
     const spell = for (systems.spells, 0..) |entry, i| {
         if (entry.kind == .sleep) break i;
     } else unreachable;
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(view, rules.value, &members, 17);
+    var state = try battle.State.init(view, fixture.items.value, &members, 17);
     state.integration = .{ .host = host };
     state.characterMut(0).rune = systems.runeIndex("wind").?;
     state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };

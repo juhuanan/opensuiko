@@ -1,8 +1,8 @@
 const std = @import("std");
 const battle = @import("battle");
 const field = @import("field");
-const allocator = std.testing.allocator;
 const choose = @import("battle_fixtures.zig").choose;
+const TrialBattle = @import("battle_fixtures.zig").TrialBattle;
 
 fn fightTrial(state: *battle.State) !void {
     var wins: usize = 0;
@@ -46,14 +46,12 @@ fn fightTrial(state: *battle.State) !void {
 }
 
 test "three fights carry HP, inventory, money and EXP with no duplicate victory rewards" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.trial);
+    defer fixture.deinit();
     for (0..20) |case| {
         const seed = if (case == 19) battle.trial_seed else case;
         var members: [2]battle.Member = undefined;
-        var state = try battle.State.init(content.value, rules.value, &members, seed);
+        var state = try fixture.start(&members, seed);
         try fightTrial(&state);
         state.tick(.{ .restart = true });
         try std.testing.expectEqual(@as(usize, 0), state.encounter);
@@ -66,12 +64,10 @@ test "three fights carry HP, inventory, money and EXP with no duplicate victory 
 }
 
 test "cancel target, item target, earlier actor, round and quit without mutating progress" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.trial);
+    defer fixture.deinit();
     var members: [2]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     const bag = &members[0].inventory;
     const original = bag.*;
     bag.slots = @splat(null);
@@ -124,12 +120,10 @@ test "cancel target, item target, earlier actor, round and quit without mutating
 }
 
 test "battle command flow follows formation through sleep, Unite and backtracking" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     state.setFormation(.{ 3, 2, 0, 1, 5, 4 });
     members[3].hp = 0;
     state.asleep[0] = 1;
@@ -164,12 +158,10 @@ test "battle command flow follows formation through sleep, Unite and backtrackin
 }
 
 test "battle command flow keeps a disabled previous item on Defend and handles an all-asleep party" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     state.tick(.{ .confirm = true });
     state.tick(.{ .confirm = true });
     try choose(&state, .item);
@@ -196,12 +188,10 @@ test "battle command flow keeps a disabled previous item on Defend and handles a
 }
 
 test "battle command flow lets the player review or cancel Free Will before combat starts" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     state.tick(.{ .confirm = true });
     const random = state.random;
     const enemy_hp = state.enemy_hp;
@@ -235,13 +225,11 @@ fn finishRound(state: *battle.State) !void {
 }
 
 test "Medicine commits once, leaves full HP untouched and survives later frames" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.trial);
+    defer fixture.deinit();
     for ([_]u16{ 35, 100 }) |starting_hp| {
         var members: [2]battle.Member = undefined;
-        var state = try battle.State.init(content.value, rules.value, &members, 17);
+        var state = try fixture.start(&members, 17);
         members[0].hp = starting_hp;
         state.tick(.{ .confirm = true });
         try choose(&state, .item);
@@ -260,12 +248,10 @@ test "Medicine commits once, leaves full HP untouched and survives later frames"
 }
 
 test "all-defend can lose, skipped KO actors earn no EXP, and defeat can restart" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.trial);
+    defer fixture.deinit();
     var members: [2]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     members[0].hp = 0;
     members[0].status = .unconscious;
     members[1].hp = 1;
@@ -305,13 +291,11 @@ fn selectAttack(state: *battle.State, target: usize) !void {
 }
 
 test "each party member keeps their selected BonBon through execution and only hits that target" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.trial);
+    defer fixture.deinit();
     for (0..20) |seed| for (0..3) |hero_target| for (0..3) |gremio_target| {
         var members: [2]battle.Member = undefined;
-        var state = try battle.State.init(content.value, rules.value, &members, seed);
+        var state = try fixture.start(&members, seed);
         startThreeBonBons(&state);
         try selectAttack(&state, hero_target);
         try selectAttack(&state, gremio_target);
@@ -346,12 +330,10 @@ test "each party member keeps their selected BonBon through execution and only h
 }
 
 test "move and confirm together records the new target before choosing the next member" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.trial);
+    defer fixture.deinit();
     var members: [2]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, battle.trial_seed);
+    var state = try fixture.start(&members, battle.trial_seed);
     startThreeBonBons(&state);
     try choose(&state, .attack);
     state.tick(.{ .down = true, .confirm = true });
@@ -363,13 +345,11 @@ test "move and confirm together records the new target before choosing the next 
 }
 
 test "legacy Unite eligibility uses the source poison sleep recovery mask for either member" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     for ([_]usize{ 1, 2 }) |member| for (0..8) |condition| {
         var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(parsed.value, rules.value, &members, 17);
+        var state = try fixture.start(&members, 17);
         switch (condition) {
             0 => state.progress.party.at(member).status = .poisoned,
             1 => state.asleep[member] = 1,
@@ -386,13 +366,11 @@ test "legacy Unite eligibility uses the source poison sleep recovery mask for ei
 }
 
 test "legacy battle items consume on no effect and protection without changing field policy" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     for ([_]field.items.Id{ .medicine, .mega_medicine, .antitoxin, .needle }) |id| for (0..3) |condition| {
         var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(parsed.value, rules.value, &members, 17);
+        var state = try fixture.start(&members, 17);
         state.progress.party.at(1).max_hp = 1000;
         state.progress.party.at(1).hp = if (condition == 0) 1000 else 1;
         state.progress.party.at(1).status = if (condition == 0) .healthy else .poisoned;
@@ -407,7 +385,7 @@ test "legacy battle items consume on no effect and protection without changing f
         state.action_ticks = state.impactTick() - 1;
         state.tick(.{});
         try std.testing.expectEqual(field.items.Id.bandanna, state.progress.party.at(0).inventory.slots[0].?.id);
-        const amount: u16 = if (condition == 2) rules.value.consumable(id).?.heal_hp else 0;
+        const amount: u16 = if (condition == 2) fixture.items.value.consumable(id).?.heal_hp else 0;
         try std.testing.expectEqual(@as(u16, if (condition == 0) 1000 else 1) + amount, state.progress.party.at(1).hp);
         if (condition != 0 and id == .antitoxin) try std.testing.expectEqual(field.game_state.Status.healthy, state.progress.party.at(1).status);
         if (condition != 0 and id == .needle) try std.testing.expectEqual(@as(u8, 2), state.progress.party.at(1).balloons);

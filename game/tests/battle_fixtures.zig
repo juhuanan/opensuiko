@@ -159,6 +159,27 @@ pub fn prepareDefendingParty(state: *battle.State, members: *[6]battle.Member, h
     state.phase = .resolving;
 }
 
+pub const TrialBattle = struct {
+    content: battle.ParsedContent,
+    items: field.items.ParsedRules,
+
+    pub fn load(comptime fixture: enum { trial, canonical }) !TrialBattle {
+        const allocator = std.testing.allocator;
+        const content = try battle.load(allocator, @embedFile("fixtures/battle_" ++ @tagName(fixture) ++ ".json"));
+        errdefer content.deinit();
+        return .{ .content = content, .items = try field.items.load(allocator, field.items.zon) };
+    }
+
+    pub fn start(self: TrialBattle, members: []battle.Member, seed: u64) !battle.State {
+        return battle.State.init(self.content.value, self.items.value, members, seed);
+    }
+
+    pub fn deinit(self: TrialBattle) void {
+        self.items.deinit();
+        self.content.deinit();
+    }
+};
+
 pub const JourneyBattle = struct {
     content: battle.ParsedContent,
     items: field.items.ParsedRules,

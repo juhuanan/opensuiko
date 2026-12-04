@@ -3,6 +3,7 @@ const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const allocator = std.testing.allocator;
+const TrialBattle = battle_fixtures.TrialBattle;
 
 test "battle feedback rows separate overlapping notices within the scissor" {
     var rows: battle.layout.FeedbackRows = .{};
@@ -310,12 +311,10 @@ test "battle entrance wipe follows the field perimeter and original sine samples
 }
 
 test "first command menu holds the centered formation camera through idle input and retry" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
-    defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.trial);
+    defer fixture.deinit();
     var members: [2]battle.Member = undefined;
-    var state = try battle.State.init(parsed.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     state.actor_camera = try .init(@import("battle_camera").attack_party);
     state.startEncounter();
     for (0..201) |_| {
@@ -341,12 +340,10 @@ test "source enemy table occupies the leading roster slots" {
 }
 
 test "cast camera and sprite start at the same local tick late in a round" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var early = try battle.State.init(parsed.value, rules.value, &members, 17);
+    var early = try fixture.start(&members, 17);
     early.camera_ticks = 300;
     early.active = .{ .actor = 0, .target = early.partyCount(), .kind = .cast, .spell = 0 };
     var late = early;
@@ -362,14 +359,12 @@ test "cast camera and sprite start at the same local tick late in a round" {
 }
 
 test "world drawing and overlays share the action camera at early and late dispatch" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer parsed.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     const art = try std.json.parseFromSlice(battle.world_art.Data, allocator, @embedFile("fixtures/world_roc_art.json"), .{});
     defer art.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(parsed.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     // Compose this display fixture with a cast; combat rules remain outside this layout check.
     state.content.world_art = art.value;
     state.camera_ticks = 300;
@@ -389,14 +384,12 @@ test "world drawing and overlays share the action camera at early and late dispa
 }
 
 test "Roc battle camera keeps Hero's sprite scale during his approach" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer parsed.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     const art = try battle.world_art.load(allocator, @embedFile("fixtures/world_roc_art.json"));
     defer art.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(parsed.value, items.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     state.content.world_art = art.value;
     const home = battle.layout.actorLayout(state, 0);
     state.party_strikes[0] = .{ .actor = 0, .target = 6, .ticks = 66 };

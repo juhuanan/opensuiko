@@ -3,6 +3,7 @@ const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const allocator = std.testing.allocator;
+const TrialBattle = battle_fixtures.TrialBattle;
 
 test "battle schema seventeen requires Unite return clocks and source pose identities" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
@@ -27,12 +28,10 @@ test "battle schema seventeen requires Unite return clocks and source pose ident
 }
 
 test "legacy battle completion waits for playback before dispatch and allows defeat after an action" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(parsed.value, items.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     for (state.progress.party.items()) |member| member.hp = 0;
     @memset(state.enemy_hp[0..state.enemyCount()], 0);
     state.phase = .resolving;
@@ -56,12 +55,10 @@ test "legacy battle completion waits for playback before dispatch and allows def
 }
 
 test "victory camera recenters during the 31-tick wait after revival and playback" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(parsed.value, items.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     for (state.progress.party.items()) |member| member.hp = 0;
     @memset(state.enemy_hp[0..state.enemyCount()], 0);
     state.phase = .resolving;

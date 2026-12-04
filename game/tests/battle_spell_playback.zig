@@ -1,18 +1,16 @@
 const std = @import("std");
 const battle_fixtures = @import("battle_fixtures.zig");
 const battle = @import("battle");
-const field = @import("field");
 const allocator = std.testing.allocator;
+const TrialBattle = battle_fixtures.TrialBattle;
 
 test "Flaming particle replay exhaustion rolls back time RNG and game state" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     const packet = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer packet.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     try state.attachSpellScenes(&packet.value);
     const id = packet.value.indexOf("spell_1").?;
     var setup = battle.systems.Draws{ .bios_state = 17 };
@@ -33,15 +31,13 @@ test "Flaming particle replay exhaustion rolls back time RNG and game state" {
 test "imported spells dispatch normally apply once at source impact and return the camera" {
     const host = try battle.IntegrationHost.init(allocator);
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     const packet = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer packet.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
     for ([_]usize{ 0, 2 }) |spell| {
         var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(content.value, rules.value, &members, 17);
+        var state = try fixture.start(&members, 17);
         state.integration = .{ .host = host };
         try state.attachSpellScenes(&packet.value);
         state.characterMut(0).rune = if (spell == 0) 0 else 1;
@@ -75,14 +71,12 @@ test "imported spells dispatch normally apply once at source impact and return t
 }
 
 test "Flaming target recoil starts with the burst before damage and leaves other actors alone" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer parsed.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     const packet = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer packet.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(parsed.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     try state.attachSpellScenes(&packet.value);
     var draws = battle.systems.Draws{ .bios_state = 17 };
     const scene = try battle.spell_scene.Instance.begin(&packet.value, packet.value.indexOf("spell_1").?, .{ 120, 50, 0 }, .{ -128, 0, 0 }, battle.drops.initial_camera, &draws);
@@ -148,14 +142,12 @@ test "imported hit palettes cycle and restore without changing recoil or random 
 test "Firestorm captures only living enemies and hits each once after group recoil" {
     const host = try battle.IntegrationHost.init(allocator);
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     const packet = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer packet.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
+    var state = try fixture.start(&members, 17);
     state.integration = .{ .host = host };
     for (state.content.encounters, 0..) |encounter, i| if (encounter.enemies.len >= 3) {
         state.encounter = i;
@@ -265,12 +257,10 @@ test "Fog screen strips validate and white flicker follows the presentation phas
 }
 
 test "Spark coordinator preserves ordinary draws then overrides party order across busy masks" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     var members: [6]battle.Member = undefined;
-    const base = try battle.State.init(content.value, rules.value, &members, 17);
+    const base = try fixture.start(&members, 17);
     const count = base.partyCount();
     const limit = @as(usize, 1) << @intCast(count);
     const values: [32]u15 = @splat(99);

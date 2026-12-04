@@ -4,6 +4,7 @@ const field = @import("field");
 const allocator = std.testing.allocator;
 const fixtures = @import("battle_fixtures.zig");
 const drops_art_fixture = battle.drops.Art{ .schema = "suikoden-drops-art/1", .entries = .{ .{ .x = 0, .y = 0, .w = 64, .h = 64, .dx = -32, .dy = -32 }, .{ .x = 64, .y = 0, .w = 16, .h = 32, .dx = -8, .dy = -16 }, .{ .x = 80, .y = 0, .w = 16, .h = 32, .dx = -8, .dy = -16 }, .{ .x = 96, .y = 0, .w = 16, .h = 32, .dx = -8, .dy = -16 } } };
+const TrialBattle = @import("battle_fixtures.zig").TrialBattle;
 
 test "Flash source columns and screen wash render on their source clocks" {
     const library = try fixtures.loadSpellScenes();
@@ -154,20 +155,18 @@ test "native Drops geometry agrees with independently exported source vectors" {
 }
 
 test "shared world compositor emits the decoded four eight and one item clone sets" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer parsed.deinit();
+    const fixture = try TrialBattle.load(.canonical);
+    defer fixture.deinit();
     const art = try std.json.parseFromSlice(battle.world_art.Data, allocator, @embedFile("fixtures/world_roc_art.json"), .{});
     defer art.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
     for ([_]field.items.Id{ .medicine, .mega_medicine, .antitoxin, .needle }, [_]usize{ 4, 8, 1, 0 }) |id, expected| {
         var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(parsed.value, rules.value, &members, 17);
+        var state = try fixture.start(&members, 17);
         state.content.world_art = art.value;
         state.medicine_action = .{ .id = id, .actor = 0, .target = 1, .ticks = 21, .started_at = 0, .timing = .{ .id = "hero", .target_start = 20, .pending_tick = 51, .impact_tick = 52, .target_release = 84, .owner_release = 89 } };
         state.presentation_tick = 21;
         const target = battle.world_art.actorSample(art.value, &state, 1).sample.position;
-        const effect = rules.value.consumable(id).?.battle.?;
+        const effect = fixture.items.value.consumable(id).?.battle.?;
         const frame = battle.world_art.compose(art.value, state);
         var count: usize = 0;
         for (frame.quads[0..frame.length]) |quad| if (quad.medicine_particle) {
