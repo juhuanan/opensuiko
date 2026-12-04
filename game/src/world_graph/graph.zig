@@ -134,7 +134,7 @@ pub const Blocker = struct {
 pub const Join = struct {
     id: []const u8,
     status: []const u8,
-    detail: []const u8,
+    detail: []const u8 = "",
 
     pub fn verified(self: Join) bool {
         return std.mem.eql(u8, self.status, "verified");
@@ -272,13 +272,6 @@ const JsonEdge = struct {
     code: []const u8 = "",
 };
 
-const JsonScene = struct {
-    id: []const u8,
-    mandatory: bool,
-    closure: []const []const u8,
-    blockers: []const []const u8,
-};
-
 const JsonRequest = struct {
     id: []const u8,
     command: u32,
@@ -295,42 +288,17 @@ const JsonBlocker = struct {
     detail: []const u8 = "",
 };
 
-const JsonJoin = struct {
-    id: []const u8,
-    status: []const u8,
-    detail: []const u8 = "",
-};
-
-const JsonPack = struct {
-    id: []const u8,
-    version: []const u8,
-    digest: []const u8,
-    rows: u32,
-};
-
-const JsonCounts = struct {
-    nodes: u32,
-    edges: u32,
-    scenes: u32,
-    mandatory_scenes: u32,
-    requests: u32,
-    blockers: u32,
-    joins: u32,
-    dangling: u32,
-    mandatory_unresolved: u32,
-};
-
 const RawGraph = struct {
     schema: []const u8,
     revision: []const u8,
-    packs: []const JsonPack,
-    counts: JsonCounts,
+    packs: []Pack,
+    counts: Counts,
     nodes: []const JsonNode,
     edges: []const JsonEdge,
-    scenes: []const JsonScene,
+    scenes: []Scene,
     requests: []const JsonRequest,
     blockers: []const JsonBlocker,
-    joins: []const JsonJoin,
+    joins: []Join,
     body_sha256: []const u8,
 };
 
@@ -374,9 +342,8 @@ pub const Graph = struct {
         errdefer self.arena.deinit();
         const arena = self.arena.allocator();
 
-        const raw = try @import("zon_load").document.parseLeaky(RawGraph, arena, bytes, .{
+        const raw = try @import("zon_load").parseWireLeaky(RawGraph, backing, arena, bytes, .{
             .ignore_unknown_fields = true,
-            .allocate = .alloc_always,
         });
         if (!std.mem.eql(u8, raw.schema, schema)) return error.UnsupportedSchema;
         if (!std.mem.eql(u8, raw.revision, revision)) return error.UnsupportedRevision;
@@ -385,16 +352,10 @@ pub const Graph = struct {
 
         // -- packs ---------------------------------------------------------
         if (raw.packs.len == 0 or raw.packs.len > 32) return error.InvalidPack;
-        self.packs = try arena.alloc(Pack, raw.packs.len);
+        self.packs = raw.packs;
         for (raw.packs, 0..) |source, index| {
             if (source.id.len == 0 or source.version.len == 0 or source.rows == 0 or !validation.isHex64(source.digest)) return error.InvalidPack;
             if (validation.containsId(Pack, self.packs[0..index], source.id)) return error.InvalidPack;
-            self.packs[index] = .{
-                .id = try arena.dupe(u8, source.id),
-                .version = try arena.dupe(u8, source.version),
-                .digest = try arena.dupe(u8, source.digest),
-                .rows = source.rows,
-            };
         }
 
         // -- nodes ---------------------------------------------------------
@@ -407,12 +368,12 @@ pub const Graph = struct {
             const status = try parseStatus(source.status);
             if (!self.packKnown(source.pack)) return error.InvalidNode;
             const record: Node = .{
-                .id = try arena.dupe(u8, source.id),
+                .id = source.id,
                 .kind = kind,
-                .pack = try arena.dupe(u8, source.pack),
+                .pack = source.pack,
                 .status = status,
-                .key = try arena.dupe(u8, source.key),
-                .detail = try arena.dupe(u8, source.detail),
+                .key = source.key,
+                .detail = source.detail,
             };
             const entry = try self.node_index.getOrPut(arena, record.id);
             if (entry.found_existing) return error.DuplicateNode;
@@ -435,29 +396,27 @@ pub const Graph = struct {
                 .kind = try parseEdgeKind(source.kind),
                 .to = to.id,
                 .status = status,
-                .code = try arena.dupe(u8, source.code),
+                .code = source.code,
             };
         }
 
         // -- scenes --------------------------------------------------------
         if (raw.scenes.len != raw.counts.scenes) return error.CountMismatch;
-        self.scenes = try arena.alloc(Scene, raw.scenes.len);
+        self.scenes = raw.scenes;
         var mandatory: u32 = 0;
-        for (raw.scenes, 0..) |source, index| {
+        for (self.scenes, 0..) |*source, index| {
             const scene_node = self.node(source.id) orelse return error.DanglingReference;
             if (scene_node.kind != .scene or source.closure.len == 0 or source.closure.len > 4096) return error.InvalidScene;
-            for (source.closure) |member| if (self.node(member) == null) return error.DanglingReference;
             const closure = try arena.alloc([]const u8, source.closure.len);
-            for (source.closure, 0..) |member, slot| closure[slot] = self.node(member).?.id;
-            const blockers = try arena.alloc([]const u8, source.blockers.len);
-            for (source.blockers, 0..) |code, slot| {
-                if (code.len == 0 or code.len > 120) return error.InvalidScene;
-                blockers[slot] = try arena.dupe(u8, code);
+            for (source.closure, 0..) |member, slot| {
+                closure[slot] = (self.node(member) orelse return error.DanglingReference).id;
             }
+            for (source.blockers) |code| if (code.len == 0 or code.len > 120) return error.InvalidScene;
             const entry = try self.scene_index.getOrPut(arena, scene_node.id);
             if (entry.found_existing) return error.DuplicateScene;
             entry.value_ptr.* = @intCast(index);
-            self.scenes[index] = .{ .id = scene_node.id, .mandatory = source.mandatory, .closure = closure, .blockers = blockers };
+            source.id = scene_node.id;
+            source.closure = closure;
             if (source.mandatory) mandatory += 1;
         }
         if (mandatory != raw.counts.mandatory_scenes) return error.CountMismatch;
@@ -480,12 +439,12 @@ pub const Graph = struct {
             if (entry.found_existing) return error.DuplicateRequest;
             entry.value_ptr.* = @intCast(index);
             self.requests[index] = .{
-                .id = try arena.dupe(u8, source.id),
+                .id = source.id,
                 .command = source.command,
-                .kind = try arena.dupe(u8, source.kind),
+                .kind = source.kind,
                 .status = status,
-                .target = try arena.dupe(u8, source.target),
-                .code = try arena.dupe(u8, source.code),
+                .target = source.target,
+                .code = source.code,
             };
         }
 
@@ -496,36 +455,20 @@ pub const Graph = struct {
             if (source.id.len == 0 or source.code.len == 0 or source.detail.len > 512) return error.InvalidBlocker;
             if (validation.containsId(Blocker, self.blockers[0..index], source.id)) return error.DuplicateBlocker;
             self.blockers[index] = .{
-                .id = try arena.dupe(u8, source.id),
-                .code = try arena.dupe(u8, source.code),
+                .id = source.id,
+                .code = source.code,
                 .scope = try parseScope(source.status),
-                .detail = try arena.dupe(u8, source.detail),
+                .detail = source.detail,
             };
         }
         if (raw.joins.len != raw.counts.joins) return error.CountMismatch;
-        self.joins = try arena.alloc(Join, raw.joins.len);
-        for (raw.joins, 0..) |source, index| {
+        for (raw.joins) |source| {
             if (source.id.len == 0 or source.status.len == 0 or source.status.len > 32) return error.InvalidJoin;
-            self.joins[index] = .{
-                .id = try arena.dupe(u8, source.id),
-                .status = try arena.dupe(u8, source.status),
-                .detail = try arena.dupe(u8, source.detail),
-            };
         }
-
-        self.counts = .{
-            .nodes = raw.counts.nodes,
-            .edges = raw.counts.edges,
-            .scenes = raw.counts.scenes,
-            .mandatory_scenes = raw.counts.mandatory_scenes,
-            .requests = raw.counts.requests,
-            .blockers = raw.counts.blockers,
-            .joins = raw.counts.joins,
-            .dangling = raw.counts.dangling,
-            .mandatory_unresolved = raw.counts.mandatory_unresolved,
-        };
-        self.body_sha256 = try arena.dupe(u8, raw.body_sha256);
-        self.revision = try arena.dupe(u8, raw.revision);
+        self.joins = raw.joins;
+        self.counts = raw.counts;
+        self.body_sha256 = raw.body_sha256;
+        self.revision = raw.revision;
         if (self.counts.dangling != 0) return error.DanglingReference;
         try self.verifyBody();
         try self.verifyMandatoryScenes();

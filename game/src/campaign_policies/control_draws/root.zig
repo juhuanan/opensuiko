@@ -45,7 +45,7 @@ pub const ParsedManifest = @import("zon_load").Parsed(draws.Manifest);
 /// the strings the `Resources` table borrows, so the caller keeps it alive for
 /// the lifetime of the plan/state it produces.
 pub fn loadManifest(allocator: std.mem.Allocator) !ParsedManifest {
-    return @import("zon_load").document.parse(draws.Manifest, allocator, data.logical_draws_zon, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+    return @import("zon_load").parseWire(draws.Manifest, allocator, data.logical_draws_zon, .{ .ignore_unknown_fields = true });
 }
 
 /// Parse the embedded control contract.

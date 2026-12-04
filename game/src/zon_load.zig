@@ -141,6 +141,10 @@ pub fn parseAnyWire(comptime T: type, allocator: std.mem.Allocator, bytes: []con
     return parseWithFormat(T, allocator, allocator, bytes, options, try wireFormat(bytes));
 }
 
+pub fn parseWireLeaky(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !T {
+    return parseLeakyWithFormat(T, gpa, arena, bytes, options, try contentFormat(bytes));
+}
+
 pub fn parseAnyWireLeaky(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !T {
     return parseLeakyWithFormat(T, gpa, arena, bytes, options, try wireFormat(bytes));
 }

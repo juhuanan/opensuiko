@@ -200,9 +200,8 @@ pub const Geometry = struct {
         errdefer self.arena.deinit();
         const arena = self.arena.allocator();
 
-        const json = try @import("zon_load").document.parseLeaky(JsonAsset, arena, bytes, .{
+        const json = try @import("zon_load").parseWireLeaky(JsonAsset, allocator, arena, bytes, .{
             .ignore_unknown_fields = true,
-            .allocate = .alloc_always,
         });
         if (!std.mem.eql(u8, json.schema, schema)) return error.UnsupportedSchema;
         if (json.units.cell.pixels != cell_pixels or
