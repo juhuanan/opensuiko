@@ -462,12 +462,11 @@ pub const Session = struct {
         if (version != checkpoint_version) return error.CheckpointInvalid;
         const count = try reader.readU8();
         if (count != self.actions.len) return error.CheckpointInvalid;
-        for (&self.actions) |*slot| slot.* = null;
-        for (&self.actions) |*slot| {
-            const present = try reader.readU8();
-            if (present == 0) continue;
-            slot.* = try Action.decode(&reader, self.content);
+        var actions: @TypeOf(self.actions) = @splat(null);
+        for (&actions) |*slot| {
+            if (try reader.readBool()) slot.* = try Action.decode(&reader, self.content);
         }
+        self.actions = actions;
     }
 };
 

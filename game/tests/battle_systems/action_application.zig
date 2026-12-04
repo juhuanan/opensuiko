@@ -366,6 +366,12 @@ test "checkpoint restores the three boundary states in a fresh session" {
     var buffer: [apply.max_checkpoint_bytes]u8 = undefined;
     const length = try session.checkpoint(&buffer);
 
+    // A partial action must leave the live session usable for the next tick.
+    try std.testing.expectError(error.CheckpointTruncated, session.restore(buffer[0 .. length / 2]));
+    var after_failure: [apply.max_checkpoint_bytes]u8 = undefined;
+    const after_length = try session.checkpoint(&after_failure);
+    try std.testing.expectEqualSlices(u8, buffer[0..length], after_failure[0..after_length]);
+
     var restored_host = Host{};
     var restored = apply.Session.init(&content, restored_host.asHost());
     try restored.restore(buffer[0..length]);
