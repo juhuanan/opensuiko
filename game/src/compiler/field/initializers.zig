@@ -710,8 +710,10 @@ pub fn councilSentinelAlignment(data: []const u8, instruction: region.FieldInstr
 
 pub fn councilRoomSixReset(data: []const u8, instruction: region.FieldInstruction) bool {
     const pc = instruction.row.pc;
-    return instruction.row.op == 3 and instruction.successors.len == 0 and pc >= 8 and
-        std.mem.startsWith(u8, data[pc - 8 ..], &.{ 2, 0x0C, 9, 32, 1, 0x24, 0x0A, 15, 3, 6, 0xFF, 0xFF, 0xFD });
+    if (instruction.row.op != 3 or instruction.successors.len != 0 or pc < 2 or
+        !std.mem.startsWith(u8, data[pc - 2 ..], &.{ 0x0A, 15, 3, 6, 0xFF, 0xFF, 0xFD })) return false;
+    const before_wait = data[0 .. pc - 2];
+    return std.mem.endsWith(u8, std.mem.cutSuffix(u8, before_wait, &.{ 0x20, 0xFF }) orelse before_wait, &.{ 2, 0x0C, 9, 32, 1, 0x24 });
 }
 
 pub fn laterCastleCouncil(data: []const u8, entity: region.Entity) bool {

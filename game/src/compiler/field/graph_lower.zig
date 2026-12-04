@@ -330,14 +330,11 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const toran_muster = motion != null and story_scenes.toranMusterRoom(room);
     const forest_map_room = motion != null and std.mem.eql(u8, room, "vc5_room_0");
     const gregminster_inn = motion != null and std.mem.eql(u8, room, "va1_room_3");
-    const council_reset = for (graph.instructions) |instruction| {
-        if (councilRoomSixReset(data, instruction)) break true;
-    } else false;
-    const ceremony_choice = std.mem.eql(u8, room, "vb5c4_room_8") and scene_raw.len >= 0xBD and
-        std.mem.eql(u8, &identity.sha256Hex(scene_raw[0..0xBD]), "cf4e73631452d3249635718848b1788f921b3b69563b675d73c92f7193de24fb");
-    const ceremony_sendoff = std.mem.eql(u8, room, "vb5c4_room_8") and scene_raw.len >= 0x41 and
-        std.mem.eql(u8, &identity.sha256Hex(scene_raw[0..0x41]), "c953d3630edf38eb9f0f0df23d7f48139ad7551253b74354f5ee3d88cccff0da");
-    const council_sendoff = ceremony_sendoff or std.mem.startsWith(u8, scene_raw, &.{ 0x0A, 15, 0x2A, 0x41, 0x56, 7, 14, 1, 60, 7, 14, 2, 14 });
+    const council_reset_warp: ?usize = for (graph.instructions) |instruction| {
+        if (councilRoomSixReset(data, instruction)) break instruction.row.pc;
+    } else null;
+    const sendoff_body = std.mem.cutPrefix(u8, scene_raw, &.{ 0x20, 0xFF }) orelse scene_raw;
+    const council_sendoff = std.mem.startsWith(u8, sendoff_body, &.{ 0x0A, 15, 0x2A, 0x41, 0x56, 7, 14, 1, 60, 7, 14, 2, 14 });
     const council_return = for (graph.instructions) |instruction| {
         if (std.mem.eql(u8, room, "vb5c4_room_8") and
             (instruction.row.pc == 0x3E344 or instruction.row.pc == 0x3E3B1) and
@@ -662,14 +659,14 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             0x1B, 0x30, 0x31, 0x32, 0x33, 0x34, 0x38, 0x3B => true,
             else => false,
         }) continue;
-        if ((council_reset or ceremony_choice) and switch (row.op) {
-            0x20 => std.mem.eql(u8, args, &.{0xFF}) and (i == 0 or ceremony_choice),
+        if (council_reset_warp) |warp_pc| if (switch (row.op) {
+            0x20 => std.mem.eql(u8, args, &.{0xFF}) and (i == 0 or instruction.end + 2 == warp_pc),
             0x41 => args[0] == 6 or args[0] == 0xFA or args[0] == 0x48,
             0x11 => std.mem.eql(u8, args, &.{ 0, 3 }),
             else => false,
         }) continue;
         if (council_sendoff and switch (row.op) {
-            0x20 => ceremony_sendoff and i == 0 and std.mem.eql(u8, args, &.{0xFF}),
+            0x20 => i == 0 and std.mem.eql(u8, args, &.{0xFF}),
             0x2A, 0x2B => true,
             0x41 => args[0] == 0x56,
             0x11 => std.mem.eql(u8, args, &.{ 14, 2 }),
