@@ -192,6 +192,28 @@ pub const ActorMovement = struct {
     }
 };
 
+// Each animation frame swaps scenery at one tile. The final swap restores
+// the original object. Keep the waits on the normal timing path.
+fn sceneryCycle(graph: region.FieldGraph) bool {
+    const rows = graph.instructions;
+    if (rows.len < 10 or rows.len % 5 != 0) return false;
+    for (0..rows.len / 5) |i| {
+        const frame = rows[i * 5 ..][0..5];
+        const last = (i + 1) * 5 == rows.len;
+        if (frame[0].row.op != 0x30 or frame[1].row.op != 0x0F or frame[2].row.op != 0x40 or
+            frame[3].row.op != 0x31 or frame[4].row.op != @as(u8, if (last) 0xFD else 0x0A)) return false;
+        const placed = frame[2].row.operands;
+        if (placed.len != 4 or placed[0] != 0xFE or !std.mem.eql(u8, placed[2..], rows[2].row.operands[2..])) return false;
+        if (last and placed[1] != rows[1].row.operands[0]) return false;
+        if (i == 0) continue;
+        const prior = rows[(i - 1) * 5 ..][0..5];
+        const hidden = frame[1].row.operands[0];
+        if (hidden != prior[2].row.operands[1] and
+            !(hidden == prior[1].row.operands[0] and placed[1] == prior[2].row.operands[1])) return false;
+    }
+    return true;
+}
+
 pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main_body: []const u8, record: region.RoomRecord, room: []const u8, graph: region.FieldGraph, classifier: ?usize, index: usize, program_id: []const u8, conditions: []const Term, selection: []const field_ast.Selection, point: collision.Point, dialogue: *DialoguePool, bindings: *const ItemBindings, options: GraphDialogueOptions, motion: ?GraphMotion) !Compiled {
     const room_graph: *const RoomGraph = if (motion) |ctx| ctx.room else &.{};
     const entry_features: GraphMotion.EntryFeatures = if (motion) |ctx| ctx.entry_features else .empty;
@@ -199,6 +221,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const scene_raw = data[graph.instructions[0].row.pc..];
     const town = TownScene.identify(scene_raw, motion != null, graph.hasInstruction(0x49, &.{0x9F}));
     const callback_scene = if (motion) |ctx| ctx.callback_scene else null;
+    const scenery_cycle = sceneryCycle(graph);
     const ordinary_dialogue = callback_scene == null and story_scenes.dialogueOrWarp(graph);
     const actor_side = motion != null and motion.?.interaction and for (graph.instructions) |instruction| {
         if (instruction.callback == .actor_side) break true;
@@ -509,22 +532,8 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             },
             else => false,
         }) continue;
-        // The house's bounded scripts retain dialogue, story, fades and
-        // Hero alignment. Temporary actors, tracks and camera remain source-only.
-        if (room_graph.has(.warriors_house) and !is_target and switch (index) {
-            0, 9 => switch (row.op) {
-                7, 0x11, 0x32, 0x33, 0x41, 0x42 => true,
-                else => false,
-            },
-            1 => row.op == 0x11,
-            3, 5, 11, 13 => switch (row.op) {
-                7, 8, 0x11, 0x30...0x33, 0x41 => true,
-                else => false,
-            },
-            10 => switch (row.op) {
-                0x11, 0x33, 0x36...0x38, 0x3B => true,
-                else => false,
-            },
+        if (room_graph.has(.warriors_house) and !is_target and index < initializers.warriors_house_cast.len and initializers.warriors_house_cast[index] != null and switch (row.op) {
+            7, 8, 0x11, 0x30...0x33, 0x36...0x38, 0x3B, 0x41, 0x42 => true,
             else => false,
         }) continue;
         if (motion) |*ctx| {
@@ -761,6 +770,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         }
         // indices already maps this PC to the next emitted command, including
         // when a branch lands on presentation that produces no VM instruction.
+        if (scenery_cycle and (row.op == 0x30 or row.op == 0x31 or row.op == 0x0F or row.op == 0x40)) continue;
         if (callback_scene) |scene| if (callback_scenes.sourceOnly(scene, instruction)) continue;
         if (exits.galleryExitPrefix(scene_raw) and (row.op == 0x32 or row.op == 0x33) and !is_target) continue;
         if ((hall_depart or hall_arrival) and !is_target and switch (row.op) {

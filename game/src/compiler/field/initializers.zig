@@ -217,25 +217,17 @@ pub fn graphSceneryGate(data: []const u8, entities: []const region.Entity, count
     return null;
 }
 
+// Character ID by entity slot. Empty slots have no projected staging.
+pub const warriors_house_cast = [_]?u8{ 140, 140, null, 63, null, 33, null, null, null, 35, 140, 35, null, 140, null, null };
+
 pub fn warriorsHouse(data: []const u8, entities: []const region.Entity) bool {
-    if (entities.len != 16 or !gateInitializer(entities[14])) return false;
+    if (entities.len != warriors_house_cast.len or !gateInitializer(entities[14])) return false;
     const init = entities[14];
     if (!std.mem.startsWith(u8, sourceTail(data, init.stream_offsets[1]), &.{ 7, 0xCB, 8, 8, 0xCB, 16, 6 }) or
         !std.mem.startsWith(u8, sourceTail(data, init.stream_offsets[2]), &.{ 0x30, 7, 7, 1, 48, 7, 7, 2, 14, 7, 7, 3, 0xF2, 0x31, 0xFD })) return false;
-    for ([_]struct { index: usize, character: u8, len: usize, digest: []const u8 }{
-        .{ .index = 0, .character = 140, .len = 0x108, .digest = "f51288e1b3d33821587c90709dca7ba86d51929035a99c05c426278cdce91cf2" },
-        .{ .index = 1, .character = 140, .len = 0x0F, .digest = "3c838a7c09ac64776f35e1659dd7a7762b7a1fa7fd00fcc5ed4d33cde68596a3" },
-        .{ .index = 3, .character = 63, .len = 0xD4, .digest = "452c7213f7b024b291da4e67f71b5ab1828bd7990d3efb33246f3bed8ebe7187" },
-        .{ .index = 5, .character = 33, .len = 0x3A, .digest = "5f3ce1b010c5e554a9284382d558722dfcb90c8249c5b58b358956479675e83f" },
-        .{ .index = 9, .character = 35, .len = 0x6A, .digest = "672d43e0069d2cf4bb433bbe04c667507824c92b31bb09b5ecc74cdd779d6eb8" },
-        .{ .index = 10, .character = 140, .len = 0x68, .digest = "49569049279813b18726115f5a3d49ac4df69b3fcf6e7712d2dd1dfcdf0c355a" },
-        .{ .index = 11, .character = 35, .len = 0x32, .digest = "693d1309cdc83c3261ab93560aa67dbb6a0557d5bf8176f98f30e55f13c748fb" },
-        .{ .index = 13, .character = 140, .len = 0x64, .digest = "15e1fa21f94846e3d8e95fe5d1f6d0e34e766292a925b620e3bcd851f838538f" },
-    }) |shape| {
-        const entity = entities[shape.index];
-        const raw = sourceTail(data, entity.stream_offsets[2]);
-        if (entity.id != shape.character or entity.flags != 3 or raw.len < shape.len or
-            !std.mem.eql(u8, &identity.sha256Hex(raw[0..shape.len]), shape.digest)) return false;
+    for (entities, warriors_house_cast) |entity, slot| {
+        const actor = slot orelse continue;
+        if (entity.id != actor or entity.flags != 3 or entity.stream_offsets[2] == null) return false;
     }
     return true;
 }

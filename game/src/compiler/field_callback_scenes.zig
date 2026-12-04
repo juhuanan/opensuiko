@@ -25,7 +25,6 @@ pub const Scene = enum {
     tigerwolf_door,
     seek_rescue,
     seek_farewell,
-    seek_scenery,
     castle_rescue_battle,
     castle_rescue_reply,
     castle_rescue_recruit,
@@ -149,14 +148,6 @@ pub fn identify(raw: []const u8) ?Scene {
         std.mem.startsWith(u8, raw, &.{ 0x29, 0xD2, 1, 0x3D, 0x0C, 0x80, 2, 0x3D, 0x0B, 0, 0x80, 0, 3, 1, 0xFE, 0xFE, 0xFD })) return .tigerwolf_door;
     if (matches(raw, &.{ 0x30, 7, 0x80, 1, 0xFF, 7, 0x80, 2, 0xFF, 0x31, 0x3B, 3, 8, 21 }, 0x1A3, "0507dc5e73f12e950718cd1822fdb6d99ccb14c414600216b01a412cd3b53f63")) return .seek_rescue;
     if (matches(raw, &.{ 0x41, 0x68, 9, 0xCF, 0x10 }, 0x15B, "bd9df5914796bc23157766c4ff921b3447ae0c13334ba8259b38b48c26ba5b09")) return .seek_farewell;
-    if (std.mem.startsWith(u8, raw, &.{ 0x30, 0x0F }) and raw.len >= 0x78 and raw[3] == 0x40) {
-        const digest = identity.sha256Hex(raw[0..0x78]);
-        for ([_][]const u8{
-            "42dc5c487c39c042f5dfcc626952760033bf4c0109055afa6ebc959e8566bcc2",
-            "5861768095784d32bbb601fc3d648f0e090ad47ae16aa5a142ace85c3a941465",
-            "9f6bcc2bb1f0637d2e860f4849de4f8b83aee50fb907d7c075ec176485547c6d",
-        }) |expected| if (std.mem.eql(u8, &digest, expected)) return .seek_scenery;
-    }
     if (matches(raw, &.{ 9, 0xCE, 2, 0x10, 39, 45 }, 0x12F, "34741de790e31201353139bb899b1072c683fcf5a1935caf89fe735bab390302")) return .castle_rescue_battle;
     if (matches(raw, &.{ 9, 0xCE, 0x10, 0x3B, 4 }, 0x1D2, "1fa0865f68e9f0a5eb2053f0fa44c9df3e6ba5169b2054d0fa1acd9531e65c36")) return .castle_rescue_reply;
     if (matches(raw, &.{ 0x0B, 9, 0x12, 0, 107, 0x1C, 0, 2 }, 0x47, "a6bb56425933cba0d905a6803669d7bb874677db66d20f561b21a98116976681")) return .castle_rescue_recruit;
@@ -284,11 +275,11 @@ pub fn sourceOnly(scene: Scene, instruction: region.FieldInstruction) bool {
             !(args[0] == 0x80 and (scene == .manor_rune or scene == .manor_ted_choice)),
         0x0D => scene == .kouan_exterior,
         0x0F => switch (scene) {
-            .castle_battle, .castle_staging, .dragon_grass, .kirov_departure, .seek_scenery, .tigerwolf_meeting, .village_departure, .village_return => true,
+            .castle_battle, .castle_staging, .dragon_grass, .kirov_departure, .tigerwolf_meeting, .village_departure, .village_return => true,
             else => false,
         },
         0x40 => switch (scene) {
-            .castle_battle, .castle_staging, .gallery_rehearsal, .late_village_arrival, .seek_scenery, .siege_departure, .village_departure, .village_return => true,
+            .castle_battle, .castle_staging, .gallery_rehearsal, .late_village_arrival, .siege_departure, .village_departure, .village_return => true,
             else => false,
         },
         0x1A => scene == .tigerwolf_flight,
