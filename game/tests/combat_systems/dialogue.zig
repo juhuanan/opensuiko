@@ -480,7 +480,7 @@ fn drive(pipeline: *const model.Pipeline, scene_index: u8, desired: u8, resource
     var guard: usize = 0;
     while (guard < 900) : (guard += 1) {
         var mask: u16 = 0;
-        if (machine.choice) |choice| {
+        if (machine.state.choice) |choice| {
             mask = if (choice.state != desired)
                 (if (choice.state < desired) pipeline.choices.down else pipeline.choices.up)
             else
@@ -488,7 +488,7 @@ fn drive(pipeline: *const model.Pipeline, scene_index: u8, desired: u8, resource
         } else {
             var active = false;
             var fast = false;
-            for (machine.boxes) |box| {
+            for (machine.state.boxes) |box| {
                 if (box.text.len > 0 and !box.text.done) {
                     active = true;
                     fast = box.text.fast;
@@ -510,9 +510,9 @@ fn drive(pipeline: *const model.Pipeline, scene_index: u8, desired: u8, resource
             }
         }
         if (emission.cancel_ignored) result.cancel_seen = true;
-        for (machine.boxes) |box| {
+        for (machine.state.boxes) |box| {
             if (box.text.len == 0) continue;
-            const text_index = machine.active_text;
+            const text_index = machine.state.active_text;
             if (box.text.page_wait and box.text.page_index < 8 and !captured[text_index][box.text.page_index]) {
                 captured[text_index][box.text.page_index] = true;
                 result.pages += 1;
@@ -523,10 +523,10 @@ fn drive(pipeline: *const model.Pipeline, scene_index: u8, desired: u8, resource
                 try expectPage(&box.text, scene.texts[text_index].pages[box.text.page_index]);
             }
         }
-        if (machine.finished) {
+        if (machine.state.finished) {
             result.frames = guard + 1;
-            result.final_text = machine.active_text;
-            for (machine.boxes) |box| try std.testing.expectEqual(host.Phase.closed, box.phase);
+            result.final_text = machine.state.active_text;
+            for (machine.state.boxes) |box| try std.testing.expectEqual(host.Phase.closed, box.phase);
             return result;
         }
     }
@@ -570,18 +570,18 @@ test "a staged body draws no glyph on its staging frame and gates the VM" {
     var staged_frame: ?usize = null;
     for (0..80) |frame| {
         _ = try machine.frame(pipeline, .{ .mask = 0 });
-        if (machine.boxes[0].text.len > 0) {
+        if (machine.state.boxes[0].text.len > 0) {
             staged_frame = frame;
-            try std.testing.expectEqualStrings("", machine.boxes[0].text.writeVisible(&visible));
+            try std.testing.expectEqualStrings("", machine.state.boxes[0].text.writeVisible(&visible));
             break;
         }
     }
     try std.testing.expect(staged_frame != null);
-    const cursor_staged = machine.cursor;
+    const cursor_staged = machine.state.cursor;
     _ = try machine.frame(pipeline, .{ .mask = 0 });
-    try std.testing.expectEqualStrings("W", machine.boxes[0].text.writeVisible(&visible));
-    try std.testing.expectEqual(cursor_staged, machine.cursor); // wait_confirm is still ahead
-    try std.testing.expect(machine.boxes[0].text.busy());
+    try std.testing.expectEqualStrings("W", machine.state.boxes[0].text.writeVisible(&visible));
+    try std.testing.expectEqual(cursor_staged, machine.state.cursor); // wait_confirm is still ahead
+    try std.testing.expect(machine.state.boxes[0].text.busy());
 }
 
 test "page acknowledgements never advance the script cursor" {
@@ -593,25 +593,25 @@ test "page acknowledgements never advance the script cursor" {
     var guard: usize = 0;
     while (guard < 200) : (guard += 1) {
         var mask: u16 = 0;
-        for (machine.boxes) |box| {
+        for (machine.state.boxes) |box| {
             if (box.text.len > 0 and !box.text.done) {
                 mask = if (box.text.fast) 0 else 0x40;
             }
         }
         const emission = try machine.frame(pipeline, .{ .mask = mask });
-        if (machine.boxes[0].text.len > 0 and !machine.boxes[0].text.done) {
-            try std.testing.expectEqual(@as(u16, 2), machine.cursor); // text -> wait_confirm
+        if (machine.state.boxes[0].text.len > 0 and !machine.state.boxes[0].text.done) {
+            try std.testing.expectEqual(@as(u16, 2), machine.state.cursor); // text -> wait_confirm
         }
         if (emission.page_acked) {
-            try std.testing.expect(pages.len > machine.boxes[0].text.page_index - 1);
+            try std.testing.expect(pages.len > machine.state.boxes[0].text.page_index - 1);
         }
-        for (machine.boxes) |box| {
+        for (machine.state.boxes) |box| {
             if (box.text.page_wait and box.text.page_index < 8) pages[box.text.page_index] = true;
         }
-        if (machine.boxes[0].text.len > 0 and machine.boxes[0].text.done) break;
+        if (machine.state.boxes[0].text.len > 0 and machine.state.boxes[0].text.done) break;
     }
     try std.testing.expect(pages[0] and pages[1]);
-    try std.testing.expectEqual(@as(u16, 2), machine.cursor);
+    try std.testing.expectEqual(@as(u16, 2), machine.state.cursor);
 }
 
 test "mid-page restore is inert until input and then advances exactly one page" {
@@ -622,27 +622,27 @@ test "mid-page restore is inert until input and then advances exactly one page" 
     var machine = try host.Host.init(pipeline, scene_index, assetSha());
     var guard: usize = 0;
     while (guard < 300) : (guard += 1) {
-        const box = machine.boxes[0];
+        const box = machine.state.boxes[0];
         const mask: u16 = if (box.text.len > 0 and !box.text.done and !box.text.fast) 0x40 else 0;
         _ = try machine.frame(pipeline, .{ .mask = mask });
-        if (machine.boxes[0].text.page_wait and machine.boxes[0].text.page_index == 1) break;
+        if (machine.state.boxes[0].text.page_wait and machine.state.boxes[0].text.page_index == 1) break;
     }
-    try std.testing.expect(machine.boxes[0].text.page_wait);
-    const saved = machine.snapshot();
+    try std.testing.expect(machine.state.boxes[0].text.page_wait);
+    const saved = machine.state;
     var restored = try host.Host.init(pipeline, scene_index, assetSha());
     try restored.restore(pipeline, saved);
-    try std.testing.expectEqual(machine.cursor, restored.cursor);
-    try std.testing.expectEqual(machine.boxes[0].text.page_index, restored.boxes[0].text.page_index);
+    try std.testing.expectEqual(machine.state.cursor, restored.state.cursor);
+    try std.testing.expectEqual(machine.state.boxes[0].text.page_index, restored.state.boxes[0].text.page_index);
     var before: [text.max_visible]u8 = undefined;
     var after: [text.max_visible]u8 = undefined;
-    try std.testing.expectEqualStrings(machine.boxes[0].text.writeVisible(&before), restored.boxes[0].text.writeVisible(&after));
+    try std.testing.expectEqualStrings(machine.state.boxes[0].text.writeVisible(&before), restored.state.boxes[0].text.writeVisible(&after));
     _ = try restored.frame(pipeline, .{ .mask = 0 });
-    try std.testing.expect(restored.boxes[0].text.page_wait);
-    try std.testing.expectEqual(@as(u8, 1), restored.boxes[0].text.page_index);
+    try std.testing.expect(restored.state.boxes[0].text.page_wait);
+    try std.testing.expectEqual(@as(u8, 1), restored.state.boxes[0].text.page_index);
     const acknowledged = try restored.frame(pipeline, .{ .mask = 0x40 });
     try std.testing.expect(acknowledged.page_acked);
-    try std.testing.expectEqual(@as(u8, 2), restored.boxes[0].text.page_index);
-    try std.testing.expectEqualStrings("", restored.boxes[0].text.writeVisible(&after));
+    try std.testing.expectEqual(@as(u8, 2), restored.state.boxes[0].text.page_index);
+    try std.testing.expectEqualStrings("", restored.state.boxes[0].text.writeVisible(&after));
 
     var bad_sha = saved;
     bad_sha.content_sha[0] ^= 0xFF;
@@ -661,10 +661,10 @@ test "mid-page restore is inert until input and then advances exactly one page" 
     bad_choice.choice.?.state = 2;
     try std.testing.expectError(error.InvalidSnapshot, restored.restore(pipeline, bad_choice));
 
-    const before_rejection = restored.snapshot();
+    const before_rejection = restored.state;
     bad_choice.choice = host.ChoiceState.start(255, 2, pipeline.choices.duration);
     try std.testing.expectError(error.InvalidSnapshot, restored.restore(pipeline, bad_choice));
-    try std.testing.expectEqualDeep(before_rejection, restored.snapshot());
+    try std.testing.expectEqualDeep(before_rejection, restored.state);
 }
 
 test "close starts a 20-update transition and wait_boxes owns the gate" {
@@ -675,22 +675,22 @@ test "close starts a 20-update transition and wait_boxes owns the gate" {
     var closing_frame: ?usize = null;
     for (0..200) |frame| {
         _ = try machine.frame(pipeline, .{ .mask = 0x40 });
-        if (machine.boxes[0].phase == .closing) {
+        if (machine.state.boxes[0].phase == .closing) {
             closing_frame = frame;
             break;
         }
     }
     try std.testing.expect(closing_frame != null);
     var closed_after: usize = 0;
-    while (machine.boxes[0].phase != .closed and closed_after < 40) : (closed_after += 1) {
-        try std.testing.expectEqual(@as(u16, 4), machine.cursor); // close_box -> wait_boxes
+    while (machine.state.boxes[0].phase != .closed and closed_after < 40) : (closed_after += 1) {
+        try std.testing.expectEqual(@as(u16, 4), machine.state.cursor); // close_box -> wait_boxes
         _ = try machine.frame(pipeline, .{ .mask = 0x40 });
     }
-    try std.testing.expectEqual(host.Phase.closed, machine.boxes[0].phase);
+    try std.testing.expectEqual(host.Phase.closed, machine.state.boxes[0].phase);
     try std.testing.expect(closed_after >= 20);
     // The next frame advances wait_boxes, then finish closes the scene.
     _ = try machine.frame(pipeline, .{ .mask = 0x40 });
-    try std.testing.expectEqual(@as(u16, 5), machine.cursor);
+    try std.testing.expectEqual(@as(u16, 5), machine.state.cursor);
 }
 
 // --- choices ---------------------------------------------------------------
@@ -721,25 +721,25 @@ test "choice confirm commits once and the branch picks the response text" {
     for ([_]u8{ 0, 1 }) |desired| {
         var machine = try host.Host.init(pipeline, scene_index, assetSha());
         var guard: usize = 0;
-        while (machine.choice == null and guard < 200) : (guard += 1) {
+        while (machine.state.choice == null and guard < 200) : (guard += 1) {
             _ = try machine.frame(pipeline, .{ .mask = 0x40 });
         }
-        try std.testing.expect(machine.choice != null);
-        try std.testing.expectEqual(@as(u8, 0), machine.choice.?.state);
+        try std.testing.expect(machine.state.choice != null);
+        try std.testing.expectEqual(@as(u8, 0), machine.state.choice.?.state);
         if (desired == 1) {
             _ = try machine.frame(pipeline, .{ .mask = pipeline.choices.down });
-            try std.testing.expectEqual(@as(u8, 1), machine.choice.?.state);
+            try std.testing.expectEqual(@as(u8, 1), machine.state.choice.?.state);
         }
         const committed = try machine.frame(pipeline, .{ .mask = 0x40 });
         try std.testing.expectEqual(@as(?u8, desired), committed.choice);
-        try std.testing.expect(machine.choice == null);
-        const committed_state = machine.state_byte;
+        try std.testing.expect(machine.state.choice == null);
+        const committed_state = machine.state.state_byte;
         // A repeated confirm has nothing left to commit: it cannot fire a second
         // choice event or change the committed row.
         const repeated = try machine.frame(pipeline, .{ .mask = 0x40 });
         try std.testing.expectEqual(@as(?u8, null), repeated.choice);
-        try std.testing.expectEqual(committed_state, machine.state_byte);
-        try std.testing.expect(machine.choice == null);
+        try std.testing.expectEqual(committed_state, machine.state.state_byte);
+        try std.testing.expect(machine.state.choice == null);
 
         const result = try drive(pipeline, scene_index, desired, .{});
         try std.testing.expectEqual(@as(u8, 1 + desired), result.final_text);
@@ -755,12 +755,12 @@ test "cancel is reported and leaves the choice open" {
     const scene_index = pipeline.sceneIndex("vaa_choice").?;
     var machine = try host.Host.init(pipeline, scene_index, assetSha());
     var guard: usize = 0;
-    while (machine.choice == null and guard < 200) : (guard += 1) {
+    while (machine.state.choice == null and guard < 200) : (guard += 1) {
         _ = try machine.frame(pipeline, .{ .mask = 0x40 });
     }
-    try std.testing.expect(machine.choice != null);
+    try std.testing.expect(machine.state.choice != null);
     const emission = try machine.frame(pipeline, .{ .mask = 0, .cancel = true });
     try std.testing.expect(emission.cancel_ignored);
-    try std.testing.expect(machine.choice != null);
-    try std.testing.expectEqual(@as(u8, 0), machine.choice.?.state);
+    try std.testing.expect(machine.state.choice != null);
+    try std.testing.expectEqual(@as(u8, 0), machine.state.choice.?.state);
 }

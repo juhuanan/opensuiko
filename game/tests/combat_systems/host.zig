@@ -262,7 +262,7 @@ test "the dialogue engine reveals one source glyph per paced update and pages on
     try std.testing.expect(emissions > 0);
     // va1_intro carries a page wait; the ack is the source 0x0065 mask.
     try std.testing.expect(pages > 0);
-    try std.testing.expect(scene.host.snapshot().frame_count > 0);
+    try std.testing.expect(scene.host.state.frame_count > 0);
 }
 
 test "a choice commits one row, consumes one completion byte and ignores cancel" {
@@ -282,7 +282,7 @@ test "a choice commits one row, consumes one completion byte and ignores cancel"
         // The choice handler compares the *masked* word (0x5041) against
         // 0x40/0x01, so the port must send the confirm operand itself while the
         // selector is open; before that the text ack / scene accept is 0x0065.
-        const open = scene.host.choice != null;
+        const open = scene.host.state.choice != null;
         const emission = try scene.step(pipeline, .{
             .mask = if (open) 0x0040 else 0x0065,
             .cancel = open and !cancel_ignored,
@@ -314,12 +314,12 @@ test "a mid-page dialogue snapshot restores in a fresh host without acknowledgin
             break;
         }
     }
-    const snapshot = scene.host.snapshot();
+    const snapshot = scene.host.state;
     const fresh = try openHost();
     defer fresh.deinit();
     var restored = Scene{ .host = try fixtures.restoreDialogue(fresh, snapshot) };
-    try std.testing.expectEqual(snapshot.cursor, restored.host.snapshot().cursor);
-    try std.testing.expectEqual(snapshot.frame_count, restored.host.snapshot().frame_count);
+    try std.testing.expectEqual(snapshot.cursor, restored.host.state.cursor);
+    try std.testing.expectEqual(snapshot.frame_count, restored.host.state.frame_count);
     // Restore performs no input: the next update is the first one after restore.
     const next = try restored.step(&fresh.dialogue.value, .{});
     try std.testing.expect(!next.completed or page_wait);
@@ -663,11 +663,11 @@ test "a mixed checkpoint restores in a fresh host and continues identically" {
         .pose = pose.capture(),
         .effect = effect.snapshot(),
         .camera = camera_mod.capture(&camera),
-        .dialogue = scene.host.snapshot(),
+        .dialogue = scene.host.state,
         .menu = menu.snapshot(),
         .audio = audio.snapshot(),
         .stream_frames = stream_frames,
-        .frames = scene.host.snapshot().frame_count,
+        .frames = scene.host.state.frame_count,
     };
 
     // A freshly parsed host continues every seam from the same checkpoint.
@@ -696,9 +696,9 @@ test "a mixed checkpoint restores in a fresh host and continues identically" {
     try std.testing.expect(camera2.transition == null);
 
     // Dialogue continues without re-acknowledging the restored page.
-    const before_frames = scene2.host.snapshot().frame_count;
+    const before_frames = scene2.host.state.frame_count;
     _ = try scene2.step(&fresh.dialogue.value, .{});
-    try std.testing.expect(scene2.host.snapshot().frame_count > before_frames);
+    try std.testing.expect(scene2.host.state.frame_count > before_frames);
 
     // Menu keeps the same row identity after the rows are rebuilt.
     try std.testing.expectEqual(checkpoint.menu.slots[@backingInt(menu_mod.model.Source.roster)].cursor, menu2.activeScreen().cursor);

@@ -182,34 +182,36 @@ pub const ChoiceState = struct {
 };
 
 pub const Host = struct {
-    content_sha: [32]u8 = @splat(0),
-    scene_index: u8 = 0,
-    cursor: u16 = 0,
-    boxes: [2]Box = .{ .{}, .{} },
-    choice: ?ChoiceState = null,
-    choice_height: u8 = 1,
-    pending: [text.max_body]u8 = @splat(0),
-    pending_len: u16 = 0,
-    pending_text: u8 = 0,
-    pending_box: u8 = 0,
-    has_pending: bool = false,
-    finished: bool = false,
-    state_byte: u8 = 0,
-    frame_count: u32 = 0,
-    speaker_started: bool = false,
-    speaker_box: u8 = 0,
-    active_text: u8 = 0,
+    state: Snapshot,
     resources: Resources = .{},
     player_name_bytes: [8]u8 = @splat(0),
     player_name_len: u8 = 0,
     castle_name_bytes: [8]u8 = @splat(0),
     castle_name_len: u8 = 0,
 
+    pub const Snapshot = struct {
+        content_sha: [32]u8,
+        scene_index: u8,
+        cursor: u16 = 0,
+        boxes: [2]Box = .{ .{}, .{} },
+        choice: ?ChoiceState = null,
+        choice_height: u8 = 1,
+        active_text: u8 = 0,
+        pending: [text.max_body]u8 = @splat(0),
+        pending_len: u16 = 0,
+        pending_text: u8 = 0,
+        pending_box: u8 = 0,
+        has_pending: bool = false,
+        finished: bool = false,
+        state_byte: u8 = 0,
+        frame_count: u32 = 0,
+        speaker_started: bool = false,
+        speaker_box: u8 = 0,
+    };
+
     pub fn init(pipeline: *const model.Pipeline, scene_index: u8, content_sha: [32]u8) !Host {
         if (scene_index >= pipeline.scenes.len) return error.UnknownScene;
-        var host = Host{};
-        host.content_sha = content_sha;
-        host.scene_index = scene_index;
+        var host = Host{ .state = .{ .content_sha = content_sha, .scene_index = scene_index } };
         const player = try text.encodeAscii(pipeline.substitutions.player_name, &host.player_name_bytes);
         host.player_name_len = @intCast(player.len);
         const castle = try text.encodeAscii(pipeline.substitutions.castle_name, &host.castle_name_bytes);
@@ -218,38 +220,38 @@ pub const Host = struct {
     }
 
     pub fn scene(self: *const Host, pipeline: *const model.Pipeline) *const model.Scene {
-        return &pipeline.scenes[self.scene_index];
+        return &pipeline.scenes[self.state.scene_index];
     }
 
     pub fn activeTextBox(self: *const Host) ?usize {
-        for (self.boxes, 0..) |box, index| {
+        for (self.state.boxes, 0..) |box, index| {
             if (box.text.len > 0 and !box.text.done) return index;
         }
         return null;
     }
 
     fn vmBlocked(self: *const Host) bool {
-        return self.has_pending or self.activeTextBox() != null or self.choice != null or self.finished;
+        return self.state.has_pending or self.activeTextBox() != null or self.state.choice != null or self.state.finished;
     }
 
     pub fn frame(self: *Host, pipeline: *const model.Pipeline, input: Input) !Emission {
         var emission = Emission{};
-        if (self.finished) return emission;
+        if (self.state.finished) return emission;
         const current = self.scene(pipeline);
-        if (self.cursor > current.commands.len) return error.InvalidCursor;
+        if (self.state.cursor > current.commands.len) return error.InvalidCursor;
 
         // 1. Event command or choice input.
-        if (self.choice) |*choice| {
+        if (self.state.choice) |*choice| {
             try self.choiceInput(pipeline, choice, input, &emission);
             // choiceInput clears the optional on commit; do not keep using the
             // payload pointer after that.
-            if (self.choice) |*remaining| remaining.tick();
+            if (self.state.choice) |*remaining| remaining.tick();
         } else if (!self.vmBlocked()) {
             try self.execute(pipeline, current, input, &emission);
         }
 
         // 2. Box/widget pass (transitions, prefix, installed body).
-        for (&self.boxes) |*box| {
+        for (&self.state.boxes) |*box| {
             box.tickTransition();
             if (box.phase != .open) continue;
             box.tickPrefix();
@@ -257,15 +259,15 @@ pub const Host = struct {
         }
 
         // 3. Staged body installs after the glyph pass.
-        if (self.has_pending) try self.installPending(pipeline, &emission);
+        if (self.state.has_pending) try self.installPending(pipeline, &emission);
 
         // 4. Reveal/acknowledge pass.
         if (self.activeTextBox()) |index| {
-            const ack = self.boxes[index].text.acknowledge(pipeline, input.mask);
+            const ack = self.state.boxes[index].text.acknowledge(pipeline, input.mask);
             if (ack == .page) emission.page_acked = true;
         }
 
-        self.frame_count +%= 1;
+        self.state.frame_count +%= 1;
         return emission;
     }
 
@@ -278,89 +280,89 @@ pub const Host = struct {
     }
 
     fn execute(self: *Host, pipeline: *const model.Pipeline, current: *const model.Scene, input: Input, emission: *Emission) !void {
-        if (self.cursor >= current.commands.len) {
-            self.finished = true;
+        if (self.state.cursor >= current.commands.len) {
+            self.state.finished = true;
             return;
         }
-        const command = current.commands[self.cursor];
+        const command = current.commands[self.state.cursor];
         const kind = try model.commandKind(command);
         switch (kind) {
             .open_box => {
                 const slot = command.box.?;
-                if (self.boxes[slot].phase == .closed) {
-                    self.boxes[slot].open(pipeline.box.open_close_duration);
+                if (self.state.boxes[slot].phase == .closed) {
+                    self.state.boxes[slot].open(pipeline.box.open_close_duration);
                     return; // the source open opcode rewinds until the box is live
                 }
-                if (self.boxes[slot].phase != .open) return;
-                self.cursor += 1;
+                if (self.state.boxes[slot].phase != .open) return;
+                self.state.cursor += 1;
             },
             .speaker => {
                 const slot = command.box.?;
                 const code = command.code.?;
-                if (!self.speaker_started) {
-                    try self.boxes[slot].beginSpeaker(pipeline, code, slot, self.resources);
-                    self.speaker_started = true;
-                    self.speaker_box = slot;
+                if (!self.state.speaker_started) {
+                    try self.state.boxes[slot].beginSpeaker(pipeline, code, slot, self.resources);
+                    self.state.speaker_started = true;
+                    self.state.speaker_box = slot;
                     emission.speaker = code;
                     return; // source rewinds once while the slot becomes active
                 }
-                if (!self.boxes[slot].prefix_done) return;
-                self.speaker_started = false;
-                self.cursor += 1;
+                if (!self.state.boxes[slot].prefix_done) return;
+                self.state.speaker_started = false;
+                self.state.cursor += 1;
             },
             .text => {
                 const slot = command.box.?;
                 const index = command.text.?;
-                if (self.has_pending or self.activeTextBox() != null) return error.TextStageBusy;
-                if (self.boxes[slot].phase != .open) return error.BoxNotOpen;
+                if (self.state.has_pending or self.activeTextBox() != null) return error.TextStageBusy;
+                if (self.state.boxes[slot].phase != .open) return error.BoxNotOpen;
                 const spec = current.texts[index];
-                const decoded = try text.decodeHex(spec.bytes_hex, &self.pending);
-                self.pending_len = @intCast(decoded.len);
-                self.pending_text = index;
-                self.pending_box = slot;
-                self.active_text = index;
-                self.has_pending = true;
-                self.cursor += 1;
+                const decoded = try text.decodeHex(spec.bytes_hex, &self.state.pending);
+                self.state.pending_len = @intCast(decoded.len);
+                self.state.pending_text = index;
+                self.state.pending_box = slot;
+                self.state.active_text = index;
+                self.state.has_pending = true;
+                self.state.cursor += 1;
             },
             .wait_confirm => {
                 if (input.mask & 0x41 == 0) return;
-                self.cursor += 1;
+                self.state.cursor += 1;
             },
             .close_box => {
                 const slot = command.box.?;
-                if (self.has_pending or self.activeTextBox() != null) return error.CloseDuringText;
-                self.boxes[slot].close(pipeline.box.open_close_duration);
-                self.cursor += 1;
+                if (self.state.has_pending or self.activeTextBox() != null) return error.CloseDuringText;
+                self.state.boxes[slot].close(pipeline.box.open_close_duration);
+                self.state.cursor += 1;
             },
             .wait_boxes => {
-                for (self.boxes) |box| if (box.phase != .closed) return;
-                self.cursor += 1;
+                for (self.state.boxes) |box| if (box.phase != .closed) return;
+                self.state.cursor += 1;
             },
             .choice => {
-                if (self.choice != null) return;
+                if (self.state.choice != null) return;
                 const top_operand = command.top.?;
                 const top = top_operand & 0x7F;
-                self.choice = ChoiceState.start(top, command.options.?, pipeline.choices.duration);
-                self.choice_height = if (top_operand & 0x80 != 0) pipeline.choices.height.bit_set else pipeline.choices.height.bit_clear;
+                self.state.choice = ChoiceState.start(top, command.options.?, pipeline.choices.duration);
+                self.state.choice_height = if (top_operand & 0x80 != 0) pipeline.choices.height.bit_set else pipeline.choices.height.bit_clear;
                 // The source consumes the operands and rewinds while active; the
                 // cursor stays on the command until confirmation consumes the
                 // completion byte.
             },
             .branch_choice => {
-                if (self.state_byte == command.on.?) {
-                    self.cursor = command.target.?;
+                if (self.state.state_byte == command.on.?) {
+                    self.state.cursor = command.target.?;
                 } else {
-                    self.cursor += 1;
+                    self.state.cursor += 1;
                 }
             },
-            .jump => self.cursor = command.target.?,
-            .label => self.cursor += 1,
+            .jump => self.state.cursor = command.target.?,
+            .label => self.state.cursor += 1,
             .finish => {
-                if (self.has_pending or self.activeTextBox() != null) return;
-                for (self.boxes) |box| if (box.phase != .closed) return;
-                self.finished = true;
+                if (self.state.has_pending or self.activeTextBox() != null) return;
+                for (self.state.boxes) |box| if (box.phase != .closed) return;
+                self.state.finished = true;
                 emission.completed = true;
-                self.cursor += 1;
+                self.state.cursor += 1;
             },
         }
     }
@@ -376,57 +378,31 @@ pub const Host = struct {
         } else if (masked == pipeline.choices.down) {
             choice.next();
         } else if (masked == pipeline.choices.confirm[0] or masked == pipeline.choices.confirm[1]) {
-            self.state_byte = choice.state;
+            self.state.state_byte = choice.state;
             emission.choice = choice.state;
-            self.choice = null;
-            self.cursor += 1; // the source consumes one completion byte
+            self.state.choice = null;
+            self.state.cursor += 1; // the source consumes one completion byte
         }
     }
 
     fn installPending(self: *Host, pipeline: *const model.Pipeline, emission: *Emission) !void {
-        const box = &self.boxes[self.pending_box];
+        const box = &self.state.boxes[self.state.pending_box];
         if (box.phase != .open) return error.PendingBoxClosed;
         try box.text.begin(
-            self.pending[0..self.pending_len],
+            self.state.pending[0..self.state.pending_len],
             pipeline.pacing.default_normal,
             pipeline.pacing.default_pressed,
         );
-        self.has_pending = false;
-        self.pending_len = 0;
+        self.state.has_pending = false;
+        self.state.pending_len = 0;
         emission.installed = true;
-    }
-
-    pub const Snapshot = struct {
-        content_sha: [32]u8,
-        scene_index: u8,
-        cursor: u16,
-        boxes: [2]Box,
-        choice: ?ChoiceState,
-        choice_height: u8,
-        active_text: u8,
-        pending: [text.max_body]u8,
-        pending_len: u16,
-        pending_text: u8,
-        pending_box: u8,
-        has_pending: bool,
-        finished: bool,
-        state_byte: u8,
-        frame_count: u32,
-        speaker_started: bool,
-        speaker_box: u8,
-    };
-
-    pub fn snapshot(self: *const Host) Snapshot {
-        var saved: Snapshot = undefined;
-        inline for (comptime std.meta.fieldNames(Snapshot)) |field| @field(saved, field) = @field(self, field);
-        return saved;
     }
 
     /// Restore is a validation gate plus a plain copy. It performs no input, no
     /// acknowledgement and no staging, so a mid-page snapshot stays mid-page.
     pub fn restore(self: *Host, pipeline: *const model.Pipeline, saved: Snapshot) !void {
-        if (!std.mem.eql(u8, self.content_sha[0..], saved.content_sha[0..])) return error.ContentMismatch;
-        if (saved.scene_index != self.scene_index) return error.SceneMismatch;
+        if (!std.mem.eql(u8, self.state.content_sha[0..], saved.content_sha[0..])) return error.ContentMismatch;
+        if (saved.scene_index != self.state.scene_index) return error.SceneMismatch;
         if (saved.scene_index >= pipeline.scenes.len) return error.UnknownScene;
         const current = &pipeline.scenes[saved.scene_index];
         if (saved.cursor > current.commands.len) return error.InvalidCursor;
@@ -462,6 +438,6 @@ pub const Host = struct {
             if (choice.moving and choice.duration == 0) return error.InvalidSnapshot;
         }
         if (saved.speaker_started and saved.speaker_box >= 2) return error.InvalidSnapshot;
-        inline for (comptime std.meta.fieldNames(Snapshot)) |field| @field(self, field) = @field(saved, field);
+        self.state = saved;
     }
 };
