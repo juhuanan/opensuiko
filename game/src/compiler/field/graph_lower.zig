@@ -2,7 +2,6 @@
 const std = @import("std");
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
-const identity = @import("../identity.zig");
 const items = @import("../items.zig");
 const region = @import("../region.zig");
 const field_ast = @import("../field_ast.zig");
@@ -241,9 +240,10 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         if (instruction.callback == .toran_cast) break true;
     } else false;
     const rockland_script = story_scenes.courtyardEvent(room, graph);
-    const palace_audience = std.mem.eql(u8, room, "vaa_room_2") and
-        graph.instructions[0].row.pc == 0x50D80 and data.len >= 0x50F9B and
-        std.mem.eql(u8, &identity.sha256Hex(data[0x50D80..0x50F9B]), "47ccb1270bce269fe2564df46628575fb72bbf55acf8e9f6aaa7d0586793be62");
+    const palace = std.mem.eql(u8, room, "vaa_room_2");
+    const palace_audience = palace and
+        graph.instructions[0].row.op == 0x10 and std.mem.eql(u8, graph.instructions[0].row.operands, &.{ 62, 78 }) and
+        graph.hasInstruction(5, &.{ 0, 2, 1 }) and graph.hasInstruction(9, &.{ 0, 0x40 });
     const tea = room_graph.has(.night_inn) and std.mem.eql(u8, room, "va8_room_10") and
         region.saradyTeaContinuation(data, 0x22A90, 0x22BFC) != null;
     const tea_scene = tea and (index == 3 or index == 5 or index == 6) and data.len >= 0x22FBD;
@@ -606,8 +606,8 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         if (std.mem.eql(u8, room, "va2_room_0") and index == 21 and row.op == 8 and
             graph.instructions[0].row.pc == 0x2649C and std.mem.startsWith(u8, data[0x264A4..], &.{ 8, 0, 12, 8, 3, 27, 0x0A, 15, 8, 1, 27, 8, 2, 12, 0x0A, 10, 9, 7, 2, 0xFD })) continue;
         // The source's guard movement is not part of the exported reply.
-        if (std.mem.eql(u8, room, "vaa_room_2") and !is_target and
-            row.op == 6 and (row.pc == 0x50FA9 or row.pc == 0x50FBF) and
+        if (palace and !is_target and row.op == 6 and i > 0 and
+            graph.instructions[i - 1].row.op == 0x18 and graph.instructions[i - 1].end == row.pc and
             std.mem.eql(u8, args, &.{ 1, 0x80, 2, 4 })) continue;
         // The palace audience keeps its dialogue, delays, story
         // mutation and valid Hero placements, not the staged actor VM.
