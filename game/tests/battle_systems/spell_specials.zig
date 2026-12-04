@@ -36,7 +36,7 @@ test "generated Voice of Earth keeps grounded motion protection airborne immunit
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         const casts: usize = if (airborne) 1 else 2;
         for (0..casts) |cast_index| {
-            var draws = h.startSpellReplay(&combat, spell);
+            var draws = h.startSpellReplay(&combat, spell, 0);
             try std.testing.expect(combat.active.?.scene != null);
             while (combat.active != null) {
                 const age = combat.effectTicks();
@@ -68,7 +68,7 @@ test "generated Voice of Earth keeps grounded motion protection airborne immunit
 
         combat.enemy_hp[1] = 1;
         combat.enemy_hp[2] = 0;
-        var draws = h.startSpellReplay(&combat, spell);
+        var draws = h.startSpellReplay(&combat, spell, 0);
         for (0..500) |_| {
             if (combat.phase == .victory) break;
             try combat.tickReplay(.{}, &draws);
@@ -109,7 +109,7 @@ test "generated Deadly Fingertips keeps retargeting immunity result306 charge an
         combat.characterMut(0).rune = systems.runes.len;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        var draws = h.startSpellReplay(&combat, spell);
+        var draws = h.startSpellReplay(&combat, spell, 0);
         try std.testing.expectEqual(target, combat.active.?.target);
         try std.testing.expect(combat.active.?.scene != null);
         try std.testing.expectEqual(@as(usize, 1), draws.cursor);
@@ -163,7 +163,7 @@ test "Scolding replacement uses the normal owner and commits only at source impa
     combat.characterMut(0).rune = 0;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    var draws = h.startSpellReplay(&combat, spell);
+    var draws = h.startSpellReplay(&combat, spell, 0);
     try std.testing.expect(combat.active.?.scene != null);
     try std.testing.expect(combat.active.?.scene.?.target_height > 0);
     while (combat.active != null) {
@@ -218,7 +218,7 @@ test "approved Soul casts use the canonical library and preserve outcomes charge
             combat.characterMut(0).rune = systems.runes.len;
             combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
             combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-            var draws = h.startSpellReplay(&combat, spell);
+            var draws = h.startSpellReplay(&combat, spell, 0);
             try std.testing.expect(combat.active.?.scene != null);
             try std.testing.expectEqual(@as(usize, 1), draws.cursor);
             while (combat.active != null) {

@@ -25,7 +25,7 @@ test "generated Angry Blow lands twice reacts189 damages240 and releases305" {
     combat.characterMut(0).rune = systems.runeIndex("lightning").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    var draws = h.startSpellReplay(&combat, spell);
+    var draws = h.startSpellReplay(&combat, spell, 0);
     const before = draws.cursor;
     try std.testing.expectEqualDeep([2]i32{ -5, -13 }, combat.active.?.scene.?.target_idle_center);
     try std.testing.expectEqualDeep([2]i32{ 3, -9 }, combat.active.?.scene.?.target_center);
@@ -65,7 +65,7 @@ test "generated Rainstorm keeps KO formation gaps reacts289 damages345 and relea
     combat.characterMut(0).rune = systems.runeIndex("lightning").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    var draws = h.startSpellReplay(&combat, spell);
+    var draws = h.startSpellReplay(&combat, spell, 0);
     const before = draws.cursor;
     try std.testing.expectEqual(@as(u8, 2), combat.active.?.scene.?.target_count);
     try std.testing.expectEqual(@as(?u8, 1), combat.active.?.scene.?.targets[0].formation_slot);
@@ -133,7 +133,7 @@ test "arranged and contracting lightning preserve reaction windows, damage and r
         combat.characterMut(0).rune = systems.runeIndex("lightning").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        var draws = h.startSpellReplay(&combat, spell);
+        var draws = h.startSpellReplay(&combat, spell, 0);
         const before = draws.cursor;
         try std.testing.expectEqualDeep([2]i32{ -5, -13 }, combat.active.?.scene.?.target_idle_center);
         try std.testing.expectEqualDeep([2]i32{ 3, -9 }, combat.active.?.scene.?.target_center);
@@ -177,7 +177,7 @@ test "generated Storm keeps KO formation gaps reacts171 damages224 and releases2
     combat.characterMut(0).rune = systems.runeIndex("wind").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    var draws = h.startSpellReplay(&combat, spell);
+    var draws = h.startSpellReplay(&combat, spell, 0);
     const before = draws.cursor;
     try std.testing.expectEqual(@as(u8, 2), combat.active.?.scene.?.target_count);
     try std.testing.expectEqual(@as(?u8, 1), combat.active.?.scene.?.targets[0].formation_slot);
@@ -214,7 +214,7 @@ test "generated paired wind reacts163 damages208 and releases265 without visual 
     combat.characterMut(0).rune = systems.runeIndex("wind").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    var draws = h.startSpellReplay(&combat, spell);
+    var draws = h.startSpellReplay(&combat, spell, 0);
     const before = draws.cursor;
     while (combat.active != null) {
         const age = combat.effectTicks();
@@ -276,7 +276,7 @@ test "generated Judgment retargets KO respects protection and ignores death ward
         combat.characterMut(0).rune = systems.runes.len;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        var draws = h.startSpellReplay(&combat, spell);
+        var draws = h.startSpellReplay(&combat, spell, 0);
         try std.testing.expectEqual(combat.partyCount() + 1, combat.active.?.target);
         try std.testing.expectEqual(@as(usize, 31), draws.cursor);
         var mote_spawns: usize = 0;
@@ -332,7 +332,7 @@ test "generated Shining Wind heals cures and damages384 with distinct reactions 
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
         const spell = try h.spellIndex(fixture.view.systems.?, "spell_31");
-        var draws = h.startSpellReplay(&combat, spell);
+        var draws = h.startSpellReplay(&combat, spell, 0);
         try std.testing.expectEqual(@as(usize, 121), draws.cursor);
         while (combat.active != null) {
             const age = combat.effectTicks();
@@ -446,7 +446,7 @@ fn checkAreaSpell(case: AreaSpell) !void {
     combat.characterMut(0).rune = systems.runeIndex(case.rune).?;
     combat.progress.party.at(0).rune_charges = @splat(9);
     combat.progress.party.at(0).max_rune_charges = @splat(9);
-    var draws = h.startSpellReplay(&combat, spell);
+    var draws = h.startSpellReplay(&combat, spell, 0);
     try std.testing.expectEqual(case.initial_draws, draws.cursor);
     const burst = if (case.special == .explosion) explosionProbe(&combat.active.?.scene.?.draws) else null;
     var stop_draws: usize = 0;

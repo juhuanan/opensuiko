@@ -7,20 +7,47 @@ const battle = h.battle;
 const rules = h.rules;
 const field = h.field;
 const world_battle = h.world_battle;
-const stateBytes = h.stateBytes;
+
+const SupportBattle = struct {
+    host: *h.host_mod.Host,
+    fixture: Fixture,
+    scenes: battle.spell_scene.ParsedPacket,
+
+    fn open() !SupportBattle {
+        const host = try hostFixture();
+        errdefer host.deinit();
+        var fixture = try Fixture.open(null);
+        errdefer fixture.deinit();
+        return .{ .host = host, .fixture = fixture, .scenes = try h.fixtures.loadSpellScenes() };
+    }
+
+    fn start(self: *const SupportBattle, members: *[6]battle.Member) !battle.State {
+        var combat = try battle.State.init(self.fixture.view, self.fixture.items.value, members, 17);
+        combat.integration = .{ .host = self.host };
+        try combat.attachSpellScenes(&self.scenes.value);
+        return combat;
+    }
+
+    fn deinit(self: *SupportBattle) void {
+        self.scenes.deinit();
+        self.fixture.deinit();
+        self.host.deinit();
+    }
+};
+
+fn runeForSpell(systems: rules.Systems, spell: usize) !usize {
+    for (systems.runes, 0..) |rune, index| {
+        if (std.mem.indexOfScalar(?usize, &rune.spells, spell) != null) return index;
+    }
+    return error.MissingSpellRune;
+}
 
 test "generated Water heals living allies at246 and binds four orbits per party slot" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
+    var fixture = try SupportBattle.open();
     defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    try combat.attachSpellScenes(&packet.value);
-    combat.characterMut(0).rune = fixture.view.systems.?.runeIndex("water");
+    var combat = try fixture.start(&members);
+    combat.characterMut(0).rune = combat.content.systems.?.runeIndex("water");
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     for (combat.progress.party.items(), 0..) |member, index| {
@@ -32,19 +59,8 @@ test "generated Water heals living allies at246 and binds four orbits per party 
     combat.rune_blocked[4] = true;
     combat.accuracy_reduced[4] = true;
     const enemy_hp = combat.enemy_hp;
-    var spell_index: usize = 0;
-    for (fixture.view.systems.?.spells, 0..) |spell, index| if (std.mem.eql(u8, spell.id, "spell_11")) {
-        spell_index = index;
-    };
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell_index, .target = 0 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    const spell_index = try h.spellIndex(combat.content.systems.?, "spell_11");
+    var draws = h.startSpellReplay(&combat, spell_index, 0);
     try std.testing.expectEqual(@as(u8, 6), combat.active.?.scene.?.party_count);
     try std.testing.expectEqual(@as(u8, 5), combat.active.?.scene.?.target_count);
     while (combat.active != null) {
@@ -182,13 +198,7 @@ test "source Earth spell buffs preserve ailments and accept a Turtle target" {
         const spell = for (systems.spells, 0..) |definition, i| {
             if (std.mem.eql(u8, definition.name, name)) break i;
         } else return error.MissingBuff;
-        combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
-            var owns = false;
-            for (rune.spells) |maybe| if (maybe == spell) {
-                owns = true;
-            };
-            if (owns) break i;
-        } else return error.MissingBuffRune;
+        combat.characterMut(0).rune = try runeForSpell(systems, spell);
         combat.characterMut(1).rune = systems.runeIndex("turtle").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(1).status = .poisoned;
@@ -222,17 +232,11 @@ test "source Earth spell buffs preserve ailments and accept a Turtle target" {
 }
 
 test "generated Clay applies one Turtle-compatible buff and rolls back a late particle draw failure" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
+    var fixture = try SupportBattle.open();
     defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
     for ([_]bool{ true, false }) |exhaust| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
-        try combat.attachSpellScenes(&packet.value);
+        var combat = try fixture.start(&members);
         combat.characterMut(0).rune = combat.content.systems.?.runeIndex("earth").?;
         combat.characterMut(1).rune = combat.content.systems.?.runeIndex("turtle").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
@@ -253,14 +257,7 @@ test "generated Clay applies one Turtle-compatible buff and rolls back a late pa
         while (combat.effectTicks() < 176) try combat.tickReplay(.{}, &draws);
         try std.testing.expectEqual(@as(i16, -51), combat.temporary_stats[1].defense_bonus);
         if (exhaust) {
-            const before = try stateBytes(combat);
-            defer allocator.free(before);
-            const cursor = draws.cursor;
-            try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-            const after = try stateBytes(combat);
-            defer allocator.free(after);
-            try std.testing.expectEqualSlices(u8, before, after);
-            try std.testing.expectEqual(cursor, draws.cursor);
+            try h.expectSpellDrawRollback(&combat, &draws, draws.cursor);
             continue;
         }
         const hp = combat.progress.party.at(1).hp;
@@ -280,27 +277,15 @@ test "generated Clay applies one Turtle-compatible buff and rolls back a late pa
 }
 
 test "generated Guardian of Earth buffs living allies once at289 and releases353" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
+    var fixture = try SupportBattle.open();
     defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    try combat.attachSpellScenes(&packet.value);
+    var combat = try fixture.start(&members);
     const systems = combat.content.systems.?;
     const spell = for (systems.spells, 0..) |entry, i| {
         if (std.mem.eql(u8, entry.name, "Guardian of Earth")) break i;
     } else unreachable;
-    combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
-        var owns = false;
-        for (rune.spells) |maybe| if (maybe == spell) {
-            owns = true;
-        };
-        if (owns) break i;
-    } else unreachable;
+    combat.characterMut(0).rune = try runeForSpell(systems, spell);
     combat.characterMut(1).rune = systems.runeIndex("turtle").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.temporary_stats[1].defense_bonus = -51;
@@ -309,15 +294,7 @@ test "generated Guardian of Earth buffs living allies once at289 and releases353
     combat.progress.party.at(2).status = .unconscious;
     combat.protection[1] = 2;
     const hp = combat.progress.party.at(1).hp;
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 1 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell, 1);
     try std.testing.expectEqual(@as(u8, 5), combat.active.?.scene.?.target_count);
     var stop_draws: usize = 0;
     while (combat.active != null) {
@@ -336,16 +313,10 @@ test "generated Guardian of Earth buffs living allies once at289 and releases353
 }
 
 test "generated Copper Flesh protects a Turtle target at225 and releases449" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
+    var fixture = try SupportBattle.open();
     defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    try combat.attachSpellScenes(&packet.value);
+    var combat = try fixture.start(&members);
     const systems = combat.content.systems.?;
     const spell = try h.spellIndex(systems, "spell_23");
     combat.characterMut(0).rune = systems.runeIndex("earth").?;
@@ -354,15 +325,7 @@ test "generated Copper Flesh protects a Turtle target at225 and releases449" {
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(1).status = .poisoned;
     const hp = combat.progress.party.at(1).hp;
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 1 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell, 1);
     const cursor = draws.cursor;
     while (combat.active != null) {
         const age = combat.effectTicks();
@@ -378,25 +341,13 @@ test "generated Copper Flesh protects a Turtle target at225 and releases449" {
 }
 
 test "generated Mother Ocean binds fallen allies and heals once at366 before release431" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
+    var fixture = try SupportBattle.open();
     defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    try combat.attachSpellScenes(&packet.value);
+    var combat = try fixture.start(&members);
     const systems = combat.content.systems.?;
     const spell = try h.spellIndex(systems, "spell_30");
-    combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
-        var owns = false;
-        for (rune.spells) |maybe| if (maybe == spell) {
-            owns = true;
-        };
-        if (owns) break i;
-    } else unreachable;
+    combat.characterMut(0).rune = try runeForSpell(systems, spell);
     combat.characterMut(1).rune = systems.runeIndex("turtle").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
@@ -464,25 +415,13 @@ test "generated Mother Ocean binds fallen allies and heals once at366 before rel
 }
 
 test "generated Rain of Kindness heals living allies once396 and releases397" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
+    var fixture = try SupportBattle.open();
     defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
-    try combat.attachSpellScenes(&packet.value);
+    var combat = try fixture.start(&members);
     const systems = combat.content.systems.?;
     const spell = try h.spellIndex(systems, "spell_12");
-    combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
-        var owns = false;
-        for (rune.spells) |maybe| if (maybe == spell) {
-            owns = true;
-        };
-        if (owns) break i;
-    } else unreachable;
+    combat.characterMut(0).rune = try runeForSpell(systems, spell);
     combat.characterMut(1).rune = systems.runeIndex("turtle").?;
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
@@ -493,15 +432,7 @@ test "generated Rain of Kindness heals living allies once396 and releases397" {
     combat.protection[1] = 2;
     combat.progress.party.at(3).hp = 1;
     combat.progress.party.at(3).status = .poisoned;
-    combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 1 } };
-    combat.acted = @splat(true);
-    combat.acted[0] = false;
-    combat.phase = .resolving;
-    var draws = rules.Draws{ .bios_state = 17 };
-    combat.replay_draws = &draws;
-    combat.nextAction();
-    combat.replay_draws = null;
+    var draws = h.startSpellReplay(&combat, spell, 1);
     var cursor = draws.cursor;
     try std.testing.expectEqual(@as(u8, 5), combat.active.?.scene.?.target_count);
     while (combat.active != null) {
@@ -524,77 +455,49 @@ test "generated Rain of Kindness heals living allies once396 and releases397" {
 }
 
 test "generated sound scenes revive368 or heal364 and consume only scheduled draws" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
+    var fixture = try SupportBattle.open();
     defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
-    for ([_][]const u8{ "spell_6", "spell_7" }, 0..) |id, variant| {
+    const Case = struct { id: []const u8, hp: u16, status: field.game_state.Status, impact: u16, draws: usize };
+    for ([_]Case{
+        .{ .id = "spell_6", .hp = 0, .status = .unconscious, .impact = 368, .draws = 33 },
+        .{ .id = "spell_7", .hp = 1, .status = .poisoned, .impact = 364, .draws = 162 },
+    }) |case| {
+        errdefer std.debug.print("support spell {s}\n", .{case.id});
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
-        try combat.attachSpellScenes(&packet.value);
+        var combat = try fixture.start(&members);
         const systems = combat.content.systems.?;
-        const spell = try h.spellIndex(systems, id);
-        combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
-            var owns = false;
-            for (rune.spells) |maybe| if (maybe == spell) {
-                owns = true;
-            };
-            if (owns) break i;
-        } else unreachable;
+        const spell = try h.spellIndex(systems, case.id);
+        combat.characterMut(0).rune = try runeForSpell(systems, spell);
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        combat.progress.party.at(1).hp = if (variant == 0) 0 else 1;
-        combat.progress.party.at(1).status = if (variant == 0) .unconscious else .poisoned;
+        combat.progress.party.at(1).hp = case.hp;
+        combat.progress.party.at(1).status = case.status;
         combat.progress.party.at(2).hp = 0;
         combat.progress.party.at(2).status = .unconscious;
-        combat.actions = @splat(.defend);
-        combat.actions[0] = .{ .spell = .{ .index = spell, .target = 1 } };
-        combat.acted = @splat(true);
-        combat.acted[0] = false;
-        combat.phase = .resolving;
-        var draws = rules.Draws{ .bios_state = 17 };
-        combat.replay_draws = &draws;
-        combat.nextAction();
-        combat.replay_draws = null;
+        var draws = h.startSpellReplay(&combat, spell, 1);
         const cursor = draws.cursor;
-        const impact: u16 = if (variant == 0) 368 else 364;
-        const healed: u16 = if (variant == 0) combat.progress.party.at(1).max_hp / 3 else @min(combat.progress.party.at(1).max_hp, 301);
+        const healed: u16 = if (case.status == .unconscious) combat.progress.party.at(1).max_hp / 3 else @min(combat.progress.party.at(1).max_hp, 301);
         while (combat.active != null) {
             const age = combat.effectTicks();
-            try std.testing.expectEqual(if (age < impact) @as(u16, if (variant == 0) 0 else 1) else healed, combat.progress.party.at(1).hp);
+            try std.testing.expectEqual(if (age < case.impact) case.hp else healed, combat.progress.party.at(1).hp);
             try std.testing.expectEqual(@as(u16, 0), combat.progress.party.at(2).hp);
-            if (age >= impact) try std.testing.expectEqual(field.game_state.Status.healthy, combat.progress.party.at(1).status);
+            if (age >= case.impact) try std.testing.expectEqual(field.game_state.Status.healthy, combat.progress.party.at(1).status);
             try combat.tickReplay(.{}, &draws);
         }
-        try std.testing.expectEqual(cursor + @as(usize, if (variant == 0) 33 else 162), draws.cursor);
-        try std.testing.expectEqual(impact + 1, combat.action_ticks);
+        try std.testing.expectEqual(cursor + case.draws, draws.cursor);
+        try std.testing.expectEqual(case.impact + 1, combat.action_ticks);
     }
 }
 
 test "generated Healing Wind respects HP protection cures288 and releases289 without visual draws" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
+    var fixture = try SupportBattle.open();
     defer fixture.deinit();
-    const packet = try h.fixtures.loadSpellScenes();
-    defer packet.deinit();
     for ([_]u8{ 0, 2 }) |protection| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
-        try combat.attachSpellScenes(&packet.value);
+        var combat = try fixture.start(&members);
         const systems = combat.content.systems.?;
         const spell = try h.spellIndex(systems, "spell_15");
-        combat.characterMut(0).rune = for (systems.runes, 0..) |rune, i| {
-            var owns = false;
-            for (rune.spells) |maybe| if (maybe == spell) {
-                owns = true;
-            };
-            if (owns) break i;
-        } else unreachable;
+        combat.characterMut(0).rune = try runeForSpell(systems, spell);
         combat.characterMut(1).rune = systems.runeIndex("turtle").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
@@ -603,15 +506,7 @@ test "generated Healing Wind respects HP protection cures288 and releases289 wit
         combat.progress.party.at(2).hp = 0;
         combat.progress.party.at(2).status = .unconscious;
         combat.protection[1] = protection;
-        combat.actions = @splat(.defend);
-        combat.actions[0] = .{ .spell = .{ .index = spell, .target = 1 } };
-        combat.acted = @splat(true);
-        combat.acted[0] = false;
-        combat.phase = .resolving;
-        var draws = rules.Draws{ .bios_state = 17 };
-        combat.replay_draws = &draws;
-        combat.nextAction();
-        combat.replay_draws = null;
+        var draws = h.startSpellReplay(&combat, spell, 1);
         const cursor = draws.cursor;
         while (combat.active != null) {
             const age = combat.effectTicks();
@@ -653,7 +548,7 @@ test "generated Wind of Sleep preserves KO gaps wards and HP protection and roll
         combat.characterMut(0).rune = systems.runeIndex("wind").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        var draws = h.startSpellReplay(&combat, spell);
+        var draws = h.startSpellReplay(&combat, spell, 0);
         try std.testing.expectEqual(@as(usize, 101), draws.cursor);
         var status_draw: usize = 0;
         var expected_sleep = [2]u8{ 0, 0 };
@@ -676,15 +571,9 @@ test "generated Wind of Sleep preserves KO gaps wards and HP protection and roll
                 if (!immune) {
                     const values: [8192]u15 = @splat(32767);
                     var short = rules.Draws{ .values = values[0 .. status_draw + 1], .cursor = status_draw };
-                    const before = try stateBytes(combat);
-                    defer allocator.free(before);
                     const before_members = members;
-                    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short));
-                    const after = try stateBytes(combat);
-                    defer allocator.free(after);
-                    try std.testing.expectEqualSlices(u8, before, after);
+                    try h.expectSpellDrawRollback(&combat, &short, status_draw);
                     try std.testing.expectEqualDeep(before_members, members);
-                    try std.testing.expectEqual(status_draw, short.cursor);
 
                     var oracle = draws;
                     for (&expected_sleep) |*status| status.* = if ((@as(u32, try oracle.next()) * 100 / 32767) % 100 >= 30) 1 else 0;

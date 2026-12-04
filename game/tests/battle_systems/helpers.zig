@@ -228,10 +228,10 @@ pub fn sourceRoundBoundary(combat: *battle.State, data: world_battle.Data) !void
 pub const journeyScenes = fixtures.journeyScenes;
 
 /// Dispatch a spell with the other participants already marked as acted.
-pub fn startSpellReplay(combat: *battle.State, spell: usize) rules.Draws {
+pub fn startSpellReplay(combat: *battle.State, spell: usize, target: usize) rules.Draws {
     var draws = rules.Draws{ .bios_state = 17 };
     combat.actions = @splat(.defend);
-    combat.actions[0] = .{ .spell = .{ .index = spell, .target = 0 } };
+    combat.actions[0] = .{ .spell = .{ .index = spell, .target = target } };
     combat.acted = @splat(true);
     combat.acted[0] = false;
     combat.phase = .resolving;
