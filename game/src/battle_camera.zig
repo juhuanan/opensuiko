@@ -10,8 +10,6 @@ pub const Vec3 = content.Vec3;
 
 pub const FixedQ12 = q12.Value;
 
-const WireBlock = content.WireBlock;
-
 pub const Block = content.Block;
 pub const SpellCameraEvent = content.SpellCameraEvent;
 pub const spellTransition = content.spellTransition;
@@ -19,38 +17,7 @@ pub const spellCameraAt = content.spellCameraAt;
 
 pub const CameraPose = Block;
 
-pub const Q12Block = struct {
-    focus: Vec3,
-    angles: Vec3,
-    translation: Vec3,
-    scale: Vec3,
-
-    pub fn validate(self: Q12Block) !void {
-        inline for (.{ "focus", "angles", "translation", "scale" }) |field| for (@field(self, field)) |value| {
-            if (@abs(@as(i64, value)) > 32767 * FixedQ12.one) return error.InvalidActorCamera;
-        };
-    }
-
-    pub fn jsonStringify(self: Q12Block, writer: anytype) !void {
-        try writer.write(WireBlock{
-            .position = self.focus,
-            .angles = self.angles,
-            .c = self.translation,
-            .d = self.scale,
-        });
-    }
-
-    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Q12Block {
-        const wire = try std.json.innerParse(WireBlock, allocator, source, options);
-        return .{ .focus = wire.position, .angles = wire.angles, .translation = wire.c, .scale = wire.d };
-    }
-
-    pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !Q12Block {
-        const wire = try std.json.innerParseFromValue(WireBlock, allocator, source, options);
-        return .{ .focus = wire.position, .angles = wire.angles, .translation = wire.c, .scale = wire.d };
-    }
-};
-
+pub const Q12Block = content.PoseBlock(-32767 * FixedQ12.one, 32767 * FixedQ12.one);
 pub const Q12Pose = Q12Block;
 
 pub const ActorRequest = struct {
@@ -78,10 +45,10 @@ pub const ActorController = struct {
     remaining: [4]u16 = @splat(0),
 
     pub fn init(initial: Block) !ActorController {
+        try initial.validate();
         var vectors: [4]Vec3 = undefined;
         inline for (.{ "focus", "angles", "translation", "scale" }, 0..) |field, channel| {
             for (@field(initial, field), 0..) |value, axis| {
-                if (value < -32768 or value > 32767) return error.InvalidActorCamera;
                 vectors[channel][axis] = FixedQ12.fromInt(value).raw;
             }
         }
@@ -113,17 +80,17 @@ pub const ActorController = struct {
     pub fn requestBlock(self: *ActorController, block_target: Block, updates: u16) !void {
         if (updates == 0 or updates > 4096) return error.InvalidActorCamera;
         const destination = try init(block_target);
-        self.target = destination.target;
-        self.remaining = @splat(updates);
-        for (0..4) |channel| for (0..3) |axis| {
-            self.velocity[channel][axis] = @divTrunc(self.target[channel][axis] - self.current[channel][axis], updates);
-        };
+        self.moveTo(destination.target, updates);
     }
 
     pub fn requestQ12(self: *ActorController, block_target: Q12Block, updates: u16) !void {
         if (updates == 0 or updates > 1000) return error.InvalidActorCamera;
         try block_target.validate();
-        inline for (.{ "focus", "angles", "translation", "scale" }, 0..) |field, channel| self.target[channel] = @field(block_target, field);
+        self.moveTo(.{ block_target.focus, block_target.angles, block_target.translation, block_target.scale }, updates);
+    }
+
+    fn moveTo(self: *ActorController, destination: [4]Vec3, updates: u16) void {
+        self.target = destination;
         self.remaining = @splat(updates);
         for (0..4) |channel| for (0..3) |axis| {
             self.velocity[channel][axis] = @divTrunc(self.target[channel][axis] - self.current[channel][axis], updates);

@@ -10,31 +10,45 @@ pub const WireBlock = struct {
     d: Vec3,
 };
 
-pub const Block = struct {
-    focus: Vec3,
-    angles: Vec3,
-    translation: Vec3,
-    scale: Vec3,
+pub const Block = PoseBlock(-32768, 32767);
 
-    pub fn jsonStringify(self: Block, writer: anytype) !void {
-        try writer.write(WireBlock{
-            .position = self.focus,
-            .angles = self.angles,
-            .c = self.translation,
-            .d = self.scale,
-        });
-    }
+pub fn PoseBlock(comptime minimum: i32, comptime maximum: i32) type {
+    return struct {
+        focus: Vec3,
+        angles: Vec3,
+        translation: Vec3,
+        scale: Vec3,
 
-    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Block {
-        const wire = try std.json.innerParse(WireBlock, allocator, source, options);
-        return .{ .focus = wire.position, .angles = wire.angles, .translation = wire.c, .scale = wire.d };
-    }
+        pub fn validate(self: @This()) !void {
+            inline for (.{ "focus", "angles", "translation", "scale" }) |field| for (@field(self, field)) |value| {
+                if (value < minimum or value > maximum) return error.InvalidActorCamera;
+            };
+        }
 
-    pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !Block {
-        const wire = try std.json.innerParseFromValue(WireBlock, allocator, source, options);
-        return .{ .focus = wire.position, .angles = wire.angles, .translation = wire.c, .scale = wire.d };
-    }
-};
+        pub fn jsonStringify(self: @This(), writer: anytype) !void {
+            try writer.write(WireBlock{
+                .position = self.focus,
+                .angles = self.angles,
+                .c = self.translation,
+                .d = self.scale,
+            });
+        }
+
+        fn fromWire(wire: WireBlock) @This() {
+            return .{ .focus = wire.position, .angles = wire.angles, .translation = wire.c, .scale = wire.d };
+        }
+
+        pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !@This() {
+            const wire = try std.json.innerParse(WireBlock, allocator, source, options);
+            return fromWire(wire);
+        }
+
+        pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !@This() {
+            const wire = try std.json.innerParseFromValue(WireBlock, allocator, source, options);
+            return fromWire(wire);
+        }
+    };
+}
 
 pub const SpellCameraEvent = struct { at: u16, updates: u16, target: Block };
 
