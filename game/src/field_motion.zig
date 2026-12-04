@@ -184,10 +184,6 @@ pub const TrackState = struct {
     motion: u8 = 2,
     saved_motion: u8,
 
-    pub fn jsonStringify(self: TrackState, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "hold_remaining", "hop_remaining" } });
-    }
-
     pub fn start(track_data: Track, motion: u8) !TrackState {
         try validateTrack(track_data);
         return .{ .saved_motion = motion };

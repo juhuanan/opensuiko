@@ -170,10 +170,6 @@ pub const Slot = struct {
         const body = (self.avatar orelse return false).motion;
         return occupiesPoint(body.x, body.y, x, y);
     }
-
-    pub fn jsonStringify(self: Slot, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "resting", "ground_layer" } });
-    }
 };
 
 fn sameDefinition(a: Definition, b: Definition) bool {
@@ -372,11 +368,6 @@ pub const Stored = struct {
     settled_positions: ?[64]?Position = null,
     proximity_pause: u8 = 0,
 
-    pub fn jsonStringify(self: Stored, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "construction_party", "settled_positions", "proximity_pause" },
-        });
-    }
     pub fn restore(self: Stored) !State {
         if (self.count == 0 or self.count > 64 or self.slots.len != self.count) return error.InvalidFieldActorState;
         var result: State = .{ .content_sha256 = self.content_sha256, .construction_story = self.construction_story, .count = self.count, .construction_party = self.construction_party, .settled_positions = self.settled_positions, .proximity_pause = self.proximity_pause };
@@ -396,15 +387,6 @@ pub const State = struct {
     pub fn stored(self: *const State) Stored {
         std.debug.assert(self.count > 0 and self.count <= 64);
         return .{ .content_sha256 = self.content_sha256, .construction_story = self.construction_story, .count = self.count, .slots = self.slots[0..self.count], .construction_party = self.construction_party, .settled_positions = self.settled_positions, .proximity_pause = self.proximity_pause };
-    }
-    pub fn jsonStringify(self: *const State, writer: anytype) !void {
-        try writer.write(self.stored());
-    }
-    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !State {
-        return (try std.json.innerParse(Stored, allocator, source, options)).restore() catch return error.UnexpectedToken;
-    }
-    pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !State {
-        return (try std.json.innerParseFromValue(Stored, allocator, source, options)).restore() catch return error.UnexpectedToken;
     }
     pub fn construct(packet: Packet, animations: []const motion.Animation, story: runtime.StoryState) !State {
         return constructWithParty(packet, animations, story, &.{});

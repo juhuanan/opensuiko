@@ -31,15 +31,6 @@ pub const Label = struct {
         self.len -= 1;
         self.bytes[self.len] = 0;
     }
-    pub fn jsonStringify(self: Label, writer: anytype) !void {
-        try writer.write(self.text());
-    }
-    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Label {
-        return init(try std.json.innerParse([]const u8, allocator, source, options)) catch return error.UnexpectedToken;
-    }
-    pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !Label {
-        return init(try std.json.innerParseFromValue([]const u8, allocator, source, options)) catch return error.UnexpectedToken;
-    }
 };
 pub fn defaultLabel(index: usize) Label {
     return Label.init(switch (index) {
