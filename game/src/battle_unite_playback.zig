@@ -156,43 +156,41 @@ pub const State = struct {
         self.sound_count += 1;
     }
 
-    pub fn hasIdle(self: State) bool {
+    pub fn hasIdle(self: *const State) bool {
         for (self.idle) |entry| if (entry != null) return true;
         return false;
     }
-    pub fn hasActors(self: State) bool {
+    pub fn hasActors(self: *const State) bool {
         for (self.members) |member| if (member != null) return true;
-        if (self.hasPhysical()) return true;
-        if (self.hasCounter()) return true;
-        if (self.hasEnemyMagic()) return true;
-        if (self.hasCommander()) return true;
-        if (self.hasEnemyWave()) return true;
-        return self.hasAuxiliary();
+        return self.hasActionPlayback() or self.hasAuxiliary();
     }
-    pub fn hasPhysical(self: State) bool {
+    pub fn hasActionPlayback(self: *const State) bool {
+        return self.hasPhysical() or self.hasCounter() or self.hasEnemyMagic() or self.hasCommander() or self.hasEnemyWave();
+    }
+    pub fn hasPhysical(self: *const State) bool {
         for (self.physical_actions) |action| if (action != null) return true;
         return false;
     }
-    pub fn hasCounter(self: State) bool {
+    pub fn hasCounter(self: *const State) bool {
         for (self.counter_actions) |action| if (action != null) return true;
         return false;
     }
-    pub fn hasEnemyMagic(self: State) bool {
+    pub fn hasEnemyMagic(self: *const State) bool {
         for (self.enemy_magic_actions) |action| if (action != null) return true;
         return false;
     }
-    pub fn hasCommander(self: State) bool {
+    pub fn hasCommander(self: *const State) bool {
         for (self.commander_actions) |action| if (action != null) return true;
         return false;
     }
-    pub fn hasEnemyWave(self: State) bool {
+    pub fn hasEnemyWave(self: *const State) bool {
         for (self.wave_actions) |action| if (action != null) return true;
         return false;
     }
     pub fn ownsActor(self: *const State, actor: usize) bool {
         return self.owns(actor) or (actor < self.scripted_actors.len and self.scripted_actors[actor] != null);
     }
-    pub fn hasAuxiliary(self: State) bool {
+    pub fn hasAuxiliary(self: *const State) bool {
         for (self.auxiliary) |child| if (child != null) return true;
         return false;
     }
@@ -471,7 +469,7 @@ pub const State = struct {
     }
     pub fn advancePhysical(self: *State, state: anytype, initial_camera: camera.Block) !void {
         const bundle = state.unite_actors orelse return;
-        if (!self.hasPhysical() and !self.hasCounter() and !self.hasEnemyMagic() and !self.hasCommander() and !self.hasEnemyWave()) return;
+        if (!self.hasActionPlayback()) return;
         try self.rebind(bundle);
         self.beginSoundFrame(state.camera_ticks);
         const Context = RuntimeContext(@TypeOf(state));
@@ -545,15 +543,14 @@ pub const State = struct {
         var initializing = false;
         for (&self.prepare_at, 0..) |*pending, leader| if (pending.*) |at| {
             if (state.camera_ticks < at) continue;
-            const controller_owned = for (self.members) |maybe| {
-                if (maybe) |member| if (member.leader == leader) break bundle.find(member.record).?.controller != null or bundle.find(member.record).?.target_queue != null or bundle.find(member.record).?.wave_heights != null;
-            } else false;
-            if (controller_owned) try state.prepareUniteScene(leader);
-            const impact_owned = for (self.members) |maybe| {
-                if (maybe) |member| if (member.leader == leader) break bundle.find(member.record).?.impact_effect != null;
-            } else false;
-            if (impact_owned) {
-                if (comptime @hasDecl(@TypeOf(state.*), "prepareUniteImpactEffect")) try state.prepareUniteImpactEffect(leader) else return error.InvalidActorBinding;
+            const binding = for (self.members) |maybe| {
+                if (maybe) |member| if (member.leader == leader) break bundle.find(member.record).?;
+            } else null;
+            if (binding) |unite| {
+                if (unite.controller != null or unite.target_queue != null or unite.wave_heights != null) try state.prepareUniteScene(leader);
+                if (unite.impact_effect != null) {
+                    if (comptime @hasDecl(@TypeOf(state.*), "prepareUniteImpactEffect")) try state.prepareUniteImpactEffect(leader) else return error.InvalidActorBinding;
+                }
             }
             initializing = true;
             for (self.members, 0..) |maybe, actor| if (maybe) |member| {

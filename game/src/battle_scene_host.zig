@@ -184,11 +184,7 @@ pub fn hasSpellScene(self: *const State) bool {
     return if (self.active) |*effect| effect.kind == .cast and effect.scene != null else false;
 }
 pub fn hasSourceEffect(self: State) bool {
-    if (self.unite_vm.hasCommander()) return true;
-    if (self.unite_vm.hasEnemyWave()) return true;
-    if (self.unite_vm.hasEnemyMagic()) return true;
-    if (self.unite_vm.hasPhysical()) return true;
-    if (self.unite_vm.hasCounter()) return true;
+    if (self.unite_vm.hasActionPlayback()) return true;
     if (self.active) |effect| if (effect.unite_impact_effect) |visual| if (visual.started_at != null) return true;
     return self.unite_scene != null or self.hasSpellScene() or self.hasUniteScene() or self.hasUniteReactionEffects() or hasPhysicalImpacts(&self);
 }

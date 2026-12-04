@@ -150,11 +150,7 @@ pub fn uniteReturnFor(self: *const State, member: usize) ?UniteReturn {
     return if (member < self.partyCount()) self.unite_returns[member] else null;
 }
 pub fn hasUniteReturns(self: *const State) bool {
-    if (self.unite_vm.hasCommander()) return true;
-    if (self.unite_vm.hasEnemyWave()) return true;
-    if (self.unite_vm.hasPhysical()) return true;
-    if (self.unite_vm.hasCounter()) return true;
-    if (self.unite_vm.hasEnemyMagic()) return true;
+    if (self.unite_vm.hasActionPlayback()) return true;
     for (self.unite_returns) |tail| if (tail != null) return true;
     for (0..self.partyCount() + self.enemyCount()) |actor| if (self.unite_reactions[actor] != null and self.uniteRecipientLocked(actor)) return true;
     return false;
@@ -418,7 +414,7 @@ pub fn advanceUniteActors(self: *State) void {
             present = true;
         }
     };
-    if (!present and !self.unite_vm.hasAuxiliary() and !self.unite_vm.hasPhysical() and !self.unite_vm.hasCounter() and !self.unite_vm.hasEnemyMagic() and !self.unite_vm.hasCommander() and !self.unite_vm.hasEnemyWave()) return;
+    if (!present and !self.unite_vm.hasAuxiliary() and !self.unite_vm.hasActionPlayback()) return;
     for (0..self.partyCount() + self.enemyCount()) |actor| {
         if (self.unite_vm.ownsActor(actor) or self.unite_vm.idle[actor] != null) continue;
         const position = layout.worldPosition(self, actor);
