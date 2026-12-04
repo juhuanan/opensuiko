@@ -3,27 +3,11 @@ const field = @import("field");
 const events = @import("field_events.zig");
 const runtime = @import("event_runtime");
 const native = runtime.native;
-const handoffs = @import("field_events_playback/handoffs.zig");
 const world_commands = @import("field_events_playback/world_commands.zig");
 
 const Session = events.Session;
 const Binding = events.Binding;
 
-pub const queuedGameplayRequest = handoffs.queuedGameplayRequest;
-pub const queuedBattle = handoffs.queuedBattle;
-pub const takeBattle = handoffs.takeBattle;
-pub const queuedFixedDice = handoffs.queuedFixedDice;
-pub const queuedItemOverload = handoffs.queuedItemOverload;
-pub const resumeItemOverload = handoffs.resumeItemOverload;
-pub const queuedPartySelect = handoffs.queuedPartySelect;
-pub const partySelectReservesSlot = handoffs.partySelectReservesSlot;
-pub const resumePartySelect = handoffs.resumePartySelect;
-pub const updateSelectorParty = handoffs.updateSelectorParty;
-pub const pendingFieldMusic = handoffs.pendingFieldMusic;
-pub const resumeFieldMusic = handoffs.resumeFieldMusic;
-pub const resumeFixedDice = handoffs.resumeFixedDice;
-pub const resumeBattle = handoffs.resumeBattle;
-pub const acknowledgeAudio = handoffs.acknowledgeAudio;
 pub const apply = world_commands.apply;
 
 const ItemGrant = struct { member: usize, inventory: field.items.Inventory };
