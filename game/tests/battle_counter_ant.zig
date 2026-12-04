@@ -5,18 +5,23 @@ const counter = battle.counter;
 const allocator = std.testing.allocator;
 const field = @import("field");
 
+fn startAntRound(fixture: *const battle_fixtures.JourneyBattle, members: *[6]battle.Member) !battle.State {
+    var combat = try battle.State.init(fixture.content.value, fixture.items.value, members, 17);
+    try battle_fixtures.startEncounter(&combat, "area_a_6");
+    try combat.attachUniteActors(&fixture.actors.value);
+    try combat.attachSpellScenes(&fixture.scenes.value);
+    combat.phase = .resolving;
+    combat.acted = @splat(true);
+    combat.actions = @splat(.defend);
+    return combat;
+}
+
 test "Ant journey plays source ordinary and special attacks" {
     const fixture = try battle_fixtures.JourneyBattle.load(allocator);
     defer fixture.deinit();
     for (0..10) |scenario| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
-        try battle_fixtures.startEncounter(&combat, "area_a_6");
-        try combat.attachUniteActors(&fixture.actors.value);
-        try combat.attachSpellScenes(&fixture.scenes.value);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.actions = @splat(.defend);
+        var combat = try startAntRound(&fixture, &members);
         for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.progress.party.at(0).inventory.slots = @splat(null);
         const initial_hp: u16 = if (scenario >= 6) 1 else 5000;
@@ -90,13 +95,7 @@ test "Ant source coordinator delays selection while its special continues" {
     defer fixture.deinit();
     for ([_]bool{ false, true }) |special| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
-        try battle_fixtures.startEncounter(&combat, "area_a_6");
-        try combat.attachUniteActors(&fixture.actors.value);
-        try combat.attachSpellScenes(&fixture.scenes.value);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.actions = @splat(.defend);
+        var combat = try startAntRound(&fixture, &members);
         for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.progress.party.at(0).max_hp = 5000;
         combat.progress.party.at(0).hp = 5000;
@@ -149,13 +148,7 @@ test "Ant special starts the coordinator in an ordinary journey round" {
         const attack = mode == 1 or mode == 3;
         const item = mode == 2;
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
-        try battle_fixtures.startEncounter(&combat, "area_a_6");
-        try combat.attachUniteActors(&fixture.actors.value);
-        try combat.attachSpellScenes(&fixture.scenes.value);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.actions = @splat(.defend);
+        var combat = try startAntRound(&fixture, &members);
         combat.actions[1] = if (attack) .{ .attack = 0 } else if (item) .{ .item = .{ .slot = 0, .target = 0, .id = .medicine } } else .defend;
         for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         if (mode == 3) combat.characterMut(1).rune = for (combat.content.systems.?.runes, 0..) |rune, index| {
@@ -224,70 +217,36 @@ test "Ant special starts the coordinator in an ordinary journey round" {
 test "Ant coordinator retries rejected targets and rolls back an exhausted choice" {
     const fixture = try battle_fixtures.JourneyBattle.load(allocator);
     defer fixture.deinit();
-    var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
-    try battle_fixtures.startEncounter(&combat, "area_a_6");
-    try combat.attachUniteActors(&fixture.actors.value);
-    try combat.attachSpellScenes(&fixture.scenes.value);
-    combat.phase = .resolving;
-    combat.acted = @splat(true);
-    combat.actions = @splat(.defend);
-    const enemy = combat.partyCount();
-    combat.acted[enemy] = false;
-    combat.coordinator = .{ .stage = .dispatch, .current_actor = enemy, .cached = .{ .actor = enemy }, .elapsed = 0 };
-    var values: [8]u15 = .{ 0, 0, 0, 99, 30000, 24, 24, 24 };
-    var draws = battle.systems.Draws{ .values = &values };
-    try combat.tickReplay(.{}, &draws);
-    try std.testing.expectEqual(@as(usize, 3), draws.cursor);
-    try std.testing.expectEqual(@as(?usize, enemy), combat.pending_enemy_actor);
-    try std.testing.expect(!combat.acted[enemy] and combat.active == null);
-    const before = combat;
-    const before_members = members;
-    draws.values = values[0..4];
-    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-    try std.testing.expectEqualDeep(before, combat);
-    try std.testing.expectEqualDeep(before_members, members);
-    try std.testing.expectEqual(@as(usize, 3), draws.cursor);
-    draws.values = &values;
-    try combat.tickReplay(.{}, &draws);
-    try std.testing.expectEqual(@as(usize, 5), draws.cursor);
-    try std.testing.expect(combat.pending_enemy_actor == null and combat.acted[enemy]);
-    try std.testing.expect(combat.active != null and combat.active.?.enemy_special);
-    try std.testing.expectEqual(@as(i32, 20), combat.coordinator.?.remaining);
-}
-
-test "Ant journey target retry keeps its selected actor and priority draw" {
-    const fixture = try battle_fixtures.JourneyBattle.load(allocator);
-    defer fixture.deinit();
-    var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.content.value, fixture.items.value, &members, 17);
-    try battle_fixtures.startEncounter(&combat, "area_a_6");
-    try combat.attachUniteActors(&fixture.actors.value);
-    try combat.attachSpellScenes(&fixture.scenes.value);
-    combat.phase = .resolving;
-    combat.acted = @splat(true);
-    combat.actions = @splat(.defend);
-    const enemy = combat.partyCount();
-    combat.acted[enemy] = false;
-    var values: [9]u15 = .{ 0, 0, 0, 0, 99, 30000, 24, 24, 24 };
-    var draws = battle.systems.Draws{ .values = &values };
-    try combat.tickReplay(.{}, &draws);
-    try std.testing.expectEqual(@as(usize, 4), draws.cursor);
-    try std.testing.expectEqual(@as(?usize, enemy), combat.pending_enemy_actor);
-    try std.testing.expect(combat.coordinator != null and !combat.acted[enemy]);
-    const before = combat;
-    const before_members = members;
-    draws.values = values[0..5];
-    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-    try std.testing.expectEqualDeep(before, combat);
-    try std.testing.expectEqualDeep(before_members, members);
-    try std.testing.expectEqual(@as(usize, 4), draws.cursor);
-    draws.values = &values;
-    try combat.tickReplay(.{}, &draws);
-    try std.testing.expectEqual(@as(usize, 6), draws.cursor);
-    try std.testing.expect(combat.pending_enemy_actor == null and combat.acted[enemy]);
-    try std.testing.expect(combat.active != null and combat.active.?.enemy_special);
-    try std.testing.expectEqual(@as(i32, 20), combat.coordinator.?.remaining);
+    const Case = struct { at_dispatch: bool, values: []const u15, retry_cursor: usize };
+    for ([_]Case{
+        .{ .at_dispatch = true, .values = &.{ 0, 0, 0, 99, 30000, 24, 24, 24 }, .retry_cursor = 3 },
+        .{ .at_dispatch = false, .values = &.{ 0, 0, 0, 0, 99, 30000, 24, 24, 24 }, .retry_cursor = 4 },
+    }) |case| {
+        errdefer std.debug.print("retry from dispatch={}\n", .{case.at_dispatch});
+        var members: [6]battle.Member = undefined;
+        var combat = try startAntRound(&fixture, &members);
+        const enemy = combat.partyCount();
+        combat.acted[enemy] = false;
+        if (case.at_dispatch) combat.coordinator = .{ .stage = .dispatch, .current_actor = enemy, .cached = .{ .actor = enemy }, .elapsed = 0 };
+        var draws = battle.systems.Draws{ .values = case.values };
+        try combat.tickReplay(.{}, &draws);
+        try std.testing.expectEqual(case.retry_cursor, draws.cursor);
+        try std.testing.expectEqual(@as(?usize, enemy), combat.pending_enemy_actor);
+        try std.testing.expect(combat.coordinator != null and !combat.acted[enemy] and combat.active == null);
+        const before = combat;
+        const before_members = members;
+        draws.values = case.values[0 .. case.retry_cursor + 1];
+        try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
+        try std.testing.expectEqualDeep(before, combat);
+        try std.testing.expectEqualDeep(before_members, members);
+        try std.testing.expectEqual(case.retry_cursor, draws.cursor);
+        draws.values = case.values;
+        try combat.tickReplay(.{}, &draws);
+        try std.testing.expectEqual(case.retry_cursor + 2, draws.cursor);
+        try std.testing.expect(combat.pending_enemy_actor == null and combat.acted[enemy]);
+        try std.testing.expect(combat.active != null and combat.active.?.enemy_special);
+        try std.testing.expectEqual(@as(i32, 20), combat.coordinator.?.remaining);
+    }
 }
 
 test "Ant special actor bindings require their version and both programs" {
