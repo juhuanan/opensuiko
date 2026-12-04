@@ -56,8 +56,8 @@ pub fn flamingProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Sce
 
     const tracks = try arena.alloc([]const assets.CompactSample, 3);
     tracks[0] = caster;
-    tracks[1] = try fx.animationTrack(arena, in.section, 8, in.mapping, in.pieces, 4096);
-    tracks[2] = try fx.animationTrack(arena, in.section, 7, in.mapping, in.pieces, 8192);
+    tracks[1] = try in.animationTrack(arena, 8, 4096);
+    tracks[2] = try in.animationTrack(arena, 7, 8192);
 
     const raw_react = try reactions.reactionTrack(arena, image.body, 0x8016F0D0);
     return .{
@@ -163,7 +163,7 @@ pub fn firestormProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.S
             if (u >= 171 and u < 225) {
                 const ui: i32 = @intCast(u);
                 t[u] = .{
-                    .piece = try fx.clipPiece(in.section, 12, u - 170, in.mapping, in.pieces, true),
+                    .piece = try in.clipPiece(12, u - 170, true),
                     .position = .{ 0, 0, -38400 * (ui - 170) },
                     .size = @min(4096, 1 + 256 * (ui - 160)),
                     .node_angles = .{ 0, 0, 1243 },
@@ -182,7 +182,7 @@ pub fn firestormProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.S
             if (u >= 225 and u < 258) {
                 const ui: i32 = @intCast(u);
                 t[u] = .{
-                    .piece = try fx.clipPiece(in.section, 12, u - 170, in.mapping, in.pieces, true),
+                    .piece = try in.clipPiece(12, u - 170, true),
                     .position = .{ 0, 0, -300 * 4096 + 38400 * (ui - 224) },
                     .size = 8192,
                     .node_angles = .{ 0, 0, -1243 },
@@ -196,9 +196,9 @@ pub fn firestormProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.S
     }
 
     try objects.append(arena, .{ .anchor = .world, .track = @intCast(tracks.items.len), .origin = .{ -128, 0, 0 }, .start = 258 });
-    try tracks.append(arena, try fx.animationTrack(arena, in.section, 6, in.mapping, in.pieces, 8192));
+    try tracks.append(arena, try in.animationTrack(arena, 6, 8192));
 
-    const arrows = try fx.animationTrack(arena, in.section, 8, in.mapping, in.pieces, 4096);
+    const arrows = try in.animationTrack(arena, 8, 4096);
     for (0..4) |lane| {
         const tid: u16 = @intCast(tracks.items.len);
         const lt = try arena.alloc(assets.CompactSample, arrows.len);
@@ -219,7 +219,7 @@ pub fn firestormProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.S
     }
 
     try objects.append(arena, .{ .anchor = .each_target, .track = @intCast(tracks.items.len), .start = 337, .center_on_target = true });
-    try tracks.append(arena, try fx.animationTrack(arena, in.section, 7, in.mapping, in.pieces, 6144));
+    try tracks.append(arena, try in.animationTrack(arena, 7, 6144));
 
     const wash = try arena.alloc([3]u16, 435);
     for (0..435) |u| {
@@ -280,11 +280,11 @@ pub fn finalFlameProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
     const model = try arena.alloc(assets.CompactSample, duration);
     const dome_samp = try arena.alloc(assets.CompactSample, duration);
     const wash = try arena.alloc([3]u16, duration);
-    const p12 = try fx.clipPiece(in.section, 12, 0, in.mapping, in.pieces, true);
+    const p12 = try in.clipPiece(12, 0, true);
     for (0..duration) |u| {
         const ui: i32 = @intCast(u);
         caster[u] = .{ .piece = if (u > 0 and u < 98) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -60 * 4096 }, .tint = tints[u] };
-        meteor[u] = .{ .piece = try fx.clipPiece(in.section, 10, u, in.mapping, in.pieces, true) };
+        meteor[u] = .{ .piece = try in.clipPiece(10, u, true) };
         before[u] = .{ .visible = u < 193, .node_angles = .{ 0, 0, 2049 } };
         after[u] = .{ .visible = u >= 193, .node_angles = .{ 0, 0, 2049 } };
         head[u] = .{ .piece = p12, .size = 0, .node_angles = .{ 0, 0, -1023 } };
@@ -301,8 +301,8 @@ pub fn finalFlameProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
             @intCast(@max(0, (4096 * rise_u - 2730 * fall_u) >> 12)),
         };
     }
-    const burst = try fx.animationTrack(arena, in.section, 6, in.mapping, in.pieces, 0);
-    const flame = try fx.animationTrack(arena, in.section, 13, in.mapping, in.pieces, 0);
+    const burst = try in.animationTrack(arena, 6, 0);
+    const flame = try in.animationTrack(arena, 13, 0);
 
     const tracks = try arena.alloc([]const assets.CompactSample, 9);
     tracks[0] = caster;
@@ -523,7 +523,7 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
         for (0..duration) |u| {
             const age: i32 = @max(0, @as(i32, @intCast(u)) - 96);
             t[u] = .{
-                .piece = if (u >= 97 and u < 160) try fx.clipPiece(in.section, 10, u - 96, in.mapping, in.pieces, true) else null,
+                .piece = if (u >= 97 and u < 160) try in.clipPiece(10, u - 96, true) else null,
                 .position = .{ init0, 0, init20 * age },
                 .angles = .{ 0, 0, init68 + 128 * age },
                 .node_angles = .{ 0, 0, 2049 },
@@ -539,7 +539,7 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
         for (0..duration) |u| {
             const age: i32 = @max(0, @as(i32, @intCast(u)) - 160);
             t[u] = .{
-                .piece = if (u >= 161 and u < 193) try fx.clipPiece(in.section, 12, u - 160, in.mapping, in.pieces, true) else null,
+                .piece = if (u >= 161 and u < 193) try in.clipPiece(12, u - 160, true) else null,
                 .position = .{ 0, 0, -300 * 4096 + 38400 * age },
                 .size = 8192,
                 .node_angles = .{ 0, 0, -1250 },
@@ -556,7 +556,7 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
         const init68 = row.getInitial(68).?;
         for (0..duration) |u| {
             t[u] = .{
-                .piece = if (u >= 193 and u < burst_stop) try fx.clipPiece(in.section, 6, u - 192, in.mapping, in.pieces, true) else null,
+                .piece = if (u >= 193 and u < burst_stop) try in.clipPiece(6, u - 192, true) else null,
                 .position = .{ init0, 0, 0 },
                 .angles = .{ 0, 0, init68 },
             };
@@ -576,7 +576,7 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
                 const last = if (u >= start) start + arrow_life * ((@min(u, 429) - start) / arrow_life) else start;
                 const sc = scales[u] >> 12;
                 t[u] = .{
-                    .piece = if (u >= start and (u + 1 - last) < arrow_life) try fx.clipPiece(in.section, 8, u + 1 - last, in.mapping, in.pieces, false) else null,
+                    .piece = if (u >= start and (u + 1 - last) < arrow_life) try in.clipPiece(8, u + 1 - last, false) else null,
                     .scale = .{ sc, sc, sc },
                     .angles = .{ 0, 0, 16 * @as(i32, @intCast(last - 237)) },
                 };
@@ -603,7 +603,7 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
             const ui: i32 = @intCast(u);
             const sc = scales[u] >> 12;
             t[u] = .{
-                .piece = if (u >= 193 and u < end_u) try fx.clipPiece(in.section, 3, u - 192, in.mapping, in.pieces, true) else null,
+                .piece = if (u >= 193 and u < end_u) try in.clipPiece(3, u - 192, true) else null,
                 .position = .{ init0, 0, 0 },
                 .scale = .{ sc, sc, sc },
                 .angles = .{ 0, 0, init68 + 16 * @as(i32, @min(@max(ui - 237, 0), 192)) },
@@ -624,7 +624,7 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
     try tracks.append(arena, tr_sc);
 
     const anim_id: u16 = @intCast(tracks.items.len);
-    try tracks.append(arena, try fx.animationTrack(arena, in.section, 13, in.mapping, in.pieces, 4096));
+    try tracks.append(arena, try in.animationTrack(arena, 13, 4096));
     for (0..15) |i| {
         try bindings.append(arena, .{
             .anchor = .world,
@@ -701,8 +701,8 @@ pub fn explosionProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.
         const sc = @divFloor(@min(0x1000000, @as(i32, 4096) + @as(i32, 174762) * @as(i32, @min(@max(ui - 96, 0), 128))), 4096) + 32 * @as(i32, @min(@max(ui - 320, 0), 64));
         model[u] = .{ .scale = .{ sc, sc, sc }, .noise_scale = true, .size = 0 };
     }
-    const tr2 = try fx.animationTrack(arena, in.section, 13, in.mapping, in.pieces, 4096);
-    const tr3 = try fx.animationTrack(arena, in.section, 7, in.mapping, in.pieces, 4096);
+    const tr2 = try in.animationTrack(arena, 13, 4096);
+    const tr3 = try in.animationTrack(arena, 7, 4096);
     const tracks = try arena.alloc([]const assets.CompactSample, 4);
     tracks[0] = caster;
     tracks[1] = model;

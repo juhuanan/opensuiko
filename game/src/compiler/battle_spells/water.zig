@@ -205,7 +205,7 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         const age: usize = if (u > visible) u - visible else 0;
         const rot_u: i32 = @intCast(if (rot_visible) age else u);
         target[u] = .{
-            .piece = if (u > visible and u < end_u) try fx.clipPiece(in.section, 3, age, in.mapping, in.pieces, true) else null,
+            .piece = if (u > visible and u < end_u) try in.clipPiece(3, age, true) else null,
             .scale = scales[u],
             .angles = .{ 0, 0, rotation * rot_u },
             .size = 0,
@@ -320,7 +320,7 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
                 break;
             }
         }
-        const spl_tr = try fx.animationTrack(arena, in.section, 8, in.mapping, in.pieces, 4096);
+        const spl_tr = try in.animationTrack(arena, 8, 4096);
         const na0 = source.sx16(try image.word(0x801073D0));
         const na2 = 1 + source.sx16(try image.word(0x801073E8));
         for (spl_tr) |*row| row.node_angles = .{ na0, 0, na2 };

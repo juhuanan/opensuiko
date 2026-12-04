@@ -449,7 +449,7 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         for (0..duration) |u| {
             const sc = scales[u] >> 12;
             t2[u] = .{
-                .piece = if (u > vis_u and u < stop_u) try fx.clipPiece(in.section, anim, u - vis_u, in.mapping, in.pieces, true) else null,
+                .piece = if (u > vis_u and u < stop_u) try in.clipPiece(anim, u - vis_u, true) else null,
                 .scale = .{ sc, sc, sc },
                 .angles = .{ 0, 0, rotation * @as(i32, @intCast(u)) },
                 .size = 0,
@@ -484,7 +484,7 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
                     if (pos[2] > 0) break;
                 }
                 tr[age] = .{
-                    .piece = try fx.clipPiece(in.section, @intCast(row.animation.?), age, in.mapping, in.pieces, row.looping.? != 0),
+                    .piece = try in.clipPiece(@intCast(row.animation.?), age, row.looping.? != 0),
                     .size = nsz,
                     .position = pos,
                 };

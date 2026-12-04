@@ -202,7 +202,7 @@ pub fn risingColumnProgram(spell: *source.SpellSource, in: fx.SpellInput) !?asse
         const n4: i32 = @intCast(@min(if (u > p4s) u - p4s else 0, p4u));
         caster[u] = .{ .piece = if (u > 0 and u < p2s) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -70 * 4096 }, .size = 1 + 64 * n0, .node_angles = .{ 0, 0, 1 + 64 * n0 }, .tint = tints[u] };
         shared[u] = .{ .piece = @intCast(in.mapping[8]), .scale = scales[u] };
-        glyph[u] = .{ .piece = if (u > 0 and u < end_u) try fx.clipPiece(in.section, 6, u, in.mapping, in.pieces, true) else null, .position = .{ 0, 0, -60 * 4096 }, .size = scales[u][0] };
+        glyph[u] = .{ .piece = if (u > 0 and u < end_u) try in.clipPiece(6, u, true) else null, .position = .{ 0, 0, -60 * 4096 }, .size = scales[u][0] };
         heights[u] = -5 - 2 * n3;
         const wv: u16 = if (u < end_u) @intCast(n0 - n4) else 0;
         wash[u] = .{ wv, wv, wv };
@@ -273,7 +273,7 @@ pub fn earthquakeProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
     const caster = try arena.alloc(assets.CompactSample, duration);
     const rock = try arena.alloc(assets.CompactSample, duration);
     const wash = try arena.alloc([3]u16, duration);
-    const r_piece = try fx.clipPiece(in.section, 1, 0, in.mapping, in.pieces, true);
+    const r_piece = try in.clipPiece(1, 0, true);
     for (0..duration) |u| {
         const ui: i32 = @intCast(u);
         const m: i32 = @min(ui, 64);
@@ -282,7 +282,7 @@ pub fn earthquakeProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
         const w: u16 = @intCast(m - @as(i32, @min(@max(ui - 256, 0), 64)));
         wash[u] = .{ w, w, w };
     }
-    const burst = try fx.animationTrack(arena, in.section, 2, in.mapping, in.pieces, 0);
+    const burst = try in.animationTrack(arena, 2, 0);
     var bindings: std.ArrayList(assets.SceneObject) = .empty;
     try bindings.append(arena, .{ .anchor = .caster, .track = 0 });
     for (0..20) |i| {

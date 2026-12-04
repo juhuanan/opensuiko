@@ -33,7 +33,7 @@ fn appendBoltTracks(
         };
         const pieces = try arena.alloc(assets.CompactSample, if (part == .pulse) 1 else duration);
         for (pieces, 0..) |*sample, tick| sample.* = .{
-            .piece = try fx.clipPiece(in.section, animation, tick, in.mapping, in.pieces, true),
+            .piece = try in.clipPiece(animation, tick, true),
             .angles = angles,
         };
         var binding = assets.SceneObject{
@@ -64,7 +64,6 @@ fn appendBoltTracks(
 
 fn lightningClones(
     arena: std.mem.Allocator,
-    pieces: []const []const u16,
     mapping: []const usize,
     phases: []const source.PhaseInfo,
     group0: []const source.ConstructorObject,
@@ -76,7 +75,6 @@ fn lightningClones(
     world_origin: ?[3]i32,
     world_origin_until: ?u16,
 ) !LightningClonesOut {
-    _ = pieces;
     const end = duration - 1;
     var tracks: std.ArrayList([]const assets.CompactSample) = .empty;
     var bindings: std.ArrayList(assets.SceneObject) = .empty;
@@ -151,20 +149,20 @@ pub fn thunderProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
         if (row.animation == 0) try g0.append(arena, row) else if (row.animation == 9) try g9.append(arena, row) else if (row.animation == 8) try g8.append(arena, row);
     }
 
-    var clo = try lightningClones(arena, in.pieces, in.mapping, res.facts.phases, g0.items, -70, 16, duration, 129, .world, origin, null);
+    var clo = try lightningClones(arena, in.mapping, res.facts.phases, g0.items, -70, 16, duration, 129, .world, origin, null);
     const bolt_id: u16 = @intCast(clo.tracks.items.len);
     const bt = try arena.alloc(assets.CompactSample, duration);
-    for (0..duration) |u| bt[u] = .{ .piece = try fx.clipPiece(in.section, 9, u, in.mapping, in.pieces, true) };
+    for (0..duration) |u| bt[u] = .{ .piece = try in.clipPiece(9, u, true) };
     try clo.tracks.append(arena, bt);
 
     const spark_id: u16 = @intCast(clo.tracks.items.len);
     const spt = try arena.alloc(assets.CompactSample, duration);
-    @memset(spt, .{ .piece = try fx.clipPiece(in.section, 3, 0, in.mapping, in.pieces, true) });
+    @memset(spt, .{ .piece = try in.clipPiece(3, 0, true) });
     try clo.tracks.append(arena, spt);
 
     const pulse_id: u16 = @intCast(clo.tracks.items.len);
     const pt = try arena.alloc(assets.CompactSample, 1);
-    pt[0] = .{ .piece = try fx.clipPiece(in.section, 2, 0, in.mapping, in.pieces, true) };
+    pt[0] = .{ .piece = try in.clipPiece(2, 0, true) };
     try clo.tracks.append(arena, pt);
 
     const parts3 = [_]struct { n: assets.ParticlePart, src: u16 }{ .{ .n = .primary, .src = bolt_id }, .{ .n = .spark, .src = spark_id }, .{ .n = .pulse, .src = pulse_id } };
@@ -190,7 +188,7 @@ pub fn thunderProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
     for (0..24) |i| {
         const anim: usize = if (i < 12) 6 else 11;
         const tid: u16 = @intCast(clo.tracks.items.len);
-        const raw_a = try fx.animationTrack(arena, in.section, anim, in.mapping, in.pieces, 0);
+        const raw_a = try in.animationTrack(arena, anim, 0);
         for (raw_a) |*r| r.node_angles = .{ 0, 0, 0 };
         try clo.tracks.append(arena, raw_a);
         try clo.bindings.append(arena, .{
@@ -214,7 +212,7 @@ pub fn thunderProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
         for (0..duration) |u| {
             const ui: i32 = @intCast(u);
             t[u] = .{
-                .piece = if (u >= 357 and u < end_u) try fx.clipPiece(in.section, 8, u - 356, in.mapping, in.pieces, true) else null,
+                .piece = if (u >= 357 and u < end_u) try in.clipPiece(8, u - 356, true) else null,
                 .position = .{ 100 * 4096, 0, 0 },
                 .angles = .{ 0, 0, init68 },
                 .size = 8192,
@@ -400,10 +398,10 @@ fn lightningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
     const w_anch: assets.Anchor = if (repeating) .world else .target;
     const w_until: ?u16 = if (repeating) @intCast(strike) else null;
 
-    var clo = try lightningClones(arena, in.pieces, in.mapping, phases, g0.items, clone_limit, clone_turn, duration, switch_u, w_anch, w_orig, w_until);
+    var clo = try lightningClones(arena, in.mapping, phases, g0.items, clone_limit, clone_turn, duration, switch_u, w_anch, w_orig, w_until);
     for ([2]usize{ 9, 10 }) |anim| {
         const t = try arena.alloc(assets.CompactSample, duration);
-        for (0..duration) |u| t[u] = .{ .piece = try fx.clipPiece(in.section, anim, u, in.mapping, in.pieces, true) };
+        for (0..duration) |u| t[u] = .{ .piece = try in.clipPiece(anim, u, true) };
         try clo.tracks.append(arena, t);
     }
     const p2_tr = try arena.alloc(assets.CompactSample, 1);
@@ -557,7 +555,7 @@ fn arrangedLightningProgram(spell: *source.SpellSource, in: fx.SpellInput, init_
     const clone_limit = source.sx16(try image.word(0x8010E118));
     const clone_turn = source.sx16(try image.word(0x8010DDC4));
 
-    var clo = try lightningClones(arena, in.pieces, in.mapping, phases, g0.items, clone_limit, clone_turn, duration, switch_u, .target, null, null);
+    var clo = try lightningClones(arena, in.mapping, phases, g0.items, clone_limit, clone_turn, duration, switch_u, .target, null, null);
     var wash = try arena.alloc([3]u16, duration);
     wash[0] = .{ 0, 0, 0 };
     var wi: usize = 1;
@@ -680,7 +678,7 @@ fn contractingLightningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?
     const splan = try spell.scalarPlan();
     const scales = (try source.sampleScalarChannels(arena, splan, null, &.{scale_field})).get(scale_field).?;
 
-    var clo = try lightningClones(arena, in.pieces, in.mapping, phases, g0.items, source.sx16(try image.word(0x8010EFB4)), source.sx16(try image.word(0x8010EB20)), duration, duration, .target, null, null);
+    var clo = try lightningClones(arena, in.mapping, phases, g0.items, source.sx16(try image.word(0x8010EFB4)), source.sx16(try image.word(0x8010EB20)), duration, duration, .target, null, null);
     const wash = try arena.alloc([3]u16, duration);
     const p0u = phases[0].updates.?;
     const p_last_s = phases[phases.len - 1].start.?;
@@ -720,7 +718,7 @@ fn contractingLightningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?
         for (0..duration) |u| {
             const ui: i32 = @intCast(u);
             tr[u] = .{
-                .piece = if (ui > st_u and ui < stop_u) try fx.clipPiece(in.section, anim, @intCast(@max(0, ui - st_u)), in.mapping, in.pieces, true) else null,
+                .piece = if (ui > st_u and ui < stop_u) try in.clipPiece(anim, @intCast(@max(0, ui - st_u)), true) else null,
                 .position = pos,
                 .size = sz,
                 .angles = .{ 0, 0, ang68 },

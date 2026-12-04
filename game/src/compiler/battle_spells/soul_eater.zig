@@ -9,6 +9,18 @@ const fx = @import("scene_tools.zig");
 // Soul family (`spell_25` Deadly Fingertips, `spell_26` Black Shadow, `spell_27` Hell)
 // =========================================================================
 
+fn casterSample(tick: i32, piece: ?u16) assets.CompactSample {
+    const fade = std.math.clamp(tick - 64, 0, 32);
+    const tint: u16 = @intCast(127 - 2 * fade);
+    return .{
+        .piece = piece,
+        .position = .{ 0, 0, -80 * 4096 + 6400 * fade },
+        .node_angles = .{ 1024 - 16 * @min(tick, 64), 0, 1 },
+        .size = 4096 - 128 * fade,
+        .tint = .{ tint, tint, tint },
+    };
+}
+
 pub fn deadlyProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
@@ -77,14 +89,7 @@ pub fn deadlyProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sce
                 if (echoes[i] < 32) echo_on[i] = false else echoes[i] -= 128;
             }
         }
-        const c_tint: u16 = @intCast(@as(i32, 127) - 2 * @as(i32, @min(@max(ui - 64, 0), 32)));
-        caster[u] = .{
-            .piece = if (u > 0 and u < 96) try fx.clipPiece(in.section, 0, u - 1, in.mapping, in.pieces, true) else null,
-            .position = .{ 0, 0, -80 * 4096 + @as(i32, 6400) * @as(i32, @min(@max(ui - 64, 0), 32)) },
-            .node_angles = .{ @as(i32, 1024) - 16 * @as(i32, @min(ui, 64)), 0, 1 },
-            .size = @as(i32, 4096) - @as(i32, 128) * @as(i32, @min(@max(ui - 64, 0), 32)),
-            .tint = .{ c_tint, c_tint, c_tint },
-        };
+        caster[u] = casterSample(ui, if (u > 0 and u < 96) try in.clipPiece(0, u - 1, true) else null);
         t_scale[u] = .{ .scale = .{ root, root, root } };
         t_line[u] = .{ .scale = .{ root, root, 4096 } };
         t_sub[u] = .{ .scale = .{ root, root, root }, .angles = .{ 0, 0, angle }, .visible = (u >= 97 and u < 236) };
@@ -177,14 +182,7 @@ pub fn shadowProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sce
         if ((u >= 97 and u <= 176) or (u >= 187 and u <= 250)) root += 104857;
         if (u >= 177 and u <= 186) root -= 104857;
         const sc = root >> 12;
-        const ct: u16 = @intCast(@as(i32, 127) - 2 * @as(i32, @min(@max(ui - 64, 0), 32)));
-        caster[u] = .{
-            .piece = if (u > 0 and u < 96) try fx.clipPiece(in.section, 0, u - 1, in.mapping, in.pieces, true) else null,
-            .position = .{ 0, 0, -80 * 4096 + @as(i32, 6400) * @as(i32, @min(@max(ui - 64, 0), 32)) },
-            .node_angles = .{ @as(i32, 1024) - 16 * @as(i32, @min(ui, 64)), 0, 1 },
-            .size = @as(i32, 4096) - @as(i32, 128) * @as(i32, @min(@max(ui - 64, 0), 32)),
-            .tint = .{ ct, ct, ct },
-        };
+        caster[u] = casterSample(ui, if (u > 0 and u < 96) try in.clipPiece(0, u - 1, true) else null);
         const mvis = u >= 97 and u < 250;
         main_tr[u] = .{ .scale = .{ sc, sc, sc }, .visible = mvis };
         sub_tr[u] = .{ .visible = (u >= 97 and u < 128), .angles = .{ 0, 0, @as(i32, 96) * @as(i32, @min(@max(ui - 96, 0), 31)) } };
@@ -285,8 +283,6 @@ pub fn hellProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scene
     var twist: i32 = 0;
 
     const r_scale = try arena.alloc(i32, len);
-    const r_sub_vis = try arena.alloc(bool, len);
-    const r_sub_ang = try arena.alloc(i32, len);
     const geoms = try arena.alloc(?assets.WarpSample, len);
     const caster = try arena.alloc(assets.CompactSample, len);
     const t1 = try arena.alloc(assets.CompactSample, len);
@@ -316,18 +312,10 @@ pub fn hellProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scene
         }
         const sc = root >> 12;
         r_scale[u] = sc;
-        r_sub_vis[u] = u >= 97 and u < 146;
-        r_sub_ang[u] = @as(i32, 96) * @as(i32, @min(@max(ui - 96, 0), 49));
-        const ct: u16 = @intCast(@as(i32, 127) - 2 * @as(i32, @min(@max(ui - 64, 0), 32)));
-        caster[u] = .{
-            .piece = if (u > 0 and u < 96) try fx.clipPiece(in.section, 0, u - 1, in.mapping, in.pieces, true) else null,
-            .position = .{ 0, 0, -80 * 4096 + @as(i32, 6400) * @as(i32, @min(@max(ui - 64, 0), 32)) },
-            .node_angles = .{ @as(i32, 1024) - 16 * @as(i32, @min(ui, 64)), 0, 1 },
-            .size = @as(i32, 4096) - @as(i32, 128) * @as(i32, @min(@max(ui - 64, 0), 32)),
-            .tint = .{ ct, ct, ct },
-        };
+        const sub_angle = 96 * std.math.clamp(ui - 96, 0, 49);
+        caster[u] = casterSample(ui, if (u > 0 and u < 96) try in.clipPiece(0, u - 1, true) else null);
         t1[u] = .{ .scale = .{ sc, sc, sc } };
-        t2[u] = .{ .visible = r_sub_vis[u], .angles = .{ 0, 0, r_sub_ang[u] } };
+        t2[u] = .{ .visible = u >= 97 and u < 146, .angles = .{ 0, 0, sub_angle } };
         geoms[u] = if (u >= 97 and u < 436) blk: {
             const g = try fx.ringVertices(arena, image.body, 36, radii, sc, origin, .{ 0, 0, 0 }, twist);
             break :blk try fx.flattenRingWarp(arena, g, 36);
@@ -499,18 +487,10 @@ pub fn judgmentProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.S
 
     {
         const t = try arena.alloc(assets.CompactSample, duration);
-        const p0 = try fx.clipPiece(in.section, 0, 0, in.mapping, in.pieces, true);
+        const p0 = try in.clipPiece(0, 0, true);
         for (0..duration) |u| {
             if (u > 0 and u < 96) {
-                const ui: i32 = @intCast(u);
-                const c: u16 = @intCast(@as(i32, 127) - 2 * @as(i32, @min(@max(ui - 64, 0), 32)));
-                t[u] = .{
-                    .piece = p0,
-                    .position = .{ 0, 0, -80 * 4096 + @as(i32, 6400) * @as(i32, @min(@max(ui - 64, 0), 32)) },
-                    .node_angles = .{ @as(i32, 1024) - 16 * @as(i32, @min(ui, 64)), 0, 1 },
-                    .size = @as(i32, 4096) - @as(i32, 128) * @as(i32, @min(@max(ui - 64, 0), 32)),
-                    .tint = .{ c, c, c },
-                };
+                t[u] = casterSample(@intCast(u), p0);
             } else {
                 t[u] = .{ .piece = null };
             }
@@ -522,7 +502,7 @@ pub fn judgmentProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.S
     const anims4 = [_]usize{ 9, 11, 12, 10 };
     for (anims4, 0..) |anim, i| {
         const t = try arena.alloc(assets.CompactSample, duration);
-        const p = try fx.clipPiece(in.section, anim, 0, in.mapping, in.pieces, true);
+        const p = try in.clipPiece(anim, 0, true);
         const ii: i32 = @intCast(i);
         for (0..duration) |u| {
             if (u < 161 or u >= 444) {
@@ -544,7 +524,7 @@ pub fn judgmentProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.S
         try tracks.append(arena, t);
     }
 
-    const bolt = try fx.clipPiece(in.aux6_section, 9, 0, in.aux6_mapping, in.pieces, true);
+    const bolt = try fx.sectionPiece(in.aux6_section, 9, 0, in.aux6_mapping, true);
     const trail_track: u16 = @intCast(tracks.items.len);
     const tt = try arena.alloc(assets.CompactSample, 16);
     @memset(tt, .{ .piece = bolt, .size = 8192, .node_angles = .{ 0, 512, 1 } });
@@ -560,7 +540,7 @@ pub fn judgmentProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.S
         }
     }
 
-    const p1 = try fx.clipPiece(in.section, 1, 0, in.mapping, in.pieces, true);
+    const p1 = try in.clipPiece(1, 0, true);
     for (0..4) |i| {
         const t = try arena.alloc(assets.CompactSample, duration);
         const ii: i32 = @intCast(i);
@@ -583,7 +563,7 @@ pub fn judgmentProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.S
     }
 
     const flare: u16 = @intCast(tracks.items.len);
-    const fl_t = try fx.animationTrack(arena, in.section, 2, in.mapping, in.pieces, 0);
+    const fl_t = try in.animationTrack(arena, 2, 0);
     try tracks.append(arena, fl_t);
     for (0..4) |i| {
         try bindings.append(arena, .{ .anchor = .target, .track = flare, .particle_index = @intCast(i), .particle_part = .spark, .random_size = .{ .draw = @intCast(2 * i + 1), .modulus = 4096, .bias = 2048 } });

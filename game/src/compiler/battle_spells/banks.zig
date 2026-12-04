@@ -51,7 +51,6 @@ pub fn prepare(arena: std.mem.Allocator, main_body: []const u8, archive: *const 
             .section_id = sid,
             .section = sec,
             .mapping = mapping,
-            .pieces = &.{},
             .aux6_section = archive.sections[6],
             .aux6_mapping = &.{},
         };
@@ -117,10 +116,7 @@ pub fn prepare(arena: std.mem.Allocator, main_body: []const u8, archive: *const 
         };
     }
 
-    for (&inputs) |*input| {
-        input.pieces = pieces_list.items;
-        input.aux6_mapping = sec6_before_28;
-    }
+    for (&inputs) |*input| input.aux6_mapping = sec6_before_28;
     return .{
         .inputs = inputs,
         .entries = entries,

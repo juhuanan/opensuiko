@@ -355,7 +355,7 @@ pub fn sleepProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Scene
             vel = 0;
         }
         sprites[u] = .{ .scale = .{ xy >> 12, xy >> 12, z >> 12 }, .angles = .{ 0, 0, 32 * @as(i32, @min(@max(ui - 256, 0), 96)) }, .size = 0, .node_angles = .{ 0, 0, 0 }, .tint = .{ 127, 127, 127 } };
-        anim[u] = .{ .piece = try fx.clipPiece(in.section, 4, u, in.mapping, in.pieces, true) };
+        anim[u] = .{ .piece = try in.clipPiece(4, u, true) };
         if (u < 129 or u >= 352) {
             wave[u] = null;
             continue;
@@ -471,8 +471,8 @@ pub fn shiningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
         const ui: i32 = @intCast(u);
         const f: i32 = @min(@max(ui - 64, 0), 32);
         caster[u] = .{ .piece = if (u > 0 and u < 96) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -60 * 4096 - 400 * @divFloor(f * (f + 1), 2) }, .tint = tints[u] };
-        drift[u] = .{ .piece = try fx.clipPiece(in.section, 4, u, in.mapping, in.pieces, true), .size = 0, .node_angles = .{ 0, 0, 0 } };
-        streak[u] = .{ .piece = try fx.clipPiece(in.section, 2, u, in.mapping, in.pieces, true), .size = 0, .node_angles = .{ 0, 0, 32 * ui } };
+        drift[u] = .{ .piece = try in.clipPiece(4, u, true), .size = 0, .node_angles = .{ 0, 0, 0 } };
+        streak[u] = .{ .piece = try in.clipPiece(2, u, true), .size = 0, .node_angles = .{ 0, 0, 32 * ui } };
         const sc: i32 = (1 + @as(i32, 262144) * (@as(i32, @min(@max(ui - 96, 0), 64)) - @as(i32, @min(@max(ui - 320, 0), 64)))) >> 12;
         model[u] = .{ .scale = .{ sc, sc, 4096 } };
         const w: u16 = @intCast(@max(0, (@as(i32, 2048) * (@as(i32, @min(ui, 64)) - @as(i32, @min(@max(ui - 256, 0), 64)))) >> 12));
@@ -480,13 +480,13 @@ pub fn shiningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
     }
 
     const orbit = try arena.alloc(assets.CompactSample, 121);
-    const p3 = try fx.clipPiece(in.section, 3, 0, in.mapping, in.pieces, true);
+    const p3 = try in.clipPiece(3, 0, true);
     for (0..121) |age| {
         const ai: i32 = @intCast(age);
         orbit[age] = .{ .piece = p3, .size = 2048, .angles = .{ 0, 0, 96 * ai }, .node_angles = .{ 0, 0, 1 + 64 * ai } };
     }
     const pulse = try arena.alloc(assets.CompactSample, 1);
-    pulse[0] = .{ .piece = try fx.clipPiece(in.section, 1, 0, in.mapping, in.pieces, true) };
+    pulse[0] = .{ .piece = try in.clipPiece(1, 0, true) };
 
     const tracks = try arena.alloc([]const assets.CompactSample, 6);
     tracks[0] = caster;

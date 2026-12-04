@@ -16,7 +16,6 @@ pub const SpellInput = struct {
     section_id: usize,
     section: spell_resources.Section,
     mapping: []const usize,
-    pieces: []const []const u16,
     wave_rows: ?[64]u16 = null,
     sound_split: ?[3]u16 = null,
     charm_entry_id: ?u16 = null,
@@ -24,6 +23,24 @@ pub const SpellInput = struct {
     charm_raw_page: ?[]const u8 = null,
     aux6_section: spell_resources.Section,
     aux6_mapping: []const usize,
+
+    pub fn clipPiece(self: SpellInput, animation: usize, age: usize, loop: bool) !?u16 {
+        return sectionPiece(self.section, animation, age, self.mapping, loop);
+    }
+
+    pub fn animationTrack(self: SpellInput, arena: std.mem.Allocator, animation: usize, size: i32) ![]assets.CompactSample {
+        const samples = try arena.alloc(assets.CompactSample, animTotalTicks(self.section, animation));
+        if (samples.len == 0) return error.InvalidAnimationDuration;
+        var start: usize = 0;
+        for (self.section.animations[animation].frames) |frame| {
+            const end = start + frame.ticks;
+            // The first update has no visible piece.
+            if (end > @max(1, start)) @memset(samples[@max(1, start)..end], .{ .piece = @intCast(self.mapping[frame.piece]), .size = size });
+            start = end;
+        }
+        samples[0] = .{ .piece = null };
+        return samples;
+    }
 };
 
 pub fn signedWord(main_body: []const u8, addr: u32) i32 {
@@ -112,11 +129,9 @@ pub fn checkWord(image: source.Image, pc: u32, expected: u32) !void {
     if ((try image.word(pc)) != expected) return error.SpellSourceWordMismatch;
 }
 
-pub fn clipPiece(sec: spell_resources.Section, anim_idx: usize, age_in: usize, mapping: []const usize, pieces: []const []const u16, loop: bool) !?u16 {
-    _ = pieces;
+pub fn sectionPiece(sec: spell_resources.Section, anim_idx: usize, age_in: usize, mapping: []const usize, loop: bool) !?u16 {
     const frames = sec.animations[anim_idx].frames;
-    var total: usize = 0;
-    for (frames) |f| total += f.ticks;
+    const total = animTotalTicks(sec, anim_idx);
     var age = age_in;
     if (loop) {
         if (total == 0) return null;
@@ -135,37 +150,6 @@ pub fn animTotalTicks(sec: spell_resources.Section, anim_idx: usize) usize {
     var total: usize = 0;
     for (sec.animations[anim_idx].frames) |f| total += f.ticks;
     return total;
-}
-
-pub fn animationTrack(
-    arena: std.mem.Allocator,
-    sec: spell_resources.Section,
-    anim_idx: usize,
-    mapping: []const usize,
-    pieces: []const []const u16,
-    size: i32,
-) ![]assets.CompactSample {
-    _ = pieces;
-    const total = animTotalTicks(sec, anim_idx);
-    const frames = sec.animations[anim_idx].frames;
-    const out = try arena.alloc(assets.CompactSample, total);
-    out[0] = .{ .piece = null };
-    for (1..total) |age| {
-        var rem = age;
-        var chosen = frames[frames.len - 1];
-        for (frames) |f| {
-            if (rem < f.ticks) {
-                chosen = f;
-                break;
-            }
-            rem -= f.ticks;
-        }
-        out[age] = .{
-            .piece = @intCast(mapping[chosen.piece]),
-            .size = size,
-        };
-    }
-    return out;
 }
 
 pub fn sourceCameras(arena: std.mem.Allocator, main_body: []const u8, facts: source.SourceFacts, unresolved: []const u16) ![]assets.CameraEvent {
