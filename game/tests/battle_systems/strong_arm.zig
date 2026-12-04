@@ -4,25 +4,30 @@ const battle = h.battle;
 const allocator = h.allocator;
 
 test "Strong Arm live branches preserve ally selection protector HP KO Buddha and contact rollback" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const bundle = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer bundle.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
     const rebound = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
     defer rebound.deinit();
-    const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer spells.deinit();
-    for (0..9) |scenario| {
+    const Case = struct {
+        allies: enum { all, first_down, alone, first_and_third_down, first_busy } = .all,
+        cover: enum { none, normal, protected, knockout, revive } = .none,
+        assistant: ?u8 = 0,
+        draws: usize = 1,
+    };
+    for ([_]Case{
+        .{},
+        .{ .allies = .first_down, .assistant = 2 },
+        .{ .allies = .alone, .assistant = null },
+        .{ .cover = .normal },
+        .{ .cover = .protected },
+        .{ .cover = .knockout },
+        .{ .cover = .revive },
+        .{ .allies = .first_busy, .assistant = 2, .draws = 2 },
+        .{ .allies = .first_and_third_down, .assistant = 3, .draws = 3 },
+    }) |case| {
+        errdefer std.debug.print("Strong Arm allies={s} cover={s}\n", .{ @tagName(case.allies), @tagName(case.cover) });
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-        combat.encounter = for (combat.content.encounters, 0..) |encounter, index| {
-            if (std.mem.eql(u8, encounter.id, "world_c_encounter_8")) break index;
-        } else return error.MissingStrongArmEncounter;
-        combat.startEncounter();
-        try combat.attachUniteActors(&bundle.value);
-        try combat.attachSpellScenes(&spells.value);
+        var combat = try packets.startNamed(&members, "world_c_encounter_8", null);
         for (combat.progress.party.items()) |member| {
             member.max_hp = 5000;
             member.hp = 5000;
@@ -33,21 +38,21 @@ test "Strong Arm live branches preserve ally selection protector HP KO Buddha an
         combat.actions = @splat(.defend);
         for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         const owner = combat.partyCount() + 1;
-        const covered = scenario >= 3 and scenario <= 6;
+        const covered = case.cover != .none;
         const victim: usize = if (covered) 1 else 0;
-        if (scenario == 1 or scenario == 8) combat.enemy_hp[0] = 0;
-        if (scenario == 8) combat.enemy_hp[2] = 0;
-        if (scenario == 2) for (0..combat.enemyCount()) |index| {
+        if (case.allies == .first_down or case.allies == .first_and_third_down) combat.enemy_hp[0] = 0;
+        if (case.allies == .first_and_third_down) combat.enemy_hp[2] = 0;
+        if (case.allies == .alone) for (0..combat.enemyCount()) |index| {
             if (index != 1) combat.enemy_hp[index] = 0;
         };
         if (covered) combat.progress.party.at(0).hp = 1;
-        if (scenario == 4) combat.protection[victim] = 2;
-        if (scenario == 5 or scenario == 6) combat.progress.party.at(victim).hp = 1;
-        if (scenario == 6) combat.progress.party.at(victim).inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
-        if (scenario == 7) try combat.beginMelee(combat.partyCount(), 1, true);
+        if (case.cover == .protected) combat.protection[victim] = 2;
+        if (case.cover == .knockout or case.cover == .revive) combat.progress.party.at(victim).hp = 1;
+        if (case.cover == .revive) combat.progress.party.at(victim).inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
+        if (case.allies == .first_busy) try combat.beginMelee(combat.partyCount(), 1, true);
         var values: [128]u15 = @splat(24);
         var draws = h.rules.Draws{ .values = &values };
-        if (scenario == 8) {
+        if (case.allies == .first_and_third_down) {
             values[0] = 99;
             values[1] = 99;
             combat.replay_draws = &draws;
@@ -87,37 +92,28 @@ test "Strong Arm live branches preserve ally selection protector HP KO Buddha an
             if (combat.phase != .resolving) break;
         }
         try std.testing.expect(rolled_back and contact and combat.phase == .battle_menu and !combat.unite_vm.hasActors());
-        const ally_index: usize = if (scenario == 1 or scenario == 7) 2 else if (scenario == 8) 3 else 0;
-        const expected_assistant: ?u8 = if (scenario == 2) null else @intCast(combat.partyCount() + ally_index);
+        const expected_assistant: ?u8 = if (case.assistant) |slot| @intCast(combat.partyCount() + slot) else null;
         try std.testing.expectEqual(expected_assistant, assistant);
         const amount = battle.physicalDamage(combat.stats(owner).attack, combat.stats(victim).defense, 24, true);
-        const hp: u16 = if (scenario == 4) initial_hp else if (scenario == 5) 0 else if (scenario == 6) 2500 else initial_hp - @as(u16, @intCast(amount));
+        const hp: u16 = switch (case.cover) {
+            .protected => initial_hp,
+            .knockout => 0,
+            .revive => 2500,
+            .none, .normal => initial_hp - @as(u16, @intCast(amount)),
+        };
         try std.testing.expectEqual(hp, combat.hp(victim));
-        try std.testing.expectEqual(scenario == 6, saw_revival);
-        try std.testing.expectEqual(@as(usize, if (scenario == 8) 3 else if (scenario == 7) 2 else 1), draws.cursor);
+        try std.testing.expectEqual(case.cover == .revive, saw_revival);
+        try std.testing.expectEqual(case.draws, draws.cursor);
     }
 }
 
 test "Strong Arm source formation8 completes two queued rounds without spending the borrowed ally turn" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const bundle = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer bundle.deinit();
-    const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer spells.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
     const rules_host = try h.hostFixture();
     defer rules_host.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-    combat.encounter = for (combat.content.encounters, 0..) |encounter, index| {
-        if (std.mem.eql(u8, encounter.id, "world_c_encounter_8")) break index;
-    } else return error.MissingStrongArmEncounter;
-    combat.startEncounter();
-    combat.integration = .{ .host = rules_host };
-    try combat.attachUniteActors(&bundle.value);
-    try combat.attachSpellScenes(&spells.value);
+    var combat = try packets.startNamed(&members, "world_c_encounter_8", rules_host);
     for (combat.progress.party.items()) |member| {
         member.max_hp = 5000;
         member.hp = 5000;

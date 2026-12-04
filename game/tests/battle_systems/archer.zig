@@ -129,26 +129,13 @@ test "source archer shots overlap without losing target locks or damage" {
 }
 
 test "mixed C formations complete queued archer melee and magic rounds" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer actors.deinit();
-    const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer spells.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
     const rules_host = try h.hostFixture();
     defer rules_host.deinit();
     for ([_][]const u8{ "world_c_encounter_4", "world_c_encounter_5", "world_c_encounter_7" }) |id| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-        combat.encounter = for (combat.content.encounters, 0..) |encounter, index| {
-            if (std.mem.eql(u8, encounter.id, id)) break index;
-        } else return error.MissingMixedEncounter;
-        combat.startEncounter();
-        combat.integration = .{ .host = rules_host };
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&spells.value);
+        var combat = try packets.startNamed(&members, id, rules_host);
         for (combat.progress.party.items()) |member| {
             member.max_hp = 5000;
             member.hp = 5000;
@@ -193,26 +180,13 @@ test "source archer knockout and Buddha retain reaction ownership through the ne
     const Witness = struct { launch: Row, second: []const Row };
     const source = try std.json.parseFromSlice(Witness, allocator, @embedFile("../fixtures/world_c_archer_gremio_knockout.json"), .{ .ignore_unknown_fields = true });
     defer source.deinit();
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer actors.deinit();
-    const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer spells.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
     const rules_host = try h.hostFixture();
     defer rules_host.deinit();
     for ([_]bool{ false, true }) |buddha| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-        combat.encounter = for (combat.content.encounters, 0..) |encounter, index| {
-            if (std.mem.eql(u8, encounter.id, "world_c_encounter_4")) break index;
-        } else return error.MissingMixedEncounter;
-        combat.startEncounter();
-        combat.integration = .{ .host = rules_host };
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&spells.value);
+        var combat = try packets.startNamed(&members, "world_c_encounter_4", rules_host);
         for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         for (combat.progress.party.items(), 0..) |member, index| {
             member.max_hp = 100;

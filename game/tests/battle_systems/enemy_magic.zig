@@ -346,20 +346,10 @@ test "Enemy magic live battle callback preserves protected lethal and exhausted-
 }
 
 test "Enemy magic normal AI and shared native frame use source C formation and art" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer actors.deinit();
-    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-    combat.encounter = 1;
-    combat.startEncounter();
-    try combat.attachUniteActors(&actors.value);
-    try combat.attachSpellScenes(&scenes.value);
+    var combat = try packets.start(&members, 1, null);
     const owner = combat.partyCount() + 3;
     try std.testing.expectEqualStrings("kobold_type_3", combat.enemy(3).id);
     combat.phase = .resolving;
@@ -372,7 +362,7 @@ test "Enemy magic normal AI and shared native frame use source C formation and a
     combat.replay_draws = null;
     try std.testing.expectEqual(@as(usize, 2), draws.cursor);
     try std.testing.expect(combat.active.?.kind == .enemy_magic and combat.coordinator.?.stage == .await_order);
-    const art = scenes.value.enemy_magic_art.?;
+    const art = packets.scenes.value.enemy_magic_art.?;
     var checked_frames: usize = 0;
     var contacts: usize = 0;
     var previous_update: u16 = 0;
@@ -380,7 +370,7 @@ test "Enemy magic normal AI and shared native frame use source C formation and a
         if (!combat.unite_vm.hasEnemyMagic()) break;
         try combat.tickReplay(.{}, &draws);
         const action = combat.unite_vm.enemy_magic_actions[owner] orelse break;
-        const graphics = action.graphics(actors.value.enemy_magic.?, art);
+        const graphics = action.graphics(packets.actors.value.enemy_magic.?, art);
         const frame = combat.spellSceneFrame();
         try std.testing.expectEqual(graphics.count, frame.count);
         const block = battle.layout.currentCamera(combat);
@@ -394,7 +384,7 @@ test "Enemy magic normal AI and shared native frame use source C formation and a
         const scene_scale = @divTrunc(block.scale[0] << 10, block.translation[2]);
         for (graphics.values[0..graphics.count], frame.commands[0..frame.count]) |graphic, command| {
             try std.testing.expectEqual(@as(?u16, graphic.entry), command.texture);
-            const entry = scenes.value.entries[graphic.entry];
+            const entry = packets.scenes.value.entries[graphic.entry];
             var world_point = action.root;
             for (graphic.position_q12, 0..) |local, axis| world_point[axis] += @as(i16, @truncate(local >> 12));
             var projected = battle.drops.project(block, world_point);
@@ -412,7 +402,7 @@ test "Enemy magic normal AI and shared native frame use source C formation and a
         }
         if (action.phase == .running and previous_update != action.update) {
             previous_update = action.update;
-            for (actors.value.enemy_magic.?.effect.projectiles) |projectile| if (action.update == projectile.contact_update) {
+            for (packets.actors.value.enemy_magic.?.effect.projectiles) |projectile| if (action.update == projectile.contact_update) {
                 contacts += 1;
                 try std.testing.expectEqual(@as(i32, 20480), combat.enemy_magic_pulse.?.delta_q12);
                 try std.testing.expectEqual(combat.camera_ticks, combat.enemy_magic_pulse.?.issued_at);
@@ -428,25 +418,15 @@ test "Enemy magic normal AI and shared native frame use source C formation and a
 }
 
 test "Source Kobold scans wait for a pending front knockout before skipping" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer actors.deinit();
-    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
     for ([_]struct { encounter: usize, enemy: usize }{
         .{ .encounter = 0, .enemy = 0 }, // ordinary melee
         .{ .encounter = 1, .enemy = 3 }, // magic-capable
         .{ .encounter = 2, .enemy = 0 }, // source projectile
     }) |scenario| for ([_]bool{ false, true }) |active_effect| for ([_]bool{ false, true }) |restored| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-        combat.encounter = scenario.encounter;
-        combat.startEncounter();
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try packets.start(&members, scenario.encounter, null);
         combat.phase = .resolving;
         const owner = combat.partyCount() + scenario.enemy;
         combat.coordinator = .{ .stage = .dispatch, .current_actor = owner };
@@ -480,21 +460,11 @@ test "Source Kobold scans wait for a pending front knockout before skipping" {
 }
 
 test "Enemy magic AI threshold retains selected target and waits for another party member revival without new draws" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer actors.deinit();
-    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
     for (0..3) |scenario| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-        combat.encounter = 1;
-        combat.startEncounter();
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try packets.start(&members, 1, null);
         const owner = combat.partyCount() + 3;
         combat.phase = .resolving;
         combat.camera_ticks = 300;
@@ -542,20 +512,10 @@ test "Enemy magic AI threshold retains selected target and waits for another par
 }
 
 test "Enemy magic retains a target knocked out during its wait" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer actors.deinit();
-    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-    combat.encounter = 1;
-    combat.startEncounter();
-    try combat.attachUniteActors(&actors.value);
-    try combat.attachSpellScenes(&scenes.value);
+    var combat = try packets.start(&members, 1, null);
     const owner = combat.partyCount() + 3;
     combat.phase = .resolving;
     combat.camera_ticks = 300;
@@ -613,20 +573,10 @@ test "Enemy magic retains a target knocked out during its wait" {
 }
 
 test "Enemy magic waiting for an active effect lets it finish" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer actors.deinit();
-    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-    combat.encounter = 1;
-    combat.startEncounter();
-    try combat.attachUniteActors(&actors.value);
-    try combat.attachSpellScenes(&scenes.value);
+    var combat = try packets.start(&members, 1, null);
     const owner = combat.partyCount() + 3;
     combat.phase = .resolving;
     combat.camera_ticks = 300;
@@ -646,22 +596,12 @@ test "Enemy magic waiting for an active effect lets it finish" {
 }
 
 test "Enemy magic cancels a retained decision when its owner is knocked out" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer actors.deinit();
-    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
 
     for ([_]bool{ false, true }) |active_effect| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-        combat.encounter = 1;
-        combat.startEncounter();
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try packets.start(&members, 1, null);
         const owner = combat.partyCount() + 3;
         combat.phase = .resolving;
         combat.camera_ticks = 300;
@@ -700,14 +640,8 @@ test "Enemy magic cancels a retained decision when its owner is knocked out" {
 }
 
 test "Enemy magic mixed source formations finish queued rounds with every mage and stable resources" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer actors.deinit();
-    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
     const rules_host = try h.hostFixture();
     defer rules_host.deinit();
     const values = try allocator.alloc(u15, 32768);
@@ -715,14 +649,7 @@ test "Enemy magic mixed source formations finish queued rounds with every mage a
     @memset(values, 32767);
     for ([_][]const u8{ "world_c_encounter_3", "world_c_encounter_6" }) |encounter_id| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-        combat.encounter = for (combat.content.encounters, 0..) |encounter, index| {
-            if (std.mem.eql(u8, encounter.id, encounter_id)) break index;
-        } else return error.MissingMagicEncounter;
-        combat.startEncounter();
-        combat.integration = .{ .host = rules_host };
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try packets.startNamed(&members, encounter_id, rules_host);
         for (combat.progress.party.items()) |member| {
             member.max_hp = 5000;
             member.hp = 5000;
@@ -761,14 +688,8 @@ test "Enemy magic mixed source formations finish queued rounds with every mage a
 }
 
 test "Enemy magic status rounds retain all six recipients through protected contact and return" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
-    defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
-    defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
-    defer actors.deinit();
-    const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
+    const packets = try h.WorldCBattle.load();
+    defer packets.deinit();
     const rules_host = try h.hostFixture();
     defer rules_host.deinit();
     for (0..24) |scenario| {
@@ -777,12 +698,7 @@ test "Enemy magic status rounds retain all six recipients through protected cont
         const sleeping = mode == 1 or mode == 3;
         const protected = mode >= 2;
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(world.value.actor_content.?, items.value, &members, 17);
-        combat.encounter = 1;
-        combat.startEncounter();
-        combat.integration = .{ .host = rules_host };
-        try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&scenes.value);
+        var combat = try packets.start(&members, 1, rules_host);
         combat.phase = .resolving;
         combat.acted = @splat(true);
         combat.actions = @splat(.defend);
@@ -801,7 +717,7 @@ test "Enemy magic status rounds retain all six recipients through protected cont
         try std.testing.expectEqual(battle.Row.front, combat.partyRow(target));
         combat.asleep[target] = @intFromBool(sleeping);
         combat.protection[target] = if (protected) 2 else 0;
-        const computed = actors.value.enemy_magic.?.damage(combat.stats(owner).magic, combat.stats(target).magic, 0, 50);
+        const computed = packets.actors.value.enemy_magic.?.damage(combat.stats(owner).magic, combat.stats(target).magic, 0, 50);
         var draws = battle.systems.Draws{ .values = &.{ 51, 16712, 50 } };
         var contact = false;
         var rollback = false;

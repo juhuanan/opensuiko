@@ -20,6 +20,44 @@ pub fn hostFixture() !*host_mod.Host {
     return host_mod.Host.init(allocator);
 }
 
+pub const WorldCBattle = struct {
+    world: world_battle.ParsedData,
+    items: field.items.ParsedRules,
+    actors: @FieldType(fixtures.JourneyBattle, "actors"),
+    scenes: battle.spell_scene.ParsedPacket,
+
+    pub fn load() !WorldCBattle {
+        const world = try world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
+        errdefer world.deinit();
+        const items = try field.items.load(allocator, field.items.zon);
+        errdefer items.deinit();
+        const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
+        errdefer actors.deinit();
+        return .{ .world = world, .items = items, .actors = actors, .scenes = try fixtures.loadSpellScenesAlloc(allocator) };
+    }
+
+    pub fn start(self: *const WorldCBattle, members: *[6]battle.Member, encounter: usize, host: ?*host_mod.Host) !battle.State {
+        var combat = try battle.State.init(self.world.value.actor_content.?, self.items.value, members, 17);
+        combat.encounter = encounter;
+        combat.startEncounter();
+        if (host) |rules_host| combat.integration = .{ .host = rules_host };
+        try combat.attachUniteActors(&self.actors.value);
+        try combat.attachSpellScenes(&self.scenes.value);
+        return combat;
+    }
+
+    pub fn startNamed(self: *const WorldCBattle, members: *[6]battle.Member, id: []const u8, host: ?*host_mod.Host) !battle.State {
+        return self.start(members, try encounterIndex(self.world.value.actor_content.?, id), host);
+    }
+
+    pub fn deinit(self: WorldCBattle) void {
+        self.scenes.deinit();
+        self.actors.deinit();
+        self.items.deinit();
+        self.world.deinit();
+    }
+};
+
 pub fn startEnemyBattle(fixture: *const fixtures.EnemyFixtures, host: *host_mod.Host, members: *[6]battle.Member, encounter: usize) !battle.State {
     var combat = try battle.State.init(fixture.content, fixture.items, members, 17);
     combat.encounter = encounter;
