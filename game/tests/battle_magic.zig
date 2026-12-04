@@ -66,7 +66,7 @@ test "canonical Drops of Kindness heals an ally and spends a charge" {
     try std.testing.expectEqual(@as(u8, 8), state.progress.party.at(0).rune_charges[0]);
 }
 
-test "every canonical damage spell applies damage through its rune" {
+test "canonical rune spells apply damage or connect and spend a charge" {
     const host = try battle.IntegrationHost.init(allocator);
     defer host.deinit();
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
@@ -75,41 +75,8 @@ test "every canonical damage spell applies damage through its rune" {
     defer rules.deinit();
     const systems = content.value.systems.?;
     for (systems.spells, 0..) |spell, spell_index| {
-        if (spell.kind != .damage) continue;
-        var rune_index: ?usize = null;
-        for (systems.runes, 0..) |rune, index| {
-            for (rune.spells) |slot| if (slot == spell_index) {
-                rune_index = index;
-                break;
-            };
-            if (rune_index != null) break;
-        }
-        try std.testing.expect(rune_index != null);
-        var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(content.value, rules.value, &members, 17);
-        state.integration = .{ .host = host };
-        state.characterMut(0).rune = rune_index;
-        state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-        state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        const target = state.partyCount();
-        const before = state.hp(target);
-        var effect = battle.Effect{ .actor = 0, .target = target, .kind = .cast, .spell = spell_index };
-        state.applySpell(&effect);
-        try std.testing.expect(effect.amounts[target] > 0);
-        try std.testing.expect(state.hp(target) < before);
-    }
-}
-
-test "every canonical non-damage spell connects and spends a charge" {
-    const host = try battle.IntegrationHost.init(allocator);
-    defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
-    const systems = content.value.systems.?;
-    for (systems.spells, 0..) |spell, spell_index| {
-        if (spell.kind == .damage or spell.kind == .source_rule) continue;
+        if (spell.kind == .source_rule) continue;
+        errdefer std.debug.print("spell {s} at index {d}\n", .{ spell.name, spell_index });
         var rune_index: ?usize = null;
         for (systems.runes, 0..) |rune, index| {
             for (rune.spells) |slot| if (slot == spell_index) {
@@ -124,17 +91,24 @@ test "every canonical non-damage spell connects and spends a charge" {
         state.characterMut(0).rune = rune_index;
         state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
         state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        state.progress.party.at(0).hp = 1;
+        if (spell.kind != .damage) state.progress.party.at(0).hp = 1;
         switch (spell.kind) {
+            .damage => state.integration = .{ .host = host },
             .skill_bonus_scale, .defense_bonus_scale, .protection, .sleep => {
                 try std.testing.expect(!state.canCast(0, spell_index));
                 state.integration = .{ .host = host };
             },
             else => {},
         }
-        const target = if (spell.allies) 0 else state.partyCount();
+        const target = if (spell.kind != .damage and spell.allies) 0 else state.partyCount();
+        const before = state.hp(target);
         var effect = battle.Effect{ .actor = 0, .target = target, .kind = .cast, .spell = spell_index };
         state.applySpell(&effect);
+        if (spell.kind == .damage) {
+            try std.testing.expect(effect.amounts[target] > 0);
+            try std.testing.expect(state.hp(target) < before);
+            continue;
+        }
         try std.testing.expect(effect.affected != 0);
         var remaining: u16 = 0;
         for (state.progress.party.at(0).rune_charges) |charge| remaining += charge;
@@ -142,33 +116,20 @@ test "every canonical non-damage spell connects and spends a charge" {
     }
 }
 
-test "canonical party resolves a unite pair and partner" {
+test "canonical unite owners resolve their partners" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content.value, rules.value, &members, 17);
-    const definition = state.uniteDefinition(2);
-    try std.testing.expect(definition != null);
-    const partner = state.unitePartner(2);
-    try std.testing.expect(partner != null);
-    try std.testing.expectEqual(@as(usize, 1), partner.?);
-    try std.testing.expect(state.canUnite(2));
-}
-
-test "canonical Fisherman additional unite resolves its pair" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
-    var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
-    const definition = state.uniteDefinition(5);
-    try std.testing.expect(definition != null);
-    try std.testing.expectEqualStrings("Fisherman attack", definition.?.name);
-    try std.testing.expectEqual(@as(?usize, 4), state.unitePartner(5));
-    try std.testing.expect(state.canUnite(5));
+    const Pair = struct { owner: usize, partner: usize, name: ?[]const u8 = null };
+    for ([_]Pair{ .{ .owner = 2, .partner = 1 }, .{ .owner = 5, .partner = 4, .name = "Fisherman attack" } }) |pair| {
+        const definition = state.uniteDefinition(pair.owner) orelse return error.MissingUnite;
+        if (pair.name) |name| try std.testing.expectEqualStrings(name, definition.name);
+        try std.testing.expectEqual(@as(?usize, pair.partner), state.unitePartner(pair.owner));
+        try std.testing.expect(state.canUnite(pair.owner));
+    }
 }
 
 test "magic rune selector follows the source table" {
@@ -190,81 +151,63 @@ test "source-rule spell vocabulary requires battle schema sixteen" {
     try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
 }
 
-test "programmed Drops spends its visual draws at start and heals only at callback306" {
+test "programmed Drops rolls back exhausted setup draws and heals at callback 306" {
     const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
-    var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
-    try state.attachSpellScenes(&scenes.value);
-    state.characterMut(0).rune = 1;
-    state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-    state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    state.progress.party.at(1).hp = 35;
-    state.actions = @splat(.defend);
-    state.actions[0] = .{ .spell = .{ .index = 2, .target = 1 } };
-    state.acted = @splat(true);
-    state.acted[0] = false;
-    state.phase = .resolving;
     const tape: [64]u15 = @splat(100);
-    var draws = battle.systems.Draws{ .values = &tape };
-    state.replay_draws = &draws;
-    state.nextAction();
-    state.replay_draws = null;
-    try std.testing.expect(state.hasSpellScene());
-    try std.testing.expectEqual(@as(usize, 19), draws.cursor);
-    try std.testing.expectEqual(@as(u16, 306), state.impactTick());
-    try std.testing.expectEqual(@as(u16, 307), state.actionDuration());
-    for (0..310) |_| {
-        if (state.active == null) break;
-        const tick = state.effectTicks();
-        if (tick < 306) try std.testing.expectEqual(@as(u16, 35), state.hp(1));
-        if (tick == 100) {
-            const base = battle.layout.cameraForTransition(&state);
-            const original = state.spellSceneFrame();
-            try std.testing.expect(original.count > 0);
-            state.enemy_magic_pulse = .{ .issued_at = state.camera_ticks -% 1, .delta_q12 = 5 * 4096 };
-            var pulsed = base;
-            pulsed.focus[2] += 5;
-            try std.testing.expectEqualDeep(pulsed, battle.layout.worldProjection(&state).standard);
-            try std.testing.expectEqualDeep(base, battle.layout.cameraForTransition(&state));
-            try std.testing.expect(!std.meta.eql(original.commands[0].vertices, state.spellSceneFrame().commands[0].vertices));
+    for ([_]usize{ 18, tape.len }) |available| {
+        var members: [6]battle.Member = undefined;
+        var state = try battle.State.init(content.value, rules.value, &members, 17);
+        try state.attachSpellScenes(&scenes.value);
+        state.characterMut(0).rune = 1;
+        state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
+        state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
+        state.progress.party.at(1).hp = 35;
+        state.actions = @splat(.defend);
+        state.actions[0] = .{ .spell = .{ .index = 2, .target = 1 } };
+        state.acted = @splat(true);
+        state.acted[0] = false;
+        state.phase = .resolving;
+        var draws = battle.systems.Draws{ .values = tape[0..available] };
+        if (available == 18) {
+            try std.testing.expectError(error.RandomInputExhausted, state.tickReplay(.{}, &draws));
+            try std.testing.expectEqual(@as(usize, 0), draws.cursor);
+            try std.testing.expectEqual(@as(u16, 35), state.hp(1));
+            try std.testing.expectEqual(@as(u8, 9), state.progress.party.at(0).rune_charges[0]);
+            try std.testing.expect(state.active == null);
+            continue;
         }
-        state.tick(.{});
+        state.replay_draws = &draws;
+        state.nextAction();
+        state.replay_draws = null;
+        try std.testing.expect(state.hasSpellScene());
+        try std.testing.expectEqual(@as(usize, 19), draws.cursor);
+        try std.testing.expectEqual(@as(u16, 306), state.impactTick());
+        try std.testing.expectEqual(@as(u16, 307), state.actionDuration());
+        for (0..310) |_| {
+            if (state.active == null) break;
+            const tick = state.effectTicks();
+            if (tick < 306) try std.testing.expectEqual(@as(u16, 35), state.hp(1));
+            if (tick == 100) {
+                const base = battle.layout.cameraForTransition(&state);
+                const original = state.spellSceneFrame();
+                try std.testing.expect(original.count > 0);
+                state.enemy_magic_pulse = .{ .issued_at = state.camera_ticks -% 1, .delta_q12 = 5 * 4096 };
+                var pulsed = base;
+                pulsed.focus[2] += 5;
+                try std.testing.expectEqualDeep(pulsed, battle.layout.worldProjection(&state).standard);
+                try std.testing.expectEqualDeep(base, battle.layout.cameraForTransition(&state));
+                try std.testing.expect(!std.meta.eql(original.commands[0].vertices, state.spellSceneFrame().commands[0].vertices));
+            }
+            state.tick(.{});
+        }
+        try std.testing.expect(state.hp(1) > 35);
+        try std.testing.expectEqual(@as(u8, 8), state.progress.party.at(0).rune_charges[0]);
     }
-    try std.testing.expect(state.hp(1) > 35);
-    try std.testing.expectEqual(@as(u8, 8), state.progress.party.at(0).rune_charges[0]);
-}
-
-test "exhausted programmed Drops setup draws roll back the action before any charge or HP change" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_canonical.json"));
-    defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
-    defer rules.deinit();
-    const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer scenes.deinit();
-    var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content.value, rules.value, &members, 17);
-    try state.attachSpellScenes(&scenes.value);
-    state.characterMut(0).rune = 1;
-    state.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-    state.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    state.progress.party.at(1).hp = 35;
-    state.actions = @splat(.defend);
-    state.actions[0] = .{ .spell = .{ .index = 2, .target = 1 } };
-    state.acted = @splat(true);
-    state.acted[0] = false;
-    state.phase = .resolving;
-    const tape: [18]u15 = @splat(100);
-    var draws = battle.systems.Draws{ .values = &tape };
-    try std.testing.expectError(error.RandomInputExhausted, state.tickReplay(.{}, &draws));
-    try std.testing.expectEqual(@as(usize, 0), draws.cursor);
-    try std.testing.expectEqual(@as(u16, 35), state.hp(1));
-    try std.testing.expectEqual(@as(u8, 9), state.progress.party.at(0).rune_charges[0]);
-    try std.testing.expect(state.active == null);
 }
 
 test "source sleep honors the exported ward before drawing" {
