@@ -260,7 +260,7 @@ pub fn build(b: *std.Build) !void {
         .{ "character", "src/character.zig", &.{ "game_state", "battle_rules" } },
         .{ "movement_batch", "src/movement_batch.zig", &.{} },
         .{ "area_host", "src/area_host/root.zig", &.{ "field_effect_data", "wheel_data", "event_runtime" } },
-        .{ "fade", "src/field_fade.zig", &.{"zon_load"} },
+        .{ "fade", "src/field_fade.zig", &.{} },
         .{ "fixed_q12", "src/fixed_q12.zig", &.{} },
         .{ "battle_camera", "src/battle_camera.zig", &.{ "battle_camera_content", "battle_sin_cos_data", "fixed_q12" } },
         .{ "hq_state", "src/hq_state.zig", &.{} },

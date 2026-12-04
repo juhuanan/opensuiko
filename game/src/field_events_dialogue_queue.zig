@@ -1,5 +1,4 @@
 const std = @import("std");
-const zon_load = @import("zon_load");
 const field = @import("field");
 const runtime = @import("event_runtime");
 const field_party = @import("field_party");
@@ -131,9 +130,6 @@ pub const DialogueBox = struct {
     fixed: ?field.Rect = null,
     speaker: ?u16 = null,
     image: ?u8 = null,
-    pub fn jsonStringify(self: DialogueBox, writer: anytype) !void {
-        try zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"fixed"} });
-    }
     pub fn changing(self: DialogueBox) bool {
         return self.phase == .opening or self.phase == .closing;
     }
@@ -268,12 +264,6 @@ pub const PartyFollower = struct {
     track: motion.TrackState,
     custom_track: ?u8 = null,
     sprite: ?SpriteState = null,
-    pub fn jsonStringify(self: PartyFollower, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{"custom_track"},
-            .respect_null_option = true,
-        });
-    }
     pub fn face(self: *PartyFollower, direction: motion.Direction) void {
         self.flags = switch (direction) {
             .down => self.flags & 2,

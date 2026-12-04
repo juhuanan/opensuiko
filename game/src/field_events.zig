@@ -458,26 +458,6 @@ pub const Initialization = struct {
     program: []const u8 = "",
     instance: u64 = 0,
     pump_pc: u16,
-
-    pub fn jsonStringify(self: Initialization, writer: anytype) !void {
-        try writer.beginObject();
-        try writer.objectField("entity");
-        try writer.write(self.entity);
-        if (self.kind == .effect_ack) {
-            try writer.objectField("receipt");
-            try writer.write(self.receipt);
-        } else {
-            try writer.objectField("kind");
-            try writer.write(self.kind);
-            try writer.objectField("program");
-            try writer.write(self.program);
-            try writer.objectField("instance");
-            try writer.write(self.instance);
-        }
-        try writer.objectField("pump_pc");
-        try writer.write(self.pump_pc);
-        try writer.endObject();
-    }
 };
 
 pub const pureInitializationProgram = dispatch_mod.pureInitializationProgram;

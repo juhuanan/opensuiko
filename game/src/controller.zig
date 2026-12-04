@@ -1,4 +1,3 @@
-const zon_load = @import("zon_load");
 const std = @import("std");
 const field = @import("field");
 pub const Raw = struct { connected: bool = false, x: f32 = 0, y: f32 = 0, dpad: ?field.Direction = null, physical_up: bool = false, confirm: bool = false, cancel: bool = false, menu: bool = false };
@@ -9,13 +8,6 @@ pub const Output = struct {
     cancel: bool = false,
     menu: bool = false,
     physical_up: bool = false,
-
-    pub fn jsonStringify(self: Output, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{"physical_up"},
-            .respect_null_option = true,
-        });
-    }
 };
 pub const State = struct {
     ready: bool = false,

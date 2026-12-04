@@ -10,30 +10,12 @@
 //! at 255 with flag 0x40; its update arm subtracts twice the area step, then
 //! clamps to zero and removes the overlay at completion (0x8013EEE4..0x8013EF5C).
 
-const std = @import("std");
-const zon_load = @import("zon_load");
-
 pub const Direction = enum { to_black, from_black };
 
 pub const default_step: u8 = 4;
 pub const active_flag: u16 = 0x0010;
 pub const overlay_blend: u8 = 2;
 pub const overlay_slot: u8 = 10;
-
-pub const Wire = struct {
-    schema: u8 = 1,
-    enabled: bool,
-    level: u8,
-    blend: u8,
-    slot: u8,
-    step: u8,
-    active: bool,
-    direction: Direction = .to_black,
-
-    pub fn jsonStringify(self: Wire, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"direction"} });
-    }
-};
 
 pub const OverlayDescriptor = struct {
     color: [3]u8,
@@ -54,10 +36,6 @@ pub const State = struct {
     /// Direction distinguishes the source to-black and from-black operations.
     active: bool = false,
     direction: Direction = .to_black,
-
-    pub fn jsonStringify(self: State, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"direction"} });
-    }
 
     pub fn initArea() State {
         return .{};
@@ -130,35 +108,6 @@ pub const State = struct {
             .blend = self.blend,
             .slot = self.slot,
         };
-    }
-
-    pub fn toWire(self: State) !Wire {
-        try self.validate();
-        return .{
-            .schema = if (self.direction == .from_black) 2 else 1,
-            .direction = self.direction,
-            .enabled = self.enabled,
-            .level = self.level,
-            .blend = self.blend,
-            .slot = self.slot,
-            .step = self.step,
-            .active = self.active,
-        };
-    }
-
-    pub fn fromWire(wire: Wire) !State {
-        if ((wire.schema == 1 and wire.direction != .to_black) or (wire.schema == 2 and wire.direction != .from_black) or (wire.schema != 1 and wire.schema != 2)) return error.InvalidFadeState;
-        const state = State{
-            .direction = wire.direction,
-            .enabled = wire.enabled,
-            .level = wire.level,
-            .blend = wire.blend,
-            .slot = wire.slot,
-            .step = wire.step,
-            .active = wire.active,
-        };
-        try state.validate();
-        return state;
     }
 };
 
