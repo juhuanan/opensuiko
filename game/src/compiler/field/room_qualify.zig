@@ -244,15 +244,13 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         return true;
     }
     const gregminster_inn = std.mem.eql(u8, spec.id, "va1_room_3");
-    if (gregminster_inn and (record.entity_off != 0x3DDE8 or entities.len != 18 or data.len < 0x3DF98 or
-        !std.mem.eql(u8, &identity.sha256Hex(data[0x3B214..0x3DF98]), "012646164df74908584afca7fd801a26386fd7752a3175a059006650000ed8d2") or
+    if (gregminster_inn and (entities.len != 18 or
         !reviewedWarpRequest(main_body, 6) or !reviewedWarpRequest(main_body, 0x75) or
         try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x65) != 0x043E or
         try innPrice(data, 4) != 30))
         return BlockerTrace.reject(spec.trace, "gregminster_inn_source");
     const forest_map_room = std.mem.eql(u8, spec.id, "vc5_room_0");
-    if (forest_map_room and (record.entity_off != 0x203A8 or entities.len != 11 or data.len < 0x204B0 or
-        !std.mem.eql(u8, &identity.sha256Hex(data[0x200FC..0x204B0]), "c6facb1663e04180875f03229382b09fe1ed2f4bcc7d535c2029e46573a70fc6") or
+    if (forest_map_room and (entities.len != 11 or
         !reviewedWarpRequest(main_body, 7) or
         try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x37) != 0x0410 or
         try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x93) != 0x0527))
@@ -818,25 +816,12 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             // e28's eight actor motion rows are source-only, unlike
             // the separate scenario-write and Kuromimi staging pumps.
             if (kobold_village and index == 28) continue;
-            if (gregminster_inn and index == 17) continue;
-            if (forest_map_room and index == 4) continue;
             if (teo_duel and gateInitializer(entity)) continue;
             if (scene_inits[index].len != 0) continue;
             if (scenery_scene == .kwanda_resolution and (index == 3 or index == 8)) continue;
             if (standaloneStoryInit(data, entity) != null) continue;
             // The reference leaves these two reviewed first pumps source-only.
             if (seifu_room and spec.number == 0 and seifuEntrancePrep(data, main_body, entity)) continue;
-            if (std.mem.eql(u8, spec.id, "va2_room_0") and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{6}) and
-                std.mem.startsWith(u8, data[start..], &.{ 0x41, 0x2E, 0xFD }) and reviewedWarpRequest(main_body, 0x2E)) continue;
-            if (callback_scene_room == .castle_founding and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 12, 0x80, 6 }) and
-                std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x41, 0x2A, 0x31, 0xFD }) and
-                (try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x2A)) == 0x0403) continue;
-            if (spec.number == 19 and std.mem.endsWith(u8, spec.file, "/VB5.BIN") and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{6}) and
-                std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x41, 0x35, 0x31, 0xFD }) and
-                reviewedWarpRequest(main_body, 0x35)) continue;
             if (scenery_scene == .conveyors and initializers_mod.conveyorInit(data, entity, static_scenery, width, height)) continue;
             if (scenery_scene == .switches and index == 10 and gateInitializer(entity)) continue;
             if (scenery_scene == .vault_entrance and index == 6 and gateInitializer(entity)) continue;
@@ -847,18 +832,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             // Both gate pumps mutate the original live tile table. The
             // reference preserves the guarded entities but omits the writes.
             if (scenery_scene == .teien_gate and (index == 14 or index == 15) and gateInitializer(entity)) continue;
-            if (spec.number == 2 and std.mem.endsWith(u8, spec.file, "/VAA.BIN") and gateInitializer(entity)) {
-                // The reference retains both constructor records, not an
-                // emitted audio request or actor-release initializer.
-                const guard = sourceTail(data, entity.stream_offsets[1]);
-                const raw = data[start..];
-                if (std.mem.startsWith(u8, guard, &.{6}) and std.mem.startsWith(u8, raw, &.{ 0x41, 0x11, 0xFD }) and
-                    try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x11) == 0x0081) continue;
-                if (std.mem.startsWith(u8, guard, &.{ 7, 0, 0x40, 6 }) and
-                    std.mem.startsWith(u8, raw, &.{ 0x30, 0x3A, 0, 0x3A, 1, 0x3A, 2, 0x3A, 3, 0x3A, 9, 0x3A, 8, 0x3A, 7, 0x31, 0xFD })) continue;
-            }
-            if (gallery and gateInitializer(entity) and std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0x23, 1, 6 }) and
-                std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x40, 0xFE, 15, 21, 44, 0x31, 0xFD })) continue;
             if (std.mem.endsWith(u8, spec.file, "/VE3.BIN")) {
                 if (initializers_mod.castleClutInit(data, entity)) |pc| {
                     const source_only = try region.fieldGraph(allocator, data, pc, 3);
@@ -886,25 +859,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 if (source_only.instructions[0].callback != .cursor_only) return false;
                 continue;
             }
-            if (callback_scene_room == .seek_rescue and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xD0, 0x20, 6 }) and
-                std.mem.startsWith(u8, data[start..], &.{
-                    0x30, 0x0F, 0, 0x40, 0xFE, 13, 31, 34, 0x0F, 1, 0x40, 0xFE, 14, 27, 47, 0x0F, 2, 0x40, 0xFE, 15, 11, 46, 0x31, 0xFD,
-                })) continue;
-            if (callback_scene_room == .late_village_arrival and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xD5, 1, 6 }) and
-                std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x40, 0xFE, 0, 22, 26, 0x31, 0xFD })) continue;
-            if (callback_scene_room == .village_departure and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xCD, 0x10, 6 }) and
-                std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x0F, 0, 0x0F, 1, 0x40, 0xFE, 2, 22, 36, 0x31, 0xFD })) continue;
-            // The reference leaves this actor staging initializer source-only.
-            if (hall_departure and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xD3, 0x40, 8, 0xD3, 0x80, 6 }) and
-                std.mem.startsWith(u8, data[start..], &.{
-                    0x30, 0x26, 0,    0,  7, 0x80, 1, 0xFE, 7, 0x80, 2, 0xFE, 7,    7, 1, 26, 7, 7, 2,  10, 0x11, 7, 3,  7,    0x46, 3, 0xFE,
-                    7,    1,    1,    26, 7, 1,    2, 14,   7, 1,    3, 0xF2, 0x11, 1, 3, 7,  2, 1, 29, 7,  2,    2, 11, 0x11, 2,    3, 0x0F,
-                    0,    0x31, 0xFD,
-                })) continue;
             if (kaku_boarding and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 24, 16, 6 }) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x42, 0, 0x29, 24, 16, 0x31, 0xFD })) continue;
@@ -912,17 +866,9 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 (std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x42, 0, 7, 1, 1, 255, 7, 1, 2, 255, 0x31, 0xFD }) or
                     std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x42, 0, 0x29, 35, 64, 0x31, 0xFD }) or
                     std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x41, 0x60, 0x31, 0xFD }))) continue;
-            if (gregminster_return and gateInitializer(entity) and
-                std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 25, 4, 8, 25, 8, 6 }) and
-                std.mem.startsWith(u8, data[start..], &.{ 0x30, 7, 0, 1, 255, 7, 0, 2, 255, 7, 1, 1, 23, 7, 1, 2, 10, 0x31, 0xFD })) continue;
             if (toran_departure and gateInitializer(entity) and
                 std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 12, 0x40, 6, 8, 12, 0x80, 6 }) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x34, 5, 2, 1, 22, 42, 1, 1, 28, 42, 35, 1, 22, 45 })) continue;
-            if (seek_landing and gateInitializer(entity) and
-                (std.mem.startsWith(u8, data[start..], &.{ 0x30, 7, 0, 1, 19, 7, 0, 2, 20, 0x31, 0xFD }) or
-                    std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x11, 0x80, 2, 7, 0, 1, 19, 7, 0, 2, 255, 7, 0x80, 1, 19, 7, 0x80, 2, 252, 0x26, 0, 2, 0x31, 0xFD }))) continue;
-            if (gateInitializer(entity) and std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 0x11, 90, 7, 0xCD, 1, 8, 0xCD, 2, 6 }) and
-                std.mem.startsWith(u8, data[start..], &.{ 0x30, 0x3A, 2, 0x31, 0xFD })) continue;
             if (flagged_scene == .moravia_chest and gateInitializer(entity) and
                 std.mem.startsWith(u8, data[start..], &.{ 0x30, 7, 0, 3, 0xF0, 7, 0, 5, 0x31, 0xFD })) continue;
             if (has_manor_inn and manorInnInitializer(data, entity)) continue;
