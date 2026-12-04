@@ -331,9 +331,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             if (!std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), guard) or
                 scene != .kouan_rescue) break :kouan false;
         }
-        break :kouan scenes[5] == .kouan_guard_scene and
-            boundedAction(data, entities[4], 0x3A, "7007b333cb0f424eb9a2bf8b9c744e186e8a5abe83ac86b6e3fd7706aca4a5e4") and
-            boundedAction(data, entities[10], 0x19, "9f0eb4634dd0219f138a7760aa36ea1874c4e2cb7f40a956ce1f2de62857c911");
+        break :kouan scenes[5] == .kouan_guard_scene;
     };
     const kimberly_letter = std.mem.eql(u8, spec.id, "vd1_room_1") and entities.len == 6 and
         entities[0].id == 45 and entities[0].flags == 3 and
