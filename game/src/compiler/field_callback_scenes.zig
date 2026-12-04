@@ -118,11 +118,6 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 0x45, 0, 0x45, 1, 0x45, 2 }, 0xDD, "d15ea50e0a75c5da8251fa9662ba4e67a6fdd7b5b3a22acca9b3f94a1727cee9")) return .palace_recruit_debug;
     if (matches(raw, &.{ 0x10, 31, 45, 0x11, 0x80, 0, 0x11, 3, 2, 0x0B, 3, 0x12, 0, 15 }, 0x7B, "26b56d3303fb047743ebce9a42714e4394a2b91ac02c44f759e3e9a303b55f63") or
         matches(raw, &.{ 8, 0, 20, 0x41, 0x59, 0x0B, 4, 0x12, 0, 30, 0x1C, 0, 0, 79 }, 0x67, "cb144dd0b8d8fb78e511dcbe63436ac2109e359cb72f68286ad05f01e22c7c97")) return .kouan_exterior;
-    if (matches(raw, &.{ 8, 0, 10, 0x17, 6 }, 0x4E, "38ae37acdf33a92c708f14fff3a107d55d77a006259301a3c01b1fa7abdd5274")) return .kouan_guard_scene;
-    if (std.mem.startsWith(u8, raw, &.{ 0x10, 21, 15, 0x11, 0x80, 3, 0x11, 8, 1 })) {
-        if (hasDigest(raw, 0x58, "004ce813dc5157cc1d3661d3d6544fb33038edf5f33657c19f53bd89528c2036")) return .kouan_rescue;
-        if (hasDigest(raw, 0x4B, "09eae0ec494c23b3c081a4e8a06ee02aa649af85ee4ca777972d0c6d16f26823")) return .kouan_rescue;
-    }
     if (matches(raw, &.{ 0x0A, 40, 8, 2, 100, 0x0A, 20 }, 0x4C, "18c61ac40fd14cacf07c5dc595d7f80c914cf53236422d82779ed38212582d98")) return .final_court_council;
     if (std.mem.startsWith(u8, raw, &.{ 0x4D, 3, 6, 1, 0x4D, 2, 6 }) and raw.len >= 0x93 and raw[0x92] == 0xFD and
         std.mem.eql(u8, &identity.sha256Hex(raw[0..0x92]), "e3cf92f5eb5880ad96bc9aa929eeea4581f105d379c7197613979605296110bd")) return .final_court_departure;

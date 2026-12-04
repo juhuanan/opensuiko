@@ -327,11 +327,10 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             &.{ 0x0B, 24, 24, 0x0C, 10, 16, 8, 14, 4, 0x0F, 30, 0x12, 6 },
             &.{ 0x0B, 24, 24, 0x0C, 10, 16, 8, 14, 4, 0x0F, 30, 6 },
         };
-        for (entities[13..15], guards, scenes[13..15]) |entity, guard, scene| {
-            if (!std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), guard) or
-                scene != .kouan_rescue) break :kouan false;
+        for (entities[13..15], guards) |entity, guard| {
+            if (!std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), guard)) break :kouan false;
         }
-        break :kouan scenes[5] == .kouan_guard_scene;
+        break :kouan true;
     };
     const kimberly_letter = std.mem.eql(u8, spec.id, "vd1_room_1") and entities.len == 6 and
         entities[0].id == 45 and entities[0].flags == 3 and
@@ -1208,6 +1207,11 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         const graph = region.fieldGraphLocated(allocator, data, start, 512, if (spec.trace != null) &failure_pc else null) catch |err| {
             if (spec.trace) |trace| trace.locate("qualify_graph", index, failure_pc, if (failure_pc < data.len) data[failure_pc] else null);
             return err;
+        };
+        if (kouan_rescue) scenes[index] = switch (index) {
+            5 => if (graph.hasInstruction(9, &.{ 14, 1 })) .kouan_guard_scene else return BlockerTrace.reject(spec.trace, "kouan_guard_flag"),
+            13, 14 => if (graph.hasInstruction(0x4B, &.{ 0, 30, 17 }) and graph.hasInstruction(0x47, &.{1})) .kouan_rescue else return BlockerTrace.reject(spec.trace, "kouan_rescue_join_battle"),
+            else => scenes[index],
         };
         const action = story_scenes.inspectQualifiedAction(data, graph, action_room, index);
         only_dialogue = only_dialogue and story_scenes.dialogueOrWarp(graph);

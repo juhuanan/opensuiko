@@ -1102,16 +1102,7 @@ pub fn dockUpgrade(data: []const u8, entity: region.Entity) bool {
     if (entity.flags != 3 or entity.id != 20 or entity.x_half != 255 or entity.y_half != 255 or
         !std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 0xE7, 0x10, 8, 0xE7, 0x20, 5, 6 }) or
         !std.mem.startsWith(u8, raw, &.{ 0x10, 0x12, 0x2A, 0x11, 0x80, 2 }) or raw.len < 0xAB) return false;
-    const callback = (graphCallback(data, 13) catch return false) orelse return false;
-    const digest = switch (callback) {
-        0x1080 => "71e9c62e80b5ed9078353c9757d82494ab43182a38f8730d4d4c7bb7cc391fb2",
-        0xBC4 => "9387fc74f9dcdc461e051f68758c9363b275e422fef6d443b2508150fcaa21dd",
-        else => return false,
-    };
-    if (callback + 0x18C > data.len) return false;
-    var hash: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(data[callback..][0..0x18C], &hash, .{});
-    return std.mem.eql(u8, &std.fmt.bytesToHex(hash, .lower), digest) and
+    return region.isDevelopedDockPartyQuery(data) and
         std.mem.indexOf(u8, raw[0x40..0x60], &.{ 0x2F, 0x82, 0xFC, 0x3D, 3, 32, 0x2F, 2, 0xF8, 9, 0xE7, 0x20, 9, 0xC7, 1, 0x45, 0x43, 0x45, 0x14, 0x4A, 0, 32 }) != null and
         std.mem.indexOf(u8, raw[0x77..0x80], &.{ 0x42, 0x0C, 3, 0xFB, 9, 100, 75 }) != null and
         std.mem.indexOf(u8, raw[0x44..0xAB], &.{ 0x3D, 3, 32, 0x2F, 2, 0xFF }) != null;
