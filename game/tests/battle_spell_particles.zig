@@ -196,24 +196,16 @@ test "Shining Wind shared circle pools preserve RNG and reject invalid motion bo
     const original = spells[id].program.?;
     var groups = [_]battle.spell_scene.Emitter{ original.emitters[0], original.emitters[1], original.emitters[2] };
     spells[id].program.?.emitters = &groups;
-    groups[2].particle_start = 41;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    groups[2] = original.emitters[2];
-    groups[2].velocity_range = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    groups[2] = original.emitters[2];
-    groups[2].radius = 301;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    groups[2] = original.emitters[2];
-    groups[2].spawn_at = &.{100};
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    groups[2] = original.emitters[2];
-    groups[0].height_range = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    groups[0] = original.emitters[0];
-    groups[0].spawn_at = &.{161};
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    groups[0] = original.emitters[0];
+    try fixtures.expectInvalidSpellVariants(&packet, &groups[2], .{
+        .{ .particle_start = 41 },
+        .{ .velocity_range = 0 },
+        .{ .radius = 301 },
+        .{ .spawn_at = &.{100} },
+    });
+    try fixtures.expectInvalidSpellVariants(&packet, &groups[0], .{
+        .{ .height_range = 0 },
+        .{ .spawn_at = &.{161} },
+    });
     var party_reaction = original.party_reaction.?;
     party_reaction.flash_frames = &.{null};
     spells[id].program.?.party_reaction = party_reaction;
@@ -266,13 +258,10 @@ test "source point particles preserve explicit slot scales RNG births movement a
     const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
     defer allocator.free(spells);
     packet.spells = spells;
-    const original = spells[0].program.?.emitter.?;
-    spells[0].program.?.emitter.?.point_initial_scales = &.{};
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[0].program.?.emitter = original;
-    spells[0].program.?.emitter.?.point_initial_scales = &(@as([40]i32, @splat(65537)));
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[0].program.?.emitter = original;
+    try fixtures.expectInvalidSpellVariants(&packet, &spells[0].program.?.emitter.?, .{
+        .{ .point_initial_scales = &.{} },
+        .{ .point_initial_scales = &(@as([40]i32, @splat(65537))) },
+    });
     spells[0].program.?.emitter.?.origin[1] = 1;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }

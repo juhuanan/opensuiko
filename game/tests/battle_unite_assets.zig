@@ -200,12 +200,10 @@ test "Beauty shared scene rejects incomplete seeds and unsupported packet versio
     scenes[0].program.?.initial_draws = 149;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     scenes[0].program = original;
-    scenes[0].program.?.emitter.?.initial_warmup = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    scenes[0].program = original;
-    scenes[0].program.?.emitter.?.oscillation = &.{};
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    scenes[0].program = original;
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &scenes[0].program.?.emitter.?, .{
+        .{ .initial_warmup = 0 },
+        .{ .oscillation = &.{} },
+    });
     scenes[0].program.?.emitter.?.loop_stop = original.emitter.?.spawn_stop;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }

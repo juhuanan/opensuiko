@@ -27,15 +27,11 @@ test "Explosion scale noise repeated sizes and inward line transforms remain bou
     groups[0].repeat_size_min = 0;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     groups[0] = original.emitters[0];
-    groups[2].model_track = 128;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    groups[2] = original.emitters[2];
-    groups[2].model_track = null;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    groups[2] = original.emitters[2];
-    groups[2].spawn_stop = 449;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    groups[2] = original.emitters[2];
+    try fixtures.expectInvalidSpellVariants(&packet, &groups[2], .{
+        .{ .model_track = 128 },
+        .{ .model_track = null },
+        .{ .spawn_stop = 449 },
+    });
     spells[id].program.?.scale_noise.?.modulus = 0;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     spells[id].program = original;
@@ -93,24 +89,14 @@ test "Earthquake opaque rocks bounce retain active impact positions and bound so
     defer allocator.free(spells);
     const original = spells[id].program.?;
     try packet.validate(4096, 4096);
-    spells[id].program.?.emitter.?.gravity = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id].program = original;
-    spells[id].program.?.emitter.?.bounce_divisor = 1;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id].program = original;
-    spells[id].program.?.emitter.?.spin_modulus = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id].program = original;
-    spells[id].program.?.emitter.?.focus_stride = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id].program = original;
-    spells[id].program.?.emitter.?.spawn_at = &.{129};
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id].program = original;
-    spells[id].program.?.emitter.?.min_x = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id].program = original;
+    try fixtures.expectInvalidSpellVariants(&packet, &spells[id].program.?.emitter.?, .{
+        .{ .gravity = 0 },
+        .{ .bounce_divisor = 1 },
+        .{ .spin_modulus = 0 },
+        .{ .focus_stride = 0 },
+        .{ .spawn_at = &.{129} },
+        .{ .min_x = 0 },
+    });
     const objects = try allocator.dupe(battle.spell_scene.Object, original.objects);
     defer allocator.free(objects);
     spells[id].program.?.objects = objects;
@@ -159,21 +145,14 @@ test "Thunder God radial births delayed spark rise and ignored initial delays ar
     defer allocator.free(spells);
     const emitters = try allocator.dupe(battle.spell_scene.Emitter, spells[id].program.?.emitters);
     defer allocator.free(emitters);
-    const original = emitters[0];
     spells[id].program.?.emitters = emitters;
     try packet.validate(4096, 4096);
-    emitters[0].spark_velocity_z = 1;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    emitters[0] = original;
-    emitters[0].spark_min_z = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    emitters[0] = original;
-    emitters[0].spawn_override = .{ 134217729, 0, 0 };
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    emitters[0] = original;
-    emitters[0].initial_delays = false;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    emitters[0] = original;
+    try fixtures.expectInvalidSpellVariants(&packet, &emitters[0], .{
+        .{ .spark_velocity_z = 1 },
+        .{ .spark_min_z = 0 },
+        .{ .spawn_override = .{ 134217729, 0, 0 } },
+        .{ .initial_delays = false },
+    });
     packet = fixtures.spellOnlyFixture(packet);
     packet.schema = "suikoden-spell-scenes/22";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
@@ -206,15 +185,12 @@ test "Final Flame ballistics retain late birth ordering and bound gravity and de
     const emitters = try allocator.dupe(battle.spell_scene.Emitter, spells[id].program.?.emitters);
     defer allocator.free(emitters);
     spells[id].program.?.emitters = emitters;
-    const falling = emitters[0];
     const flames = emitters[2];
     try packet.validate(4096, 4096);
-    emitters[0].gravity = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    emitters[0] = falling;
-    emitters[0].gravity = -65536;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    emitters[0] = falling;
+    try fixtures.expectInvalidSpellVariants(&packet, &emitters[0], .{
+        .{ .gravity = 0 },
+        .{ .gravity = -65536 },
+    });
     emitters[2].spawn_stop = 0;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     emitters[2] = flames;

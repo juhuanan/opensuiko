@@ -251,12 +251,10 @@ test "band meshes reject missing angle samples odd segments and older schema ver
     const meshes = try allocator.dupe(battle.spell_scene.Mesh, spells[index].program.?.meshes);
     defer allocator.free(meshes);
     spells[index].program.?.meshes = meshes;
-    meshes[1].opening = &.{};
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    meshes[1] = parsed.value.spells[index].program.?.meshes[1];
-    meshes[1].segments = 31;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    meshes[1] = parsed.value.spells[index].program.?.meshes[1];
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &meshes[1], .{
+        .{ .opening = &.{} },
+        .{ .segments = 31 },
+    });
     packet = spellOnlyFixture(packet);
     packet.schema = "suikoden-spell-scenes/8";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
@@ -292,15 +290,11 @@ test "falling particle scenes reject invalid random ranges splash bindings and o
     packet.spells = (&spell)[0..1];
     const original = spell.program.?.emitter.?;
     try packet.validate(4096, 4096);
-    spell.program.?.emitter.?.speed_range = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
-    spell.program.?.emitter.?.splash_track = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
-    spell.program.?.emitter.?.spawn_stop = original.stop;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &spell.program.?.emitter.?, .{
+        .{ .speed_range = 0 },
+        .{ .splash_track = 0 },
+        .{ .spawn_stop = original.stop },
+    });
     packet = spellOnlyFixture(packet);
     packet.schema = "suikoden-spell-scenes/9";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
@@ -312,22 +306,16 @@ test "lightning scenes validate paired children limits and endpoint reaction rel
     var packet = parsed.value;
     var spell = packet.spells[packet.indexOf("spell_17").?];
     packet.spells = (&spell)[0..1];
-    const original = spell.program.?.emitter.?;
     try std.testing.expectEqual(spell.program.?.reaction.?.offsets.len, spell.program.?.reaction.?.release.?);
     try packet.validate(4096, 4096);
     spell.program.?.reaction.?.release.? += 1;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     spell.program.?.reaction.?.release.? -= 1;
-    spell.program.?.emitter.?.spawn_at = &.{177};
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
-    spell.program.?.emitter.?.spark_life_min = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
-    spell.program.?.emitter.?.pulse_life = 255;
-    spell.program.?.emitter.?.pulse_grow = 4096;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &spell.program.?.emitter.?, .{
+        .{ .spawn_at = &.{177} },
+        .{ .spark_life_min = 0 },
+        .{ .pulse_life = 255, .pulse_grow = 4096 },
+    });
     packet = spellOnlyFixture(packet);
     packet.schema = "suikoden-spell-scenes/10";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
@@ -341,12 +329,10 @@ test "repeating lightning requires bounded unique formation slots and timed orig
     packet.spells = (&spell)[0..1];
     const original = spell.program.?.emitter.?;
     try packet.validate(4096, 4096);
-    spell.program.?.emitter.?.repeat_until = original.strike_at;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
-    spell.program.?.emitter.?.strike_radius = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &spell.program.?.emitter.?, .{
+        .{ .repeat_until = original.strike_at },
+        .{ .strike_radius = 0 },
+    });
     packet = spellOnlyFixture(packet);
     packet.schema = "suikoden-spell-scenes/11";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
@@ -385,18 +371,12 @@ test "arranged bolt payload bounds placements closure and target height before m
     packet.spells = (&spell)[0..1];
     const original = spell.program.?.emitter.?;
     try packet.validate(4096, 4096);
-    spell.program.?.emitter.?.fixed_positions = original.fixed_positions[0..15];
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
-    spell.program.?.emitter.?.persistent_from = original.count;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
-    spell.program.?.emitter.?.spark_turn_stop = original.spark_turn_at - 1;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
-    spell.program.?.emitter.?.spark_turn_step = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spell.program.?.emitter = original;
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &spell.program.?.emitter.?, .{
+        .{ .fixed_positions = original.fixed_positions[0..15] },
+        .{ .persistent_from = original.count },
+        .{ .spark_turn_stop = original.spark_turn_at - 1 },
+        .{ .spark_turn_step = 0 },
+    });
     packet = spellOnlyFixture(packet);
     packet.schema = "suikoden-spell-scenes/12";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
@@ -542,12 +522,10 @@ test "sphere scene parser bounds pool radius and node variation and gates RGB sc
     const id = packet.indexOf("spell_13").?;
     const original = spells[id];
     try packet.validate(4096, 4096);
-    spells[id].program.?.emitter.?.count = 51;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id] = original;
-    spells[id].program.?.emitter.?.radius = 201;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id] = original;
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &spells[id].program.?.emitter.?, .{
+        .{ .count = 51 },
+        .{ .radius = 201 },
+    });
     const objects = try allocator.dupe(battle.spell_scene.Object, original.program.?.objects);
     defer allocator.free(objects);
     spells[id].program.?.objects = objects;

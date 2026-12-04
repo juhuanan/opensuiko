@@ -273,12 +273,10 @@ test "Ninja recipient schema validates absolute motion flip pulses and legacy se
     try packet.validate(4096, 4096);
     reactions[0] = original;
     packet.schema = parsed.value.schema;
-    reactions[0].flip.?.stop = reactions[0].flip.?.start;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    reactions[0] = original;
-    reactions[0].flip.?.stop = original.duration + 1;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    reactions[0] = original;
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &reactions[0].flip.?, .{
+        .{ .stop = reactions[0].flip.?.start },
+        .{ .stop = original.duration + 1 },
+    });
     const pulses = try allocator.dupe(@TypeOf(original.focus_z_pulses[0]), original.focus_z_pulses);
     defer allocator.free(pulses);
     reactions[0].focus_z_pulses = pulses;
@@ -330,12 +328,10 @@ test "Unite scene parser rejects unsafe motion events and missing impact art" {
     packet.schema = "suikoden-spell-scenes/32";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     packet.schema = parsed.value.schema;
-    reactions[0].record = 32;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    reactions[0] = original;
-    reactions[0].blocker = "unsupported callback";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    reactions[0] = original;
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &reactions[0], .{
+        .{ .record = 32 },
+        .{ .blocker = "unsupported callback" },
+    });
     const motions = try allocator.dupe(@TypeOf(original.motions[0]), original.motions);
     defer allocator.free(motions);
     reactions[0].motions = motions;

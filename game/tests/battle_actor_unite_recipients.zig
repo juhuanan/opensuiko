@@ -44,13 +44,10 @@ test "Couple recipient palette and screen offsets match the shared actor interpr
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     packet.schema = "suikoden-spell-scenes/45";
     try packet.validate(4096, 4096);
-    const original = reactions[index].palette_cycle.?;
-    reactions[index].palette_cycle.?.period = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    reactions[index].palette_cycle = original;
-    reactions[index].palette_cycle.?.row = 2;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    reactions[index].palette_cycle = original;
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &reactions[index].palette_cycle.?, .{
+        .{ .period = 0 },
+        .{ .row = 2 },
+    });
     reactions[index].palette_cycle.?.stop = reaction.duration + 1;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }

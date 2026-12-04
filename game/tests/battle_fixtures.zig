@@ -246,6 +246,18 @@ pub fn startEncounter(combat: *battle.State, id: []const u8) !void {
     combat.startEncounter();
 }
 
+/// Each row changes only the listed fields of the bound scene object.
+pub fn expectInvalidSpellVariants(packet: *const battle.spell_scene.Packet, object: anytype, cases: anytype) !void {
+    const original = object.*;
+    inline for (cases, 0..) |changes, index| {
+        defer object.* = original;
+        const fields = @typeInfo(@TypeOf(changes)).@"struct".field_names;
+        inline for (fields) |name| @field(object.*, name) = @field(changes, name);
+        errdefer std.debug.print("invalid spell variant {d} ({s})\n", .{ index, fields[0] });
+        try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+    }
+}
+
 // Keep spell indices stable when validating a single modified program.
 pub fn isolateSpell(packet: *battle.spell_scene.Packet, selected: usize) ![]battle.spell_scene.Spell {
     const spells = try std.testing.allocator.dupe(battle.spell_scene.Spell, packet.spells);

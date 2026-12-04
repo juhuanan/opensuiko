@@ -72,15 +72,11 @@ test "target flights and projected texture corners reject invalid contracts" {
     packet.spells = &spells;
     try packet.validate(4096, 4096);
     const valid = objects[0];
-    objects[0].flight.?.updates = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    objects[0] = valid;
-    objects[0].flight.?.start = 258;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    objects[0] = valid;
-    objects[0].flight.?.target_height_q12 = 4097;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    objects[0] = valid;
+    try fixtures.expectInvalidSpellVariants(&packet, &objects[0].flight.?, .{
+        .{ .updates = 0 },
+        .{ .start = 258 },
+        .{ .target_height_q12 = 4097 },
+    });
     objects[0].anchor = .world;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     objects[0] = valid;
@@ -245,21 +241,17 @@ test "sampled source columns match every Hell collapse boundary and reject inval
     defer allocator.free(meshes);
     spells[0].program.?.meshes = meshes;
     const original = meshes[0];
-    meshes[0].shape_samples = original.shape_samples[0..315];
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    meshes[0] = original;
-    meshes[0].kind = .fan;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    meshes[0] = original;
+    try fixtures.expectInvalidSpellVariants(&packet, &meshes[0], .{
+        .{ .shape_samples = original.shape_samples[0..315] },
+        .{ .kind = .fan },
+    });
     const shapes = try allocator.dupe(battle.spell_scene.ColumnShape, original.shape_samples);
     defer allocator.free(shapes);
     meshes[0].shape_samples = shapes;
-    shapes[225].radius = -1;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    shapes[225] = original.shape_samples[225];
-    shapes[225].top_radius = 1025;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    shapes[225] = original.shape_samples[225];
+    try fixtures.expectInvalidSpellVariants(&packet, &shapes[225], .{
+        .{ .radius = -1 },
+        .{ .top_radius = 1025 },
+    });
     shapes[225].height = 32768;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }

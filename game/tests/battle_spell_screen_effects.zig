@@ -115,16 +115,11 @@ test "Charm Arrow validates coverage references and clears low-weight textures w
     const id = packet.indexOf("spell_8").?;
     const spells = try fixtures.isolateSpell(&packet, id);
     defer allocator.free(spells);
-    const original = spells[id].program.?.erosion.?;
-    spells[id].program.?.erosion.?.view_cells = &.{0};
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id].program.?.erosion = original;
-    spells[id].program.?.erosion.?.budget = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id].program.?.erosion = original;
-    spells[id].program.?.erosion.?.stop = 226;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id].program.?.erosion = original;
+    try fixtures.expectInvalidSpellVariants(&packet, &spells[id].program.?.erosion.?, .{
+        .{ .view_cells = &.{0} },
+        .{ .budget = 0 },
+        .{ .stop = 226 },
+    });
     packet = fixtures.spellOnlyFixture(packet);
     packet.schema = "suikoden-spell-scenes/24";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
@@ -236,30 +231,22 @@ test "Deadly shared line gap and target-warp data reject unsupported inputs" {
     defer allocator.free(spells);
     packet.spells = spells;
     const program = &spells[24].program.?;
-    const original = program.emitter.?;
     packet = fixtures.spellOnlyFixture(packet);
     packet.schema = "suikoden-spell-scenes/29";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     packet.schema = parsed.value.schema;
-    program.emitter.?.life_max = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    program.emitter = original;
-    program.emitter.?.trail_range = 0;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    program.emitter = original;
-    program.emitter.?.scale_track = 999;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    program.emitter = original;
+    try fixtures.expectInvalidSpellVariants(&packet, &program.emitter.?, .{
+        .{ .life_max = 0 },
+        .{ .trail_range = 0 },
+        .{ .scale_track = 999 },
+    });
     const meshes = try allocator.dupe(battle.spell_scene.Mesh, program.meshes);
     defer allocator.free(meshes);
     program.meshes = meshes;
-    const mesh = meshes[0];
-    meshes[0].segment_gap = 409;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    meshes[0] = mesh;
-    meshes[0].kind = .fan;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    meshes[0] = mesh;
+    try fixtures.expectInvalidSpellVariants(&packet, &meshes[0], .{
+        .{ .segment_gap = 409 },
+        .{ .kind = .fan },
+    });
     const warps = try allocator.dupe(battle.spell_scene.BackgroundWarp, program.background_warps);
     defer allocator.free(warps);
     program.background_warps = warps;
