@@ -83,6 +83,17 @@ pub const SpellInput = struct {
         return sectionPiece(self.section, animation, age, self.mapping, loop);
     }
 
+    pub fn casterTrack(self: SpellInput, spell: *source.SpellSource, duration: usize, hide_at: usize, z: i32) ![]assets.CompactSample {
+        const tints = try source.sourceTints(spell, duration);
+        const samples = try spell.arena.alloc(assets.CompactSample, duration);
+        for (samples, 0..) |*sample, tick| sample.* = .{
+            .piece = if (tick > 0 and tick < hide_at) @intCast(self.mapping[0]) else null,
+            .position = .{ 0, 0, z * 4096 },
+            .tint = tints[tick],
+        };
+        return samples;
+    }
+
     pub fn animationTrack(self: SpellInput, arena: std.mem.Allocator, animation: usize, size: i32) ![]assets.CompactSample {
         const samples = try arena.alloc(assets.CompactSample, animTotalTicks(self.section, animation));
         if (samples.len == 0) return error.InvalidAnimationDuration;

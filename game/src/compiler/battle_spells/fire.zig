@@ -20,18 +20,12 @@ pub fn flamingProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Sce
     for (checks) |ck| try fx.checkWord(image, ck.pc, ck.w);
 
     const res = try spell.analyze();
-    const tints = try source.sourceTints(spell, 295);
-    const caster = try arena.alloc(assets.CompactSample, 295);
+    const caster = try in.casterTrack(spell, 295, 95, -70);
     const wash = try arena.alloc([3]u16, 295);
     for (0..295) |u| {
         const ui: i32 = @intCast(u);
         const a: i32 = @min(ui, 64);
         const c: i32 = @min(@max(ui - 234, 0), 60);
-        caster[u] = .{
-            .piece = if (u > 0 and u < 95) @as(u16, @intCast(in.mapping[0])) else null,
-            .position = .{ 0, 0, -70 * 4096 },
-            .tint = tints[u],
-        };
         wash[u] = if (u < 294) .{
             @intCast(@max(0, (2048 * a - 2184 * c) >> 12)),
             @intCast(@max(0, (4096 * a - 4369 * c) >> 12)),
@@ -101,20 +95,10 @@ pub fn firestormProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.S
     const res = try spell.analyze();
     var tracks: std.ArrayList([]const assets.CompactSample) = .empty;
     var objects: std.ArrayList(assets.SceneObject) = .empty;
-    const tints = try source.sourceTints(spell, 435);
+    const caster = try in.casterTrack(spell, 435, 433, -70);
 
-    {
-        const t = try arena.alloc(assets.CompactSample, 435);
-        for (0..435) |u| {
-            t[u] = .{
-                .piece = if (u > 0 and u < 433) @as(u16, @intCast(in.mapping[0])) else null,
-                .position = .{ 0, 0, -70 * 4096 },
-                .tint = tints[u],
-            };
-        }
-        try tracks.append(arena, t);
-        try objects.append(arena, .{ .anchor = .caster, .track = 0 });
-    }
+    try tracks.append(arena, caster);
+    try objects.append(arena, .{ .anchor = .caster, .track = 0 });
 
     const pos4 = [4][3]i32{
         .{ 0, 30 * 4096, 0 },
@@ -140,59 +124,35 @@ pub fn firestormProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.S
         try tracks.append(arena, t);
     }
 
-    {
-        const t = try arena.alloc(assets.CompactSample, 435);
-        for (0..435) |u| {
-            if (u >= 161 and u < 208) {
-                const ui: i32 = @intCast(u);
-                t[u] = .{
-                    .piece = @intCast(in.mapping[1]),
-                    .size = 1 + @as(i32, 512) * @as(i32, @min(@max(ui - 160, 0), 16)) - @as(i32, 256) * @max(ui - 176, 0),
-                };
-            } else {
-                t[u] = .{ .piece = null };
-            }
-        }
-        try objects.append(arena, .{ .anchor = .caster, .track = @intCast(tracks.items.len), .origin = .{ 0, 0, -50 } });
-        try tracks.append(arena, t);
+    const burst = try arena.alloc(assets.CompactSample, caster.len);
+    @memset(burst, .{});
+    for (161..208) |tick| {
+        const age: i32 = @intCast(tick - 160);
+        burst[tick] = .{ .piece = @intCast(in.mapping[1]), .size = 1 + 512 * @min(age, 16) - 256 * @max(age - 16, 0) };
     }
+    try objects.append(arena, .{ .anchor = .caster, .track = @intCast(tracks.items.len), .origin = .{ 0, 0, -50 } });
+    try tracks.append(arena, burst);
 
-    {
-        const t = try arena.alloc(assets.CompactSample, 435);
-        for (0..435) |u| {
-            if (u >= 171 and u < 225) {
-                const ui: i32 = @intCast(u);
-                t[u] = .{
-                    .piece = try in.clipPiece(12, u - 170, true),
-                    .position = .{ 0, 0, -38400 * (ui - 170) },
-                    .size = @min(4096, 1 + 256 * (ui - 160)),
-                    .node_angles = .{ 0, 0, 1243 },
-                };
-            } else {
-                t[u] = .{ .piece = null };
-            }
+    // Both flight segments use the same clip clock across the change of anchor.
+    const Flight = struct { start: usize, end: usize, anchor: assets.Anchor, origin: [3]i32, z: i32, velocity: i32, angle: i32 };
+    const flights = [_]Flight{
+        .{ .start = 171, .end = 225, .anchor = .caster, .origin = .{ 0, 0, -50 }, .z = 0, .velocity = -38400, .angle = 1243 },
+        .{ .start = 225, .end = 258, .anchor = .world, .origin = .{ -128, 0, 0 }, .z = -300 * 4096, .velocity = 38400, .angle = -1243 },
+    };
+    for (flights) |flight| {
+        const samples = try arena.alloc(assets.CompactSample, caster.len);
+        @memset(samples, .{});
+        for (flight.start..flight.end) |tick| {
+            const age: i32 = @intCast(tick - flight.start + 1);
+            samples[tick] = .{
+                .piece = try in.clipPiece(12, tick - 170, true),
+                .position = .{ 0, 0, flight.z + flight.velocity * age },
+                .size = if (flight.anchor == .caster) @min(4096, 1 + 256 * (age + 10)) else 8192,
+                .node_angles = .{ 0, 0, flight.angle },
+            };
         }
-        try objects.append(arena, .{ .anchor = .caster, .track = @intCast(tracks.items.len), .origin = .{ 0, 0, -50 } });
-        try tracks.append(arena, t);
-    }
-
-    {
-        const t = try arena.alloc(assets.CompactSample, 435);
-        for (0..435) |u| {
-            if (u >= 225 and u < 258) {
-                const ui: i32 = @intCast(u);
-                t[u] = .{
-                    .piece = try in.clipPiece(12, u - 170, true),
-                    .position = .{ 0, 0, -300 * 4096 + 38400 * (ui - 224) },
-                    .size = 8192,
-                    .node_angles = .{ 0, 0, -1243 },
-                };
-            } else {
-                t[u] = .{ .piece = null };
-            }
-        }
-        try objects.append(arena, .{ .anchor = .world, .track = @intCast(tracks.items.len), .origin = .{ -128, 0, 0 } });
-        try tracks.append(arena, t);
+        try objects.append(arena, .{ .anchor = flight.anchor, .origin = flight.origin, .track = @intCast(tracks.items.len) });
+        try tracks.append(arena, samples);
     }
 
     try objects.append(arena, .{ .anchor = .world, .track = @intCast(tracks.items.len), .origin = .{ -128, 0, 0 }, .start = 258 });
@@ -270,9 +230,8 @@ pub fn finalFlameProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
     const duration: usize = 586;
     const field = [3]i32{ fx.signedWord(image.body, 0x8016B814), fx.signedWord(image.body, 0x8016B818), 0 };
     const flight = [3]i32{ field[0] + 150, field[1], -300 };
-    const tints = try source.sourceTints(spell, duration);
+    const caster = try in.casterTrack(spell, duration, 98, -60);
 
-    const caster = try arena.alloc(assets.CompactSample, duration);
     const meteor = try arena.alloc(assets.CompactSample, duration);
     const before = try arena.alloc(assets.CompactSample, duration);
     const after = try arena.alloc(assets.CompactSample, duration);
@@ -283,7 +242,6 @@ pub fn finalFlameProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
     const p12 = try in.clipPiece(12, 0, true);
     for (0..duration) |u| {
         const ui: i32 = @intCast(u);
-        caster[u] = .{ .piece = if (u > 0 and u < 98) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -60 * 4096 }, .tint = tints[u] };
         meteor[u] = .{ .piece = try in.clipPiece(10, u, true) };
         before[u] = .{ .visible = u < 193, .node_angles = .{ 0, 0, 2049 } };
         after[u] = .{ .visible = u >= 193, .node_angles = .{ 0, 0, 2049 } };
@@ -499,20 +457,14 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
     const plan = try spell.scalarPlan();
     const scl_map = try source.sampleScalarChannels(arena, plan, null, &.{176});
     const scales = scl_map.get(176).?;
-    const tints = try source.sourceTints(spell, duration);
+    const caster = try in.casterTrack(spell, duration, 96, -70);
     const origin = [3]i32{ fx.signedWord(image.body, 0x8016B814), fx.signedWord(image.body, 0x8016B818), 0 };
 
     var tracks: std.ArrayList([]const assets.CompactSample) = .empty;
     var bindings: std.ArrayList(assets.SceneObject) = .empty;
 
-    {
-        const t = try arena.alloc(assets.CompactSample, duration);
-        for (0..duration) |u| {
-            t[u] = .{ .piece = if (u > 0 and u < 96) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -70 * 4096 }, .tint = tints[u] };
-        }
-        try bindings.append(arena, .{ .anchor = .caster, .track = @intCast(tracks.items.len) });
-        try tracks.append(arena, t);
-    }
+    try tracks.append(arena, caster);
+    try bindings.append(arena, .{ .anchor = .caster, .track = 0 });
 
     for (decoded.objects) |row| {
         if (row.animation != 10) continue;
@@ -690,14 +642,12 @@ pub fn explosionProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.
     const res = try spell.analyze();
     const duration: usize = 449;
     const origin = [3]i32{ fx.signedWord(image.body, 0x8016B814), fx.signedWord(image.body, 0x8016B818), 0 };
-    const tints = try source.sourceTints(spell, duration);
-    const caster = try arena.alloc(assets.CompactSample, duration);
+    const caster = try in.casterTrack(spell, duration, 96, -70);
     const model = try arena.alloc(assets.CompactSample, duration);
     const wash = try arena.alloc([3]u16, duration);
     @memset(wash, .{ 0, 0, 0 });
     for (0..duration) |u| {
         const ui: i32 = @intCast(u);
-        caster[u] = .{ .piece = if (u > 0 and u < 96) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -70 * 4096 }, .tint = tints[u] };
         const sc = @divFloor(@min(0x1000000, @as(i32, 4096) + @as(i32, 174762) * @as(i32, @min(@max(ui - 96, 0), 128))), 4096) + 32 * @as(i32, @min(@max(ui - 320, 0), 64));
         model[u] = .{ .scale = .{ sc, sc, sc }, .noise_scale = true, .size = 0 };
     }

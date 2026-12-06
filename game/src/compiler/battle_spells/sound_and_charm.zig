@@ -22,15 +22,13 @@ pub fn scoldingProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Sc
 
     const res = try spell.analyze();
     const duration: usize = 258;
-    const tints = try source.sourceTints(spell, duration);
-    const caster = try arena.alloc(assets.CompactSample, duration);
+    const caster = try in.casterTrack(spell, duration, 256, -60);
     const head = try arena.alloc(assets.CompactSample, duration);
     const wash = try arena.alloc([3]u16, duration);
     const p1: u16 = @intCast(in.mapping[in.section.animations[4].frames[0].piece]);
 
     for (0..duration) |u| {
         const ui: i32 = @intCast(u);
-        caster[u] = .{ .piece = if (u > 0 and u < 256) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -60 * 4096 }, .tint = tints[u] };
         const grow: i32 = @min(@max(ui - 64, 0), 64);
         const flight: i32 = @min(@max(ui - 128, 0), 32);
         const half: i16 = @intCast(@divFloor((6 * 4096 + 2560 * flight) >> 12, 2));
@@ -143,7 +141,7 @@ pub fn soundProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
     const duration = end_u + 1;
     const split: usize = @intCast(res.facts.phases[4].start.? + 1);
     const stop_u: usize = @intCast(res.facts.phases[5].start.?);
-    const tints = try source.sourceTints(spell, duration);
+    const caster = try in.casterTrack(spell, duration, 96, -60);
     const cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{});
 
     const anim_id: usize = if (is_group) 2 else 1;
@@ -206,7 +204,6 @@ pub fn soundProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
         }
     }
 
-    const caster = try arena.alloc(assets.CompactSample, duration);
     const col_tr = try arena.alloc(assets.CompactSample, duration);
     const wash = try arena.alloc([3]u16, duration);
     @memset(wash, .{ 0, 0, 0 });
@@ -216,7 +213,6 @@ pub fn soundProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
     const sy_v = col_vals.get(col_keys[@backingInt(source.ColumnParam.scale_y)]).?;
     const sz_v = col_vals.get(col_keys[@backingInt(source.ColumnParam.scale_z)]).?;
     for (0..duration) |u| {
-        caster[u] = .{ .piece = if (u > 0 and u < 96) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -60 * 4096 }, .size = 4096, .tint = tints[u] };
         col_tr[u] = .{ .visible = en_v[u] != 0, .scale = .{ sx_v[u], sy_v[u], sz_v[u] } };
         swash_cols[u] = if (u > 0 and u < end_u) blk: {
             const c: u16 = @intCast(@min(u, 64) / 2);
@@ -316,13 +312,11 @@ pub fn charmProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Scene
     const image = spell.image;
     const res = try spell.analyze();
     const duration: usize = 225;
-    const tints = try source.sourceTints(spell, duration);
-    const caster = try arena.alloc(assets.CompactSample, duration);
+    const caster = try in.casterTrack(spell, duration, 96, -60);
     const glyph = try arena.alloc(assets.CompactSample, duration);
     const wash = try arena.alloc([3]u16, duration);
     for (0..duration) |u| {
         const ui: i32 = @intCast(u);
-        caster[u] = .{ .piece = if (u > 0 and u < 96) @as(u16, @intCast(in.mapping[0])) else null, .position = .{ 0, 0, -60 * 4096 }, .tint = tints[u] };
         const n: i32 = 1 + @as(i32, 64) * @as(i32, @min(@max(ui - 96, 0), 64));
         glyph[u] = .{ .piece = if (u >= 97 and u < 224) @as(u16, @intCast(in.mapping[4])) else null, .size = n, .node_angles = .{ 0, 0, n } };
         const w: u16 = if (u <= 160) @intCast(@divFloor(@as(i32, @min(u, 64)), 2)) else @intCast(@max(0, (255 * 4096 - 16320 * (ui - 160)) >> 12));
