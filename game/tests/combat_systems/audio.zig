@@ -359,9 +359,21 @@ test "a missing completion stays pending across frames and a restart" {
     try expectPendingEqual(pending, host.pendingRequest().?);
     try std.testing.expectEqual(audio_mod.Service.pending, host.serviceFor(21, 4).?);
 
-    // a restart keeps the same pending transfer and the same ledger.
     const snapshot = host.snapshot();
-    var fresh = audio_mod.Host(planner_double.Double).init(content, host.planner, .{ .available = true }, &trace, scene.sink());
+    var fresh = audio_mod.Host(planner_double.Double).init(content, planner, .{ .available = true }, &trace, scene.sink());
+    var invalid = snapshot;
+    invalid.planner.selected = 5;
+    try std.testing.expectError(error.CorruptState, fresh.restore(invalid));
+    try std.testing.expect(fresh.serviceFor(21, 4) == null);
+
+    // Even a valid pending transfer must wait if its restart trace cannot be recorded.
+    const trace_len = trace.len;
+    trace.len = trace.rows.len;
+    try std.testing.expectError(error.TraceFull, fresh.restore(snapshot));
+    try std.testing.expect(fresh.pendingRequest() == null);
+    try std.testing.expect(fresh.serviceFor(21, 4) == null);
+    trace.len = trace_len;
+
     try fresh.restore(snapshot);
     try expectPendingEqual(pending, fresh.pendingRequest().?);
     try std.testing.expectEqual(audio_mod.Service.pending, fresh.serviceFor(21, 4).?);

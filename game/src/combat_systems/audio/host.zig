@@ -203,18 +203,6 @@ pub const Classification = struct {
 
 const DeviceOp = enum { score_start, score_stop };
 
-fn planName(class: Class) []const u8 {
-    return switch (class) {
-        .stream => "stream",
-        .bank => "bank",
-        .score => "score",
-        .volume => "volume",
-        .cue_candidate => "cue_candidate",
-        .unmodeled => "unmodeled",
-        .unmapped => "unmapped",
-    };
-}
-
 fn reasonText(err: anyerror) []const u8 {
     return switch (err) {
         error.PlannerUnbound => "unbound",
@@ -314,9 +302,6 @@ pub fn Host(comptime Planner: type) type {
                 .scene = scene,
             };
             self.syncVoices();
-            self.owners.voices = self.planner.activeVoices();
-            self.sequence_voices = self.planner.activeSequenceVoices();
-            self.last_owner = null;
             return self;
         }
 
@@ -397,7 +382,7 @@ pub fn Host(comptime Planner: type) type {
         }
 
         fn emitPending(self: *Self, force: bool) !void {
-            const pending = self.currentPending();
+            const pending = self.pendingRequest();
             if (!force and pendingEql(pending, self.last_pending)) return;
             if (pending) |value| try self.tracePending(value);
             self.last_pending = pending;
@@ -409,7 +394,7 @@ pub fn Host(comptime Planner: type) type {
             self.last_owner = self.owners;
         }
 
-        fn currentPending(self: *const Self) ?events.Pending {
+        pub fn pendingRequest(self: *const Self) ?events.Pending {
             if (self.planner.pending()) |pending| return pending;
             return self.planner.pendingSequence();
         }
@@ -476,7 +461,7 @@ pub fn Host(comptime Planner: type) type {
             switch (class.class) {
                 .unmodeled, .unmapped => {
                     const disposition: Disposition = if (class.class == .unmodeled) .refused_unmodeled else .refused_unmapped;
-                    try self.traceRequest(request, class.family, planName(class.class), disposition, null);
+                    try self.traceRequest(request, class.family, @tagName(class.class), disposition, null);
                     return self.finish(request, .waived, .refused, disposition);
                 },
                 else => {},
@@ -570,7 +555,7 @@ pub fn Host(comptime Planner: type) type {
 
         fn plannerRefusal(self: *Self, request: Request, class: Classification, op: []const u8, arg: ?[]const u8, err: anyerror) !Receipt {
             if (err == error.PlannerUnbound) {
-                try self.traceRequest(request, class.family, planName(class.class), .pending, null);
+                try self.traceRequest(request, class.family, @tagName(class.class), .pending, null);
                 try self.traceCall(op, arg, "unbound");
                 switch (class.class) {
                     .bank => try self.addPendingReceipt(request, .bank, @intCast(request.command & 0xFF)),
@@ -583,7 +568,7 @@ pub fn Host(comptime Planner: type) type {
                 }
                 return .{ .service = .pending, .playback = .not_attempted, .disposition = .pending };
             }
-            try self.traceRequest(request, class.family, planName(class.class), .refused_unmapped, null);
+            try self.traceRequest(request, class.family, @tagName(class.class), .refused_unmapped, null);
             try self.traceCall(op, arg, reasonText(err));
             return self.finish(request, .waived, .refused, .refused_unmapped);
         }
@@ -740,7 +725,7 @@ pub fn Host(comptime Planner: type) type {
                 try self.refuse("audio_device_unavailable");
             }
             if (self.owners.bank) |bank| {
-                if (self.currentPending() != null) {
+                if (self.pendingRequest() != null) {
                     try self.refuse("pending_transfer_blocks_bank_close");
                 } else {
                     try self.note("bank_closed request=0x{X:0>2}", .{bank.request});
@@ -754,10 +739,6 @@ pub fn Host(comptime Planner: type) type {
                 try self.refuse("voice_release_requires_score_stop");
             }
             try self.emitOwner(true);
-        }
-
-        pub fn pendingRequest(self: *const Self) ?events.Pending {
-            return self.currentPending();
         }
 
         pub fn serviceFor(self: *const Self, batch: u64, origin: u16) ?Service {
@@ -792,15 +773,16 @@ pub fn Host(comptime Planner: type) type {
             if (state.owners.score) |cue| {
                 if (self.content.scoreRecord(cue) == null) return error.CorruptSnapshot;
             }
-            self.owners = state.owners;
-            self.requests = state.requests;
-            self.receipts = state.receipts;
-            self.pending_receipts = state.pending_receipts;
-            try self.planner.restore(state.planner);
-            self.last_pending = null;
-            self.last_owner = null;
-            self.syncVoices();
-            try self.emitPending(true);
+            var restored = self.*;
+            try restored.planner.restore(state.planner);
+            restored.owners = state.owners;
+            restored.requests = state.requests;
+            restored.receipts = state.receipts;
+            restored.pending_receipts = state.pending_receipts;
+            restored.last_owner = null;
+            restored.syncVoices();
+            try restored.emitPending(true);
+            self.* = restored;
         }
     };
 }
