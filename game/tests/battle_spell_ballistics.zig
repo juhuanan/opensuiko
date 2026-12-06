@@ -49,10 +49,6 @@ test "Explosion scale noise repeated sizes and inward line transforms remain bou
     spells[id].program.?.tracks = tracks;
     model[0].scale = @splat(65536);
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id].program = original;
-    packet = fixtures.spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/20";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "Earthquake opaque rocks bounce retain active impact positions and bound source motion" {
@@ -105,10 +101,6 @@ test "Earthquake opaque rocks bounce retain active impact positions and bound so
     objects[1] = original.objects[1];
     objects[1].particle_part = .pulse;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id].program = original;
-    packet = fixtures.spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/21";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "Thunder God radial births delayed spark rise and ignored initial delays are bounded" {
@@ -153,9 +145,6 @@ test "Thunder God radial births delayed spark rise and ignored initial delays ar
         .{ .spawn_override = .{ 134217729, 0, 0 } },
         .{ .initial_delays = false },
     });
-    packet = fixtures.spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/22";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "Final Flame ballistics retain late birth ordering and bound gravity and delay inputs" {

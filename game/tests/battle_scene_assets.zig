@@ -240,7 +240,37 @@ test "scene parser rejects bad atlas paths dimensions and unsafe program data" {
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
-test "band meshes reject missing angle samples odd segments and older schema versions" {
+test "older spell scene schemas reject programs requiring newer features" {
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
+    defer parsed.deinit();
+    const cases = [_]struct { spell: []const u8, schema: []const u8 }{
+        .{ .spell = "spell_23", .schema = "suikoden-spell-scenes/8" },
+        .{ .spell = "spell_12", .schema = "suikoden-spell-scenes/9" },
+        .{ .spell = "spell_17", .schema = "suikoden-spell-scenes/10" },
+        .{ .spell = "spell_18", .schema = "suikoden-spell-scenes/11" },
+        .{ .spell = "spell_19", .schema = "suikoden-spell-scenes/12" },
+        .{ .spell = "spell_20", .schema = "suikoden-spell-scenes/13" },
+        .{ .spell = "spell_6", .schema = "suikoden-spell-scenes/14" },
+        .{ .spell = "spell_16", .schema = "suikoden-spell-scenes/15" },
+        .{ .spell = "spell_13", .schema = "suikoden-spell-scenes/16" },
+        .{ .spell = "spell_3", .schema = "suikoden-spell-scenes/17" },
+        .{ .spell = "spell_28", .schema = "suikoden-spell-scenes/18" },
+        .{ .spell = "spell_4", .schema = "suikoden-spell-scenes/20" },
+        .{ .spell = "spell_24", .schema = "suikoden-spell-scenes/21" },
+        .{ .spell = "spell_32", .schema = "suikoden-spell-scenes/22" },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("{s} under {s}\n", .{ case.spell, case.schema });
+        var packet = spellOnlyFixture(parsed.value);
+        const index = packet.indexOf(case.spell).?;
+        packet.spells = packet.spells[index..][0..1];
+        try packet.validate(4096, 4096);
+        packet.schema = case.schema;
+        try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+    }
+}
+
+test "band meshes reject missing angle samples and odd segments" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
@@ -255,9 +285,6 @@ test "band meshes reject missing angle samples odd segments and older schema ver
         .{ .opening = &.{} },
         .{ .segments = 31 },
     });
-    packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/8";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "screen light ramps reject truncated samples depth overflow and older schemas" {
@@ -282,7 +309,7 @@ test "screen light ramps reject truncated samples depth overflow and older schem
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
-test "falling particle scenes reject invalid random ranges splash bindings and old schema" {
+test "falling particle scenes reject invalid random ranges and splash bindings" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
@@ -295,9 +322,6 @@ test "falling particle scenes reject invalid random ranges splash bindings and o
         .{ .splash_track = 0 },
         .{ .spawn_stop = original.stop },
     });
-    packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/9";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "lightning scenes validate paired children limits and endpoint reaction release" {
@@ -316,9 +340,6 @@ test "lightning scenes validate paired children limits and endpoint reaction rel
         .{ .spark_life_min = 0 },
         .{ .pulse_life = 255, .pulse_grow = 4096 },
     });
-    packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/10";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "repeating lightning requires bounded unique formation slots and timed origins" {
@@ -334,9 +355,6 @@ test "repeating lightning requires bounded unique formation slots and timed orig
         .{ .strike_radius = 0 },
     });
     packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/11";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = parsed.value.schema;
     const objects = try allocator.dupe(battle.spell_scene.Object, spell.program.?.objects);
     defer allocator.free(objects);
     spell.program.?.objects = objects;
@@ -378,9 +396,6 @@ test "arranged bolt payload bounds placements closure and target height before m
         .{ .spark_turn_step = 0 },
     });
     packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/12";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = parsed.value.schema;
     var draws = battle.systems.Draws{ .bios_state = 17 };
     try std.testing.expectError(error.InvalidSpellTargets, battle.spell_scene.Instance.begin(&packet, 0, .{ 120, 50, 0 }, .{ -128, 0, 32768 }, battle.drops.initial_camera, &draws));
     try std.testing.expectEqual(@as(usize, 0), draws.cursor);
@@ -405,9 +420,6 @@ test "contracting particles validate split image tracks and reaction gaps" {
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     spell.program.?.emitter = original;
     packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/13";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = parsed.value.schema;
     const meshes = try allocator.dupe(battle.spell_scene.Mesh, spell.program.?.meshes);
     defer allocator.free(meshes);
     spell.program.?.meshes = meshes;
@@ -467,10 +479,6 @@ test "scheduled pulse scenes reject malformed events roles and obsolete schemas"
     spells[id].program.?.objects = objects;
     objects[1].particle_part = .primary;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id] = original;
-    packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/14";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "parabolic strip parser rejects truncated edges and oversized local geometry" {
@@ -498,9 +506,6 @@ test "parabolic strip parser rejects truncated edges and oversized local geometr
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     meshes[0] = original;
     packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/15";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = parsed.value.schema;
     const paired = packet.indexOf("spell_14").?;
     const tracks = try allocator.dupe([]const battle.spell_scene.Sample, spells[paired].program.?.tracks);
     defer allocator.free(tracks);
@@ -512,7 +517,7 @@ test "parabolic strip parser rejects truncated edges and oversized local geometr
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
-test "sphere scene parser bounds pool radius and node variation and gates RGB schema" {
+test "sphere scene parser bounds pool radius and node variation" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
@@ -531,13 +536,9 @@ test "sphere scene parser bounds pool radius and node variation and gates RGB sc
     spells[id].program.?.objects = objects;
     objects[1].random_node_angle.?.draw = 100;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id] = original;
-    packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/16";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
-test "cycling sprite parser rejects stale schemas unsafe draw strides and truncated scale tracks" {
+test "cycling sprite parser rejects unsafe draw strides and truncated scale tracks" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
@@ -560,10 +561,6 @@ test "cycling sprite parser rejects stale schemas unsafe draw strides and trunca
     defer allocator.free(tracks);
     spells[id].program.?.tracks = tracks;
     tracks[0] = tracks[0][0..1];
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    spells[id] = original;
-    packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/17";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
@@ -596,10 +593,6 @@ test "falling trail parser rejects out of range history pulse roles and unsafe f
     groups[1] = original.emitters[1];
     groups[1].height_range = 0;
     try packet.validate(4096, 4096);
-    groups[1] = original.emitters[1];
-    packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/18";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "spell schema 53 computes particle extents while older packets replay their tables" {
