@@ -123,8 +123,6 @@ test "a mid-round checkpoint continues in a fresh session without drift" {
     };
     var scratch: [6]battle.Member = undefined;
     var session = try combat_session.Session.begin(entry, combat, &scratch, draws);
-    session.integration = host;
-    session.state.integration = .{ .host = host };
 
     // Ordinary menu path: confirm the intro, queue the first round, confirm it.
     try session.tick(.{ .confirm = true }, &draws);
@@ -136,7 +134,8 @@ test "a mid-round checkpoint continues in a fresh session without drift" {
     try session.tick(.{ .confirm = true }, &draws);
     var warmup: usize = 0;
     while (session.state.phase == .resolving and warmup < 7) : (warmup += 1) try session.tick(.{}, &draws);
-    const checkpoint = try session.capture(draws);
+    var checkpoint = try session.capture(draws);
+    checkpoint.state.integration = null;
     const checkpoint_cursor = draws.cursor;
 
     try tickToVictory(&session.state, &draws, 4000);
@@ -160,8 +159,8 @@ test "a mid-round checkpoint continues in a fresh session without drift" {
     };
     var scratch2: [6]battle.Member = undefined;
     var session2 = try combat_session.Session.begin(entry2, combat2, &scratch2, draws2);
-    session2.integration = host;
     try session2.restore(checkpoint, &draws2);
+    try std.testing.expect(session2.state.integration.?.host == host);
     try std.testing.expectEqual(checkpoint_cursor, draws2.cursor);
     try tickToVictory(&session2.state, &draws2, 4000);
     const resumed = try stateBytes(session2.state);

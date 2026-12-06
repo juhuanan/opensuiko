@@ -1,7 +1,6 @@
 const std = @import("std");
 const battle = @import("battle");
 const rules = @import("battle_rules");
-const battle_host = @import("battle_systems").host;
 
 // Identity strings and content remain borrowed for the whole session and result.
 pub const Entry = struct {
@@ -62,9 +61,6 @@ pub const Session = struct {
     state: battle.State,
     draws: rules.Draws,
     finished: bool = false,
-    /// The immutable packets attached to this session.  A restored
-    /// checkpoint rebinds to this host instead of the captured pointer.
-    integration: ?*const battle_host.Host = null,
 
     // scratch belongs to the caller for the lifetime of the session. The source
     // state and its party are never modified by admission or subsequent ticks.
@@ -100,7 +96,7 @@ pub const Session = struct {
         state.item_slot = 0;
         state.spell_slot = 0;
         state.startEncounter();
-        return .{ .entry = entry, .state = state, .draws = draws, .integration = if (state.integration) |value| value.host else null };
+        return .{ .entry = entry, .state = state, .draws = draws };
     }
 
     pub fn tick(self: *Session, input: battle.Input, draws: *rules.Draws) !void {
@@ -112,7 +108,7 @@ pub const Session = struct {
         // Previously the resolved-action loop could not apply spell/rune/
         // Unite commands.  An attached integration host owns those bridges, so
         // the guard now applies only to a session without one.
-        if (self.integration == null and self.state.phase == .resolving) for (self.state.actions) |maybe_action| {
+        if (self.state.integration == null and self.state.phase == .resolving) for (self.state.actions) |maybe_action| {
             if (maybe_action) |action| switch (action) {
                 .spell, .rune_attack, .unite => return error.MagicBridgeUnavailable,
                 else => {},
@@ -166,22 +162,16 @@ pub const Session = struct {
             const owned: battle.OwnedMember = .{ .member = checkpoint.members[i], .level = checkpoint.state.characterAt(i).level, .experience = checkpoint.state.characterAt(i).experience, .stats = checkpoint.state.characterAt(i).stats, .weapon_level = checkpoint.state.characterAt(i).weapon_level, .loadout = checkpoint.state.characterAt(i).loadout, .rune = checkpoint.state.characterAt(i).rune };
             try self.state.validateOwnedMember(owned);
         }
-        var playback = checkpoint.state.unite_vm;
-        if (self.state.unite_actors) |bundle| try playback.rebind(bundle);
-        const party = self.state.progress.party;
-        const content = self.state.content;
-        const spell_scenes = self.state.spell_scenes;
-        const unite_actors = self.state.unite_actors;
-        const item_rules = self.state.rules;
-        self.state = checkpoint.state;
-        self.state.spell_scenes = spell_scenes;
-        self.state.unite_actors = unite_actors;
-        self.state.unite_vm = playback;
-        self.state.content = content;
-        self.state.rules = item_rules;
-        self.state.progress.party = party;
-        self.state.integration = if (self.integration) |host| .{ .host = host } else null;
-        party.copyFrom(checkpoint.members[0..checkpoint.member_count]);
+        var restored = checkpoint.state;
+        restored.content = self.state.content;
+        restored.rules = self.state.rules;
+        restored.spell_scenes = self.state.spell_scenes;
+        restored.unite_actors = self.state.unite_actors;
+        restored.integration = self.state.integration;
+        if (restored.unite_actors) |bundle| try restored.unite_vm.rebind(bundle);
+        restored.progress.party = self.state.progress.party;
+        restored.progress.party.copyFrom(checkpoint.members[0..checkpoint.member_count]);
+        self.state = restored;
         draws.* = restored_draws;
         self.draws = restored_draws;
     }

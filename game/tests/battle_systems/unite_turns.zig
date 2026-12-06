@@ -318,7 +318,7 @@ test "imported Unite tracks preserve member clocks for either command owner" {
                 try std.testing.expectEqual(cursor, short.cursor);
                 const identity = try combat_session.fingerprint(combat);
                 const entry = combat_session.Entry{ .id = "unite-return", .receipt = "1", .content_id = "fixture", .encounter_id = combat.content.encounters[combat.encounter].id, .content_fingerprint = &identity };
-                const session = combat_session.Session{ .entry = entry, .state = combat, .draws = draws, .integration = host };
+                const session = combat_session.Session{ .entry = entry, .state = combat, .draws = draws };
                 const checkpoint = try session.capture(draws);
                 var replay_members: [6]battle.Member = undefined;
                 var resumed = try combat_session.Session.begin(entry, combat, &replay_members, draws);

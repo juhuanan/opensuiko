@@ -493,7 +493,7 @@ test "native Unite dispatch holds selection0 and samples the first actor pass on
             if (age == 40 and variant == 0) {
                 var identity = try combat_session.fingerprint(combat);
                 const entry = combat_session.Entry{ .id = "live-unite", .receipt = "1", .content_id = "fixture", .encounter_id = combat.content.encounters[combat.encounter].id, .content_fingerprint = &identity };
-                var session = combat_session.Session{ .entry = entry, .state = combat, .draws = draws, .integration = host };
+                var session = combat_session.Session{ .entry = entry, .state = combat, .draws = draws };
                 const checkpoint = try session.capture(draws);
                 session.state.unite_actors = &rebound.value;
                 try session.restore(checkpoint, &draws);
