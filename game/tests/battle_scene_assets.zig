@@ -4,6 +4,13 @@ const allocator = std.testing.allocator;
 const battle_fixtures = @import("battle_fixtures.zig");
 const spellOnlyFixture = battle_fixtures.spellOnlyFixture;
 
+// Bind a writable slice to the packet while preserving the parsed reference data.
+fn editSlice(parsed: battle.spell_scene.ParsedPacket, field: anytype) ![]@TypeOf(field.*[0]) {
+    const copy = try parsed.arena.allocator().dupe(@TypeOf(field.*[0]), field.*);
+    field.* = copy;
+    return copy;
+}
+
 test "Buddha generic clip flags and schema reject missing or unsafe art" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.json"));
     defer parsed.deinit();
@@ -68,18 +75,14 @@ test "legacy spell scene schemas reject newer art and omit its fields from seria
             try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
             packet.unite_impacts = packet.unite_impacts[0..3];
         }
-        const reactions = try allocator.dupe(battle.spell_scene.UniteReaction, packet.unite_reactions);
-        defer allocator.free(reactions);
+        const reactions = try editSlice(parsed, &packet.unite_reactions);
         for (reactions) |*reaction| {
             if (case.version == 38) reaction.retain_lock = false;
             reaction.palette_cycle = null;
             if (reaction.record == 27 or reaction.record == 30) reaction.* = .{ .record = reaction.record, .variant = reaction.variant, .duration = reaction.duration, .blocker = "legacy", .poses = &.{}, .white = &.{}, .offsets = &.{}, .motions = &.{}, .impacts = &.{} };
         }
-        packet.unite_reactions = reactions;
-        const hurt = try allocator.dupe(battle.spell_scene.HurtPose, packet.hurt_poses);
-        defer allocator.free(hurt);
+        const hurt = try editSlice(parsed, &packet.hurt_poses);
         for (hurt) |*pose| pose.idle_flash = null;
-        packet.hurt_poses = hurt;
         try packet.validate(4096, 4096);
         const bytes = try std.json.Stringify.valueAlloc(allocator, packet, .{});
         defer allocator.free(bytes);
@@ -91,9 +94,7 @@ test "physical white poses reject invalid entries and duplicate ids" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
-    const poses = try allocator.dupe(@TypeOf(packet.physical_white_poses[0]), packet.physical_white_poses);
-    defer allocator.free(poses);
-    packet.physical_white_poses = poses;
+    const poses = try editSlice(parsed, &packet.physical_white_poses);
     poses[0].entry = @intCast(packet.entries.len);
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     poses[0] = parsed.value.physical_white_poses[0];
@@ -245,9 +246,7 @@ test "scene parser rejects bad atlas paths dimensions and unsafe program data" {
     packet.hurt_poses = &hurt;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     packet = parsed.value;
-    const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
-    defer allocator.free(spells);
-    packet.spells = spells;
+    const spells = try editSlice(parsed, &packet.spells);
     spells[0].program.?.initial_draws = 129;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     spells[0] = parsed.value.spells[0];
@@ -294,12 +293,8 @@ test "band meshes reject missing angle samples and odd segments" {
     defer parsed.deinit();
     var packet = parsed.value;
     const index = packet.indexOf("spell_23").?;
-    const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
-    defer allocator.free(spells);
-    packet.spells = spells;
-    const meshes = try allocator.dupe(battle.spell_scene.Mesh, spells[index].program.?.meshes);
-    defer allocator.free(meshes);
-    spells[index].program.?.meshes = meshes;
+    const spells = try editSlice(parsed, &packet.spells);
+    const meshes = try editSlice(parsed, &spells[index].program.?.meshes);
     try battle_fixtures.expectInvalidSpellVariants(&packet, &meshes[1], .{
         .{ .opening = &.{} },
         .{ .segments = 31 },
@@ -374,9 +369,7 @@ test "repeating lightning requires bounded unique formation slots and timed orig
         .{ .strike_radius = 0 },
     });
     packet = spellOnlyFixture(packet);
-    const objects = try allocator.dupe(battle.spell_scene.Object, spell.program.?.objects);
-    defer allocator.free(objects);
-    spell.program.?.objects = objects;
+    const objects = try editSlice(parsed, &spell.program.?.objects);
     const until = objects[6].origin_until;
     objects[6].origin_until = spell.program.?.duration + 1;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
@@ -439,9 +432,7 @@ test "contracting particles validate split image tracks and reaction gaps" {
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     spell.program.?.emitter = original;
     packet = spellOnlyFixture(packet);
-    const meshes = try allocator.dupe(battle.spell_scene.Mesh, spell.program.?.meshes);
-    defer allocator.free(meshes);
-    spell.program.?.meshes = meshes;
+    const meshes = try editSlice(parsed, &spell.program.?.meshes);
     meshes[1].angles[2] = 1048577;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     meshes[1].angles[2] = 2048;
@@ -449,9 +440,7 @@ test "contracting particles validate split image tracks and reaction gaps" {
     spell.program.?.reaction.?.active_samples = &.{true};
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     spell.program.?.reaction = reaction;
-    const objects = try allocator.dupe(battle.spell_scene.Object, spell.program.?.objects);
-    defer allocator.free(objects);
-    spell.program.?.objects = objects;
+    const objects = try editSlice(parsed, &spell.program.?.objects);
     const piece_track = objects[8].piece_track;
     objects[8].piece_track = @intCast(spell.program.?.tracks.len);
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
@@ -479,9 +468,7 @@ test "scheduled pulse scenes reject malformed events roles and obsolete schemas"
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
-    const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
-    defer allocator.free(spells);
-    packet.spells = spells;
+    const spells = try editSlice(parsed, &packet.spells);
     const id = packet.indexOf("spell_6").?;
     const original = spells[id];
     var events = [_]battle.spell_scene.PulseSpawn{original.program.?.emitter.?.pulse_spawns[0]};
@@ -493,9 +480,7 @@ test "scheduled pulse scenes reject malformed events roles and obsolete schemas"
     spells[id].program.?.emitter.?.height_range = 0;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     spells[id] = original;
-    const objects = try allocator.dupe(battle.spell_scene.Object, original.program.?.objects);
-    defer allocator.free(objects);
-    spells[id].program.?.objects = objects;
+    const objects = try editSlice(parsed, &spells[id].program.?.objects);
     objects[1].particle_part = .primary;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
@@ -504,34 +489,22 @@ test "parabolic strip parser rejects truncated edges and oversized local geometr
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
-    const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
-    defer allocator.free(spells);
-    packet.spells = spells;
+    const spells = try editSlice(parsed, &packet.spells);
     const id = packet.indexOf("spell_16").?;
-    const meshes = try allocator.dupe(battle.spell_scene.Mesh, spells[id].program.?.meshes);
-    defer allocator.free(meshes);
-    spells[id].program.?.meshes = meshes;
+    const meshes = try editSlice(parsed, &spells[id].program.?.meshes);
     const original = meshes[0];
     meshes[0].strip_edges = original.strip_edges[0..2];
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     meshes[0] = original;
-    const samples = try allocator.dupe([]const [2][3]i16, original.strip_edges);
-    defer allocator.free(samples);
-    const vertices = try allocator.dupe([2][3]i16, samples[0]);
-    defer allocator.free(vertices);
-    samples[0] = vertices;
-    meshes[0].strip_edges = samples;
+    const samples = try editSlice(parsed, &meshes[0].strip_edges);
+    const vertices = try editSlice(parsed, &samples[0]);
     vertices[0][0][0] = 4097;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     meshes[0] = original;
     packet = spellOnlyFixture(packet);
     const paired = packet.indexOf("spell_14").?;
-    const tracks = try allocator.dupe([]const battle.spell_scene.Sample, spells[paired].program.?.tracks);
-    defer allocator.free(tracks);
-    const samples2 = try allocator.dupe(battle.spell_scene.Sample, tracks[1]);
-    defer allocator.free(samples2);
-    tracks[1] = samples2;
-    spells[paired].program.?.tracks = tracks;
+    const tracks = try editSlice(parsed, &spells[paired].program.?.tracks);
+    const samples2 = try editSlice(parsed, &tracks[1]);
     samples2[145].target_weight[0] = 32769;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
@@ -540,19 +513,14 @@ test "sphere scene parser bounds pool radius and node variation" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
-    const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
-    defer allocator.free(spells);
-    packet.spells = spells;
+    const spells = try editSlice(parsed, &packet.spells);
     const id = packet.indexOf("spell_13").?;
-    const original = spells[id];
     try packet.validate(4096, 4096);
     try battle_fixtures.expectInvalidSpellVariants(&packet, &spells[id].program.?.emitter.?, .{
         .{ .count = 51 },
         .{ .radius = 201 },
     });
-    const objects = try allocator.dupe(battle.spell_scene.Object, original.program.?.objects);
-    defer allocator.free(objects);
-    spells[id].program.?.objects = objects;
+    const objects = try editSlice(parsed, &spells[id].program.?.objects);
     objects[1].random_node_angle.?.draw = 100;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
@@ -561,9 +529,7 @@ test "cycling sprite parser rejects unsafe draw strides and truncated scale trac
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
-    const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
-    defer allocator.free(spells);
-    packet.spells = spells;
+    const spells = try editSlice(parsed, &packet.spells);
     const id = packet.indexOf("spell_3").?;
     const original = spells[id];
     for ([_]u8{ 0, 9, 255 }) |stride| {
@@ -576,9 +542,7 @@ test "cycling sprite parser rejects unsafe draw strides and truncated scale trac
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     spells[id] = original;
     spells[id].program.?.emitter.?.scale_track = 0;
-    const tracks = try allocator.dupe([]const battle.spell_scene.Sample, original.program.?.tracks);
-    defer allocator.free(tracks);
-    spells[id].program.?.tracks = tracks;
+    const tracks = try editSlice(parsed, &spells[id].program.?.tracks);
     tracks[0] = tracks[0][0..1];
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
@@ -587,29 +551,14 @@ test "falling trail parser rejects out of range history pulse roles and unsafe f
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
-    const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
-    defer allocator.free(spells);
-    packet.spells = spells;
+    const spells = try editSlice(parsed, &packet.spells);
     const id = packet.indexOf("spell_28").?;
-    const original = spells[id].program.?;
-    const groups = try allocator.dupe(battle.spell_scene.Emitter, original.emitters);
-    defer allocator.free(groups);
-    const objects = try allocator.dupe(battle.spell_scene.Object, original.objects);
-    defer allocator.free(objects);
-    spells[id].program.?.emitters = groups;
-    spells[id].program.?.objects = objects;
-    groups[0].trail_count = 11;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    groups[0] = original.emitters[0];
-    objects[5].trail_index = 10;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    objects[5] = original.objects[5];
-    objects[49].particle_part = .pulse;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    objects[49] = original.objects[49];
-    groups[1].focus_kick = 129;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    groups[1] = original.emitters[1];
+    const groups = try editSlice(parsed, &spells[id].program.?.emitters);
+    const objects = try editSlice(parsed, &spells[id].program.?.objects);
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &groups[0], .{.{ .trail_count = 11 }});
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &objects[5], .{.{ .trail_index = 10 }});
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &objects[49], .{.{ .particle_part = .pulse }});
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &groups[1], .{.{ .focus_kick = 129 }});
     groups[1].height_range = 0;
     try packet.validate(4096, 4096);
 }
