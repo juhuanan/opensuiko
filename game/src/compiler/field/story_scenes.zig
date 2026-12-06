@@ -753,11 +753,8 @@ pub fn keyakiInnSource(data: []const u8, entities: []const region.Entity) bool {
     return true;
 }
 
-pub fn laterCastleSelector(data: []const u8, index: u8) bool {
-    if (index != 44) return false;
-    const root = (pointerAt(data, 0) catch return false) orelse return false;
-    const imports = (pointerAt(data, root + 16) catch return false) orelse return false;
-    const callback = (pointerAt(data, imports + 44 * 4) catch return false) orelse return false;
+pub fn partySelectorCallback(data: []const u8, index: u8) bool {
+    const callback = (graphCallback(data, index) catch return false) orelse return false;
     return callbackWords(data, callback + 0x18, &.{ 0xAC820498, 0x8C621BC4, 0, 0x8C420048, 0, 0x0040F809, 0x3404005C });
 }
 

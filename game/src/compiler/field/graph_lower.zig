@@ -90,7 +90,7 @@ const graphCounterReturn = story_scenes.graphCounterReturn;
 const graphHeroChoiceCallback = story_scenes.graphHeroChoiceCallback;
 const graphOverlayFacility = story_scenes.graphOverlayFacility;
 const graphRelocationBody = story_scenes.graphRelocationBody;
-const laterCastleSelector = story_scenes.laterCastleSelector;
+const partySelectorCallback = story_scenes.partySelectorCallback;
 const pairedPlacement = story_scenes.pairedPlacement;
 const partyMember = story_scenes.partyMember;
 
@@ -2017,7 +2017,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 if (founding_council) {
                     if (index == 29 and std.mem.eql(u8, args, &.{ 0x80, 3 })) continue;
                     if ((row.pc == 0x3FE8B or row.pc == 0x3FEB5) and std.mem.eql(u8, args, &.{ 0xFF, 44 }) and
-                        (try graphCallback(data, 44)) == 0x371C and laterCastleSelector(data, 44))
+                        (try graphCallback(data, 44)) == 0x371C and partySelectorCallback(data, 44))
                     {
                         try cmds.append(allocator, command(.party_select));
                         continue;
@@ -2025,7 +2025,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 }
                 if (room_graph.has(.later_castle) and std.mem.eql(u8, args, &.{ 0xFF, 0x2C }) and
                     row.pc >= 8 and std.mem.eql(u8, data[row.pc - 8 .. row.pc], &.{ 0x18, 0x46, 0x2F, 0x82, 0xFC, 0x29, 44, 2 }) and
-                    laterCastleSelector(data, args[1]) and std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x29, 44, 2 }))
+                    partySelectorCallback(data, args[1]) and std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x29, 44, 2 }))
                 {
                     try cmds.append(allocator, command(.party_select));
                     continue;
@@ -2033,6 +2033,12 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 if (room_graph.has(.later_castle) and
                     (std.mem.eql(u8, args, &.{ 0x80, 3 }) or std.mem.eql(u8, args, &.{ 0x80, 0x2E }) or std.mem.eql(u8, args, &.{ 0xFF, 0x2C })) and
                     std.mem.startsWith(u8, data[instruction.end..], &.{0xFD})) continue;
+                // The optional selector ends this choice arm. The field program retains
+                // the choice and its two exits while the overlay owns the selector.
+                if (!options.allow_teleport and args[0] == 0xFF and i > 0 and
+                    graph.instructions[i - 1].end == row.pc and graph.instructions[i - 1].row.op == 0x2F and
+                    std.mem.eql(u8, graph.instructions[i - 1].row.operands, &.{ 0x82, 0xFC }) and
+                    std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0xFD }) and partySelectorCallback(data, args[1])) continue;
                 if (room_graph.has(.capital_departure) and std.mem.eql(u8, args, &.{ 0xFF, 3 }) and
                     std.mem.startsWith(u8, data[instruction.end..], &.{0xFD})) continue;
                 if (room_graph.has(.harbor_briefing) and !motion.?.interaction and

@@ -38,7 +38,6 @@ pub const Scene = enum {
     soniere_escape,
     scouting_battle,
     scouting_party,
-    scouting_order,
     dragon_grass,
     fortress_search,
     fortress_search_reply,
@@ -50,7 +49,6 @@ pub const Scene = enum {
     lorimar_gate,
     lorimar_reply,
     lorimar_recruit,
-    lorimar_followup,
     warriors_hix,
     warriors_tengaar,
     warriors_return,
@@ -150,7 +148,6 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 9, 0xC4, 4, 0x10, 9, 61 }, 0x48E, "ef6d38936e2f2041d38403fb6c2b4d3a955f9c2cfeab605277bb21083a3bc3bd")) return .soniere_escape;
     if (matches(raw, &.{ 9, 0xC6, 4, 0x11, 0, 1 }, 0x63, "baa956700ca80eff77fbe69261c316d473e8373296067e556f3a4c714db40820")) return .scouting_battle;
     if (matches(raw, &.{ 9, 0xC6, 8, 0x0B, 0, 0x12, 0, 35 }, 0x2B6, "4f7cc99f52051b01b4917be79e5c0bc1ea1c1255f29c1812fa4f0632167a825c")) return .scouting_party;
-    if (matches(raw, &.{ 9, 0xC6, 0x10, 0x0B, 3 }, 0x2B, "fd8fecb01f961782b38d02656fd5400980f06332358ea695ab268425a70aa284")) return .scouting_order;
     if (matches(raw, &.{ 9, 0xD1, 2, 0x10, 30, 43, 0x10, 26, 43 }, 0x3E6, "496ec206edee5d1bb573adabe4da269b60e8f1fc14f06a8a8e7adb6fc274b96a")) return .dragon_grass;
     if (std.mem.startsWith(u8, raw, &.{ 9, 0xD0, 2, 0x10 }) and raw.len >= 0x1AB) {
         const digest = identity.sha256Hex(raw[0..0x1AB]);
@@ -173,7 +170,6 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 9, 0xCA, 1, 0x10 }, 0x224, "9b0af482f7d53e3e906dbdf1af95d21af90997e53b54c1ba74c73d29178c6b96")) return .lorimar_gate;
     if (matches(raw, &.{ 9, 0xCA, 2, 0x10 }, 0xF7, "cecf3d1987ad90c49a0fb1dd39e0bf9b1e11a037953d42b42c8c73d77d86e0ea")) return .lorimar_reply;
     if (matches(raw, &.{ 0x10, 35, 55, 0x11, 0x80, 3 }, 0x8A, "2586e5a442880b04ada6cef7e9b04aa4ddfd93f682527d4c037072b5dab7e4cf")) return .lorimar_recruit;
-    if (matches(raw, &.{ 9, 0xCA, 8 }, 0x1F, "a5f756b12e79a9e165560cf72d37d85a6f2216bc3b0a432a2937a033c823d9f8")) return .lorimar_followup;
     if (matches(raw, &.{ 9, 0xCE, 1, 0x42, 22 }, 0x4B2, "fc0a1ed03aec9a7f04758f2677bd06249eafdc48edd56c222b283bbbb23a6db3")) return .warriors_hix;
     if (matches(raw, &.{ 0x41, 0x53, 9, 0xCE, 4 }, 0x218, "37986f2b5b77cf0bc8e238ee447acb80e6eb97a635b5516ae61e93925187414e")) return .warriors_tengaar;
     if (std.mem.startsWith(u8, raw, &.{ 0x29, 0xCE, 0x20, 9, 0xDD, 0x80, 0x41, 0x18, 0x42, 0x14, 3, 0xFC, 2, 1, 31, 58, 0xFD })) return .warriors_return;
@@ -297,8 +293,7 @@ pub fn sourceOnly(scene: Scene, instruction: region.FieldInstruction) bool {
             .warriors_hix => args[0] != 5 and args[0] != 6,
             else => warriorsProjection(scene) or fortressProjection(scene),
         },
-        0x43 => scene == .lorimar_followup or
-            ((scene == .scouting_order or scene == .qlon_orders) and std.mem.eql(u8, args, &.{ 0xFF, 3 })),
+        0x43 => scene == .qlon_orders and std.mem.eql(u8, args, &.{ 0xFF, 3 }),
         0x47 => scene == .fortress_flight and std.mem.eql(u8, args, &.{ 0xFF, 9 }),
         0x4C => scene == .late_village_reply and args[0] == 2,
         0x1F, 0x4A => scene == .seek_farewell or scene == .kouan_rescue or
