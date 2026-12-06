@@ -119,6 +119,7 @@ pub const RoomGraph = struct {
         toran_departure,
         dragon_return,
         milich_town,
+        soniere_escape,
         placed_fade_recruit,
         seifu,
         vz1_delay_only,

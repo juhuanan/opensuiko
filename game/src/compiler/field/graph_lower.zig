@@ -1961,11 +1961,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 if (callback_scene == .lorimar_gate and std.mem.eql(u8, args, &.{ 0xFE, 1, 42, 11 }) and
                     std.mem.startsWith(u8, data[instruction.end..], &.{ 0x0F, 0 }))
                 {
-                    for ([_]CommandKind{ .scenery_restore, .scenery_stage }, 0..) |kind, slot| {
-                        var update = command(kind);
-                        update.set(.scenery_object, @intCast(1 - @as(i64, @intCast(slot))));
-                        try cmds.append(allocator, update);
-                    }
+                    try story_scenes.appendSceneryPair(allocator, &cmds, .{ args[1], data[instruction.end + 1] });
                     continue;
                 }
                 if (room_graph.relocation) |relocation| {

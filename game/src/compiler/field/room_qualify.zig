@@ -1774,6 +1774,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     }
     spec.graph.features = .init(.{
         .milich_town = milich_town,
+        .soniere_escape = soniere_escape,
         .scenery = graph_scenery,
         .customization = customization,
         .teleport = teleport,

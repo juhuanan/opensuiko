@@ -1221,29 +1221,23 @@ pub fn appendSoniereEscape(allocator: std.mem.Allocator, graph: region.FieldGrap
     if (count != 3) return error.UnsupportedScript;
 }
 
-pub fn appendSoniereGate(allocator: std.mem.Allocator, data: []const u8, section: usize, graph: region.FieldGraph, opening: bool, cmds: *CommandList) !void {
-    if (!opening) try appendHeroAlignment(allocator, cmds, .{ .x = 72, .y = 456 });
+fn appendSoniereGate(allocator: std.mem.Allocator, data: []const u8, section: usize, graph: region.FieldGraph, cmds: *CommandList) !void {
+    const flag = graph.instructions[0].row;
+    if (flag.op == 0x29) try appendHeroAlignment(allocator, cmds, .{ .x = 72, .y = 456 });
     try cmds.append(allocator, command(.continue_tick));
-    var write = command(if (opening) .story_or else .story_andnot);
-    write.set(.flag, try storyFlagTyped(allocator, 0xC4, 8));
-    try cmds.append(allocator, write);
-    const scenery = try readU16(data, section + 0x24);
-    const table = (try pointerAt(data, section + 0x28)) orelse return error.UnsupportedScript;
-    if (scenery < 4 or scenery > (data.len - table) / 5) return error.UnsupportedScript;
+    try cmds.append(allocator, try common_mod.storyFlagCommand(allocator, flag));
     var count: usize = 0;
-    for (graph.instructions) |instruction| {
-        if (instruction.row.op != 0x40) continue;
-        const args = instruction.row.operands;
-        if (args.len != 4 or args[0] != 0xFE or args[1] >= scenery or !std.mem.startsWith(u8, data[instruction.end..], &.{0x0F})) return error.UnsupportedScript;
-        const hidden = data[instruction.end + 1];
-        if (hidden >= scenery or hidden == args[1]) return error.UnsupportedScript;
-        for ([_]u8{ args[1], hidden }, [_]CommandKind{ .scenery_restore, .scenery_stage }) |slot, kind| {
-            if (!std.mem.eql(u8, data[table + 5 * @as(usize, slot) ..][0..2], args[2..4])) return error.UnsupportedScript;
-            var update = command(kind);
-            update.set(.scenery_object, @intCast(slot));
-            try cmds.append(allocator, update);
+    for (graph.instructions[1..], 1..) |instruction, i| {
+        switch (instruction.row.op) {
+            0x40 => {
+                const pair = (try prisonDoorPair(data, section, instruction.row.pc)) orelse return error.UnsupportedScript;
+                try appendSceneryPair(allocator, cmds, pair);
+                count += 1;
+            },
+            0x0F => if (graph.instructions[i - 1].row.op != 0x40 or graph.instructions[i - 1].end != instruction.row.pc) return error.UnsupportedScript,
+            0x0A, 0x10, 0x11, 0x41, 0xFD => {},
+            else => return error.UnsupportedScript,
         }
-        count += 1;
     }
     if (count != 2) return error.UnsupportedScript;
     try cmds.append(allocator, command(.yield_tick));
@@ -2101,14 +2095,17 @@ pub fn compileStoryOverride(allocator: std.mem.Allocator, data: []const u8, room
         try recap.append(allocator, command(.end_stream));
         return try finishChoiceProgram(allocator, id, index, .interaction, conditions, selection, recap, &recap_anchors);
     }
-    if (callback_scene == .soniere_escape or callback_scene == .soniere_open or callback_scene == .soniere_close) {
+    const flag = graph.instructions[0].row;
+    const prison_gate = ctx.room.has(.soniere_escape) and (flag.op == 9 or flag.op == 0x29) and
+        std.mem.eql(u8, flag.operands, &.{ 0xC4, 8 });
+    if (callback_scene == .soniere_escape or prison_gate) {
         if (ctx.interaction) return error.UnsupportedScript;
         var projected: CommandList = .empty;
         var projected_anchors: DialogueAnchors = .empty;
         if (callback_scene == .soniere_escape) {
             try authoredDialogue(allocator, dialogue, room, id, &.{ "Gremio stays to hold the door.", "You lead Liukan to safety." }, false, &projected, &projected_anchors);
             try appendSoniereEscape(allocator, graph, ctx.room.handoffs, &projected);
-        } else try appendSoniereGate(allocator, data, ctx.section, graph, callback_scene == .soniere_open, &projected);
+        } else try appendSoniereGate(allocator, data, ctx.section, graph, &projected);
         return try finishChoiceProgram(allocator, id, index, .none, conditions, selection, projected, &projected_anchors);
     }
     if (callback_scene == .scouting_party) {
@@ -2181,14 +2178,15 @@ pub fn lowerCastleRelocation(allocator: std.mem.Allocator, data: []const u8, roo
     };
 }
 
+pub fn appendSceneryPair(allocator: std.mem.Allocator, cmds: *CommandList, pair: [2]u8) !void {
+    try cmds.append(allocator, .from(.{ .kind = .scenery_restore, .scenery_object = pair[0] }));
+    try cmds.append(allocator, .from(.{ .kind = .scenery_stage, .scenery_object = pair[1] }));
+}
+
 pub fn lowerPrisonDoor(allocator: std.mem.Allocator, data: []const u8, section: usize, row: region.EventRow, cmds: *CommandList) !bool {
     if (row.op == 0x40) {
         const pair = (try prisonDoorPair(data, section, row.pc)) orelse return error.UnsupportedScript;
-        for (pair, [_]CommandKind{ .scenery_restore, .scenery_stage }) |slot, kind| {
-            var update = command(kind);
-            update.set(.scenery_object, @intCast(slot));
-            try cmds.append(allocator, update);
-        }
+        try appendSceneryPair(allocator, cmds, pair);
         return true;
     }
     if (row.op == 0x0F and row.pc >= 5 and try prisonDoorPair(data, section, row.pc - 5) != null) return true;

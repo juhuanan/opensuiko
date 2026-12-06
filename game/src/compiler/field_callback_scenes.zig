@@ -36,8 +36,6 @@ pub const Scene = enum {
     siege_choice,
     siege_departure,
     soniere_escape,
-    soniere_open,
-    soniere_close,
     scouting_battle,
     scouting_party,
     scouting_order,
@@ -153,8 +151,6 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 9, 0xD3, 8, 0x10, 22, 55 }, 0xBA, "e99e33f031de2998f298114b18568d3f71afc3f1553d1929e0089d78d0cafa84")) return .siege_choice;
     if (matches(raw, &.{ 9, 0xD3, 0x40, 0x32, 5, 3 }, 0x1C2, "3be8bc12b28216afb65a550f9a9e683646acecf5d89e32890f0993c181f88b32")) return .siege_departure;
     if (matches(raw, &.{ 9, 0xC4, 4, 0x10, 9, 61 }, 0x48E, "ef6d38936e2f2041d38403fb6c2b4d3a955f9c2cfeab605277bb21083a3bc3bd")) return .soniere_escape;
-    if (std.mem.startsWith(u8, raw, &.{ 9, 0xC4, 8, 0x10, 13, 58, 0x11, 0x80, 1, 0x40, 0xFE, 1, 14, 56, 0x0F, 0, 0x0A, 10, 0x41, 0xA6, 0x40, 0xFE, 3, 4, 48, 0x0F, 2, 0x10, 9, 57, 0xFD })) return .soniere_open;
-    if (std.mem.startsWith(u8, raw, &.{ 0x29, 0xC4, 8, 0x10, 10, 58, 0x10, 13, 58, 0x11, 0x80, 1, 0x40, 0xFE, 0, 14, 56, 0x0F, 1, 0x0A, 10, 0x41, 0xA6, 0x40, 0xFE, 2, 4, 48, 0x0F, 3, 0x0A, 5, 0xFD })) return .soniere_close;
     if (matches(raw, &.{ 9, 0xC6, 4, 0x11, 0, 1 }, 0x63, "baa956700ca80eff77fbe69261c316d473e8373296067e556f3a4c714db40820")) return .scouting_battle;
     if (matches(raw, &.{ 9, 0xC6, 8, 0x0B, 0, 0x12, 0, 35 }, 0x2B6, "4f7cc99f52051b01b4917be79e5c0bc1ea1c1255f29c1812fa4f0632167a825c")) return .scouting_party;
     if (matches(raw, &.{ 9, 0xC6, 0x10, 0x0B, 3 }, 0x2B, "fd8fecb01f961782b38d02656fd5400980f06332358ea695ab268425a70aa284")) return .scouting_order;
