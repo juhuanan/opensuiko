@@ -4,32 +4,13 @@ const battle = h.battle;
 const status = @import("battle_status");
 const allocator = h.allocator;
 
-test "Item status art validates the source burst and omits it from legacy packets" {
+test "Item status art validates the source burst" {
     const parsed = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     try std.testing.expectEqual(@as(usize, 2), packet.needle_burst.len);
-    var bad = packet;
-    bad.schema = "suikoden-spell-scenes/42";
-    try std.testing.expectError(error.InvalidSpellScenes, bad.validate(4096, 4096));
-    bad.needle_burst = &.{};
-    const reactions = try allocator.dupe(battle.spell_scene.UniteReaction, packet.unite_reactions);
-    defer allocator.free(reactions);
-    for (reactions) |*reaction| {
-        reaction.palette_cycle = null;
-        if (reaction.record == 27 or reaction.record == 30) reaction.* = .{ .record = reaction.record, .variant = reaction.variant, .duration = reaction.duration, .blocker = "legacy", .poses = &.{}, .white = &.{}, .offsets = &.{}, .motions = &.{}, .impacts = &.{} };
-    }
-    bad.unite_reactions = reactions;
-    const hurt = try allocator.dupe(battle.spell_scene.HurtPose, packet.hurt_poses);
-    defer allocator.free(hurt);
-    for (hurt) |*pose| pose.idle_flash = null;
-    bad.hurt_poses = hurt;
-    try bad.validate(4096, 4096);
-    const bytes = try std.json.Stringify.valueAlloc(allocator, bad, .{});
-    defer allocator.free(bytes);
-    try std.testing.expect(std.mem.indexOf(u8, bytes, "needle_burst") == null);
     var frames = [_]@TypeOf(packet.needle_burst[0]){ packet.needle_burst[0], packet.needle_burst[1] };
-    bad = packet;
+    var bad = packet;
     bad.needle_burst = &frames;
     frames[1].ticks = 5;
     try std.testing.expectError(error.InvalidSpellScenes, bad.validate(4096, 4096));

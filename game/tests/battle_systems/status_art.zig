@@ -18,39 +18,16 @@ fn allStatuses(state: *battle.State) void {
     }
 }
 
-test "Status art schema41 validates clips anchors and legacy omission" {
+test "Status art validates clips and anchors" {
     const parsed = try load();
     defer parsed.deinit();
     const packet = parsed.value;
     try std.testing.expectEqual(@as(usize, 8), packet.status_icons.len);
     try std.testing.expectEqual(@as(usize, 78), packet.status_anchors.len);
-    var bad = packet;
-    bad.schema = "suikoden-spell-scenes/40";
-    try std.testing.expectError(error.InvalidSpellScenes, bad.validate(4096, 4096));
-    bad.status_icons = &.{};
-    bad.status_anchors = &.{};
-    bad.enemy_magic_art = null;
-    bad.needle_burst = &.{};
-    const reactions = try allocator.dupe(battle.spell_scene.UniteReaction, packet.unite_reactions);
-    defer allocator.free(reactions);
-    for (reactions) |*reaction| {
-        reaction.palette_cycle = null;
-        if (reaction.record == 27 or reaction.record == 30) reaction.* = .{ .record = reaction.record, .variant = reaction.variant, .duration = reaction.duration, .blocker = "legacy", .poses = &.{}, .white = &.{}, .offsets = &.{}, .motions = &.{}, .impacts = &.{} };
-    }
-    bad.unite_reactions = reactions;
-    const hurt = try allocator.dupe(battle.spell_scene.HurtPose, packet.hurt_poses);
-    defer allocator.free(hurt);
-    for (hurt) |*pose| pose.idle_flash = null;
-    bad.hurt_poses = hurt;
-    try bad.validate(4096, 4096);
-    const bytes = try std.json.Stringify.valueAlloc(allocator, bad, .{});
-    defer allocator.free(bytes);
-    try std.testing.expect(std.mem.indexOf(u8, bytes, "status_icons") == null);
-    try std.testing.expect(std.mem.indexOf(u8, bytes, "status_anchors") == null);
     var icons: [8]battle.spell_scene.StatusIcon = undefined;
     @memcpy(&icons, packet.status_icons);
     icons[1].status = icons[0].status;
-    bad = packet;
+    var bad = packet;
     bad.status_icons = &icons;
     try std.testing.expectError(error.InvalidSpellScenes, bad.validate(4096, 4096));
     var anchors: [78]battle.spell_scene.StatusAnchors = undefined;

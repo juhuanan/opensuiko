@@ -292,88 +292,66 @@ test "status classes keep independent ailments, durations and one-time expiry" {
     try std.testing.expectEqual(@as(u16, 100 / data.poison_divisor), third.poison_damage);
 }
 
-test "coordinator protects, defers knockout and fires the ward return once" {
-    const hero = partyMember(8, 1, 24, 10);
-    const gremio = partyMember(2, 2, 40, 40);
-    const enemy = enemyMember(9, 8, 100);
-    var party = [_]interaction.Combatant{ hero, gremio, enemy };
-    var draws = battle_rules.Draws{ .values = &.{} };
-    var coordinator_state = coordinator.Coordinator.init(&party, &draws);
-    const impact: u16 = 10;
-    const protector_release = impact + data.common_hurt_duration - 1;
-    const ward_start = protector_release + 1;
-    const ward_end = ward_start + data.ward_return_duration;
-    _ = try coordinator_state.begin(.{
-        .id = 1,
-        .owner = 2,
-        .target = 0,
-        .protector = 1,
-        .branch = .protected,
-        .impact = impact,
-        .target_release = ward_end,
-        .owner_release = 90,
-        .protector_release = protector_release,
-        .ward_return_start = ward_start,
-        .ward_return_end = ward_end,
-        .amount = 100,
-    });
-    try coordinator_state.advance(impact);
-    try std.testing.expectEqual(@as(u16, 0), party[1].hp);
-    try std.testing.expect(party[1].active);
-    try std.testing.expectEqual(@as(u16, 24), party[0].hp);
-    coordinator_state.clearEvents();
-    try coordinator_state.advance(ward_end);
-    var ward_returns: usize = 0;
-    var protector_releases: usize = 0;
-    for (coordinator_state.eventSlice()) |event| {
-        if (event.tag == .ward_return) ward_returns += 1;
-        if (event.tag == .protector_release) {
-            protector_releases += 1;
-            try std.testing.expect(event.knocked_out);
-        }
-    }
-    try std.testing.expectEqual(@as(usize, 1), ward_returns);
-    try std.testing.expectEqual(@as(usize, 1), protector_releases);
-    try std.testing.expect(!party[1].active);
-    try std.testing.expectEqual(@as(u16, 0), party[1].status.mask);
-    try std.testing.expect(!party[1].locked);
-    try std.testing.expect(!party[0].locked);
-}
+test "protector availability at impact determines damage and ward release" {
+    const cases = [_]struct { impact: u16, protector_locked: bool }{
+        .{ .impact = 10, .protector_locked = false },
+        .{ .impact = 5, .protector_locked = true },
+    };
+    for (cases) |case| {
+        const hero = partyMember(8, 1, 24, 10);
+        const gremio = partyMember(2, 2, 40, 40);
+        const enemy = enemyMember(9, 8, 100);
+        var party = [_]interaction.Combatant{ hero, gremio, enemy };
+        var draws = battle_rules.Draws{ .values = &.{} };
+        var coordinator_state = coordinator.Coordinator.init(&party, &draws);
+        const impact = case.impact;
+        const protector_release = impact + data.common_hurt_duration - 1;
+        const ward_start = protector_release + 1;
+        const ward_end = ward_start + data.ward_return_duration;
+        _ = try coordinator_state.begin(.{
+            .id = 1,
+            .owner = 2,
+            .target = 0,
+            .protector = 1,
+            .branch = .protected,
+            .impact = impact,
+            .target_release = ward_end,
+            .owner_release = 90,
+            .protector_release = protector_release,
+            .ward_return_start = ward_start,
+            .ward_return_end = ward_end,
+            .amount = 100,
+        });
+        if (case.protector_locked) party[1].locked = true;
+        try coordinator_state.advance(impact);
+        try std.testing.expectEqual(@as(u16, 24), party[0].hp);
+        try std.testing.expectEqual(@as(u16, if (case.protector_locked) 40 else 0), party[1].hp);
+        if (case.protector_locked) {
+            try std.testing.expectEqual(coordinator.Tag.protection_failed, coordinator_state.eventSlice()[0].tag);
+        } else try std.testing.expect(party[1].active);
 
-test "protection failure at impact leaves both members and releases intact" {
-    const hero = partyMember(8, 1, 24, 10);
-    const gremio = partyMember(2, 2, 40, 40);
-    const enemy = enemyMember(9, 8, 100);
-    var party = [_]interaction.Combatant{ hero, gremio, enemy };
-    var draws = battle_rules.Draws{ .values = &.{} };
-    var coordinator_state = coordinator.Coordinator.init(&party, &draws);
-    const impact: u16 = 5;
-    const protector_release = impact + data.common_hurt_duration - 1;
-    const ward_start = protector_release + 1;
-    const ward_end = ward_start + data.ward_return_duration;
-    _ = try coordinator_state.begin(.{
-        .id = 1,
-        .owner = 2,
-        .target = 0,
-        .protector = 1,
-        .branch = .protected,
-        .impact = impact,
-        .target_release = ward_end,
-        .owner_release = 90,
-        .protector_release = protector_release,
-        .ward_return_start = ward_start,
-        .ward_return_end = ward_end,
-        .amount = 100,
-    });
-    party[1].locked = true; // another action took the protector before impact
-    try coordinator_state.advance(impact);
-    try std.testing.expectEqual(coordinator.Tag.protection_failed, coordinator_state.eventSlice()[0].tag);
-    try std.testing.expectEqual(@as(u16, 24), party[0].hp);
-    try std.testing.expectEqual(@as(u16, 40), party[1].hp);
-    coordinator_state.clearEvents();
-    try coordinator_state.advance(ward_end);
-    try std.testing.expect(!party[0].locked);
-    try std.testing.expectEqual(@as(usize, 0), coordinator_state.log.count);
+        coordinator_state.clearEvents();
+        try coordinator_state.advance(ward_end);
+        try std.testing.expect(!party[0].locked);
+        if (case.protector_locked) {
+            try std.testing.expectEqual(@as(usize, 0), coordinator_state.log.count);
+            continue;
+        }
+        var ward_returns: usize = 0;
+        var protector_releases: usize = 0;
+        for (coordinator_state.eventSlice()) |event| {
+            if (event.tag == .ward_return) ward_returns += 1;
+            if (event.tag == .protector_release) {
+                protector_releases += 1;
+                try std.testing.expect(event.knocked_out);
+            }
+        }
+        try std.testing.expectEqual(@as(usize, 1), ward_returns);
+        try std.testing.expectEqual(@as(usize, 1), protector_releases);
+        try std.testing.expect(!party[1].active);
+        try std.testing.expectEqual(@as(u16, 0), party[1].status.mask);
+        try std.testing.expect(!party[1].locked);
+    }
 }
 
 test "simultaneous impacts preserve begin order and locks" {

@@ -41,37 +41,56 @@ test "Buddha generic clip flags and schema reject missing or unsafe art" {
     try std.testing.expectError(error.InvalidBattleAssets, content.validateAtlas(2048, 4096));
 }
 
-test "Critical schema39 keeps legacy packets readable and validates physical asset bindings" {
+test "legacy spell scene schemas reject newer art and omit its fields from serialized packets" {
+    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
+    defer parsed.deinit();
+    try parsed.value.validate(4096, 4096);
+    const Case = struct { version: u8, omitted: []const []const u8 };
+    const cases = [_]Case{
+        .{ .version = 38, .omitted = &.{"physical_white_poses"} },
+        .{ .version = 40, .omitted = &.{ "status_icons", "status_anchors" } },
+        .{ .version = 42, .omitted = &.{"needle_burst"} },
+    };
+    inline for (cases) |case| {
+        errdefer std.debug.print("legacy packet version {d}\n", .{case.version});
+        var packet = parsed.value;
+        packet.schema = std.fmt.comptimePrint("suikoden-spell-scenes/{d}", .{case.version});
+        if (case.version != 38) try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+        packet.needle_burst = &.{};
+        if (case.version <= 40) {
+            packet.status_icons = &.{};
+            packet.status_anchors = &.{};
+            packet.enemy_magic_art = null;
+        }
+        if (case.version == 38) {
+            try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+            packet.physical_white_poses = &.{};
+            try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+            packet.unite_impacts = packet.unite_impacts[0..3];
+        }
+        const reactions = try allocator.dupe(battle.spell_scene.UniteReaction, packet.unite_reactions);
+        defer allocator.free(reactions);
+        for (reactions) |*reaction| {
+            if (case.version == 38) reaction.retain_lock = false;
+            reaction.palette_cycle = null;
+            if (reaction.record == 27 or reaction.record == 30) reaction.* = .{ .record = reaction.record, .variant = reaction.variant, .duration = reaction.duration, .blocker = "legacy", .poses = &.{}, .white = &.{}, .offsets = &.{}, .motions = &.{}, .impacts = &.{} };
+        }
+        packet.unite_reactions = reactions;
+        const hurt = try allocator.dupe(battle.spell_scene.HurtPose, packet.hurt_poses);
+        defer allocator.free(hurt);
+        for (hurt) |*pose| pose.idle_flash = null;
+        packet.hurt_poses = hurt;
+        try packet.validate(4096, 4096);
+        const bytes = try std.json.Stringify.valueAlloc(allocator, packet, .{});
+        defer allocator.free(bytes);
+        for (case.omitted) |field| try std.testing.expect(std.mem.indexOf(u8, bytes, field) == null);
+    }
+}
+
+test "physical white poses reject invalid entries and duplicate ids" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
-    try packet.validate(4096, 4096);
-    packet.schema = "suikoden-spell-scenes/38";
-    packet.status_icons = &.{};
-    packet.status_anchors = &.{};
-    packet.enemy_magic_art = null;
-    packet.needle_burst = &.{};
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.physical_white_poses = &.{};
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.unite_impacts = packet.unite_impacts[0..3];
-    const reactions = try allocator.dupe(battle.spell_scene.UniteReaction, packet.unite_reactions);
-    defer allocator.free(reactions);
-    for (reactions) |*reaction| {
-        reaction.retain_lock = false;
-        reaction.palette_cycle = null;
-        if (reaction.record == 27 or reaction.record == 30) reaction.* = .{ .record = reaction.record, .variant = reaction.variant, .duration = reaction.duration, .blocker = "legacy", .poses = &.{}, .white = &.{}, .offsets = &.{}, .motions = &.{}, .impacts = &.{} };
-    }
-    packet.unite_reactions = reactions;
-    const hurt = try allocator.dupe(battle.spell_scene.HurtPose, packet.hurt_poses);
-    defer allocator.free(hurt);
-    for (hurt) |*pose| pose.idle_flash = null;
-    packet.hurt_poses = hurt;
-    try packet.validate(4096, 4096);
-    const legacy = try std.json.Stringify.valueAlloc(allocator, packet, .{});
-    defer allocator.free(legacy);
-    try std.testing.expect(std.mem.indexOf(u8, legacy, "physical_white_poses") == null);
-    packet = parsed.value;
     const poses = try allocator.dupe(@TypeOf(packet.physical_white_poses[0]), packet.physical_white_poses);
     defer allocator.free(poses);
     packet.physical_white_poses = poses;
