@@ -144,11 +144,9 @@ pub const RoomActor = struct {
         if (self.wandering) |walker| return walker.selection;
         return if (self.resident) |resident| resident.selection else entity.classification.terms;
     }
-    pub fn jsonStringify(self: RoomActor, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "clips", "entry_placement", "required_party_graphic", "scene_actor", "speed", "wandering", "resident" },
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "clips", "entry_placement", "required_party_graphic", "scene_actor", "speed", "wandering", "resident" },
+    }).write;
 };
 pub const PartyActor = struct { character: u8, id: []const u8, clips: [4]field.Clip };
 const DispatchData = struct { packet: dispatch.Packet, bundle: DispatchBundle, predicates: FieldPredicates, contents: []const runtime.Content };

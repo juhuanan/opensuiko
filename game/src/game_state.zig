@@ -29,9 +29,7 @@ pub const Story = struct {
     vaa_dungeon_greeting: bool = false,
     world_patrol_won: bool = false,
     pub const initial: Story = .{ .village_south_exit_reached = false };
-    pub fn jsonStringify(self: Story, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"scenario"} });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"scenario"} }).write;
     pub fn castleName(self: *const Story) []const u8 {
         const end = std.mem.indexOfScalar(u8, &self.castle_name, 0) orelse self.castle_name.len;
         return self.castle_name[0..end];

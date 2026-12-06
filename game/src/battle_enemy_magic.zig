@@ -174,9 +174,7 @@ pub const AreaWorker = struct {
     waves: ?SirenWaves = null,
     rocks: ?GolemRocks = null,
 
-    pub fn jsonStringify(self: AreaWorker, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "line_pool", "beam", "waves", "rocks" } });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{ "line_pool", "beam", "waves", "rocks" } }).write;
 };
 pub const AreaKind = enum { sorcerer, siren, earth_golem };
 pub const AreaBinding = struct {

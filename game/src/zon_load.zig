@@ -199,6 +199,15 @@ fn isDefaultFieldValue(comptime FieldType: type, comptime attrs: std.builtin.Typ
     };
 }
 
+/// Shared jsonStringify hook for types with a historical JSON field projection.
+pub fn JsonObject(comptime T: type, comptime options: JsonObjectOptions) type {
+    return struct {
+        pub fn write(value: T, writer: anytype) !void {
+            return writeJsonObject(value, writer, options);
+        }
+    };
+}
+
 /// Emit struct fields as a JSON object in declaration order, omitting listed
 /// fields that match their default/empty value and skipping internal-only fields.
 pub fn writeJsonObject(self: anytype, writer: anytype, comptime opts: JsonObjectOptions) !void {
@@ -269,13 +278,11 @@ test "writeJsonObject omits defaults, slices, and skipped fields while preservin
         internal: u8 = 7,
         legacy_flag: ?bool = null,
 
-        pub fn jsonStringify(self: @This(), writer: anytype) !void {
-            return writeJsonObject(self, writer, .{
-                .omit_default = &.{ "opt", "items", "flag", "enabled", "threshold", "mode", "counts" },
-                .skip = &.{"internal"},
-                .respect_null_option = true,
-            });
-        }
+        pub const jsonStringify = JsonObject(@This(), .{
+            .omit_default = &.{ "opt", "items", "flag", "enabled", "threshold", "mode", "counts" },
+            .skip = &.{"internal"},
+            .respect_null_option = true,
+        }).write;
     };
     const allocator = std.testing.allocator;
     const defaults_only = try std.json.Stringify.valueAlloc(allocator, Sample{ .id = "hero" }, .{ .emit_null_optional_fields = false });

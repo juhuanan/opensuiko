@@ -126,9 +126,7 @@ pub const State = struct {
     sounds: [16]Sound = @splat(.{}),
     sound_count: u5 = 0,
 
-    pub fn jsonStringify(self: State, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "commander_actions", "wave_actions", "idle" } });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{ "commander_actions", "wave_actions", "idle" } }).write;
 
     pub fn takeSounds(self: *State) []const Sound {
         const count = self.sound_count;

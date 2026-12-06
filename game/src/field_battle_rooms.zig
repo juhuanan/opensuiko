@@ -27,11 +27,9 @@ pub const BattleRooms = struct {
         // Entity ordinals absent from the preceding package's saved slot layout.
         previous_actor_omissions: []const u8 = &.{},
 
-        pub fn jsonStringify(self: Room, writer: anytype) !void {
-            return zon_load.writeJsonObject(self, writer, .{
-                .omit_default = &.{ "field_effect_blend", "resident_collision", "previous_actor_omissions" },
-            });
-        }
+        pub const jsonStringify = zon_load.JsonObject(@This(), .{
+            .omit_default = &.{ "field_effect_blend", "resident_collision", "previous_actor_omissions" },
+        }).write;
     };
     pub const ActorDraw = struct { rect: field.Rect, x: f32, y: f32, depth: f32, shadow: ?field.ShadowDraw = null };
     pub const ProgramRef = struct {

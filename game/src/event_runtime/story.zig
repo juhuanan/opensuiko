@@ -63,11 +63,9 @@ pub const StoryState = struct {
         return index == 0 or self.scenario[36] & (@as(u8, 1) << @as(u3, @intCast(@as(u8, index) + 3))) != 0;
     }
 
-    pub fn jsonStringify(self: StoryState, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "recruit_flags", "castle_tier", "world_mode", "soul_eater_spell_slots", "library_books", "window_appearance", "sound_theme", "save_counter" },
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "recruit_flags", "castle_tier", "world_mode", "soul_eater_spell_slots", "library_books", "window_appearance", "sound_theme", "save_counter" },
+    }).write;
 
     pub fn advanceSaveCounter(self: *StoryState, elapsed: u32) void {
         self.save_counter +%= elapsed;

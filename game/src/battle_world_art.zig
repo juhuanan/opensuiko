@@ -10,9 +10,7 @@ pub const ExtraStrike = struct {
     targets: []const StrikeTracks,
     target_hurt: ?[]const []const Sample = null,
     restored_target_hurt: ?[]const []const Sample = null,
-    pub fn jsonStringify(self: ExtraStrike, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "target_hurt", "restored_target_hurt" } });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{ "target_hurt", "restored_target_hurt" } }).write;
 };
 pub const Actor = struct {
     impact_offsets: ?[]const [2]i8 = null,
@@ -25,9 +23,7 @@ pub const Actor = struct {
     cover: []const Sample,
     covered_attack: []const Sample,
     settled_attack: []const Sample,
-    pub fn jsonStringify(self: Actor, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"impact_offsets"} });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"impact_offsets"} }).write;
 };
 pub const CTracks = struct {
     hero_attacks: [2]StrikeTracks,
@@ -52,11 +48,9 @@ pub const CTracks = struct {
         };
         return fallback;
     }
-    pub fn jsonStringify(self: CTracks, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "misses", "low_hp", "repeated_hurt", "extra_party_attacks" },
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "misses", "low_hp", "repeated_hurt", "extra_party_attacks" },
+    }).write;
 };
 pub const Data = struct {
     schema: []const u8,
@@ -75,12 +69,10 @@ pub const Data = struct {
     medicine_particles: []const [4]p.Vec3,
     c_tracks: ?CTracks = null,
     extra_party_attacks: []const ExtraStrike = &.{},
-    pub fn jsonStringify(self: Data, writer: anytype) !void {
-        // Keep existing B content/save identities when C presentation is absent.
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "c_tracks", "extra_party_attacks" },
-        });
-    }
+    // Keep existing B content/save identities when C presentation is absent.
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "c_tracks", "extra_party_attacks" },
+    }).write;
     pub fn attackTracks(self: Data, id: []const u8, target: usize) ?StrikeTracks {
         if (target >= self.enemy_positions.len) return null;
         if (self.c_tracks) |tracks| {

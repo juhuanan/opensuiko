@@ -104,11 +104,9 @@ pub const Definition = struct {
         return true;
     }
 
-    pub fn jsonStringify(self: Definition, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "presence", "entry_placement", "required_party_graphic", "scene_owned", "wandering" },
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "presence", "entry_placement", "required_party_graphic", "scene_owned", "wandering" },
+    }).write;
 };
 pub const Packet = struct {
     schema: []const u8,

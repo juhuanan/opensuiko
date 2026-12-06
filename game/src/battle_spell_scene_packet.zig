@@ -39,11 +39,9 @@ pub const Packet = struct {
     enemy_magic_art: ?@import("battle_enemy_magic.zig").Art = null,
     needle_burst: @FieldType(types.StatusIcon, "frames") = &.{},
 
-    pub fn jsonStringify(self: Packet, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "physical_white_poses", "unite_scenes", "status_icons", "status_anchors", "enemy_magic_art", "needle_burst" },
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "physical_white_poses", "unite_scenes", "status_icons", "status_anchors", "enemy_magic_art", "needle_burst" },
+    }).write;
 
     pub fn reactionPose(self: Packet, id: []const u8) ?types.HurtPose {
         for (self.hurt_poses) |pose| {

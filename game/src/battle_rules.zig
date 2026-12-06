@@ -79,9 +79,7 @@ pub const Weapon = struct {
     upgrade_costs: [16]u32,
     element: ?Element = null,
 
-    pub fn jsonStringify(self: Weapon, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"element"} });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"element"} }).write;
 };
 pub const Loadout = struct {
     head: ?usize = null,

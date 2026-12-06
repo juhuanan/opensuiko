@@ -457,12 +457,10 @@ pub const Program = struct {
         return true;
     }
 
-    pub fn jsonStringify(self: Program, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "owner_actor", "owner_actors" },
-            .skip = &.{"compiled"},
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "owner_actor", "owner_actors" },
+        .skip = &.{"compiled"},
+    }).write;
 };
 
 pub const Content = struct {

@@ -50,9 +50,7 @@ pub const TrackCommand = struct {
     motion: ?u8 = null,
     updates: ?u16 = null,
 
-    pub fn jsonStringify(self: TrackCommand, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"updates"} });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"updates"} }).write;
 };
 pub const Track = struct { id: []const u8, actor: []const u8, commands: []const TrackCommand };
 pub const Bounds = struct { width: u8, height: u8 };

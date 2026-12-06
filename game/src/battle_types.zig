@@ -46,9 +46,7 @@ pub const FrontProjectileTiming = struct {
     target_release_tick: u16,
     owner_release_tick: u16,
     dodges: []const DodgeTiming = &.{},
-    pub fn jsonStringify(self: FrontProjectileTiming, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"dodges"} });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"dodges"} }).write;
 };
 pub const FrontProjectile = struct { actor: usize, target: usize, ticks: u16 = 0, target_released: bool = false, owner_released: bool = false, dodge_release: ?u16 = null, low_hp_target: bool = false };
 pub const ProjectileTiming = struct { impact_tick: u16, release_tick: u16, duration: u16 };
@@ -67,11 +65,9 @@ pub const UniteTrack = struct {
     start_after: u16 = 0,
     reaction_on_hit: bool = false,
 
-    pub fn jsonStringify(self: UniteTrack, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "screen_offsets", "trail", "start_after", "reaction_on_hit" },
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "screen_offsets", "trail", "start_after", "reaction_on_hit" },
+    }).write;
 };
 pub const UniteScene = struct { record: u8, track: UniteTrack };
 pub const AnimationClip = struct {
@@ -199,12 +195,10 @@ pub const Profile = struct {
         }
         return if (self.unite_motion) |motion| .{ .attack = self.unite_attack, .motion = motion, .camera = self.unite_camera } else null;
     }
-    pub fn jsonStringify(self: Profile, writer: anytype) !void {
-        // Keep prior content/save identities when the new source policy is absent.
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "dodge", "revival_art", "item_art", "front_projectile", "unite_scenes", "other_affinity", "death_immune", "airborne", "effect_offset" },
-        });
-    }
+    // Keep prior content/save identities when the new source policy is absent.
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "dodge", "revival_art", "item_art", "front_projectile", "unite_scenes", "other_affinity", "death_immune", "airborne", "effect_offset" },
+    }).write;
 };
 
 pub const Encounter = struct {
@@ -303,11 +297,9 @@ pub const PartyAttackTiming = struct {
             if (!validation.isSortedField(@TypeOf(impacts.white[0]), "at", impacts.white)) return error.InvalidPartyAttackTiming;
         }
     }
-    pub fn jsonStringify(self: PartyAttackTiming, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "dodge_start_tick", "motion", "impacts", "critical_camera" },
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "dodge_start_tick", "motion", "impacts", "critical_camera" },
+    }).write;
 };
 pub const ItemImpact = struct {
     issued_at: u32,
@@ -449,9 +441,7 @@ pub const UniteGraphic = struct {
     id: []const u8,
     record: ?u8 = null,
     poses: []const UniteGraphicPose,
-    pub fn jsonStringify(self: UniteGraphic, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"record"} });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"record"} }).write;
 };
 
 pub const Phase = enum { intro, battle_menu, command, target, rune_target, item, item_target, spell, spell_target, unite_target, escaped, run_refused, bribe_refused, confirm_round, resolving, victory, loot, loot_replace, confirm_loot_replace, confirm_leave_loot, defeat, complete, confirm_quit, entering };

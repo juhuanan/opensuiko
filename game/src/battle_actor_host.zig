@@ -108,10 +108,8 @@ pub const RegionalBinding = struct {
     vanish_offset_q12: i32 = 0,
     mirage_visual: ?MirageVisual = null,
 
-    pub fn jsonStringify(self: RegionalBinding, writer: anytype) !void {
-        // Preserve the saved content digest when the visuals are absent.
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "shadow_column", "mirage_visual" } });
-    }
+    // Preserve the saved content digest when the visuals are absent.
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{ "shadow_column", "mirage_visual" } }).write;
 };
 pub const Actor = struct {
     graphic_record: ?u8 = null,
@@ -180,9 +178,7 @@ pub const Actor = struct {
     pub fn currentFrame(self: Actor) Frame {
         return self.resource.?.find(self.animation).?.frames[self.frame];
     }
-    pub fn jsonStringify(self: Actor, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "color", "rabbit_return" } });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{ "color", "rabbit_return" } }).write;
     pub fn selectAnimation(self: *Actor, id: u16) !void {
         const resource = self.resource orelse return error.MissingActorResource;
         const clip = resource.find(id) orelse return error.MissingActorAnimation;
@@ -252,11 +248,9 @@ pub const MemberBinding = struct {
     entry_program: ?[]const u8 = null,
     loop_program: ?[]const u8 = null,
     deferred_entry: bool = false,
-    pub fn jsonStringify(self: MemberBinding, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "hit_camera", "deferred_entry", "fan", "start_after", "reaction_on_hit", "reaction_variant", "reaction_group", "entry_program", "loop_program" },
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "hit_camera", "deferred_entry", "fan", "start_after", "reaction_on_hit", "reaction_variant", "reaction_group", "entry_program", "loop_program" },
+    }).write;
 };
 pub const TransitionDispatch = struct { member: u8, program: []const u8 };
 pub const Transition = struct { trigger_member: u8, signal: u16, dispatches: []const TransitionDispatch };
@@ -279,9 +273,7 @@ pub const SceneController = struct {
     recipient_rolls: []const i16,
     damage_at: u16,
     cleanup_at: u16,
-    pub fn jsonStringify(self: SceneController, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "mode", "return_at", "orbit" } });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{ "mode", "return_at", "orbit" } }).write;
 };
 pub const UniteBinding = struct {
     wave_heights: ?@import("battle_unite_trick.zig").Heights = null,
@@ -301,11 +293,9 @@ pub const UniteBinding = struct {
     damage_target_signal: ?u16 = null,
     damage_reaction: bool = true,
     impact_effect: ?u8 = null,
-    pub fn jsonStringify(self: UniteBinding, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "wave_heights", "beat_child", "target_queue", "impact_effect", "damage_target_signal", "damage_reaction", "controller", "dispatch_after", "assist_after_damage", "transition", "embedded_returns", "damage_member", "damage_signal" },
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "wave_heights", "beat_child", "target_queue", "impact_effect", "damage_target_signal", "damage_reaction", "controller", "dispatch_after", "assist_after_damage", "transition", "embedded_returns", "damage_member", "damage_signal" },
+    }).write;
 };
 
 const bundle = @import("battle_actor_host/bundle.zig");

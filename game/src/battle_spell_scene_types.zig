@@ -37,9 +37,7 @@ pub const Mesh = struct {
     outer: [3]u8,
     heights: []const i32 = &.{},
     depth: ?i32 = null,
-    pub fn jsonStringify(self: Mesh, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"segment_gaps"} });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"segment_gaps"} }).write;
 };
 pub const CameraEvent = camera.SpellCameraEvent;
 pub const PulseSpawn = struct { at: u16, index: u8 };
@@ -123,11 +121,9 @@ pub const Emitter = struct {
         if (self.roots.len != 0) return self.roots[@intCast(squared)];
         return std.math.sqrt(@as(u32, @intCast(squared)));
     }
-    pub fn jsonStringify(self: Emitter, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "loop_stop", "initial_warmup", "initial_phase", "oscillation" },
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "loop_stop", "initial_warmup", "initial_phase", "oscillation" },
+    }).write;
 };
 pub const Reaction = struct { active_samples: []const bool = &.{}, animation: u8 = 1, tints: []const [3]u8 = &.{}, release: ?u16 = null, start: u16, offsets: []const [2]i16, flash_frames: []const ?u8 = &.{} };
 pub const Knockout = struct { entry: u16, duration: u16 };
@@ -147,9 +143,7 @@ pub const HurtPose = struct {
     idle_center: ?[2]i16 = null,
     flash_entries: ?[3]u16 = null,
     idle_flash: ?struct { advances: bool, loop: bool, frames: []const IdleFlashFrame } = null,
-    pub fn jsonStringify(self: HurtPose, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "source_attachment", "idle_flash" } });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{ "source_attachment", "idle_flash" } }).write;
 };
 pub const UniteImpact = struct { id: u8, frames: []const struct { entry: u16, ticks: u16 } };
 pub const StatusKind = enum(u3) { poison, balloon_one, balloon_two, balloon_three, accuracy_reduced, sleep, rune_blocked, recovery };
@@ -177,18 +171,14 @@ pub const UniteMotion = struct {
     velocity_q12: [3]i32,
     absolute: bool = false,
     linear_offset: bool = false,
-    pub fn jsonStringify(self: UniteMotion, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "absolute", "linear_offset" } });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{ "absolute", "linear_offset" } }).write;
 };
 pub const UniteImpactSpawn = struct {
     at: u16,
     animation: u8,
     offset: [3]i16,
     centered: bool = true,
-    pub fn jsonStringify(self: UniteImpactSpawn, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{"centered"} });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"centered"} }).write;
 };
 pub const UniteStatusAttempt = struct { at: u16, kind: enum { enemy_sleep }, failure_percent: u8 };
 pub const UniteSignal = struct { at: u16, bits: u16, set: bool };
@@ -212,11 +202,9 @@ pub const UniteReaction = struct {
     signals: []const UniteSignal = &.{},
     sounds: []const struct { at: u16, id: u16 } = &.{},
     palette_cycle: ?UnitePaletteCycle = null,
-    pub fn jsonStringify(self: UniteReaction, writer: anytype) !void {
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{ "variant", "flip", "focus_z_pulses", "locks_target", "retain_lock", "colors", "status_attempts", "signals", "sounds", "palette_cycle" },
-        });
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .omit_default = &.{ "variant", "flip", "focus_z_pulses", "locks_target", "retain_lock", "colors", "status_attempts", "signals", "sounds", "palette_cycle" },
+    }).write;
 };
 pub const ReactionSample = struct { flip_y: bool = false, color: [3]u8 = @splat(128), animation: u8 = 1, visible: bool = true, tint: u8 = 128, blend: Blend = .@"opaque", elapsed: u16 = 0, offset: [2]i16, entry: ?u16 = null };
 
