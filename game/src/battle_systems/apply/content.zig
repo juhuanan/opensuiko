@@ -152,13 +152,51 @@ pub const Projectile = struct {
 
 pub const Content = struct {
     schema: []const u8,
-    convention: std.json.Value,
-    inputs: std.json.Value,
-    families: std.json.Value,
-    source_semantics: std.json.Value,
+    convention: struct {
+        clock: []const u8,
+        units: []const u8,
+        world_position_units: []const u8,
+        origin: []const u8,
+        origin_tick: u16,
+        first_actor_update: u16,
+        update_phases: []const []const u8,
+        consumer_delay: struct { actor: u16, coordinator: u16, presentation: u16 },
+        event_tick: []const u8,
+        boundary_tick: []const u8,
+        auxiliary_position: []const u8,
+        callback_order: []const u8,
+        contact: []const u8,
+        interruption: []const u8,
+        owner_return: []const u8,
+        target_release: []const u8,
+        teardown: []const u8,
+    },
+    inputs: struct {
+        battle_content: []const struct { path: []const u8, sha256: []const u8 },
+        main_exe: struct { file: []const u8, lba: u32, size: u32, body_sha256: []const u8, raw_sha256: []const u8 },
+        party_actions: struct { schema: []const u8, commit: []const u8, resolution: []const u8, asset_exact_file_sha256: []const u8 },
+        sprite_residency: struct {
+            schema: []const u8,
+            commit: []const u8,
+            resolution: []const u8,
+            scope: []const u8,
+            frozen: bool,
+            manifest_sha256: []const u8,
+            proof_sha256: []const u8,
+        },
+    },
+    families: []const struct { id: []const u8, opcodes: []const u8, records: u16, translation: ?bool = null },
+    source_semantics: []const struct {
+        family: []const u8,
+        effect: []const u8,
+        opcode: ?u8 = null,
+        opcodes: ?[]const u8 = null,
+        operands: ?[]const []const u8 = null,
+        translation: ?bool = null,
+    },
     records: []Record,
     projectiles: []Projectile,
-    blockers: std.json.Value,
+    blockers: []const struct { id: []const u8, family: []const u8, owner: []const u8, reason: []const u8, detail: []const u8 },
 };
 
 pub const ValidateError = error{
@@ -375,10 +413,7 @@ pub fn findProjectile(content: Content, id: []const u8) ?usize {
 pub const ParsedContent = @import("zon_load").Parsed(Content);
 
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedContent {
-    const parsed = try @import("zon_load").document.parse(Content, allocator, bytes, .{
-        .ignore_unknown_fields = false,
-        .allocate = .alloc_always,
-    });
+    const parsed = try @import("zon_load").parseWire(Content, allocator, bytes, .{});
     errdefer parsed.deinit();
     try validate(parsed.value);
     return parsed;

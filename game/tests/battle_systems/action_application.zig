@@ -67,8 +67,8 @@ const Host = struct {
     }
 };
 
-fn loadContent(allocator: std.mem.Allocator) !packet.ParsedContent {
-    return packet.load(allocator, apply_mod.data.zon);
+fn loadContent() !packet.ParsedContent {
+    return packet.load(std.testing.allocator, apply_mod.data.zon);
 }
 
 fn runTicks(session: *apply.Session, owner: u8, until: u16) !void {
@@ -78,9 +78,8 @@ fn runTicks(session: *apply.Session, owner: u8, until: u16) !void {
 }
 
 test "packet pins and record domain" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
 
     try std.testing.expectEqualStrings(packet.schema, content.schema);
@@ -89,6 +88,9 @@ test "packet pins and record domain" {
     try std.testing.expectEqual(@as(usize, 64), apply_mod.data.asset_sha256.len);
     try std.testing.expectEqual(@as(usize, 64), apply_mod.data.party_actions_asset_sha256.len);
     try std.testing.expectEqual(@as(usize, 64), apply_mod.data.sprite_residency_manifest_sha256.len);
+
+    try std.testing.expectEqualStrings(apply_mod.data.party_actions_asset_sha256, content.inputs.party_actions.asset_exact_file_sha256);
+    try std.testing.expectEqualStrings(apply_mod.data.sprite_residency_manifest_sha256, content.inputs.sprite_residency.manifest_sha256);
 
     // The embedded asset must be the exact file the report pins.
     var digest: [32]u8 = undefined;
@@ -115,9 +117,8 @@ test "packet pins and record domain" {
 }
 
 test "auxiliary creation: every spawn operand reaches the auxiliary actor" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
     const index = packet.find(content, "kage") orelse return error.UnknownRecord;
     const record = content.records[index];
@@ -151,9 +152,8 @@ test "auxiliary creation: every spawn operand reaches the auxiliary actor" {
 }
 
 test "delayed callback: compare is set, invoked and observed before contact" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
     const index = packet.find(content, "cleo") orelse return error.UnknownRecord;
     const record = content.records[index];
@@ -180,9 +180,8 @@ test "delayed callback: compare is set, invoked and observed before contact" {
 }
 
 test "contact, owner return and target release are separate boundaries" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
     const index = packet.find(content, "kage") orelse return error.UnknownRecord;
     const record = content.records[index];
@@ -228,9 +227,8 @@ test "contact, owner return and target release are separate boundaries" {
 }
 
 test "auxiliary script operands reach the auxiliary and owner state" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
     const index = packet.find(content, "kage") orelse return error.UnknownRecord;
     const record = content.records[index];
@@ -267,9 +265,8 @@ test "auxiliary script operands reach the auxiliary and owner state" {
 }
 
 test "interruption keeps the three boundaries separate" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
     const index = packet.find(content, "kage") orelse return error.UnknownRecord;
     const record = content.records[index];
@@ -303,9 +300,8 @@ test "interruption keeps the three boundaries separate" {
 }
 
 test "teardown releases the owner without touching contact or target release" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
     const index = packet.find(content, "kage") orelse return error.UnknownRecord;
     const record = content.records[index];
@@ -351,9 +347,8 @@ test "teardown releases the owner without touching contact or target release" {
 }
 
 test "checkpoint restores the three boundary states in a fresh session" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
     const index = packet.find(content, "kage") orelse return error.UnknownRecord;
     const record = content.records[index];
@@ -409,41 +404,33 @@ test "checkpoint restores the three boundary states in a fresh session" {
 }
 
 test "refuses a drifted packet instead of defaulting" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
 
-    var contact = content;
-    contact.records = try arena.allocator().dupe(packet.Record, content.records);
-    contact.records[0].contact.observe_tick += 1;
-    try std.testing.expectError(error.InvalidContact, packet.validate(contact));
+    const record = &content.records[0];
+    const original = record.*;
+    record.contact.observe_tick += 1;
+    try std.testing.expectError(error.InvalidContact, packet.validate(content));
+    record.* = original;
+    record.spawn.flags = 9;
+    try std.testing.expectError(error.InvalidSpawn, packet.validate(content));
+    record.* = original;
+    record.callback.id = 3;
+    try std.testing.expectError(error.InvalidCallback, packet.validate(content));
+    record.* = original;
+    record.residency.qualified = false;
+    try std.testing.expectError(error.InvalidResidency, packet.validate(content));
+    record.* = original;
 
-    var flags = content;
-    flags.records = try arena.allocator().dupe(packet.Record, content.records);
-    flags.records[0].spawn.flags = 9;
-    try std.testing.expectError(error.InvalidSpawn, packet.validate(flags));
-
-    var callback = content;
-    callback.records = try arena.allocator().dupe(packet.Record, content.records);
-    callback.records[0].callback.id = 3;
-    try std.testing.expectError(error.InvalidCallback, packet.validate(callback));
-
-    var residency = content;
-    residency.records = try arena.allocator().dupe(packet.Record, content.records);
-    residency.records[0].residency.qualified = false;
-    try std.testing.expectError(error.InvalidResidency, packet.validate(residency));
-
-    var projectile = content;
-    projectile.projectiles = try arena.allocator().dupe(packet.Projectile, content.projectiles);
-    projectile.projectiles[0].target_release_tick = projectile.projectiles[0].impact_tick - 1;
-    try std.testing.expectError(error.InvalidProjectile, packet.validate(projectile));
+    const projectile = &content.projectiles[0];
+    projectile.target_release_tick = projectile.impact_tick - 1;
+    try std.testing.expectError(error.InvalidProjectile, packet.validate(content));
 }
 
 test "an exhausted slot budget refuses the spawn" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
     const index = packet.find(content, "kage") orelse return error.UnknownRecord;
     const record = content.records[index];
@@ -461,9 +448,8 @@ test "an exhausted slot budget refuses the spawn" {
 }
 
 test "front projectile keeps contact, dodge release and owner return separate" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
     const index = packet.findProjectile(content, "kobold_type_2") orelse return error.UnknownRecord;
     const projectile = content.projectiles[index];
@@ -502,9 +488,8 @@ test "front projectile keeps contact, dodge release and owner return separate" {
 }
 
 test "projectile interruption and restart preserve the deadlines" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parsed = try loadContent(arena.allocator());
+    const parsed = try loadContent();
+    defer parsed.deinit();
     const content = parsed.value;
     const index = packet.findProjectile(content, "killer_rabbit") orelse return error.UnknownRecord;
     const projectile = content.projectiles[index];
