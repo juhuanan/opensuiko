@@ -130,44 +130,14 @@ test "area magic actor ordinary batch closes Siren facing children and shared Go
 const area_suite = struct {
     const field = @import("field");
 
-    const Setup = struct {
-        content: battle.Content,
-        actors: *const host.Bundle,
-        scenes: *const battle.spell_scene.Packet,
-        items: field.items.Rules,
-        members: *[6]battle.Member,
-        state: *battle.State,
-    };
-
-    fn setup(alloc: std.mem.Allocator, f: *const battle_fixtures.EnemyFixtures, encounter_id: []const u8) !Setup {
-        const members = try alloc.create([6]battle.Member);
-        const state = try alloc.create(battle.State);
-        state.* = try battle.State.init(f.content, f.items, members, 1234);
-        try battle_fixtures.startEncounter(state, encounter_id);
-        return .{
-            .content = f.content,
-            .actors = &f.actors,
-            .scenes = &f.scenes,
-            .items = f.items,
-            .members = members,
-            .state = state,
-        };
-    }
-
-    fn attachAll(s: *Setup) !void {
-        try s.state.attachUniteActors(s.actors);
-        try s.state.attachSpellScenes(s.scenes);
-    }
-
-    fn prepareDefendingParty(s: *Setup, hp: u16) void {
+    fn prepareDefendingParty(s: battle_fixtures.EnemyFixtures.Encounter, hp: u16) void {
         battle_fixtures.prepareDefendingParty(s.state, s.members, hp);
         s.state.coordinator = .{ .stage = .dispatch, .current_actor = s.state.partyCount() };
     }
 
-    fn defendedEncounter(alloc: std.mem.Allocator, f: *const battle_fixtures.EnemyFixtures, id: []const u8) !Setup {
-        var s = try setup(alloc, f, id);
-        try attachAll(&s);
-        prepareDefendingParty(&s, 9999);
+    fn defendedEncounter(alloc: std.mem.Allocator, f: *const battle_fixtures.EnemyFixtures, id: []const u8) !battle_fixtures.EnemyFixtures.Encounter {
+        const s = try f.encounter(alloc, id, .attached);
+        prepareDefendingParty(s, 9999);
         return s;
     }
 
@@ -178,7 +148,7 @@ const area_suite = struct {
         return false;
     }
 
-    fn enableSoulEaterRune(alloc: std.mem.Allocator, s: *Setup) !usize {
+    fn enableSoulEaterRune(alloc: std.mem.Allocator, s: battle_fixtures.EnemyFixtures.Encounter) !usize {
         var sys = s.state.content.systems.?;
         const runes = try alloc.alloc(@TypeOf(sys.runes[0]), sys.runes.len + 1);
         @memcpy(runes[0..sys.runes.len], sys.runes);
@@ -186,7 +156,6 @@ const area_suite = struct {
         runes[sys.runes.len].id = "soul_eater";
         sys.runes = runes;
         s.state.content.systems = sys;
-        s.content.systems = sys;
         return sys.runes.len - 1;
     }
 };
@@ -206,33 +175,15 @@ test "area magic source admission verifies enemy stats flags drops all 10 format
     try std.testing.expectEqual(@as(usize, 32), content.enemies.len);
     try std.testing.expectEqual(@as(usize, 96), content.encounters.len);
 
-    const cases = [_]struct {
-        id: []const u8,
-        level: u8,
-        hp: u16,
-        stats: battle.Stats,
-        action: @FieldType(battle.Profile, "action_policy"),
-        airborne: bool,
-        item: area_suite.field.items.Id,
-        rate: u8,
-    }{
+    const cases = [_]battle_fixtures.ExpectedEnemy{
         .{ .id = "sorcerer", .level = 40, .hp = 200, .stats = .{ .attack = 270, .skill = 100, .defense = 30, .speed = 90, .magic = 190, .luck = 90 }, .action = .source_sorcerer, .airborne = true, .item = .master_robe, .rate = 10 },
         .{ .id = "siren", .level = 32, .hp = 250, .stats = .{ .attack = 260, .skill = 60, .defense = 20, .speed = 90, .magic = 160, .luck = 40 }, .action = .source_siren, .airborne = false, .item = .prosperity_crystal, .rate = 6 },
         .{ .id = "earth_golem", .level = 53, .hp = 600, .stats = .{ .attack = 340, .skill = 70, .defense = 110, .speed = 70, .magic = 230, .luck = 35 }, .action = .source_earth_golem, .airborne = false, .item = .master_garb, .rate = 10 },
     };
     for (cases) |case| {
         errdefer std.debug.print("Area magic enemy {s}\n", .{case.id});
-        const enemy = try f.findEnemy(case.id);
-        try std.testing.expectEqual(case.level, enemy.level);
-        try std.testing.expectEqual(case.hp, enemy.max_hp);
-        try std.testing.expectEqualDeep(case.stats, enemy.stats);
-        try std.testing.expectEqual(case.action, enemy.action_policy);
-        try std.testing.expect(enemy.target_policy == .front_first);
-        try std.testing.expectEqual(case.airborne, enemy.airborne);
-        try std.testing.expectEqual(@as(?bool, true), enemy.dodges_attacks);
+        const enemy = try case.check(&f);
         try std.testing.expectEqual(@as(u16, 94), enemy.knockout_ticks.?);
-        try std.testing.expectEqual(case.item, enemy.drops.?[0].item.?);
-        try std.testing.expectEqual(case.rate, enemy.drops.?[0].rate);
         try std.testing.expect(!actors.counterPacket().?.enemy(case.id).?.counterable);
     }
 
@@ -298,8 +249,8 @@ test "area magic source admission verifies enemy stats flags drops all 10 format
     try std.testing.expect(no_body_state.unite_actors == null);
 
     // Missing golem_rock / golem_impact clips or impact center refuses beginEnemyMagic
-    var golem_no_clip = try area_suite.setup(alloc, &f, "area_h_7");
-    try golem_no_clip.state.attachUniteActors(golem_no_clip.actors);
+    const golem_no_clip = try f.encounter(alloc, "area_h_7", .detached);
+    try golem_no_clip.state.attachUniteActors(&f.actors);
     try golem_no_clip.state.attachSpellScenes(&base_scenes);
     try std.testing.expectError(error.MissingEnemyMagicArt, golem_no_clip.state.beginEnemyMagic(golem_no_clip.state.partyCount(), 0));
     try std.testing.expect(golem_no_clip.state.active == null);
@@ -308,8 +259,8 @@ test "area magic source admission verifies enemy stats flags drops all 10 format
     var magic_art_no_centers = missing_center_scenes.enemy_magic_art.?;
     magic_art_no_centers.anchors = magic_art_no_centers.anchors[1..];
     missing_center_scenes.enemy_magic_art = magic_art_no_centers;
-    var sorc_no_center = try area_suite.setup(alloc, &f, "area_e_7");
-    try sorc_no_center.state.attachUniteActors(sorc_no_center.actors);
+    const sorc_no_center = try f.encounter(alloc, "area_e_7", .detached);
+    try sorc_no_center.state.attachUniteActors(&f.actors);
     try sorc_no_center.state.attachSpellScenes(&missing_center_scenes);
     try std.testing.expectError(error.MissingEnemyMagicArt, sorc_no_center.state.beginEnemyMagic(sorc_no_center.state.partyCount(), 0));
     try std.testing.expect(sorc_no_center.state.active == null);
@@ -433,8 +384,7 @@ test "area magic AI uses front scan secondary special thresholds pending wait em
         try std.testing.expect(max_children >= 5);
 
         // Enemy dodge check against party strike + Cover protection intercepting enemy ordinary melee
-        var cov_s = try area_suite.setup(alloc, &f, "area_e_7");
-        try area_suite.attachAll(&cov_s);
+        const cov_s = try f.encounter(alloc, "area_e_7", .attached);
         cov_s.members[0].id = "camille";
         cov_s.members[0].name = "Camille";
         cov_s.members[1].id = "gremio";
@@ -496,14 +446,13 @@ test "Sorcerer special drives 20 psxSqrt lines 32 beam sprites centered impact s
     // Test slots 0..3 with runes: 0=null, 1=soul_eater (rune 1 -> selector 7 -> halved), 2=resurrection (rune 7 -> selector 6 == element -> halved), 3=water (rune 3 -> selector 2 != 6 -> full)
     var damages: [4]u32 = undefined;
     for (0..4) |slot| {
-        var s = try area_suite.setup(alloc, &f, "area_e_7");
-        try area_suite.attachAll(&s);
-        const soul_eater_idx = try area_suite.enableSoulEaterRune(alloc, &s);
-        area_suite.prepareDefendingParty(&s, 9999);
+        const s = try f.encounter(alloc, "area_e_7", .attached);
+        const soul_eater_idx = try area_suite.enableSoulEaterRune(alloc, s);
+        area_suite.prepareDefendingParty(s, 9999);
         for (0..s.state.partyCount()) |member| s.state.characterMut(member).rune = null;
         if (slot == 1) s.state.characterMut(slot).rune = soul_eater_idx;
-        if (slot == 2) s.state.characterMut(slot).rune = s.content.systems.?.runeIndex("resurrection");
-        if (slot == 3) s.state.characterMut(slot).rune = s.content.systems.?.runeIndex("water");
+        if (slot == 2) s.state.characterMut(slot).rune = s.state.content.systems.?.runeIndex("resurrection");
+        if (slot == 3) s.state.characterMut(slot).rune = s.state.content.systems.?.runeIndex("water");
         for (0..s.state.partyCount()) |i| s.state.characterMut(i).stats.magic = 40;
         const owner = s.state.partyCount();
         try s.state.beginEnemyMagic(owner, slot);
@@ -585,13 +534,12 @@ test "Siren special runs 20-tick warmup camera 4 columns 16 sirenNote quads 8 wa
     const alloc = arena.allocator();
     const f = try battle_fixtures.EnemyFixtures.init(alloc);
 
-    var s = try area_suite.setup(alloc, &f, "area_g_8");
-    try area_suite.attachAll(&s);
-    const soul_eater_idx = try area_suite.enableSoulEaterRune(alloc, &s);
-    area_suite.prepareDefendingParty(&s, 9999);
+    const s = try f.encounter(alloc, "area_g_8", .attached);
+    const soul_eater_idx = try area_suite.enableSoulEaterRune(alloc, s);
+    area_suite.prepareDefendingParty(s, 9999);
     s.state.actor_camera = try @TypeOf(s.state.actor_camera.?).init(battle.layout.currentCamera(s.state.*));
     for (0..s.state.partyCount()) |member| s.state.characterMut(member).rune = null;
-    s.state.characterMut(1).rune = s.content.systems.?.runeIndex("turtle");
+    s.state.characterMut(1).rune = s.state.content.systems.?.runeIndex("turtle");
     s.state.characterMut(2).rune = soul_eater_idx;
     for (0..s.state.partyCount()) |i| s.state.characterMut(i).stats.magic = 40;
     const owner = s.state.partyCount();
@@ -668,10 +616,10 @@ test "Earth Golem special runs 6 rock arcs camera z pulses centered golem_impact
 
     const s = try area_suite.defendedEncounter(alloc, &f, "area_h_7");
     for (0..s.state.partyCount()) |member| s.state.characterMut(member).rune = null;
-    s.state.characterMut(1).rune = s.content.systems.?.runeIndex("earth"); // rune=6 -> target_rune_elements[5]=3 == element
+    s.state.characterMut(1).rune = s.state.content.systems.?.runeIndex("earth"); // rune=6 -> target_rune_elements[5]=3 == element
     s.state.characterMut(2).rune = null; // fallback_by_slot -> slot 2 + 1 = 3 == element
-    s.state.characterMut(3).rune = s.content.systems.?.runeIndex("water"); // rune=3 -> raw=2 != 3
-    s.state.characterMut(4).rune = s.content.systems.?.runeIndex("shrike"); // rune=9 -> raw=0 -> fallback=5 != 3
+    s.state.characterMut(3).rune = s.state.content.systems.?.runeIndex("water"); // rune=3 -> raw=2 != 3
+    s.state.characterMut(4).rune = s.state.content.systems.?.runeIndex("shrike"); // rune=9 -> raw=0 -> fallback=5 != 3
     for (0..s.state.partyCount()) |i| s.state.characterMut(i).stats.magic = 40;
     const owner = s.state.partyCount();
     try s.state.beginEnemyMagic(owner, 0);
@@ -736,7 +684,7 @@ test "Earth Golem special runs 6 rock arcs camera z pulses centered golem_impact
     // Slot 2 with water rune (raw = 1 != 0) does NOT fall back to slot 3 -> full damage
     const s2 = try area_suite.defendedEncounter(alloc, &f, "area_h_7");
     for (0..s2.state.partyCount()) |member| s2.state.characterMut(member).rune = null;
-    s2.state.characterMut(2).rune = s2.content.systems.?.runeIndex("water");
+    s2.state.characterMut(2).rune = s2.state.content.systems.?.runeIndex("water");
     for (0..s2.state.partyCount()) |i| s2.state.characterMut(i).stats.magic = 40;
     try s2.state.beginEnemyMagic(s2.state.partyCount(), 0);
     var draws2 = battle.systems.Draws{ .values = &values };

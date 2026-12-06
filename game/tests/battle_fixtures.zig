@@ -151,8 +151,52 @@ pub const EnemyFixtures = struct {
             .items = (try field.items.load(alloc, field.items.zon)).value,
         };
     }
+
+    pub const Encounter = struct { state: *battle.State, members: *[6]battle.Member };
+
+    pub fn encounter(self: *const EnemyFixtures, arena: std.mem.Allocator, id: []const u8, art: enum { attached, detached }) !Encounter {
+        const members = try arena.create([6]battle.Member);
+        const state = try arena.create(battle.State);
+        state.* = try battle.State.init(self.content, self.items, members, 1234);
+        try startEncounter(state, id);
+        if (art == .attached) {
+            try state.attachUniteActors(&self.actors);
+            try state.attachSpellScenes(&self.scenes);
+        }
+        return .{ .state = state, .members = members };
+    }
+
     pub fn findEnemy(self: *const EnemyFixtures, id: []const u8) !battle.Profile {
         return self.content.enemies[self.content.enemyIndex(id) orelse return error.MissingEnemyProfile];
+    }
+};
+
+pub const ExpectedEnemy = struct {
+    id: []const u8,
+    level: u8,
+    hp: u16,
+    stats: battle.Stats,
+    action: @FieldType(battle.Profile, "action_policy"),
+    target: @FieldType(battle.Profile, "target_policy") = .front_first,
+    airborne: bool = false,
+    unavoidable: bool = false,
+    item: field.items.Id,
+    rate: u8,
+
+    pub fn check(self: ExpectedEnemy, fixtures: *const EnemyFixtures) !battle.Profile {
+        errdefer std.debug.print("Enemy profile {s}\n", .{self.id});
+        const enemy = try fixtures.findEnemy(self.id);
+        try std.testing.expectEqual(self.level, enemy.level);
+        try std.testing.expectEqual(self.hp, enemy.max_hp);
+        try std.testing.expectEqualDeep(self.stats, enemy.stats);
+        try std.testing.expectEqual(self.action, enemy.action_policy);
+        try std.testing.expectEqual(self.target, enemy.target_policy);
+        try std.testing.expectEqual(self.airborne, enemy.airborne);
+        try std.testing.expectEqual(self.unavoidable, enemy.unavoidable_attack);
+        try std.testing.expect(enemy.dodges_attacks);
+        try std.testing.expectEqual(self.item, enemy.drops.?[0].item.?);
+        try std.testing.expectEqual(self.rate, enemy.drops.?[0].rate);
+        return enemy;
     }
 };
 

@@ -4,16 +4,6 @@ const battle = @import("battle");
 const field = @import("field");
 const host = battle.actor_host;
 
-fn setupState(self: *const battle_fixtures.EnemyFixtures, alloc: std.mem.Allocator, encounter_id: []const u8) !struct { state: *battle.State, members: *[6]battle.Member } {
-    const members = try alloc.create([6]battle.Member);
-    const state = try alloc.create(battle.State);
-    state.* = try battle.State.init(self.content, self.items, members, 1234);
-    try battle_fixtures.startEncounter(state, encounter_id);
-    try state.attachUniteActors(&self.actors);
-    try state.attachSpellScenes(&self.scenes);
-    return .{ .state = state, .members = members };
-}
-
 fn prepareDefendingParty(state: *battle.State, members: *[6]battle.Member, hp: u16) void {
     battle_fixtures.prepareDefendingParty(state, members, hp);
     state.round_start_pending = false;
@@ -34,37 +24,20 @@ test "regional enemy source admission verifies stats flags drops all 15 formatio
     try std.testing.expectEqual(@as(usize, 32), f.content.enemies.len);
     try std.testing.expectEqual(@as(usize, 96), f.content.encounters.len);
 
-    const creeper = try f.findEnemy("creeper");
-    try std.testing.expectEqual(@as(u8, 29), creeper.level);
-    try std.testing.expectEqual(@as(u16, 300), creeper.max_hp);
-    try std.testing.expectEqualDeep(battle.Stats{ .attack = 210, .skill = 90, .defense = 25, .speed = 73, .magic = 40, .luck = 25 }, creeper.stats);
-    try std.testing.expect(creeper.action_policy == .source_creeper and creeper.target_policy == .front_first);
-    try std.testing.expect(creeper.dodges_attacks and !creeper.unavoidable_attack);
-    try std.testing.expectEqual(field.items.Id.earth_crystal, creeper.drops.?[0].item.?);
-    try std.testing.expectEqual(@as(u8, 5), creeper.drops.?[0].rate);
-
+    const mirage_stats = battle.Stats{ .attack = 330, .skill = 130, .defense = 95, .speed = 120, .magic = 175, .luck = 70 };
+    const cases = [_]battle_fixtures.ExpectedEnemy{
+        .{ .id = "creeper", .level = 29, .hp = 300, .stats = .{ .attack = 210, .skill = 90, .defense = 25, .speed = 73, .magic = 40, .luck = 25 }, .action = .source_creeper, .item = .earth_crystal, .rate = 5 },
+        .{ .id = "shadow_man", .level = 50, .hp = 400, .stats = .{ .attack = 310, .skill = 150, .defense = 60, .speed = 130, .magic = 60, .luck = 90 }, .action = .source_shadow_man, .unavoidable = true, .item = .silverlet, .rate = 10 },
+        .{ .id = "mirage_f", .level = 52, .hp = 400, .stats = mirage_stats, .action = .source_mirage_f, .target = .any_row, .item = .speed_ring, .rate = 6 },
+        .{ .id = "mirage_h", .level = 52, .hp = 400, .stats = mirage_stats, .action = .source_mirage_h, .target = .any_row, .item = .speed_ring, .rate = 6 },
+    };
+    for (cases) |case| _ = try case.check(&f);
     const shadow = try f.findEnemy("shadow_man");
-    try std.testing.expectEqual(@as(u8, 50), shadow.level);
-    try std.testing.expectEqual(@as(u16, 400), shadow.max_hp);
-    try std.testing.expectEqualDeep(battle.Stats{ .attack = 310, .skill = 150, .defense = 60, .speed = 130, .magic = 60, .luck = 90 }, shadow.stats);
-    try std.testing.expect(shadow.action_policy == .source_shadow_man and shadow.target_policy == .front_first);
-    try std.testing.expect(shadow.dodges_attacks and shadow.unavoidable_attack);
-    try std.testing.expectEqual(field.items.Id.silverlet, shadow.drops.?[0].item.?);
     try std.testing.expectEqual(field.items.Id.rose_brooch, shadow.drops.?[1].item.?);
     var legacy_shadow = f.actors.regionalFor("shadow_man").?.*;
     legacy_shadow.shadow_column = null;
     const legacy_bytes = try std.json.Stringify.valueAlloc(alloc, legacy_shadow, .{});
     try std.testing.expect(std.mem.indexOf(u8, legacy_bytes, "shadow_column") == null);
-
-    for ([_][]const u8{ "mirage_f", "mirage_h" }) |id| {
-        const mirage = try f.findEnemy(id);
-        try std.testing.expectEqual(@as(u8, 52), mirage.level);
-        try std.testing.expectEqual(@as(u16, 400), mirage.max_hp);
-        try std.testing.expectEqualDeep(battle.Stats{ .attack = 330, .skill = 130, .defense = 95, .speed = 120, .magic = 175, .luck = 70 }, mirage.stats);
-        try std.testing.expect(mirage.target_policy == .any_row and mirage.dodges_attacks and !mirage.unavoidable_attack);
-        try std.testing.expectEqual(field.items.Id.speed_ring, mirage.drops.?[0].item.?);
-        try std.testing.expectEqual(@as(u8, 6), mirage.drops.?[0].rate);
-    }
 
     const expected_encounters = [_][]const u8{
         "area_d_7", "area_d_8", "area_d_9", "area_d_10", "area_d_12",
@@ -116,7 +89,7 @@ test "D3 Creeper ordinary counter vs Suikomi delay cross_side_pending shrink_spi
 
     // 1. Ordinary branch (< 51) can miss and be countered cleanly without delay or shrink.
     {
-        const s = try setupState(&f, alloc, "area_d_7");
+        const s = try f.encounter(alloc, "area_d_7", .attached);
         prepareDefendingParty(s.state, s.members, 4000);
         // slot 0 misses -> countered if hero has counter? Use hero default; test direct ordinary hit & miss.
         var values: [256]u15 = @splat(51);
@@ -135,7 +108,7 @@ test "D3 Creeper ordinary counter vs Suikomi delay cross_side_pending shrink_spi
 
     // 2. Suikomi special (>= 51) holds second Creeper in area_d_8 via cross_side_pending, shrinks, deals 3 hits, expands and commits lethal KO.
     {
-        const s = try setupState(&f, alloc, "area_d_8");
+        const s = try f.encounter(alloc, "area_d_8", .attached);
         prepareDefendingParty(s.state, s.members, 2000);
         s.members[0].hp = 1; // lethal on hit 1 while hits 2 and 3 still roll RNG
         var values: [1024]u15 = @splat(20051);
@@ -181,7 +154,7 @@ test "D3 Creeper ordinary counter vs Suikomi delay cross_side_pending shrink_spi
 
     // 3. Suikomi protection=1 negates HP damage while consuming 3 RNG rolls and completes cleanly.
     {
-        const s = try setupState(&f, alloc, "area_d_7");
+        const s = try f.encounter(alloc, "area_d_7", .attached);
         prepareDefendingParty(s.state, s.members, 2000);
         s.state.protection[0] = 1;
         var values: [512]u15 = @splat(20051);
@@ -198,7 +171,7 @@ test "D3 Creeper ordinary counter vs Suikomi delay cross_side_pending shrink_spi
 
     // 4. A failed later contact preserves the first hit and can resume on the same tick.
     {
-        const s = try setupState(&f, alloc, "area_d_7");
+        const s = try f.encounter(alloc, "area_d_7", .attached);
         prepareDefendingParty(s.state, s.members, 2000);
         const values: [512]u15 = @splat(20051);
         // One priority draw, one target draw, one branch draw and one contact.
@@ -246,7 +219,7 @@ test "F2 Shadow Man front scan camera shake 80-tick fade tail_return on Hero and
 
     // 1. Direct attack against Hero: cross_side_pending, camera shake +-0x5000, fade=80 ticks, tail_return -> KO commit after return.
     {
-        const s = try setupState(&f, alloc, "area_f_4");
+        const s = try f.encounter(alloc, "area_f_4", .attached);
         prepareDefendingParty(s.state, s.members, 2000);
         s.state.actions[0] = .defend;
         s.state.protection[0] = 1; // shadow_man is unavoidable_attack & direct (no cover/parry), protection negates HP if buffered
@@ -374,7 +347,7 @@ test "F3 Mirage vs H2 Mirage separate qualification any_row front ordinary rear 
     var sounds_f = std.AutoHashMap(u16, void).init(alloc);
     var sounds_h = std.AutoHashMap(u16, void).init(alloc);
     for ([2][]const u8{ "area_f_6", "area_h_4" }, 0..) |enc_id, idx| {
-        const s = try setupState(&f, alloc, enc_id);
+        const s = try f.encounter(alloc, enc_id, .attached);
         prepareDefendingParty(s.state, s.members, 2000);
         // Disable front row by making slot 3 active in back row; force roll >= 51 on slot 3 only by keeping slot 3 only alive.
         for (0..3) |front_slot| {
@@ -483,7 +456,7 @@ test "F3 Mirage vs H2 Mirage separate qualification any_row front ordinary rear 
 
     // 2. Front-row ordinary branch can miss and target dodges cleanly
     {
-        const s = try setupState(&f, alloc, "area_h_4");
+        const s = try f.encounter(alloc, "area_h_4", .attached);
         prepareDefendingParty(s.state, s.members, 2000);
         s.state.accuracy_reduced[0] = false;
         const values: [512]u15 = @splat(99); // Pass target selection, then miss the accuracy check.
@@ -511,7 +484,7 @@ test "F3 Mirage vs H2 Mirage separate qualification any_row front ordinary rear 
 
     // 3. Full round completion across mixed regional encounters area_d_12, area_f_8, area_h_12
     for ([_][]const u8{ "area_d_12", "area_f_8", "area_h_12" }) |mixed| {
-        const s = try setupState(&f, alloc, mixed);
+        const s = try f.encounter(alloc, mixed, .attached);
         prepareDefendingParty(s.state, s.members, 5000);
         var values: [4096]u15 = @splat(20051);
         var draws = battle.systems.Draws{ .values = &values };
@@ -553,7 +526,7 @@ test "regional playback consumes changed target and actor settings from its bund
         }
     }
 
-    const creeper = try setupState(&f, alloc, "area_d_7");
+    const creeper = try f.encounter(alloc, "area_d_7", .attached);
     prepareDefendingParty(creeper.state, creeper.members, 2000);
     var scan_draws = battle.systems.Draws{ .values = &.{ 51, 52 } };
     creeper.state.replay_draws = &scan_draws;
@@ -583,7 +556,7 @@ test "regional playback consumes changed target and actor settings from its bund
     try std.testing.expectEqual(battle.Phase.battle_menu, creeper.state.phase);
     try std.testing.expectEqual(@as(i32, 4096), creeper.state.actor_sizes[0]);
 
-    const shadow = try setupState(&f, alloc, "area_f_4");
+    const shadow = try f.encounter(alloc, "area_f_4", .attached);
     prepareDefendingParty(shadow.state, shadow.members, 2000);
     draws = .{ .values = &values };
     var saw_shake = false;
@@ -604,7 +577,7 @@ test "regional playback consumes changed target and actor settings from its bund
     try std.testing.expect(saw_shake and saw_fade);
     try std.testing.expectEqual(battle.Phase.battle_menu, shadow.state.phase);
 
-    const mirage = try setupState(&f, alloc, "area_f_6");
+    const mirage = try f.encounter(alloc, "area_f_6", .attached);
     prepareDefendingParty(mirage.state, mirage.members, 2000);
     for (mirage.members[0..3]) |*member| {
         member.hp = 0;
