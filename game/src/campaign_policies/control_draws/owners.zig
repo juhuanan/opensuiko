@@ -34,12 +34,7 @@ pub const Owner = enum(u2) {
     battle,
 
     pub fn name(self: Owner) []const u8 {
-        return switch (self) {
-            .world => "world",
-            .field => "field",
-            .party => "party",
-            .battle => "battle",
-        };
+        return @tagName(self);
     }
     pub fn usesMovementHold(self: Owner) bool {
         return self == .world or self == .field;
@@ -97,72 +92,42 @@ pub const Transition = enum(u4) {
     none,
 
     pub fn from(self: Transition) ?Owner {
-        return switch (self) {
-            .world_to_field, .world_to_battle, .world_to_party => .world,
-            .field_to_world, .field_to_party => .field,
-            .battle_to_world => .battle,
-            .party_to_world, .party_to_field => .party,
-            .reload, .none => null,
-        };
+        return boundaries.get(self).from;
     }
+
     pub fn to(self: Transition) ?Owner {
-        return switch (self) {
-            .world_to_field, .party_to_field => .field,
-            .world_to_battle => .battle,
-            .world_to_party, .field_to_party => .party,
-            .field_to_world, .battle_to_world, .party_to_world => .world,
-            .reload, .none => null,
-        };
+        return boundaries.get(self).to;
     }
+
     pub fn reason(self: Transition) []const u8 {
-        return switch (self) {
-            .world_to_field => "field_entered",
-            .world_to_battle => "battle_started",
-            .world_to_party => "world_menu_opened",
-            .field_to_world => "world_returned",
-            .field_to_party => "field_menu_opened",
-            .battle_to_world => "battle_returned",
-            .party_to_world => "menu_closed_to_world",
-            .party_to_field => "menu_closed_to_field",
-            .reload => "checkpoint_loaded",
-            .none => "none",
-        };
+        return boundaries.get(self).reason;
     }
 };
+
+const Boundary = struct { from: ?Owner = null, to: ?Owner = null, reason: []const u8 };
+const boundaries = std.EnumArray(Transition, Boundary).init(.{
+    .world_to_field = .{ .from = .world, .to = .field, .reason = "field_entered" },
+    .world_to_battle = .{ .from = .world, .to = .battle, .reason = "battle_started" },
+    .world_to_party = .{ .from = .world, .to = .party, .reason = "world_menu_opened" },
+    .field_to_world = .{ .from = .field, .to = .world, .reason = "world_returned" },
+    .field_to_party = .{ .from = .field, .to = .party, .reason = "field_menu_opened" },
+    .battle_to_world = .{ .from = .battle, .to = .world, .reason = "battle_returned" },
+    .party_to_world = .{ .from = .party, .to = .world, .reason = "menu_closed_to_world" },
+    .party_to_field = .{ .from = .party, .to = .field, .reason = "menu_closed_to_field" },
+    .reload = .{ .reason = "checkpoint_loaded" },
+    .none = .{ .reason = "none" },
+});
 
 /// Return the real boundary, or the empty transition when ownership is
 /// unchanged.  `null` means the pair is not an admitted boundary: the caller
 /// must keep the current owner and record the refusal.
 pub fn transition(from: Owner, to: Owner) ?Transition {
     if (from == to) return .none;
-    return switch (from) {
-        .world => switch (to) {
-            .field => .world_to_field,
-            .battle => .world_to_battle,
-            .party => .world_to_party,
-            .world => .none,
-        },
-        .field => switch (to) {
-            .world => .field_to_world,
-            .party => .field_to_party,
-            // Source state: a battle is admitted from the foot world only
-            // (`world_travel.zig` battle branch; field branch has no battle
-            // event).  Field->battle is therefore not an ownership boundary.
-            .battle => null,
-            .field => .none,
-        },
-        .battle => switch (to) {
-            .world => .battle_to_world,
-            // The battle branch never consults `input.menu`, so the menu cannot
-            // take ownership during combat in this snapshot.
-            .party, .field, .battle => null,
-        },
-        .party => switch (to) {
-            .world => .party_to_world,
-            .field => .party_to_field,
-            .battle, .party => null,
-        },
-    };
+    for (std.enums.values(Transition)) |edge| {
+        const boundary = boundaries.get(edge);
+        if (boundary.from == from and boundary.to == to) return edge;
+    }
+    return null;
 }
 
 /// What a boundary does to each input family.
@@ -183,24 +148,11 @@ pub const Policy = struct {
 };
 
 pub fn policy(t: Transition) Policy {
-    return switch (t) {
-        .reload => .{ .retain_direction = false, .block_navigation_until_release = true, .withhold_boundary_edges = true, .retain_physical_up = false },
-        .none => .{ .retain_direction = true, .block_navigation_until_release = false, .withhold_boundary_edges = false },
-        .world_to_field, .party_to_field, .field_to_world, .party_to_world, .battle_to_world => .{
-            .retain_direction = true,
-            .block_navigation_until_release = true,
-            .withhold_boundary_edges = true,
-        },
-        .world_to_party, .field_to_party => .{
-            .retain_direction = false,
-            .block_navigation_until_release = true,
-            .withhold_boundary_edges = true,
-        },
-        .world_to_battle => .{
-            .retain_direction = false,
-            .block_navigation_until_release = true,
-            .withhold_boundary_edges = true,
-        },
+    return .{
+        .retain_direction = if (t.to()) |owner| owner.usesMovementHold() else t == .none,
+        .block_navigation_until_release = t != .none,
+        .withhold_boundary_edges = t != .none,
+        .retain_physical_up = t != .reload,
     };
 }
 
