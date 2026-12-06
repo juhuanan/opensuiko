@@ -537,7 +537,7 @@ fn buildEnemyMagic(
     for (magic_used_sorted) |pi| {
         const piece = sec1.pieces[pi];
         const en = piece.entries[0];
-        const img = try atlas.imgFromSpellCrop(arena, try archive.crop(arena, 1, en));
+        const img = try archive.crop(arena, 1, en);
         const dx: i32 = @as(i32, en.bytes[0]) - @as(i32, piece.header[4]);
         const dy: i32 = @as(i32, en.bytes[1]) - @as(i32, piece.header[5]);
         try magic_pose_to_entry.put(pi, try packer.addRawBitmap(img, dx, dy));
@@ -570,7 +570,7 @@ pub fn buildSpellsPackage(
     const battle_bin = try files.get("DATA/00_INIT/BATTLE.BIN");
     const archive = try spell_resources.decode(arena, battle_bin);
     const item_out = try item_tables.compileFromMainBody(arena, main_body);
-    var packer = SpellAtlasPacker.init(arena);
+    var packer = SpellAtlasPacker{ .arena = arena };
     const spell_banks = try banks.prepare(arena, main_body, &archive, &item_out.tables.spell_names, &packer);
 
     // Hurt poses (`32` initial enemies, deferring idle_flash) + `7` support party members
@@ -740,10 +740,6 @@ pub fn buildSpellsPackage(
     defer spell_img.deinit(arena);
     const spell_png = try png.encode(arena, spell_img.width, spell_img.height, spell_img.pixels);
 
-    const atlas_entries = try arena.alloc(packet.SpellAtlasEntry, packer.entries.items.len);
-    for (packer.entries.items, atlas_entries) |src, *dst| {
-        dst.* = .{ .x = src.x, .y = src.y, .w = src.w, .h = src.h, .dx = src.dx, .dy = src.dy };
-    }
     const doc = packet.SpellsDocument{
         .schema = "suikoden-spell-scenes/53",
         .needle_burst = status.needle_burst,
@@ -756,7 +752,7 @@ pub fn buildSpellsPackage(
         .unite_reactions = reactions,
         .physical_white_poses = phys_white,
         .atlas = "spell_effects.png",
-        .entries = atlas_entries,
+        .entries = packer.entries.items(.placement),
         .pieces = spell_banks.pieces,
         .spells = spell_banks.entries,
     };

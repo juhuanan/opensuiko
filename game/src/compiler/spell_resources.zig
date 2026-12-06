@@ -191,7 +191,7 @@ pub fn decode(arena: std.mem.Allocator, data: []const u8) !Archive {
     return archive;
 }
 
-pub const Image = struct { width: usize, height: usize, pixels: [][4]u8 };
+pub const Image = @import("area_art.zig").RgbaImage;
 
 fn rgbChannel(word_value: u16, shift: u4) u8 {
     return ps1_color.channel5(word_value, shift);
@@ -230,7 +230,7 @@ pub fn cropIndexed4(allocator: std.mem.Allocator, page: *const PageBytes, bank: 
             pixels[y * w + x] = colors[color_index];
         }
     }
-    return .{ .width = w, .height = h, .pixels = pixels };
+    return .{ .width = @intCast(w), .height = @intCast(h), .pixels = pixels };
 }
 
 test "spell crop wraps right, honors horizontal priority, and uses index transparency" {

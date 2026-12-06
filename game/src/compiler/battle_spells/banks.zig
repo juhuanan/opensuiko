@@ -36,8 +36,7 @@ pub fn prepare(arena: std.mem.Allocator, main_body: []const u8, archive: *const 
         for (sec.pieces, 0..) |piece, pi| {
             const members = try arena.alloc(u16, piece.entries.len);
             for (piece.entries, 0..) |en, ei| {
-                const raw_img = try archive.crop(arena, sid, en);
-                const img = try atlas.imgFromSpellCrop(arena, raw_img);
+                const img = try archive.crop(arena, sid, en);
                 const dx: i32 = @as(i32, en.bytes[0]) - @as(i32, piece.header[4]);
                 const dy: i32 = @as(i32, en.bytes[1]) - @as(i32, piece.header[5]);
                 members[ei] = try packer.addDedupSpellEntry(img, dx, dy);
@@ -64,8 +63,7 @@ pub fn prepare(arena: std.mem.Allocator, main_body: []const u8, archive: *const 
         if (idx + 1 == 8) {
             const eid = pieces_list.items[mapping[4]][0];
             input.charm_entry_id = eid;
-            const bm = packer.entries.items[eid].bitmap;
-            const im = packer.images.items[bm];
+            const im = packer.entries.items(.image)[eid];
             const rgba = try arena.alloc([4]u16, im.width * im.height);
             for (0..rgba.len) |pi| {
                 rgba[pi] = .{ im.pixels[pi][0], im.pixels[pi][1], im.pixels[pi][2], im.pixels[pi][3] };
@@ -81,7 +79,7 @@ pub fn prepare(arena: std.mem.Allocator, main_body: []const u8, archive: *const 
                 .source_offset = 0,
                 .bytes = .{ 0, 0, 8, 0, 95, 63, 73, 128 },
             };
-            const full_wave = try atlas.imgFromSpellCrop(arena, try spell_resources.cropIndexed4(arena, page8, palette_blob, strip_entry));
+            const full_wave = try spell_resources.cropIndexed4(arena, page8, palette_blob, strip_entry);
             for (0..64) |y| {
                 const row_img = try atlas.cropSubImage(arena, full_wave, 0, @intCast(y), 96, 1);
                 beauty_wave_rows[y] = try packer.addRawBitmap(row_img, 0, 0);
@@ -100,7 +98,7 @@ pub fn prepare(arena: std.mem.Allocator, main_body: []const u8, archive: *const 
                 .source_offset = 0,
                 .bytes = .{ 0, 0, 8, if (is_group) 8 else 0, 62, 56, pal_slot, 0 },
             };
-            const glyph = try atlas.imgFromSpellCrop(arena, try spell_resources.cropIndexed4(arena, page8, palette_blob, g_entry));
+            const glyph = try spell_resources.cropIndexed4(arena, page8, palette_blob, g_entry);
             const h0 = try packer.addRawBitmap(try atlas.cropSubImage(arena, glyph, 0, 0, 32, 57), 0, 0);
             const h1 = try packer.addRawBitmap(try atlas.cropSubImage(arena, glyph, 31, 0, 32, 57), 0, 0);
             const sp_triple = [3]u16{ pieces_list.items[mapping[sound_piece]][0], h0, h1 };
