@@ -116,22 +116,6 @@ test "generated paired wind reacts163 damages208 and releases265 without visual 
     try std.testing.expectEqual(@as(u16, 265), combat.action_ticks);
 }
 
-test "generated Dancing Flames repeats target reactions preserves KO gaps damages493 and releases494" {
-    try checkAreaSpell(.{
-        .spell = "spell_3",
-        .rune = "fire",
-        .charge_slot = 2,
-        .initial_draws = 31,
-        .final_draws = 151,
-        .damage_tick = 493,
-        .remaining_hp = 4568,
-        .release_tick = 494,
-        .last_draw_tick = 429,
-        .reactions = &.{.{ .start = 238, .end = 454 }},
-        .rollback = &.{.{ .tick = 237, .available = 2 }},
-    });
-}
-
 test "generated Judgment retargets KO respects protection and ignores death ward damages504 releases505" {
     var fixture = try h.SpellBattle.open("bonbon");
     defer fixture.deinit();
@@ -297,14 +281,92 @@ fn checkFlameCamera(combat: *battle.State, packet: *const battle.spell_scene.Pac
     }
 }
 
-fn checkAreaSpell(case: AreaSpell) !void {
+test "area spell replays against neutral affinity preserve damage, reactions, draws and release timing" {
     var fixture = try h.SpellBattle.open("bonbon");
     defer fixture.deinit();
     for (fixture.source.profiles.?) |*profile| if (std.mem.eql(u8, profile.id, "bonbon")) {
         profile.fire_affinity = .neutral;
         profile.affinities = .{};
     };
-    try replayAreaSpell(&fixture, case);
+    const cases = [_]AreaSpell{
+        // Dancing Flames
+        .{
+            .spell = "spell_3",
+            .rune = "fire",
+            .charge_slot = 2,
+            .initial_draws = 31,
+            .final_draws = 151,
+            .damage_tick = 493,
+            .remaining_hp = 4568,
+            .release_tick = 494,
+            .last_draw_tick = 429,
+            .reactions = &.{.{ .start = 238, .end = 454 }},
+            .rollback = &.{.{ .tick = 237, .available = 2 }},
+        },
+        // Explosion
+        .{
+            .spell = "spell_4",
+            .rune = "fire",
+            .initial_draws = 71,
+            .damage_tick = 448,
+            .remaining_hp = 4268,
+            .release_tick = 449,
+            .last_draw_tick = 320,
+            .reactions = &.{.{ .start = 257, .end = 329 }},
+            .rollback = &.{.{ .tick = 96, .available = 2 }},
+            .special = .explosion,
+        },
+        // Earthquake
+        .{
+            .spell = "spell_24",
+            .rune = "earth",
+            .initial_draws = 101,
+            .damage_tick = 257,
+            .remaining_hp = 4268,
+            .release_tick = 321,
+            .last_draw_tick = 256,
+            .reactions = &.{.{ .start = 159, .end = 191 }},
+            .rollback = &.{ .{ .tick = 128, .available = 2 }, .{ .tick = 141, .available = 2 } },
+        },
+        // Thunder God
+        .{
+            .spell = "spell_32",
+            .rune = "thunder",
+            .initial_draws = 97,
+            .damage_tick = 484,
+            .remaining_hp = 4068,
+            .release_tick = 485,
+            .last_draw_tick = 397,
+            .reactions = &.{ .{ .start = 357, .end = 391 }, .{ .start = 393, .end = 427 } },
+            .rollback = &.{ .{ .tick = 176, .available = 1 }, .{ .tick = 356, .available = 5 } },
+        },
+        // Final Flame
+        .{
+            .spell = "spell_29",
+            .rune = "rage",
+            .initial_draws = 121,
+            .damage_tick = 584,
+            .remaining_hp = 4068,
+            .release_tick = 586,
+            .last_draw_tick = 488,
+            .reactions = &.{.{ .start = 229, .end = 517 }},
+            .rollback = &.{ .{ .tick = 64, .available = 1 }, .{ .tick = 372, .available = 3 } },
+            .special = .final_flame,
+        },
+        // Charm Arrow
+        .{
+            .spell = "spell_8",
+            .rune = "resurrection",
+            .initial_draws = 1,
+            .damage_tick = 224,
+            .remaining_hp = 4468,
+            .release_tick = 225,
+            .last_draw_tick = 224,
+            .reactions = &.{.{ .start = 176, .end = 208 }},
+            .rollback = &.{ .{ .tick = 160, .available = 1 }, .{ .tick = 222, .available = 3 } },
+        },
+    };
+    for (cases) |case| try replayAreaSpell(&fixture, case);
 }
 
 fn replayAreaSpell(fixture: *const h.SpellBattle, case: AreaSpell) !void {
@@ -369,76 +431,4 @@ fn replayAreaSpell(fixture: *const h.SpellBattle, case: AreaSpell) !void {
     if (case.final_draws) |expected| try std.testing.expectEqual(expected, draws.cursor);
     try std.testing.expectEqual(case.release_tick, combat.action_ticks);
     if (case.special == .final_flame) try std.testing.expect(focus_impulses > 0);
-}
-
-test "generated Explosion preserves RNG scale KO gaps protection damages448 and releases449" {
-    try checkAreaSpell(.{
-        .spell = "spell_4",
-        .rune = "fire",
-        .initial_draws = 71,
-        .damage_tick = 448,
-        .remaining_hp = 4268,
-        .release_tick = 449,
-        .last_draw_tick = 320,
-        .reactions = &.{.{ .start = 257, .end = 329 }},
-        .rollback = &.{.{ .tick = 96, .available = 2 }},
-        .special = .explosion,
-    });
-}
-
-test "generated Earthquake preserves bounce RNG KO gaps protection damages257 and releases321" {
-    try checkAreaSpell(.{
-        .spell = "spell_24",
-        .rune = "earth",
-        .initial_draws = 101,
-        .damage_tick = 257,
-        .remaining_hp = 4268,
-        .release_tick = 321,
-        .last_draw_tick = 256,
-        .reactions = &.{.{ .start = 159, .end = 191 }},
-        .rollback = &.{ .{ .tick = 128, .available = 2 }, .{ .tick = 141, .available = 2 } },
-    });
-}
-
-test "generated Thunder God keeps radial draws KO gaps protection damage484 and release485" {
-    try checkAreaSpell(.{
-        .spell = "spell_32",
-        .rune = "thunder",
-        .initial_draws = 97,
-        .damage_tick = 484,
-        .remaining_hp = 4068,
-        .release_tick = 485,
-        .last_draw_tick = 397,
-        .reactions = &.{ .{ .start = 357, .end = 391 }, .{ .start = 393, .end = 427 } },
-        .rollback = &.{ .{ .tick = 176, .available = 1 }, .{ .tick = 356, .available = 5 } },
-    });
-}
-
-test "generated Final Flame keeps staged draws KO gaps protection damage584 and release586" {
-    try checkAreaSpell(.{
-        .spell = "spell_29",
-        .rune = "rage",
-        .initial_draws = 121,
-        .damage_tick = 584,
-        .remaining_hp = 4068,
-        .release_tick = 586,
-        .last_draw_tick = 488,
-        .reactions = &.{.{ .start = 229, .end = 517 }},
-        .rollback = &.{ .{ .tick = 64, .available = 1 }, .{ .tick = 372, .available = 3 } },
-        .special = .final_flame,
-    });
-}
-
-test "generated Charm Arrow keeps erosion draws KO gaps protection damage224 and release225" {
-    try checkAreaSpell(.{
-        .spell = "spell_8",
-        .rune = "resurrection",
-        .initial_draws = 1,
-        .damage_tick = 224,
-        .remaining_hp = 4468,
-        .release_tick = 225,
-        .last_draw_tick = 224,
-        .reactions = &.{.{ .start = 176, .end = 208 }},
-        .rollback = &.{ .{ .tick = 160, .available = 1 }, .{ .tick = 222, .available = 3 } },
-    });
 }
