@@ -43,45 +43,7 @@ test "Melee hit, miss and Ant special callbacks complete against all 78 party re
     for (packet.melee.?.enemies) |enemy| for (packet.melee.?.party_reactions) |party| for ([_]counter.Kind{ .ordinary_hit, .ordinary_miss, .special }) |kind| {
         if (std.mem.eql(u8, enemy.id, "strong_arm") or std.mem.eql(u8, enemy.id, "wild_boar")) continue; // Cooperation and camera/spin paths have separate checks.
         if (kind == .special and !std.mem.eql(u8, enemy.id, "red_soldier_ant")) continue;
-        errdefer std.debug.print("melee {s} against {s}: {s}\n", .{ enemy.id, party.id, @tagName(kind) });
-        var actors = [_]host.Actor{
-            try host.Actor.init(packet.animations.find(party.id).?, .{ 120 * 4096, 40 * 4096, 0 }),
-            try host.Actor.init(packet.animations.find(enemy.id).?, .{ -160 * 4096, -20 * 4096, 0 }),
-        };
-        var children: [4]?host.Actor = @splat(null);
-        var sounds = Sounds{};
-        var runtime = host.Runtime{ .actors = &actors, .auxiliary = &children, .library = packet.library(), .external = .{ .context = &sounds, .command = Sounds.command, .previous_screen_position = Sounds.previous } };
-        var action = try counter.Action.beginFor(packet, &runtime, 1, 0, kind);
-        var contacts: usize = 0;
-        var returning = false;
-        for (0..1000) |_| {
-            try action.advance(packet, &runtime);
-            if (action.stage == .contact) {
-                try std.testing.expect(kind != .ordinary_miss);
-                contacts += 1;
-                try action.acknowledgeContact(packet, &runtime);
-                if (kind == .ordinary_hit) try std.testing.expectEqual(@as(u16, 1), actors[0].animation);
-                try std.testing.expectEqual(kind == .ordinary_hit, actors[1].signals & 16 != 0);
-            }
-            if (action.returnReady(runtime)) {
-                if (kind == .special) try std.testing.expect(actors[1].released);
-                try action.beginReturn(packet, &runtime);
-                returning = true;
-            }
-            for (0..2) |actor| try runtime.stepActor(@intCast(actor));
-            for (0..children.len) |child| if (children[child] != null) try runtime.stepActor(@intCast(actors.len + child));
-            if (action.stage == .released) break;
-        }
-        if (action.stage != .released) std.debug.print("melee did not finish: {s} {s}, stage={s}\n", .{ party.id, @tagName(kind), @tagName(action.stage) });
-        try std.testing.expect(returning and action.stage == .released);
-        try std.testing.expectEqual(@as(usize, @intFromBool(kind != .ordinary_miss)), contacts);
-        const poison = std.mem.eql(u8, enemy.id, "mosquito") and kind == .ordinary_hit;
-        try std.testing.expectEqual(@as(usize, @intFromBool(poison)), sounds.status_count);
-        if (poison) try std.testing.expectEqual(@as(?u16, 0), sounds.status_actor);
-        for (actors) |actor| {
-            try std.testing.expect(actor.machine.?.halted and actor.highlights == 0 and !actor.blue_trail_active);
-            try std.testing.expectEqualDeep(actor.home_q12, actor.position_q12);
-        }
+        try checkMeleePlayback(packet, enemy.id, party.id, kind);
         if (kind == .special) ant_special_cases += 1 else ordinary_cases += 1;
     };
     try std.testing.expectEqual(@as(usize, 1092), ordinary_cases);
@@ -94,52 +56,79 @@ test "Wild boar source attack dust spin camera and return complete for all party
     const packet = parsed.value;
     var cases: usize = 0;
     for (packet.melee.?.party_reactions) |party| for ([_]counter.Kind{ .ordinary_hit, .ordinary_miss }) |kind| {
-        var actors = [_]host.Actor{
-            try host.Actor.init(packet.animations.find(party.id).?, .{ 120 * 4096, 40 * 4096, 0 }),
-            try host.Actor.init(packet.animations.find("wild_boar").?, .{ -160 * 4096, -20 * 4096, 0 }),
-        };
-        var children: [17]?host.Actor = @splat(null);
-        var sounds = Sounds{};
-        var camera = try @import("battle_camera").ActorController.init(@import("battle_camera").standard_battle);
-        var runtime = host.Runtime{ .actors = &actors, .auxiliary = &children, .library = packet.library(), .camera_controller = &camera, .external = .{ .context = &sounds, .command = Sounds.command, .previous_screen_position = Sounds.previous } };
-        var action = try counter.Action.beginFor(packet, &runtime, 1, 0, kind);
-        var contacts: usize = 0;
-        var spinning = false;
-        var dust = false;
-        var returning = false;
-        for (0..1000) |_| {
-            runtime.beginUpdate();
-            try action.advance(packet, &runtime);
-            if (action.stage == .contact) {
-                contacts += 1;
-                try action.acknowledgeContact(packet, &runtime);
-            }
-            if (action.returnReady(runtime)) {
-                try action.beginReturn(packet, &runtime);
-                returning = true;
-            }
-            for (0..2) |actor| try runtime.stepActor(@intCast(actor));
-            var active_children = false;
-            for (0..children.len) |child| if (children[child] != null) {
-                dust = true;
-                try runtime.stepActor(@intCast(actors.len + child));
-                active_children = active_children or children[child] != null;
-            };
-            spinning = spinning or actors[0].reaction_callback == .spin;
-            if (action.stage == .released and !active_children) break;
-        }
-        try std.testing.expect(returning and action.stage == .released and dust);
-        try std.testing.expectEqual(@as(usize, @intFromBool(kind == .ordinary_hit)), contacts);
-        try std.testing.expectEqual(kind == .ordinary_hit, spinning);
-        try std.testing.expect(sounds.count > 0);
-        for (actors) |actor| {
-            try std.testing.expect(actor.machine.?.halted and actor.highlights == 0 and actor.reaction_callback == null);
-            try std.testing.expectEqualDeep(actor.home_q12, actor.position_q12);
-            try std.testing.expectEqual(@as(i16, 0), actor.draw_angles[2]);
-        }
+        try checkMeleePlayback(packet, "wild_boar", party.id, kind);
         cases += 1;
     };
     try std.testing.expectEqual(@as(usize, 156), cases);
+}
+
+fn checkMeleePlayback(packet: counter.Packet, enemy: []const u8, party: []const u8, kind: counter.Kind) !void {
+    errdefer std.debug.print("melee {s} against {s}: {s}\n", .{ enemy, party, @tagName(kind) });
+    const boar = std.mem.eql(u8, enemy, "wild_boar");
+    var actors = [_]host.Actor{
+        try host.Actor.init(packet.animations.find(party).?, .{ 120 * 4096, 40 * 4096, 0 }),
+        try host.Actor.init(packet.animations.find(enemy).?, .{ -160 * 4096, -20 * 4096, 0 }),
+    };
+    var children: [17]?host.Actor = @splat(null);
+    var sounds = Sounds{};
+    const camera_mod = @import("battle_camera");
+    var camera = if (boar) try camera_mod.ActorController.init(camera_mod.standard_battle) else null;
+    var runtime = host.Runtime{
+        .actors = &actors,
+        .auxiliary = if (boar) &children else children[0..4],
+        .library = packet.library(),
+        .camera_controller = if (camera) |*controller| controller else null,
+        .external = .{ .context = &sounds, .command = Sounds.command, .previous_screen_position = Sounds.previous },
+    };
+    var action = try counter.Action.beginFor(packet, &runtime, 1, 0, kind);
+    var contacts: usize = 0;
+    var returning = false;
+    var dust = false;
+    var spinning = false;
+    for (0..1000) |_| {
+        runtime.beginUpdate();
+        try action.advance(packet, &runtime);
+        if (action.stage == .contact) {
+            try std.testing.expect(kind != .ordinary_miss);
+            contacts += 1;
+            try action.acknowledgeContact(packet, &runtime);
+            if (!boar) {
+                if (kind == .ordinary_hit) try std.testing.expectEqual(@as(u16, 1), actors[0].animation);
+                try std.testing.expectEqual(kind == .ordinary_hit, actors[1].signals & 16 != 0);
+            }
+        }
+        if (action.returnReady(runtime)) {
+            if (kind == .special) try std.testing.expect(actors[1].released);
+            try action.beginReturn(packet, &runtime);
+            returning = true;
+        }
+        for (0..actors.len) |actor| try runtime.stepActor(@intCast(actor));
+        var active_children = false;
+        for (runtime.auxiliary, 0..) |*child, index| if (child.* != null) {
+            dust = true;
+            try runtime.stepActor(@intCast(actors.len + index));
+            active_children = active_children or child.* != null;
+        };
+        spinning = spinning or actors[0].reaction_callback == .spin;
+        if (action.stage == .released and (!boar or !active_children)) break;
+    }
+    try std.testing.expect(returning and action.stage == .released);
+    try std.testing.expectEqual(@as(usize, @intFromBool(kind != .ordinary_miss)), contacts);
+    const poison = std.mem.eql(u8, enemy, "mosquito") and kind == .ordinary_hit;
+    try std.testing.expectEqual(@as(usize, @intFromBool(poison)), sounds.status_count);
+    if (poison) try std.testing.expectEqual(@as(?u16, 0), sounds.status_actor);
+    if (boar) {
+        try std.testing.expect(dust and sounds.count > 0);
+        try std.testing.expectEqual(kind == .ordinary_hit, spinning);
+    }
+    for (actors) |actor| {
+        try std.testing.expect(actor.machine.?.halted and actor.highlights == 0 and !actor.blue_trail_active);
+        try std.testing.expectEqualDeep(actor.home_q12, actor.position_q12);
+        if (boar) {
+            try std.testing.expect(actor.reaction_callback == null);
+            try std.testing.expectEqual(@as(i16, 0), actor.draw_angles[2]);
+        }
+    }
 }
 
 const Contact = enum { hit, protected, miss, knockout, revive };
