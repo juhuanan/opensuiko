@@ -379,7 +379,6 @@ pub fn build(b: *std.Build) !void {
         .{ "war_mode", "src/war_mode.zig", &.{ "raylib", "raylib_app", "war", "war_session", "war_content", "war_view", "war_view_platform", "war_audio_platform", "package_host", "settings_platform", "save_file", "war_scenarios_data", "war_manifest_data", "zon_load" } },
         .{ "endings", "src/endings.zig", &.{"zon_load"} },
         .{ "journey", "src/journey.zig", &.{ "character", "campaign_state", "hq_state", "hq", "new_game", "field", "field_events", "field_dialogue", "field_presentation", "ui_font", "battle", "pause_menu", "recruitment", "party_session", "route", "journey_save", "journey_roster", "journey_battle", "audio_route", "item_ledger", "dice_presentation", "travel_modes", "journey_travel", "item_overload_data", "duel", "war", "war_session", "war_scenarios_data", "endings", "ending_data", "validation", "zon_load" } },
-        .{ "party_host", "src/party_session/host.zig", &.{ "character", "game_state", "party_session", "validation" } },
         .{ "journey_content", "src/journey_content.zig", &.{ "journey_manifest", "pause_menu", "field", "field_events", "battle", "journey", "journey_battle", "ui_font", "item_ledger", "campaign_policies_data", "hq_data", "audio_route", "dice_presentation", "world_view", "zon_load" } },
         .{ "engine", "src/engine.zig", &.{"journey"} },
         .{ "journey_boot", "src/journey_boot.zig", &.{ "field", "battle", "engine", "journey", "journey_content", "new_game", "party_content", "package_host", "save_file", "audio_route", "field_audio" } },
@@ -424,7 +423,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(test_step, "src/journey_frame/clock.zig", &.{}, false);
     _ = r.addTest(test_step, "src/fixed_q12.zig", &.{}, false);
     const world_filter = b.option([]const u8, "world-test-filter", "Run matching world tests only");
-    const world_test_deps: []const []const u8 = &.{ "world", "field", "world_field", "world_battle", "battle", "world_view", "field_events", "party_session", "party_host", "party_data", "route_transitions", "travel_modes", "travel_checkpoint", "route_data", "journey", "pause_menu", "campaign_policies", "combat_session", "character" };
+    const world_test_deps: []const []const u8 = &.{ "world", "field", "world_field", "world_battle", "battle", "world_view", "field_events", "party_session", "party_data", "route_transitions", "travel_modes", "travel_checkpoint", "route_data", "journey", "pause_menu", "campaign_policies", "combat_session", "character" };
     const world_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("tests/world.zig"),

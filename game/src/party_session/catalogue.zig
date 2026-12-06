@@ -105,12 +105,8 @@ pub fn materializeBound(rules: character_domain.Rules, catalog: Catalogue, id: [
     var masked_rune: ?[]const u8 = null;
     if (seed.rune_unresolved) {
         const binding = bindings orelse return error.UnsupportedSeed;
-        if (!std.mem.eql(u8, binding.schema, "suikoden-magic-ownership-bindings/1") or
-            !std.mem.eql(u8, binding.roster_content_sha256, "32c43243829886c69de039789bb76cf3be1a630cfdb50fed5c19967bebeb948a") or
-            !std.mem.eql(u8, binding.ted.character_id, "ted") or binding.ted.source_character_id != 108 or
-            binding.ted.source_rune_id != 32 or !std.mem.eql(u8, binding.ted.rune_id, "masked_rune_32") or
-            !std.mem.eql(u8, binding.ted.display_name, "??????") or !binding.ted.locked or
-            !std.mem.eql(u8, character.id, binding.ted.character_id) or character.source_character_id != binding.ted.source_character_id or
+        try validateBindings(binding);
+        if (!std.mem.eql(u8, character.id, binding.ted.character_id) or character.source_character_id != binding.ted.source_character_id or
             seed.rune_source_id != binding.ted.source_rune_id or !seed.rune_locked or
             profile.rune == null or !std.mem.eql(u8, profile.rune.?, binding.ted.rune_id)) return error.InvalidBindings;
         masked_rune = binding.ted.rune_id;

@@ -216,7 +216,7 @@ def test_party_catalogue_is_separate_from_roster() -> None:
 def test_character_preparation_does_not_reach_battle_state_or_persistence() -> None:
     modules = registered_modules()
     forbidden = {modules[name] for name in ('battle', 'journey', 'journey_save', 'save_file')}
-    for name in ('character', 'party_session', 'party_host', 'recruitment', 'item_ledger'):
+    for name in ('character', 'party_session', 'recruitment', 'item_ledger'):
         for chain in dependency_paths(modules[name], modules):
             assert chain[-1] not in forbidden, show_chain(chain)
 
