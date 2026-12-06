@@ -35,7 +35,6 @@ const RoomSpec = types_mod.RoomSpec;
 const SimpleInteraction = types_mod.SimpleInteraction;
 const StagedChest = types_mod.StagedChest;
 const WorldExit = types_mod.WorldExit;
-const boundedAction = common_mod.boundedAction;
 const callbackWords = common_mod.callbackWords;
 const cameraPushSource = common_mod.cameraPushSource;
 const cameraTransferSource = common_mod.cameraTransferSource;
@@ -314,16 +313,13 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     const kimberly_letter = std.mem.eql(u8, spec.id, "vd1_room_1") and entities.len == 6 and
         entities[0].id == 45 and entities[0].flags == 3 and
         std.mem.startsWith(u8, sourceTail(data, entities[0].stream_offsets[0]), &.{ 8, 0xC3, 4, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entities[0].stream_offsets[1]), &.{ 7, 0xE6, 0x40, 8, 0xC3, 4, 5, 6 }) and
-        scenes[0] == .kimberly_letter;
+        std.mem.startsWith(u8, sourceTail(data, entities[0].stream_offsets[1]), &.{ 7, 0xE6, 0x40, 8, 0xC3, 4, 5, 6 });
     const milich_town = std.mem.eql(u8, spec.id, "vd1_room_0") and entities.len == 43 and
         entities[0].flags == 3 and entities[0].id == 50 and
         std.mem.startsWith(u8, sourceTail(data, entities[0].stream_offsets[1]), &.{ 7, 0xCF, 2, 8, 0xC3, 16, 5, 6 }) and
-        boundedAction(data, entities[0], 0x135, "d186777c4fbe6b0bc0f29ac784c7a76e6094a8ee7c0acb259fcc09b0e108e204") and
         gateInitializer(entities[14]) and
         std.mem.startsWith(u8, sourceTail(data, entities[14].stream_offsets[1]), &.{ 7, 0xCF, 2, 8, 0xC3, 16, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entities[14].stream_offsets[2]), &.{ 0x30, 0x3A, 2, 0x3A, 3, 0x3A, 4, 0x3A, 5, 0x3A, 6, 0x31, 0xFD }) and
-        scenes[2] == .milich_town_choice;
+        std.mem.startsWith(u8, sourceTail(data, entities[14].stream_offsets[2]), &.{ 0x30, 0x3A, 2, 0x3A, 3, 0x3A, 4, 0x3A, 5, 0x3A, 6, 0x31, 0xFD });
     const mina_dance = dance: {
         if (!std.mem.eql(u8, spec.id, "vd1_room_6") or entities.len != 26 or
             entities[0].id != 17 or entities[2].id != 61 or entities[3].id != 61 or
@@ -498,8 +494,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     const later_castle = for (entities) |entity| {
         if (initializers_mod.laterCastleCouncil(data, entity)) break true;
     } else false;
-    const founding_council = std.mem.eql(u8, spec.id, "vb5a2_room_0") and entities.len == 52 and
-        std.mem.eql(u8, &identity.sha256Hex(data), "809159ba5816345f3314a3dec50c2a1e4cedd54f1086ed412ea5530a18d423d3");
+    const founding_council = std.mem.eql(u8, spec.id, "vb5a2_room_0") and entities.len == 52;
     const island_scene = for (entities) |entity| {
         if (entity.flags == 0x0403 and reviewedFlaggedInteraction(data, entity)) break true;
     } else false;
@@ -655,8 +650,8 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 .{ .actor_point = .{ .entity = 38, .point = .{ .x = 464, .y = 152 } } },
             };
             if (initializerActor(entities, 13) != 31 or initializerActor(entities, 17) != 38 or
-                (index == 41 and !std.mem.startsWith(u8, raw[33..], &.{ 7, 13, 1, 60, 7, 13, 2, 18 })) or
-                (index == 42 and !std.mem.startsWith(u8, raw[9..], &.{ 7, 17, 1, 60, 7, 17, 2, 13 }))) return false;
+                (index == 41 and !std.mem.startsWith(u8, sourceTail(raw, 33), &.{ 7, 13, 1, 60, 7, 13, 2, 18 })) or
+                (index == 42 and !std.mem.startsWith(u8, sourceTail(raw, 9), &.{ 7, 17, 1, 60, 7, 17, 2, 13 }))) return false;
             for (placements[@as(usize, if (index == 41) 0 else 1)..]) |placement| {
                 const actor = placement.actor_point;
                 const target = grid.nearestWalkable(@intCast(@divExact(actor.point.x, 8)), @intCast(@divExact(actor.point.y, 8))) orelse return false;
@@ -1137,6 +1132,8 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             if (spec.trace) |trace| trace.locate("qualify_graph", index, failure_pc, if (failure_pc < data.len) data[failure_pc] else null);
             return err;
         };
+        if (kimberly_letter and index == 0 and graph.hasInstruction(9, &.{ 0xC3, 4 })) scenes[index] = .kimberly_letter;
+        if (milich_town and index == 2 and graph.hasInstruction(0x45, &.{98})) scenes[index] = .milich_town_choice;
         if (kouan_rescue) scenes[index] = switch (index) {
             5 => if (graph.hasInstruction(9, &.{ 14, 1 })) .kouan_guard_scene else return BlockerTrace.reject(spec.trace, "kouan_guard_flag"),
             13, 14 => if (graph.hasInstruction(0x4B, &.{ 0, 30, 17 }) and graph.hasInstruction(0x47, &.{1})) .kouan_rescue else return BlockerTrace.reject(spec.trace, "kouan_rescue_join_battle"),
@@ -1707,7 +1704,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         owners[3] != 2 or warp_count != 2 or program_count != 11 or
         !std.mem.eql(u8, programs[0..program_count], &.{ 0, 2, 3, 6, 7, 9, 10, 12, 13, 20, 23 })))
         return BlockerTrace.reject(spec.trace, "mina_dance_composition");
-    if (kimberly_letter and (!has_inherited_reply or has_ordinary or has_chests or has_scene_init or
+    if (kimberly_letter and (scenes[0] != .kimberly_letter or !has_inherited_reply or has_ordinary or has_chests or has_scene_init or
         warp_count != 1 or warps[5] == null or warps[5].?.room != 0 or warps[5].?.delay_ticks != 5 or
         program_count != 3 or owners[1] != 0 or owners[2] != 0 or !std.mem.eql(u8, programs[0..program_count], &.{ 0, 1, 2 })))
         return BlockerTrace.reject(spec.trace, "kimberly_letter_composition");
@@ -1725,7 +1722,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     if (warp_count == 0 and !dialogue_handoff and !palace_war and !final_court and !manor_departure and !(lorimar and has_world_exit) and !(warriors and handoffs.items.len != 0 and has_retained_exit) and
         !(gallery and gallery_exits == 6 and program_count == gallery_exits + 1) and !dock_transfer and !scouting and !tigerwolf and !alternate_dice_room and !toran_departure and !scripted_return and !ending_battle and !island_scene and !has_departure and !has_explicit_point and !story_relocation and !party_departure and !audience and !has_tier_departure and !capital_departure and !checkpoint_departure) return BlockerTrace.reject(spec.trace, "no_qualified_exit");
     const legacy_scene = rikon or scenery_scene != null or (has_inn and has_inherited_reply) or customization or (teleport and graph_scenery) or motion or gregminster_inn or forest_map_room or castle_gate_composition or closed_inn;
-    if (milich_town and (!has_choice or !has_currency or !has_inherited_reply or camera_pushes != 16 or warp_count != 8 or program_count != 31))
+    if (milich_town and (scenes[2] != .milich_town_choice or !has_choice or !has_currency or !has_inherited_reply or camera_pushes != 16 or warp_count != 8 or program_count != 31))
         return BlockerTrace.reject(spec.trace, "milich_camera_composition");
     const camera_scene = milich_town or (!has_ordinary and camera_pushes != 0 and camera_pushes == program_count and simple_initializers and !graph_scenery);
     if (camera_pushes != 0 and !camera_scene and !scouting) return BlockerTrace.reject(spec.trace, "camera_push_composition");

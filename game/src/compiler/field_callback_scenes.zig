@@ -123,9 +123,7 @@ pub fn identify(raw: []const u8) ?Scene {
             pc = inst.end;
         }
     }
-    if (matches(raw, &.{ 0x0B, 2, 0x12, 0, 98, 0x1C, 0, 3, 6, 2, 0x0C }, 0x5B, "e330badd5bdf10bace13924cb41790cd81fb4e6d9c0e36a3d0e49fc0fe72b5e9")) return .milich_town_choice;
     if (matches(raw, &.{ 9, 42, 64, 0x32, 0x80, 0, 20, 5, 0x32, 0, 0, 20, 5 }, 0x5D, "29e65181d3ece5d4d1099bee1e8124d0147578fdb68be7b8c0303d6461ab5f52")) return .gregminster_muster;
-    if (matches(raw, &.{ 9, 0xC3, 4, 0x10, 23, 16, 0x11, 0x80, 0 }, 0x2DF, "3292990064a0d26787623c4272183b4663c58bf3ecf5f8eb5d21facce751e1e8")) return .kimberly_letter;
     if (matches(raw, &.{ 0x41, 0xF2, 0x2A, 0x3A, 9, 0x3A, 10 }, 0x7D, "3de1cd0c12f76a00c0c9d75a64c353e2e1319f290b086eec13725c73a000e251")) return .palace_war;
     if (matches(raw, &.{ 0x0A, 10, 0x48, 0x40, 0x41, 0xF2, 0x2A, 0x2B }, 0x58, "51468ddd1042f5d121804db491c32738e608f37f9d281069b217c32fd7bcec8c")) return .palace_war_prelude;
     if (matches(raw, &.{ 0x45, 0, 0x45, 1, 0x45, 2 }, 0xDD, "d15ea50e0a75c5da8251fa9662ba4e67a6fdd7b5b3a22acca9b3f94a1727cee9")) return .palace_recruit_debug;
