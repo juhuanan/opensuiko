@@ -383,7 +383,7 @@ pub const Session = struct {
             .receipt = self.entry.receipt,
             .family = family,
             .plan = plan,
-            .expected = factsOf(self.entry),
+            .expected = currentFacts(self.entry),
         };
         self.proposal = proposal;
         self.phase = .pending;
@@ -403,9 +403,9 @@ pub const Session = struct {
         if (current.money != proposal.expected.money) return error.StaleMoney;
         if (!std.mem.eql(u8, &current.story, &proposal.expected.story)) return error.StaleStory;
         if (current.world_mode != proposal.expected.world_mode) return error.StaleWorldMode;
-        if (!itemEquals(current.item, proposal.expected.item)) return error.StaleItem;
+        if (!event_runtime.semanticEqual(current.item, proposal.expected.item)) return error.StaleItem;
         if (current.castle_stage != proposal.expected.castle_stage) return error.StaleTier;
-        if (!retainedEquals(current.retained_point, proposal.expected.retained_point)) return error.StaleRetainedPoint;
+        if (!event_runtime.semanticEqual(current.retained_point, proposal.expected.retained_point)) return error.StaleRetainedPoint;
         // The destination is re-checked against the current story, not re-rolled.
         switch (self.family) {
             .viki => {
@@ -439,7 +439,7 @@ pub const Session = struct {
     }
 };
 
-fn factsOf(entry: Entry) Facts {
+pub fn currentFacts(entry: Entry) Facts {
     return .{
         .content_sha256 = entry.content_sha256,
         .entry_id = entry.entry_id,
@@ -451,27 +451,6 @@ fn factsOf(entry: Entry) Facts {
         .castle_stage = entry.castle_stage,
         .retained_point = entry.retained_point,
     };
-}
-
-pub fn currentFacts(entry: Entry) Facts {
-    return factsOf(entry);
-}
-
-fn itemEquals(a: ItemState, b: ItemState) bool {
-    return a.item_id == b.item_id and a.slot == b.slot and a.present == b.present and
-        std.mem.eql(u8, a.owner, b.owner);
-}
-
-fn pointEquals(a: Point, b: Point) bool {
-    return a.x == b.x and a.y == b.y;
-}
-
-fn retainedEquals(a: ?RetainedPoint, b: ?RetainedPoint) bool {
-    const left = a orelse return b == null;
-    const right = b orelse return false;
-    return left.region == right.region and left.point == right.point and left.room == right.room and
-        std.mem.eql(u8, left.area, right.area) and
-        pointEquals(left.source_spawn, right.source_spawn) and pointEquals(left.spawn, right.spawn);
 }
 
 fn validateRetained(retained: RetainedPoint) !void {
@@ -536,30 +515,6 @@ fn planForRetained(retained: RetainedPoint, mirror: *const cat.Mirror) Plan {
         .result_kind = .travel_mirror,
         .result_entry_id = escape_result_id,
     };
-}
-
-fn planEquals(a: Plan, b: Plan) bool {
-    if (a.family != b.family or a.room != b.room or a.result_kind != b.result_kind) return false;
-    if (a.selector.kind != b.selector.kind or a.selector.region != b.selector.region) return false;
-    if (a.selector.point != b.selector.point or a.selector.area_index != b.selector.area_index) return false;
-    if (!pointEquals(a.source_spawn, b.source_spawn) or !pointEquals(a.spawn, b.spawn)) return false;
-    if (a.world_camera) |left| {
-        const right = b.world_camera orelse return false;
-        if (!pointEquals(left, right)) return false;
-    } else if (b.world_camera != null) return false;
-    return std.mem.eql(u8, a.destination_id, b.destination_id) and
-        std.mem.eql(u8, a.name, b.name) and
-        std.mem.eql(u8, a.area, b.area) and
-        std.mem.eql(u8, a.result_entry_id, b.result_entry_id);
-}
-
-fn factsEqual(a: Facts, b: Facts) bool {
-    return a.receipt == b.receipt and a.money == b.money and a.world_mode == b.world_mode and
-        a.castle_stage == b.castle_stage and
-        std.mem.eql(u8, &a.story, &b.story) and
-        std.mem.eql(u8, a.content_sha256, b.content_sha256) and
-        std.mem.eql(u8, a.entry_id, b.entry_id) and
-        itemEquals(a.item, b.item) and retainedEquals(a.retained_point, b.retained_point);
 }
 
 // ---------------------------------------------------------------------------
@@ -642,7 +597,7 @@ pub fn restore(viki: *const cat.Viki, mirror: *const cat.Mirror, stored: Snapsho
             const proposal = stored.proposal orelse return error.InvalidSnapshot;
             if (proposal.receipt != stored.entry.receipt) return error.InvalidSnapshot;
             if (proposal.family != stored.family) return error.InvalidSnapshot;
-            if (!factsEqual(proposal.expected, factsOf(stored.entry))) return error.InvalidSnapshot;
+            if (!event_runtime.semanticEqual(proposal.expected, currentFacts(stored.entry))) return error.InvalidSnapshot;
             const plan = switch (stored.family) {
                 .viki => blk: {
                     if (stored.selection.kind != .viki or stored.selection.index >= viki.destinations.len) return error.InvalidSnapshot;
@@ -661,7 +616,7 @@ pub fn restore(viki: *const cat.Viki, mirror: *const cat.Mirror, stored: Snapsho
                     break :blk planForRetained(retained, mirror);
                 },
             };
-            if (!planEquals(plan, proposal.plan)) return error.InvalidSnapshot;
+            if (!event_runtime.semanticEqual(plan, proposal.plan)) return error.InvalidSnapshot;
             if (stored.settled != stored.entry.settled_receipt) return error.InvalidSnapshot;
             session.proposal = proposal;
         },
