@@ -416,6 +416,11 @@ test "unknown projection, preset, record and frames are refused" {
     try std.testing.expectError(error.InvalidRepeatCount, root.beginFieldPush(&parsed.value, &field_state, 0, 0));
     try std.testing.expectError(error.UnsupportedScrollTile, root.beginScrollPan(&parsed.value, &field_state, 9, 4));
     try std.testing.expectError(error.TargetOutsideSection, root.beginFieldPan(&parsed.value, &field_state, .{ .x = 100, .y = 100 }));
+    var mismatched = battle_state;
+    mismatched.projection_id = field_state.projection_id;
+    const before = root.capture(&mismatched);
+    try std.testing.expectError(error.ProjectionMismatch, root.beginBattleTransition(&parsed.value, &mismatched, "battle.preset.1", 1));
+    try std.testing.expectEqualDeep(before, root.capture(&mismatched));
     var snapshot = root.capture(&field_state);
     snapshot.projection_id = "field.unknown";
     try std.testing.expectError(error.UnknownProjection, root.restore(&parsed.value, snapshot));

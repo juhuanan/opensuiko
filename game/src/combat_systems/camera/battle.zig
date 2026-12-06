@@ -78,7 +78,7 @@ pub fn blockFromDef(def: model.BlockDef) model.Block {
     };
 }
 
-fn sinCos(angle: i32) struct { sin: i32, cos: i32 } {
+fn sinCos(angle: i32) [2]i32 {
     // The source reads a 4096-entry (sin,cos) table.  The port uses the same
     // mathematical values and rounds to the table's integer scale; the focused
     // gate checks the resulting projection against the source-table reference.
@@ -87,36 +87,11 @@ fn sinCos(angle: i32) struct { sin: i32, cos: i32 } {
     const radians = @as(f64, @floatFromInt(tick)) * (2.0 * std.math.pi / 4096.0);
     const sine: i32 = @intFromFloat(@round(4096.0 * @sin(radians)));
     const cosine: i32 = @intFromFloat(@round(4096.0 * @cos(radians)));
-    return .{ .sin = sine, .cos = cosine };
+    return .{ sine, cosine };
 }
 
-/// Literal three-angle builder (source 0x8014FCB4).  Every product is shifted
-/// by 12 exactly as the MIPS `sra` does, so the intermediate truncation is not
-/// folded away.
 pub fn rotationMatrix(angles: model.Vec3) [9]i32 {
-    const a = sinCos(angles.x);
-    const b = sinCos(angles.y);
-    const c = sinCos(angles.z);
-    const t3: i64 = a.sin;
-    const t0: i64 = a.cos;
-    const t6: i64 = b.sin;
-    const t1: i64 = b.cos;
-    const t4: i64 = -t6;
-    const t5: i64 = c.sin;
-    const t2: i64 = c.cos;
-    var m: [9]i32 = .{ 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-    m[2] = @intCast(t6);
-    m[5] = @intCast((-(t1 * t3)) >> 12);
-    m[8] = @intCast((t1 * t0) >> 12);
-    m[0] = @intCast((t2 * t1) >> 12);
-    m[1] = @intCast((-(t5 * t1)) >> 12);
-    const t8 = (t2 * t4) >> 12;
-    m[3] = @intCast(((t5 * t0) >> 12) - ((t8 * t3) >> 12));
-    m[6] = @intCast(((t5 * t3) >> 12) + ((t8 * t0) >> 12));
-    const t8b = (t5 * t4) >> 12;
-    m[4] = @intCast(((t2 * t0) >> 12) + ((t8b * t3) >> 12));
-    m[7] = @intCast(((t2 * t3) >> 12) - ((t8b * t0) >> 12));
-    return m;
+    return q12.rotationMatrix(sinCos(angles.x), sinCos(angles.y), sinCos(angles.z));
 }
 
 pub fn scaleMatrix(matrix: [9]i32, scale: model.Vec3) [9]i32 {
@@ -132,12 +107,7 @@ fn projectCentered(block: model.Block, world_units: model.Vec3, focal_length_px:
     const matrix = scaleMatrix(rotationMatrix(block.angles), block.scale);
     const translation = [3]i32{ block.translation.x, block.translation.y, block.translation.z };
     const world = [3]i32{ world_units.x, world_units.y, world_units.z };
-    var camera_space: [3]i64 = undefined;
-    for (0..3) |i| {
-        var acc: i64 = @as(i64, translation[i]) << q12.fraction_bits;
-        for (0..3) |j| acc += @as(i64, matrix[i * 3 + j]) * world[j];
-        camera_space[i] = q12.floorToInt(acc);
-    }
+    const camera_space = q12.transformPoint(i64, matrix, translation, world);
     if (camera_space[2] < 2) return error.NonPositiveDepth;
     const depth: f32 = @floatFromInt(camera_space[2]);
     return .{

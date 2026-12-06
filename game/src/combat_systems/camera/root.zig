@@ -122,18 +122,21 @@ pub fn familyId(family: Family) []const u8 {
     };
 }
 
-fn findFamilyDef(packet: *const Packet, family: Family) !*const model.FamilyDef {
+fn projectionForFamily(packet: *const Packet, family: Family) !struct { id: []const u8, projection: battle.Projection } {
     const id = familyId(family);
-    for (packet.families) |*def| if (std.mem.eql(u8, def.id, id)) return def;
+    for (packet.families) |def| {
+        if (std.mem.eql(u8, def.id, id)) return .{ .id = def.projection, .projection = try findProjection(packet, def.projection) };
+    }
     return error.MissingFamily;
 }
 
-fn projectionForFamily(packet: *const Packet, family: Family) !struct { id: []const u8, projection: battle.Projection } {
-    const def = try findFamilyDef(packet, family);
-    return .{
-        .id = def.projection,
-        .projection = try findProjection(packet, def.projection),
+fn checkFamilyProjection(packet: *const Packet, state: *const State, family: Family) !void {
+    const requested = try projectionForFamily(packet, family);
+    const kind: std.meta.Tag(battle.Projection) = switch (state.mode) {
+        .battle => .perspective,
+        .field => .ortho_2d,
     };
+    if (requested.projection != kind or !std.mem.eql(u8, state.projection_id, requested.id)) return error.ProjectionMismatch;
 }
 
 pub fn findProjection(packet: *const Packet, id: []const u8) !battle.Projection {
@@ -201,7 +204,6 @@ pub fn initField(
     if (offset_px.x < -128 or offset_px.x > 127 or offset_px.y < -128 or offset_px.y > 127) return error.InvalidFieldOffset;
     if (section_cells.x <= 0 or section_cells.y <= 0) return error.InvalidSectionSize;
     const projected = try projectionForFamily(packet, .field_track);
-    if (projected.projection != .ortho_2d) return error.ProjectionMismatch;
     const projection = switch (projected.projection) {
         .ortho_2d => |value| value,
         .perspective => return error.ProjectionMismatch,
@@ -256,22 +258,8 @@ pub fn beginBattleTransition(
     const target = try presetRaw(packet, index);
     const live = state.mode.battle.live_raw;
     const plan = try battle.interpolation(target, live, frames);
-    const projected = try projectionForFamily(packet, .battle_transition);
-    if (projected.projection != .perspective) return error.ProjectionMismatch;
-    if (!std.mem.eql(u8, state.projection_id, projected.id)) return error.ProjectionMismatch;
-    state.owner = .battle_transition;
-    state.family = .battle_transition;
-    state.finish_owner = .battle_frame;
-    state.mode.battle.target_raw = target;
-    state.mode.battle.timers = plan.timers;
-    state.mode.battle.deltas = plan.deltas;
-    state.transition = .{
-        .kind = .battle_block,
-        .total_frames = frames,
-        .elapsed_frames = 0,
-        .finish_owner = .battle_frame,
-        .preset_index = @intCast(index),
-    };
+    try checkFamilyProjection(packet, state, .battle_transition);
+    startBattleMove(state, target, plan, frames, @intCast(index));
 }
 
 pub fn beginActorTrack(
@@ -281,25 +269,28 @@ pub fn beginActorTrack(
 ) !void {
     if (state.transition != null) return error.CameraBusy;
     if (state.mode != .battle) return error.WrongMode;
-    const projected = try projectionForFamily(packet, .battle_actor_track);
-    if (projected.projection != .perspective) return error.ProjectionMismatch;
-    if (!std.mem.eql(u8, state.projection_id, projected.id)) return error.ProjectionMismatch;
+    try checkFamilyProjection(packet, state, .battle_actor_track);
     const frames = packet.battle.actor_track.frames;
     if (frames == 0) return error.InvalidFrameCount;
     const live = state.mode.battle.live_raw;
     const target = battle.actorTrackTarget(live, packet.battle.actor_track, actor_world_q12);
     const plan = try battle.interpolation(target, live, frames);
+    startBattleMove(state, target, plan, frames, null);
+}
+
+fn startBattleMove(state: *State, target: [12]i32, plan: battle.Interpolation, frames: u16, preset_index: ?u16) void {
     state.owner = .battle_transition;
-    state.family = .battle_actor_track;
+    state.family = if (preset_index != null) .battle_transition else .battle_actor_track;
     state.finish_owner = .battle_frame;
     state.mode.battle.target_raw = target;
     state.mode.battle.timers = plan.timers;
     state.mode.battle.deltas = plan.deltas;
     state.transition = .{
-        .kind = .battle_actor_track,
+        .kind = if (preset_index != null) .battle_block else .battle_actor_track,
         .total_frames = frames,
         .elapsed_frames = 0,
         .finish_owner = .battle_frame,
+        .preset_index = preset_index orelse 0,
     };
 }
 
@@ -316,9 +307,7 @@ pub fn beginFieldPush(
     if (record_index >= packet.field.push.records.len) return error.UnknownPushRecord;
     const record = packet.field.push.records[record_index];
     if (record.frames == 0) return error.InvalidFrameCount;
-    const projected = try projectionForFamily(packet, .field_scripted_push);
-    if (projected.projection != .ortho_2d) return error.ProjectionMismatch;
-    if (!std.mem.eql(u8, state.projection_id, projected.id)) return error.ProjectionMismatch;
+    try checkFamilyProjection(packet, state, .field_scripted_push);
     field.applyPushRecord(packet.field.entry, packet.units.section_cell_px, &state.mode.field, record);
     state.owner = .field_event;
     state.family = .field_scripted_push;
@@ -364,9 +353,7 @@ pub fn beginFieldPan(packet: *const Packet, state: *State, target_cell: Vec2) !v
     if (state.transition != null) return error.CameraBusy;
     if (state.mode != .field) return error.WrongMode;
     if (state.owner != .field_player and state.owner != .field_event) return error.WrongOwner;
-    const projected = try projectionForFamily(packet, .field_scripted_pan);
-    if (projected.projection != .ortho_2d) return error.ProjectionMismatch;
-    if (!std.mem.eql(u8, state.projection_id, projected.id)) return error.ProjectionMismatch;
+    try checkFamilyProjection(packet, state, .field_scripted_pan);
     const max_cell = state.mode.field.section_cells;
     if (target_cell.x < 0 or target_cell.y < 0 or
         target_cell.x >= max_cell.x * 2 or target_cell.y >= max_cell.y * 2)
@@ -412,9 +399,7 @@ pub fn beginFieldPan(packet: *const Packet, state: *State, target_cell: Vec2) !v
 pub fn beginFieldScroll(packet: *const Packet, state: *State, x: u8, y: u8) !void {
     if (state.transition != null) return error.CameraBusy;
     if (state.mode != .field) return error.WrongMode;
-    const projected = try projectionForFamily(packet, .field_scripted_scroll);
-    if (projected.projection != .ortho_2d) return error.ProjectionMismatch;
-    if (!std.mem.eql(u8, state.projection_id, projected.id)) return error.ProjectionMismatch;
+    try checkFamilyProjection(packet, state, .field_scripted_scroll);
     state.mode.field.scroll_px = .{ .x = @as(i32, x) * 8, .y = @as(i32, y) * 8 };
     state.owner = .field_event;
     state.family = .field_scripted_scroll;
@@ -426,9 +411,7 @@ pub fn beginScrollPan(packet: *const Packet, state: *State, tile: u8, countdown_
     if (state.transition != null) return error.CameraBusy;
     if (state.mode != .field) return error.WrongMode;
     if (tile >= packet.field.scroll.deltas.x.len) return error.UnsupportedScrollTile;
-    const projected = try projectionForFamily(packet, .field_scripted_scroll);
-    if (projected.projection != .ortho_2d) return error.ProjectionMismatch;
-    if (!std.mem.eql(u8, state.projection_id, projected.id)) return error.ProjectionMismatch;
+    try checkFamilyProjection(packet, state, .field_scripted_scroll);
     state.owner = .field_event;
     state.family = .field_scripted_scroll;
     state.finish_owner = .field_player;

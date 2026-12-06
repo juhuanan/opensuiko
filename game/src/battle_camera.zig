@@ -199,29 +199,7 @@ fn table(index: u12) [2]i32 {
 }
 
 pub fn rotationMatrix(angles: Vec3) [9]i32 {
-    const s0 = sinCos(angles[0]);
-    const s1 = sinCos(angles[1]);
-    const s2 = sinCos(angles[2]);
-    const t3 = s0[0];
-    const t0 = s0[1];
-    const t6 = s1[0];
-    const t1 = s1[1];
-    const t4 = -t6;
-    const t5 = s2[0];
-    const t2 = s2[1];
-    var m: [9]i32 = undefined;
-    m[2] = t6;
-    m[5] = (-(t1 * t3)) >> 12;
-    m[8] = (t1 * t0) >> 12;
-    m[0] = (t2 * t1) >> 12;
-    m[1] = (-(t5 * t1)) >> 12;
-    const t8 = (t2 * t4) >> 12;
-    m[3] = ((t5 * t0) >> 12) - ((t8 * t3) >> 12);
-    m[6] = ((t5 * t3) >> 12) + ((t8 * t0) >> 12);
-    const t8b = (t5 * t4) >> 12;
-    m[4] = ((t2 * t0) >> 12) + ((t8b * t3) >> 12);
-    m[7] = ((t2 * t3) >> 12) - ((t8b * t0) >> 12);
-    return m;
+    return q12.rotationMatrix(sinCos(angles[0]), sinCos(angles[1]), sinCos(angles[2]));
 }
 
 pub fn scaledRot(b: Block) [9]i32 {
@@ -251,12 +229,7 @@ pub fn projectWithScroll(state: usize, position: Vec3, scroll: Scroll) ?Screen {
 
 pub fn projectBlock(b: Block, world_units: Vec3, scroll: Scroll) ?Screen {
     const m = scaledRot(b);
-    var view: Vec3 = undefined;
-    for (0..3) |i| {
-        var sum: i64 = @as(i64, b.translation[i]) << q12.fraction_bits;
-        for (0..3) |j| sum += @as(i64, m[i * 3 + j]) * world_units[j];
-        view[i] = @intCast(q12.floorToInt(sum));
-    }
+    const view = q12.transformPoint(i32, m, b.translation, world_units);
     if (view[2] <= 1) return null;
     return .{
         .x = 160.0 + 1024.0 * @as(f32, @floatFromInt(view[0])) / @as(f32, @floatFromInt(view[2])) + scroll.x,
@@ -270,12 +243,7 @@ pub fn rawProject(b: Block, p: Vec3) Vec3 {
 }
 
 pub fn rawProjectMatrix(r: [9]i32, translation: Vec3, p: Vec3) Vec3 {
-    var view: Vec3 = undefined;
-    for (0..3) |i| {
-        var sum: i64 = @as(i64, translation[i]) << q12.fraction_bits;
-        for (0..3) |j| sum += @as(i64, r[3 * i + j]) * p[j];
-        view[i] = @intCast(q12.floorToInt(sum));
-    }
+    const view = q12.transformPoint(i32, r, translation, p);
     const divisor: i64 = @max(512, view[2]);
     return .{
         @intCast(std.math.clamp(@divFloor(@as(i64, view[0]) * 1024, divisor), -1024, 1023)),
