@@ -79,19 +79,21 @@ test "Beat recipient uses the source idle colors and refuses missing idle art" {
     try std.testing.expect(!combat.hasUniteReactionBinding(27, 0, target));
 }
 
-test "Bumpy normal owners bind packet body footprint white palette phases and damage" {
+test "Bumpy and Fatal Unite recipients preserve damage, reactions and independent returns for either owner" {
     const host = try hostFixture();
     defer host.deinit();
     const packets = try h.fixtures.JourneyBattle.loadBlacksmith(allocator);
     defer packets.deinit();
-    var view = packets.content.value;
-    view.initial_party = &.{ "krin", "humphrey", "hero", "pahn", "gremio", "rubi" };
-    for (0..2) |owner| {
+    for (h.fixtures.paired_unites) |case| for (0..2) |owner| {
+        errdefer std.debug.print("Unite {s}, owner {d}\n", .{ @tagName(case.record), owner });
+        const bumpy = case.record == .bumpy;
+        var view = packets.content.value;
+        view.initial_party = &.{ case.leads[0], case.leads[1], "hero", "pahn", "gremio", "rubi" };
         var members: [6]battle.Member = undefined;
         var combat = try packets.start(view, &members, 17);
         combat.integration = .{ .host = host };
         combat.enterRoundMenu();
-        combat.selected_unites[owner] = 6;
+        combat.selected_unites[owner] = @backingInt(case.record);
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
         try std.testing.expect(combat.unite_boundaries[owner] != null);
@@ -106,10 +108,12 @@ test "Bumpy normal owners bind packet body footprint white palette phases and da
             var graphics: [64]battle.UniteGraphic = undefined;
             @memcpy(graphics[0..view.unite_graphics.len], view.unite_graphics);
             var poses: [256]battle.UniteGraphicPose = undefined;
-            for (graphics[0..view.unite_graphics.len]) |*graphic| if (std.mem.eql(u8, graphic.id, "krin")) {
-                @memcpy(poses[0..graphic.poses.len], graphic.poses);
-                for (poses[0..graphic.poses.len]) |*pose| pose.white = null;
-                graphic.poses = poses[0..graphic.poses.len];
+            for (graphics[0..view.unite_graphics.len]) |*graphic| if (std.mem.eql(u8, graphic.id, case.leads[0])) {
+                if (bumpy) {
+                    @memcpy(poses[0..graphic.poses.len], graphic.poses);
+                    for (poses[0..graphic.poses.len]) |*pose| pose.white = null;
+                    graphic.poses = poses[0..graphic.poses.len];
+                } else graphic.id = "missing_gen";
             };
             refused.content.unite_graphics = graphics[0..view.unite_graphics.len];
             var refused_draws = draws;
@@ -121,84 +125,9 @@ test "Bumpy normal owners bind packet body footprint white palette phases and da
         try std.testing.expect(combat.active.?.kind == .unite);
         const selected_at = combat.camera_ticks;
         const hp = combat.enemy_hp[0];
-        var children: ?usize = null;
-        for (1..248) |age| {
-            if (age == 165) {
-                var failed = combat;
-                var short = draws;
-                short.values = short.values[0 .. short.cursor + 1];
-                try std.testing.expectError(error.RandomInputExhausted, failed.tickReplay(.{}, &short));
-                try std.testing.expectEqualDeep(combat.unite_vm, failed.unite_vm);
-                try std.testing.expectEqualDeep(combat.enemy_hp, failed.enemy_hp);
-                try std.testing.expectEqual(draws.cursor, short.cursor);
-            }
-            try combat.tickReplay(.{}, &draws);
-            try std.testing.expectEqual(@as(u32, @intCast(age)), combat.camera_ticks - selected_at);
-            if (combat.unite_vm.hasAuxiliary() and children == null) children = age;
-            if (age < 165) try std.testing.expectEqual(hp, combat.enemy_hp[0]) else try std.testing.expect(combat.enemy_hp[0] < hp);
-            if (age <= 213) try std.testing.expectEqual(@as(usize, if (age < 165) 0 else 2), draws.cursor);
-            if (age == 81) try std.testing.expect(combat.unite_vm.members[1].?.initialized);
-            if (age >= 144 and age < 164) {
-                const pose = combat.unite_vm.pose(0).?;
-                try std.testing.expectEqualDeep(view.uniteWhiteGraphic("krin", pose).?, combat.uniteVmPose(0).?);
-                try std.testing.expectEqualDeep(combat.uniteVmPose(0).?, battle.layout.actorLayout(combat, 0).sprite);
-            }
-            if (age == 164) try std.testing.expectEqual(battle.actor_host.Palette{ .resource = {} }, combat.unite_vm.actors[0].palette);
-            if (age == 165) {
-                try std.testing.expectEqual(combat.camera_ticks, combat.unite_reactions[6].?.started_at);
-                try std.testing.expectEqual(@as(u16, 0), combat.unite_flags[0] & 16);
-                try std.testing.expectEqual(@as(?u32, hp - combat.enemy_hp[0]), combat.uniteDamageAmount(6));
-            }
-            if (age >= 213) try std.testing.expect(combat.active == null);
-            if (age == 234) try std.testing.expect(combat.unite_vm.members[0] == null);
-            if (age == 246) try std.testing.expect(combat.unite_vm.members[1] == null);
-        }
-        try std.testing.expectEqual(@as(?usize, 55), children);
-    }
-}
-
-test "Fatal normal owners retain deferred Gen entry separate reactions damage and returns" {
-    const host = try hostFixture();
-    defer host.deinit();
-    const packets = try h.fixtures.JourneyBattle.loadBlacksmith(allocator);
-    defer packets.deinit();
-    var view = packets.content.value;
-    view.initial_party = &.{ "gen", "kamandol", "hero", "pahn", "gremio", "rubi" };
-    for (0..2) |owner| {
-        var members: [6]battle.Member = undefined;
-        var combat = try packets.start(view, &members, 17);
-        combat.integration = .{ .host = host };
-        combat.enterRoundMenu();
-        combat.selected_unites[owner] = 13;
-        combat.choose(owner);
-        combat.queue(.{ .unite = 0 });
-        try std.testing.expect(combat.unite_boundaries[owner] != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.action_ticks = 100;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
-        var tape = Tape{};
-        var draws = tape.init();
-        if (owner == 0) {
-            var refused = combat;
-            var graphics: [64]battle.UniteGraphic = undefined;
-            @memcpy(graphics[0..view.unite_graphics.len], view.unite_graphics);
-            for (graphics[0..view.unite_graphics.len]) |*graphic| if (std.mem.eql(u8, graphic.id, "gen")) {
-                graphic.id = "missing_gen";
-            };
-            refused.content.unite_graphics = graphics[0..view.unite_graphics.len];
-            var refused_draws = draws;
-            try std.testing.expectError(error.UnsupportedCoordinatorAction, refused.tickReplay(.{}, &refused_draws));
-            try std.testing.expectEqualDeep(combat.unite_vm, refused.unite_vm);
-            try std.testing.expectEqual(combat.camera_ticks, refused.camera_ticks);
-        }
-        try combat.tickReplay(.{}, &draws);
-        try std.testing.expect(combat.active.?.kind == .unite);
-        const selected_at = combat.camera_ticks;
-        const hp = combat.enemy_hp[0];
-        var assist_births: usize = 0;
-        for (1..319) |age| {
-            if (age == 252) {
+        var first_child: ?usize = null;
+        for (1..case.return_ticks[1] + 2) |age| {
+            if (age == case.damage_tick) {
                 var failed = combat;
                 var short = draws;
                 short.values = short.values[0 .. short.cursor + 1];
@@ -210,34 +139,45 @@ test "Fatal normal owners retain deferred Gen entry separate reactions damage an
             }
             try combat.tickReplay(.{}, &draws);
             try std.testing.expectEqual(@as(u32, @intCast(age)), combat.camera_ticks - selected_at);
-            if (age < 252) try std.testing.expectEqual(hp, combat.enemy_hp[0]) else try std.testing.expect(combat.enemy_hp[0] < hp);
-            if (age <= 272) try std.testing.expectEqual(@as(usize, if (age < 252) 0 else 2), draws.cursor);
-            if (age < 61) {
-                try std.testing.expect(combat.unite_vm.members[0].?.deferred_entry);
-                try std.testing.expect(!combat.unite_vm.members[0].?.initialized);
-                try std.testing.expectEqual(@as(u16, 0), combat.unite_vm.members[0].?.age);
-            }
-            if (age == 61) {
-                try std.testing.expect(combat.unite_vm.members[0].?.initialized);
-                try std.testing.expectEqual(@as(u16, 1), combat.unite_vm.members[0].?.age);
-                try std.testing.expectEqual(@as(u16, 0), combat.unite_flags[1] & 16);
-            }
-            if (age == 125) {
+            if (age < case.damage_tick) try std.testing.expectEqual(hp, combat.enemy_hp[0]) else try std.testing.expect(combat.enemy_hp[0] < hp);
+            if (age <= case.ready_tick) try std.testing.expectEqual(@as(usize, if (age < case.damage_tick) 0 else 2), draws.cursor);
+            if (age == case.damage_tick) {
                 try std.testing.expectEqual(combat.camera_ticks, combat.unite_reactions[6].?.started_at);
-                try std.testing.expectEqual(@as(u8, 1), combat.unite_reactions[6].?.variant);
-                assist_births += 1;
-            }
-            if (age == 252) {
-                try std.testing.expectEqual(combat.camera_ticks, combat.unite_reactions[6].?.started_at);
-                try std.testing.expectEqual(@as(u8, 0), combat.unite_reactions[6].?.variant);
                 try std.testing.expectEqual(@as(?u32, hp - combat.enemy_hp[0]), combat.uniteDamageAmount(6));
+                if (bumpy) try std.testing.expectEqual(@as(u16, 0), combat.unite_flags[0] & 16) else try std.testing.expectEqual(@as(u8, 0), combat.unite_reactions[6].?.variant);
             }
-            if (age >= 272) try std.testing.expect(combat.active == null);
-            if (age == 240) try std.testing.expect(combat.unite_vm.members[0] == null);
-            if (age == 317) try std.testing.expect(combat.unite_vm.members[1] == null);
+            if (age >= case.ready_tick) try std.testing.expect(combat.active == null);
+            for (case.return_ticks, 0..) |released, slot| {
+                if (age == released) try std.testing.expect(combat.unite_vm.members[slot] == null);
+            }
+            if (bumpy) {
+                if (combat.unite_vm.hasAuxiliary() and first_child == null) first_child = age;
+                if (age == 81) try std.testing.expect(combat.unite_vm.members[1].?.initialized);
+                if (age >= 144 and age < 164) {
+                    const pose = combat.unite_vm.pose(0).?;
+                    try std.testing.expectEqualDeep(view.uniteWhiteGraphic("krin", pose).?, combat.uniteVmPose(0).?);
+                    try std.testing.expectEqualDeep(combat.uniteVmPose(0).?, battle.layout.actorLayout(combat, 0).sprite);
+                }
+                if (age == 164) try std.testing.expectEqual(battle.actor_host.Palette{ .resource = {} }, combat.unite_vm.actors[0].palette);
+            } else {
+                if (age < 61) {
+                    try std.testing.expect(combat.unite_vm.members[0].?.deferred_entry);
+                    try std.testing.expect(!combat.unite_vm.members[0].?.initialized);
+                    try std.testing.expectEqual(@as(u16, 0), combat.unite_vm.members[0].?.age);
+                }
+                if (age == 61) {
+                    try std.testing.expect(combat.unite_vm.members[0].?.initialized);
+                    try std.testing.expectEqual(@as(u16, 1), combat.unite_vm.members[0].?.age);
+                    try std.testing.expectEqual(@as(u16, 0), combat.unite_flags[1] & 16);
+                }
+                if (age == 125) {
+                    try std.testing.expectEqual(combat.camera_ticks, combat.unite_reactions[6].?.started_at);
+                    try std.testing.expectEqual(@as(u8, 1), combat.unite_reactions[6].?.variant);
+                }
+            }
         }
-        try std.testing.expectEqual(@as(usize, 1), assist_births);
-    }
+        if (bumpy) try std.testing.expectEqual(@as(?usize, 55), first_child);
+    };
 }
 
 test "Beauty recipient sleep commits once after tint restoration and rolls back a late missing draw" {

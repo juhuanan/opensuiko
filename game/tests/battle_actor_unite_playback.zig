@@ -5,7 +5,6 @@ const host = @import("battle").actor_host;
 const camera = @import("battle_camera");
 const support = @import("battle_actor_fixtures.zig");
 const Observer = support.Observer;
-const copyUniteBindings = support.copyUniteBindings;
 
 test "nine exported Unite child bindings spawn with their original animation owner and home" {
     const Fixture = struct { programs: vm.Packet, animations: host.Resources };
@@ -90,106 +89,11 @@ test "exported Lepant palette cycle follows four-update phases and restores on m
     try std.testing.expectEqual(@as(usize, 0), observer.effects);
 }
 
-test "Bumpy actor controls preserve delayed entry phase motion and secondary damage signal" {
+test "Bumpy and Fatal actor signals preserve delayed entry, damage and return timing for either owner" {
     const battle = @import("battle");
     const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
     defer parsed.deinit();
-    var unites: [32]host.UniteBinding = undefined;
-    const bundle = copyUniteBindings(parsed.value, &unites);
-    try std.testing.expectEqual(@as(?u16, 1), unites[6].dispatch_after);
-    // Isolate actor ordering from the normal-gameplay scene qualification.
-    unites[6].dispatch_after = 1;
-    try bundle.validate();
-    const Scene = struct {
-        unite_actors: ?*const host.Bundle,
-        camera_ticks: u32 = 0,
-        unite_flags: [12]u16 = @splat(0),
-        actor_camera: ?camera.ActorController = null,
-        recovery: [6]u8 = @splat(0),
-        pub fn partyCount(_: @This()) usize {
-            return 6;
-        }
-        pub fn enemyCount(_: @This()) usize {
-            return 1;
-        }
-        pub fn prepareUniteScene(_: *@This(), _: usize) !void {}
-        pub fn requestUniteRecovery(self: *@This(), actor: usize, value: u8) !void {
-            self.recovery[actor] = value;
-        }
-    };
-    for (0..2) |owner| {
-        var scene = Scene{ .unite_actors = &bundle };
-        var playback = battle.unite_playback.State{};
-        var homes: [7][3]i32 = @splat(.{ 0, 0, 0 });
-        homes[0] = .{ -100 * 4096, -20 * 4096, 0 };
-        homes[1] = .{ -150 * 4096, 20 * 4096, 0 };
-        homes[6] = .{ 120 * 4096, 0, 0 };
-        try playback.begin(&bundle, 6, @intCast(owner), 6, &.{ "krin", "humphrey", "hero", "pahn", "gremio", "viktor" }, &homes, 0);
-        playback.actors[6] = host.Actor.anchor(homes[6], homes[6], .{ -4, 3 });
-        scene.unite_flags[1] = 2; // Reservation state must not trigger a phase before initializer/entry.
-        var switched: ?u32 = null;
-        var damage: ?u32 = null;
-        var ready: ?u32 = null;
-        var end: ?u32 = null;
-        var assists: usize = 0;
-        for (1..401) |age| {
-            scene.camera_ticks = @intCast(age);
-            const before = playback.actors[0].position_q12;
-            try playback.advanceTransition(&bundle, @intCast(owner), &scene.unite_flags);
-            if (playback.members[0].?.pending_dispatch) {
-                try std.testing.expect(switched == null);
-                switched = @intCast(age);
-                try std.testing.expectEqualDeep(before, playback.actors[0].position_q12);
-                try std.testing.expectEqual(@as(u16, 0), scene.unite_flags[1] & 2);
-            }
-            if (playback.hitReady(0)) {
-                assists += 1;
-                scene.unite_flags[0] &= ~@as(u16, 2);
-                playback.actors[0].signals &= ~@as(u16, 2);
-            }
-            if (playback.signalReady(0, 16)) {
-                try std.testing.expect(damage == null);
-                damage = @intCast(age);
-                scene.unite_flags[0] &= ~@as(u16, 16);
-                playback.actors[0].signals &= ~@as(u16, 16);
-            }
-            if (playback.allReady(owner) and ready == null) ready = @intCast(age);
-            for (0..2) |actor| {
-                const q = playback.actors[actor].position_q12;
-                const point = camera.projectScene(camera.settled_pan, .{ q[0] >> 12, q[1] >> 12, q[2] >> 12 }, .{}).?;
-                playback.previous_points[actor] = .{ .x = point.x * 2, .y = point.y * 2, .depth = point.depth };
-            }
-            try playback.update(&scene, camera.settled_pan);
-            if (age >= 144 and age < 164) try std.testing.expectEqual(host.Palette{ .shared = 0 }, playback.actors[0].palette);
-            if (age == 164) try std.testing.expectEqual(host.Palette{ .resource = {} }, playback.actors[0].palette);
-            try std.testing.expectEqual(age >= 81, playback.members[1].?.initialized);
-            if (age == 81) try std.testing.expectEqual(@as(u16, 1), playback.members[1].?.age);
-            if (playback.actors[0].released and playback.actors[1].released) {
-                end = @intCast(age);
-                break;
-            }
-        }
-        try std.testing.expect(switched != null and damage != null and ready != null and end != null);
-        try std.testing.expectEqual(@as(?u32, 144), switched);
-        try std.testing.expectEqual(@as(?u32, 165), damage);
-        try std.testing.expectEqual(@as(?u32, 213), ready);
-        try std.testing.expectEqual(@as(?u32, 246), end);
-        try std.testing.expectEqual(@as(usize, 1), assists);
-        try std.testing.expectEqualDeep(homes[0], playback.actors[0].position_q12);
-        try std.testing.expectEqualDeep(homes[1], playback.actors[1].position_q12);
-    }
-}
-
-test "Fatal actor controls wait for partner signal and retain independent returns for both owners" {
-    const battle = @import("battle");
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
-    defer parsed.deinit();
-    var unites: [32]host.UniteBinding = undefined;
-    const bundle = copyUniteBindings(parsed.value, &unites);
-    try std.testing.expectEqual(@as(?u16, 1), unites[13].dispatch_after);
-    // Actor-only qualification; normal battle admission requires complete scene art/reaction checks.
-    unites[13].dispatch_after = 1;
-    try bundle.validate();
+    const bundle = parsed.value;
     const Scene = struct {
         unite_actors: ?*const host.Bundle,
         camera_ticks: u32 = 0,
@@ -204,36 +108,49 @@ test "Fatal actor controls wait for partner signal and retain independent return
         pub fn prepareUniteScene(_: *@This(), _: usize) !void {}
         pub fn requestUniteRecovery(_: *@This(), _: usize, _: u8) !void {}
     };
-    for (0..2) |owner| {
+    try bundle.validate();
+    for (@import("battle_fixtures.zig").paired_unites) |case| for (0..2) |owner| {
+        try std.testing.expectEqual(@as(?u16, 1), bundle.unites[@backingInt(case.record)].dispatch_after);
+        errdefer std.debug.print("Unite {s}, owner {d}\n", .{ @tagName(case.record), owner });
+        const bumpy = case.record == .bumpy;
+        const damage_slot: usize = if (bumpy) 0 else 1;
+        const damage_signal: u16 = if (bumpy) 16 else 2;
         var scene = Scene{ .unite_actors = &bundle };
         var playback = battle.unite_playback.State{};
         var homes: [7][3]i32 = @splat(.{ 0, 0, 0 });
         homes[0] = .{ -100 * 4096, -20 * 4096, 0 };
         homes[1] = .{ -150 * 4096, 20 * 4096, 0 };
         homes[6] = .{ 120 * 4096, 0, 0 };
-        try playback.begin(&bundle, 13, @intCast(owner), 6, &.{ "gen", "kamandol", "hero", "pahn", "gremio", "viktor" }, &homes, 0);
+        try playback.begin(&bundle, @backingInt(case.record), @intCast(owner), 6, &.{ case.leads[0], case.leads[1], "hero", "pahn", "gremio", "viktor" }, &homes, 0);
         playback.actors[6] = host.Actor.anchor(homes[6], homes[6], .{ -4, 3 });
-        scene.unite_flags[1] = 16;
-        var started: ?u32 = null;
-        var reaction: ?u32 = null;
+        scene.unite_flags[1] = if (bumpy) 2 else 16;
+        var switched: ?u32 = null;
         var damage: ?u32 = null;
         var ready: ?u32 = null;
         var end: ?u32 = null;
+        var reaction: ?u32 = null;
         for (1..401) |age| {
             scene.camera_ticks = @intCast(age);
+            const before = playback.actors[0].position_q12;
             try playback.advanceTransition(&bundle, @intCast(owner), &scene.unite_flags);
-            if (!playback.members[0].?.deferred_entry and started == null) started = @intCast(age);
+            if (bumpy and playback.members[0].?.pending_dispatch) {
+                try std.testing.expect(switched == null);
+                switched = @intCast(age);
+                try std.testing.expectEqualDeep(before, playback.actors[0].position_q12);
+                try std.testing.expectEqual(@as(u16, 0), scene.unite_flags[1] & 2);
+            }
+            if (!bumpy and !playback.members[0].?.deferred_entry and switched == null) switched = @intCast(age);
             if (playback.hitReady(0)) {
                 try std.testing.expect(reaction == null);
                 reaction = @intCast(age);
                 scene.unite_flags[0] &= ~@as(u16, 2);
                 playback.actors[0].signals &= ~@as(u16, 2);
             }
-            if (playback.hitReady(1)) {
+            if (playback.signalReady(damage_slot, damage_signal)) {
                 try std.testing.expect(damage == null);
                 damage = @intCast(age);
-                scene.unite_flags[1] &= ~@as(u16, 2);
-                playback.actors[1].signals &= ~@as(u16, 2);
+                scene.unite_flags[damage_slot] &= ~damage_signal;
+                playback.actors[damage_slot].signals &= ~damage_signal;
             }
             if (playback.allReady(owner) and ready == null) ready = @intCast(age);
             for (0..2) |actor| {
@@ -242,35 +159,43 @@ test "Fatal actor controls wait for partner signal and retain independent return
                 playback.previous_points[actor] = .{ .x = point.x * 2, .y = point.y * 2, .depth = point.depth };
             }
             try playback.update(&scene, camera.settled_pan);
-            if ((age >= 15 and age <= 35) or (age >= 194 and age <= 214)) {
-                const trail = playback.actors[1].blue_trail.?;
-                try std.testing.expectEqual(@as(u16, 4), trail.pose);
-                try std.testing.expectEqual((age > 15 and age < 35) or (age > 194 and age < 214), trail.visible);
-            }
-            if (age == 36 or age == 215) try std.testing.expect(playback.actors[1].blue_trail == null);
-            try std.testing.expectEqual(age >= 61, playback.members[0].?.initialized);
-            if (age < 61) {
-                try std.testing.expect(playback.pose(0) == null);
-                try std.testing.expectEqualDeep(homes[0], playback.actors[0].position_q12);
-                try std.testing.expectEqual(@as(u16, 0), playback.members[0].?.age);
-            }
-            if (age == 61) {
-                try std.testing.expectEqual(@as(u16, 1), playback.members[0].?.age);
-                try std.testing.expectEqual(@as(u16, 0), scene.unite_flags[1] & 16);
+            if (bumpy) {
+                if (age >= 144 and age < 164) try std.testing.expectEqual(host.Palette{ .shared = 0 }, playback.actors[0].palette);
+                if (age == 164) try std.testing.expectEqual(host.Palette{ .resource = {} }, playback.actors[0].palette);
+                try std.testing.expectEqual(age >= 81, playback.members[1].?.initialized);
+                if (age == 81) try std.testing.expectEqual(@as(u16, 1), playback.members[1].?.age);
+            } else {
+                if ((age >= 15 and age <= 35) or (age >= 194 and age <= 214)) {
+                    const trail = playback.actors[1].blue_trail.?;
+                    try std.testing.expectEqual(@as(u16, 4), trail.pose);
+                    try std.testing.expectEqual((age > 15 and age < 35) or (age > 194 and age < 214), trail.visible);
+                }
+                if (age == 36 or age == 215) try std.testing.expect(playback.actors[1].blue_trail == null);
+                try std.testing.expectEqual(age >= 61, playback.members[0].?.initialized);
+                if (age < 61) {
+                    try std.testing.expect(playback.pose(0) == null);
+                    try std.testing.expectEqualDeep(homes[0], playback.actors[0].position_q12);
+                    try std.testing.expectEqual(@as(u16, 0), playback.members[0].?.age);
+                }
+                if (age == 61) {
+                    try std.testing.expectEqual(@as(u16, 1), playback.members[0].?.age);
+                    try std.testing.expectEqual(@as(u16, 0), scene.unite_flags[1] & 16);
+                }
             }
             if (playback.actors[0].released and playback.actors[1].released) {
                 end = @intCast(age);
                 break;
             }
         }
-        try std.testing.expectEqual(@as(?u32, 61), started);
-        try std.testing.expectEqual(@as(?u32, 125), reaction);
-        try std.testing.expectEqual(@as(?u32, 252), damage);
-        try std.testing.expectEqual(@as(?u32, 272), ready);
-        try std.testing.expectEqual(@as(?u32, 317), end);
+        try std.testing.expectEqual(@as(?u32, if (bumpy) 144 else 61), switched);
+        try std.testing.expect(reaction != null);
+        if (!bumpy) try std.testing.expectEqual(@as(?u32, 125), reaction);
+        try std.testing.expectEqual(@as(?u32, case.damage_tick), damage);
+        try std.testing.expectEqual(@as(?u32, case.ready_tick), ready);
+        try std.testing.expectEqual(@as(?u32, case.return_ticks[1]), end);
         try std.testing.expectEqualDeep(homes[0], playback.actors[0].position_q12);
         try std.testing.expectEqualDeep(homes[1], playback.actors[1].position_q12);
-    }
+    };
 }
 
 test "Beat callback child survives normal playback rebind and preserves its dispatch sound" {

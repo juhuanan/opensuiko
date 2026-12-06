@@ -2,6 +2,17 @@ const std = @import("std");
 const battle = @import("battle");
 const field = @import("field");
 
+pub const paired_unites = [_]struct {
+    record: enum(u8) { bumpy = 6, fatal = 13 },
+    leads: [2][]const u8,
+    damage_tick: u32,
+    ready_tick: u32,
+    return_ticks: [2]u32,
+}{
+    .{ .record = .bumpy, .leads = .{ "krin", "humphrey" }, .damage_tick = 165, .ready_tick = 213, .return_ticks = .{ 234, 246 } },
+    .{ .record = .fatal, .leads = .{ "gen", "kamandol" }, .damage_tick = 252, .ready_tick = 272, .return_ticks = .{ 240, 317 } },
+};
+
 pub fn loadSpellScenesAlloc(allocator: std.mem.Allocator) !battle.spell_scene.ParsedPacket {
     return battle.spell_scene.load(allocator, @embedFile("fixtures/spell_scene_library.json"));
 }
