@@ -182,6 +182,17 @@ pub const CriticalCameraTarget = struct {
     angles: [3]i32,
     translation: [3]i32,
     scale: [3]i32,
+
+    pub fn read(data: []const u8, offset: usize, comptime fractional_bits: u5) !CriticalCameraTarget {
+        if (offset > data.len or data.len - offset < 48) return error.CameraBlockOutOfBounds;
+        var target: CriticalCameraTarget = undefined;
+        inline for (.{ "focus", "angles", "translation", "scale" }, 0..) |field, index| {
+            for (&@field(target, field), 0..) |*component, axis| {
+                component.* = readI32(data, offset + 12 * index + 4 * axis) >> fractional_bits;
+            }
+        }
+        return target;
+    }
 };
 
 pub const CriticalCamera = struct {
@@ -541,15 +552,15 @@ fn buildPhysicalRunes(
         const init_cam: ?PhysicalInitialCamera = if (ts.id == .shrike or ts.id == .trick)
             null
         else if (ts.id == .hate) blk: {
-            const off = @as(usize, @intCast(0x8016C9DC - main_base));
+            const target = try CriticalCameraTarget.read(main_body, 0x8016C9DC - main_base, 0);
             const upd_w = try catalog.vword(main_body, main_base, 0x800F8D44);
             break :blk .{
                 .updates = upd_w & 65535,
                 .binding = .absolute,
-                .position_q12 = .{ readI32(main_body, off), readI32(main_body, off + 4), readI32(main_body, off + 8) },
-                .angles_q12 = .{ readI32(main_body, off + 12), readI32(main_body, off + 16), readI32(main_body, off + 20) },
-                .translation_q12 = .{ readI32(main_body, off + 24), readI32(main_body, off + 28), readI32(main_body, off + 32) },
-                .scale_q12 = .{ readI32(main_body, off + 36), readI32(main_body, off + 40), readI32(main_body, off + 44) },
+                .position_q12 = target.focus,
+                .angles_q12 = target.angles,
+                .translation_q12 = target.translation,
+                .scale_q12 = target.scale,
             };
         } else blk: {
             const upd_w = try catalog.vword(main_body, main_base, 0x800F896C);
@@ -1094,21 +1105,12 @@ fn buildCounterActors(
 
 fn readCriticalCamera(main_body: []const u8) !CriticalCamera {
     const off: usize = @intCast(0x8016C7E4 - main_base);
-    var vals: [12]i32 = undefined;
-    for (0..12) |k| vals[k] = readI32(main_body, off + k * 4);
+    var target = try CriticalCameraTarget.read(main_body, off, 0);
     const z_hi = try catalog.vword(main_body, main_base, 0x800F6314) & 65535;
     const z_lo = try catalog.vword(main_body, main_base, 0x800F6318) & 65535;
-    vals[2] = @bitCast((z_hi << 16) | z_lo);
+    target.focus[2] = @bitCast((z_hi << 16) | z_lo);
     const upd_w = try catalog.vword(main_body, main_base, 0x800F6330);
-    return .{
-        .updates = upd_w & 65535,
-        .target = .{
-            .focus = .{ vals[0], vals[1], vals[2] },
-            .angles = .{ vals[3], vals[4], vals[5] },
-            .translation = .{ vals[6], vals[7], vals[8] },
-            .scale = .{ vals[9], vals[10], vals[11] },
-        },
-    };
+    return .{ .updates = upd_w & 65535, .target = target };
 }
 
 fn buildPartyRangedOrMelee(
@@ -1355,12 +1357,14 @@ pub fn buildPhase2b1(
     };
 }
 
-pub fn compilePhase2b1ToDir(
+pub fn writeActorPacket(
     io: std.Io,
     gpa: std.mem.Allocator,
     image: *disc.Image,
     entries: []const catalog.CatalogEntry,
     out_dir_path: []const u8,
+    filename: []const u8,
+    comptime buildPacket: anytype,
 ) !void {
     if (std.mem.indexOf(u8, out_dir_path, "kit/work/accepted") != null or
         std.mem.indexOf(u8, out_dir_path, "assets_zig") != null)
@@ -1382,28 +1386,59 @@ pub fn compilePhase2b1ToDir(
 
     const battle_bin = try files.get("DATA/00_INIT/BATTLE.BIN");
 
-    var lib = ir.ActorLibrary.init(arena);
-    defer lib.deinit();
-
-    const built = try buildPhase2b1(arena, main.body, char_out.templates.templates, &files, battle_bin, &lib);
-
-    const progs = try lib.sortedPrograms();
-    const res = try lib.sortedResources();
-    const prog_schema = try ir.programSchema(arena, progs, 8);
-
-    const packet: Phase2b1Packet = .{
-        .programs = .{ .schema = prog_schema, .programs = progs },
-        .animations = .{ .schema = "suikoden-actor-animations/1", .resources = res },
-        .physical = built.physical,
-        .counter = built.counter,
-    };
-
+    const packet = try buildPacket(arena, main.body, char_out.templates.templates, &files, battle_bin);
     const zon_bytes = try zon.stringifyAlloc(gpa, packet);
     defer gpa.free(zon_bytes);
 
     var out_dir = try std.Io.Dir.cwd().createDirPathOpen(io, out_dir_path, .{});
     defer out_dir.close(io);
-    try out_dir.writeFile(io, .{ .sub_path = "unites_2b1.zon", .data = zon_bytes });
+    try out_dir.writeFile(io, .{ .sub_path = filename, .data = zon_bytes });
+}
+
+fn buildPhysicalPacket(
+    arena: std.mem.Allocator,
+    main_body: []const u8,
+    roster: []const char_content.SourceTemplate,
+    files: *DiscFileCache,
+    battle_bin: []const u8,
+) !Phase2b1Packet {
+    var lib = ir.ActorLibrary.init(arena);
+    defer lib.deinit();
+
+    const built = try buildPhase2b1(arena, main_body, roster, files, battle_bin, &lib);
+
+    const progs = try lib.sortedPrograms();
+    const res = try lib.sortedResources();
+    const prog_schema = try ir.programSchema(arena, progs, 8);
+
+    return .{
+        .programs = .{ .schema = prog_schema, .programs = progs },
+        .animations = .{ .schema = "suikoden-actor-animations/1", .resources = res },
+        .physical = built.physical,
+        .counter = built.counter,
+    };
+}
+
+pub fn compilePhase2b1ToDir(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    image: *disc.Image,
+    entries: []const catalog.CatalogEntry,
+    out_dir_path: []const u8,
+) !void {
+    return writeActorPacket(io, gpa, image, entries, out_dir_path, "unites_2b1.zon", buildPhysicalPacket);
+}
+
+test "actor camera targets preserve signed Q12 values and reject truncated blocks" {
+    var bytes: [49]u8 = @splat(0);
+    std.mem.writeInt(i32, bytes[1..5], -4097, .little);
+    std.mem.writeInt(i32, bytes[45..49], 8192, .little);
+    const raw = try CriticalCameraTarget.read(&bytes, 1, 0);
+    const interpreted = try CriticalCameraTarget.read(&bytes, 1, 12);
+    try std.testing.expectEqual(-4097, raw.focus[0]);
+    try std.testing.expectEqual(-2, interpreted.focus[0]);
+    try std.testing.expectEqual(2, interpreted.scale[2]);
+    try std.testing.expectError(error.CameraBlockOutOfBounds, CriticalCameraTarget.read(&bytes, 2, 0));
 }
 
 test "recipient order count matches 21 Phase 2B-1 enemies" {

@@ -15,7 +15,6 @@ const battle_combat = @import("battle_combat_actors.zig");
 const battle_ground = @import("battle_ground.zig");
 const catalog = @import("catalog.zig");
 const char_content = @import("character_content");
-const characters = @import("characters.zig");
 const disc = @import("disc.zig");
 const ps1_reader = @import("ps1_reader.zig");
 const ir = @import("battle_actor_ir.zig");
@@ -30,12 +29,7 @@ pub const common_fisherman_return_va: u32 = 0x8016D258;
 pub const bandit_hit_camera_va: u32 = 0x8016D2A0;
 pub const unite_action_table_va: u32 = 0x8016D2D0;
 
-pub const CameraTarget = struct {
-    focus: [3]i32,
-    angles: [3]i32,
-    translation: [3]i32,
-    scale: [3]i32,
-};
+pub const CameraTarget = battle_combat.CriticalCameraTarget;
 
 pub const HitCamera = struct {
     target: CameraTarget,
@@ -230,7 +224,6 @@ const unite_record_specs = [32]UniteSpec{
 const readU16 = ps1_reader.u16Le;
 const readU32 = ps1_reader.u32Le;
 const readI16 = ps1_reader.i16Le;
-const readI32 = ps1_reader.i32Le;
 
 /// Port of `export_spell_scenes.effect_sine`.
 pub fn effectSine(main_body: []const u8, angle_in: i32) i32 {
@@ -246,13 +239,7 @@ pub fn effectSine(main_body: []const u8, angle_in: i32) i32 {
 pub fn readInterpretedCameraBlock(main_body: []const u8, va: u32) !CameraTarget {
     if (va < main_base) return error.InvalidCameraBlockAddress;
     const off: usize = @intCast(va - main_base);
-    if (off + 48 > main_body.len) return error.CameraBlockOutOfBounds;
-    return .{
-        .focus = .{ readI32(main_body, off + 0) >> 12, readI32(main_body, off + 4) >> 12, readI32(main_body, off + 8) >> 12 },
-        .angles = .{ readI32(main_body, off + 12) >> 12, readI32(main_body, off + 16) >> 12, readI32(main_body, off + 20) >> 12 },
-        .translation = .{ readI32(main_body, off + 24) >> 12, readI32(main_body, off + 28) >> 12, readI32(main_body, off + 32) >> 12 },
-        .scale = .{ readI32(main_body, off + 36) >> 12, readI32(main_body, off + 40) >> 12, readI32(main_body, off + 44) >> 12 },
-    };
+    return CameraTarget.read(main_body, off, 12);
 }
 
 fn returnVa(kind: ReturnKind) ?u32 {
@@ -852,6 +839,28 @@ pub fn buildUnites(
     return try arena.dupe(UniteRecord, &unites_out);
 }
 
+fn buildUnitePacket(
+    arena: std.mem.Allocator,
+    main_body: []const u8,
+    roster: []const char_content.SourceTemplate,
+    files: *battle_combat.DiscFileCache,
+    battle_bin: []const u8,
+) !Phase2b2aPacket {
+    var lib = ir.ActorLibrary.init(arena);
+    defer lib.deinit();
+
+    const unites_slice = try buildUnites(arena, main_body, roster, files, battle_bin, &lib);
+    const progs = try lib.sortedPrograms();
+    const res = try lib.sortedResources();
+    const prog_schema = try ir.programSchema(arena, progs, 8);
+
+    return .{
+        .programs = .{ .schema = prog_schema, .programs = progs },
+        .animations = .{ .schema = "suikoden-actor-animations/1", .resources = res },
+        .unites = unites_slice,
+    };
+}
+
 pub fn compilePhase2b2aToDir(
     io: std.Io,
     gpa: std.mem.Allocator,
@@ -859,46 +868,7 @@ pub fn compilePhase2b2aToDir(
     entries: []const catalog.CatalogEntry,
     out_dir_path: []const u8,
 ) !void {
-    if (std.mem.indexOf(u8, out_dir_path, "kit/work/accepted") != null or
-        std.mem.indexOf(u8, out_dir_path, "assets_zig") != null)
-    {
-        return error.RefusedStagingWrite;
-    }
-
-    var arena_state = std.heap.ArenaAllocator.init(gpa);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-
-    const slus = try catalog.loadSlus(io, arena, image, entries);
-    const main = try catalog.loadMain(io, arena, image, entries);
-    const play_resources = try catalog.loadPlayResources(io, arena, image, entries);
-    const char_out = try characters.compileFromImages(arena, slus, main.body, play_resources);
-
-    var files = battle_combat.DiscFileCache.init(io, gpa, image, entries);
-    defer files.deinit();
-
-    const battle_bin = try files.get("DATA/00_INIT/BATTLE.BIN");
-
-    var lib = ir.ActorLibrary.init(arena);
-    defer lib.deinit();
-
-    const unites_slice = try buildUnites(arena, main.body, char_out.templates.templates, &files, battle_bin, &lib);
-    const progs = try lib.sortedPrograms();
-    const res = try lib.sortedResources();
-    const prog_schema = try ir.programSchema(arena, progs, 8);
-
-    const packet: Phase2b2aPacket = .{
-        .programs = .{ .schema = prog_schema, .programs = progs },
-        .animations = .{ .schema = "suikoden-actor-animations/1", .resources = res },
-        .unites = unites_slice,
-    };
-
-    const zon_bytes = try zon.stringifyAlloc(gpa, packet);
-    defer gpa.free(zon_bytes);
-
-    var out_dir = try std.Io.Dir.cwd().createDirPathOpen(io, out_dir_path, .{});
-    defer out_dir.close(io);
-    try out_dir.writeFile(io, .{ .sub_path = "unites_2b2a.zon", .data = zon_bytes });
+    return battle_combat.writeActorPacket(io, gpa, image, entries, out_dir_path, "unites_2b2a.zon", buildUnitePacket);
 }
 
 test "unite_record_specs covers all 32 Unite attacks" {

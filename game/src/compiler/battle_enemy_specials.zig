@@ -11,7 +11,6 @@ const battle_ground = @import("battle_ground.zig");
 const battle_unites = @import("battle_unites.zig");
 const catalog = @import("catalog.zig");
 const char_content = @import("character_content");
-const characters = @import("characters.zig");
 const disc = @import("disc.zig");
 const ir = @import("battle_actor_ir.zig");
 const items = @import("items.zig");
@@ -257,7 +256,6 @@ pub const FullUnitesPacket = struct {
 
 const readU16 = ps1_reader.u16Le;
 const readU32 = ps1_reader.u32Le;
-const readI32 = ps1_reader.i32Le;
 
 fn ptrOff(data: []const u8, off: usize) !usize {
     const va = readU32(data, off);
@@ -276,20 +274,6 @@ fn simm(data: []const u8, off: usize) i32 {
 
 fn readMainWord(main_body: []const u8, va: u32) !u32 {
     return catalog.vword(main_body, main_base, va);
-}
-
-fn readRawCamera(raw: []const u8, off: usize, updates: u32) battle_combat.CriticalCamera {
-    var vals: [12]i32 = undefined;
-    for (0..12) |k| vals[k] = readI32(raw, off + 4 * k);
-    return .{
-        .updates = updates,
-        .target = .{
-            .focus = .{ vals[0], vals[1], vals[2] },
-            .angles = .{ vals[3], vals[4], vals[5] },
-            .translation = .{ vals[6], vals[7], vals[8] },
-            .scale = .{ vals[9], vals[10], vals[11] },
-        },
-    };
 }
 
 /// Port of `export_enemy_area_magic.resistance_selectors`.
@@ -596,7 +580,7 @@ fn buildRabbit(
             .child_program = "melee/killer_rabbit/projectile_child",
             .animation = 16,
             .position_z_q12 = -81920,
-            .camera = readRawCamera(raw_b, 0x1F8C0, uimm(raw_b, 0x7C8)),
+            .camera = .{ .updates = uimm(raw_b, 0x7C8), .target = try battle_combat.CriticalCameraTarget.read(raw_b, 0x1F8C0, 0) },
         },
     });
 }
@@ -714,7 +698,7 @@ fn buildDagon(
             .damage_numerator = 1,
             .damage_denominator = 2,
             .clear_contact_signal = false,
-            .return_camera = readRawCamera(raw_g, 0x1E60C, uimm(raw_g, 0x1F4)),
+            .return_camera = .{ .updates = uimm(raw_g, 0x1F4), .target = try battle_combat.CriticalCameraTarget.read(raw_g, 0x1E60C, 0) },
         },
     });
     try lists.ranged_dodges.append(arena, .{ .id = "dagon", .response_program = "melee/dagon/dodge/response" });
@@ -1387,33 +1371,7 @@ pub fn compileFullUnitesToDir(
     entries: []const catalog.CatalogEntry,
     out_dir_path: []const u8,
 ) !void {
-    if (std.mem.indexOf(u8, out_dir_path, "kit/work/accepted") != null or
-        std.mem.indexOf(u8, out_dir_path, "assets_zig") != null)
-    {
-        return error.RefusedStagingWrite;
-    }
-
-    var arena_state = std.heap.ArenaAllocator.init(gpa);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-
-    const slus = try catalog.loadSlus(io, arena, image, entries);
-    const main = try catalog.loadMain(io, arena, image, entries);
-    const play_resources = try catalog.loadPlayResources(io, arena, image, entries);
-    const char_out = try characters.compileFromImages(arena, slus, main.body, play_resources);
-
-    var files = battle_combat.DiscFileCache.init(io, gpa, image, entries);
-    defer files.deinit();
-
-    const battle_bin = try files.get("DATA/00_INIT/BATTLE.BIN");
-    const packet = try compileFullUnites(arena, main.body, char_out.templates.templates, &files, battle_bin);
-
-    const zon_bytes = try zon.stringifyAlloc(gpa, packet);
-    defer gpa.free(zon_bytes);
-
-    var out_dir = try std.Io.Dir.cwd().createDirPathOpen(io, out_dir_path, .{});
-    defer out_dir.close(io);
-    try out_dir.writeFile(io, .{ .sub_path = "unites.zon", .data = zon_bytes });
+    return battle_combat.writeActorPacket(io, gpa, image, entries, out_dir_path, "unites.zon", compileFullUnites);
 }
 
 test "CommanderBinding and EnemyAreaMagicBinding preserve explicit nulls in ZON" {

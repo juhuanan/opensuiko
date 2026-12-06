@@ -159,13 +159,13 @@ pub fn main(init: std.process.Init) !void {
         return compileBattleFromDisc(init, arena, args[2..], true);
     }
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--battle-actors-2b1")) {
-        return compileBattleActors2b1FromDisc(init, arena, args[2..]);
+        return compileActorPacketFromDisc(init, arena, args[2..], "battle actors 2B-1", battle_combat_actors.compilePhase2b1ToDir);
     }
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--battle-unites-2b2a")) {
-        return compileBattleUnites2b2aFromDisc(init, arena, args[2..]);
+        return compileActorPacketFromDisc(init, arena, args[2..], "battle unites 2B-2a", battle_unites.compilePhase2b2aToDir);
     }
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--battle-unites")) {
-        return compileBattleUnitesFromDisc(init, arena, args[2..]);
+        return compileActorPacketFromDisc(init, arena, args[2..], "battle unites", battle_enemy_specials.compileFullUnitesToDir);
     }
     if (args.len >= 2 and std.mem.eql(u8, args[1], "--encounters")) {
         if (args.len > 3) return error.InvalidArguments;
@@ -580,13 +580,13 @@ fn compileBattleFromDisc(init: std.process.Init, arena: std.mem.Allocator, tail:
     try stdout.interface.flush();
 }
 
-fn compileBattleActors2b1FromDisc(init: std.process.Init, arena: std.mem.Allocator, tail: []const []const u8) !void {
+fn compileActorPacketFromDisc(init: std.process.Init, arena: std.mem.Allocator, tail: []const []const u8, comptime label: []const u8, comptime compileToDir: anytype) !void {
     if (tail.len > 2) return error.InvalidArguments;
     const output_dir = tail[0];
     if (std.mem.indexOf(u8, output_dir, "kit/work/accepted") != null or
         std.mem.indexOf(u8, output_dir, "assets_zig") != null)
     {
-        std.log.err("candidate battle actors must not write the accepted tree: {s}", .{output_dir});
+        std.log.err("candidate {s} must not write the accepted tree: {s}", .{ label, output_dir });
         std.process.exit(1);
     }
     const disc_path: ?[]const u8 = if (tail.len == 2) tail[1] else null;
@@ -594,52 +594,10 @@ fn compileBattleActors2b1FromDisc(init: std.process.Init, arena: std.mem.Allocat
     var image = try disc.resolve(ctx, disc_path);
     defer image.close(ctx.io);
     const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
-    try battle_combat_actors.compilePhase2b1ToDir(ctx.io, init.gpa, &image, entries, output_dir);
+    try compileToDir(ctx.io, init.gpa, &image, entries, output_dir);
     var buffer: [256]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
-    try stdout.interface.print("battle actors 2B-1 compiled from the disc -> {s}\n", .{output_dir});
-    try stdout.interface.flush();
-}
-
-fn compileBattleUnites2b2aFromDisc(init: std.process.Init, arena: std.mem.Allocator, tail: []const []const u8) !void {
-    if (tail.len > 2) return error.InvalidArguments;
-    const output_dir = tail[0];
-    if (std.mem.indexOf(u8, output_dir, "kit/work/accepted") != null or
-        std.mem.indexOf(u8, output_dir, "assets_zig") != null)
-    {
-        std.log.err("candidate battle unites must not write the accepted tree: {s}", .{output_dir});
-        std.process.exit(1);
-    }
-    const disc_path: ?[]const u8 = if (tail.len == 2) tail[1] else null;
-    const ctx = compilerContext(init, arena);
-    var image = try disc.resolve(ctx, disc_path);
-    defer image.close(ctx.io);
-    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
-    try battle_unites.compilePhase2b2aToDir(ctx.io, init.gpa, &image, entries, output_dir);
-    var buffer: [256]u8 = undefined;
-    var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
-    try stdout.interface.print("battle unites 2B-2a compiled from the disc -> {s}\n", .{output_dir});
-    try stdout.interface.flush();
-}
-
-fn compileBattleUnitesFromDisc(init: std.process.Init, arena: std.mem.Allocator, tail: []const []const u8) !void {
-    if (tail.len > 2) return error.InvalidArguments;
-    const output_dir = tail[0];
-    if (std.mem.indexOf(u8, output_dir, "kit/work/accepted") != null or
-        std.mem.indexOf(u8, output_dir, "assets_zig") != null)
-    {
-        std.log.err("candidate battle unites must not write the accepted tree: {s}", .{output_dir});
-        std.process.exit(1);
-    }
-    const disc_path: ?[]const u8 = if (tail.len == 2) tail[1] else null;
-    const ctx = compilerContext(init, arena);
-    var image = try disc.resolve(ctx, disc_path);
-    defer image.close(ctx.io);
-    const entries = try catalog_reader.readCatalog(ctx.io, arena, &image);
-    try battle_enemy_specials.compileFullUnitesToDir(ctx.io, init.gpa, &image, entries, output_dir);
-    var buffer: [256]u8 = undefined;
-    var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
-    try stdout.interface.print("battle unites compiled from the disc -> {s}\n", .{output_dir});
+    try stdout.interface.print("{s} compiled from the disc -> {s}\n", .{ label, output_dir });
     try stdout.interface.flush();
 }
 
