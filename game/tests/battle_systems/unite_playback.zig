@@ -13,9 +13,7 @@ const Tape = h.Tape;
 test "Unite return poses resolve through the world actor atlas after controller handoff" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/world_b_party_art.json", allocator, .limited(512 * 1024));
-    defer allocator.free(bytes);
-    const art = try battle.world_art.load(allocator, bytes);
+    const art = try h.loadPartyArt(.b);
     defer art.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -97,9 +95,7 @@ test "pair Unite reactions and common impacts survive handoff without consuming 
     defer host.deinit();
     const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
-    const world_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/world_b_party_art.json", allocator, .limited(512 * 1024));
-    defer allocator.free(world_bytes);
-    const art = try battle.world_art.load(allocator, world_bytes);
+    const art = try h.loadPartyArt(.b);
     defer art.deinit();
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();

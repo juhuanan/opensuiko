@@ -374,9 +374,7 @@ test "Incense feedback reports actual recovery when recipients change before imp
 test "Incense renders twelve frozen clones and restores white before its extra release wait" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/world_b_party_art.json", allocator, .limited(512 * 1024));
-    defer allocator.free(bytes);
-    const art = try battle.world_art.load(allocator, bytes);
+    const art = try h.loadPartyArt(.b);
     defer art.deinit();
     const view = fixture.view;
     var members: [6]battle.Member = undefined;

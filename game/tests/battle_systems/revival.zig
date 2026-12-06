@@ -169,9 +169,7 @@ test "Buddha waits for lethal Roc hurt and holds the ward through protector revi
 test "Buddha composes twenty-four down-pose clones on the source plane and restores white" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/world_b_party_art.json", allocator, .limited(512 * 1024));
-    defer allocator.free(bytes);
-    const art = try battle.world_art.load(allocator, bytes);
+    const art = try h.loadPartyArt(.b);
     defer art.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);

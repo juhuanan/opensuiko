@@ -45,7 +45,7 @@ test "Item status art retains poison phase and bursts only the highest balloon t
     defer fixture.deinit();
     const parsed = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
-    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_b_party_art.json"));
+    const art = try h.loadPartyArt(.b);
     defer art.deinit();
     for ([_]bool{ false, true }) |with_world| for ([_]h.field.items.Id{ .antitoxin, .needle }) |id| for (0..6) |owner| for ([_]bool{ false, true }) |self_use| {
         const target = if (self_use) owner else (owner + 1) % 6;

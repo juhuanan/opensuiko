@@ -168,7 +168,7 @@ test "Status art keeps independent acquisition phases and removes cured or depar
 test "Balloon departure uses source motion and keeps symbols attached in both views" {
     const parsed = try load();
     defer parsed.deinit();
-    const world = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
+    const world = try h.loadPartyArt(.c);
     defer world.deinit();
     var fixture = try h.Fixture.open(null);
     defer fixture.deinit();
@@ -243,7 +243,7 @@ test "Balloon departure uses source motion and keeps symbols attached in both vi
 }
 
 test "defeat departure advances world presentation without gameplay changes" {
-    const world = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
+    const world = try h.loadPartyArt(.c);
     defer world.deinit();
     var fixture = try h.Fixture.open(null);
     defer fixture.deinit();
@@ -278,9 +278,9 @@ test "Status art attaches to the current source body pose and scale in both worl
     defer parsed.deinit();
     var fixture = try h.Fixture.open(null);
     defer fixture.deinit();
-    const b = try battle.world_art.load(allocator, @embedFile("../fixtures/world_b_party_art.json"));
+    const b = try h.loadPartyArt(.b);
     defer b.deinit();
-    const c = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
+    const c = try h.loadPartyArt(.c);
     defer c.deinit();
     for ([_]battle.world_art.Data{ b.value, c.value }) |art| for ([_]i32{ 2048, 4096, 8192 }) |size| {
         var members: [6]battle.Member = undefined;
@@ -354,7 +354,7 @@ test "Status art keeps idle attachments throughout Shining Wind support reaction
     defer host.deinit();
     var fixture = try h.Fixture.open(null);
     defer fixture.deinit();
-    const world = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
+    const world = try h.loadPartyArt(.c);
     defer world.deinit();
     const scene = parsed.value.spells[parsed.value.indexOf("spell_31").?];
     const start = scene.program.?.party_reaction.?.start;

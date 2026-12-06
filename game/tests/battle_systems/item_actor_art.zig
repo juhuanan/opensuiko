@@ -103,7 +103,7 @@ test "Item actors retain self healing ineffective recovery and Incense hold thro
 test "Item actor frozen body copies share source positions scale tint and opacity in both render paths" {
     var fixture = try h.Fixture.open(null);
     defer fixture.deinit();
-    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_b_party_art.json"));
+    const art = try h.loadPartyArt(.b);
     defer art.deinit();
     for ([_]bool{ false, true }) |with_world| for ([_]h.field.items.Id{ .medicine, .mega_medicine, .antitoxin, .needle, .dragon_seal_incense }, [_]usize{ 4, 8, 1, 0, 12 }) |id, expected| {
         var members: [6]battle.Member = undefined;

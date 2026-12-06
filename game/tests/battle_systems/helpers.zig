@@ -20,6 +20,16 @@ pub fn hostFixture() !*host_mod.Host {
     return host_mod.Host.init(allocator);
 }
 
+pub const WorldRegion = enum { b, c };
+
+pub fn loadPartyArt(region: WorldRegion) !battle.world_art.ParsedData {
+    const bytes: []const u8 = switch (region) {
+        .b => @embedFile("../fixtures/world_b_party_art.json"),
+        .c => @embedFile("../fixtures/world_c_party_art.json"),
+    };
+    return battle.world_art.load(allocator, bytes);
+}
+
 pub const WorldCBattle = struct {
     world: world_battle.ParsedData,
     items: field.items.ParsedRules,

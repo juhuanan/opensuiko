@@ -9,42 +9,58 @@ const field = h.field;
 const world_battle = h.world_battle;
 const stateBytes = h.stateBytes;
 
-fn sourceDoubleBeat(combat: *battle.State, data: world_battle.Data, art: battle.world_art.Data, actor: usize, target: usize) void {
-    combat.content.enemies = data.enemies;
-    combat.content.encounters = data.encounters;
-    combat.content.party_attacks = data.party_attacks;
-    combat.content.world_art = art;
-    combat.encounter = for (data.encounters, 0..) |entry, i| {
-        if (std.mem.eql(u8, entry.id, art.encounter)) break i;
-    } else unreachable;
-    combat.startEncounter();
-    combat.active = null;
-    combat.phase = .resolving;
-    combat.coordinator = .{ .stage = .dispatch, .current_actor = actor };
-    combat.acted = @splat(true);
-    combat.acted[actor] = false;
-    combat.actions = @splat(.defend);
-    combat.actions[actor] = .{ .attack = target };
-    for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
-    combat.characterMut(actor).rune = combat.content.systems.?.runeIndex("double-beat").?;
-    combat.characterMut(actor).stats.attack = 100;
-    combat.characterMut(actor).stats.skill = 9999;
-    combat.characterMut(actor).stats.luck = 0;
-    for (0..combat.enemyCount()) |enemy| combat.enemy_hp[enemy] = 20000;
-}
+const MeleeWorld = struct {
+    data: world_battle.ParsedData,
+    art: battle.world_art.ParsedData,
+
+    fn load(region: h.WorldRegion) !MeleeWorld {
+        const data = try world_battle.load(allocator, if (region == .b) world_battle.zon else world_battle.zon_c);
+        errdefer data.deinit();
+        return .{ .data = data, .art = try h.loadPartyArt(region) };
+    }
+
+    fn deinit(self: MeleeWorld) void {
+        self.art.deinit();
+        self.data.deinit();
+    }
+
+    fn startDoubleBeat(self: *const MeleeWorld, combat: *battle.State, actor: usize, target: usize) void {
+        const data = self.data.value;
+        const art = self.art.value;
+        combat.content.enemies = data.enemies;
+        combat.content.encounters = data.encounters;
+        combat.content.party_attacks = data.party_attacks;
+        combat.content.world_art = art;
+        combat.encounter = for (data.encounters, 0..) |entry, i| {
+            if (std.mem.eql(u8, entry.id, art.encounter)) break i;
+        } else unreachable;
+        combat.startEncounter();
+        combat.active = null;
+        combat.phase = .resolving;
+        combat.coordinator = .{ .stage = .dispatch, .current_actor = actor };
+        combat.acted = @splat(true);
+        combat.acted[actor] = false;
+        combat.actions = @splat(.defend);
+        combat.actions[actor] = .{ .attack = target };
+        for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
+        combat.characterMut(actor).rune = combat.content.systems.?.runeIndex("double-beat").?;
+        combat.characterMut(actor).stats.attack = 100;
+        combat.characterMut(actor).stats.skill = 9999;
+        combat.characterMut(actor).stats.luck = 0;
+        for (0..combat.enemyCount()) |enemy| combat.enemy_hp[enemy] = 20000;
+    }
+};
 
 test "queued normal attacks wait for the replacement before aiming the critical camera" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const data = try world_battle.load(allocator, world_battle.zon_c);
-    defer data.deinit();
-    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
-    defer art.deinit();
+    const world = try MeleeWorld.load(.c);
+    defer world.deinit();
     const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    sourceDoubleBeat(&combat, data.value, art.value, 0, 0);
+    world.startDoubleBeat(&combat, 0, 0);
     combat.characterMut(0).rune = null;
     try combat.attachSpellScenes(&scenes.value);
     var encounters = [_]battle.Encounter{combat.content.encounters[combat.encounter]};
@@ -73,7 +89,7 @@ test "queued normal attacks wait for the replacement before aiming the critical 
     const strike = combat.party_strikes[0] orelse return error.AttackDidNotStart;
     try std.testing.expect(strike.critical);
     try std.testing.expectEqual(replacement, strike.target);
-    const position = art.value.enemy_positions[1].toQ12Rounded();
+    const position = world.art.value.enemy_positions[1].toQ12Rounded();
     try std.testing.expectEqualSlices(i32, position[0..2], combat.actor_camera.?.target[0][0..2]);
     const impact = combat.partyAttackTiming(0).?.impact_tick;
     for (strike.ticks..impact - 1) |_| try combat.tickReplay(.{}, &draws);
@@ -87,30 +103,24 @@ test "queued normal attacks wait for the replacement before aiming the critical 
 test "Double-Beat source coordinator repeats five melee actors before home and retains the first reaction" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const b = try world_battle.load(allocator, world_battle.zon);
-    defer b.deinit();
-    const c = try world_battle.load(allocator, world_battle.zon_c);
-    defer c.deinit();
-    const b_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_b_party_art.json"));
-    defer b_art.deinit();
-    const c_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
-    defer c_art.deinit();
     const Reference = struct {
         cases: []const struct { region: []const u8, actor: usize, current: usize, target: usize, origin: battle.Position, positions: []const battle.Position },
     };
     const reference = try std.json.parseFromSlice(Reference, allocator, @embedFile("../fixtures/double_beat_motion.json"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
-    inline for (.{ .{ b.value, b_art.value }, .{ c.value, c_art.value } }) |pair| {
+    for ([_]h.WorldRegion{ .b, .c }) |region| {
+        const world = try MeleeWorld.load(region);
+        defer world.deinit();
         for (reference.value.cases) |case| {
-            if (!std.mem.eql(u8, case.region, if (pair[1].c_tracks == null) "b" else "c")) continue;
+            if (!std.mem.eql(u8, case.region, @tagName(region))) continue;
             const actor = case.actor;
             var members: [6]battle.Member = undefined;
             var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-            sourceDoubleBeat(&combat, pair[0], pair[1], actor, case.current);
+            world.startDoubleBeat(&combat, actor, case.current);
             try std.testing.expect(combat.canFreeWill());
             const timing = combat.partyAttackTiming(actor).?;
-            const home = pair[1].formation_slots[actor];
+            const home = world.art.value.formation_slots[actor];
             const next = case.target;
             const charge_before = members[actor].rune_charges;
             const values: [6]u15 = @splat(51);
@@ -118,7 +128,7 @@ test "Double-Beat source coordinator repeats five melee actors before home and r
             var first_damage: u16 = 0;
             var origin = home;
             for (1..timing.return_tick + timing.release_tick + 1) |tick| {
-                if (tick == timing.return_tick) origin = battle.world_art.actorSample(pair[1], &combat, actor).sample.position;
+                if (tick == timing.return_tick) origin = battle.world_art.actorSample(world.art.value, &combat, actor).sample.position;
                 try combat.tickReplay(.{}, &draws);
                 if (tick == timing.impact_tick) {
                     first_damage = 20000 - combat.enemy_hp[case.current];
@@ -131,7 +141,7 @@ test "Double-Beat source coordinator repeats five melee actors before home and r
                 try std.testing.expectEqual(tick < timing.return_tick, combat.double_beat_pending[actor]);
                 try std.testing.expectEqual(tick < timing.return_tick + timing.release_tick, combat.coordinatorLocked(actor));
                 try std.testing.expectEqual(tick >= timing.return_tick and tick < timing.impact_tick + timing.target_release_delay, combat.party_strikes[6 + actor] != null);
-                const visual = battle.world_art.actorSample(pair[1], &combat, actor).sample;
+                const visual = battle.world_art.actorSample(world.art.value, &combat, actor).sample;
                 if (tick == timing.return_tick) {
                     try std.testing.expectEqualDeep(origin, visual.position);
                     try std.testing.expectEqualDeep(case.origin, origin);
@@ -158,19 +168,17 @@ test "Double-Beat source coordinator keeps a lethal first target's KO while stri
     defer fixture.deinit();
     const host = try hostFixture();
     defer host.deinit();
-    const data = try world_battle.load(allocator, world_battle.zon_c);
-    defer data.deinit();
-    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
-    defer art.deinit();
+    const world = try MeleeWorld.load(.c);
+    defer world.deinit();
     const Case = enum { ordinary, unbalanced, protected, sleeping_target };
     for ([_]Case{ .ordinary, .unbalanced, .protected, .sleeping_target }) |case| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        sourceDoubleBeat(&combat, data.value, art.value, 0, 0);
+        world.startDoubleBeat(&combat, 0, 0);
         combat.enemy_hp[0] = 1;
         if (case == .unbalanced) {
             combat.integration = .{ .host = host };
-            combat.content.round_start = data.value.round_start;
+            combat.content.round_start = world.data.value.round_start;
             var interrupted = combat;
             interrupted.unbalanced[0] = 2;
             var empty = rules.Draws{ .values = &.{} };
@@ -215,13 +223,11 @@ test "Double-Beat source coordinator keeps a lethal first target's KO while stri
 test "Double-Beat source coordinator carries the latch and rolls back an exhausted repeat" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const data = try world_battle.load(allocator, world_battle.zon_c);
-    defer data.deinit();
-    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
-    defer art.deinit();
+    const world = try MeleeWorld.load(.c);
+    defer world.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    sourceDoubleBeat(&combat, data.value, art.value, 0, 0);
+    world.startDoubleBeat(&combat, 0, 0);
     const timing = combat.partyAttackTiming(0).?;
     const first: [3]u15 = @splat(51);
     var draws = rules.Draws{ .values = &first };
@@ -251,7 +257,7 @@ test "Double-Beat source coordinator carries the latch and rolls back an exhaust
 
     var carried_members: [6]battle.Member = undefined;
     var carried = try battle.State.init(fixture.view, fixture.items.value, &carried_members, 17);
-    sourceDoubleBeat(&carried, data.value, art.value, 0, 1);
+    world.startDoubleBeat(&carried, 0, 1);
     carried.double_beat_pending[0] = true;
     draws = .{ .values = &first };
     for (1..timing.release_tick + 1) |_| try carried.tickReplay(.{}, &draws);
@@ -265,13 +271,11 @@ test "Double-Beat source coordinator carries the latch and rolls back an exhaust
 test "Double-Beat source coordinator retains an unsuccessful latch through a lethal last target" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const data = try world_battle.load(allocator, world_battle.zon);
-    defer data.deinit();
-    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_b_party_art.json"));
-    defer art.deinit();
+    const world = try MeleeWorld.load(.b);
+    defer world.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    sourceDoubleBeat(&combat, data.value, art.value, 0, 0);
+    world.startDoubleBeat(&combat, 0, 0);
     combat.enemy_hp[0] = 1;
     const timing = combat.partyAttackTiming(0).?;
     const cleanup = timing.impact_tick + timing.target_release_delay + combat.enemy(0).knockout_ticks.? - 1;
@@ -314,14 +318,6 @@ test "Double-Beat source motion validation preserves legacy clocks and rejects u
 test "Dodge B C misses follow source signals and integer geometry without critical damage or effect draws" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const b = try world_battle.load(allocator, world_battle.zon);
-    defer b.deinit();
-    const c = try world_battle.load(allocator, world_battle.zon_c);
-    defer c.deinit();
-    const b_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_b_party_art.json"));
-    defer b_art.deinit();
-    const c_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
-    defer c_art.deinit();
     const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     const Reference = struct {
@@ -330,12 +326,14 @@ test "Dodge B C misses follow source signals and integer geometry without critic
     const reference = try std.json.parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_dodge_vectors.json"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
-    inline for (.{ .{ b.value, b_art.value }, .{ c.value, c_art.value } }) |pair| {
+    for ([_]h.WorldRegion{ .b, .c }) |region| {
+        const world = try MeleeWorld.load(region);
+        defer world.deinit();
         for (reference.value.cases) |case| {
-            if (!std.mem.eql(u8, case.region, if (pair[1].c_tracks == null) "b" else "c")) continue;
+            if (!std.mem.eql(u8, case.region, @tagName(region))) continue;
             var members: [6]battle.Member = undefined;
             var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-            sourceDoubleBeat(&combat, pair[0], pair[1], case.actor, case.target);
+            world.startDoubleBeat(&combat, case.actor, case.target);
             combat.characterMut(case.actor).rune = null;
             combat.roc_idle_at = 0;
             combat.roc_home_restored = case.restored;
@@ -361,7 +359,7 @@ test "Dodge B C misses follow source signals and integer geometry without critic
                         try std.testing.expect(strike.missed and !strike.critical);
                     }
                     try std.testing.expectEqual(case.retreat_start, combat.enemy(case.target).dodge.?.retreatStart(timing));
-                    const actual = battle.world_art.actorSample(pair[1], &combat, target);
+                    const actual = battle.world_art.actorSample(world.art.value, &combat, target);
                     const expected = case.samples[tick - case.start];
                     try std.testing.expectEqualDeep(expected.position, actual.sample.position);
                     try std.testing.expectEqual(expected.pose, actual.sample.pose);
@@ -377,22 +375,16 @@ test "Dodge B C misses follow source signals and integer geometry without critic
 test "Dodge Double-Beat mixtures keep miss ordinary and critical draws with independent targets" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const b = try world_battle.load(allocator, world_battle.zon);
-    defer b.deinit();
-    const c = try world_battle.load(allocator, world_battle.zon_c);
-    defer c.deinit();
-    const b_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_b_party_art.json"));
-    defer b_art.deinit();
-    const c_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
-    defer c_art.deinit();
     const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var checked: usize = 0;
-    inline for (.{ .{ b.value, b_art.value }, .{ c.value, c_art.value } }) |pair| {
-        for ([_]usize{ 0, 1, 2, 4, 5 }) |actor| for (0..pair[1].enemy_positions.len) |target| for (0..9) |combination| {
+    for ([_]h.WorldRegion{ .b, .c }) |region| {
+        const world = try MeleeWorld.load(region);
+        defer world.deinit();
+        for ([_]usize{ 0, 1, 2, 4, 5 }) |actor| for (0..world.art.value.enemy_positions.len) |target| for (0..9) |combination| {
             var members: [6]battle.Member = undefined;
             var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-            sourceDoubleBeat(&combat, pair[0], pair[1], actor, target);
+            world.startDoubleBeat(&combat, actor, target);
             combat.roc_idle_at = 0;
             try combat.attachSpellScenes(&packet.value);
             const timing = combat.partyAttackTiming(actor).?;
@@ -445,13 +437,11 @@ test "Dodge Double-Beat mixtures keep miss ordinary and critical draws with inde
 test "Dodge Spark latch and failed launch or follow-up restore both reaction lifetimes" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const data = try world_battle.load(allocator, world_battle.zon_c);
-    defer data.deinit();
-    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
-    defer art.deinit();
+    const world = try MeleeWorld.load(.c);
+    defer world.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    sourceDoubleBeat(&combat, data.value, art.value, 0, 0);
+    world.startDoubleBeat(&combat, 0, 0);
     const before = try stateBytes(combat);
     defer allocator.free(before);
     var empty = rules.Draws{ .values = &.{} };
@@ -500,19 +490,13 @@ test "Dodge Spark latch and failed launch or follow-up restore both reaction lif
 test "Dodge complete queued party rounds return to the menu and can repeat with settled recipients" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const b = try world_battle.load(allocator, world_battle.zon);
-    defer b.deinit();
-    const c = try world_battle.load(allocator, world_battle.zon_c);
-    defer c.deinit();
-    const b_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_b_party_art.json"));
-    defer b_art.deinit();
-    const c_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
-    defer c_art.deinit();
-    inline for (.{ .{ b.value, b_art.value }, .{ c.value, c_art.value } }) |pair| {
+    for ([_]h.WorldRegion{ .b, .c }) |region| {
+        const world = try MeleeWorld.load(region);
+        defer world.deinit();
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        sourceDoubleBeat(&combat, pair[0], pair[1], 0, 0);
-        combat.content.round_start = pair[0].round_start;
+        world.startDoubleBeat(&combat, 0, 0);
+        combat.content.round_start = world.data.value.round_start;
         for (0..combat.partyCount()) |member| combat.characterMut(member).rune = null;
         combat.roc_idle_at = 0;
         const values: [4096]u15 = @splat(99);
@@ -584,14 +568,6 @@ test "Dodge data rejects unsafe jumps and preserves omitted legacy fields" {
 test "Critical and ordinary B C hits retain source impact births damage and camera clocks" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const b = try world_battle.load(allocator, world_battle.zon);
-    defer b.deinit();
-    const c = try world_battle.load(allocator, world_battle.zon_c);
-    defer c.deinit();
-    const b_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_b_party_art.json"));
-    defer b_art.deinit();
-    const c_art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
-    defer c_art.deinit();
     const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     const Reference = struct {
@@ -601,12 +577,14 @@ test "Critical and ordinary B C hits retain source impact births damage and came
     const reference = try std.json.parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_impact_vectors.json"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
-    inline for (.{ .{ b.value, b_art.value }, .{ c.value, c_art.value } }) |pair| {
+    for ([_]h.WorldRegion{ .b, .c }) |region| {
+        const world = try MeleeWorld.load(region);
+        defer world.deinit();
         for (reference.value.cases) |case| {
-            if (!std.mem.eql(u8, case.region, if (pair[1].c_tracks == null) "b" else "c")) continue;
+            if (!std.mem.eql(u8, case.region, @tagName(region))) continue;
             var members: [6]battle.Member = undefined;
             var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-            sourceDoubleBeat(&combat, pair[0], pair[1], case.actor, case.target);
+            world.startDoubleBeat(&combat, case.actor, case.target);
             combat.characterMut(case.actor).rune = null;
             combat.roc_idle_at = 0;
             combat.camera_ticks = 300;
@@ -627,8 +605,8 @@ test "Critical and ordinary B C hits retain source impact births damage and came
                 if (case.critical) {
                     const controller = combat.actor_camera.?;
                     var focus = reference.value.camera.target.position;
-                    focus[0] = @intFromFloat(pair[1].enemy_positions[case.target].x * 4096);
-                    focus[1] = @intFromFloat(pair[1].enemy_positions[case.target].y * 4096);
+                    focus[0] = @intFromFloat(world.art.value.enemy_positions[case.target].x * 4096);
+                    focus[1] = @intFromFloat(world.art.value.enemy_positions[case.target].y * 4096);
                     const destination = [_][3]i32{ focus, reference.value.camera.target.angles, reference.value.camera.target.c, reference.value.camera.target.d };
                     try std.testing.expectEqualDeep(destination, controller.target);
                     for (0..4) |channel| for (0..3) |axis| {
@@ -685,46 +663,41 @@ test "Critical and ordinary B C hits retain source impact births damage and came
 test "Critical Double-Beat combinations keep both damage draws and bind the second camera to the moving target" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const b = try world_battle.load(allocator, world_battle.zon);
-    defer b.deinit();
-    const c = try world_battle.load(allocator, world_battle.zon_c);
-    defer c.deinit();
-    const ba = try battle.world_art.load(allocator, @embedFile("../fixtures/world_b_party_art.json"));
-    defer ba.deinit();
-    const ca = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
-    defer ca.deinit();
     const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     const Reference = struct { cases: []const struct { region: []const u8, actor: usize, target: usize, critical: bool, repeat_target: usize, repeat_focus_q12: [3]i32 } };
     const reference = try std.json.parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_impact_vectors.json"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
-    for (reference.value.cases) |case| {
-        if (case.actor != 0 or case.target != 0 or case.critical) continue;
-        const data = if (std.mem.eql(u8, case.region, "b")) b.value else c.value;
-        const art = if (std.mem.eql(u8, case.region, "b")) ba.value else ca.value;
-        for (0..4) |mask| {
-            var members: [6]battle.Member = undefined;
-            var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-            sourceDoubleBeat(&combat, data, art, 0, 0);
-            combat.roc_idle_at = 0;
-            try combat.attachSpellScenes(&packet.value);
-            const timing = combat.partyAttackTiming(0).?;
-            const first = mask & 1 != 0;
-            const second = mask & 2 != 0;
-            const values = [_]u15{ 51, if (first) 0 else 51, 51, 51, if (second) 0 else 51, 51 };
-            var draws = rules.Draws{ .values = &values };
-            const amount = rules.physicalDamage(combat.stats(0).attack, combat.stats(6).defense, 51, false);
-            for (1..timing.return_tick + timing.release_tick + 1) |tick| {
-                try combat.tickReplay(.{}, &draws);
-                const one: u16 = @intCast(if (tick >= timing.impact_tick) amount * @as(u32, if (first) 3 else 1) else 0);
-                const two: u16 = @intCast(if (tick >= timing.return_tick + timing.impact_tick) amount * @as(u32, if (second) 3 else 1) else 0);
-                try std.testing.expectEqual(@as(u16, 20000) - one - (if (case.repeat_target == 0) two else 0), combat.enemy_hp[0]);
-                if (case.repeat_target != 0) try std.testing.expectEqual(@as(u16, 20000) - two, combat.enemy_hp[case.repeat_target]);
-                if (tick == timing.return_tick and second) try std.testing.expectEqualDeep(case.repeat_focus_q12, combat.actor_camera.?.target[0]);
+    for ([_]h.WorldRegion{ .b, .c }) |region| {
+        const world = try MeleeWorld.load(region);
+        defer world.deinit();
+        for (reference.value.cases) |case| {
+            if (!std.mem.eql(u8, case.region, @tagName(region))) continue;
+            if (case.actor != 0 or case.target != 0 or case.critical) continue;
+            for (0..4) |mask| {
+                var members: [6]battle.Member = undefined;
+                var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
+                world.startDoubleBeat(&combat, 0, 0);
+                combat.roc_idle_at = 0;
+                try combat.attachSpellScenes(&packet.value);
+                const timing = combat.partyAttackTiming(0).?;
+                const first = mask & 1 != 0;
+                const second = mask & 2 != 0;
+                const values = [_]u15{ 51, if (first) 0 else 51, 51, 51, if (second) 0 else 51, 51 };
+                var draws = rules.Draws{ .values = &values };
+                const amount = rules.physicalDamage(combat.stats(0).attack, combat.stats(6).defense, 51, false);
+                for (1..timing.return_tick + timing.release_tick + 1) |tick| {
+                    try combat.tickReplay(.{}, &draws);
+                    const one: u16 = @intCast(if (tick >= timing.impact_tick) amount * @as(u32, if (first) 3 else 1) else 0);
+                    const two: u16 = @intCast(if (tick >= timing.return_tick + timing.impact_tick) amount * @as(u32, if (second) 3 else 1) else 0);
+                    try std.testing.expectEqual(@as(u16, 20000) - one - (if (case.repeat_target == 0) two else 0), combat.enemy_hp[0]);
+                    if (case.repeat_target != 0) try std.testing.expectEqual(@as(u16, 20000) - two, combat.enemy_hp[case.repeat_target]);
+                    if (tick == timing.return_tick and second) try std.testing.expectEqualDeep(case.repeat_focus_q12, combat.actor_camera.?.target[0]);
+                }
+                try std.testing.expectEqual(@as(usize, 6), draws.cursor);
+                checked += 1;
             }
-            try std.testing.expectEqual(@as(usize, 6), draws.cursor);
-            checked += 1;
         }
     }
     try std.testing.expectEqual(@as(usize, 8), checked);
@@ -733,16 +706,14 @@ test "Critical Double-Beat combinations keep both damage draws and bind the seco
 test "Critical Killer threshold and lethal Pahn impacts preserve KO locks and rollback a birth" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const data = try world_battle.load(allocator, world_battle.zon_c);
-    defer data.deinit();
-    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_c_party_art.json"));
-    defer art.deinit();
+    const world = try MeleeWorld.load(.c);
+    defer world.deinit();
     const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     for ([_]bool{ false, true }) |killer| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        sourceDoubleBeat(&combat, data.value, art.value, 0, 0);
+        world.startDoubleBeat(&combat, 0, 0);
         combat.characterMut(0).rune = if (killer) combat.content.systems.?.runeIndex("killer").? else null;
         try combat.attachSpellScenes(&packet.value);
         const values = [_]u15{ 51, 25 };
@@ -752,7 +723,7 @@ test "Critical Killer threshold and lethal Pahn impacts preserve KO locks and ro
     }
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    sourceDoubleBeat(&combat, data.value, art.value, 2, 0);
+    world.startDoubleBeat(&combat, 2, 0);
     combat.characterMut(2).rune = null;
     combat.enemy_hp[0] = 1;
     try combat.attachSpellScenes(&packet.value);
@@ -776,7 +747,7 @@ test "Critical Killer threshold and lethal Pahn impacts preserve KO locks and ro
         try std.testing.expectEqual(@as(u16, 0), combat.enemy_hp[0]);
         try std.testing.expectEqual(tick >= down, combat.enemyInactive(0));
         try std.testing.expectEqual(tick < cleanup, combat.coordinatorLocked(6));
-        if (tick < down) try std.testing.expect(battle.world_art.actorSample(art.value, &combat, 6).visible);
+        if (tick < down) try std.testing.expect(battle.world_art.actorSample(world.art.value, &combat, 6).visible);
     }
     try std.testing.expectEqual(@as(usize, 1), draws.cursor);
 }
