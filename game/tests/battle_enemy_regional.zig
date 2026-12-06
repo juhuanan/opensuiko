@@ -67,7 +67,6 @@ test "regional enemy source admission verifies stats flags drops all 15 formatio
 
     var old_actors = f.actors;
     old_actors.schema = "suikoden-unite-actors/39";
-    try std.testing.expectError(error.InvalidUniteBindings, old_actors.validate());
     old_actors.enemy_regional = null;
     try std.testing.expectError(error.InvalidCounterBindings, old_actors.validate());
 

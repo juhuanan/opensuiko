@@ -206,15 +206,7 @@ test "Dagon actor AI uses modulo thresholds and refuses stale source bindings" {
     for ([_]u15{ 75, 76, 100, 32767 }) |secondary| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
-        var legacy = actors;
-        legacy.schema = "suikoden-unite-actors/35";
-        legacy.group_orders = null;
-        legacy.enemy_wave = null;
-        legacy.enemy_area_magic = null;
-        legacy.enemy_regional = null;
-        const legacy_reactions = try alloc.dupe(counter.PartyReaction, actors.counter.?.melee.?.party_reactions);
-        for (legacy_reactions) |*reaction| reaction.return_program = null;
-        legacy.counter.?.melee.?.party_reactions = legacy_reactions;
+        var legacy = try battle_fixtures.legacyEnemyBindings(alloc, actors, 35);
         var melee: std.ArrayList(counter.MeleeEnemy) = .empty;
         for (actors.counter.?.melee.?.enemies) |enemy| if (!std.mem.eql(u8, enemy.id, "dagon")) try melee.append(alloc, enemy);
         legacy.counter.?.melee.?.enemies = melee.items;
@@ -232,9 +224,6 @@ test "Dagon actor AI uses modulo thresholds and refuses stale source bindings" {
         try std.testing.expectEqual(if (special) counter.Kind.special else .ordinary_hit, state.unite_vm.counter_actions[0].?.kind);
         try std.testing.expectEqual(@as(usize, if (special) 2 else 3), draws.cursor);
     }
-    var older = actors;
-    older.schema = "suikoden-unite-actors/35";
-    try std.testing.expectError(error.InvalidUniteBindings, older.validate());
     var older_data = data;
     older_data.schema = "suikoden-battle-trial/38";
     try std.testing.expectError(error.UnsupportedEnemyPresentation, older_data.validate());

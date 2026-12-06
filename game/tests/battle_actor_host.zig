@@ -12,3 +12,15 @@ comptime {
     _ = @import("battle_actor_status.zig");
     _ = @import("battle_actor_unites.zig");
 }
+
+test "current enemy bindings reject actor schema versions 31 through 39" {
+    const std = @import("std");
+    const parsed = try @import("battle_fixtures.zig").loadUnitesActors();
+    defer parsed.deinit();
+    inline for (31..40) |version| {
+        var bundle = parsed.value;
+        bundle.schema = std.fmt.comptimePrint("suikoden-unite-actors/{d}", .{version});
+        errdefer std.debug.print("actor schema version {d}\n", .{version});
+        try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
+    }
+}

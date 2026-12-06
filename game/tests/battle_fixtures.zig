@@ -51,6 +51,22 @@ pub fn journeyActors(arena: std.mem.Allocator) !battle.actor_host.Bundle {
     return (try loadUnitesActorsAlloc(arena)).value;
 }
 
+/// Common actor bindings for the older enemy fixtures. Individual scenarios
+/// supply their own melee programs and projectile variants.
+pub fn legacyEnemyBindings(arena: std.mem.Allocator, original: battle.actor_host.Bundle, comptime version: u8) !battle.actor_host.Bundle {
+    var bundle = original;
+    bundle.schema = std.fmt.comptimePrint("suikoden-unite-actors/{d}", .{version});
+    if (version < 32) bundle.commander = null;
+    if (version < 37) bundle.group_orders = null;
+    if (version < 38) bundle.enemy_wave = null;
+    if (version < 39) bundle.enemy_area_magic = null;
+    bundle.enemy_regional = null;
+    const reactions = try arena.dupe(battle.counter.PartyReaction, original.counter.?.melee.?.party_reactions);
+    for (reactions) |*reaction| reaction.return_program = null;
+    bundle.counter.?.melee.?.party_reactions = reactions;
+    return bundle;
+}
+
 pub fn loadJourneyScenes(arena: std.mem.Allocator) !battle.spell_scene.Packet {
     const base = try loadSpellScenesAlloc(arena);
     return journeyScenes(arena, base.value);

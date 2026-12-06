@@ -291,9 +291,6 @@ test "Holly Fairy live actor source versions refuse before actor-library custody
     defer arena.deinit();
     const alloc = arena.allocator();
     const actors = try battle_fixtures.journeyActors(alloc);
-    var older = actors;
-    older.schema = "suikoden-unite-actors/37";
-    try std.testing.expectError(error.InvalidUniteBindings, older.validate());
     var data = try content(alloc, true);
     data.schema = "suikoden-battle-trial/40";
     try std.testing.expectError(error.UnsupportedEnemyPresentation, data.validate());
@@ -301,14 +298,7 @@ test "Holly Fairy live actor source versions refuse before actor-library custody
     const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
-    var missing = actors;
-    missing.schema = "suikoden-unite-actors/37";
-    missing.enemy_wave = null;
-    missing.enemy_area_magic = null;
-    missing.enemy_regional = null;
-    const missing_reactions = try alloc.dupe(@TypeOf(actors.counter.?.melee.?.party_reactions[0]), actors.counter.?.melee.?.party_reactions);
-    for (missing_reactions) |*reaction| reaction.return_program = null;
-    missing.counter.?.melee.?.party_reactions = missing_reactions;
+    var missing = try battle_fixtures.legacyEnemyBindings(alloc, actors, 37);
     try std.testing.expectError(error.MissingEnemyWaveBinding, state.attachUniteActors(&missing));
     try std.testing.expect(state.unite_actors == null and !state.unite_vm.hasActors());
     missing = actors;

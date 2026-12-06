@@ -192,14 +192,7 @@ test "area magic source admission verifies enemy stats flags drops all 10 format
     old_content.schema = "suikoden-battle-trial/41";
     try std.testing.expectError(error.UnsupportedEnemyPresentation, old_content.validate());
 
-    var old_actors = actors;
-    old_actors.schema = "suikoden-unite-actors/38";
-    try std.testing.expectError(error.InvalidUniteBindings, old_actors.validate());
-    old_actors.enemy_area_magic = null;
-    old_actors.enemy_regional = null;
-    const reactions = try alloc.dupe(battle.counter.PartyReaction, old_actors.counter.?.melee.?.party_reactions);
-    for (reactions) |*reaction| reaction.return_program = null;
-    old_actors.counter.?.melee.?.party_reactions = reactions;
+    const old_actors = try battle_fixtures.legacyEnemyBindings(alloc, actors, 38);
     try old_actors.validate();
 
     var missing_am = actors;

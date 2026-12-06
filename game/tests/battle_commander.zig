@@ -61,16 +61,7 @@ test "Commander source admission validates art and plays normal solo and formati
     var state = try battle.State.init(content, items.value, &members, 1234);
     state.commanderDecision(state.partyCount() + 3);
     try std.testing.expectEqual(.enemy_policy, state.replay_unsupported.?);
-    var missing = library;
-    missing.schema = "suikoden-unite-actors/31";
-    missing.group_orders = null;
-    missing.enemy_wave = null;
-    missing.enemy_area_magic = null;
-    missing.enemy_regional = null;
-    const reactions = try alloc.dupe(battle.counter.PartyReaction, library.counter.?.melee.?.party_reactions);
-    for (reactions) |*reaction| reaction.return_program = null;
-    missing.counter.?.melee.?.party_reactions = reactions;
-    missing.commander = null;
+    var missing = try battle_fixtures.legacyEnemyBindings(alloc, library, 31);
     var older_melee: std.ArrayList(battle.counter.MeleeEnemy) = .empty;
     for (library.counter.?.melee.?.enemies) |enemy| if (enemy.projectile == null and (enemy.special == null or enemy.special.?.return_program == null)) try older_melee.append(alloc, enemy);
     missing.counter.?.melee.?.enemies = older_melee.items;
@@ -238,9 +229,6 @@ test "Commander live bridge validates bundle versions and omits absent checkpoin
     const alloc = arena.allocator();
     const library = try battle_fixtures.journeyActors(alloc);
     var invalid = library;
-    invalid.schema = "suikoden-unite-actors/31";
-    try std.testing.expectError(error.InvalidUniteBindings, invalid.validate());
-    invalid = library;
     invalid.commander = null;
     try std.testing.expectError(error.InvalidUniteBindings, invalid.validate());
     invalid = library;
