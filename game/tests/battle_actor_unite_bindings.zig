@@ -5,6 +5,17 @@ const host = @import("battle").actor_host;
 const support = @import("battle_actor_fixtures.zig");
 const copyUniteBindings = support.copyUniteBindings;
 
+fn expectInvalidBindings(bundle: *const host.Bundle, target: anytype, variants: anytype) !void {
+    const original = target.*;
+    inline for (variants) |changes| {
+        defer target.* = original;
+        const fields = @typeInfo(@TypeOf(changes)).@"struct".field_names;
+        inline for (fields) |field| @field(target.*, field) = @field(changes, field);
+        errdefer std.debug.print("Unite binding field {s}\n", .{fields[0]});
+        try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
+    }
+}
+
 test "group Unite bindings validate source damage member and preserve older defaults" {
     const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
     defer parsed.deinit();
@@ -16,11 +27,7 @@ test "group Unite bindings validate source damage member and preserve older defa
     try std.testing.expectEqual(@as(?u8, 1), unites[2].damage_member);
     try std.testing.expect(unites[2].members[0].reaction_group);
     try std.testing.expectEqual(@as(?u16, 1), unites[2].dispatch_after);
-    unites[2].damage_member = 2;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    unites[2].damage_member = 0;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    unites[2] = parsed.value.unites[2];
+    try expectInvalidBindings(&bundle, &unites[2], .{ .{ .damage_member = 2 }, .{ .damage_member = 0 } });
     bundle.schema = "suikoden-unite-actors/4";
     try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
     var members: [3][2]host.MemberBinding = undefined;
@@ -214,12 +221,7 @@ test "Unite phase bindings validate entry choices signals and deferred prefixes"
     bundle.schema = "suikoden-unite-actors/3";
     try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
     bundle.schema = parsed.value.schema;
-    unites[28].transition.?.signal = 3;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    unites[28] = original;
-    unites[28].transition.?.trigger_member = 3;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    unites[28] = original;
+    try expectInvalidBindings(&bundle, &unites[28].transition.?, .{ .{ .signal = 3 }, .{ .trigger_member = 3 } });
     var dispatches = original.transition.?.dispatches[0..2].*;
     unites[28].transition.?.dispatches = &dispatches;
     dispatches[1] = dispatches[0];
@@ -261,12 +263,7 @@ test "controller fan bindings require dedicated schema signal and single initial
     unites[2].members = &members;
     try bundle.validate();
     const fan = members[0].fan.?;
-    members[0].fan.?.signal = 3;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    members[0].fan = fan;
-    members[0].fan.?.node_angles = .{ 0, 0, 0 };
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    members[0].fan = fan;
+    try expectInvalidBindings(&bundle, &members[0].fan.?, .{ .{ .signal = 3 }, .{ .node_angles = .{ 0, 0, 0 } } });
     members[0].fan.?.animation = 65535;
     try std.testing.expectError(error.MissingActorAnimation, bundle.validate());
     members[0].fan = fan;
@@ -281,11 +278,7 @@ test "secondary Unite damage controls reject conflicting masks and preserve defa
     var bundle = copyUniteBindings(parsed.value, &unites);
     try std.testing.expectEqual(@as(u16, 16), unites[6].damage_signal);
     try std.testing.expectEqual(@as(?u16, 1), unites[6].dispatch_after);
-    unites[6].damage_signal = 3;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    unites[6].damage_signal = 2;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    unites[6].damage_signal = 16;
+    try expectInvalidBindings(&bundle, &unites[6], .{ .{ .damage_signal = 3 }, .{ .damage_signal = 2 } });
     bundle.schema = "suikoden-unite-actors/6";
     try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
 }
@@ -321,24 +314,14 @@ test "scene controller bindings require schema9 ordered phases and exclusive eve
     bundle.schema = "suikoden-unite-actors/8";
     try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
     bundle.schema = parsed.value.schema;
-    const original = unites[9];
-    unites[9].controller.?.trigger_member = 3;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    unites[9] = original;
-    unites[9].controller.?.recipient_at = original.controller.?.damage_at;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    unites[9] = original;
-    unites[9].controller.?.recipient_rolls = &.{};
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    unites[9] = original;
-    unites[9].controller.?.cleanup_at += 1;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    unites[9] = original;
-    unites[9].damage_member = 0;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    unites[9] = original;
-    unites[9].dispatch_after = null;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
+    const controller = &unites[9].controller.?;
+    try expectInvalidBindings(&bundle, controller, .{
+        .{ .trigger_member = 3 },
+        .{ .recipient_at = controller.damage_at },
+        .{ .recipient_rolls = &.{} },
+        .{ .cleanup_at = controller.cleanup_at + 1 },
+    });
+    try expectInvalidBindings(&bundle, &unites[9], .{ .{ .damage_member = 0 }, .{ .dispatch_after = null } });
     const bytes = try std.json.Stringify.valueAlloc(a, unites[0], .{});
     defer a.free(bytes);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "controller") == null);
@@ -362,18 +345,8 @@ test "Martial arts queue bundle validates source members and rejects ambiguous d
     bindings[29].target_queue.?.damage = bindings[29].target_queue.?.recipient_return;
     try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
     bindings[29].target_queue = original.target_queue;
-    members[1].loop_program = null;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    members[1] = original.members[1];
-    members[1].entry_program = members[1].loop_program;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    members[1] = original.members[1];
-    bindings[29].damage_reaction = true;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    bindings[29].damage_reaction = false;
-    bindings[29].target_queue = null;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    bindings[29] = original;
+    try expectInvalidBindings(&bundle, &members[1], .{ .{ .loop_program = null }, .{ .entry_program = members[1].loop_program } });
+    try expectInvalidBindings(&bundle, &bindings[29], .{ .{ .damage_reaction = true }, .{ .target_queue = null } });
     try bundle.validate();
 }
 
@@ -391,12 +364,7 @@ test "Beat bindings reject missing children and mismatched resource or callback 
     bindings[27].beat_child = null;
     try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
     bindings[27] = original;
-    bindings[27].beat_child.?.resource = "pahn";
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    bindings[27] = original;
-    bindings[27].beat_child.?.home = .spawn;
-    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
-    bindings[27] = original;
+    try expectInvalidBindings(&bundle, &bindings[27].beat_child.?, .{ .{ .resource = "pahn" }, .{ .home = .spawn } });
     bindings[27].beat_child.?.program = "ronnie/absent";
     try std.testing.expectError(error.MissingUniteProgram, bundle.validate());
     bindings[27] = original;
