@@ -455,6 +455,16 @@ pub const FieldGraph = struct {
         return false;
     }
 
+    /// Match adjacent decoded instructions without crossing a gap between branch arms.
+    pub fn consecutiveOpcodes(self: FieldGraph, start: usize, ops: []const u8) bool {
+        if (start > self.instructions.len or ops.len > self.instructions.len - start) return false;
+        const rows = self.instructions[start..][0..ops.len];
+        for (rows, ops, 0..) |inst, op, i| {
+            if (inst.row.op != op or (i > 0 and rows[i - 1].end != inst.row.pc)) return false;
+        }
+        return true;
+    }
+
     pub fn deinit(self: FieldGraph, allocator: std.mem.Allocator) void {
         for (self.instructions) |instruction| allocator.free(instruction.successors);
         allocator.free(self.instructions);

@@ -713,6 +713,15 @@ test "scenery gate requires opposite story guards and matching swap coordinates"
     try std.testing.expect(graphSceneryGate(&source, &entities, 2, 32, 32) == null);
 }
 
+test "a delayed recruit reveal distinguishes party admission from reserve growth" {
+    const prefix = [_]u8{ 0x45, 68, 0x4B, 0, 68, 21, 0x24, 0x3A, 9, 0x0A, 5, 0x25 };
+    for ([_][]const u8{ &(prefix ++ .{0xFD}), &(prefix ++ .{ 0x2E, 0xFB, 0xFB, 0xFD }) }, [_]bool{ true, false }) |bytes, joined| {
+        const graph = try region.fieldGraph(std.testing.allocator, bytes, 0, 16);
+        defer graph.deinit(std.testing.allocator);
+        try std.testing.expectEqual(joined, @import("story_scenes.zig").fixedGrowthJoin(graph, 1, false, false));
+    }
+}
+
 test "reserve growth requires distinct party prerequisites and a matching recruit tail" {
     const allocator = std.testing.allocator;
     var source = [_]u8{

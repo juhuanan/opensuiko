@@ -328,7 +328,6 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         std.mem.startsWith(u8, scene_raw, &.{ 0x11, 0x80, 1, 0x17, 0x80, 0x12, 1, 8, 0x1C, 1, 5, 0, 5, 0, 2, 1, 0x18, 0x46, 0x2F, 0x82, 0xFC, 0x42, 12, 3, 0xFB, 9, 119, 75 }));
     const dragon_return = exits.dragonCastleReturn(scene_raw);
     const dragon_den_landing = std.mem.startsWith(u8, scene_raw, &.{ 9, 0xDC, 2, 0x11, 0x80, 2, 0x1B, 0, 0x32, 0x80, 4, 2, 0, 4, 5, 0x33 });
-    const dragon_recruit = std.mem.startsWith(u8, scene_raw, &.{ 0x0B, 3, 0x12, 0, 55, 0x1C, 0, 3, 0, 2, 0x0C });
     const dragon_door = std.mem.startsWith(u8, scene_raw, &.{ 0x11, 0x80, 0, 0x42, 0x16, 0x0E, 0x0A, 5, 3, 1, 23, 43, 0xFD });
     const toran_muster = motion != null and story_scenes.toranMusterRoom(room);
     const forest_map_room = motion != null and std.mem.eql(u8, room, "vc5_room_0");
@@ -651,7 +650,6 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         if (row.op == 0x41 and (palace_door or ending_battle and (args[0] == 0x4C or args[0] == 0x1D))) continue;
         if (palace_return and ((row.op == 6 and i == 0) or (row.op == 7 and std.mem.eql(u8, args, &.{ 0, 0, 0 })))) continue;
         if (dragon_flight and (row.op == 0x11 or row.op == 0x1A)) continue;
-        if (dragon_recruit and row.op == 0x3A and std.mem.eql(u8, args, &.{3})) continue;
         if (dragon_door and (row.op == 0x11 or row.op == 0x42 or row.op == 0x0E)) continue;
         if ((dragon_return or dragon_flight or dragon_den_landing) and switch (row.op) {
             0x11, 0x1A, 0x1B, 0x30, 0x31, 0x32, 0x33 => true,
@@ -1103,7 +1101,6 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     .mina_dance => std.mem.eql(u8, args, &.{ 0, 61, 13 }),
                     .kouan_rescue => std.mem.eql(u8, args, &.{ 0, 30, 17 }) and
                         std.mem.startsWith(u8, data[instruction.end..], &.{ 0x4A, 0, 30 }),
-                    .scouting_recruit => std.mem.eql(u8, args, &.{ 0, 91, 20 }),
                     else => false,
                 } else false;
                 if (scene_join or
@@ -1164,18 +1161,6 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try appendPartyLoadAndGrowth(allocator, &cmds, args, room_graph.party_ids);
                     continue;
                 }
-                if (args.len == 3 and args[1] < room_graph.party_ids.len and i > 0 and
-                    graph.instructions[i - 1].row.op == 0x45 and std.mem.eql(u8, graph.instructions[i - 1].row.operands, args[1..2]) and
-                    ((std.mem.eql(u8, args, &.{ 0, 52, 34 }) and
-                        std.mem.startsWith(u8, data[instruction.end..], &.{ 0x24, 0x3A, 2, 0x25, 0x2E, 0xFB })) or
-                        (dragon_recruit and std.mem.eql(u8, args, &.{ 0, 55, 36 }) and
-                            std.mem.startsWith(u8, data[instruction.end..], &.{ 0x24, 0x3A, 3, 0x25, 0x2E, 0xFB })) or
-                        (callback_scene == .castle_rescue_recruit and std.mem.eql(u8, args, &.{ 0, 107, 47 }) and
-                            std.mem.startsWith(u8, data[instruction.end..], &.{ 0x24, 0x3A, 9, 0x25, 0x2E, 0xFB }))))
-                {
-                    try cmds.append(allocator, partyJoin(try partyMember(room_graph.party_ids, args[1]), args[2]));
-                    continue;
-                }
                 if (room_graph.has(.castle_muster) and (std.mem.eql(u8, args, &.{ 0, 9, 11 }) or std.mem.eql(u8, args, &.{ 0, 75, 15 })) and
                     i != 0 and graph.instructions[i - 1].end == row.pc and graph.instructions[i - 1].row.op == 0x45 and
                     std.mem.eql(u8, graph.instructions[i - 1].row.operands, args[1..2]))
@@ -1218,7 +1203,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try cmds.append(allocator, advance);
                     continue;
                 };
-                if (!story_scenes.fixedGrowthJoin(graph, i, ctx, is_target)) {
+                if (!story_scenes.fixedGrowthJoin(graph, i, ctx.entry_features.contains(.placed_fade_recruit), is_target)) {
                     try cmds.append(allocator, try story_scenes.fixedCharacterGrowth(args, room_graph.party_ids));
                     continue;
                 }

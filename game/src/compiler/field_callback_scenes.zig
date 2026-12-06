@@ -26,7 +26,6 @@ pub const Scene = enum {
     seek_farewell,
     castle_rescue_battle,
     castle_rescue_reply,
-    castle_rescue_recruit,
     castle_rescue_exit_warning,
     hermitage_abduction,
     hermitage_boat,
@@ -42,7 +41,6 @@ pub const Scene = enum {
     scouting_battle,
     scouting_party,
     scouting_order,
-    scouting_recruit,
     dragon_grass,
     fortress_search,
     fortress_search_reply,
@@ -145,7 +143,6 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 0x41, 0x68, 9, 0xCF, 0x10 }, 0x15B, "bd9df5914796bc23157766c4ff921b3447ae0c13334ba8259b38b48c26ba5b09")) return .seek_farewell;
     if (matches(raw, &.{ 9, 0xCE, 2, 0x10, 39, 45 }, 0x12F, "34741de790e31201353139bb899b1072c683fcf5a1935caf89fe735bab390302")) return .castle_rescue_battle;
     if (matches(raw, &.{ 9, 0xCE, 0x10, 0x3B, 4 }, 0x1D2, "1fa0865f68e9f0a5eb2053f0fa44c9df3e6ba5169b2054d0fa1acd9531e65c36")) return .castle_rescue_reply;
-    if (matches(raw, &.{ 0x0B, 9, 0x12, 0, 107, 0x1C, 0, 2 }, 0x47, "a6bb56425933cba0d905a6803669d7bb874677db66d20f561b21a98116976681")) return .castle_rescue_recruit;
     if (matches(raw, &.{ 0x41, 0x28, 0x10, 38, 38, 0x11, 0x80, 2 }, 0x24, "06c0cd9719cd7b5b22be736490f261823930729deb41ee98bc3dda2aa308a60d")) return .castle_rescue_exit_warning;
     if (matches(raw, &.{ 9, 0xC2, 1, 0x10, 27, 18 }, 0x23C, "c0269fad864288cc92c857d48922c4a13255227ece77d867b00d6ddd4b4dc5ed")) return .hermitage_abduction;
     if (matches(raw, &.{ 0x17, 0x80, 0x12, 1, 8, 0x1C, 1, 1, 3 }, 0x1E, "9c64b2a63af8a028feafdb28187112614f11357887abb903002f035b525ba38c")) return .hermitage_boat;
@@ -161,7 +158,6 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 9, 0xC6, 4, 0x11, 0, 1 }, 0x63, "baa956700ca80eff77fbe69261c316d473e8373296067e556f3a4c714db40820")) return .scouting_battle;
     if (matches(raw, &.{ 9, 0xC6, 8, 0x0B, 0, 0x12, 0, 35 }, 0x2B6, "4f7cc99f52051b01b4917be79e5c0bc1ea1c1255f29c1812fa4f0632167a825c")) return .scouting_party;
     if (matches(raw, &.{ 9, 0xC6, 0x10, 0x0B, 3 }, 0x2B, "fd8fecb01f961782b38d02656fd5400980f06332358ea695ab268425a70aa284")) return .scouting_order;
-    if (matches(raw, &.{ 0x0B, 8, 0x12, 0, 91 }, 0x2D, "a5550b8313e66cc06344d4ef6cf26bdb73d223fad2ca73f217996445102a31ae")) return .scouting_recruit;
     if (matches(raw, &.{ 9, 0xD1, 2, 0x10, 30, 43, 0x10, 26, 43 }, 0x3E6, "496ec206edee5d1bb573adabe4da269b60e8f1fc14f06a8a8e7adb6fc274b96a")) return .dragon_grass;
     if (std.mem.startsWith(u8, raw, &.{ 9, 0xD0, 2, 0x10 }) and raw.len >= 0x1AB) {
         const digest = identity.sha256Hex(raw[0..0x1AB]);
@@ -184,9 +180,7 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 9, 0xCA, 1, 0x10 }, 0x224, "9b0af482f7d53e3e906dbdf1af95d21af90997e53b54c1ba74c73d29178c6b96")) return .lorimar_gate;
     if (matches(raw, &.{ 9, 0xCA, 2, 0x10 }, 0xF7, "cecf3d1987ad90c49a0fb1dd39e0bf9b1e11a037953d42b42c8c73d77d86e0ea")) return .lorimar_reply;
     if (matches(raw, &.{ 0x10, 35, 55, 0x11, 0x80, 3 }, 0x8A, "2586e5a442880b04ada6cef7e9b04aa4ddfd93f682527d4c037072b5dab7e4cf")) return .lorimar_recruit;
-    if ((matches(raw, &.{ 9, 0xCA, 8 }, 0x1F, "a5f756b12e79a9e165560cf72d37d85a6f2216bc3b0a432a2937a033c823d9f8")) or
-        (matches(raw, &.{ 0x41, 0x19, 9, 0xCA, 0x10 }, 0x2A, "d307adef367574f05134e932d5f8f0e7ded5964be79c2da923ed201e7ad3087a")) or
-        (matches(raw, &.{ 9, 0xCA, 4, 0x0B, 5 }, 0x52, "aaee6208f5395ff83552267f3458a3febef58ff55901f8fe439944fb890dec9a"))) return .lorimar_followup;
+    if (matches(raw, &.{ 9, 0xCA, 8 }, 0x1F, "a5f756b12e79a9e165560cf72d37d85a6f2216bc3b0a432a2937a033c823d9f8")) return .lorimar_followup;
     if (matches(raw, &.{ 9, 0xCE, 1, 0x42, 22 }, 0x4B2, "fc0a1ed03aec9a7f04758f2677bd06249eafdc48edd56c222b283bbbb23a6db3")) return .warriors_hix;
     if (matches(raw, &.{ 0x41, 0x53, 9, 0xCE, 4 }, 0x218, "37986f2b5b77cf0bc8e238ee447acb80e6eb97a635b5516ae61e93925187414e")) return .warriors_tengaar;
     if (std.mem.startsWith(u8, raw, &.{ 0x29, 0xCE, 0x20, 9, 0xDD, 0x80, 0x41, 0x18, 0x42, 0x14, 3, 0xFC, 2, 1, 31, 58, 0xFD })) return .warriors_return;

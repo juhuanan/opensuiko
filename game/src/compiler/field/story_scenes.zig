@@ -950,7 +950,7 @@ pub fn appendPartyLoadAndGrowth(allocator: std.mem.Allocator, cmds: *CommandList
 }
 
 // These existing recruit sequences also project a party change into the packet.
-pub fn fixedGrowthJoin(graph: region.FieldGraph, i: usize, ctx: *const GraphMotion, is_target: bool) bool {
+pub fn fixedGrowthJoin(graph: region.FieldGraph, i: usize, placed_fade_recruit: bool, is_target: bool) bool {
     const rows = graph.instructions;
     if (i == 0 or i + 1 >= rows.len or is_target) return false;
     const instruction = rows[i];
@@ -960,8 +960,11 @@ pub fn fixedGrowthJoin(graph: region.FieldGraph, i: usize, ctx: *const GraphMoti
     const next = rows[i + 1].row;
     if (prev.end != instruction.row.pc or prev.row.op != 0x45 or !std.mem.eql(u8, prev.row.operands, args[1..2]) or
         next.pc != instruction.end) return false;
-    return (next.op == 0x32 and choreography.reviewedMotion(next, .{})) or (ctx.room.has(.chests) and graphFadeJoin(graph, i)) or
-        ctx.entry_features.contains(.placed_fade_recruit) or ((ctx.room.has(.recovery) or ctx.entry_features.contains(.town_recruit_scene)) and ctx.interaction and graphRecoveryJoin(graph, i));
+    // The actor leaves during the fade. A delayed reveal qualifies here only
+    // when it ends the interaction. A returning branch can grant reserve growth.
+    if ((graph.consecutiveOpcodes(i, &.{ 0x4B, 0x24, 0x3A, 0x25 }) or
+        graph.consecutiveOpcodes(i, &.{ 0x4B, 0x24, 0x3A, 0x0A, 0x25, 0xFD })) and rows[i + 2].row.operands[0] < 0x40) return true;
+    return (next.op == 0x32 and choreography.reviewedMotion(next, .{})) or placed_fade_recruit;
 }
 
 pub fn reserveRecruit(graph: region.FieldGraph, i: usize, party_ids: []const ?[]const u8) ?[]const u8 {
@@ -1003,17 +1006,10 @@ pub fn releasesRecruitedActor(graph: region.FieldGraph, i: usize, party_ids: []c
 
 pub fn graphFadeJoin(graph: region.FieldGraph, i: usize) bool {
     const rows = graph.instructions;
-    if (i < 2 or i + 3 >= rows.len) return false;
-    const row = rows[i].row;
-    const args = row.operands;
-    if (row.op != 0x4B or args.len != 3 or args[0] != 0 or args[2] == 0) return false;
-    for (rows[i - 2 .. i + 3], rows[i - 1 .. i + 4]) |a, b| {
-        if (a.end != b.row.pc) return false;
-    }
-    for (rows[i - 2 .. i]) |toggle| {
-        if (toggle.row.op != 0x45 or !std.mem.eql(u8, toggle.row.operands, args[1..2])) return false;
-    }
-    return rows[i + 1].row.op == 0x24 and rows[i + 2].row.op == 0x3A and rows[i + 2].row.operands[0] < 0x40 and rows[i + 3].row.op == 0x25;
+    if (i < 2 or !graph.consecutiveOpcodes(i - 2, &.{ 0x45, 0x45, 0x4B, 0x24, 0x3A, 0x25 })) return false;
+    const args = rows[i].row.operands;
+    return args.len == 3 and args[0] == 0 and args[2] != 0 and rows[i + 2].row.operands[0] < 0x40 and
+        std.mem.eql(u8, rows[i - 2].row.operands, args[1..2]) and std.mem.eql(u8, rows[i - 1].row.operands, args[1..2]);
 }
 
 pub fn placedFadeRecruit(graph: region.FieldGraph, entity: region.Entity) bool {
@@ -1056,13 +1052,10 @@ pub fn flaggedGame(graph: region.FieldGraph) ?struct { flag: [2]u8, facility: Se
 
 pub fn graphRecoveryJoin(graph: region.FieldGraph, i: usize) bool {
     const rows = graph.instructions;
-    if (i == 0 or i + 4 >= rows.len) return false;
+    if (i == 0 or !graph.consecutiveOpcodes(i - 1, &.{ 0x45, 0x4B, 0x24, 0x3A, 0x25, 0xFD })) return false;
     const args = rows[i].row.operands;
-    if (rows[i].row.op != 0x4B or args.len != 3 or args[0] != 0 or args[2] == 0) return false;
-    for (rows[i - 1 .. i + 4], rows[i .. i + 5]) |a, b| if (a.end != b.row.pc) return false;
-    return rows[i - 1].row.op == 0x45 and std.mem.eql(u8, rows[i - 1].row.operands, args[1..2]) and
-        rows[i + 1].row.op == 0x24 and rows[i + 2].row.op == 0x3A and rows[i + 2].row.operands[0] < 0x40 and
-        rows[i + 3].row.op == 0x25 and rows[i + 4].row.op == 0xFD;
+    return args.len == 3 and args[0] == 0 and args[2] != 0 and rows[i + 2].row.operands[0] < 0x40 and
+        std.mem.eql(u8, rows[i - 1].row.operands, args[1..2]);
 }
 
 pub fn townParkedCallback(data: []const u8, entity: region.Entity) bool {
@@ -1809,11 +1802,8 @@ pub fn appendManorPlacement(allocator: std.mem.Allocator, cmds: *CommandList, ro
 }
 
 pub fn graphFadeReserve(graph: region.FieldGraph, i: usize, party_ids: []const ?[]const u8) bool {
-    const rows = graph.instructions;
-    if (i + 4 >= rows.len or reserveRecruit(graph, i, party_ids) == null) return false;
-    for (rows[i .. i + 4], rows[i + 1 .. i + 5]) |a, b| if (a.end != b.row.pc) return false;
-    return rows[i + 1].row.op == 0x24 and rows[i + 2].row.op == 0x3A and rows[i + 2].row.operands[0] < 0x40 and
-        rows[i + 3].row.op == 0x25 and rows[i + 4].row.op == 0x2E;
+    return graph.consecutiveOpcodes(i, &.{ 0x4B, 0x24, 0x3A, 0x25, 0x2E }) and
+        graph.instructions[i + 2].row.operands[0] < 0x40 and reserveRecruit(graph, i, party_ids) != null;
 }
 
 /// Compatibility projection for the late, party-gated recruit. Opcode
