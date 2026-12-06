@@ -552,14 +552,7 @@ test "Trick battle host crosses each target once then returns both source actors
             var inactive_contact = false;
             if (combat.trick_wave) |wave| if (wave.wave.phase == .sweep and wave.wave.age == 16) {
                 if (case == 0) {
-                    var refused = combat;
-                    const short_values = [_]u15{ 10, 20, 30 };
-                    var short = rules.Draws{ .values = &short_values };
-                    try std.testing.expectError(error.RandomInputExhausted, refused.tickReplay(.{}, &short));
-                    try std.testing.expectEqualDeep(combat.enemy_hp, refused.enemy_hp);
-                    try std.testing.expectEqualDeep(combat.trick_wave, refused.trick_wave);
-                    try std.testing.expectEqualDeep(combat.unite_vm, refused.unite_vm);
-                    try std.testing.expectEqual(@as(usize, 0), short.cursor);
+                    try h.expectUniteDrawRollback(&combat, .{ .values = &.{ 10, 20, 30 } }, 3, .{"trick_wave"});
                     checked_rollback = true;
                 }
                 if (case >= 6) {

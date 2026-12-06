@@ -280,6 +280,23 @@ pub fn startSpellReplay(combat: *battle.State, spell: usize, target: usize) rule
     return draws;
 }
 
+/// Attempt the next Unite tick with a truncated tape, then compare the live
+/// playback, recipients, and case-specific state against the untouched battle.
+pub fn expectUniteDrawRollback(combat: *const battle.State, tape: rules.Draws, remaining: usize, comptime fields: anytype) !void {
+    var failed = combat.*;
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    failed.progress.party = combat.progress.party.stage(members[0..combat.progress.party.backing().len]);
+    var short = tape;
+    short.values = tape.values[0 .. tape.cursor + remaining];
+    try std.testing.expectError(error.RandomInputExhausted, failed.tickReplay(.{}, &short));
+    try std.testing.expectEqual(tape.cursor, short.cursor);
+    try std.testing.expectEqual(combat.camera_ticks, failed.camera_ticks);
+    try std.testing.expectEqualDeep(combat.enemy_hp, failed.enemy_hp);
+    try std.testing.expectEqualDeep(combat.unite_vm, failed.unite_vm);
+    try std.testing.expectEqualDeep(combat.progress.party.values(), failed.progress.party.values());
+    inline for (fields) |field_name| try std.testing.expectEqualDeep(@field(combat, field_name), @field(failed, field_name));
+}
+
 pub fn expectSpellDrawRollback(combat: *battle.State, short_draws: *rules.Draws, expected_cursor: usize) !void {
     const before = try stateBytes(combat.*);
     defer allocator.free(before);

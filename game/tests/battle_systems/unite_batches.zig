@@ -187,17 +187,7 @@ test "Elf Unite runs member and arrow programs without flattened tracks for ever
         var handoff: ?u32 = null;
         while (combat.camera_ticks - selected_at < 200) {
             if (owner == 0 and combat.camera_ticks - selected_at == 80) {
-                var exhausted = combat;
-                var saved_members: [6]battle.Member = undefined;
-                combat.progress.party.copyTo(&saved_members);
-                exhausted.progress.party = .init(&saved_members);
-                var exhausted_draws = draws;
-                exhausted_draws.values = draws.values[0 .. draws.cursor + 2];
-                try std.testing.expectError(error.RandomInputExhausted, exhausted.tickReplay(.{}, &exhausted_draws));
-                try std.testing.expectEqual(combat.camera_ticks, exhausted.camera_ticks);
-                try std.testing.expectEqual(draws.cursor, exhausted_draws.cursor);
-                try std.testing.expectEqualDeep(combat.unite_vm, exhausted.unite_vm);
-                try std.testing.expectEqual(combat.enemy_hp[0], exhausted.enemy_hp[0]);
+                try h.expectUniteDrawRollback(&combat, draws, 2, .{});
             }
             try combat.tickReplay(.{}, &draws);
             const age = combat.camera_ticks - selected_at;
@@ -295,18 +285,7 @@ test "Wild Arrow scenes bind source profiles group damage fans and returns for e
         for (1..201) |age| {
             const previous_actors = combat.unite_vm.actors;
             if (age == hit and record == 2 and owner == 0) {
-                var failed = combat;
-                var failed_members: [6]battle.Member = undefined;
-                combat.progress.party.copyTo(&failed_members);
-                failed.progress.party = .init(&failed_members);
-                var short = draws;
-                short.values = short.values[0 .. short.cursor + 3];
-                try std.testing.expectError(error.RandomInputExhausted, failed.tickReplay(.{}, &short));
-                try std.testing.expectEqualDeep(combat.enemy_hp, failed.enemy_hp);
-                try std.testing.expectEqualDeep(combat.unite_reactions, failed.unite_reactions);
-                try std.testing.expectEqualDeep(combat.unite_vm.members, failed.unite_vm.members);
-                try std.testing.expectEqual(combat.camera_ticks, failed.camera_ticks);
-                try std.testing.expectEqual(draws.cursor, short.cursor);
+                try h.expectUniteDrawRollback(&combat, draws, 3, .{"unite_reactions"});
             }
             var prior: [2][3]i32 = undefined;
             if (age == hit and record == 19) for ([_]usize{ 6, 8 }, 0..) |target, index| {

@@ -351,45 +351,56 @@ test "imported Unite tracks preserve member clocks for either command owner" {
     }
 }
 
+const Participant = struct { id: []const u8, name: []const u8 };
+const kai = [_]Participant{.{ .id = "kai", .name = "Kai" }};
+
+const UniteLineup = struct {
+    profiles: [11]battle.Profile = undefined,
+    initial: [6][]const u8 = undefined,
+
+    fn content(self: *UniteLineup, source: battle.Content, first_slot: usize, participants: []const Participant) battle.Content {
+        var count = source.party.len;
+        @memcpy(self.profiles[0..count], source.party);
+        for (&self.initial, 0..) |*id, i| id.* = source.initialProfile(i).id;
+        for (participants, first_slot..) |member, slot| {
+            const index = for (self.profiles[0..count], 0..) |profile, i| {
+                if (std.mem.eql(u8, profile.id, member.id)) break i;
+            } else blk: {
+                // Borrow this slot's stats and motion for the substituted character.
+                self.profiles[count] = source.party[slot];
+                self.profiles[count].id = member.id;
+                count += 1;
+                break :blk count - 1;
+            };
+            self.profiles[index].name = member.name;
+            self.initial[slot] = member.id;
+        }
+        var view = source;
+        view.party = self.profiles[0..count];
+        view.initial_party = &self.initial;
+        view.schema = "suikoden-battle-trial/28";
+        view.medicine_timings = &.{};
+        for (self.profiles[0..count]) |*profile| profile.item_art = null;
+        return view;
+    }
+};
+
 test "normal battle owner reserves and resolves three and four member Unites" {
     const host = try hostFixture();
     defer host.deinit();
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();
-    const cases = [_]struct { names: []const []const u8, ids: []const []const u8, label: []const u8, record: u8 }{
-        .{ .names = &.{ "Kirkis", "Stallion", "Sylvina" }, .ids = &.{ "kirkis", "stallion", "sylvina" }, .label = "Elf attack", .record = 3 },
-        .{ .names = &.{ "Maas", "Moose", "Meese", "Mace" }, .ids = &.{ "maas", "moose", "meese", "mace" }, .label = "Blacksmith attack", .record = 5 },
+    const cases = [_]struct { participants: []const Participant, label: []const u8, record: u8 }{
+        .{ .participants = &.{ .{ .id = "kirkis", .name = "Kirkis" }, .{ .id = "stallion", .name = "Stallion" }, .{ .id = "sylvina", .name = "Sylvina" } }, .label = "Elf attack", .record = 3 },
+        .{ .participants = &.{ .{ .id = "maas", .name = "Maas" }, .{ .id = "moose", .name = "Moose" }, .{ .id = "meese", .name = "Meese" }, .{ .id = "mace", .name = "Mace" } }, .label = "Blacksmith attack", .record = 5 },
     };
     for (cases) |case| {
-        // Borrow stats and motion only; membership uses stable character IDs.
-        var profiles: [11]battle.Profile = undefined;
-        var profile_count = fixture.view.party.len;
-        @memcpy(profiles[0..profile_count], fixture.view.party);
-        var initial: [6][]const u8 = undefined;
-        for (0..6) |i| initial[i] = fixture.view.initialProfile(i).id;
-        for (case.ids, case.names, 0..) |id, name, i| {
-            const index = for (profiles[0..profile_count], 0..) |profile, j| {
-                if (std.mem.eql(u8, profile.id, id)) break j;
-            } else blk: {
-                const j = profile_count;
-                profiles[j] = fixture.view.party[i];
-                profiles[j].id = id;
-                profile_count += 1;
-                break :blk j;
-            };
-            profiles[index].name = name;
-            initial[i] = id;
-        }
-        var content = fixture.view;
-        content.party = profiles[0..profile_count];
-        content.schema = "suikoden-battle-trial/28";
-        content.medicine_timings = &.{};
-        for (profiles[0..profile_count]) |*profile| profile.item_art = null;
-        content.initial_party = &initial;
+        var lineup = UniteLineup{};
+        const content = lineup.content(fixture.view, 0, case.participants);
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(content, fixture.items.value, &members, 1);
         combat.integration = .{ .host = host };
-        for (0..case.names.len) |i| combat.progress.party.at(i).name = "Display alias";
+        for (0..case.participants.len) |i| combat.progress.party.at(i).name = "Display alias";
         try std.testing.expect(combat.uniteDefinition(0) == null);
         combat.actor = 0;
         combat.phase = .unite_target;
@@ -398,8 +409,8 @@ test "normal battle owner reserves and resolves three and four member Unites" {
         try std.testing.expectEqualStrings(case.label, combat.uniteName(0));
         try queueRound(&combat, .unite);
         const boundary = combat.uniteBoundaryFor(0) orelse return error.MissingUniteBoundary;
-        try std.testing.expectEqual(case.names.len, boundary.count);
-        for (1..case.names.len) |i| try std.testing.expectEqual(battle.Action{ .assist = 0 }, combat.actions[i].?);
+        try std.testing.expectEqual(case.participants.len, boundary.count);
+        for (1..case.participants.len) |i| try std.testing.expectEqual(battle.Action{ .assist = 0 }, combat.actions[i].?);
         combat.tick(.{ .confirm = true });
         var ticks: usize = 0;
         while (combat.enemy_hp[0] == 5000 and ticks < 500) : (ticks += 1) combat.tick(.{});
@@ -469,21 +480,10 @@ test "normal owner advances Master pupil through three distinct target impacts" 
     defer host.deinit();
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();
-    var profiles: [8]battle.Profile = undefined;
-    @memcpy(profiles[0..7], fixture.view.party);
-    profiles[7] = profiles[1];
-    profiles[7].id = "kai";
-    profiles[7].name = "Kai";
-    var initial: [6][]const u8 = undefined;
-    for (0..6) |i| initial[i] = fixture.view.initialProfile(i).id;
-    initial[1] = "kai";
-    fixture.view.party = &profiles;
-    fixture.view.schema = "suikoden-battle-trial/28";
-    fixture.view.medicine_timings = &.{};
-    for (&profiles) |*profile| profile.item_art = null;
-    fixture.view.initial_party = &initial;
+    var lineup = UniteLineup{};
+    const content = lineup.content(fixture.view, 1, &kai);
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
+    var combat = try battle.State.init(content, fixture.items.value, &members, 1);
     combat.integration = .{ .host = host };
     combat.encounter = 1;
     combat.startEncounter();
@@ -523,22 +523,11 @@ test "Master pupil waits for global locks then snapshots living enemies when its
     defer host.deinit();
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();
-    var profiles: [8]battle.Profile = undefined;
-    @memcpy(profiles[0..7], fixture.view.party);
-    profiles[7] = profiles[1];
-    profiles[7].id = "kai";
-    profiles[7].name = "Kai";
-    var initial: [6][]const u8 = undefined;
-    for (0..6) |i| initial[i] = fixture.view.initialProfile(i).id;
-    initial[1] = "kai";
-    fixture.view.party = &profiles;
-    fixture.view.schema = "suikoden-battle-trial/28";
-    fixture.view.medicine_timings = &.{};
-    for (&profiles) |*profile| profile.item_art = null;
-    fixture.view.initial_party = &initial;
+    var lineup = UniteLineup{};
+    const content = lineup.content(fixture.view, 1, &kai);
     for (0..2) |scenario| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
+        var combat = try battle.State.init(content, fixture.items.value, &members, 1);
         combat.integration = .{ .host = host };
         combat.encounter = 1;
         combat.startEncounter();

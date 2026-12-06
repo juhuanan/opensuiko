@@ -128,14 +128,7 @@ test "Bumpy and Fatal Unite recipients preserve damage, reactions and independen
         var first_child: ?usize = null;
         for (1..case.return_ticks[1] + 2) |age| {
             if (age == case.damage_tick) {
-                var failed = combat;
-                var short = draws;
-                short.values = short.values[0 .. short.cursor + 1];
-                try std.testing.expectError(error.RandomInputExhausted, failed.tickReplay(.{}, &short));
-                try std.testing.expectEqualDeep(combat.unite_vm, failed.unite_vm);
-                try std.testing.expectEqualDeep(combat.enemy_hp, failed.enemy_hp);
-                try std.testing.expectEqualDeep(combat.unite_reactions, failed.unite_reactions);
-                try std.testing.expectEqual(draws.cursor, short.cursor);
+                try h.expectUniteDrawRollback(&combat, draws, 1, .{"unite_reactions"});
             }
             try combat.tickReplay(.{}, &draws);
             try std.testing.expectEqual(@as(u32, @intCast(age)), combat.camera_ticks - selected_at);
@@ -220,13 +213,7 @@ test "Beauty recipient sleep commits once after tint restoration and rolls back 
             try std.testing.expectEqualDeep(@as([3]u8, if (age >= 2 and age < 130) .{ 192, 64, 64 } else .{ 128, 128, 128 }), sample.color);
             try std.testing.expectEqual(@as(u8, 0), combat.asleep[first]);
         }
-        var failed = combat;
-        var short = rules.Draws{ .values = &.{9831} };
-        try std.testing.expectError(error.RandomInputExhausted, failed.tickReplay(.{}, &short));
-        try std.testing.expectEqualDeep(combat.asleep, failed.asleep);
-        try std.testing.expectEqualDeep(combat.unite_reactions, failed.unite_reactions);
-        try std.testing.expectEqual(combat.camera_ticks, failed.camera_ticks);
-        try std.testing.expectEqual(@as(usize, 0), short.cursor);
+        try h.expectUniteDrawRollback(&combat, .{ .values = &.{9831} }, 1, .{ "asleep", "unite_reactions" });
         try combat.tickReplay(.{}, &draws);
         try std.testing.expectEqual(@as(usize, 2), draws.cursor);
         try std.testing.expectEqual(@as(u8, 0), combat.asleep[first]);
@@ -317,21 +304,8 @@ test "Beauty normal owners run shared controller particles group sleep damage an
                 for (combat.active.?.scene.?.particles[0..30]) |particle| respawn = respawn or !particle.active;
             };
             if (owner == 0 and (late_event or respawn)) {
-                var failed = combat;
-                var short = draws;
                 const remaining: usize = if (age == 1) 149 else if (age == 319) 8 else 2;
-                short.values = short.values[0 .. short.cursor + remaining];
-                try std.testing.expectError(error.RandomInputExhausted, failed.tickReplay(.{}, &short));
-                try std.testing.expectEqualDeep(combat.unite_scene, failed.unite_scene);
-                try std.testing.expectEqualDeep(combat.active, failed.active);
-                try std.testing.expectEqualDeep(combat.unite_vm, failed.unite_vm);
-                try std.testing.expectEqualDeep(combat.unite_reactions, failed.unite_reactions);
-                try std.testing.expectEqualDeep(combat.actor_node_angles, failed.actor_node_angles);
-                try std.testing.expectEqualDeep(combat.actor_camera, failed.actor_camera);
-                try std.testing.expectEqualDeep(combat.enemy_hp, failed.enemy_hp);
-                try std.testing.expectEqualDeep(combat.asleep, failed.asleep);
-                try std.testing.expectEqual(combat.camera_ticks, failed.camera_ticks);
-                try std.testing.expectEqual(draws.cursor, short.cursor);
+                try h.expectUniteDrawRollback(&combat, draws, remaining, .{ "unite_scene", "active", "unite_reactions", "actor_node_angles", "actor_camera", "asleep" });
                 if (respawn) respawn_failure_checked = true;
             }
             try combat.tickReplay(.{}, &draws);
@@ -417,18 +391,7 @@ test "Pretty Girl normal owners retain Tengaar redispatch airborne recipient and
                 try std.testing.expect(combat.commitPartyKnockout(victim));
             }
             if (owner == 0 and (age == 192 or age == 205)) {
-                const before_members = members;
-                var failed = combat;
-                var short = draws;
-                short.values = short.values[0 .. short.cursor + @as(usize, if (age == 192) 0 else 2)];
-                try std.testing.expectError(error.RandomInputExhausted, failed.tickReplay(.{}, &short));
-                try std.testing.expectEqualDeep(before_members, members);
-                try std.testing.expectEqualDeep(combat.unite_vm, failed.unite_vm);
-                try std.testing.expectEqualDeep(combat.unite_boundaries, failed.unite_boundaries);
-                try std.testing.expectEqualDeep(combat.unite_reactions, failed.unite_reactions);
-                try std.testing.expectEqualDeep(combat.unbalanced, failed.unbalanced);
-                try std.testing.expectEqualDeep(combat.enemy_hp, failed.enemy_hp);
-                try std.testing.expectEqual(draws.cursor, short.cursor);
+                try h.expectUniteDrawRollback(&combat, draws, if (age == 192) 0 else 2, .{ "unite_boundaries", "unite_reactions", "unbalanced" });
             }
             try combat.tickReplay(.{}, &draws);
             try std.testing.expectEqual(@as(u32, @intCast(age)), combat.camera_ticks - selected_at);

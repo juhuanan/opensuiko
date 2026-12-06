@@ -693,18 +693,7 @@ test "live qualified Unite batches retain source clocks and independent member o
                     }
                 }
                 if (record == 5 and extra == 0 and owner == 0 and age + 1 == hits[damage_member]) {
-                    var exhausted = combat;
-                    var exhausted_members: [6]battle.Member = undefined;
-                    combat.progress.party.copyTo(&exhausted_members);
-                    exhausted.progress.party = .init(&exhausted_members);
-                    var empty_draws = draws;
-                    empty_draws.values = empty_draws.values[0..empty_draws.cursor];
-                    const before = exhausted.unite_vm;
-                    try std.testing.expectError(error.RandomInputExhausted, exhausted.tickReplay(.{}, &empty_draws));
-                    try std.testing.expectEqualDeep(before.members, exhausted.unite_vm.members);
-                    try std.testing.expectEqualDeep(combat.enemy_hp, exhausted.enemy_hp);
-                    try std.testing.expectEqual(combat.camera_ticks, exhausted.camera_ticks);
-                    try std.testing.expectEqual(draws.cursor, empty_draws.cursor);
+                    try h.expectUniteDrawRollback(&combat, draws, 0, .{});
                 }
                 if (combat.unite_reactions[6]) |reaction| if (previous_reaction == null or previous_reaction.? != reaction.started_at) {
                     try std.testing.expect(reaction_count < expected_count);
