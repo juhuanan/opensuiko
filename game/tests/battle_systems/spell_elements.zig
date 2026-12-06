@@ -157,7 +157,7 @@ test "generated Judgment retargets KO respects protection and ignores death ward
             if (age == 288) {
                 const short_values: [32]u15 = @splat(0);
                 var short_draws = rules.Draws{ .values = &short_values, .cursor = draws.cursor };
-                try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
+                try h.expectRejectedTick(&combat, &short_draws, error.RandomInputExhausted, draws.cursor);
             }
             try combat.tickReplay(.{}, &draws);
         }
@@ -223,7 +223,7 @@ test "generated Shining Wind heals cures and damages384 with distinct reactions 
             if (age == 96) {
                 const short_values: [123]u15 = @splat(0);
                 var short_draws = rules.Draws{ .values = &short_values, .cursor = draws.cursor };
-                try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
+                try h.expectRejectedTick(&combat, &short_draws, error.RandomInputExhausted, draws.cursor);
             }
             try combat.tickReplay(.{}, &draws);
         }
@@ -414,7 +414,7 @@ fn replayAreaSpell(fixture: *const h.SpellBattle, case: AreaSpell) !void {
             defer allocator.free(values);
             @memset(values, 0);
             var short_draws = rules.Draws{ .values = values, .cursor = draws.cursor };
-            try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
+            try h.expectRejectedTick(&combat, &short_draws, error.RandomInputExhausted, draws.cursor);
         }
         if (age == case.last_draw_tick) {
             stop_draws = draws.cursor;

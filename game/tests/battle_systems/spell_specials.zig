@@ -5,7 +5,6 @@ const hostFixture = h.hostFixture;
 const Fixture = h.Fixture;
 const battle = h.battle;
 const rules = h.rules;
-const stateBytes = h.stateBytes;
 
 test "generated Voice of Earth keeps grounded motion protection airborne immunity damage320 and release322" {
     const host = try hostFixture();
@@ -130,7 +129,7 @@ test "generated Deadly Fingertips keeps retargeting immunity result306 charge an
             if (age == 96) {
                 const short_values: [8192]u15 = @splat(0);
                 var short_draws = rules.Draws{ .values = short_values[0 .. draws.cursor + 3], .cursor = draws.cursor };
-                try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
+                try h.expectRejectedTick(&combat, &short_draws, error.RandomInputExhausted, draws.cursor);
             }
             if (age == 305) stopped = draws.cursor;
             if (age >= 306) try std.testing.expectEqual(stopped, draws.cursor);
@@ -239,13 +238,7 @@ test "approved Soul casts use the canonical library and preserve outcomes charge
                 if (age == 96) {
                     const short_values: [8192]u15 = @splat(0);
                     var short = rules.Draws{ .values = short_values[0 .. draws.cursor + 3], .cursor = draws.cursor };
-                    const before = try stateBytes(combat);
-                    defer allocator.free(before);
-                    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short));
-                    const after = try stateBytes(combat);
-                    defer allocator.free(after);
-                    try std.testing.expectEqualSlices(u8, before, after);
-                    try std.testing.expectEqual(draws.cursor, short.cursor);
+                    try h.expectRejectedTick(&combat, &short, error.RandomInputExhausted, draws.cursor);
                 }
                 try combat.tickReplay(.{}, &draws);
             }

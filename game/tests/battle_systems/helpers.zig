@@ -297,10 +297,10 @@ pub fn expectUniteDrawRollback(combat: *const battle.State, tape: rules.Draws, r
     inline for (fields) |field_name| try std.testing.expectEqualDeep(@field(combat, field_name), @field(failed, field_name));
 }
 
-pub fn expectSpellDrawRollback(combat: *battle.State, short_draws: *rules.Draws, expected_cursor: usize) !void {
+pub fn expectRejectedTick(combat: *battle.State, short_draws: *rules.Draws, expected_error: anyerror, expected_cursor: usize) !void {
     const before = try stateBytes(combat.*);
     defer allocator.free(before);
-    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, short_draws));
+    try std.testing.expectError(expected_error, combat.tickReplay(.{}, short_draws));
     const after = try stateBytes(combat.*);
     defer allocator.free(after);
     try std.testing.expectEqualSlices(u8, before, after);

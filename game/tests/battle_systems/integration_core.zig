@@ -91,15 +91,9 @@ test "a mid-update draw exhaustion restores the exact state and draw cursor" {
     var draws = tape.init();
     try queueRound(&combat, .spell);
     try combat.tickReplay(.{ .confirm = true }, &draws);
-    const saved = try stateBytes(combat);
-    defer allocator.free(saved);
     var short: [1]u15 = .{1234};
     var short_draws = rules.Draws{ .values = &short };
-    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short_draws));
-    const restored = try stateBytes(combat);
-    defer allocator.free(restored);
-    try std.testing.expectEqualStrings(saved, restored);
-    try std.testing.expectEqual(short_draws.cursor, @as(usize, 0));
+    try h.expectRejectedTick(&combat, &short_draws, error.RandomInputExhausted, 0);
 }
 
 test "a mid-round checkpoint continues in a fresh session without drift" {

@@ -8,7 +8,6 @@ const rules = h.rules;
 const field = h.field;
 const world_battle = h.world_battle;
 const queueRound = h.queueRound;
-const stateBytes = h.stateBytes;
 const sourceRoundBoundary = h.sourceRoundBoundary;
 
 test "Sleep source round continuation applies poison protection and balloons without a party wake draw" {
@@ -157,16 +156,10 @@ test "Sleep source rounds skip sleeping actors before priority and roll back a l
     var draws = rules.Draws{ .values = &values };
     try combat.tickReplay(.{}, &draws);
     try std.testing.expect(combat.coordinator.?.stage == .round_setup);
-    const before = try stateBytes(combat);
-    defer allocator.free(before);
     const before_members = members;
     draws.values = values[0..1];
-    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-    const after = try stateBytes(combat);
-    defer allocator.free(after);
-    try std.testing.expectEqualStrings(before, after);
+    try h.expectRejectedTick(&combat, &draws, error.RandomInputExhausted, 0);
     try std.testing.expectEqualDeep(before_members, members);
-    try std.testing.expectEqual(@as(usize, 0), draws.cursor);
     draws.values = &values;
     try combat.tickReplay(.{}, &draws);
     try std.testing.expectEqual(@as(u32, 2), combat.round);

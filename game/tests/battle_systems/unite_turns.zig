@@ -310,12 +310,7 @@ test "imported Unite tracks preserve member clocks for either command owner" {
                 defer allocator.free(before);
                 var short = draws;
                 short.values = draws.values[0 .. draws.cursor + 1];
-                const cursor = short.cursor;
-                try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &short));
-                const after = try stateBytes(combat);
-                defer allocator.free(after);
-                try std.testing.expectEqualStrings(before, after);
-                try std.testing.expectEqual(cursor, short.cursor);
+                try h.expectRejectedTick(&combat, &short, error.RandomInputExhausted, draws.cursor);
                 const identity = try combat_session.fingerprint(combat);
                 const entry = combat_session.Entry{ .id = "unite-return", .receipt = "1", .content_id = "fixture", .encounter_id = combat.content.encounters[combat.encounter].id, .content_fingerprint = &identity };
                 const session = combat_session.Session{ .entry = entry, .state = combat, .draws = draws };
@@ -438,14 +433,8 @@ test "Unite draw exhaustion restores the entire production-owner update" {
         try combat.tickReplay(.{}, &draws);
     }
     try std.testing.expect(ticks < 500);
-    const before = try stateBytes(combat);
-    defer allocator.free(before);
     var empty = rules.Draws{};
-    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &empty));
-    const after = try stateBytes(combat);
-    defer allocator.free(after);
-    try std.testing.expectEqualStrings(before, after);
-    try std.testing.expectEqual(@as(usize, 0), empty.cursor);
+    try h.expectRejectedTick(&combat, &empty, error.RandomInputExhausted, 0);
 }
 
 test "Fisherman recovery survives the next boundary and clears on the following boundary" {
@@ -498,13 +487,8 @@ test "normal owner advances Master pupil through three distinct target impacts" 
     var both_changed = false;
     while (combat.uniteBoundaryFor(0) != null and ticks < 1000) : (ticks += 1) {
         if (combat.hasUniteSequence() and combat.effectTicks() == 145 and !failed_later_hit) {
-            const before = try stateBytes(combat);
-            defer allocator.free(before);
             var empty = rules.Draws{};
-            try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &empty));
-            const after = try stateBytes(combat);
-            defer allocator.free(after);
-            try std.testing.expectEqualStrings(before, after);
+            try h.expectRejectedTick(&combat, &empty, error.RandomInputExhausted, empty.cursor);
             failed_later_hit = true;
         }
         try combat.tickReplay(.{}, &draws);

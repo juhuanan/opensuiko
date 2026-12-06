@@ -7,7 +7,6 @@ const battle = h.battle;
 const rules = h.rules;
 const field = h.field;
 const world_battle = h.world_battle;
-const stateBytes = h.stateBytes;
 
 const MeleeWorld = struct {
     data: world_battle.ParsedData,
@@ -232,22 +231,12 @@ test "Double-Beat source coordinator carries the latch and rolls back an exhaust
     const first: [3]u15 = @splat(51);
     var draws = rules.Draws{ .values = &first };
     for (1..timing.return_tick) |_| try combat.tickReplay(.{}, &draws);
-    const before = try stateBytes(combat);
-    defer allocator.free(before);
-    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-    const after = try stateBytes(combat);
-    defer allocator.free(after);
-    try std.testing.expectEqualSlices(u8, before, after);
-    try std.testing.expectEqual(@as(usize, 3), draws.cursor);
+    try h.expectRejectedTick(&combat, &draws, error.RandomInputExhausted, 3);
     try std.testing.expect(combat.double_beat_pending[0]);
     for ([_][]const u15{ &.{51}, &.{ 51, 0 } }) |failure| {
         draws = .{ .values = failure };
         const expected_error = if (failure.len == 1) error.RandomInputExhausted else error.UnsupportedCoordinatorAction;
-        try std.testing.expectError(expected_error, combat.tickReplay(.{}, &draws));
-        const unchanged = try stateBytes(combat);
-        defer allocator.free(unchanged);
-        try std.testing.expectEqualSlices(u8, before, unchanged);
-        try std.testing.expectEqual(@as(usize, 0), draws.cursor);
+        try h.expectRejectedTick(&combat, &draws, expected_error, 0);
     }
     const second: [3]u15 = @splat(51);
     draws = .{ .values = &second };
@@ -442,37 +431,20 @@ test "Dodge Spark latch and failed launch or follow-up restore both reaction lif
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
     world.startDoubleBeat(&combat, 0, 0);
-    const before = try stateBytes(combat);
-    defer allocator.free(before);
     var empty = rules.Draws{ .values = &.{} };
-    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &empty));
-    const after = try stateBytes(combat);
-    defer allocator.free(after);
-    try std.testing.expectEqualSlices(u8, before, after);
+    try h.expectRejectedTick(&combat, &empty, error.RandomInputExhausted, empty.cursor);
     const saved = combat.content.party_attacks;
     var legacy = try allocator.dupe(battle.PartyAttackTiming, saved);
     defer allocator.free(legacy);
     legacy[0].dodge_start_tick = null;
     combat.content.party_attacks = legacy;
-    const refused = try stateBytes(combat);
-    defer allocator.free(refused);
     var missing = rules.Draws{ .values = &.{99} };
-    try std.testing.expectError(error.UnsupportedCoordinatorAction, combat.tickReplay(.{}, &missing));
-    const still_legacy = try stateBytes(combat);
-    defer allocator.free(still_legacy);
-    try std.testing.expectEqualSlices(u8, refused, still_legacy);
-    try std.testing.expectEqual(@as(usize, 0), missing.cursor);
+    try h.expectRejectedTick(&combat, &missing, error.UnsupportedCoordinatorAction, 0);
     combat.content.party_attacks = saved;
     var draws = rules.Draws{ .values = &.{99} };
     const timing = combat.partyAttackTiming(0).?;
     for (1..timing.return_tick) |_| try combat.tickReplay(.{}, &draws);
-    const waiting = try stateBytes(combat);
-    defer allocator.free(waiting);
-    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-    const unchanged = try stateBytes(combat);
-    defer allocator.free(unchanged);
-    try std.testing.expectEqualSlices(u8, waiting, unchanged);
-    try std.testing.expectEqual(@as(usize, 1), draws.cursor);
+    try h.expectRejectedTick(&combat, &draws, error.RandomInputExhausted, 1);
     try std.testing.expect(combat.double_beat_pending[0]);
     try std.testing.expect(combat.party_strikes[0].?.missed);
     try std.testing.expect(combat.party_strikes[6] == null);
@@ -731,12 +703,7 @@ test "Critical Killer threshold and lethal Pahn impacts preserve KO locks and ro
     const launch = [_]u15{ 51, 0 };
     var draws = rules.Draws{ .values = &launch };
     for (1..timing.impact_tick) |_| try combat.tickReplay(.{}, &draws);
-    const before = try stateBytes(combat);
-    defer allocator.free(before);
-    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-    const after = try stateBytes(combat);
-    defer allocator.free(after);
-    try std.testing.expectEqualSlices(u8, before, after);
+    try h.expectRejectedTick(&combat, &draws, error.RandomInputExhausted, draws.cursor);
     try std.testing.expect(combat.party_strikes[2].?.impact_births[0] == null);
     const variance = [_]u15{51};
     draws = .{ .values = &variance };

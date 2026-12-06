@@ -7,7 +7,6 @@ const battle = h.battle;
 const rules = h.rules;
 const field = h.field;
 const world_battle = h.world_battle;
-const stateBytes = h.stateBytes;
 const sourceRoundBoundary = h.sourceRoundBoundary;
 
 test "simultaneous Buddha revival consumes first slots preserves ailments and retains queued turns" {
@@ -276,14 +275,8 @@ test "Buddha inventory and ownership roll back when another scheduler draw fails
     combat.progress.party.at(0).hp = 0;
     combat.progress.party.at(0).inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
     combat.markPartyKnockout(0);
-    const before = try stateBytes(combat);
-    defer allocator.free(before);
     var empty = rules.Draws{ .values = &.{} };
-    try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &empty));
-    const after = try stateBytes(combat);
-    defer allocator.free(after);
-    try std.testing.expectEqualStrings(before, after);
-    try std.testing.expectEqual(@as(usize, 0), empty.cursor);
+    try h.expectRejectedTick(&combat, &empty, error.RandomInputExhausted, 0);
 }
 
 test "Buddha generic atlas clips and clones share source clocks independent of bearer scale" {

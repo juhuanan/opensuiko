@@ -230,7 +230,7 @@ test "generated Clay applies one Turtle-compatible buff and rolls back a late pa
         while (combat.effectTicks() < 176) try combat.tickReplay(.{}, &draws);
         try std.testing.expectEqual(@as(i16, -51), combat.temporary_stats[1].defense_bonus);
         if (exhaust) {
-            try h.expectSpellDrawRollback(&combat, &draws, draws.cursor);
+            try h.expectRejectedTick(&combat, &draws, error.RandomInputExhausted, draws.cursor);
             continue;
         }
         const hp = combat.progress.party.at(1).hp;
@@ -545,7 +545,7 @@ test "generated Wind of Sleep preserves KO gaps wards and HP protection and roll
                     const values: [8192]u15 = @splat(32767);
                     var short = rules.Draws{ .values = values[0 .. status_draw + 1], .cursor = status_draw };
                     const before_members = members;
-                    try h.expectSpellDrawRollback(&combat, &short, status_draw);
+                    try h.expectRejectedTick(&combat, &short, error.RandomInputExhausted, status_draw);
                     try std.testing.expectEqualDeep(before_members, members);
 
                     var oracle = draws;
