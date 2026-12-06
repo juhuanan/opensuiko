@@ -546,56 +546,53 @@ pub fn resolveUniteImpact(self: *State) void {
     const host = self.integrationHost() orelse return;
     const actor = self.active.?.actor;
     if (actor >= self.unite_boundaries.len) return;
-    var boundary = if (self.unite_boundaries[actor]) |value| value else return;
-    if (self.hasLiveUniteActors() and self.unite_actors.?.find(boundary.record_index).?.wave_heights != null) {
-        resolveTrickWave(self, &boundary);
-        self.unite_boundaries[actor] = boundary;
+    const boundary = if (self.unite_boundaries[actor]) |*value| value else return;
+    const live = if (self.hasLiveUniteActors()) self.unite_actors.?.find(boundary.record_index).? else null;
+    if (live) |binding| if (binding.wave_heights != null) {
+        resolveTrickWave(self, boundary);
         return;
-    }
+    };
     const martial = self.martial_queue != null and self.martial_queue.?.owner == actor;
-    if (!martial and self.hasLiveUniteActors() and self.unite_actors.?.find(boundary.record_index).?.target_queue != null) return;
-    if (martial and resolveMartialQueue(self, &boundary)) return;
-    if (!martial and boundary.sequence != null and self.hasLiveUniteActors()) {
-        resolveLiveUniteSequence(self, &boundary);
-        self.unite_boundaries[actor] = boundary;
-        return;
-    }
-    if (self.hasLiveUniteActors() and boundary.stage != .committed) return;
-    if (self.hasLiveUniteActors()) if (self.unite_actors.?.find(boundary.record_index).?.controller) |spec| {
-        if (self.unite_scene == null or self.active.?.scene == null or self.active.?.scene.?.elapsed != spec.damage_at) return;
-    };
-    if (!martial and self.hasLiveUniteActors()) if (self.unite_actors.?.find(boundary.record_index).?.damage_member) |member| {
-        if (!self.unite_vm.signalReady(boundary.participantsSlice()[member], self.unite_actors.?.find(boundary.record_index).?.damage_signal)) return;
-    };
-    if (self.hasLiveUniteActors()) if (self.unite_actors.?.find(boundary.record_index).?.damage_target_signal) |signal| {
-        if (self.unite_flags[self.active.?.target] & signal == 0) return;
-    };
-    if (self.hasLiveUniteActors()) if (self.unite_actors.?.find(boundary.record_index).?.impact_effect != null) {
-        const visual = if (self.active.?.unite_impact_effect) |*value| value else {
-            self.replay_unsupported = .coordinator_action;
+    if (martial and resolveMartialQueue(self, boundary)) return;
+    if (live) |binding| {
+        if (!martial and binding.target_queue != null) return;
+        if (!martial and boundary.sequence != null) {
+            resolveLiveUniteSequence(self, boundary);
             return;
+        }
+        if (boundary.stage != .committed) return;
+        if (binding.controller) |spec| {
+            if (self.unite_scene == null or self.active.?.scene == null or self.active.?.scene.?.elapsed != spec.damage_at) return;
+        }
+        if (!martial) if (binding.damage_member) |member| {
+            if (!self.unite_vm.signalReady(boundary.participantsSlice()[member], binding.damage_signal)) return;
         };
-        if (visual.started_at == null) visual.started_at = self.camera_ticks;
-    };
+        if (binding.damage_target_signal) |signal| {
+            if (self.unite_flags[self.active.?.target] & signal == 0) return;
+        }
+        if (binding.impact_effect != null) {
+            const visual = if (self.active.?.unite_impact_effect) |*value| value else {
+                self.replay_unsupported = .coordinator_action;
+                return;
+            };
+            if (visual.started_at == null) visual.started_at = self.camera_ticks;
+        }
+    }
     var party_slots: [6]unite_systems.Slot = undefined;
     var enemy_slots: [6]unite_systems.Slot = undefined;
     const view = self.uniteView(&party_slots, &enemy_slots);
-    var ctx = UniteContext{ .state = self, .boundary = &boundary, .leader = actor, .target_enemy = 0 };
+    var ctx = UniteContext{ .state = self, .boundary = boundary, .leader = actor, .target_enemy = 0 };
     var empty_draws = systems.Draws{};
     const draws = self.replay_draws orelse &empty_draws;
     const result = if (boundary.sequence != null)
-        boundary.advanceSequence(host.uniteCatalogue(), view, uniteHost(&ctx), draws, self.effectTicks()) orelse {
-            self.unite_boundaries[actor] = boundary;
-            return;
-        }
+        boundary.advanceSequence(host.uniteCatalogue(), view, uniteHost(&ctx), draws, self.effectTicks()) orelse return
     else
         boundary.impact(host.uniteCatalogue(), view, uniteHost(&ctx), draws);
     switch (result) {
         .applied => |amount| {
-            if (self.hasLiveUniteActors()) self.unite_vm.impact_at[actor] = self.effectTicks();
             self.active.?.amount = amount;
-            if (self.hasLiveUniteActors()) {
-                const binding = self.unite_actors.?.find(boundary.record_index).?;
+            if (live) |binding| {
+                self.unite_vm.impact_at[actor] = self.effectTicks();
                 if (binding.damage_target_signal) |signal| {
                     const target = self.active.?.target;
                     self.unite_flags[target] &= ~signal;
@@ -607,12 +604,10 @@ pub fn resolveUniteImpact(self: *State) void {
                     self.unite_vm.actors[slot].signals &= ~binding.damage_signal;
                 };
             }
-            self.unite_boundaries[actor] = boundary;
         },
         .skipped => {
             self.active.?.amount = 0;
-            if (self.hasLiveUniteActors()) if (self.unite_actors.?.find(boundary.record_index).?.impact_effect != null) {
-                const binding = self.unite_actors.?.find(boundary.record_index).?;
+            if (live) |binding| if (binding.impact_effect != null) {
                 const slot = boundary.participantsSlice()[binding.damage_member.?];
                 self.unite_flags[slot] &= ~binding.damage_signal;
                 self.unite_vm.actors[slot].signals &= ~binding.damage_signal;
@@ -637,14 +632,11 @@ pub fn finishUnite(self: *State) void {
     if (self.integrationHost() == null) return;
     const actor = if (self.active) |effect| effect.actor else return;
     if (actor >= self.unite_boundaries.len) return;
-    var boundary = if (self.unite_boundaries[actor]) |value| value else return;
+    const boundary = if (self.unite_boundaries[actor]) |*value| value else return;
     var party_slots: [6]unite_systems.Slot = undefined;
     var enemy_slots: [6]unite_systems.Slot = undefined;
     const view = self.uniteView(&party_slots, &enemy_slots);
-    var ctx = UniteContext{ .state = self, .boundary = &boundary, .leader = actor, .target_enemy = 0 };
-    boundary.finish(view, uniteHost(&ctx)) catch {
-        self.unite_boundaries[actor] = null;
-        return;
-    };
+    var ctx = UniteContext{ .state = self, .boundary = boundary, .leader = actor, .target_enemy = 0 };
+    boundary.finish(view, uniteHost(&ctx)) catch {};
     self.unite_boundaries[actor] = null;
 }

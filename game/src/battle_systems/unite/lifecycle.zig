@@ -560,40 +560,26 @@ fn impactBoundaryImpl(
     }
 
     const all_targets = record.all_enemies and !single_target;
-    const saved = draws.*;
-    boundary.saved_draws = saved;
+    var staged_draws = draws.*;
     var amounts: [catalogue.max_party]u32 = @splat(0);
     const target_count = if (all_targets) view.enemies.len else 1;
-    if (target_count > amounts.len) {
-        boundary.saved_draws = null;
-        restoreBoundary(boundary, host);
-        return .{ .failed = .{ .refusal = .invalid_target } };
-    }
+    if (target_count > amounts.len) return failImpact(boundary, host, .{ .refusal = .invalid_target });
     var total: u64 = 0;
     for (0..target_count) |target_index| {
         if (all_targets and !view.enemies[target_index].active) continue;
         const target: Target = if (all_targets) .{ .enemy = target_index } else boundary.target;
         var sum: u64 = 0;
         for (boundary.participantsSlice()) |slot| {
-            const contribution = host.physical(host.context, slot, target, draws) catch |err| {
-                draws.* = saved;
-                boundary.saved_draws = null;
-                restoreBoundary(boundary, host);
-                return .{ .failed = .{ .random = err } };
-            };
-            sum += contribution;
+            sum += host.physical(host.context, slot, target, &staged_draws) catch |err|
+                return failImpact(boundary, host, .{ .random = err });
         }
         const amount = sum * record.multiplier / rules.damage_divisor;
         total += amount;
-        if (total > std.math.maxInt(u32)) {
-            draws.* = saved;
-            boundary.saved_draws = null;
-            restoreBoundary(boundary, host);
-            return .{ .failed = .{ .refusal = .overflow } };
-        }
+        if (total > std.math.maxInt(u32)) return failImpact(boundary, host, .{ .refusal = .overflow });
         amounts[target_index] = @intCast(amount);
     }
-    // Stage every target before publishing HP, so a late draw failure is atomic.
+    boundary.saved_draws = draws.*;
+    draws.* = staged_draws;
     for (0..target_count) |target_index| {
         if (all_targets and !view.enemies[target_index].active) continue;
         const target: Target = if (all_targets) .{ .enemy = target_index } else boundary.target;
@@ -609,6 +595,12 @@ fn impactBoundaryImpl(
     boundary.amount = amount;
     boundary.stage = .impacted;
     return .{ .applied = amount };
+}
+
+fn failImpact(boundary: *Boundary, host: Host, failure: Failure) Impact {
+    boundary.saved_draws = null;
+    restoreBoundary(boundary, host);
+    return .{ .failed = failure };
 }
 
 /// Apply recovery only to members whose selected source scripts carry op40(7,100).
