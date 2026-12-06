@@ -65,65 +65,30 @@ test "Angry Blow, arranged lightning and contracting lightning preserve hit and 
 test "Rainstorm and Storm preserve KO formation gaps, reactions, protection and release timing" {
     var fixture = try h.SpellBattle.open("bonbon");
     defer fixture.deinit();
-    const cases = [_]struct {
-        spell: []const u8,
-        rune: []const u8,
-        charge: usize,
-        reaction_start: u16,
-        reaction_end: u16,
-        damage_tick: u16,
-        remaining_hp: u16,
-        release_tick: u16,
-        draws_from: u16,
-        draws_used: usize,
-        splash_tick: ?u16 = null,
-    }{
-        .{ .spell = "spell_18", .rune = "lightning", .charge = 1, .reaction_start = 289, .reaction_end = 323, .damage_tick = 345, .remaining_hp = 4868, .release_tick = 409, .draws_from = 289, .draws_used = 30, .splash_tick = 289 },
-        .{ .spell = "spell_16", .rune = "wind", .charge = 3, .reaction_start = 171, .reaction_end = 186, .damage_tick = 224, .remaining_hp = 4468, .release_tick = 281, .draws_from = 224, .draws_used = 0 },
-    };
-    for (cases) |case| {
-        errdefer std.debug.print("Storm scene {s}\n", .{case.spell});
-        var members: [6]battle.Member = undefined;
-        var combat = try fixture.start(&members, 3);
-        try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
-        combat.enemy_hp[0] = 0;
-        combat.protection[combat.partyCount() + 2] = 2;
-        const systems = combat.content.systems.?;
-        const spell = try h.spellIndex(systems, case.spell);
-        combat.characterMut(0).rune = systems.runeIndex(case.rune).?;
-        combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-        combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-        var draws = h.startSpellReplay(&combat, spell, 0);
-        const before = draws.cursor;
-        try std.testing.expectEqual(@as(u8, 2), combat.active.?.scene.?.target_count);
-        try std.testing.expectEqual(@as(?u8, 1), combat.active.?.scene.?.targets[0].formation_slot);
-        try std.testing.expectEqual(@as(?u8, 2), combat.active.?.scene.?.targets[1].formation_slot);
-        while (combat.active != null) {
-            const age = combat.effectTicks();
-            try std.testing.expectEqual(@as(u16, 0), combat.enemy_hp[0]);
-            try std.testing.expectEqual(@as(u16, if (age < case.damage_tick) 5000 else case.remaining_hp), combat.enemy_hp[1]);
-            try std.testing.expectEqual(@as(u16, 5000), combat.enemy_hp[2]);
-            if (age >= case.draws_from) try std.testing.expectEqual(before + case.draws_used, draws.cursor);
-            try std.testing.expectEqual(@as(u8, if (age < case.damage_tick) 9 else 8), combat.progress.party.at(0).rune_charges[case.charge]);
-            try std.testing.expect(combat.spellReaction(combat.partyCount()) == null);
-            const reaction = combat.spellReaction(combat.partyCount() + 1);
-            try std.testing.expectEqual(age >= case.reaction_start and age < case.reaction_end, reaction != null);
-            if (case.splash_tick) |tick| {
-                if (age == tick - 1) {
-                    const short_values: [32]u15 = @splat(0);
-                    var short_draws = rules.Draws{ .values = short_values[0 .. draws.cursor + 2], .cursor = draws.cursor };
-                    try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
-                }
-                if (age == tick) {
-                    try std.testing.expect(!combat.active.?.scene.?.particles[0].splash_active);
-                    try std.testing.expect(combat.active.?.scene.?.particles[1].splash_active);
-                    try std.testing.expect(combat.active.?.scene.?.particles[2].splash_active);
-                }
-            }
-            try combat.tickReplay(.{}, &draws);
-        }
-        try std.testing.expectEqual(case.release_tick, combat.action_ticks);
-    }
+    try replayAreaSpell(&fixture, .{
+        .spell = "spell_18",
+        .rune = "lightning",
+        .charge_slot = 1,
+        .damage_tick = 345,
+        .remaining_hp = 4868,
+        .release_tick = 409,
+        .last_draw_tick = 289,
+        .draws_used = 30,
+        .reactions = &.{.{ .start = 289, .end = 323 }},
+        .rollback = &.{.{ .tick = 288, .available = 2 }},
+        .special = .rainstorm,
+    });
+    try replayAreaSpell(&fixture, .{
+        .spell = "spell_16",
+        .rune = "wind",
+        .damage_tick = 224,
+        .remaining_hp = 4468,
+        .release_tick = 281,
+        .last_draw_tick = 224,
+        .draws_used = 0,
+        .reactions = &.{.{ .start = 171, .end = 186 }},
+        .rollback = &.{},
+    });
 }
 
 test "generated paired wind reacts163 damages208 and releases265 without visual draws" {
@@ -288,7 +253,8 @@ const AreaSpell = struct {
     spell: []const u8,
     rune: []const u8,
     charge_slot: usize = 3,
-    initial_draws: usize,
+    initial_draws: ?usize = null,
+    draws_used: ?usize = null,
     final_draws: ?usize = null,
     damage_tick: u16,
     remaining_hp: u16,
@@ -296,7 +262,7 @@ const AreaSpell = struct {
     last_draw_tick: u16,
     reactions: []const struct { start: u16, end: u16 },
     rollback: []const RollbackProbe,
-    special: enum { ordinary, explosion, final_flame } = .ordinary,
+    special: enum { ordinary, explosion, final_flame, rainstorm } = .ordinary,
 };
 
 fn explosionProbe(initial: []const u15) RollbackProbe {
@@ -338,8 +304,14 @@ fn checkAreaSpell(case: AreaSpell) !void {
         profile.fire_affinity = .neutral;
         profile.affinities = .{};
     };
+    try replayAreaSpell(&fixture, case);
+}
+
+fn replayAreaSpell(fixture: *const h.SpellBattle, case: AreaSpell) !void {
+    errdefer std.debug.print("Area spell {s}\n", .{case.spell});
     var members: [6]battle.Member = undefined;
     var combat = try fixture.start(&members, 3);
+    try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
     combat.enemy_hp[0] = 0;
     combat.protection[combat.partyCount() + 2] = 2;
     const systems = combat.content.systems.?;
@@ -348,7 +320,12 @@ fn checkAreaSpell(case: AreaSpell) !void {
     combat.progress.party.at(0).rune_charges = @splat(9);
     combat.progress.party.at(0).max_rune_charges = @splat(9);
     var draws = h.startSpellReplay(&combat, spell, 0);
-    try std.testing.expectEqual(case.initial_draws, draws.cursor);
+    const before = draws.cursor;
+    if (case.initial_draws) |expected| try std.testing.expectEqual(expected, before);
+    const scene = &combat.active.?.scene.?;
+    try std.testing.expectEqual(@as(u8, 2), scene.target_count);
+    try std.testing.expectEqual(@as(?u8, 1), scene.targets[0].formation_slot);
+    try std.testing.expectEqual(@as(?u8, 2), scene.targets[1].formation_slot);
     const burst = if (case.special == .explosion) explosionProbe(&combat.active.?.scene.?.draws) else null;
     var stop_draws: usize = 0;
     var focus_impulses: usize = 0;
@@ -377,7 +354,15 @@ fn checkAreaSpell(case: AreaSpell) !void {
             var short_draws = rules.Draws{ .values = values, .cursor = draws.cursor };
             try h.expectSpellDrawRollback(&combat, &short_draws, draws.cursor);
         }
-        if (age == case.last_draw_tick) stop_draws = draws.cursor;
+        if (age == case.last_draw_tick) {
+            stop_draws = draws.cursor;
+            if (case.draws_used) |count| try std.testing.expectEqual(before + count, draws.cursor);
+            if (case.special == .rainstorm) {
+                try std.testing.expect(!scene.particles[0].splash_active);
+                try std.testing.expect(scene.particles[1].splash_active);
+                try std.testing.expect(scene.particles[2].splash_active);
+            }
+        }
         if (age > case.last_draw_tick) try std.testing.expectEqual(stop_draws, draws.cursor);
         try combat.tickReplay(.{}, &draws);
     }
