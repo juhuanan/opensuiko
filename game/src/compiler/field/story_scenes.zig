@@ -958,6 +958,12 @@ pub fn fixedGrowthJoin(graph: region.FieldGraph, i: usize, placed_fade_recruit: 
     if (args.len != 3 or args[0] != 0) return false;
     const prev = rows[i - 1];
     const next = rows[i + 1].row;
+    // A stream of recruit flags can finish by loading a party member.
+    if (i + 2 == rows.len and next.op == 0xFD) {
+        for (rows[0..i]) |prior| {
+            if (prior.row.op != 0x45 or prior.row.operands.len != 1) break;
+        } else return true;
+    }
     if (prev.end != instruction.row.pc or prev.row.op != 0x45 or !std.mem.eql(u8, prev.row.operands, args[1..2]) or
         next.pc != instruction.end) return false;
     // The actor leaves during the fade. A delayed reveal qualifies here only

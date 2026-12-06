@@ -1120,12 +1120,6 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try appendPartyLoadAndGrowth(allocator, &cmds, args, room_graph.party_ids);
                     continue;
                 }
-                if (callback_scene == .palace_recruit_debug and std.mem.eql(u8, args, &.{ 0, 8, 95 })) {
-                    const member = try partyMember(room_graph.party_ids, 8);
-                    if (!std.mem.eql(u8, member, "hero")) return error.UnsupportedScript;
-                    try cmds.append(allocator, partyJoin(member, 95));
-                    continue;
-                }
                 if (room_graph.staged_chest == .reserve and index == 2 and std.mem.eql(u8, args, &.{ 0, 37, 39 })) {
                     try appendPartyLoadAndGrowth(allocator, &cmds, args, room_graph.party_ids);
                     continue;

@@ -80,7 +80,6 @@ pub const Scene = enum {
     kouan_exterior,
     palace_war,
     palace_war_prelude,
-    palace_recruit_debug,
     gregminster_muster,
     milich_town_choice,
     capital_patrol_warning,
@@ -119,7 +118,6 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 9, 42, 64, 0x32, 0x80, 0, 20, 5, 0x32, 0, 0, 20, 5 }, 0x5D, "29e65181d3ece5d4d1099bee1e8124d0147578fdb68be7b8c0303d6461ab5f52")) return .gregminster_muster;
     if (matches(raw, &.{ 0x41, 0xF2, 0x2A, 0x3A, 9, 0x3A, 10 }, 0x7D, "3de1cd0c12f76a00c0c9d75a64c353e2e1319f290b086eec13725c73a000e251")) return .palace_war;
     if (matches(raw, &.{ 0x0A, 10, 0x48, 0x40, 0x41, 0xF2, 0x2A, 0x2B }, 0x58, "51468ddd1042f5d121804db491c32738e608f37f9d281069b217c32fd7bcec8c")) return .palace_war_prelude;
-    if (matches(raw, &.{ 0x45, 0, 0x45, 1, 0x45, 2 }, 0xDD, "d15ea50e0a75c5da8251fa9662ba4e67a6fdd7b5b3a22acca9b3f94a1727cee9")) return .palace_recruit_debug;
     if (matches(raw, &.{ 0x10, 31, 45, 0x11, 0x80, 0, 0x11, 3, 2, 0x0B, 3, 0x12, 0, 15 }, 0x7B, "26b56d3303fb047743ebce9a42714e4394a2b91ac02c44f759e3e9a303b55f63") or
         matches(raw, &.{ 8, 0, 20, 0x41, 0x59, 0x0B, 4, 0x12, 0, 30, 0x1C, 0, 0, 79 }, 0x67, "cb144dd0b8d8fb78e511dcbe63436ac2109e359cb72f68286ad05f01e22c7c97")) return .kouan_exterior;
     if (matches(raw, &.{ 0x41, 0x69, 9, 0xCD, 4 }, 0x95, "3bd3212826efd4c6dff867e4cebff4e6efc553020e28e5758be8d6c7e97a3b4b")) return .village_departure;
