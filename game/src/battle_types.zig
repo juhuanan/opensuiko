@@ -216,28 +216,10 @@ pub const Encounter = struct {
     battlefield: ?[]const u8 = null,
     reward_policy: enum { standard, none } = .standard,
     scripted_finish: ?ScriptedFinish = null,
-    pub fn jsonStringify(self: Encounter, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (.{ "id", "title", "enemies", "experience_per_member", "positions", "enemy_rows", "escape_allowed", "source_slots" }) |name| {
-            try writer.objectField(name);
-            try writer.write(@field(self, name));
-        }
-        inline for (.{ "music", "bribe_cost", "battlefield" }) |name| {
-            if (@field(self, name)) |value| {
-                try writer.objectField(name);
-                try writer.write(value);
-            }
-        }
-        if (self.reward_policy != .standard) {
-            try writer.objectField("reward_policy");
-            try writer.write(self.reward_policy);
-        }
-        if (self.scripted_finish) |finish| {
-            try writer.objectField("scripted_finish");
-            try writer.write(finish);
-        }
-        try writer.endObject();
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .fields = &.{ "id", "title", "enemies", "experience_per_member", "positions", "enemy_rows", "escape_allowed", "source_slots", "music", "bribe_cost", "battlefield", "reward_policy", "scripted_finish" },
+        .omit_default = &.{ "music", "bribe_cost", "battlefield", "reward_policy", "scripted_finish" },
+    }).write;
 };
 pub const OwnedMember = character.OwnedMember;
 pub const Protection = struct {
@@ -418,24 +400,10 @@ pub const UniteGraphicPose = struct {
     white: ?Pose = null,
     flash: ?[3]Pose = null,
     ordinary: ?Pose = null,
-    pub fn jsonStringify(self: UniteGraphicPose, writer: anytype) !void {
-        try writer.beginObject();
-        try writer.objectField("id");
-        try writer.write(self.id);
-        try writer.objectField("sprite");
-        try writer.write(self.sprite);
-        if (self.pieces.len != 0) {
-            try writer.objectField("pieces");
-            try writer.write(self.pieces);
-        }
-        inline for (.{ "white", "flash", "ordinary", "trail" }) |name| {
-            if (@field(self, name)) |value| {
-                try writer.objectField(name);
-                try writer.write(value);
-            }
-        }
-        try writer.endObject();
-    }
+    pub const jsonStringify = zon_load.JsonObject(@This(), .{
+        .fields = &.{ "id", "sprite", "pieces", "white", "flash", "ordinary", "trail" },
+        .omit_default = &.{ "pieces", "white", "flash", "ordinary", "trail" },
+    }).write;
 };
 pub const UniteGraphic = struct {
     id: []const u8,

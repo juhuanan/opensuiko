@@ -171,6 +171,8 @@ fn parseLeakyWithFormat(comptime T: type, gpa: std.mem.Allocator, arena: std.mem
 }
 
 pub const JsonObjectOptions = struct {
+    /// Historical field order for byte-stable save and content identities.
+    fields: ?[]const [:0]const u8 = null,
     respect_null_option: bool = false,
     omit_default: []const []const u8 = &.{},
     skip: []const []const u8 = &.{},
@@ -208,7 +210,7 @@ pub fn JsonObject(comptime T: type, comptime options: JsonObjectOptions) type {
     };
 }
 
-/// Emit struct fields as a JSON object in declaration order, omitting listed
+/// Emit struct fields in the requested order (declaration order by default), omitting listed
 /// fields that match their default/empty value and skipping internal-only fields.
 pub fn writeJsonObject(self: anytype, writer: anytype, comptime opts: JsonObjectOptions) !void {
     const T = @TypeOf(self);
@@ -222,7 +224,10 @@ pub fn writeJsonObject(self: anytype, writer: anytype, comptime opts: JsonObject
         }
     }
     try writer.beginObject();
-    inline for (st.field_names, st.field_types, st.field_attrs) |name, FieldType, attrs| {
+    inline for (opts.fields orelse st.field_names, 0..) |name, i| {
+        const index = comptime if (opts.fields == null) i else std.meta.fieldIndex(T, name).?;
+        const FieldType = st.field_types[index];
+        const attrs = comptime st.field_attrs[index];
         if (comptime containsFieldName(opts.skip, name)) continue;
         const value = @field(self, name);
         const emit = if (comptime containsFieldName(opts.omit_default, name))
@@ -267,7 +272,6 @@ test "parseWire accepts ZON and JSON into the same typed document" {
 test "writeJsonObject omits defaults, slices, and skipped fields while preserving order" {
     const Mode = enum { alpha, beta };
     const Sample = struct {
-        id: []const u8,
         opt: ?u16 = null,
         items: []const u16 = &.{},
         flag: bool = false,
@@ -277,8 +281,10 @@ test "writeJsonObject omits defaults, slices, and skipped fields while preservin
         counts: [4]u16 = @splat(0),
         internal: u8 = 7,
         legacy_flag: ?bool = null,
+        id: []const u8,
 
         pub const jsonStringify = JsonObject(@This(), .{
+            .fields = &.{ "id", "opt", "items", "flag", "enabled", "threshold", "mode", "counts", "internal", "legacy_flag" },
             .omit_default = &.{ "opt", "items", "flag", "enabled", "threshold", "mode", "counts" },
             .skip = &.{"internal"},
             .respect_null_option = true,
