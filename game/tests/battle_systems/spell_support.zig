@@ -62,8 +62,15 @@ test "all four source consumables dispatch with exact effects and separate owner
     defer source.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const ids = [_]field.items.Id{ .medicine, .mega_medicine, .antitoxin, .needle };
-    for (ids) |id| for (0..6) |user| for (0..6) |target| for ([_]bool{ false, true }) |protected| {
+    const Case = struct { id: field.items.Id, heal: u16, impact_delay: u16, release_delay: u16 };
+    const cases = [_]Case{
+        .{ .id = .medicine, .heal = 100, .impact_delay = 32, .release_delay = 64 },
+        .{ .id = .mega_medicine, .heal = 500, .impact_delay = 32, .release_delay = 64 },
+        .{ .id = .antitoxin, .heal = 0, .impact_delay = 31, .release_delay = 33 },
+        .{ .id = .needle, .heal = 0, .impact_delay = 12, .release_delay = 14 },
+    };
+    for (cases) |case| for (0..6) |user| for (0..6) |target| for ([_]bool{ false, true }) |protected| {
+        const id = case.id;
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         combat.content.medicine_timings = source.value.medicine_timings;
@@ -88,29 +95,13 @@ test "all four source consumables dispatch with exact effects and separate owner
         try std.testing.expectEqual(id, combat.medicine_action.?.id);
         try std.testing.expectEqual(field.items.Id.bandanna, combat.progress.party.at(user).inventory.slots[0].?.id);
         const timing = combat.medicine_action.?.timing;
-        const impact_delay: u16 = switch (id) {
-            .medicine, .mega_medicine => 32,
-            .antitoxin => 31,
-            .needle => 12,
-            else => unreachable,
-        };
-        const release_delay: u16 = switch (id) {
-            .medicine, .mega_medicine => 64,
-            .antitoxin => 33,
-            .needle => 14,
-            else => unreachable,
-        };
-        try std.testing.expectEqual(timing.target_start + impact_delay, timing.impact_tick);
-        try std.testing.expectEqual(timing.target_start + release_delay, timing.target_release);
+        try std.testing.expectEqual(timing.target_start + case.impact_delay, timing.impact_tick);
+        try std.testing.expectEqual(timing.target_start + case.release_delay, timing.target_release);
         const end = if (user == target) timing.target_release else @max(timing.owner_release, timing.target_release);
         while (combat.medicine_action.?.ticks < end) {
             const age = combat.medicine_action.?.ticks;
             const after = age >= timing.impact_tick;
-            const amount: u16 = if (!after or protected) 0 else switch (id) {
-                .medicine => 100,
-                .mega_medicine => 500,
-                else => 0,
-            };
+            const amount = if (after and !protected) case.heal else 0;
             try std.testing.expectEqual(@as(u16, 100) + amount, combat.progress.party.at(target).hp);
             try std.testing.expectEqual(if (after and id == .antitoxin) field.game_state.Status.healthy else .poisoned, combat.progress.party.at(target).status);
             try std.testing.expectEqual(@as(u8, if (after and id == .needle) 1 else 2), combat.progress.party.at(target).balloons);
@@ -163,13 +154,19 @@ test "source Earth spell buffs preserve ailments and accept a Turtle target" {
     defer host.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    for ([_][]const u8{ "Clay Guardian", "Copper Flesh", "Guardian of Earth" }) |name| {
+    const Case = struct { name: []const u8, defense: i16, protection: u8, ally_defense: i16 };
+    for ([_]Case{
+        .{ .name = "Clay Guardian", .defense = -76, .protection = 0, .ally_defense = 50 },
+        .{ .name = "Copper Flesh", .defense = -51, .protection = 3, .ally_defense = 50 },
+        .{ .name = "Guardian of Earth", .defense = -76, .protection = 0, .ally_defense = 75 },
+    }) |case| {
+        errdefer std.debug.print("Earth buff {s}\n", .{case.name});
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         combat.integration = .{ .host = host };
         const systems = combat.content.systems.?;
         const spell = for (systems.spells, 0..) |definition, i| {
-            if (std.mem.eql(u8, definition.name, name)) break i;
+            if (std.mem.eql(u8, definition.name, case.name)) break i;
         } else return error.MissingBuff;
         combat.characterMut(0).rune = try runeForSpell(systems, spell);
         combat.characterMut(1).rune = systems.runeIndex("turtle").?;
@@ -189,11 +186,10 @@ test "source Earth spell buffs preserve ailments and accept a Turtle target" {
         combat.applySpell(&effect);
         combat.replay_draws = null;
         try std.testing.expectEqual(@as(@FieldType(battle.Effect, "kind"), .cast), effect.kind);
-        const copper = std.mem.eql(u8, name, "Copper Flesh");
-        try std.testing.expectEqual(@as(i16, if (copper) -51 else -76), combat.temporary_stats[1].defense_bonus);
+        try std.testing.expectEqual(case.defense, combat.temporary_stats[1].defense_bonus);
         try std.testing.expectEqual(@as(i16, 73), combat.temporary_stats[1].skill_bonus);
-        try std.testing.expectEqual(@as(u8, if (copper) 3 else 0), combat.protection[1]);
-        try std.testing.expectEqual(@as(i16, if (std.mem.eql(u8, name, "Guardian of Earth")) 75 else 50), combat.temporary_stats[2].defense_bonus);
+        try std.testing.expectEqual(case.protection, combat.protection[1]);
+        try std.testing.expectEqual(case.ally_defense, combat.temporary_stats[2].defense_bonus);
         try std.testing.expectEqual(before, combat.progress.party.at(1).hp);
         try std.testing.expectEqual(field.game_state.Status.poisoned, combat.progress.party.at(1).status);
         try std.testing.expectEqual(@as(u8, 2), combat.progress.party.at(1).balloons);
@@ -387,46 +383,6 @@ test "generated Mother Ocean binds fallen allies and heals once at366 before rel
     try std.testing.expectEqual(.defend, combat.active.?.kind);
 }
 
-test "generated Rain of Kindness heals living allies once396 and releases397" {
-    var fixture = try h.SpellBattle.open(null);
-    defer fixture.deinit();
-    var members: [6]battle.Member = undefined;
-    var combat = try fixture.start(&members, null);
-    const systems = combat.content.systems.?;
-    const spell = try h.spellIndex(systems, "spell_12");
-    combat.characterMut(0).rune = try runeForSpell(systems, spell);
-    combat.characterMut(1).rune = systems.runeIndex("turtle").?;
-    combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
-    combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
-    combat.progress.party.at(1).status = .poisoned;
-    combat.progress.party.at(1).hp = 1;
-    combat.progress.party.at(2).hp = 0;
-    combat.progress.party.at(2).status = .unconscious;
-    combat.protection[1] = 2;
-    combat.progress.party.at(3).hp = 1;
-    combat.progress.party.at(3).status = .poisoned;
-    var draws = h.startSpellReplay(&combat, spell, 1);
-    var cursor = draws.cursor;
-    try std.testing.expectEqual(@as(u8, 5), combat.active.?.scene.?.target_count);
-    while (combat.active != null) {
-        const age = combat.effectTicks();
-        if (age == 336) cursor = draws.cursor;
-        try std.testing.expectEqual(@as(u16, 1), combat.progress.party.at(1).hp);
-        try std.testing.expectEqual(if (age < 396) field.game_state.Status.poisoned else field.game_state.Status.healthy, combat.progress.party.at(1).status);
-        try std.testing.expectEqual(@as(u16, 0), combat.progress.party.at(2).hp);
-        try std.testing.expectEqual(@as(u16, if (age < 396) 1 else combat.progress.party.at(3).max_hp), combat.progress.party.at(3).hp);
-        try std.testing.expectEqual(field.game_state.Status.unconscious, combat.progress.party.at(2).status);
-        if (age == 277) {
-            try std.testing.expect(combat.spellReaction(2) == null);
-            try std.testing.expect(combat.spellReaction(3) != null);
-        }
-        try combat.tickReplay(.{}, &draws);
-    }
-    try std.testing.expectEqual(cursor, draws.cursor);
-    try std.testing.expectEqual(@as(u8, 8), combat.progress.party.at(0).rune_charges[3]);
-    try std.testing.expectEqual(@as(u16, 397), combat.action_ticks);
-}
-
 test "generated sound scenes revive368 or heal364 and consume only scheduled draws" {
     var fixture = try h.SpellBattle.open(null);
     defer fixture.deinit();
@@ -462,14 +418,20 @@ test "generated sound scenes revive368 or heal364 and consume only scheduled dra
     }
 }
 
-test "generated Healing Wind respects HP protection cures288 and releases289 without visual draws" {
+test "Rain of Kindness and Healing Wind cure poison at impact and respect HP protection" {
     var fixture = try h.SpellBattle.open(null);
     defer fixture.deinit();
-    for ([_]u8{ 0, 2 }) |protection| {
+    const Case = struct { id: []const u8, impact: u16, tier: usize, protection: u8, group: bool };
+    for ([_]Case{
+        .{ .id = "spell_12", .impact = 396, .tier = 3, .protection = 2, .group = true },
+        .{ .id = "spell_15", .impact = 288, .tier = 2, .protection = 0, .group = false },
+        .{ .id = "spell_15", .impact = 288, .tier = 2, .protection = 2, .group = false },
+    }) |case| {
+        errdefer std.debug.print("support spell {s}, protection {d}\n", .{ case.id, case.protection });
         var members: [6]battle.Member = undefined;
         var combat = try fixture.start(&members, null);
         const systems = combat.content.systems.?;
-        const spell = try h.spellIndex(systems, "spell_15");
+        const spell = try h.spellIndex(systems, case.id);
         combat.characterMut(0).rune = try runeForSpell(systems, spell);
         combat.characterMut(1).rune = systems.runeIndex("turtle").?;
         combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
@@ -478,23 +440,38 @@ test "generated Healing Wind respects HP protection cures288 and releases289 wit
         combat.progress.party.at(1).hp = 1;
         combat.progress.party.at(2).hp = 0;
         combat.progress.party.at(2).status = .unconscious;
-        combat.protection[1] = protection;
+        combat.protection[1] = case.protection;
+        combat.progress.party.at(3).hp = 1;
+        combat.progress.party.at(3).status = .poisoned;
         var draws = h.startSpellReplay(&combat, spell, 1);
-        const cursor = draws.cursor;
+        var cursor = draws.cursor;
+        if (case.group) try std.testing.expectEqual(@as(u8, 5), combat.active.?.scene.?.target_count);
         while (combat.active != null) {
             const age = combat.effectTicks();
-            try std.testing.expectEqual(@as(u16, if (age < 288 or protection != 0) 1 else combat.progress.party.at(1).max_hp), combat.progress.party.at(1).hp);
-            try std.testing.expectEqual(if (age < 288) field.game_state.Status.poisoned else field.game_state.Status.healthy, combat.progress.party.at(1).status);
+            const healed = age >= case.impact;
+            const target = combat.progress.party.at(1);
+            try std.testing.expectEqual(if (healed and case.protection == 0) target.max_hp else 1, target.hp);
+            try std.testing.expectEqual(if (healed) field.game_state.Status.healthy else .poisoned, target.status);
             try std.testing.expectEqual(@as(u16, 0), combat.progress.party.at(2).hp);
             try std.testing.expectEqual(field.game_state.Status.unconscious, combat.progress.party.at(2).status);
-            try std.testing.expect(combat.spellReaction(2) == null);
-            if (age == 193) try std.testing.expectEqual(@as(u8, 0), combat.spellReaction(1).?.animation);
-            try std.testing.expectEqual(@as(u8, if (age < 288) 9 else 8), combat.progress.party.at(0).rune_charges[2]);
+            if (case.group) {
+                const ally = combat.progress.party.at(3);
+                try std.testing.expectEqual(if (healed) ally.max_hp else 1, ally.hp);
+                if (age == 277) {
+                    try std.testing.expect(combat.spellReaction(2) == null);
+                    try std.testing.expect(combat.spellReaction(3) != null);
+                }
+                if (age == 336) cursor = draws.cursor;
+            } else {
+                try std.testing.expect(combat.spellReaction(2) == null);
+                if (age == 193) try std.testing.expectEqual(@as(u8, 0), combat.spellReaction(1).?.animation);
+                try std.testing.expectEqual(@as(u8, if (healed) 8 else 9), combat.progress.party.at(0).rune_charges[case.tier]);
+            }
             try combat.tickReplay(.{}, &draws);
         }
         try std.testing.expectEqual(cursor, draws.cursor);
-        try std.testing.expectEqual(@as(u8, 8), combat.progress.party.at(0).rune_charges[2]);
-        try std.testing.expectEqual(@as(u16, 289), combat.action_ticks);
+        try std.testing.expectEqual(@as(u8, 8), combat.progress.party.at(0).rune_charges[case.tier]);
+        try std.testing.expectEqual(case.impact + 1, combat.action_ticks);
     }
 }
 
