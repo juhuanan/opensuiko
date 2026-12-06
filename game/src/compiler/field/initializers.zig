@@ -927,8 +927,15 @@ pub fn appendedSceneryInit(allocator: std.mem.Allocator, data: []const u8, entit
     return null;
 }
 
-// A standard chest with a separate, bounded staged scene. Check the
-// ordinary entry, cast and companion interaction before projecting it.
+fn parkedChestActor(data: []const u8, actor: region.Entity, id: u16, position: u16) bool {
+    return actor.flags == 3 and actor.id == id and actor.x_half == position and actor.y_half == position and
+        std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[0]), &.{6}) and
+        std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[1]), &.{ 5, 6 }) and
+        std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[2]), &.{0xFD});
+}
+
+// Identify candidates by their chests, cast, and entry guards. Room qualification
+// checks the decoded programs, exits, and interaction owners before lowering.
 pub fn stagedChestSource(data: []const u8, entities: []const region.Entity) ?StagedChest {
     if (entities.len == 9 and entities[1].flags == 0 and entities[1].id == 0 and entities[1].stream_offsets[0] == null and
         entities[8].flags == 3 and entities[8].id == 39 and entities[8].x_half == 21 and entities[8].y_half == 27 and
@@ -936,8 +943,7 @@ pub fn stagedChestSource(data: []const u8, entities: []const region.Entity) ?Sta
         std.mem.startsWith(u8, sourceTail(data, entities[3].stream_offsets[2]), &.{ 0x41, 7, 0x41, 0x54, 3, 28, 21, 59, 0xFD }) and
         std.mem.startsWith(u8, sourceTail(data, entities[8].stream_offsets[0]), &.{ 8, 13, 8, 6 }) and
         std.mem.startsWith(u8, sourceTail(data, entities[8].stream_offsets[1]), &.{ 5, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entities[1].stream_offsets[2]), &.{ 0, 0, 10, 10, 10, 1, 4, 0, 0, 2, 1, 0, 0xFD }) and
-        boundedAction(data, entities[8], 127, "f7d2bd6461135298a11ded9fae56075c2fc4b490dda849ad56f4a8ee23c94598"))
+        std.mem.startsWith(u8, sourceTail(data, entities[1].stream_offsets[2]), &.{ 0, 0, 10, 10, 10, 1, 4, 0, 0, 2, 1, 0, 0xFD }))
     {
         for (entities[4..8]) |chest| {
             if (discoveredChest(data, chest) == null) return null;
@@ -950,15 +956,10 @@ pub fn stagedChestSource(data: []const u8, entities: []const region.Entity) ?Sta
         std.mem.startsWith(u8, sourceTail(data, entities[12].stream_offsets[1]), &.{ 5, 6 }) and
         std.mem.startsWith(u8, sourceTail(data, entities[2].stream_offsets[1]), &.{ 7, 26, 8, 0x0B, 90, 92, 0x0C, 44, 44, 6 }) and
         std.mem.startsWith(u8, sourceTail(data, entities[9].stream_offsets[0]), &.{ 8, 27, 128, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entities[9].stream_offsets[1]), &.{ 8, 27, 128, 0x0B, 52, 52, 6 }) and
-        boundedAction(data, entities[2], 298, "f06426003d6f8fbdc6f917fb8398eaf88398b546780ac6a1a111940bc3336370") and
-        boundedAction(data, entities[9], 14, "32f9848dc9c5397fbed67455a910c7ec0e1ec80990a897943f67c0f574c24dd3"))
+        std.mem.startsWith(u8, sourceTail(data, entities[9].stream_offsets[1]), &.{ 8, 27, 128, 0x0B, 52, 52, 6 }))
     {
         for (entities[3..9]) |actor| {
-            if (actor.flags != 3 or actor.id != 122 or actor.x_half != 255 or actor.y_half != 255 or
-                !std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[0]), &.{6}) or
-                !std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[1]), &.{ 5, 6 }) or
-                !std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[2]), &.{0xFD})) return null;
+            if (!parkedChestActor(data, actor, 122, 255)) return null;
         }
         return .neclord;
     }
@@ -970,24 +971,15 @@ pub fn stagedChestSource(data: []const u8, entities: []const region.Entity) ?Sta
         std.mem.startsWith(u8, sourceTail(data, entities[2].stream_offsets[1]), &.{ 7, 199, 1, 8, 199, 32, 5, 6 }) and
         std.mem.startsWith(u8, sourceTail(data, entities[4].stream_offsets[1]), &.{ 0x11, 22, 0x14, 0xFF, 2, 0x0D, 200, 5, 6 }) and
         std.mem.startsWith(u8, sourceTail(data, entities[5].stream_offsets[1]), &.{ 0x11, 22, 0x14, 0xFF, 2, 5, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entities[6].stream_offsets[2]), &.{0xFD}) and
-        boundedAction(data, entities[0], 21, "6b7a9df7488347be03abbdf85ea5483583860a3452294d75d41395584ec06c40") and
-        boundedAction(data, entities[2], 147, "84c1b3ceb603f2c0995c1c518341a4a7bb58f9863cad45e229fda1cee09bf3fb") and
-        boundedAction(data, entities[4], 129, "d60feee308fc7bd7d66a24927a31451865e40f22325bf340753f039715d4fb52") and
-        boundedAction(data, entities[5], 82, "a1819ad5e70586ca2446a7f4c1f0a85e74e757d0d8d8316116a6648b63b54c78")) return .fire_spear;
+        std.mem.startsWith(u8, sourceTail(data, entities[6].stream_offsets[2]), &.{0xFD})) return .fire_spear;
     if (entities.len == 10 and discoveredChest(data, entities[9]) != null and
         entities[3].flags == 3 and entities[3].id == 26 and entities[4].flags == 0 and entities[4].id == 0 and entities[4].stream_offsets[0] == null and
         std.mem.startsWith(u8, sourceTail(data, entities[3].stream_offsets[0]), &.{ 8, 2, 1, 6 }) and
         std.mem.startsWith(u8, sourceTail(data, entities[3].stream_offsets[1]), &.{ 8, 2, 1, 0x0C, 30, 30, 6 }) and
-        std.mem.startsWith(u8, sourceTail(data, entities[4].stream_offsets[1]), &.{ 8, 2, 1, 0x0B, 20, 20, 0x0C, 20, 20, 6 }) and
-        boundedAction(data, entities[3], 26, "8c21931471d0fd22c1a3174fcf526a65d6d4508eaff020c8b6f683840bbfe4d2") and
-        boundedAction(data, entities[4], 205, "0965b29e2d46e01b7cd749fbf99110aa32c122beefc22dd003ccceb37cd2b5d3"))
+        std.mem.startsWith(u8, sourceTail(data, entities[4].stream_offsets[1]), &.{ 8, 2, 1, 0x0B, 20, 20, 0x0C, 20, 20, 6 }))
     {
         for (entities[5..9], [_]u16{ 108, 2, 6, 1 }) |actor, id| {
-            if (actor.flags != 3 or actor.id != id or actor.x_half != 254 or actor.y_half != 254 or
-                !std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[0]), &.{6}) or
-                !std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[1]), &.{ 5, 6 }) or
-                !std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[2]), &.{0xFD})) return null;
+            if (!parkedChestActor(data, actor, id, 254)) return null;
         }
         return .golem;
     }
@@ -999,9 +991,7 @@ pub fn stagedChestSource(data: []const u8, entities: []const region.Entity) ?Sta
         !std.mem.startsWith(u8, sourceTail(data, entities[4].stream_offsets[0]), &.{ 0x11, 50, 6 }) or
         !std.mem.startsWith(u8, sourceTail(data, entities[4].stream_offsets[1]), &.{ 0x14, 0xFF, 2, 5, 6 }) or
         !std.mem.startsWith(u8, sourceTail(data, entities[4].stream_offsets[2]), &.{ 0x3A, 2, 0xFD }) or
-        !std.mem.startsWith(u8, sourceTail(data, entities[5].stream_offsets[1]), &.{ 5, 0x11, 50, 0x14, 0xFF, 2, 6 }) or
-        !boundedAction(data, entities[2], 297, "7e7150e05fcc5459264038abe0f5888e232d46d8095d28d0a5c2226f0f49f0b9") or
-        !boundedAction(data, entities[5], 43, "982112e92b279ad17bbdd5ac935e9cee06a1b453ab02ca956c7b4460753c9404")) return null;
+        !std.mem.startsWith(u8, sourceTail(data, entities[5].stream_offsets[1]), &.{ 5, 0x11, 50, 0x14, 0xFF, 2, 6 })) return null;
     return .reserve;
 }
 

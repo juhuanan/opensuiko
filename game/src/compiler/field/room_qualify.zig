@@ -1560,6 +1560,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             .neclord => if (!has_inherited_reply and program_count == 5 and local_chest_programs == 2 and warp_count == 2) family else null,
             .fire_spear => if (has_inherited_reply and program_count == 7 and local_chest_programs == 1 and warp_count == 1 and
                 owners[1] == 0 and owners[3] == 2 and owners[5] == 4 and
+                actions[2] != null and actions[2].?.graph.hasInstruction(9, &.{ 199, 32 }) and actions[2].?.graph.hasInstruction(0x41, &.{0x96}) and
                 try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x96) == 0x052A) family else null,
             .juppo => if (!has_inherited_reply and program_count == 6 and local_chest_programs == 4 and warp_count == 3 and
                 reviewedWarpRequest(main_body, 7) and reviewedWarpRequest(main_body, 0x54)) family else null,
