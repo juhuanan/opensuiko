@@ -18,6 +18,7 @@ comptime {
     _ = @import("battle_strong_arm.zig");
     _ = @import("battle_ninja.zig");
     _ = @import("battle_dagon.zig");
+    _ = @import("battle_enemy_formations.zig");
     _ = @import("battle_whip_wolf.zig");
     _ = @import("battle_actor_program.zig");
     _ = @import("battle_actor_host.zig");
