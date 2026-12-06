@@ -72,30 +72,25 @@ pub const ScalarExpr = union(enum) {
             .value_ref => |k| values.get(k).?,
             .cast => |c| blk: {
                 const raw = c.inner.eval(values);
-                const bits: u5 = switch (c.kind) {
-                    .s8, .u8 => 8,
-                    .s16, .u16 => 16,
+                break :blk switch (c.kind) {
+                    .s8 => @as(i8, @truncate(raw)),
+                    .s16 => @as(i16, @truncate(raw)),
+                    .u8 => @as(u8, @truncate(@as(u32, @bitCast(raw)))),
+                    .u16 => @as(u16, @truncate(@as(u32, @bitCast(raw)))),
                 };
-                const mask: u32 = (@as(u32, 1) << bits) - 1;
-                const v: u32 = @as(u32, @bitCast(raw)) & mask;
-                if (c.kind == .s8 or c.kind == .s16) {
-                    const sign_bit: u32 = @as(u32, 1) << (bits - 1);
-                    if ((v & sign_bit) != 0) break :blk @as(i32, @bitCast(v)) - @as(i32, @intCast(mask + 1));
-                }
-                break :blk @intCast(v);
             },
             .op => |o| evalIntOp(o.kind, o.a.eval(values), o.b.eval(values)),
         };
     }
 
-    pub fn collectRefs(self: *const ScalarExpr, arena: std.mem.Allocator, out: *std.AutoHashMap(i32, void)) !void {
+    pub fn collectRefs(self: *const ScalarExpr, out: *std.AutoHashMap(i32, void)) !void {
         switch (self.*) {
             .int_lit => {},
             .value_ref => |k| try out.put(k, {}),
-            .cast => |c| try c.inner.collectRefs(arena, out),
+            .cast => |c| try c.inner.collectRefs(out),
             .op => |o| {
-                try o.a.collectRefs(arena, out);
-                try o.b.collectRefs(arena, out);
+                try o.a.collectRefs(out);
+                try o.b.collectRefs(out);
             },
         }
     }
@@ -178,108 +173,77 @@ fn storeBits(image: Image, pc: u32, ev_bits: ?u8) !u8 {
     return store.width;
 }
 
-fn lowerScalarExpr(
+const ScalarDecoder = struct {
     arena: std.mem.Allocator,
-    v: Value,
     root: Value,
     nested: []const NestedSpec,
     offsets: *const std.AutoHashMap(i32, void),
     stores: []const RecordItem,
-    scoped: Analysis,
-    entry: u32,
-    visiting: *const std.AutoHashMap(u32, void),
-) !*const ScalarExpr {
-    if (v == .int_lit) {
-        const p = try arena.create(ScalarExpr);
-        p.* = .{ .int_lit = v.int_lit };
-        return p;
-    }
-    if (v == .none or v == .stack or v == .global_addr or v == .call) return error.UnknownSourceValue;
-    if (keyOfValue(v, root, nested)) |off| {
-        if (!offsets.contains(off)) return error.UninitializedOrPointerField;
-        const p = try arena.create(ScalarExpr);
-        p.* = .{ .value_ref = off };
-        return p;
-    }
-    if (v == .read) {
-        const r = v.read;
-        const off = keyOfValue(r.dest, root, nested) orelse return error.UninitializedOrPointerField;
-        if (!offsets.contains(off)) return error.UninitializedOrPointerField;
+    scope: Analysis,
+    visiting: std.AutoHashMap(u32, void),
 
-        var writers: std.ArrayList(RecordItem) = .empty;
-        for (stores) |st| {
-            if (st.pc != r.pc and Value.eql(st.event.store.dest, r.dest)) {
-                if (try scoped.reaches(arena, st.pc, r.pc, null)) {
-                    if (visiting.contains(st.pc)) return error.CyclicScalarDefinition;
-                    try writers.append(arena, st);
-                }
-            }
-        }
-        if (writers.items.len > 0) {
-            var latest: ?RecordItem = null;
-            var latest_count: usize = 0;
-            for (writers.items) |cand| {
-                // Dominating check: r.pc not reachable from entry avoiding cand.pc
-                if (try scoped.reaches(arena, entry, r.pc, cand.pc)) continue;
-                // Latest check: cand.pc reachable from all other writers
-                var is_latest = true;
-                for (writers.items) |other| {
-                    if (other.pc != cand.pc and !(try scoped.reaches(arena, other.pc, cand.pc, null))) {
-                        is_latest = false;
-                        break;
-                    }
-                }
-                if (is_latest) {
-                    latest = cand;
-                    latest_count += 1;
-                }
-            }
-            if (latest_count != 1) return error.ConditionalMemoryJoin;
-            const chosen = latest.?;
-            var next_vis = try visiting.clone();
-            try next_vis.put(chosen.pc, {});
-            const inner = try lowerScalarExpr(arena, chosen.event.store.value, root, nested, offsets, stores, scoped, entry, &next_vis);
-            if (r.op == 35) return inner;
-            const p = try arena.create(ScalarExpr);
-            p.* = .{ .cast = .{
-                .kind = switch (r.op) {
+    fn node(self: *const ScalarDecoder, expr: ScalarExpr) !*const ScalarExpr {
+        const result = try self.arena.create(ScalarExpr);
+        result.* = expr;
+        return result;
+    }
+
+    fn reference(self: *const ScalarDecoder, offset: i32) !*const ScalarExpr {
+        if (!self.offsets.contains(offset)) return error.UninitializedOrPointerField;
+        return self.node(.{ .value_ref = offset });
+    }
+
+    fn lower(self: *ScalarDecoder, v: Value) !*const ScalarExpr {
+        if (v == .int_lit) return self.node(.{ .int_lit = v.int_lit });
+        if (v == .none or v == .stack or v == .global_addr or v == .call) return error.UnknownSourceValue;
+        if (keyOfValue(v, self.root, self.nested)) |offset| return self.reference(offset);
+        return switch (v) {
+            .op => |op| self.node(.{ .op = .{ .kind = op.kind, .a = try self.lower(op.a), .b = try self.lower(op.b) } }),
+            .read => |read| blk: {
+                const offset = keyOfValue(read.dest, self.root, self.nested) orelse return error.UninitializedOrPointerField;
+                if (!self.offsets.contains(offset)) return error.UninitializedOrPointerField;
+                const inner = if (try self.reachingStore(read.dest, read.pc)) |store| inner: {
+                    try self.visiting.put(store.pc, {});
+                    defer _ = self.visiting.remove(store.pc);
+                    break :inner try self.lower(store.event.store.value);
+                } else try self.node(.{ .value_ref = offset });
+                if (read.op == 35) break :blk inner;
+                break :blk self.node(.{ .cast = .{ .inner = inner, .kind = switch (read.op) {
                     32 => .s8,
                     33 => .s16,
                     36 => .u8,
                     37 => .u16,
                     else => return error.UnsupportedLoadOp,
-                },
-                .inner = inner,
-            } };
-            return p;
-        }
-        const inner = try arena.create(ScalarExpr);
-        inner.* = .{ .value_ref = off };
-        if (r.op == 35) return inner;
-        const p = try arena.create(ScalarExpr);
-        p.* = .{ .cast = .{
-            .kind = switch (r.op) {
-                32 => .s8,
-                33 => .s16,
-                36 => .u8,
-                37 => .u16,
-                else => return error.UnsupportedLoadOp,
+                } } });
             },
-            .inner = inner,
-        } };
-        return p;
+            else => error.UnsupportedSourceExpression,
+        };
     }
-    if (v == .op) {
-        const p = try arena.create(ScalarExpr);
-        p.* = .{ .op = .{
-            .kind = v.op.kind,
-            .a = try lowerScalarExpr(arena, v.op.a, root, nested, offsets, stores, scoped, entry, visiting),
-            .b = try lowerScalarExpr(arena, v.op.b, root, nested, offsets, stores, scoped, entry, visiting),
-        } };
-        return p;
+
+    fn reachingStore(self: *const ScalarDecoder, dest: Value, pc: u32) !?RecordItem {
+        var writers: std.ArrayList(RecordItem) = .empty;
+        defer writers.deinit(self.arena);
+        for (self.stores) |store| {
+            if (store.pc == pc or !Value.eql(store.event.store.dest, dest)) continue;
+            if (!try self.scope.reaches(self.arena, store.pc, pc, null)) continue;
+            if (self.visiting.contains(store.pc)) return error.CyclicScalarDefinition;
+            try writers.append(self.arena, store);
+        }
+        if (writers.items.len == 0) return null;
+        // A unique last writer must dominate the load and be reachable from every other writer.
+        var latest: ?RecordItem = null;
+        for (writers.items) |candidate| {
+            if (try self.scope.reaches(self.arena, self.scope.entry, pc, candidate.pc)) continue;
+            for (writers.items) |other| {
+                if (other.pc != candidate.pc and !try self.scope.reaches(self.arena, other.pc, candidate.pc, null)) break;
+            } else {
+                if (latest != null) return error.ConditionalMemoryJoin;
+                latest = candidate;
+            }
+        }
+        return latest orelse error.ConditionalMemoryJoin;
     }
-    return error.UnsupportedSourceExpression;
-}
+};
 
 pub fn scalarChannels(arena: std.mem.Allocator, result: AnalyzeOut, nested: []const NestedSpec) !ScalarPlan {
     const facts = result.facts;
@@ -362,6 +326,16 @@ pub fn scalarChannels(arena: std.mem.Allocator, result: AnalyzeOut, nested: []co
             }
         }
         const branches = try scoped.collectEvents(arena, .branch);
+        var decoder = ScalarDecoder{
+            .arena = arena,
+            .root = root,
+            .nested = nested,
+            .offsets = &offsets,
+            .stores = sc_stores.items,
+            .scope = scoped,
+            .visiting = .init(arena),
+        };
+        defer decoder.visiting.deinit();
 
         var chan_it = channels.iterator();
         while (chan_it.next()) |entry_kv| {
@@ -390,8 +364,7 @@ pub fn scalarChannels(arena: std.mem.Allocator, result: AnalyzeOut, nested: []co
                     const on_yes = try scoped.reaches(arena, br.taken, st.pc, null);
                     const on_no = try scoped.reaches(arena, br.not_taken, st.pc, null);
                     if (on_yes == on_no) continue;
-                    var empty_vis = std.AutoHashMap(u32, void).init(arena);
-                    const left_e = lowerScalarExpr(arena, br.a, root, nested, &offsets, sc_stores.items, scoped, entry, &empty_vis) catch {
+                    const left_e = decoder.lower(br.a) catch {
                         guard_err = true;
                         break;
                     };
@@ -401,10 +374,8 @@ pub fn scalarChannels(arena: std.mem.Allocator, result: AnalyzeOut, nested: []co
                             guard_err = true;
                             break;
                         }
-                        const p = try arena.create(ScalarExpr);
-                        p.* = .{ .int_lit = rt };
-                        break :blk p;
-                    } else (lowerScalarExpr(arena, br.b, root, nested, &offsets, sc_stores.items, scoped, entry, &empty_vis) catch {
+                        break :blk try decoder.node(.{ .int_lit = rt });
+                    } else (decoder.lower(br.b) catch {
                         guard_err = true;
                         break;
                     });
@@ -414,8 +385,7 @@ pub fn scalarChannels(arena: std.mem.Allocator, result: AnalyzeOut, nested: []co
                     try blocked.put(offset, "guard_lower_error");
                     continue;
                 }
-                var empty_vis2 = std.AutoHashMap(u32, void).init(arena);
-                const val_e = lowerScalarExpr(arena, st.event.store.value, root, nested, &offsets, sc_stores.items, scoped, entry, &empty_vis2) catch {
+                const val_e = decoder.lower(st.event.store.value) catch {
                     try blocked.put(offset, "value_lower_error");
                     continue;
                 };
@@ -424,10 +394,10 @@ pub fn scalarChannels(arena: std.mem.Allocator, result: AnalyzeOut, nested: []co
                 try ops.append(arena, .{ .site = st.pc, .value = val_e, .guards = g_slice, .bits = bits });
 
                 const dmap = &entry_kv.value_ptr.dependencies;
-                try val_e.collectRefs(arena, dmap);
+                try val_e.collectRefs(dmap);
                 for (g_slice) |g| {
-                    try g.left.collectRefs(arena, dmap);
-                    try g.right.collectRefs(arena, dmap);
+                    try g.left.collectRefs(dmap);
+                    try g.right.collectRefs(dmap);
                 }
             }
             entry_kv.value_ptr.phases[pi] = try ops.toOwnedSlice(arena);
