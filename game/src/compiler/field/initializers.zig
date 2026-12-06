@@ -122,7 +122,7 @@ pub fn siegeInitGuard(guard: []const u8) bool {
 }
 
 pub fn graphStageStream(data: []const u8, entity: region.Entity, count: usize) ?[]const u8 {
-    if (entity.flags != 0x10 or entity.id != 0 or entity.stream_offsets[0] != null or entity.x_half != 0 or entity.y_half != 0) return null;
+    if (!gateInitializer(entity)) return null;
     const raw = sourceTail(data, entity.stream_offsets[2]);
     if (raw.len == 0 or raw[0] != 0x30) return null;
     var offset: usize = 1;
@@ -574,9 +574,10 @@ pub fn toranNightInitializers(allocator: std.mem.Allocator, data: []const u8, ma
     const static_count = try readU16(data, section + 0x24);
     const inits = try allocator.alloc([]const InitEffect, entities.len);
     @memset(inits, &.{});
-    for ([_]usize{ 4, 16, 18 }) |index| {
-        const guard = sourceTail(data, entities[index].stream_offsets[1]);
-        const graph = try region.fieldGraph(allocator, data, entities[index].stream_offsets[2].?, 64);
+    for (entities, 0..) |entity, index| {
+        if (!gateInitializer(entity) or graphStageStream(data, entity, static_count) != null) continue;
+        const guard = sourceTail(data, entity.stream_offsets[1]);
+        const graph = try region.fieldGraph(allocator, data, entity.stream_offsets[2] orelse return error.UnsupportedScript, 64);
         defer graph.deinit(allocator);
         var effects: std.ArrayList(InitEffect) = .empty;
         for (graph.instructions) |instruction| {

@@ -148,17 +148,22 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         spec.qualified_entities = programs[0..46];
         return true;
     }
-    if (std.mem.eql(u8, spec.id, "vb1_room_5")) {
-        if (entities.len != 27 or record.entity_count != entities.len) return false;
+    const toran_night = std.mem.eql(u8, spec.id, "vb5a2_room_4");
+    if (toran_night or std.mem.eql(u8, spec.id, "vb1_room_5")) {
+        const exit_count: usize = if (toran_night) 0 else 3;
+        if (record.entity_count != entities.len) return false;
+        if (toran_night) {
+            if (entities.len != 23 or !present[0]) return BlockerTrace.reject(spec.trace, "toran_night_source");
+            spec.scene_initializers = try initializers_mod.toranNightInitializers(allocator, data, main_body, entities, record);
+        } else if (entities.len != 27) return false;
+        for (entities[0..exit_count], 0..) |entity, index| {
+            const warp = try directWarp(data, main_body, entity);
+            if (warp.point != null or !present[warp.room]) return false;
+            warps[index] = warp;
+        }
         var program_count: usize = 0;
         var owner: ?usize = null;
-        for (entities, 0..) |entity, index| {
-            if (index < 3) {
-                const warp = try directWarp(data, main_body, entity);
-                if (warp.point != null or !present[warp.room]) return false;
-                warps[index] = warp;
-                continue;
-            }
+        for (entities[exit_count..], exit_count..) |entity, index| {
             if (entity.constructsActor()) owner = index;
             const raw = sourceTail(data, entity.stream_offsets[2]);
             if (raw.len == 0) return false;
@@ -172,6 +177,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             program_count += 1;
         }
         spec.setGraph(.motion, warps[0..entities.len], owners[0..entities.len]);
+        if (toran_night) spec.graph.features.insert(.scenery);
         spec.qualified_entities = programs[0..program_count];
         return true;
     }
@@ -225,22 +231,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             break;
         } else return false;
         spec.qualified_entities = &.{ 5, 7, 8, 9, 10, 11, 13, 15, 16, 17, 18, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 50 };
-        return true;
-    }
-    if (std.mem.eql(u8, spec.id, "vb5a2_room_4")) {
-        if (entities.len != 23 or !present[0] or
-            !std.mem.eql(u8, &identity.sha256Hex(data), "809159ba5816345f3314a3dec50c2a1e4cedd54f1086ed412ea5530a18d423d3"))
-            return BlockerTrace.reject(spec.trace, "toran_night_source");
-        var owner: ?usize = null;
-        for (entities, 0..) |entity, i| {
-            if (entity.flags == 3) owner = i;
-            const event = try decodePredicate(allocator, data, entity.stream_offsets[1]);
-            if (entity.stream_offsets[0] == null and hasInteraction(event.terms)) owners[i] = owner;
-        }
-        spec.setGraph(.motion, warps[0..entities.len], owners[0..entities.len]);
-        spec.graph.features.insert(.scenery);
-        spec.scene_initializers = try initializers_mod.toranNightInitializers(allocator, data, main_body, entities, record);
-        spec.qualified_entities = &.{ 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 19, 20 };
         return true;
     }
     const gregminster_inn = std.mem.eql(u8, spec.id, "va1_room_3");
