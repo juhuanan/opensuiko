@@ -69,12 +69,11 @@ pub const Scene = enum {
     dock_transfer_mode,
     toran_ceremony_transfer,
     inn_early_reply,
-    bandit_intro,
+    party_departure,
     bandit_door,
     forest_gate,
     astral_reward,
     manor_escort,
-    krin_departure,
     shasarazade_entry,
     seika_entrance,
     kouan_exterior,
@@ -199,16 +198,35 @@ pub fn identify(raw: []const u8) ?Scene {
         if (std.mem.eql(u8, &digest, "6c5d8bf3f236299eba766499cd3d3e8d1bd83edd6f91ce568e5084762bad4883")) return .dock_transfer_mode;
     }
     if (matches(raw, &.{ 0x17, 0, 0x12, 1, 46, 0x1C, 1, 4, 0 }, 0x28, "23ec67744501843a036a0f9763ab1fa0b00a16493f0bb3b4350ca69d93349b91")) return .inn_early_reply;
-    if (matches(raw, &.{ 0x10, 47, 82, 0x3B, 4, 8, 2, 1, 35 }, 0x70, "7acf9be54703a350a32bba28dc6c2ac547a2f8cdbde650349557531ce87bec2b")) return .bandit_intro;
     if (raw.len >= 13 and std.mem.startsWith(u8, raw, &.{ 0x11, 0x80, 0, 0x0E, 0x0A, 2, 0x41 }) and
         (raw[7] == 6 or raw[7] == 0x59) and std.mem.startsWith(u8, raw[8..], &.{ 3, 2, 31, 40, 0xFD })) return .bandit_door;
     if (matches(raw, &.{ 0x3B, 3, 8, 2, 4, 0x36, 0x33, 0x11, 0x41, 0, 0x17, 0x41 }, 0x1C, "9993ff9b077f6494835c4c2f4e7545a75dc82b6caa7c1b9ac9648ef94d4f0300")) return .forest_gate;
     if (matches(raw, &.{ 0x0A, 10, 0x0A, 8, 8, 2, 102, 0x0B, 0, 0x12, 0, 118 }, 0x69, "ec3821bc9400591f7bf41b5f3e97bfd2e4c383d130c45d3a6ac5f0ce9c5409c8")) return .astral_reward;
     if (matches(raw, &.{ 0x0B, 2, 0x12, 0, 108, 0x1C, 0, 2, 34, 2, 0x0C, 0x17, 3 }, 0x104, "497da4efd2b0bcbbc2047b970a550fb5a1fa9b189d4f27f40eb316f17edb8419")) return .manor_escort;
-    if (matches(raw, &.{ 0x10, 50, 17, 0x11, 0x80, 0, 0x11, 0, 2, 0x3B, 2, 8, 15 }, 0x4A, "6580a7c5857be0d673fddb57097071f82644d51b0846144f75f49baf3838131b")) return .krin_departure;
     if (matches(raw, &.{ 0x10, 31, 20, 0x0B, 0, 0x1C, 0, 0, 1, 2, 0x0C, 7, 13, 1 }, 0xC6, "0a8fd69686a8d3c21611d0931a15f81a080f3973f7fc7a395931eea127809789")) return .shasarazade_entry;
     if (matches(raw, &.{ 0x10, 48, 38, 0x11, 0x80, 2, 0x3B, 4, 8, 2, 1, 35 }, 0xE0, "074baa11a5dfd86638989b7e33448e72ccd4077ae8922fd14429f8daa56a6408")) return .seika_entrance;
     if (matches(raw, &.{ 0x34, 1, 17, 0xFF, 0, 0, 0x32, 0x40 }, 0x21, "1eb06b71f1a628fe6cd53184c471fc6a97b25af8745837ab4274546ffbf9a30a")) return .capital_patrol_warning;
+    // A linear departure aligns the party, plays dialogue, removes a member
+    // and writes a story flag. Each gameplay instruction is lowered normally.
+    if (raw.len == 0 or raw[0] != 0x10) return null;
+    var pc: usize = 0;
+    var dialogue = false;
+    var leave = false;
+    var flag = false;
+    while (pc < raw.len) {
+        const inst = region.readFieldInstruction(raw, pc, .compile) catch return null;
+        switch (inst.row.op) {
+            4, 0x1C => dialogue = true,
+            9 => flag = true,
+            0x20 => if (inst.row.operands.len == 1 and inst.row.operands[0] < 108) {
+                leave = true;
+            } else return null,
+            2, 0x0A...0x0C, 0x10...0x12, 0x17, 0x18, 0x32...0x34, 0x39, 0x3B, 0x46 => {},
+            0xFD => return if (dialogue and leave and flag) .party_departure else null,
+            else => return null,
+        }
+        pc = inst.end;
+    }
     return null;
 }
 

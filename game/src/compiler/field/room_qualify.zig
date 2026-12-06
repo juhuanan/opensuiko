@@ -356,10 +356,10 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             reviewedWarpRequest(main_body, 0x33) and reviewedWarpRequest(main_body, 0x59) and
             try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x85) == 0x0518) break scene;
         if (scene == .seika_entrance and try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x4E) == 0x0427) break scene;
-        if (scene == .toran_ceremony_transfer or scene == .krin_departure or scene == .shasarazade_entry) break scene;
+        if (scene == .toran_ceremony_transfer or scene == .shasarazade_entry) break scene;
         if (scene == .manor_rune or scene == .kirov_battle or scene == .warriors_hix or scene == .lorimar_gate or scene == .qlon_release or scene == .fortress_search or scene == .dragon_grass or scene == .scouting_party or scene == .soniere_escape or scene == .siege_arrival or scene == .moravia_gate or scene == .hermitage_abduction or scene == .village_departure or scene == .castle_staging or scene == .castle_battle or scene == .late_village_arrival or
             scene == .tigerwolf_terrace or scene == .tigerwolf_entry or scene == .seek_rescue or scene == .castle_rescue_battle or scene == .gallery_rehearsal or scene == .castle_founding or
-            scene == .dock_transfer or scene == .dock_transfer_mode or scene == .inn_early_reply or scene == .bandit_intro or scene == .forest_gate or scene == .capital_patrol_warning or scene == .astral_reward or scene == .manor_escort) break scene;
+            scene == .dock_transfer or scene == .dock_transfer_mode or scene == .inn_early_reply or scene == .party_departure or scene == .forest_gate or scene == .capital_patrol_warning or scene == .astral_reward or scene == .manor_escort) break scene;
     } else null;
     const castle_gate_reset = story_scenes.castleGateResetRoom(data, main_body, spec.id, entities);
     const marked_entrance = for (entities) |entity| {

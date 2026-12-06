@@ -1654,10 +1654,6 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try appendPartyChange(allocator, &cmds, .party_leave, "ted");
                     continue;
                 }
-                if (room_graph.has(.rikon) and index == 2 and args.len == 1 and (args[0] == 20 or args[0] == 67)) {
-                    try appendPartyChange(allocator, &cmds, .party_leave, try partyMember(room_graph.party_ids, args[0]));
-                    continue;
-                }
                 if (teo_duel and std.mem.eql(u8, args, &.{ 0xFE, 6 })) {
                     var leave = command(.party_leave);
                     leave.set(.character, try partyMember(room_graph.party_ids, 6));
@@ -1667,20 +1663,6 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 }
                 if (room_graph.has(.keyaki) and index == 5 and std.mem.eql(u8, args, &.{109})) {
                     try appendPartyChange(allocator, &cmds, .party_leave, "odessa");
-                    continue;
-                }
-                if (room_graph.staged_chest == .neclord and index == 2 and std.mem.eql(u8, args, &.{35})) {
-                    try appendPartyChange(allocator, &cmds, .party_leave, try partyMember(room_graph.party_ids, 35));
-                    continue;
-                }
-                if (callback_scene == .krin_departure and std.mem.eql(u8, args, &.{15})) {
-                    const member = try partyMember(room_graph.party_ids, 15);
-                    if (!std.mem.eql(u8, member, "krin")) return error.UnsupportedScript;
-                    try appendPartyChange(allocator, &cmds, .party_leave, member);
-                    continue;
-                }
-                if (callback_scene == .bandit_intro and std.mem.eql(u8, args, &.{35})) {
-                    try appendPartyChange(allocator, &cmds, .party_leave, try partyMember(room_graph.party_ids, 35));
                     continue;
                 }
                 if ((toran_banquet or callback_scene == .castle_founding or callback_scene == .gregminster_muster or
@@ -1693,25 +1675,11 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try appendPartyChange(allocator, &cmds, .party_leave, try partyMember(room_graph.party_ids, args[1]));
                     continue;
                 }
-                if (callback_scene == .manor_rune and std.mem.eql(u8, args, &.{6})) {
-                    try appendPartyChange(allocator, &cmds, .party_leave, try partyMember(room_graph.party_ids, 6));
-                    continue;
-                }
-                if (callback_scene == .warriors_tengaar and std.mem.eql(u8, args, &.{35})) {
-                    try appendPartyChange(allocator, &cmds, .party_leave, try partyMember(room_graph.party_ids, 35));
-                    continue;
-                }
                 if (callback_scene == .fortress_leave and std.mem.eql(u8, args, &.{29})) {
                     var leave = command(.party_leave);
                     leave.set(.character, try partyMember(room_graph.party_ids, 29));
                     leave.set(.value, 1);
                     try cmds.append(allocator, leave);
-                    continue;
-                }
-                if (callback_scene == .seek_farewell and std.mem.eql(u8, args, &.{7})) {
-                    const member = try partyMember(room_graph.party_ids, 7);
-                    if (!std.mem.eql(u8, member, "liukan")) return error.UnsupportedScript;
-                    try appendPartyChange(allocator, &cmds, .party_leave, member);
                     continue;
                 }
                 if (ruined_council and std.mem.eql(u8, args, &.{17})) {
@@ -1739,14 +1707,12 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try appendPartyChange(allocator, &cmds, .party_leave, "ted");
                     continue;
                 }
-                if (room_graph.has(.manor_recruit) and !ctx.interaction and args.len == 1 and args[0] < room_graph.party_ids.len and
-                    std.mem.startsWith(u8, data[instruction.end..], &.{ 0x25, 9 }))
-                {
+                if (room_graph.has(.dock_upgrade) and !ctx.interaction and std.mem.eql(u8, args, &.{0xFF}) and
+                    std.mem.startsWith(u8, data[instruction.end..], &.{ 3, 0xFC })) continue;
+                if (args.len == 1 and args[0] < room_graph.party_ids.len) {
                     try appendPartyChange(allocator, &cmds, .party_leave, try partyMember(room_graph.party_ids, args[0]));
                     continue;
                 }
-                if (room_graph.has(.dock_upgrade) and !ctx.interaction and std.mem.eql(u8, args, &.{0xFF}) and
-                    std.mem.startsWith(u8, data[instruction.end..], &.{ 3, 0xFC })) continue;
                 if (entry_features.contains(.party_reunion) and ctx.interaction and args.len == 1) {
                     const member: []const u8 = switch (args[0]) {
                         1 => "cleo",
