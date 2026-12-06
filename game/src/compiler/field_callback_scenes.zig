@@ -8,7 +8,6 @@ pub const Scene = enum {
     kimberly_letter,
     kouan_guard_scene,
     kouan_rescue,
-    final_court_council,
     final_court_departure,
     warriors_house,
     village_departure,
@@ -129,9 +128,6 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 0x45, 0, 0x45, 1, 0x45, 2 }, 0xDD, "d15ea50e0a75c5da8251fa9662ba4e67a6fdd7b5b3a22acca9b3f94a1727cee9")) return .palace_recruit_debug;
     if (matches(raw, &.{ 0x10, 31, 45, 0x11, 0x80, 0, 0x11, 3, 2, 0x0B, 3, 0x12, 0, 15 }, 0x7B, "26b56d3303fb047743ebce9a42714e4394a2b91ac02c44f759e3e9a303b55f63") or
         matches(raw, &.{ 8, 0, 20, 0x41, 0x59, 0x0B, 4, 0x12, 0, 30, 0x1C, 0, 0, 79 }, 0x67, "cb144dd0b8d8fb78e511dcbe63436ac2109e359cb72f68286ad05f01e22c7c97")) return .kouan_exterior;
-    if (matches(raw, &.{ 0x0A, 40, 8, 2, 100, 0x0A, 20 }, 0x4C, "18c61ac40fd14cacf07c5dc595d7f80c914cf53236422d82779ed38212582d98")) return .final_court_council;
-    if (std.mem.startsWith(u8, raw, &.{ 0x4D, 3, 6, 1, 0x4D, 2, 6 }) and raw.len >= 0x93 and raw[0x92] == 0xFD and
-        std.mem.eql(u8, &identity.sha256Hex(raw[0..0x92]), "e3cf92f5eb5880ad96bc9aa929eeea4581f105d379c7197613979605296110bd")) return .final_court_departure;
     if (matches(raw, &.{ 0x41, 0x69, 9, 0xCD, 4 }, 0x95, "3bd3212826efd4c6dff867e4cebff4e6efc553020e28e5758be8d6c7e97a3b4b")) return .village_departure;
     if (matches(raw, &.{ 9, 0xCD, 0x10, 0x42, 0x11 }, 0x129, "5bae888c89d1b29c61bd5751414e5df9e2296e91ee7e94b53061bcb9cac9b760")) return .village_return;
     if (matches(raw, &.{ 9, 0xD6, 4, 0x10, 19, 45 }, 0x13E, "6ab6ac6367181bdf8dbe4f50e663f903d4bd2e6b92bcbf5d342cf56959f40c43")) return .castle_staging;
@@ -294,7 +290,8 @@ pub fn sourceOnly(scene: Scene, instruction: region.FieldInstruction) bool {
             else => false,
         },
         0x42 => switch (scene) {
-            .final_court_departure, .kouan_rescue, .toran_ceremony_transfer, .manor_departure, .dragon_grass, .village_departure, .village_return, .late_village_choice, .tigerwolf_terrace, .tigerwolf_flight, .castle_battle => true,
+            .final_court_departure => args[0] == 26,
+            .kouan_rescue, .toran_ceremony_transfer, .manor_departure, .dragon_grass, .village_departure, .village_return, .late_village_choice, .tigerwolf_terrace, .tigerwolf_flight, .castle_battle => true,
             .warriors_hix => args[0] != 5 and args[0] != 6,
             else => warriorsProjection(scene) or fortressProjection(scene),
         },

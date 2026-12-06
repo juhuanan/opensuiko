@@ -290,8 +290,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             std.mem.startsWith(u8, sourceTail(data, init.stream_offsets[1]), &.{ 7, 26, 8, 8, 44, 8, 6 }) and
             init.stream_offsets[1] == entities[1].stream_offsets[1] and
             std.mem.startsWith(u8, sourceTail(data, init.stream_offsets[2]), &.{ 0x30, 7, 0x80, 1, 0xFF, 7, 0x80, 2, 0xFF, 0x26, 82, 8, 0x41, 0x28, 0x31, 0xFD }) and
-            scenes[1] == .final_court_council and
-            scenes[4] == .final_court_departure and
+            std.mem.startsWith(u8, sourceTail(data, entities[4].stream_offsets[1]), &.{ 7, 44, 16, 6 }) and
             try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x28) == 0x0401;
     };
     const warriors_house = std.mem.eql(u8, spec.id, "ve1_room_1") and initializers_mod.warriorsHouse(data, entities);
@@ -343,7 +342,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         break :dance reviewedWarpRequest(main_body, 0x39);
     };
     if (mina_dance) @memset(scenes[2..4], .mina_dance);
-    const callback_scene_room = if (mina_dance) CallbackScene.mina_dance else if (milich_town) CallbackScene.milich_town_choice else if (kimberly_letter) CallbackScene.kimberly_letter else if (kouan_rescue) CallbackScene.kouan_rescue else if (final_court) CallbackScene.final_court_council else if (warriors_house) CallbackScene.warriors_house else for (scenes) |matched| {
+    const callback_scene_room = if (mina_dance) CallbackScene.mina_dance else if (milich_town) CallbackScene.milich_town_choice else if (kimberly_letter) CallbackScene.kimberly_letter else if (kouan_rescue) CallbackScene.kouan_rescue else if (final_court) CallbackScene.final_court_departure else if (warriors_house) CallbackScene.warriors_house else for (scenes) |matched| {
         const scene = matched orelse continue;
         if (scene == .gregminster_muster and std.mem.eql(u8, spec.id, "vac_room_0") and entities.len == 21 and initializers_mod.gregminsterMusterSelector(data)) break scene;
         if (scene == .palace_war and std.mem.eql(u8, spec.id, "vaad_room_0") and entities.len == 38 and
@@ -1132,6 +1131,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             if (spec.trace) |trace| trace.locate("qualify_graph", index, failure_pc, if (failure_pc < data.len) data[failure_pc] else null);
             return err;
         };
+        if (final_court and index == 4 and graph.hasInstruction(3, &.{ 15, 0, 0xFF })) scenes[index] = .final_court_departure;
         if (kimberly_letter and index == 0 and graph.hasInstruction(9, &.{ 0xC3, 4 })) scenes[index] = .kimberly_letter;
         if (milich_town and index == 2 and graph.hasInstruction(0x45, &.{98})) scenes[index] = .milich_town_choice;
         if (kouan_rescue) scenes[index] = switch (index) {
