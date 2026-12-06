@@ -117,7 +117,7 @@ pub fn commitTeleport(session: *teleport.Session, package: field.Package, state:
         if (plan.selector.kind == .world_point and entry.point != plan.selector.point) continue;
         break entry.id;
     } else return error.UnknownTeleportWorld;
-    var verified = session.entry;
+    var verified = session.state.entry;
     verified.story = state.progress.story.scenario orelse return error.MissingSourceStoryState;
     verified.money = state.progress.money;
     _ = try session.commit(teleport.currentFacts(verified));

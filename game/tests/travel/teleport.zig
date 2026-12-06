@@ -170,27 +170,27 @@ test "the list is a nine-row page with source clamp rules" {
     try std.testing.expectEqual(@as(usize, 37), session.visibleCount());
     // The source refuses a tenth row; the page only moves on left/right.
     for (0..12) |_| _ = try session.tick(.down);
-    try std.testing.expectEqual(@as(u8, 8), session.row);
+    try std.testing.expectEqual(@as(u8, 8), session.state.row);
     // Right advances to the next page and keeps the row while the page is full.
     try std.testing.expectEqual(teleport_mod.Event.none, try session.tick(.right));
-    try std.testing.expectEqual(@as(u8, 1), session.page);
-    try std.testing.expectEqual(@as(u8, 8), session.row);
+    try std.testing.expectEqual(@as(u8, 1), session.state.page);
+    try std.testing.expectEqual(@as(u8, 8), session.state.row);
     // The last page is page 4 (37 = 4 * 9 + 1); right clamps there and the row
     // is clamped to the single visible entry.
     for (0..6) |_| _ = try session.tick(.right);
-    try std.testing.expectEqual(@as(u8, 4), session.page);
-    try std.testing.expectEqual(@as(u8, 0), session.row);
+    try std.testing.expectEqual(@as(u8, 4), session.state.page);
+    try std.testing.expectEqual(@as(u8, 0), session.state.row);
     try std.testing.expectEqual(teleport_mod.Event.none, try session.tick(.down));
-    try std.testing.expectEqual(@as(u8, 0), session.row);
+    try std.testing.expectEqual(@as(u8, 0), session.state.row);
     // Left moves back and clamps at page zero.
     _ = try session.tick(.left);
-    try std.testing.expectEqual(@as(u8, 3), session.page);
+    try std.testing.expectEqual(@as(u8, 3), session.state.page);
     for (0..8) |_| _ = try session.tick(.left);
-    try std.testing.expectEqual(@as(u8, 0), session.page);
-    try std.testing.expectEqual(@as(u8, 0), session.row);
+    try std.testing.expectEqual(@as(u8, 0), session.state.page);
+    try std.testing.expectEqual(@as(u8, 0), session.state.row);
     // Up clamps at row zero.
     _ = try session.tick(.up);
-    try std.testing.expectEqual(@as(u8, 0), session.row);
+    try std.testing.expectEqual(@as(u8, 0), session.state.row);
 }
 
 test "confirm selects page times nine plus row" {
@@ -200,7 +200,7 @@ test "confirm selects page times nine plus row" {
     _ = try session.tick(.right);
     _ = try session.tick(.down);
     _ = try session.tick(.down);
-    const proposal = try session.confirmViki(@intCast(@as(usize, session.page) * 9 + session.row));
+    const proposal = try session.confirmViki(@intCast(@as(usize, session.state.page) * 9 + session.state.row));
     try std.testing.expectEqualStrings("Pannu Yakuta", proposal.plan.name);
     try std.testing.expectEqual(@as(u8, 0), proposal.plan.room);
     try std.testing.expectEqual(@as(u16, 248), proposal.plan.spawn.x);
@@ -225,8 +225,8 @@ test "a valid choice commits the source arrival and settles the receipt once" {
     try std.testing.expectEqual(@as(u16, 74), committed.plan.source_spawn.y);
     try std.testing.expectEqual(@as(u16, 86), committed.plan.world_camera.?.x);
     try std.testing.expectEqual(@as(u16, 14), committed.plan.world_camera.?.y);
-    try std.testing.expectEqual(teleport_mod.Phase.acknowledged, session.phase);
-    try std.testing.expectEqual(@as(u64, 7), session.settled);
+    try std.testing.expectEqual(teleport_mod.Phase.acknowledged, session.state.phase);
+    try std.testing.expectEqual(@as(u64, 7), session.state.settled);
     try std.testing.expectError(error.NoPending, session.commit(teleport_mod.currentFacts(value)));
     // The same entry can only continue with a later receipt.
     var settled_entry = value;
@@ -266,7 +266,7 @@ test "changed money, story, content, entry or receipt reject atomically and stay
     facts.receipt = 4;
     try std.testing.expectError(error.StaleReceipt, session.commit(facts));
     // A failed commit publishes nothing and keeps the proposal retryable.
-    try std.testing.expectEqual(teleport_mod.Phase.pending, session.phase);
+    try std.testing.expectEqual(teleport_mod.Phase.pending, session.state.phase);
     const committed = try session.commit(teleport_mod.currentFacts(value));
     try std.testing.expectEqual(@as(u64, 3), committed.receipt);
 }
@@ -280,7 +280,7 @@ test "cancel returns field ownership, consumes no receipt and leaves the list in
     try std.testing.expectEqual(teleport_mod.Owner.field, returned.owner);
     try std.testing.expectEqual(@as(u64, 5), returned.receipt);
     try std.testing.expectEqual(@as(u64, 0), returned.settled);
-    try std.testing.expectEqual(teleport_mod.Phase.cancelled, session.phase);
+    try std.testing.expectEqual(teleport_mod.Phase.cancelled, session.state.phase);
     _ = try std.testing.expectError(error.NoPending, session.commit(teleport_mod.currentFacts(value)));
     // Re-opening the same entry is allowed because nothing settled.
     var again = try teleport_mod.Session.open(&loaded.viki.value, &loaded.mirror.value, viki_request, value);
@@ -492,41 +492,44 @@ test "a pending proposal round-trips through save/load and still commits" {
     var session = try teleport_mod.Session.open(&loaded.viki.value, &loaded.mirror.value, viki_request, value);
     _ = try session.tick(.right);
     _ = try session.tick(.down);
-    const proposal = try session.confirmViki(@intCast(@as(usize, session.page) * 9 + session.row));
+    const proposal = try session.confirmViki(@intCast(@as(usize, session.state.page) * 9 + session.state.row));
     const bytes = try teleport_mod.save(session, allocator);
     defer allocator.free(bytes);
     var decoded = try teleport_mod.load(allocator, bytes, &loaded.viki.value, &loaded.mirror.value);
     defer decoded.deinit();
-    try std.testing.expectEqual(teleport_mod.Phase.pending, decoded.session.phase);
-    try std.testing.expectEqual(session.page, decoded.session.page);
-    try std.testing.expectEqual(session.row, decoded.session.row);
-    try std.testing.expect(decoded.session.proposal != null);
-    try std.testing.expectEqualStrings(proposal.plan.destination_id, decoded.session.proposal.?.plan.destination_id);
+    try std.testing.expectEqual(teleport_mod.Phase.pending, decoded.session.state.phase);
+    try std.testing.expectEqual(session.state.page, decoded.session.state.page);
+    try std.testing.expectEqual(session.state.row, decoded.session.state.row);
+    try std.testing.expect(decoded.session.state.proposal != null);
+    try std.testing.expectEqualStrings(proposal.plan.destination_id, decoded.session.state.proposal.?.plan.destination_id);
     const committed = try decoded.session.commit(teleport_mod.currentFacts(value));
     try std.testing.expectEqual(@as(u64, 9), committed.receipt);
-    try std.testing.expectEqual(teleport_mod.Phase.acknowledged, decoded.session.phase);
+    try std.testing.expectEqual(teleport_mod.Phase.acknowledged, decoded.session.state.phase);
 }
 
-test "a tampered pending snapshot is rejected instead of tolerated" {
+test "teleport restore rejects mismatched families and tampered pending snapshots" {
     var loaded = try load();
     defer loaded.deinit();
     const value = entry("viki_entry", 2, allUnlocked());
     var session = try teleport_mod.Session.open(&loaded.viki.value, &loaded.mirror.value, viki_request, value);
+    var wrong_family = session.state;
+    wrong_family.family = .blinking_mirror;
+    try std.testing.expectError(error.InvalidSnapshot, teleport_mod.restore(&loaded.viki.value, &loaded.mirror.value, wrong_family));
     _ = try session.tick(.confirm);
-    var stored = teleport_mod.snapshot(session);
+    var stored = session.state;
     stored.proposal.?.expected.money += 1;
     try std.testing.expectError(error.InvalidSnapshot, teleport_mod.restore(&loaded.viki.value, &loaded.mirror.value, stored));
-    var second = teleport_mod.snapshot(session);
+    var second = session.state;
     second.settled = 5;
     try std.testing.expectError(error.InvalidSnapshot, teleport_mod.restore(&loaded.viki.value, &loaded.mirror.value, second));
-    var third = teleport_mod.snapshot(session);
+    var third = session.state;
     third.proposal.?.plan.room +%= 1;
     try std.testing.expectError(error.InvalidSnapshot, teleport_mod.restore(&loaded.viki.value, &loaded.mirror.value, third));
-    var fourth = teleport_mod.snapshot(session);
+    var fourth = session.state;
     fourth.entry.story.scenario[39] = 0;
     fourth.proposal.?.expected.story[39] = 0;
     try std.testing.expectError(error.InvalidSnapshot, teleport_mod.restore(&loaded.viki.value, &loaded.mirror.value, fourth));
-    var fifth = teleport_mod.snapshot(session);
+    var fifth = session.state;
     fifth.version = 2;
     try std.testing.expectError(error.InvalidSnapshot, teleport_mod.restore(&loaded.viki.value, &loaded.mirror.value, fifth));
 }
@@ -542,8 +545,8 @@ test "an acknowledged snapshot keeps the settled receipt and refuses a duplicate
     defer allocator.free(bytes);
     var decoded = try teleport_mod.load(allocator, bytes, &loaded.viki.value, &loaded.mirror.value);
     defer decoded.deinit();
-    try std.testing.expectEqual(teleport_mod.Phase.acknowledged, decoded.session.phase);
-    try std.testing.expectEqual(@as(u64, 6), decoded.session.settled);
+    try std.testing.expectEqual(teleport_mod.Phase.acknowledged, decoded.session.state.phase);
+    try std.testing.expectEqual(@as(u64, 6), decoded.session.state.settled);
     var settled_entry = value;
     settled_entry.settled_receipt = 6;
     try std.testing.expectError(error.RepeatedReceipt, teleport_mod.Session.open(&loaded.viki.value, &loaded.mirror.value, viki_request, settled_entry));
@@ -561,8 +564,8 @@ test "a cancelled session round-trips without consuming the receipt" {
     defer allocator.free(bytes);
     var decoded = try teleport_mod.load(allocator, bytes, &loaded.viki.value, &loaded.mirror.value);
     defer decoded.deinit();
-    try std.testing.expectEqual(teleport_mod.Phase.cancelled, decoded.session.phase);
-    try std.testing.expectEqual(@as(u64, 0), decoded.session.settled);
+    try std.testing.expectEqual(teleport_mod.Phase.cancelled, decoded.session.state.phase);
+    try std.testing.expectEqual(@as(u64, 0), decoded.session.state.settled);
     try std.testing.expectError(error.NotSelecting, decoded.session.tick(.confirm));
 }
 

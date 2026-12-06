@@ -357,12 +357,12 @@ fn drawTeleportOverlay(context: *const ui.Context, session: anytype) void {
     const catalogue = journey.travel.teleport.catalogue;
     var buffer: [catalogue.max_destinations]u8 = undefined;
     const destinations = session.eligible(&buffer);
-    const start = @as(usize, session.page) * catalogue.rows_per_page;
+    const start = @as(usize, session.state.page) * catalogue.rows_per_page;
     context.panel(98, 42, 444, 376);
     context.text("Travel to a destination", 126, 58, 23, .gold);
     if (destinations.len == 0) context.text("No destinations are available yet.", 126, 104, 17, .ray_white);
     for (destinations[start..@min(start + catalogue.rows_per_page, destinations.len)], 0..) |index, row| {
-        context.numberText("{s}{s}", .{ if (row == session.row) "> " else "  ", session.viki.destinations[index].name }, 126, 104 + @as(i32, @intCast(row)) * 28, 18, .ray_white);
+        context.numberText("{s}{s}", .{ if (row == session.state.row) "> " else "  ", session.viki.destinations[index].name }, 126, 104 + @as(i32, @intCast(row)) * 28, 18, .ray_white);
     }
     context.text(if (destinations.len > catalogue.rows_per_page) "Left/Right: Page    Cancel: Return" else "Cancel: Return", 126, 379, 16, .gold);
 }

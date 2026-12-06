@@ -170,15 +170,7 @@ pub const PendingSelection = struct {
 pub const Session = struct {
     viki: *const cat.Viki,
     mirror: *const cat.Mirror,
-    family: Family,
-    request: Request,
-    entry: Entry,
-    phase: Phase = .selecting,
-    page: u8 = 0,
-    row: u8 = 0,
-    selection: PendingSelection = .{ .kind = .viki },
-    proposal: ?Proposal = null,
-    settled: u64 = 0,
+    state: Snapshot,
 
     /// Open a source-admitted session.  The request must be the exact admitted
     /// token; anything else is `NotAdmitted`.
@@ -194,9 +186,17 @@ pub const Session = struct {
         return .{
             .viki = viki,
             .mirror = mirror,
-            .family = family,
-            .request = request,
-            .entry = entry,
+            .state = .{
+                .family = family,
+                .request = request,
+                .entry = entry,
+                .phase = .selecting,
+                .page = 0,
+                .row = 0,
+                .selection = .{ .kind = .viki },
+                .proposal = null,
+                .settled = 0,
+            },
         };
     }
 
@@ -252,10 +252,10 @@ pub const Session = struct {
     /// Eligible destinations in source order.  Locked destinations are absent;
     /// they are never shown and cannot be confirmed.
     pub fn eligible(self: *const Session, out: *[cat.max_destinations]u8) []const u8 {
-        if (self.family != .viki) return out[0..0];
+        if (self.state.family != .viki) return out[0..0];
         var count: usize = 0;
         for (self.viki.destinations, 0..) |destination, index| {
-            if (self.entry.story.scenario[destination.unlock.byte_index] & destination.unlock.mask != 0) {
+            if (self.state.entry.story.scenario[destination.unlock.byte_index] & destination.unlock.mask != 0) {
                 out[count] = @intCast(index);
                 count += 1;
             }
@@ -269,9 +269,9 @@ pub const Session = struct {
     }
 
     fn rowsOnPage(self: *const Session, count: usize) !usize {
-        const first = @as(usize, self.page) * cat.rows_per_page;
+        const first = @as(usize, self.state.page) * cat.rows_per_page;
         if (count == 0) {
-            if (self.page != 0) return error.InvalidCursor;
+            if (self.state.page != 0) return error.InvalidCursor;
             return 0;
         }
         if (first >= count) return error.InvalidCursor;
@@ -281,16 +281,16 @@ pub const Session = struct {
     fn clampRow(self: *Session, count: usize) !void {
         const rows = try self.rowsOnPage(count);
         if (rows == 0) {
-            self.row = 0;
+            self.state.row = 0;
             return;
         }
-        if (self.row >= rows) self.row = @intCast(rows - 1);
+        if (self.state.row >= rows) self.state.row = @intCast(rows - 1);
     }
 
     pub fn tick(self: *Session, input: Input) !Event {
-        if (self.phase != .selecting) return error.NotSelecting;
+        if (self.state.phase != .selecting) return error.NotSelecting;
         if (input == .cancel) return .{ .cancelled = try self.cancel() };
-        if (self.family != .viki) {
+        if (self.state.family != .viki) {
             return switch (input) {
                 .confirm => .{ .confirmed = try self.proposeItem() },
                 else => .none,
@@ -301,28 +301,28 @@ pub const Session = struct {
         try self.clampRow(list.len);
         switch (input) {
             .up => {
-                if (self.row > 0) self.row -= 1;
+                if (self.state.row > 0) self.state.row -= 1;
             },
             .down => {
-                const next = @as(usize, self.page) * cat.rows_per_page + self.row + 1;
-                if (next < list.len and self.row + 1 < cat.rows_per_page) self.row += 1;
+                const next = @as(usize, self.state.page) * cat.rows_per_page + self.state.row + 1;
+                if (next < list.len and self.state.row + 1 < cat.rows_per_page) self.state.row += 1;
             },
             .left => {
-                if (self.page > 0) self.page -= 1;
+                if (self.state.page > 0) self.state.page -= 1;
                 try self.clampRow(list.len);
             },
             .right => {
                 if (list.len > 0) {
                     const last: u8 = @intCast((list.len - 1) / cat.rows_per_page);
-                    if (self.page < last) {
-                        self.page += 1;
+                    if (self.state.page < last) {
+                        self.state.page += 1;
                         try self.clampRow(list.len);
                     }
                 }
             },
             .confirm => {
                 if (list.len == 0) return error.EmptyList;
-                const index = @as(usize, self.page) * cat.rows_per_page + self.row;
+                const index = @as(usize, self.state.page) * cat.rows_per_page + self.state.row;
                 if (index >= list.len) return error.EmptyList;
                 return .{ .confirmed = try self.proposeViki(list[index]) };
             },
@@ -334,41 +334,41 @@ pub const Session = struct {
     /// Confirm a Viki destination by source table index.  The index must be
     /// visible: a locked or unknown destination is a typed rejection.
     pub fn confirmViki(self: *Session, index: u8) !Proposal {
-        if (self.family != .viki) return error.NotViki;
-        if (self.phase != .selecting) return error.NotSelecting;
+        if (self.state.family != .viki) return error.NotViki;
+        if (self.state.phase != .selecting) return error.NotSelecting;
         return self.proposeViki(index);
     }
 
     /// Confirm the single item-family destination (Blinking Mirror tier or the
     /// retained Escape Talisman point).
     pub fn confirmItem(self: *Session) !Proposal {
-        if (self.family == .viki) return error.NotItemFamily;
-        if (self.phase != .selecting) return error.NotSelecting;
+        if (self.state.family == .viki) return error.NotItemFamily;
+        if (self.state.phase != .selecting) return error.NotSelecting;
         return self.proposeItem();
     }
 
     fn proposeViki(self: *Session, index: u8) !Proposal {
-        if (self.proposal != null) return error.TravelBusy;
+        if (self.state.proposal != null) return error.TravelBusy;
         if (index >= self.viki.destinations.len) return error.UnknownDestination;
         const destination = self.viki.destinations[index];
-        if (self.entry.story.scenario[destination.unlock.byte_index] & destination.unlock.mask == 0) return error.LockedDestination;
+        if (self.state.entry.story.scenario[destination.unlock.byte_index] & destination.unlock.mask == 0) return error.LockedDestination;
         const plan = try planForViki(self.viki, index);
         return self.begin(.viki, plan, .{ .kind = .viki, .index = index });
     }
 
     fn proposeItem(self: *Session) !Proposal {
-        if (self.proposal != null) return error.TravelBusy;
+        if (self.state.proposal != null) return error.TravelBusy;
         // Re-check the admission facts (the caller may have changed the entry).
-        try admitItem(self.mirror, self.request, self.entry, self.family);
-        switch (self.family) {
+        try admitItem(self.mirror, self.state.request, self.state.entry, self.state.family);
+        switch (self.state.family) {
             .blinking_mirror => {
-                const tier = self.entry.castle_stage;
+                const tier = self.state.entry.castle_stage;
                 if (tier >= self.mirror.tiers.len) return error.InvalidCastleStage;
                 const plan = planForTier(self.mirror, tier);
                 return self.begin(.blinking_mirror, plan, .{ .kind = .blinking_mirror, .index = tier });
             },
             .escape_talisman => {
-                const retained = self.entry.retained_point orelse return error.UnresolvedRetainedPoint;
+                const retained = self.state.entry.retained_point orelse return error.UnresolvedRetainedPoint;
                 try validateRetained(retained);
                 const plan = planForRetained(retained, self.mirror);
                 return self.begin(.escape_talisman, plan, .{ .kind = .escape_talisman });
@@ -378,25 +378,25 @@ pub const Session = struct {
     }
 
     fn begin(self: *Session, family: Family, plan: Plan, selection: PendingSelection) !Proposal {
-        if (self.entry.receipt <= self.settled) return error.RepeatedReceipt;
+        if (self.state.entry.receipt <= self.state.settled) return error.RepeatedReceipt;
         const proposal = Proposal{
-            .receipt = self.entry.receipt,
+            .receipt = self.state.entry.receipt,
             .family = family,
             .plan = plan,
-            .expected = currentFacts(self.entry),
+            .expected = currentFacts(self.state.entry),
         };
-        self.proposal = proposal;
-        self.phase = .pending;
-        self.selection = selection;
+        self.state.proposal = proposal;
+        self.state.phase = .pending;
+        self.state.selection = selection;
         return proposal;
     }
 
     /// Commit a pending proposal against the caller's current canonical facts.
     /// Nothing is published on rejection; the pending proposal stays retryable.
     pub fn commit(self: *Session, current: Facts) !Commit {
-        const proposal = self.proposal orelse return error.NoPending;
-        if (self.phase != .pending) return error.NoPending;
-        if (current.receipt <= self.settled) return error.RepeatedReceipt;
+        const proposal = self.state.proposal orelse return error.NoPending;
+        if (self.state.phase != .pending) return error.NoPending;
+        if (current.receipt <= self.state.settled) return error.RepeatedReceipt;
         if (current.receipt != proposal.expected.receipt) return error.StaleReceipt;
         if (!std.mem.eql(u8, current.content_sha256, proposal.expected.content_sha256)) return error.StaleContent;
         if (!std.mem.eql(u8, current.entry_id, proposal.expected.entry_id)) return error.StaleEntry;
@@ -407,9 +407,9 @@ pub const Session = struct {
         if (current.castle_stage != proposal.expected.castle_stage) return error.StaleTier;
         if (!event_runtime.semanticEqual(current.retained_point, proposal.expected.retained_point)) return error.StaleRetainedPoint;
         // The destination is re-checked against the current story, not re-rolled.
-        switch (self.family) {
+        switch (self.state.family) {
             .viki => {
-                const destination = self.viki.destinations[self.selection.index];
+                const destination = self.viki.destinations[self.state.selection.index];
                 if (current.story[destination.unlock.byte_index] & destination.unlock.mask == 0) return error.LockedDestination;
             },
             .blinking_mirror => {
@@ -420,21 +420,21 @@ pub const Session = struct {
                 if (current.story[extra.scenario_byte] & extra.mask == 0) return error.EscapeUnavailable;
             },
         }
-        self.phase = .acknowledged;
-        self.settled = proposal.receipt;
-        self.proposal = null;
+        self.state.phase = .acknowledged;
+        self.state.settled = proposal.receipt;
+        self.state.proposal = null;
         return .{ .receipt = proposal.receipt, .family = proposal.family, .plan = proposal.plan };
     }
 
     /// Cancel returns ownership to the field entry without consuming the
     /// receipt and without touching the catalogue or canonical state.
     pub fn cancel(self: *Session) !Return {
-        if (self.phase != .selecting) return error.NotSelecting;
-        self.phase = .cancelled;
+        if (self.state.phase != .selecting) return error.NotSelecting;
+        self.state.phase = .cancelled;
         return .{
-            .entry_id = self.entry.entry_id,
-            .receipt = self.entry.receipt,
-            .settled = self.settled,
+            .entry_id = self.state.entry.entry_id,
+            .receipt = self.state.entry.receipt,
+            .settled = self.state.settled,
         };
     }
 };
@@ -534,22 +534,8 @@ pub const Snapshot = struct {
     settled: u64,
 };
 
-pub fn snapshot(self: Session) Snapshot {
-    return .{
-        .family = self.family,
-        .request = self.request,
-        .entry = self.entry,
-        .phase = self.phase,
-        .page = self.page,
-        .row = self.row,
-        .selection = self.selection,
-        .proposal = self.proposal,
-        .settled = self.settled,
-    };
-}
-
 pub fn save(self: Session, allocator: std.mem.Allocator) ![]u8 {
-    return zon_load.stringifyAlloc(allocator, snapshot(self));
+    return zon_load.stringifyAlloc(allocator, self.state);
 }
 
 pub const Decoded = struct {
@@ -572,11 +558,8 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8, viki: *const cat.Vi
 pub fn restore(viki: *const cat.Viki, mirror: *const cat.Mirror, stored: Snapshot) !Session {
     if (stored.version != 1) return error.InvalidSnapshot;
     var session = try Session.open(viki, mirror, stored.request, stored.entry);
-    session.phase = stored.phase;
-    session.page = stored.page;
-    session.row = stored.row;
-    session.selection = stored.selection;
-    session.settled = stored.settled;
+    if (stored.family != session.state.family) return error.InvalidSnapshot;
+    session.state = stored;
     switch (stored.phase) {
         .selecting, .cancelled => {
             if (stored.proposal != null) return error.InvalidSnapshot;
@@ -589,7 +572,7 @@ pub fn restore(viki: *const cat.Viki, mirror: *const cat.Mirror, stored: Snapsho
                 } else {
                     if (@as(usize, stored.page) * cat.rows_per_page >= count) return error.InvalidSnapshot;
                     try session.clampRow(count);
-                    if (session.row != stored.row) return error.InvalidSnapshot;
+                    if (session.state.row != stored.row) return error.InvalidSnapshot;
                 }
             }
         },
@@ -618,7 +601,6 @@ pub fn restore(viki: *const cat.Viki, mirror: *const cat.Mirror, stored: Snapsho
             };
             if (!event_runtime.semanticEqual(plan, proposal.plan)) return error.InvalidSnapshot;
             if (stored.settled != stored.entry.settled_receipt) return error.InvalidSnapshot;
-            session.proposal = proposal;
         },
         .acknowledged => {
             if (stored.proposal != null) return error.InvalidSnapshot;
