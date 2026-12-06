@@ -15,10 +15,7 @@ const zon = @import("zon_fmt.zig");
 pub const main_base: u32 = 0x800C0800;
 pub const shared_aux_table_va: u32 = 0x8016C208;
 
-pub const RawOp = struct {
-    op: u16,
-    args: []const i16,
-};
+pub const RawOp = actor_script.Op;
 
 pub const Target = enum { self, owner };
 pub const MotionAnchor = enum { absolute, self, owner, home };
@@ -183,41 +180,10 @@ pub const CompiledProgram = struct {
 };
 
 const readU16 = ps1_reader.readU16;
-const readI16 = ps1_reader.readI16;
 const readU32 = ps1_reader.readU32;
 
-/// Port of `journey_battle.script_at`: decode until terminal op 0/1/2/36.
-pub fn scriptAt(allocator: std.mem.Allocator, data: []const u8, cursor_in: usize) ![]RawOp {
-    if (cursor_in >= data.len) return error.ActorScriptOutsideSource;
-    var ops: std.ArrayList(RawOp) = .empty;
-    errdefer ops.deinit(allocator);
-    var cursor = cursor_in;
-    for (0..512) |_| {
-        const op = try readU16(data, cursor);
-        if (op == 0 or op == 1 or op == 2) {
-            try ops.append(allocator, .{ .op = op, .args = &.{} });
-            return ops.toOwnedSlice(allocator);
-        }
-        if (op == 36) {
-            const args = try allocator.alloc(i16, 1);
-            args[0] = try readI16(data, cursor + 2);
-            try ops.append(allocator, .{ .op = op, .args = args });
-            return ops.toOwnedSlice(allocator);
-        }
-        const length: usize = if (op == 42) blk: {
-            const cnt = try readI16(data, cursor + 2);
-            if (cnt < 0) return error.NegativeInlineOperandCount;
-            break :blk 2 + @as(usize, @intCast(cnt));
-        } else if (op < actor_script.op_len_hw.len) blk: {
-            break :blk actor_script.op_len_hw[op] orelse return error.UnsupportedActorScript;
-        } else return error.UnsupportedActorScript;
-
-        const args = try allocator.alloc(i16, length - 1);
-        for (args, 0..) |*dst, i| dst.* = try readI16(data, cursor + 2 + i * 2);
-        try ops.append(allocator, .{ .op = op, .args = args });
-        cursor += 2 * length;
-    }
-    return error.UnterminatedActorScript;
+pub fn scriptAt(allocator: std.mem.Allocator, data: []const u8, start: usize) ![]RawOp {
+    return actor_script.decode(RawOp, allocator, data, start);
 }
 
 /// Port of `export_physical_runes.stream`: follow tail op 36 dispatches via `table`.

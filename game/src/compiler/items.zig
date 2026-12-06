@@ -193,7 +193,7 @@ const buddha_words = [_]shop_layout.WordPin{
 // Trade goods: straight item records with zero class flags and a price.
 const trade_good_ids = [6]u8{ 100, 101, 160, 161, 162, 163 };
 
-const op_len_hw = @import("actor_script.zig").op_len_hw;
+const actor_script = @import("actor_script.zig");
 
 pub const Error = error{
     SourceDigestMismatch,
@@ -348,47 +348,16 @@ fn runeBindings(allocator: std.mem.Allocator, body: []const u8, layout: Layout) 
     return bindings;
 }
 
-const ScriptCommand = struct { op: u16, args: []const i16 };
+const ScriptCommand = actor_script.Op;
 
-/// `journey_battle.script_at`: the connected actor script at `offset`.
 fn scriptAt(allocator: std.mem.Allocator, body: []const u8, offset: usize) ![]ScriptCommand {
-    var commands: std.ArrayList(ScriptCommand) = .empty;
-    errdefer commands.deinit(allocator);
-    var cursor = offset;
-    for (0..512) |_| {
-        if (cursor + 2 > body.len) return error.ScriptOutsideSource;
-        const op = try readU16(body, cursor);
-        if (op <= 2) {
-            try commands.append(allocator, .{ .op = op, .args = &.{} });
-            return commands.toOwnedSlice(allocator);
-        }
-        if (op == 36) {
-            // A tail dispatch ends this contiguous stream.
-            if (cursor + 4 > body.len) return error.ScriptOutsideSource;
-            const arg = std.mem.readInt(i16, body[cursor + 2 ..][0..2], .little);
-            try commands.append(allocator, .{ .op = op, .args = try allocator.dupe(i16, &.{arg}) });
-            return commands.toOwnedSlice(allocator);
-        }
-        const length: usize = switch (op) {
-            42 => blk: {
-                if (cursor + 4 > body.len) return error.ScriptOutsideSource;
-                const count: i16 = std.mem.readInt(i16, body[cursor + 2 ..][0..2], .little);
-                if (count < 0) return error.NegativeInlineOperand;
-                break :blk @intCast(2 + count);
-            },
-            else => blk: {
-                if (op >= op_len_hw.len) return error.UnsupportedScriptOp;
-                break :blk (op_len_hw[op]) orelse return error.UnsupportedScriptOp;
-            },
-        };
-        if (cursor + 2 * length > body.len) return error.ScriptOutsideSource;
-        const args = try allocator.alloc(i16, length - 1);
-        for (args, 0..) |*arg, i| arg.* = std.mem.readInt(i16, body[cursor + 2 + 2 * i ..][0..2], .little);
-        try commands.append(allocator, .{ .op = op, .args = args });
-        if (op <= 1) return commands.toOwnedSlice(allocator);
-        cursor += 2 * length;
-    }
-    return error.UnterminatedScript;
+    return actor_script.decode(ScriptCommand, allocator, body, offset) catch |err| switch (err) {
+        error.ActorScriptOutsideSource, error.SourceShort => error.ScriptOutsideSource,
+        error.NegativeInlineOperandCount => error.NegativeInlineOperand,
+        error.UnsupportedActorScript => error.UnsupportedScriptOp,
+        error.UnterminatedActorScript => error.UnterminatedScript,
+        else => err,
+    };
 }
 
 fn expectScript(actual: []const ScriptCommand, expected: []const [3]i16) !void {

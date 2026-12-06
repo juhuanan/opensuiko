@@ -429,17 +429,15 @@ fn decodeScriptReferences(arena: std.mem.Allocator, data: []const u8, table: usi
                 cursor = target;
                 continue;
             }
-            const length: ?usize = if (op == 42) blk: {
-                const inline_count = try catalog.readI16(data, cursor + 2);
-                break :blk if (inline_count < 0) null else 2 + @as(usize, @intCast(inline_count));
-            } else if (op < actor_script.op_len_hw.len) blk: {
-                break :blk if (actor_script.op_len_hw[op]) |length| @as(usize, length) else null;
-            } else null;
-            const size = 2 * (length orelse return .{ .unsupported_control_flow = .{
-                .script_index = index,
-                .source_offset = cursor,
-                .opcode = @bitCast(op),
-            } });
+            const length = actor_script.halfwords(op, data, cursor) catch |err| switch (err) {
+                error.NegativeInlineOperandCount, error.UnsupportedActorScript => return .{ .unsupported_control_flow = .{
+                    .script_index = index,
+                    .source_offset = cursor,
+                    .opcode = @bitCast(op),
+                } },
+                else => return err,
+            };
+            const size = 2 * length;
             if (!hasBytes(data, cursor, size)) return error.TruncatedScript;
             if (op == 4) try animations.append(arena, try catalog.readI16(data, cursor + 2));
             cursor += size;

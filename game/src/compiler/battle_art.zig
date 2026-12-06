@@ -145,7 +145,6 @@ pub const SectionOpts = struct {
 };
 
 const readU16 = ps1_reader.readU16;
-const readI16 = ps1_reader.readI16;
 const readU32 = ps1_reader.readU32;
 
 fn ptr(data: []const u8, off: usize, base: u32) !usize {
@@ -401,10 +400,7 @@ pub fn decodeEnemyArtOpts(
         for ([2]usize{ 1, 4 }) |slot| {
             if (ptr(raw, atab_off + 4 * slot, base)) |p| {
                 if (scriptAt(allocator, raw, p)) |ops| {
-                    defer {
-                        for (ops) |o| allocator.free(o.args);
-                        allocator.free(ops);
-                    }
+                    defer actor_script.freeOps(allocator, ops);
                     for (ops) |op| {
                         if (op.op == 4 and op.args.len > 0 and op.args[0] >= 0) {
                             const aid: usize = @intCast(op.args[0]);
@@ -460,43 +456,11 @@ pub const ScriptOp = struct {
     args: []i16,
 };
 
-pub fn scriptAt(allocator: std.mem.Allocator, data: []const u8, start_cursor: usize) ![]ScriptOp {
-    if (start_cursor >= data.len) return error.ActorScriptOutsideSource;
-    var ops: std.ArrayList(ScriptOp) = .empty;
-    errdefer {
-        for (ops.items) |item| allocator.free(item.args);
-        ops.deinit(allocator);
-    }
-    var cursor = start_cursor;
-    for (0..512) |_| {
-        const op = try readU16(data, cursor);
-        if (op == 0 or op == 1 or op == 2) {
-            try ops.append(allocator, .{ .op = op, .args = try allocator.alloc(i16, 0) });
-            return ops.toOwnedSlice(allocator);
-        }
-        if (op == 36) {
-            const args = try allocator.alloc(i16, 1);
-            args[0] = try readI16(data, cursor + 2);
-            try ops.append(allocator, .{ .op = op, .args = args });
-            return ops.toOwnedSlice(allocator);
-        }
-        const length: usize = if (op == 42) blk: {
-            const cnt = try readI16(data, cursor + 2);
-            if (cnt < 0) return error.NegativeInlineOperandCount;
-            break :blk 2 + @as(usize, @intCast(cnt));
-        } else if (op < actor_script.op_len_hw.len) blk: {
-            break :blk actor_script.op_len_hw[op] orelse return error.UnsupportedActorScriptOp;
-        } else return error.UnsupportedActorScriptOp;
-
-        const args = try allocator.alloc(i16, length - 1);
-        errdefer allocator.free(args);
-        for (args, 0..) |*a, i| {
-            a.* = try readI16(data, cursor + 2 + i * 2);
-        }
-        try ops.append(allocator, .{ .op = op, .args = args });
-        cursor += 2 * length;
-    }
-    return error.UnterminatedActorScript;
+pub fn scriptAt(allocator: std.mem.Allocator, data: []const u8, start: usize) ![]ScriptOp {
+    return actor_script.decode(ScriptOp, allocator, data, start) catch |err| switch (err) {
+        error.UnsupportedActorScript => error.UnsupportedActorScriptOp,
+        else => err,
+    };
 }
 
 /// Party attack_schedule matching `export_battle_trial.attack_schedule`.
@@ -523,10 +487,7 @@ pub fn partyAttackSchedule(
     for ([2]usize{ 1, 4 }) |script_idx| {
         const cursor = try ptr(data, table + script_idx * 4, 0);
         const ops = try scriptAt(allocator, data, cursor);
-        defer {
-            for (ops) |o| allocator.free(o.args);
-            allocator.free(ops);
-        }
+        defer actor_script.freeOps(allocator, ops);
         var selected: usize = 0;
         for (ops) |s| {
             if (s.op == 0 or s.op == 1) break;
@@ -616,10 +577,7 @@ pub fn castTrack(
     atlas: *SpriteAtlas,
 ) !struct { frames: []TimedPoseFrame, impact: u32 } {
     const ops = try scriptAt(allocator, main_body, 0x8016C194 - main_base);
-    defer {
-        for (ops) |o| allocator.free(o.args);
-        allocator.free(ops);
-    }
+    defer actor_script.freeOps(allocator, ops);
     var frames: std.ArrayList(TimedPoseFrame) = .empty;
     errdefer frames.deinit(allocator);
     var packed_map = std.AutoHashMap(usize, PackedPose).init(allocator);
@@ -755,10 +713,7 @@ pub fn bonbonMotion(allocator: std.mem.Allocator, data: []const u8, rec_off: usi
     for ([2]usize{ 1, 4 }) |idx| {
         const cursor = try ptr(data, table + 4 * idx, base);
         const ops = try scriptAt(allocator, data, cursor);
-        defer {
-            for (ops) |o| allocator.free(o.args);
-            allocator.free(ops);
-        }
+        defer actor_script.freeOps(allocator, ops);
         for (ops) |s| {
             if (s.op == 23) {
                 const mode = s.args[0];
@@ -827,10 +782,7 @@ pub fn va2AttackSchedule(
     for ([2]usize{ 1, 4 }) |slot| {
         const cursor = try ptr(raw, atab_off + slot * 4, base);
         const ops = try scriptAt(allocator, raw, cursor);
-        defer {
-            for (ops) |o| allocator.free(o.args);
-            allocator.free(ops);
-        }
+        defer actor_script.freeOps(allocator, ops);
         var selected: usize = 0;
         var pending_ticks: u32 = 0;
         for (ops) |s| {
@@ -945,10 +897,7 @@ pub fn extractRouteEnemyAttack(
 
     const s1 = try ptr(raw, atab_off + 4, base);
     const ops = try scriptAt(allocator, raw, s1);
-    defer {
-        for (ops) |o| allocator.free(o.args);
-        allocator.free(ops);
-    }
+    defer actor_script.freeOps(allocator, ops);
     var selected: usize = 0;
     for (ops) |s| {
         if (s.op == 4 and s.args.len > 0 and s.args[0] >= 0) {
@@ -985,10 +934,7 @@ pub fn knockoutTicksAt(allocator: std.mem.Allocator, data: []const u8, table_off
     const cursor = try readU32(data, table_off + 7 * 4);
     if (cursor < base) return error.PointerBeforeBase;
     const ops = try scriptAt(allocator, data, @intCast(cursor - base));
-    defer {
-        for (ops) |o| allocator.free(o.args);
-        allocator.free(ops);
-    }
+    defer actor_script.freeOps(allocator, ops);
     var sum3: u32 = 0;
     var count30: u32 = 0;
     for (ops) |s| {
@@ -1007,10 +953,7 @@ pub fn enemyDodge(allocator: std.mem.Allocator, data: []const u8, table_off: usi
     const base: u32 = 0x80080000;
     const addr = try readU32(data, table_off + 12);
     const ops = try scriptAt(allocator, data, @intCast(addr - base));
-    defer {
-        for (ops) |o| allocator.free(o.args);
-        allocator.free(ops);
-    }
+    defer actor_script.freeOps(allocator, ops);
     // Expected layout matching `export_world_travel.enemy_dodge`: [1]=op4, [2]=op23(back), [9]=op3(ready), [10]=op23(retreat)
     const leapFrom = struct {
         fn build(args: []const i16) Leap {
