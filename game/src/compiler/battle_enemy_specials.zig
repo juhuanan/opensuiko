@@ -585,6 +585,38 @@ fn buildRabbit(
     });
 }
 
+const MeleeActorSource = struct {
+    id: []const u8,
+    table: usize,
+    section: usize,
+    base_animations: []const usize,
+    effects: []const ir.LocalEffect = &.{},
+    include_child_animations: bool = false,
+    animation_table_end: ?usize = null,
+};
+const RoleScript = struct { role: []const u8, off: usize };
+
+fn compileMeleeActor(
+    arena: std.mem.Allocator,
+    main_body: []const u8,
+    raw: []const u8,
+    lib: *ir.ActorLibrary,
+    source: MeleeActorSource,
+    scripts: []const RoleScript,
+) !void {
+    const prefix = try std.fmt.allocPrint(arena, "melee/{s}", .{source.id});
+    var selected: std.ArrayList(usize) = .empty;
+    try selected.appendSlice(arena, source.base_animations);
+    const roots = try arena.alloc(ir.RootScript, scripts.len);
+    for (scripts, roots) |script, *root| {
+        const id = try std.fmt.allocPrint(arena, "{s}/{s}", .{ prefix, script.role });
+        root.* = .{ .operations = try compileAndAddProgram(arena, raw, script.off, source.table, id, prefix, source.effects, source.id, lib, &selected, true) };
+    }
+    try compileAuxChildren(arena, main_body, raw, roots, prefix, @intCast(source.table + area_base), source.id, &.{}, lib, if (source.include_child_animations) &selected else null);
+    const resource = try ir.animationResource(arena, source.id, raw, selected.items, source.section, area_base, null, source.animation_table_end);
+    try lib.mergeResource(resource);
+}
+
 fn buildNinjaMaster(
     arena: std.mem.Allocator,
     main_body: []const u8,
@@ -596,30 +628,22 @@ fn buildNinjaMaster(
     const rec: usize = 0x20788;
     const tab = try ptrOff(raw_z, rec + 40);
     const sec = try ptrOff(raw_z, rec + 44);
-    const prefix = "melee/ninja_master";
-
-    var selected: std.ArrayList(usize) = .empty;
-    try selected.appendSlice(arena, &.{ 0, 1 });
-
-    const ops_list = [_]struct { key: []const u8, off: usize }{
-        .{ .key = "melee/ninja_master/ordinary/attack", .off = try ptrOff(raw_z, tab + 4) },
-        .{ .key = "melee/ninja_master/ordinary/hurt", .off = try ptrOff(raw_z, tab + 8) },
-        .{ .key = "melee/ninja_master/ordinary/return", .off = try ptrOff(raw_z, tab + 16) },
-        .{ .key = "melee/ninja_master/special/owner", .off = 0x207E8 },
-        .{ .key = "melee/ninja_master/special/recipient", .off = 0x208D4 },
-        .{ .key = "melee/ninja_master/special/return", .off = 0x20A9C },
-        .{ .key = "melee/ninja_master/defense/response", .off = try ptrOff(raw_z, tab + 12) },
-        .{ .key = "melee/ninja_master/defense/strike", .off = try ptrOff(raw_z, tab + 20) },
-    };
-    var roots: [8]ir.RootScript = undefined;
-    for (ops_list, 0..) |item, i| {
-        const ops = try compileAndAddProgram(arena, raw_z, item.off, tab, item.key, prefix, &.{}, "ninja_master", lib, &selected, true);
-        roots[i] = .{ .operations = ops };
-    }
-    try compileAuxChildren(arena, main_body, raw_z, &roots, prefix, @intCast(tab + area_base), "ninja_master", &.{}, lib, &selected);
-
-    const res = try ir.animationResource(arena, "ninja_master", raw_z, selected.items, sec, area_base, null, null);
-    try lib.mergeResource(res);
+    try compileMeleeActor(arena, main_body, raw_z, lib, .{
+        .id = "ninja_master",
+        .table = tab,
+        .section = sec,
+        .base_animations = &.{ 0, 1 },
+        .include_child_animations = true,
+    }, &.{
+        .{ .role = "ordinary/attack", .off = try ptrOff(raw_z, tab + 4) },
+        .{ .role = "ordinary/hurt", .off = try ptrOff(raw_z, tab + 8) },
+        .{ .role = "ordinary/return", .off = try ptrOff(raw_z, tab + 16) },
+        .{ .role = "special/owner", .off = 0x207E8 },
+        .{ .role = "special/recipient", .off = 0x208D4 },
+        .{ .role = "special/return", .off = 0x20A9C },
+        .{ .role = "defense/response", .off = try ptrOff(raw_z, tab + 12) },
+        .{ .role = "defense/strike", .off = try ptrOff(raw_z, tab + 20) },
+    });
 
     try lists.enemies.append(arena, .{ .id = "ninja_master", .counterable = false, .attack_program = null, .return_program = null });
     try lists.melee_enemies.append(arena, .{
@@ -656,29 +680,20 @@ fn buildDagon(
     const rec: usize = 0x1E420;
     const tab = try ptrOff(raw_g, rec + 40);
     const sec = try ptrOff(raw_g, rec + 44);
-    const prefix = "melee/dagon";
-    const eff = [_]ir.LocalEffect{.{ .mode = 2, .slot = 5, .id = "recipient_spin" }};
-
-    var selected: std.ArrayList(usize) = .empty;
-    try selected.appendSlice(arena, &.{ 0, 1, 3 });
-
-    const ops_list = [_]struct { key: []const u8, off: usize }{
-        .{ .key = "melee/dagon/ordinary/attack", .off = try ptrOff(raw_g, tab + 4) },
-        .{ .key = "melee/dagon/ordinary/hurt", .off = try ptrOff(raw_g, tab + 8) },
-        .{ .key = "melee/dagon/ordinary/return", .off = try ptrOff(raw_g, tab + 16) },
-        .{ .key = "melee/dagon/dodge/response", .off = try ptrOff(raw_g, tab + 12) },
-        .{ .key = "melee/dagon/special/owner", .off = 0x1E548 },
-        .{ .key = "melee/dagon/special/recipient", .off = 0x1E63C },
-    };
-    var roots: [6]ir.RootScript = undefined;
-    for (ops_list, 0..) |item, i| {
-        const ops = try compileAndAddProgram(arena, raw_g, item.off, tab, item.key, prefix, &eff, "dagon", lib, &selected, true);
-        roots[i] = .{ .operations = ops };
-    }
-    try compileAuxChildren(arena, main_body, raw_g, &roots, prefix, @intCast(tab + area_base), "dagon", &.{}, lib, null);
-
-    const res = try ir.animationResource(arena, "dagon", raw_g, selected.items, sec, area_base, null, null);
-    try lib.mergeResource(res);
+    try compileMeleeActor(arena, main_body, raw_g, lib, .{
+        .id = "dagon",
+        .table = tab,
+        .section = sec,
+        .base_animations = &.{ 0, 1, 3 },
+        .effects = &.{.{ .mode = 2, .slot = 5, .id = "recipient_spin" }},
+    }, &.{
+        .{ .role = "ordinary/attack", .off = try ptrOff(raw_g, tab + 4) },
+        .{ .role = "ordinary/hurt", .off = try ptrOff(raw_g, tab + 8) },
+        .{ .role = "ordinary/return", .off = try ptrOff(raw_g, tab + 16) },
+        .{ .role = "dodge/response", .off = try ptrOff(raw_g, tab + 12) },
+        .{ .role = "special/owner", .off = 0x1E548 },
+        .{ .role = "special/recipient", .off = 0x1E63C },
+    });
 
     try lists.enemies.append(arena, .{
         .id = "dagon",
@@ -716,27 +731,18 @@ fn buildWhipWolf(
     const rec: usize = 0x1EC7C;
     const tab = try ptrOff(raw_e, rec + 40);
     const sec = try ptrOff(raw_e, rec + 44);
-    const prefix = "melee/whip_wolf";
-
-    var selected: std.ArrayList(usize) = .empty;
-    try selected.appendSlice(arena, &.{ 0, 1, 3 });
-
-    const ops_list = [_]struct { key: []const u8, off: usize }{
-        .{ .key = "melee/whip_wolf/attack", .off = try ptrOff(raw_e, tab + 4) },
-        .{ .key = "melee/whip_wolf/hurt", .off = try ptrOff(raw_e, tab + 8) },
-        .{ .key = "melee/whip_wolf/return", .off = try ptrOff(raw_e, tab + 16) },
-        .{ .key = "melee/whip_wolf/dodge", .off = try ptrOff(raw_e, tab + 12) },
-        .{ .key = "melee/whip_wolf/order", .off = 0x1ED74 },
-    };
-    var roots: [5]ir.RootScript = undefined;
-    for (ops_list, 0..) |item, i| {
-        const ops = try compileAndAddProgram(arena, raw_e, item.off, tab, item.key, prefix, &.{}, "whip_wolf", lib, &selected, true);
-        roots[i] = .{ .operations = ops };
-    }
-    try compileAuxChildren(arena, main_body, raw_e, &roots, prefix, @intCast(tab + area_base), "whip_wolf", &.{}, lib, null);
-
-    const res = try ir.animationResource(arena, "whip_wolf", raw_e, selected.items, sec, area_base, null, null);
-    try lib.mergeResource(res);
+    try compileMeleeActor(arena, main_body, raw_e, lib, .{
+        .id = "whip_wolf",
+        .table = tab,
+        .section = sec,
+        .base_animations = &.{ 0, 1, 3 },
+    }, &.{
+        .{ .role = "attack", .off = try ptrOff(raw_e, tab + 4) },
+        .{ .role = "hurt", .off = try ptrOff(raw_e, tab + 8) },
+        .{ .role = "return", .off = try ptrOff(raw_e, tab + 16) },
+        .{ .role = "dodge", .off = try ptrOff(raw_e, tab + 12) },
+        .{ .role = "order", .off = 0x1ED74 },
+    });
 
     try lists.enemies.append(arena, .{ .id = "whip_wolf", .counterable = false, .attack_program = null, .return_program = null });
     try lists.melee_enemies.append(arena, .{
@@ -770,29 +776,20 @@ fn buildHollyFairy(
     const rec: usize = 0x207E0;
     const tab = try ptrOff(raw_d, rec + 40);
     const sec = try ptrOff(raw_d, rec + 44);
-    const prefix = "melee/holly_fairy";
-
-    var selected: std.ArrayList(usize) = .empty;
-    try selected.appendSlice(arena, &.{ 0, 1, 3 });
-
-    const ops_list = [_]struct { key: []const u8, off: usize }{
-        .{ .key = "melee/holly_fairy/idle", .off = try ptrOff(raw_d, tab) },
-        .{ .key = "melee/holly_fairy/attack", .off = try ptrOff(raw_d, tab + 4) },
-        .{ .key = "melee/holly_fairy/hurt", .off = try ptrOff(raw_d, tab + 8) },
-        .{ .key = "melee/holly_fairy/parry_response", .off = try ptrOff(raw_d, tab + 12) },
-        .{ .key = "melee/holly_fairy/return", .off = try ptrOff(raw_d, tab + 16) },
-        .{ .key = "melee/holly_fairy/parry_strike", .off = try ptrOff(raw_d, tab + 20) },
-        .{ .key = "melee/holly_fairy/wave_owner", .off = 0x20938 },
-    };
-    var roots: [7]ir.RootScript = undefined;
-    for (ops_list, 0..) |item, i| {
-        const ops = try compileAndAddProgram(arena, raw_d, item.off, tab, item.key, prefix, &.{}, "holly_fairy", lib, &selected, true);
-        roots[i] = .{ .operations = ops };
-    }
-    try compileAuxChildren(arena, main_body, raw_d, &roots, prefix, @intCast(tab + area_base), "holly_fairy", &.{}, lib, null);
-
-    const res = try ir.animationResource(arena, "holly_fairy", raw_d, selected.items, sec, area_base, null, null);
-    try lib.mergeResource(res);
+    try compileMeleeActor(arena, main_body, raw_d, lib, .{
+        .id = "holly_fairy",
+        .table = tab,
+        .section = sec,
+        .base_animations = &.{ 0, 1, 3 },
+    }, &.{
+        .{ .role = "idle", .off = try ptrOff(raw_d, tab) },
+        .{ .role = "attack", .off = try ptrOff(raw_d, tab + 4) },
+        .{ .role = "hurt", .off = try ptrOff(raw_d, tab + 8) },
+        .{ .role = "parry_response", .off = try ptrOff(raw_d, tab + 12) },
+        .{ .role = "return", .off = try ptrOff(raw_d, tab + 16) },
+        .{ .role = "parry_strike", .off = try ptrOff(raw_d, tab + 20) },
+        .{ .role = "wave_owner", .off = 0x20938 },
+    });
 
     try lists.enemies.append(arena, .{
         .id = "holly_fairy",
@@ -1077,29 +1074,21 @@ fn buildRegional(
     {
         const tab: usize = 0x24384;
         const sec: usize = 0x24894;
-        const prefix = "melee/creeper";
-        var selected: std.ArrayList(usize) = .empty;
-        try selected.appendSlice(arena, &.{ 0, 1 });
-
-        const ops_list = [_]struct { key: []const u8, off: usize }{
-            .{ .key = "melee/creeper/attack", .off = try ptrOff(raw_d, tab + 4) },
-            .{ .key = "melee/creeper/hurt", .off = try ptrOff(raw_d, tab + 8) },
-            .{ .key = "melee/creeper/dodge", .off = try ptrOff(raw_d, tab + 12) },
-            .{ .key = "melee/creeper/return", .off = try ptrOff(raw_d, tab + 16) },
-            .{ .key = "melee/creeper/special", .off = 0x2447C },
-            .{ .key = "melee/creeper/special_hurt", .off = 0x24578 },
-            .{ .key = "melee/creeper/special_return", .off = 0x24598 },
-        };
-        var roots: [7]ir.RootScript = undefined;
-        for (ops_list, 0..) |item, i| {
-            const ops = try compileAndAddProgram(arena, raw_d, item.off, tab, item.key, prefix, &.{}, "creeper", lib, &selected, true);
-            roots[i] = .{ .operations = ops };
-        }
-        try compileAuxChildren(arena, main_body, raw_d, &roots, prefix, @intCast(tab + area_base), "creeper", &.{}, lib, null);
-
-        const extent_d = try ptrOff(raw_d, sec + 8);
-        const res = try ir.animationResource(arena, "creeper", raw_d, selected.items, sec, area_base, null, extent_d);
-        try lib.mergeResource(res);
+        try compileMeleeActor(arena, main_body, raw_d, lib, .{
+            .id = "creeper",
+            .table = tab,
+            .section = sec,
+            .base_animations = &.{ 0, 1 },
+            .animation_table_end = try ptrOff(raw_d, sec + 8),
+        }, &.{
+            .{ .role = "attack", .off = try ptrOff(raw_d, tab + 4) },
+            .{ .role = "hurt", .off = try ptrOff(raw_d, tab + 8) },
+            .{ .role = "dodge", .off = try ptrOff(raw_d, tab + 12) },
+            .{ .role = "return", .off = try ptrOff(raw_d, tab + 16) },
+            .{ .role = "special", .off = 0x2447C },
+            .{ .role = "special_hurt", .off = 0x24578 },
+            .{ .role = "special_return", .off = 0x24598 },
+        });
 
         try lists.enemies.append(arena, .{
             .id = "creeper",
@@ -1221,27 +1210,20 @@ fn buildRegional(
 
     for (mirage_specs, 0..) |ms, mi| {
         const prefix = try std.fmt.allocPrint(arena, "melee/{s}", .{ms.id});
-        var selected: std.ArrayList(usize) = .empty;
-        try selected.appendSlice(arena, &.{ 0, 1 });
-
-        const role_defs = [_]struct { role: []const u8, off: usize }{
+        try compileMeleeActor(arena, main_body, ms.raw, lib, .{
+            .id = ms.id,
+            .table = ms.tab,
+            .section = ms.sec,
+            .base_animations = &.{ 0, 1 },
+            .effects = &mirage_eff,
+        }, &.{
             .{ .role = "attack", .off = try ptrOff(ms.raw, ms.tab + 4) },
             .{ .role = "hurt", .off = try ptrOff(ms.raw, ms.tab + 8) },
             .{ .role = "dodge", .off = try ptrOff(ms.raw, ms.tab + 12) },
             .{ .role = "return", .off = try ptrOff(ms.raw, ms.tab + 16) },
             .{ .role = "special", .off = ms.special_off },
             .{ .role = "special_hurt", .off = ms.special_hurt_off },
-        };
-        var roots: [6]ir.RootScript = undefined;
-        for (role_defs, 0..) |rd, ri| {
-            const pname = try std.fmt.allocPrint(arena, "{s}/{s}", .{ prefix, rd.role });
-            const ops = try compileAndAddProgram(arena, ms.raw, rd.off, ms.tab, pname, prefix, &mirage_eff, ms.id, lib, &selected, true);
-            roots[ri] = .{ .operations = ops };
-        }
-        try compileAuxChildren(arena, main_body, ms.raw, &roots, prefix, @intCast(ms.tab + area_base), ms.id, &.{}, lib, null);
-
-        const res = try ir.animationResource(arena, ms.id, ms.raw, selected.items, ms.sec, area_base, null, null);
-        try lib.mergeResource(res);
+        });
 
         const atk_p = try std.fmt.allocPrint(arena, "{s}/attack", .{prefix});
         const hrt_p = try std.fmt.allocPrint(arena, "{s}/hurt", .{prefix});
