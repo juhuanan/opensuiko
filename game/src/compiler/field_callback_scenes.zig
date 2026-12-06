@@ -62,8 +62,6 @@ pub const Scene = enum {
     kirov_battle,
     kirov_departure,
     manor_rune,
-    manor_ted_join,
-    manor_party_join,
     manor_ted_choice,
     manor_reposition,
     manor_departure,
@@ -197,8 +195,6 @@ pub fn identify(raw: []const u8) ?Scene {
     if (matches(raw, &.{ 9, 0xCC, 4, 8, 0, 10 }, 0x115, "f22ca005429755d498a5895e8ce9d0bed75c769d6a810bc4a9cf9b40db64f26e")) return .kirov_departure;
     for ([_]struct { prefix: []const u8, len: usize, digest: []const u8, scene: Scene }{
         .{ .prefix = &.{ 0x32, 1, 2, 2, 0, 0, 5, 0x33 }, .len = 0x325, .digest = "1c279ea993616684a279fc27450f08d2ed8dc3f2dd343fd5449cb7c200769de3", .scene = .manor_rune },
-        .{ .prefix = &.{ 6, 1, 4, 1, 6, 0x0B, 4 }, .len = 0x57, .digest = "6934c1481047954f170255e5da160446fbf61fe64e153876c9c43c5bc4d2afde", .scene = .manor_ted_join },
-        .{ .prefix = &.{ 9, 1, 0x20, 0x0B, 1, 0x12, 0, 6 }, .len = 0x9B, .digest = "4b57edb4be08db1fd1be6c413f611bafaf8fc6597baa161904372eb0656c114f", .scene = .manor_party_join },
         .{ .prefix = &.{ 0x41, 0x50, 0x10, 23, 36, 0x11, 0x80, 2 }, .len = 0x180, .digest = "e25fd7decbfdcb110855f36bba058d57453c6ae66702d8b41bfddef674e2e940", .scene = .manor_ted_choice },
         .{ .prefix = &.{ 0x0A, 10, 0x17, 4, 0x12, 1, 108 }, .len = 0xC5, .digest = "b62acc00e7d67fa633855467f299b3645e058306a847271db997449321354a04", .scene = .manor_reposition },
         .{ .prefix = &.{ 0x10, 23, 36, 0x0A, 10, 0x17, 5 }, .len = 0x1F4, .digest = "b05735af4fe7eba6c6dce30b381dfd9c387e4d639decc1629fec600abdffc6bb", .scene = .manor_departure },

@@ -220,6 +220,9 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const scene_raw = data[graph.instructions[0].row.pc..];
     const town = TownScene.identify(scene_raw, motion != null, graph.hasInstruction(0x49, &.{0x9F}));
     const callback_scene = if (motion) |ctx| ctx.callback_scene else null;
+    const rejoin_choreography = callback_scene == null and graph.hasInstruction(0x41, &.{0x96}) and for (graph.instructions) |inst| {
+        if (inst.row.op == 0x3C and inst.row.operands.len == 1 and graph.hasInstruction(0x12, &.{ 0, inst.row.operands[0] })) break true;
+    } else false;
     const scenery_cycle = sceneryCycle(graph);
     const ordinary_dialogue = callback_scene == null and story_scenes.dialogueOrWarp(graph);
     const actor_side = motion != null and motion.?.interaction and for (graph.instructions) |instruction| {
@@ -768,6 +771,8 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         // indices already maps this PC to the next emitted command, including
         // when a branch lands on presentation that produces no VM instruction.
         if (scenery_cycle and (row.op == 0x30 or row.op == 0x31 or row.op == 0x0F or row.op == 0x40)) continue;
+        if (rejoin_choreography and (choreography.reviewedMotion(row, .{}) or
+            (row.op == 6 and args.len == 4 and args[0] == 1 and args[2] <= 3))) continue;
         if (callback_scene) |scene| if (callback_scenes.sourceOnly(scene, instruction)) continue;
         if (exits.galleryExitPrefix(scene_raw) and (row.op == 0x32 or row.op == 0x33) and !is_target) continue;
         if ((hall_depart or hall_arrival) and !is_target and switch (row.op) {
@@ -1790,19 +1795,8 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                         (row.op == 0x48 and args.len == 1 and (args[0] == 2 or args[0] == 4 or args[0] == 16))))) return error.UnsupportedScript;
             },
             0x3C => {
-                if (args.len == 1 and (callback_scene == .manor_ted_join and args[0] == 108 or
-                    callback_scene == .manor_party_join and (args[0] == 6 or args[0] == 1)))
-                {
-                    const member = if (args[0] == 108) "ted" else try partyMember(room_graph.party_ids, args[0]);
-                    try appendPartyChange(allocator, &cmds, .party_join, member);
-                    continue;
-                }
-                if (!room_graph.has(.mansion_reunion) or args.len != 1 or is_target) return error.UnsupportedScript;
-                const member: []const u8 = switch (args[0]) {
-                    108 => "ted",
-                    2 => "gremio",
-                    else => return error.UnsupportedScript,
-                };
+                if (args.len != 1) return error.UnsupportedScript;
+                const member = if (args[0] == 108) "ted" else try partyMember(room_graph.party_ids, args[0]);
                 try appendPartyChange(allocator, &cmds, .party_join, member);
             },
             0x26, 0x2C, 0x4D => {
