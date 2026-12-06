@@ -950,12 +950,14 @@ pub fn knockoutTicksAt(allocator: std.mem.Allocator, data: []const u8, table_off
     return sum3 + count30;
 }
 
-pub fn enemyDodge(allocator: std.mem.Allocator, data: []const u8, table_off: usize) !struct {
+pub const Dodge = struct {
     animation: i16,
     back: Leap,
     ready_wait: i16,
     retreat: Leap,
-} {
+};
+
+pub fn enemyDodge(allocator: std.mem.Allocator, data: []const u8, table_off: usize) !Dodge {
     const base: u32 = 0x80080000;
     const addr = try readU32(data, table_off + 12);
     const ops = try scriptAt(allocator, data, @intCast(addr - base));

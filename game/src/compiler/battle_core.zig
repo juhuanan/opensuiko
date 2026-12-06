@@ -176,13 +176,6 @@ const Affinities = struct {
     wind: Affinity,
 };
 
-const DodgeInfo = struct {
-    animation: i16,
-    back: battle_art.Leap,
-    ready_wait: i16,
-    retreat: battle_art.Leap,
-};
-
 const EnemyProfile = struct {
     id: []const u8,
     name: []const u8,
@@ -206,7 +199,7 @@ const EnemyProfile = struct {
     drops: ?[3]DropEntry = null,
     knockout_ticks: ?u32 = null,
     effect_offset: ?[2]i16 = null,
-    dodge: ?DodgeInfo = null,
+    dodge: ?battle_art.Dodge = null,
 };
 
 const SceneryEntry = struct {
@@ -514,6 +507,14 @@ const world_data_files = [_]struct { letter: u8, id: []const u8, path: []const u
 };
 
 const LocalMapEntry = struct { local: u8, id: []const u8 };
+
+fn recipientMap(comptime area: u8, comptime later_only: bool) []const LocalMapEntry {
+    comptime var entries: []const LocalMapEntry = &.{};
+    inline for (battle_combat.recipient_order) |enemy| {
+        if (enemy.region == area and (!later_only or enemy.is_later)) entries = entries ++ .{LocalMapEntry{ .local = enemy.native_id, .id = enemy.id }};
+    }
+    return entries;
+}
 
 const EncounterBatchSpec = struct {
     area_path: []const u8,
@@ -1208,122 +1209,59 @@ fn compileBattleToDir(
         try recordEnemy(arena, &enemies_list, &enemy_by_id, prof);
     }
 
-    // 3b. LATER_ENEMIES (indices 5..14)
-    const later_enemies = [_]struct { reg: u8, path: []const u8, lid: u8, id: []const u8 }{
-        .{ .reg = 'b', .path = "DATA/02_AREA.B/B_DATA.BIN", .lid = 2, .id = "flying_squirrel" },
-        .{ .reg = 'b', .path = "DATA/02_AREA.B/B_DATA.BIN", .lid = 4, .id = "roc" },
-        .{ .reg = 'd', .path = "DATA/07_AREA.D/D_DATA.BIN", .lid = 2, .id = "mad_ivy" },
-        .{ .reg = 'e', .path = "DATA/08_AREA.E/E_DATA.BIN", .lid = 3, .id = "hell_hound" },
-        .{ .reg = 'e', .path = "DATA/08_AREA.E/E_DATA.BIN", .lid = 4, .id = "grave_master" },
-        .{ .reg = 'f', .path = "DATA/09_AREA.F/F_DATA.BIN", .lid = 1, .id = "ivy" },
-        .{ .reg = 'g', .path = "DATA/10_AREA.G/G_DATA.BIN", .lid = 2, .id = "grizzly_bear" },
-        .{ .reg = 'h', .path = "DATA/11_AREA.H/H_DATA.BIN", .lid = 1, .id = "rabbit_bird" },
-        .{ .reg = 'z', .path = "DATA/15_AREA.Z/Z_DATA.BIN", .lid = 2, .id = "simurgh" },
-        .{ .reg = 'z', .path = "DATA/15_AREA.Z/Z_DATA.BIN", .lid = 3, .id = "orc" },
+    // The exported profile order also determines actor atlas packing.
+    for (battle_combat.recipient_order) |enemy| {
+        if (!enemy.is_later) continue;
+        const source = try files.areaEnemy(enemy.region, enemy.native_id);
+        const profile = try buildRegularEnemy(arena, source.data, area_base, source.record, enemy.id, .front_first, .source_melee, null, &drop_table, &actor_atlas, .{ .trim_name = false });
+        try recordEnemy(arena, &enemies_list, &enemy_by_id, profile);
+    }
+
+    const ActorEnemy = struct {
+        region: u8,
+        native_id: u8,
+        id: []const u8,
+        action: ActionPolicy,
+        target: TargetPolicy = .front_first,
+        identified: bool = true,
+        effect_offset: bool = true,
+        axis_aligned: bool = true,
+        dodge: bool = false,
     };
-    for (later_enemies) |spec| {
-        const w_data = try files.get(spec.path);
-        const w_dir = try battle_ground.areaDirectory(w_data, area_base);
-        const rec_off = try battle_ground.ptr(w_data, w_dir.enemy_table + 4 * @as(usize, spec.lid), area_base);
-        const prof = try buildRegularEnemy(
-            arena,
-            w_data,
-            area_base,
-            rec_off,
-            spec.id,
-            .front_first,
-            .source_melee,
-            null,
-            &drop_table,
-            &actor_atlas,
-            .{ .trim_name = false },
-        );
-        // LATER_ENEMIES have empty attack in Phase 2A (`action_policy: "source_melee"` -> buildRegularEnemy leaves attack empty!)
-        try recordEnemy(arena, &enemies_list, &enemy_by_id, prof);
-    }
-
-    // 3c. Area C Kobolds + Strong Arm (15..18)
-    const c_data = try files.get("DATA/06_AREA.C/C_DATA.BIN");
-    const c_dir = try battle_ground.areaDirectory(c_data, area_base);
-    for ([4]struct { lid: u8, id: []const u8, apol: ActionPolicy, has_dodge: bool }{
-        .{ .lid = 2, .id = "kobold_type_2", .apol = .source_projectile, .has_dodge = true },
-        .{ .lid = 1, .id = "kobold_type_1", .apol = .source_melee, .has_dodge = false },
-        .{ .lid = 3, .id = "kobold_type_3", .apol = .source_magic, .has_dodge = false },
-        .{ .lid = 4, .id = "strong_arm", .apol = .source_melee, .has_dodge = false },
-    }) |spec| {
-        const rec_off = try battle_ground.ptr(c_data, c_dir.enemy_table + 4 * @as(usize, spec.lid), area_base);
-        var prof = try buildRegularEnemy(
-            arena,
-            c_data,
-            area_base,
-            rec_off,
-            spec.id,
-            .front_first,
-            spec.apol,
-            null,
-            &drop_table,
-            &actor_atlas,
-            .{
-                .force_single_idle = true,
-                .include_identified = false,
-                .extra_knockout_from_table = true,
-                .axis_aligned = true,
-                .trim_name = false,
-            },
-        );
-        if (spec.has_dodge) {
-            const atab_off: usize = @intCast(readU32(c_data, rec_off + 40) - area_base);
-            const dg = try battle_art.enemyDodge(arena, c_data, atab_off);
-            prof.dodge = .{
-                .animation = dg.animation,
-                .back = dg.back,
-                .ready_wait = dg.ready_wait,
-                .retreat = dg.retreat,
-            };
+    const actor_enemies = [_]ActorEnemy{
+        .{ .region = 'c', .native_id = 2, .id = "kobold_type_2", .action = .source_projectile, .identified = false, .effect_offset = false, .dodge = true },
+        .{ .region = 'c', .native_id = 1, .id = "kobold_type_1", .action = .source_melee, .identified = false, .effect_offset = false },
+        .{ .region = 'c', .native_id = 3, .id = "kobold_type_3", .action = .source_magic, .identified = false, .effect_offset = false },
+        .{ .region = 'c', .native_id = 4, .id = "strong_arm", .action = .source_melee, .identified = false, .effect_offset = false },
+        .{ .region = 'b', .native_id = 3, .id = "beast_commander", .action = .source_commander, .identified = false, .effect_offset = false, .axis_aligned = false },
+        .{ .region = 'b', .native_id = 1, .id = "killer_rabbit", .action = .source_rabbit, .identified = false },
+        .{ .region = 'z', .native_id = 1, .id = "ninja_master", .action = .source_ninja },
+        .{ .region = 'g', .native_id = 1, .id = "dagon", .action = .source_dagon, .axis_aligned = false },
+        .{ .region = 'e', .native_id = 1, .id = "whip_wolf", .action = .source_whip_wolf, .target = .any_row },
+        .{ .region = 'd', .native_id = 1, .id = "holly_fairy", .action = .source_holly_fairy },
+        .{ .region = 'e', .native_id = 2, .id = "sorcerer", .action = .source_sorcerer, .axis_aligned = false },
+        .{ .region = 'g', .native_id = 3, .id = "siren", .action = .source_siren },
+        .{ .region = 'h', .native_id = 3, .id = "earth_golem", .action = .source_earth_golem },
+        .{ .region = 'd', .native_id = 3, .id = "creeper", .action = .source_creeper },
+        .{ .region = 'f', .native_id = 2, .id = "shadow_man", .action = .source_shadow_man, .axis_aligned = false },
+        .{ .region = 'f', .native_id = 3, .id = "mirage_f", .action = .source_mirage_f, .target = .any_row },
+        .{ .region = 'h', .native_id = 2, .id = "mirage_h", .action = .source_mirage_h, .target = .any_row },
+    };
+    for (actor_enemies) |enemy| {
+        const source = try files.areaEnemy(enemy.region, enemy.native_id);
+        var profile = try buildRegularEnemy(arena, source.data, area_base, source.record, enemy.id, enemy.target, enemy.action, null, &drop_table, &actor_atlas, .{
+            .force_single_idle = true,
+            .extra_knockout_from_table = true,
+            .include_identified = enemy.identified,
+            .effect_offset_from_rec = enemy.effect_offset,
+            .axis_aligned = enemy.axis_aligned,
+            .trim_name = false,
+        });
+        if (enemy.dodge) {
+            const table = try battle_ground.ptr(source.data, source.record + 40, area_base);
+            profile.dodge = try battle_art.enemyDodge(arena, source.data, table);
         }
-        try recordEnemy(arena, &enemies_list, &enemy_by_id, prof);
-    }
-
-    // 3d. Special actor enemies (19..31)
-    for ([13]struct { path: []const u8, lid: u8, id: []const u8, tpol: TargetPolicy, apol: ActionPolicy, identified: bool, cmd_null: bool, rab_null: bool, eff_off: bool, axis: bool }{
-        .{ .path = "DATA/02_AREA.B/B_DATA.BIN", .lid = 3, .id = "beast_commander", .tpol = .front_first, .apol = .source_commander, .identified = false, .cmd_null = true, .rab_null = false, .eff_off = false, .axis = false },
-        .{ .path = "DATA/02_AREA.B/B_DATA.BIN", .lid = 1, .id = "killer_rabbit", .tpol = .front_first, .apol = .source_rabbit, .identified = false, .cmd_null = false, .rab_null = true, .eff_off = true, .axis = true },
-        .{ .path = "DATA/15_AREA.Z/Z_DATA.BIN", .lid = 1, .id = "ninja_master", .tpol = .front_first, .apol = .source_ninja, .identified = true, .cmd_null = false, .rab_null = false, .eff_off = true, .axis = true },
-        .{ .path = "DATA/10_AREA.G/G_DATA.BIN", .lid = 1, .id = "dagon", .tpol = .front_first, .apol = .source_dagon, .identified = true, .cmd_null = false, .rab_null = false, .eff_off = true, .axis = false },
-        .{ .path = "DATA/08_AREA.E/E_DATA.BIN", .lid = 1, .id = "whip_wolf", .tpol = .any_row, .apol = .source_whip_wolf, .identified = true, .cmd_null = false, .rab_null = false, .eff_off = true, .axis = true },
-        .{ .path = "DATA/07_AREA.D/D_DATA.BIN", .lid = 1, .id = "holly_fairy", .tpol = .front_first, .apol = .source_holly_fairy, .identified = true, .cmd_null = false, .rab_null = false, .eff_off = true, .axis = true },
-        .{ .path = "DATA/08_AREA.E/E_DATA.BIN", .lid = 2, .id = "sorcerer", .tpol = .front_first, .apol = .source_sorcerer, .identified = true, .cmd_null = false, .rab_null = false, .eff_off = true, .axis = false },
-        .{ .path = "DATA/10_AREA.G/G_DATA.BIN", .lid = 3, .id = "siren", .tpol = .front_first, .apol = .source_siren, .identified = true, .cmd_null = false, .rab_null = false, .eff_off = true, .axis = true },
-        .{ .path = "DATA/11_AREA.H/H_DATA.BIN", .lid = 3, .id = "earth_golem", .tpol = .front_first, .apol = .source_earth_golem, .identified = true, .cmd_null = false, .rab_null = false, .eff_off = true, .axis = true },
-        .{ .path = "DATA/07_AREA.D/D_DATA.BIN", .lid = 3, .id = "creeper", .tpol = .front_first, .apol = .source_creeper, .identified = true, .cmd_null = false, .rab_null = false, .eff_off = true, .axis = true },
-        .{ .path = "DATA/09_AREA.F/F_DATA.BIN", .lid = 2, .id = "shadow_man", .tpol = .front_first, .apol = .source_shadow_man, .identified = true, .cmd_null = false, .rab_null = false, .eff_off = true, .axis = false },
-        .{ .path = "DATA/09_AREA.F/F_DATA.BIN", .lid = 3, .id = "mirage_f", .tpol = .any_row, .apol = .source_mirage_f, .identified = true, .cmd_null = false, .rab_null = false, .eff_off = true, .axis = true },
-        .{ .path = "DATA/11_AREA.H/H_DATA.BIN", .lid = 2, .id = "mirage_h", .tpol = .any_row, .apol = .source_mirage_h, .identified = true, .cmd_null = false, .rab_null = false, .eff_off = true, .axis = true },
-    }) |spec| {
-        const w_data = try files.get(spec.path);
-        const w_dir = try battle_ground.areaDirectory(w_data, area_base);
-        const rec_off = try battle_ground.ptr(w_data, w_dir.enemy_table + 4 * @as(usize, spec.lid), area_base);
-        const prof = try buildRegularEnemy(
-            arena,
-            w_data,
-            area_base,
-            rec_off,
-            spec.id,
-            spec.tpol,
-            spec.apol,
-            null,
-            &drop_table,
-            &actor_atlas,
-            .{
-                .force_single_idle = true,
-                .include_identified = spec.identified,
-                .extra_knockout_from_table = true,
-                .effect_offset_from_rec = spec.eff_off,
-                .axis_aligned = spec.axis,
-                .trim_name = false,
-            },
-        );
-        try recordEnemy(arena, &enemies_list, &enemy_by_id, prof);
+        try recordEnemy(arena, &enemies_list, &enemy_by_id, profile);
     }
 
     // 3e. VA2 Imperial Soldiers (32..34)
@@ -1879,41 +1817,33 @@ fn compileBattleToDir(
     // 5c. remaining Area A (3,4,6,7,8,9)
     try addWorldEncounters.run(arena, &files, "DATA/01_AREA.A/A_DATA.BIN", &a_map_all, "area_a_", "world_a", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
 
-    // 5d. LATER_ENEMIES world formations (`append_later_enemies` with initial supported set)
-    const b_map = [_]LocalMapEntry{ .{ .local = 1, .id = "killer_rabbit" }, .{ .local = 2, .id = "flying_squirrel" }, .{ .local = 3, .id = "beast_commander" }, .{ .local = 4, .id = "roc" } };
-    const c_map = [_]LocalMapEntry{ .{ .local = 1, .id = "kobold_type_1" }, .{ .local = 2, .id = "kobold_type_2" }, .{ .local = 3, .id = "kobold_type_3" }, .{ .local = 4, .id = "strong_arm" } };
-    const d_map_later = [_]LocalMapEntry{.{ .local = 2, .id = "mad_ivy" }};
-    const e_map_later = [_]LocalMapEntry{ .{ .local = 3, .id = "hell_hound" }, .{ .local = 4, .id = "grave_master" } };
-    const f_map_later = [_]LocalMapEntry{.{ .local = 1, .id = "ivy" }};
-    const g_map_later = [_]LocalMapEntry{.{ .local = 2, .id = "grizzly_bear" }};
-    const h_map_later = [_]LocalMapEntry{.{ .local = 1, .id = "rabbit_bird" }};
-    const z_map_later = [_]LocalMapEntry{ .{ .local = 2, .id = "simurgh" }, .{ .local = 3, .id = "orc" } };
+    // Emit the ordinary formations first. Later passes admit formations as their
+    // actor profiles become available, preserving the exported encounter order.
+    inline for ("bdefghz") |area| {
+        const local_map = comptime recipientMap(area, true);
+        try addWorldEncounters.run(arena, &files, battle_combat.areaDataPath(area), local_map, "area_" ++ .{area} ++ "_", "world_" ++ .{area}, null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
+    }
+    const c_map = comptime recipientMap('c', false);
+    try addWorldEncounters.run(arena, &files, battle_combat.areaDataPath('c'), c_map, "world_c_encounter_", "world_c", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, true, "Region C encounter ", true, 6);
+    const b_map = comptime recipientMap('b', false);
+    try addWorldEncounters.run(arena, &files, battle_combat.areaDataPath('b'), b_map, "area_b_", "world_b", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, true, "Region B encounter ", true, 6);
 
-    try addWorldEncounters.run(arena, &files, "DATA/02_AREA.B/B_DATA.BIN", &[_]LocalMapEntry{ .{ .local = 2, .id = "flying_squirrel" }, .{ .local = 4, .id = "roc" } }, "area_b_", "world_b", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/07_AREA.D/D_DATA.BIN", &d_map_later, "area_d_", "world_d", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/08_AREA.E/E_DATA.BIN", &e_map_later, "area_e_", "world_e", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/09_AREA.F/F_DATA.BIN", &f_map_later, "area_f_", "world_f", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/10_AREA.G/G_DATA.BIN", &g_map_later, "area_g_", "world_g", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/11_AREA.H/H_DATA.BIN", &h_map_later, "area_h_", "world_h", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/15_AREA.Z/Z_DATA.BIN", &z_map_later, "area_z_", "world_z", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-
-    // 5e. world_c_encounter_1..8
-    try addWorldEncounters.run(arena, &files, "DATA/06_AREA.C/C_DATA.BIN", &c_map, "world_c_encounter_", "world_c", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, true, "Region C encounter ", true, 6);
-
-    // 5f. area_b_1,5,7,8 (Beast Commander and Killer Rabbit)
-    try addWorldEncounters.run(arena, &files, "DATA/02_AREA.B/B_DATA.BIN", &b_map, "area_b_", "world_b", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, true, "Region B encounter ", true, 6);
-
-    // 5g. Incremental remaining world formations (`ninja`, `dagon`, `whip_wolf`, `holly_fairy`, `area_magic`, `regional`)
-    try addWorldEncounters.run(arena, &files, "DATA/15_AREA.Z/Z_DATA.BIN", &[_]LocalMapEntry{ .{ .local = 1, .id = "ninja_master" }, .{ .local = 2, .id = "simurgh" }, .{ .local = 3, .id = "orc" } }, "area_z_", "world_z", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/10_AREA.G/G_DATA.BIN", &[_]LocalMapEntry{ .{ .local = 1, .id = "dagon" }, .{ .local = 2, .id = "grizzly_bear" } }, "area_g_", "world_g", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/08_AREA.E/E_DATA.BIN", &[_]LocalMapEntry{ .{ .local = 1, .id = "whip_wolf" }, .{ .local = 3, .id = "hell_hound" }, .{ .local = 4, .id = "grave_master" } }, "area_e_", "world_e", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/07_AREA.D/D_DATA.BIN", &[_]LocalMapEntry{ .{ .local = 1, .id = "holly_fairy" }, .{ .local = 2, .id = "mad_ivy" } }, "area_d_", "world_d", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/08_AREA.E/E_DATA.BIN", &[_]LocalMapEntry{ .{ .local = 1, .id = "whip_wolf" }, .{ .local = 2, .id = "sorcerer" }, .{ .local = 3, .id = "hell_hound" }, .{ .local = 4, .id = "grave_master" } }, "area_e_", "world_e", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/10_AREA.G/G_DATA.BIN", &[_]LocalMapEntry{ .{ .local = 1, .id = "dagon" }, .{ .local = 2, .id = "grizzly_bear" }, .{ .local = 3, .id = "siren" } }, "area_g_", "world_g", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/11_AREA.H/H_DATA.BIN", &[_]LocalMapEntry{ .{ .local = 1, .id = "rabbit_bird" }, .{ .local = 3, .id = "earth_golem" } }, "area_h_", "world_h", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/07_AREA.D/D_DATA.BIN", &[_]LocalMapEntry{ .{ .local = 1, .id = "holly_fairy" }, .{ .local = 2, .id = "mad_ivy" }, .{ .local = 3, .id = "creeper" } }, "area_d_", "world_d", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/09_AREA.F/F_DATA.BIN", &[_]LocalMapEntry{ .{ .local = 1, .id = "ivy" }, .{ .local = 2, .id = "shadow_man" }, .{ .local = 3, .id = "mirage_f" } }, "area_f_", "world_f", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
-    try addWorldEncounters.run(arena, &files, "DATA/11_AREA.H/H_DATA.BIN", &[_]LocalMapEntry{ .{ .local = 1, .id = "rabbit_bird" }, .{ .local = 2, .id = "mirage_h" }, .{ .local = 3, .id = "earth_golem" } }, "area_h_", "world_h", null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
+    for (actor_enemies, 0..) |enemy, index| {
+        const area = enemy.region;
+        if (area == 'b' or area == 'c') continue;
+        if (index + 1 < actor_enemies.len and actor_enemies[index + 1].region == area) continue;
+        var map: std.ArrayList(LocalMapEntry) = .empty;
+        defer map.deinit(arena);
+        for (battle_combat.recipient_order) |ordinary| {
+            if (ordinary.region == area) try map.append(arena, .{ .local = ordinary.native_id, .id = ordinary.id });
+        }
+        for (actor_enemies[0 .. index + 1]) |available| {
+            if (available.region == area) try map.append(arena, .{ .local = available.native_id, .id = available.id });
+        }
+        const prefix = try std.fmt.allocPrint(arena, "area_{c}_", .{area});
+        const battlefield = try std.fmt.allocPrint(arena, "world_{c}", .{area});
+        try addWorldEncounters.run(arena, &files, battle_combat.areaDataPath(area), map.items, prefix, battlefield, null, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids, false, null, true, 6);
+    }
 
     // 5h. va2_s0_e11
     {

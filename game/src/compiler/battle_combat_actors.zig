@@ -226,7 +226,6 @@ pub const Phase2b1Packet = struct {
 
 const EnemySpec = struct {
     region: u8,
-    area_path: []const u8,
     native_id: u8,
     id: []const u8,
     is_later: bool,
@@ -238,6 +237,13 @@ pub const DiscFileCache = struct {
     image: *disc.Image,
     entries: []const catalog.CatalogEntry,
     map: std.StringHashMap([]const u8),
+
+    pub fn areaEnemy(self: *DiscFileCache, region: u8, native_id: u8) !struct { data: []const u8, record: usize } {
+        const raw = try self.get(areaDataPath(region));
+        const directory = try battle_ground.areaDirectory(raw, area_base);
+        const record = try battle_ground.ptr(raw, directory.enemy_table + 4 * @as(usize, native_id), area_base);
+        return .{ .data = raw, .record = record };
+    }
 
     pub fn init(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry) DiscFileCache {
         return .{
@@ -285,20 +291,7 @@ const readU16 = ps1_reader.u16Le;
 const readU32 = ps1_reader.u32Le;
 const readI32 = ps1_reader.i32Le;
 
-const later_enemies_meta = [_]struct { reg: u8, native: u8, id: []const u8 }{
-    .{ .reg = 'b', .native = 2, .id = "flying_squirrel" },
-    .{ .reg = 'b', .native = 4, .id = "roc" },
-    .{ .reg = 'd', .native = 2, .id = "mad_ivy" },
-    .{ .reg = 'f', .native = 1, .id = "ivy" },
-    .{ .reg = 'e', .native = 3, .id = "hell_hound" },
-    .{ .reg = 'e', .native = 4, .id = "grave_master" },
-    .{ .reg = 'g', .native = 2, .id = "grizzly_bear" },
-    .{ .reg = 'h', .native = 1, .id = "rabbit_bird" },
-    .{ .reg = 'z', .native = 2, .id = "simurgh" },
-    .{ .reg = 'z', .native = 3, .id = "orc" },
-};
-
-fn areaDataPath(reg: u8) []const u8 {
+pub fn areaDataPath(reg: u8) []const u8 {
     return switch (reg) {
         'a' => "DATA/01_AREA.A/A_DATA.BIN",
         'b' => "DATA/02_AREA.B/B_DATA.BIN",
@@ -315,31 +308,31 @@ fn areaDataPath(reg: u8) []const u8 {
 
 /// Ordered enemy list matching `export_physical_runes.recipient_resources(include_later=True)`:
 /// A(1..5), B(1..4), C(1..4), D(2), E(3,4), F(1), G(2), H(1), Z(2,3).
-const recipient_order = [_]EnemySpec{
-    .{ .region = 'a', .area_path = "DATA/01_AREA.A/A_DATA.BIN", .native_id = 1, .id = "bonbon", .is_later = false },
-    .{ .region = 'a', .area_path = "DATA/01_AREA.A/A_DATA.BIN", .native_id = 2, .id = "mosquito", .is_later = false },
-    .{ .region = 'a', .area_path = "DATA/01_AREA.A/A_DATA.BIN", .native_id = 3, .id = "crow", .is_later = false },
-    .{ .region = 'a', .area_path = "DATA/01_AREA.A/A_DATA.BIN", .native_id = 4, .id = "wild_boar", .is_later = false },
-    .{ .region = 'a', .area_path = "DATA/01_AREA.A/A_DATA.BIN", .native_id = 5, .id = "red_soldier_ant", .is_later = false },
+pub const recipient_order = [_]EnemySpec{
+    .{ .region = 'a', .native_id = 1, .id = "bonbon", .is_later = false },
+    .{ .region = 'a', .native_id = 2, .id = "mosquito", .is_later = false },
+    .{ .region = 'a', .native_id = 3, .id = "crow", .is_later = false },
+    .{ .region = 'a', .native_id = 4, .id = "wild_boar", .is_later = false },
+    .{ .region = 'a', .native_id = 5, .id = "red_soldier_ant", .is_later = false },
 
-    .{ .region = 'b', .area_path = "DATA/02_AREA.B/B_DATA.BIN", .native_id = 1, .id = "killer_rabbit", .is_later = false },
-    .{ .region = 'b', .area_path = "DATA/02_AREA.B/B_DATA.BIN", .native_id = 2, .id = "flying_squirrel", .is_later = true },
-    .{ .region = 'b', .area_path = "DATA/02_AREA.B/B_DATA.BIN", .native_id = 3, .id = "beast_commander", .is_later = false },
-    .{ .region = 'b', .area_path = "DATA/02_AREA.B/B_DATA.BIN", .native_id = 4, .id = "roc", .is_later = true },
+    .{ .region = 'b', .native_id = 1, .id = "killer_rabbit", .is_later = false },
+    .{ .region = 'b', .native_id = 2, .id = "flying_squirrel", .is_later = true },
+    .{ .region = 'b', .native_id = 3, .id = "beast_commander", .is_later = false },
+    .{ .region = 'b', .native_id = 4, .id = "roc", .is_later = true },
 
-    .{ .region = 'c', .area_path = "DATA/06_AREA.C/C_DATA.BIN", .native_id = 1, .id = "kobold_type_1", .is_later = false },
-    .{ .region = 'c', .area_path = "DATA/06_AREA.C/C_DATA.BIN", .native_id = 2, .id = "kobold_type_2", .is_later = false },
-    .{ .region = 'c', .area_path = "DATA/06_AREA.C/C_DATA.BIN", .native_id = 3, .id = "kobold_type_3", .is_later = false },
-    .{ .region = 'c', .area_path = "DATA/06_AREA.C/C_DATA.BIN", .native_id = 4, .id = "strong_arm", .is_later = false },
+    .{ .region = 'c', .native_id = 1, .id = "kobold_type_1", .is_later = false },
+    .{ .region = 'c', .native_id = 2, .id = "kobold_type_2", .is_later = false },
+    .{ .region = 'c', .native_id = 3, .id = "kobold_type_3", .is_later = false },
+    .{ .region = 'c', .native_id = 4, .id = "strong_arm", .is_later = false },
 
-    .{ .region = 'd', .area_path = "DATA/07_AREA.D/D_DATA.BIN", .native_id = 2, .id = "mad_ivy", .is_later = true },
-    .{ .region = 'e', .area_path = "DATA/08_AREA.E/E_DATA.BIN", .native_id = 3, .id = "hell_hound", .is_later = true },
-    .{ .region = 'e', .area_path = "DATA/08_AREA.E/E_DATA.BIN", .native_id = 4, .id = "grave_master", .is_later = true },
-    .{ .region = 'f', .area_path = "DATA/09_AREA.F/F_DATA.BIN", .native_id = 1, .id = "ivy", .is_later = true },
-    .{ .region = 'g', .area_path = "DATA/10_AREA.G/G_DATA.BIN", .native_id = 2, .id = "grizzly_bear", .is_later = true },
-    .{ .region = 'h', .area_path = "DATA/11_AREA.H/H_DATA.BIN", .native_id = 1, .id = "rabbit_bird", .is_later = true },
-    .{ .region = 'z', .area_path = "DATA/15_AREA.Z/Z_DATA.BIN", .native_id = 2, .id = "simurgh", .is_later = true },
-    .{ .region = 'z', .area_path = "DATA/15_AREA.Z/Z_DATA.BIN", .native_id = 3, .id = "orc", .is_later = true },
+    .{ .region = 'd', .native_id = 2, .id = "mad_ivy", .is_later = true },
+    .{ .region = 'e', .native_id = 3, .id = "hell_hound", .is_later = true },
+    .{ .region = 'e', .native_id = 4, .id = "grave_master", .is_later = true },
+    .{ .region = 'f', .native_id = 1, .id = "ivy", .is_later = true },
+    .{ .region = 'g', .native_id = 2, .id = "grizzly_bear", .is_later = true },
+    .{ .region = 'h', .native_id = 1, .id = "rabbit_bird", .is_later = true },
+    .{ .region = 'z', .native_id = 2, .id = "simurgh", .is_later = true },
+    .{ .region = 'z', .native_id = 3, .id = "orc", .is_later = true },
 };
 
 const ResolvedEnemy = struct {
@@ -359,9 +352,9 @@ const ResolvedEnemy = struct {
 fn resolveRecipientEnemies(allocator: std.mem.Allocator, files: *DiscFileCache) ![]const ResolvedEnemy {
     var list = try allocator.alloc(ResolvedEnemy, recipient_order.len);
     for (recipient_order, 0..) |spec, i| {
-        const raw = try files.get(spec.area_path);
-        const dir = try battle_ground.areaDirectory(raw, area_base);
-        const record_off = try battle_ground.ptr(raw, dir.enemy_table + 4 * @as(usize, spec.native_id), area_base);
+        const source = try files.areaEnemy(spec.region, spec.native_id);
+        const raw = source.data;
+        const record_off = source.record;
         const section_off = try battle_ground.ptr(raw, record_off + 44, area_base);
         var ate: ?usize = null;
         if (std.mem.eql(u8, spec.id, "rabbit_bird")) {
@@ -812,7 +805,7 @@ fn buildCounterActors(
     for (RocklandPatrol.ids, try RocklandPatrol.records(room), 1..) |id, record, local_id| {
         if (readU16(room, record + 0x26) & 3 == 0) continue;
         try reaction_enemies.append(arena, .{
-            .spec = .{ .id = id, .region = 'a', .area_path = RocklandPatrol.path, .native_id = @intCast(local_id), .is_later = false },
+            .spec = .{ .id = id, .region = 'a', .native_id = @intCast(local_id), .is_later = false },
             .raw = room,
             .base = RocklandPatrol.base,
             .record_off = record,
