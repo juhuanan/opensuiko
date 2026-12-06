@@ -149,9 +149,7 @@ fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag
         );
 
     const found_content_schema = try manifestField(root, "content_schema", .string, diag);
-    for (table.supported_content_schemas) |candidate| {
-        if (std.mem.eql(u8, candidate, found_content_schema)) break;
-    } else {
+    if (!validation.containsString(table.supported_content_schemas, found_content_schema)) {
         const supported = try std.mem.join(arena, ", ", table.supported_content_schemas);
         return diag.fail(
             .content_schema_unsupported,
@@ -325,30 +323,12 @@ fn readFile(
     };
 }
 
-fn parseJson(allocator: std.mem.Allocator, bytes: []const u8, code: Code, subject: []const u8, diag: *Diagnostic) !std.json.Parsed(std.json.Value) {
-    return std.json.parseFromSlice(std.json.Value, allocator, bytes, .{
-        .allocate = .alloc_always,
-        .max_value_len = bytes.len,
-    }) catch |err|
-        return diag.fail(code, subject, "not valid JSON ({s})", .{@errorName(err)}, resource_hint);
-}
-
-fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
-    if (needle.len == 0) return true;
-    if (haystack.len < needle.len) return false;
-    var index: usize = 0;
-    while (index + needle.len <= haystack.len) : (index += 1) {
-        if (std.ascii.eqlIgnoreCase(haystack[index .. index + needle.len], needle)) return true;
-    }
-    return false;
-}
-
 fn checkNotice(bytes: []const u8, subject: []const u8, diag: *Diagnostic) !void {
     if (!std.unicode.utf8ValidateSlice(bytes))
         return diag.fail(.notice_invalid, subject, "notice is not valid UTF-8 text", .{}, "restore the package notice from game/assets/package_host/NOTICE.txt");
     const required = [_][]const u8{ "Konami", "private", "provenance" };
     for (required) |token| {
-        if (!containsIgnoreCase(bytes, token))
+        if (std.ascii.findIgnoreCase(bytes, token) == null)
             return diag.fail(
                 .notice_invalid,
                 subject,
@@ -359,13 +339,7 @@ fn checkNotice(bytes: []const u8, subject: []const u8, diag: *Diagnostic) !void 
     }
 }
 
-fn checkProvenance(allocator: std.mem.Allocator, bytes: []const u8, subject: []const u8, diag: *Diagnostic) !void {
-    const parsed = try parseJson(allocator, bytes, .provenance_invalid, subject, diag);
-    defer parsed.deinit();
-    const object = switch (parsed.value) {
-        .object => |value| value,
-        else => return diag.fail(.provenance_invalid, subject, "provenance document must be a JSON object", .{}, resource_hint),
-    };
+fn checkProvenance(object: std.json.ObjectMap, subject: []const u8, diag: *Diagnostic) !void {
     const document_schema = object.get("schema") orelse
         return diag.fail(.provenance_invalid, subject, "provenance document has no schema", .{}, resource_hint);
     switch (document_schema) {
@@ -429,35 +403,33 @@ fn checkResource(
     diag: *Diagnostic,
 ) !void {
     switch (spec.check) {
-        .json_schema => {
-            const parsed = try parseJson(backing, bytes, .resource_format_invalid, resource.path, diag);
+        .json_schema, .json_object, .provenance => {
+            const code: Code = if (spec.check == .provenance) .provenance_invalid else .resource_format_invalid;
+            const parsed = std.json.parseFromSlice(std.json.Value, backing, bytes, .{
+                .allocate = .alloc_if_needed,
+                .max_value_len = bytes.len,
+            }) catch |err| return diag.fail(code, resource.path, "not valid JSON ({s})", .{@errorName(err)}, resource_hint);
             defer parsed.deinit();
-            const object = switch (parsed.value) {
-                .object => |value| value,
-                else => return diag.fail(.resource_format_invalid, resource.path, "content document must be a JSON object", .{}, resource_hint),
-            };
+            if (parsed.value != .object) {
+                const description: []const u8 = switch (spec.check) {
+                    .json_schema => "content document",
+                    .provenance => "provenance document",
+                    else => "document",
+                };
+                return diag.fail(code, resource.path, "{s} must be a JSON object", .{description}, resource_hint);
+            }
+            const object = parsed.value.object;
+            if (spec.check == .json_object) return;
+            if (spec.check == .provenance) return checkProvenance(object, resource.path, diag);
             const found = object.get("schema") orelse
                 return diag.fail(.resource_schema_mismatch, resource.path, "content document has no schema", .{}, resource_hint);
             const actual = switch (found) {
                 .string => |value| value,
                 else => return diag.fail(.resource_schema_mismatch, resource.path, "content document schema must be a string", .{}, resource_hint),
             };
-            var supported = false;
-            for (spec.schemas) |candidate| {
-                if (std.mem.eql(u8, candidate, actual)) supported = true;
-            }
-            if (!supported) {
-                var list_buffer: [1024]u8 = undefined;
-                var list_length: usize = 0;
-                for (spec.schemas, 0..) |candidate, index| {
-                    if (index != 0) {
-                        list_buffer[list_length..][0..2].* = ", ".*;
-                        list_length += 2;
-                    }
-                    @memcpy(list_buffer[list_length..][0..candidate.len], candidate);
-                    list_length += candidate.len;
-                }
-                const list = list_buffer[0..list_length];
+            if (!validation.containsString(spec.schemas, actual)) {
+                const list = try std.mem.join(backing, ", ", spec.schemas);
+                defer backing.free(list);
                 return diag.fail(
                     .resource_schema_mismatch,
                     resource.path,
@@ -465,14 +437,6 @@ fn checkResource(
                     .{ actual, list },
                     "rebuild the content package with a matching exporter, or run a runtime that supports this content schema",
                 );
-            }
-        },
-        .json_object => {
-            const parsed = try parseJson(backing, bytes, .resource_format_invalid, resource.path, diag);
-            defer parsed.deinit();
-            switch (parsed.value) {
-                .object => {},
-                else => return diag.fail(.resource_format_invalid, resource.path, "document must be a JSON object", .{}, resource_hint),
             }
         },
         .png => {
@@ -485,7 +449,6 @@ fn checkResource(
                 return diag.fail(.resource_format_invalid, resource.path, "file is not a RIFF/WAVE audio stream", .{}, "reinstall the audio candidate from the qualified content package");
         },
         .notice => try checkNotice(bytes, resource.path, diag),
-        .provenance => try checkProvenance(backing, bytes, resource.path, diag),
     }
 }
 

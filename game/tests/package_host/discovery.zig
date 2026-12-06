@@ -233,60 +233,44 @@ test "same-size tampering is caught by the SHA-256 check" {
     try expectCode(root, .resource_hash_mismatch);
 }
 
-test "a content document with the wrong schema version is rejected before the loader" {
-    var temp = std.testing.tmpDir(.{});
-    defer temp.cleanup();
-    const files = [_]Fixture{
-        .{ .path = "room.json", .id = "room", .bytes = "{\"schema\":\"suikoden-room/1\"}" },
-        .{ .path = "journey.json", .id = "journey", .bytes = journey_text },
-        .{ .path = "battle/trial.json", .id = "battle_trial", .bytes = trial_text },
-        .{ .path = "atlas.png", .id = "atlas", .bytes = png },
-        .{ .path = "battle/actors.png", .id = "battle_actors", .bytes = png },
-        .{ .path = "battle/floor.png", .id = "battle_floor", .bytes = png },
-        .{ .path = "provenance.json", .id = "provenance", .bytes = room_provenance },
-        .{ .path = "battle/provenance.json", .id = "battle_provenance", .bytes = battle_provenance },
-        .{ .path = "NOTICE.txt", .id = "notice", .bytes = notice_text },
-    };
-    try install(temp.dir, &files, .{});
-    const root = try tempRoot(&temp);
-    defer allocator.free(root);
-    try expectCode(root, .resource_schema_mismatch);
+test "JSON resources reject missing schemas and non-object roots with the resource-specific code" {
+    const optional = Fixture{ .path = "opening/provenance.json", .id = "opening_provenance", .bytes = "{}" };
+    const Case = struct { id: []const u8, bytes: []const u8, code: discovery_mod.Code };
+    for ([_]Case{
+        .{ .id = "room", .bytes = "{\"schema\":\"suikoden-room/1\"}", .code = .resource_schema_mismatch },
+        .{ .id = "room", .bytes = "{}", .code = .resource_schema_mismatch },
+        .{ .id = "room", .bytes = "[]", .code = .resource_format_invalid },
+        .{ .id = "provenance", .bytes = "[]", .code = .provenance_invalid },
+        .{ .id = "opening_provenance", .bytes = "[]", .code = .resource_format_invalid },
+    }) |case| {
+        var temp = std.testing.tmpDir(.{});
+        defer temp.cleanup();
+        var files = required ++ [_]Fixture{optional};
+        for (&files) |*file| {
+            if (std.mem.eql(u8, file.id, case.id)) file.bytes = case.bytes;
+        }
+        try install(temp.dir, &files, .{});
+        const root = try tempRoot(&temp);
+        defer allocator.free(root);
+        try expectCode(root, case.code);
+    }
 }
 
-test "a package with an older content schema is rejected with the supported schema" {
-    var temp = std.testing.tmpDir(.{});
-    defer temp.cleanup();
-    try install(temp.dir, &required, .{ .content_schema = "suikoden-journey/9" });
-    const root = try tempRoot(&temp);
-    defer allocator.free(root);
-    try expectCode(root, .content_schema_unsupported);
-}
-
-test "a future package format is rejected without guessing" {
-    var temp = std.testing.tmpDir(.{});
-    defer temp.cleanup();
-    try install(temp.dir, &required, .{ .format_version = 2 });
-    const root = try tempRoot(&temp);
-    defer allocator.free(root);
-    try expectCode(root, .format_version_unsupported);
-}
-
-test "an unknown manifest schema is rejected" {
-    var temp = std.testing.tmpDir(.{});
-    defer temp.cleanup();
-    try install(temp.dir, &required, .{ .schema = "suikoden-content-package/9" });
-    const root = try tempRoot(&temp);
-    defer allocator.free(root);
-    try expectCode(root, .manifest_schema_unsupported);
-}
-
-test "a non-candidate package status is rejected" {
-    var temp = std.testing.tmpDir(.{});
-    defer temp.cleanup();
-    try install(temp.dir, &required, .{ .status = "reviewed" });
-    const root = try tempRoot(&temp);
-    defer allocator.free(root);
-    try expectCode(root, .package_status_unsupported);
+test "unsupported package versions, schema and status have distinct rejection codes" {
+    const Case = struct { variant: Variant, code: discovery_mod.Code };
+    for ([_]Case{
+        .{ .variant = .{ .content_schema = "suikoden-journey/9" }, .code = .content_schema_unsupported },
+        .{ .variant = .{ .format_version = 2 }, .code = .format_version_unsupported },
+        .{ .variant = .{ .schema = "suikoden-content-package/9" }, .code = .manifest_schema_unsupported },
+        .{ .variant = .{ .status = "reviewed" }, .code = .package_status_unsupported },
+    }) |case| {
+        var temp = std.testing.tmpDir(.{});
+        defer temp.cleanup();
+        try install(temp.dir, &required, case.variant);
+        const root = try tempRoot(&temp);
+        defer allocator.free(root);
+        try expectCode(root, case.code);
+    }
 }
 
 test "malformed and oversized manifests are rejected" {
