@@ -10,6 +10,61 @@ pub const main_base = items.main_base;
 pub const sin_cos_table_va: u32 = 0x801725BC;
 pub const base_cam_block_va: u32 = 0x8016B878;
 
+pub const SpellHelper = enum(u32) {
+    graphics = 0x801233B4,
+    fan = 0x8011D548,
+    column = 0x801208A0,
+    band = 0x80121C1C,
+    strip = 0x80125958,
+    wash = 0x8011CF4C,
+};
+
+pub const HelperCalls = struct {
+    records: []const source.RecordItem,
+    helper: SpellHelper,
+
+    pub fn next(self: *HelperCalls) ?*const source.RecordItem {
+        while (self.records.len != 0) {
+            const record = &self.records[0];
+            self.records = self.records[1..];
+            if (record.event.call.target == @backingInt(self.helper)) return record;
+        }
+        return null;
+    }
+
+    pub fn first(self: HelperCalls) ?*const source.RecordItem {
+        var calls = self;
+        return calls.next();
+    }
+
+    pub fn only(self: HelperCalls) ?*const source.RecordItem {
+        var calls = self;
+        const record = calls.next() orelse return null;
+        return if (calls.next() == null) record else null;
+    }
+};
+
+pub fn callsTo(records: []const source.RecordItem, helper: SpellHelper) HelperCalls {
+    return .{ .records = records, .helper = helper };
+}
+
+pub fn hasAnimations(records: []const source.RecordItem, animations: []const i32) bool {
+    var calls = callsTo(records, .graphics);
+    for (animations) |animation| {
+        const record = calls.next() orelse return false;
+        if (record.event.call.args[1] != .int_lit or record.event.call.args[1].int_lit != animation) return false;
+    }
+    return calls.next() == null;
+}
+
+pub fn stackColor(arena: std.mem.Allocator, analysis: source.Analysis, site: u32, offset: i32) ![3]u16 {
+    var color: [3]u16 = undefined;
+    for (&color, 0..) |*channel, index| {
+        channel.* = @intCast(try source.stackConstant(arena, analysis, site, offset + 4 * @as(i32, @intCast(index))));
+    }
+    return color;
+}
+
 pub const SpellInput = struct {
     native: u8, // 1..33
     initializer: u32,

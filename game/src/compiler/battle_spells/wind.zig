@@ -44,12 +44,8 @@ pub fn stormAndShreddingProgram(spell: *source.SpellSource, in: fx.SpellInput) !
     const arena = spell.arena;
     const image = spell.image;
     const init_a = try spell.initializerAnalysis(.cut_backedges);
-    var has_strip = false;
-    var n_gfx: usize = 0;
-    for (try init_a.collectEvents(arena, .call)) |cl| {
-        if (cl.event.call.target == 0x80125958) has_strip = true else if (cl.event.call.target == 0x801233B4) n_gfx += 1;
-    }
-    if (!has_strip or n_gfx != 1) return null;
+    const icalls = try init_a.collectEvents(arena, .call);
+    if (fx.callsTo(icalls, .strip).first() == null or fx.callsTo(icalls, .graphics).only() == null) return null;
 
     const res = try spell.analyze();
     const rows = try windRows(arena, image, res.facts);
@@ -202,13 +198,8 @@ pub fn healingTrailProgram(spell: *source.SpellSource, in: fx.SpellInput) !?asse
     const arena = spell.arena;
     const image = spell.image;
     const init_a = try spell.initializerAnalysis(.cut_backedges);
-    var gfxs: [3]i32 = undefined;
-    var ng: usize = 0;
-    for (try init_a.collectEvents(arena, .call)) |cl| if (cl.event.call.target == 0x801233B4) {
-        if (ng < 3) gfxs[ng] = cl.event.call.args[1].int_lit;
-        ng += 1;
-    };
-    if (ng != 2 or gfxs[0] != 0 or gfxs[1] != 1) return null;
+    const icalls = try init_a.collectEvents(arena, .call);
+    if (!fx.hasAnimations(icalls, &.{ 0, 1 })) return null;
 
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});

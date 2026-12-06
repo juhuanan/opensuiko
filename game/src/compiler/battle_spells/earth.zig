@@ -14,17 +14,7 @@ pub fn scheduledColumnsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?
     const image = spell.image;
     const init_a = try spell.initializerAnalysis(.full);
     const icalls = try init_a.collectEvents(arena, .call);
-    var anims: [4]i32 = undefined;
-    var ng: usize = 0;
-    var has_fan = false;
-    var has_col = false;
-    for (icalls) |cl| {
-        if (cl.event.call.target == 0x801233B4) {
-            if (ng < 4) anims[ng] = cl.event.call.args[1].int_lit;
-            ng += 1;
-        } else if (cl.event.call.target == 0x8011D548) has_fan = true else if (cl.event.call.target == 0x801208A0) has_col = true;
-    }
-    if (ng != 2 or anims[0] != 0 or anims[1] != 4 or !has_fan or !has_col) return null;
+    if (!fx.hasAnimations(icalls, &.{ 0, 4 }) or fx.callsTo(icalls, .fan).first() == null or fx.callsTo(icalls, .column).first() == null) return null;
 
     const res = try spell.analyze();
     const phases = res.facts.phases;
@@ -157,16 +147,7 @@ pub fn risingColumnProgram(spell: *source.SpellSource, in: fx.SpellInput) !?asse
     const image = spell.image;
     const init_a = try spell.initializerAnalysis(.full);
     const icalls = try init_a.collectEvents(arena, .call);
-    var anims: [4]i32 = undefined;
-    var ng: usize = 0;
-    var has_col = false;
-    for (icalls) |cl| {
-        if (cl.event.call.target == 0x801233B4) {
-            if (ng < 4) anims[ng] = cl.event.call.args[1].int_lit;
-            ng += 1;
-        } else if (cl.event.call.target == 0x801208A0) has_col = true;
-    }
-    if (ng != 3 or anims[0] != 0 or anims[1] != 3 or anims[2] != 6 or !has_col) return null;
+    if (!fx.hasAnimations(icalls, &.{ 0, 3, 6 }) or fx.callsTo(icalls, .column).first() == null) return null;
 
     const res = try spell.analyze();
     const phases = res.facts.phases;

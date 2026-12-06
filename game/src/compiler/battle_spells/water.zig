@@ -14,47 +14,33 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     const image = spell.image;
     const init_a = try spell.initializerAnalysis(.full);
     const icalls = try init_a.collectEvents(arena, .call);
-    var gfx_pcs: [4]struct { pc: u32, anim: i32 } = undefined;
-    var ng: usize = 0;
-    var fan_site: ?u32 = null;
-    var fan_args: [4]source.Value = undefined;
-    var n_fan: usize = 0;
-    var col_site: ?u32 = null;
-    var n_col: usize = 0;
-    var shape_args: [4]source.Value = undefined;
-    var n_shape: usize = 0;
-    var wash_site: ?u32 = null;
-    var wash_mode: i32 = 0;
+    var graphics = fx.callsTo(icalls, .graphics);
+    const caster_call = graphics.next() orelse return null;
+    const second = graphics.next() orelse return null;
+    if (caster_call.event.call.args[1] != .int_lit or caster_call.event.call.args[1].int_lit != 0 or
+        second.event.call.args[1] != .int_lit) return null;
+    const rainfall = second.event.call.args[1].int_lit == 8;
+    const orb_call = if (rainfall) graphics.next() orelse return null else second;
+    if (orb_call.event.call.args[1] != .int_lit or orb_call.event.call.args[1].int_lit != 3 or graphics.next() != null) return null;
 
-    for (icalls) |cl| {
-        const tgt = cl.event.call.target;
-        if (tgt == 0x801233B4) {
-            if (ng < 4) gfx_pcs[ng] = .{ .pc = cl.pc, .anim = cl.event.call.args[1].int_lit };
-            ng += 1;
-        } else if (tgt == 0x8011D548) {
-            fan_site = cl.pc;
-            fan_args = cl.event.call.args;
-            n_fan += 1;
-        } else if (tgt == 0x801208A0) {
-            col_site = cl.pc;
-            n_col += 1;
-        } else if (tgt == 0x80120888) {
-            shape_args = cl.event.call.args;
-            n_shape += 1;
-        } else if (tgt == 0x8011CF4C and (cl.event.call.args[0].int_lit == 1 or cl.event.call.args[0].int_lit == 2)) {
-            wash_site = cl.pc;
-            wash_mode = cl.event.call.args[0].int_lit;
-        }
+    const fan_call = fx.callsTo(icalls, .fan).only() orelse return null;
+    const column_call = fx.callsTo(icalls, .column).only() orelse return null;
+    var shape_call: ?*const source.RecordItem = null;
+    var wash_call: ?*const source.RecordItem = null;
+    for (icalls) |*record| {
+        const call = record.event.call;
+        if (call.target == 0x80120888) shape_call = record;
+        if (call.target == @backingInt(fx.SpellHelper.wash) and call.args[0] == .int_lit and
+            (call.args[0].int_lit == 1 or call.args[0].int_lit == 2)) wash_call = record;
     }
-    const is_std = ng == 2 and gfx_pcs[0].anim == 0 and gfx_pcs[1].anim == 3;
-    const rainfall = ng == 3 and gfx_pcs[0].anim == 0 and gfx_pcs[1].anim == 8 and gfx_pcs[2].anim == 3;
-    if (n_fan != 1 or n_col != 1 or (!is_std and !rainfall)) return null;
+    const shape_args = (shape_call orelse return null).event.call.args;
+    const wash_source = wash_call orelse return null;
 
     const res = try spell.analyze();
     const facts = res.facts;
     const analysis = res.analysis;
     const root = source.Value{ .global_addr = facts.state_global };
-    const ctor = gfx_pcs[ng - 1].pc;
+    const ctor = orb_call.pc;
     const d1 = try source.constructors(arena, image, facts, .{ .party_count = 1 });
     const d2 = try source.constructors(arena, image, facts, .{ .party_count = 2 });
     var c1: usize = 0;
@@ -88,10 +74,10 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     try owners.append(arena, root);
     for (ist) |st| if (source.Value.eql(st.event.store.dest, root)) try owners.append(arena, st.event.store.value);
 
-    const wash_handle = source.Value{ .call = .{ .target = 0x8011CF4C, .pc = wash_site.? } };
+    const wash_handle = source.Value{ .call = .{ .target = 0x8011CF4C, .pc = wash_source.pc } };
     var wash_off: i32 = 0;
     var col_owner_off: i32 = 0;
-    const col_handle = source.Value{ .call = .{ .target = 0x801208A0, .pc = col_site.? } };
+    const col_handle = source.Value{ .call = .{ .target = 0x801208A0, .pc = column_call.pc } };
     for (ist) |st| {
         if (source.Value.eql(st.event.store.value, wash_handle)) {
             for (owners.items) |own| if (source.field(st.event.store.dest, own)) |o| {
@@ -173,7 +159,7 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
 
     const tints = try source.sourceTints(spell, duration);
     const scales = try source.sourceScales(spell, duration, scale_offs);
-    var size: i32 = try source.stackConstant(arena, init_a, gfx_pcs[0].pc, 20);
+    var size: i32 = try source.stackConstant(arena, init_a, caster_call.pc, 20);
     var height: i32 = shape_args[3].int_lit;
     var screen = [3]i32{ 0, 0, 0 };
 
@@ -236,30 +222,14 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         });
     }
 
-    const radius = fan_args[2].int_lit;
+    const radius = fan_call.event.call.args[2].int_lit;
     const top_radius = shape_args[1].int_lit;
     const anchor: assets.Anchor = if (per_party) .world else .target;
     const origin: ?[3]i32 = if (per_party) .{ fx.signedWord(image.body, 0x8016B80C), fx.signedWord(image.body, 0x8016B810), 0 } else null;
-    const f_in = [3]u16{
-        @intCast(try source.stackConstant(arena, init_a, fan_site.?, 32)),
-        @intCast(try source.stackConstant(arena, init_a, fan_site.?, 36)),
-        @intCast(try source.stackConstant(arena, init_a, fan_site.?, 40)),
-    };
-    const f_out = [3]u16{
-        @intCast(try source.stackConstant(arena, init_a, fan_site.?, 44)),
-        @intCast(try source.stackConstant(arena, init_a, fan_site.?, 48)),
-        @intCast(try source.stackConstant(arena, init_a, fan_site.?, 52)),
-    };
-    const c_in = [3]u16{
-        @intCast(try source.stackConstant(arena, init_a, col_site.?, 28)),
-        @intCast(try source.stackConstant(arena, init_a, col_site.?, 32)),
-        @intCast(try source.stackConstant(arena, init_a, col_site.?, 36)),
-    };
-    const c_out = [3]u16{
-        @intCast(try source.stackConstant(arena, init_a, col_site.?, 40)),
-        @intCast(try source.stackConstant(arena, init_a, col_site.?, 44)),
-        @intCast(try source.stackConstant(arena, init_a, col_site.?, 48)),
-    };
+    const f_in = try fx.stackColor(arena, init_a, fan_call.pc, 32);
+    const f_out = try fx.stackColor(arena, init_a, fan_call.pc, 44);
+    const c_in = try fx.stackColor(arena, init_a, column_call.pc, 28);
+    const c_out = try fx.stackColor(arena, init_a, column_call.pc, 40);
 
     var meshes = try arena.alloc(assets.SceneMesh, 2);
     const m_start: u16 = if (rainfall) @intCast(facts.phases[vis_phase].start.? + 1) else 1;
@@ -272,10 +242,10 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         .start = m_start,
         .stop = m_stop,
         .radius = radius,
-        .segments = @intCast(fan_args[0].int_lit),
+        .segments = @intCast(fan_call.event.call.args[0].int_lit),
         .inner = f_in,
         .outer = f_out,
-        .depth = @intCast(fan_args[3].int_lit),
+        .depth = @intCast(fan_call.event.call.args[3].int_lit),
     };
     meshes[1] = .{
         .kind = .column,
@@ -286,7 +256,7 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         .stop = m_stop,
         .radius = radius,
         .top_radius = if (top_radius != radius) top_radius else null,
-        .segments = @intCast(fan_args[0].int_lit),
+        .segments = @intCast(fan_call.event.call.args[0].int_lit),
         .inner = c_in,
         .outer = c_out,
         .heights = heights,
@@ -369,7 +339,7 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         .cameras = try fx.sourceCameras(arena, image.body, facts, &.{}),
         .meshes = meshes,
         .wash = wash,
-        .wash_blend = if (wash_mode == 1) .additive else .subtractive,
+        .wash_blend = if (wash_source.event.call.args[0].int_lit == 1) .additive else .subtractive,
         .reaction = react,
         .emitter = emitter_opt,
     };

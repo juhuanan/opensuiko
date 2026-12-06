@@ -22,40 +22,15 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     const image = spell.image;
     const init_a = try spell.initializerAnalysis(.full);
     const icalls = try init_a.collectEvents(arena, .call);
-    var graphics: [8]struct { pc: u32, anim: i32 } = undefined;
-    var ng: usize = 0;
-    var band_site: ?u32 = null;
-    var band_args: [4]source.Value = undefined;
-    var n_band: usize = 0;
-    var fan_site: ?u32 = null;
-    var fan_args: [4]source.Value = undefined;
-    var n_fan: usize = 0;
-    var wash_site: ?u32 = null;
-    var wash_mode: i32 = 0;
-    var n_wash: usize = 0;
-
-    for (icalls) |cl| {
-        const tgt = cl.event.call.target;
-        if (tgt == 0x801233B4) {
-            if (ng < 8) graphics[ng] = .{ .pc = cl.pc, .anim = cl.event.call.args[1].int_lit };
-            ng += 1;
-        } else if (tgt == 0x80121C1C) {
-            band_site = cl.pc;
-            band_args = cl.event.call.args;
-            n_band += 1;
-        } else if (tgt == 0x8011D548) {
-            fan_site = cl.pc;
-            fan_args = cl.event.call.args;
-            n_fan += 1;
-        } else if (tgt == 0x8011CF4C) {
-            wash_site = cl.pc;
-            wash_mode = cl.event.call.args[0].int_lit;
-            n_wash += 1;
-        }
-    }
-    if (ng != 2 or graphics[0].anim != 0 or (graphics[1].anim != 3 and graphics[1].anim != 6) or n_band != 1 or n_fan != 1 or n_wash != 1) {
-        return null;
-    }
+    var graphics = fx.callsTo(icalls, .graphics);
+    const caster_call = graphics.next() orelse return null;
+    const particle = graphics.only() orelse return null;
+    const particle_animation = particle.event.call.args[1];
+    if (caster_call.event.call.args[1] != .int_lit or caster_call.event.call.args[1].int_lit != 0 or
+        particle_animation != .int_lit or (particle_animation.int_lit != 3 and particle_animation.int_lit != 6)) return null;
+    const band = fx.callsTo(icalls, .band).only() orelse return null;
+    const fan = fx.callsTo(icalls, .fan).only() orelse return null;
+    const wash_call = fx.callsTo(icalls, .wash).only() orelse return null;
 
     const res = try spell.analyze();
     const facts = res.facts;
@@ -65,7 +40,7 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     const f_branches = try first.collectEvents(arena, .branch);
     var count: usize = 0;
     for (f_branches) |br| {
-        if (br.event.branch.taken <= band_site.? and band_site.? <= br.pc) {
+        if (br.event.branch.taken <= band.pc and band.pc <= br.pc) {
             const clp = try source.countedLoop(arena, first, br.event.branch.taken, br.event.branch.not_taken, br.event.branch.op, 6);
             count = clp.count;
             break;
@@ -111,14 +86,14 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     const dec2 = try source.constructors(arena, image, facts, .{ .party_count = 2 });
     const per_party_count: usize = blk: {
         var c1: usize = 0;
-        for (dec1.objects) |o| if (o.animation == graphics[1].anim) {
+        for (dec1.objects) |o| if (o.animation == particle_animation.int_lit) {
             c1 += 1;
         };
         break :blk c1;
     };
     const per_party = blk: {
         var c2: usize = 0;
-        for (dec2.objects) |o| if (o.animation == graphics[1].anim) {
+        for (dec2.objects) |o| if (o.animation == particle_animation.int_lit) {
             c2 += 1;
         };
         break :blk c2 == 2 * per_party_count;
@@ -127,11 +102,11 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     var caster_row: source.ConstructorObject = undefined;
     var parts_list: std.ArrayList(source.ConstructorObject) = .empty;
     for (decoded.objects) |o| {
-        if (o.animation == 0) caster_row = o else if (o.animation == graphics[1].anim) try parts_list.append(arena, o);
+        if (o.animation == 0) caster_row = o else if (o.animation == particle_animation.int_lit) try parts_list.append(arena, o);
     }
 
     const first_stores = try first.collectEvents(arena, .store);
-    const band_handle = source.Value{ .call = .{ .target = 0x80121C1C, .pc = band_site.? } };
+    const band_handle = source.Value{ .call = .{ .target = 0x80121C1C, .pc = band.pc } };
     var band_slot: i32 = 0;
     for (first_stores) |st| {
         if (source.Value.eql(st.event.store.value, band_handle) and st.event.store.dest == .member) {
@@ -141,14 +116,14 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     }
     const band_en = try source.member(arena, try source.member(arena, try source.member(arena, root, band_slot), 0), 0);
     const caster_en = try source.member(arena, try source.member(arena, root, caster_row.slot.?), 28);
-    const fan_slot = try source.helperSlot(arena, init_a, root, .{ .call = .{ .target = 0x8011D548, .pc = fan_site.? } }, .last_match);
+    const fan_slot = try source.helperSlot(arena, init_a, root, .{ .call = .{ .target = 0x8011D548, .pc = fan.pc } }, .last_match);
     const fan_en = try source.member(arena, try source.member(arena, root, fan_slot), 64);
-    const wash_slot = try source.helperSlot(arena, init_a, root, .{ .call = .{ .target = 0x8011CF4C, .pc = wash_site.? } }, .last_match);
+    const wash_slot = try source.helperSlot(arena, init_a, root, .{ .call = .{ .target = 0x8011CF4C, .pc = wash_call.pc } }, .last_match);
     const node = try source.member(arena, try source.member(arena, root, caster_row.slot.?), 24);
 
     var aliases: std.ArrayList(source.Value) = .empty;
     for (first_stores) |st| if (source.Value.eql(st.event.store.dest, root)) try aliases.append(arena, st.event.store.value);
-    const part_handle = source.Value{ .call = .{ .target = 0x801233B4, .pc = graphics[1].pc } };
+    const part_handle = source.Value{ .call = .{ .target = 0x801233B4, .pc = particle.pc } };
     var part_raw: source.Value = undefined;
     for (first_stores) |st| if (source.Value.eql(st.event.store.value, part_handle)) {
         part_raw = st.event.store.dest;
@@ -359,32 +334,16 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     const fan_start: u16 = if (per_party) 1 else @intCast(facts.phases[band_on].start.? + 1);
     const band_start: u16 = @intCast(facts.phases[band_on].start.? + 1);
     const band_stop: u16 = @intCast(facts.phases[band_off].start.? + facts.phases[band_off].updates.?);
-    const fan_r = fan_args[2].int_lit;
-    const fan_seg: u8 = @intCast(fan_args[0].int_lit);
-    const fan_d: u16 = @intCast(fan_args[3].int_lit);
-    const b_radius = try source.stackConstant(arena, first, band_site.?, 24);
-    const b_blend: assets.Blend = if (band_args[1].int_lit == 1) .additive else .subtractive;
-    const b_seg: u8 = @intCast(band_args[0].int_lit);
-    const b_in = [3]u16{
-        @intCast(try source.stackConstant(arena, first, band_site.?, 28)),
-        @intCast(try source.stackConstant(arena, first, band_site.?, 32)),
-        @intCast(try source.stackConstant(arena, first, band_site.?, 36)),
-    };
-    const b_out = [3]u16{
-        @intCast(try source.stackConstant(arena, first, band_site.?, 40)),
-        @intCast(try source.stackConstant(arena, first, band_site.?, 44)),
-        @intCast(try source.stackConstant(arena, first, band_site.?, 48)),
-    };
-    const f_in = [3]u16{
-        @intCast(try source.stackConstant(arena, first, fan_site.?, 32)),
-        @intCast(try source.stackConstant(arena, first, fan_site.?, 36)),
-        @intCast(try source.stackConstant(arena, first, fan_site.?, 40)),
-    };
-    const f_out = [3]u16{
-        @intCast(try source.stackConstant(arena, first, fan_site.?, 44)),
-        @intCast(try source.stackConstant(arena, first, fan_site.?, 48)),
-        @intCast(try source.stackConstant(arena, first, fan_site.?, 52)),
-    };
+    const fan_r = fan.event.call.args[2].int_lit;
+    const fan_seg: u8 = @intCast(fan.event.call.args[0].int_lit);
+    const fan_d: u16 = @intCast(fan.event.call.args[3].int_lit);
+    const b_radius = try source.stackConstant(arena, first, band.pc, 24);
+    const b_blend: assets.Blend = if (band.event.call.args[1].int_lit == 1) .additive else .subtractive;
+    const b_seg: u8 = @intCast(band.event.call.args[0].int_lit);
+    const b_in = try fx.stackColor(arena, first, band.pc, 28);
+    const b_out = try fx.stackColor(arena, first, band.pc, 40);
+    const f_in = try fx.stackColor(arena, first, fan.pc, 32);
+    const f_out = try fx.stackColor(arena, first, fan.pc, 44);
 
     var meshes = try arena.alloc(assets.SceneMesh, 1 + count);
     meshes[0] = .{
@@ -429,7 +388,7 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
 
     var react: assets.SpellReaction = undefined;
     if (per_party) {
-        const orb_p = try source.orbitRandomParameters(image, init_a, graphics[1].pc);
+        const orb_p = try source.orbitRandomParameters(image, init_a, particle.pc);
         const local_x = parts_list.items[0].getInitial(0).?;
         var rotation: i32 = 0;
         const loop_a = try source.Analysis.init(arena, image, .{ .start = analysis.start, .end = analysis.end, .indirect = try analysis.indirectEdges(arena), .cut_backedges = true });
@@ -518,7 +477,7 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         .cameras = try fx.sourceCameras(arena, image.body, facts, &.{}),
         .meshes = meshes,
         .wash = wash,
-        .wash_blend = if (wash_mode == 1) .additive else .subtractive,
+        .wash_blend = if (wash_call.event.call.args[0].int_lit == 1) .additive else .subtractive,
         .reaction = react,
     };
 }
