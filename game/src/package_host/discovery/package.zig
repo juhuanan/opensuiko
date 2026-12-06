@@ -77,59 +77,26 @@ const manifest_hint =
 const resource_hint =
     "reinstall the declared file from the qualified content package; do not hand-edit the manifest";
 
-const manifest_keys = [_][]const u8{ "schema", "format_version", "content_schema", "content_version", "status", "resources" };
-const resource_keys = [_][]const u8{ "id", "path", "sha256", "bytes" };
-
-fn rejectUnknown(
-    object: std.json.ObjectMap,
-    allowed: []const []const u8,
-    code: Code,
-    subject: []const u8,
-    diag: *Diagnostic,
-    hint: []const u8,
-) !void {
+fn checkManifestKeys(comptime T: type, object: std.json.ObjectMap, diag: *Diagnostic) !void {
     for (object.keys()) |key| {
-        var known = false;
-        for (allowed) |candidate| {
-            if (std.mem.eql(u8, key, candidate)) {
-                known = true;
-                break;
-            }
-        }
-        if (!known) return diag.fail(code, subject, "unknown field \"{s}\" is not part of the contract", .{key}, hint);
+        if (std.meta.stringToEnum(std.meta.FieldEnum(T), key) == null)
+            return diag.fail(.manifest_malformed, manifest_name, "unknown field \"{s}\" is not part of the contract", .{key}, manifest_hint);
     }
 }
 
-fn textField(
-    object: std.json.ObjectMap,
-    key: []const u8,
-    code: Code,
-    subject: []const u8,
-    diag: *Diagnostic,
-    hint: []const u8,
-) ![]const u8 {
+fn manifestField(object: std.json.ObjectMap, key: []const u8, comptime tag: std.meta.Tag(std.json.Value), diag: *Diagnostic) !@FieldType(std.json.Value, @tagName(tag)) {
     const value = object.get(key) orelse
-        return diag.fail(code, subject, "missing required field \"{s}\"", .{key}, hint);
-    return switch (value) {
-        .string => |text| text,
-        else => diag.fail(code, subject, "field \"{s}\" must be a string", .{key}, hint),
-    };
-}
-
-fn integerField(
-    object: std.json.ObjectMap,
-    key: []const u8,
-    code: Code,
-    subject: []const u8,
-    diag: *Diagnostic,
-    hint: []const u8,
-) !i64 {
-    const value = object.get(key) orelse
-        return diag.fail(code, subject, "missing required field \"{s}\"", .{key}, hint);
-    return switch (value) {
-        .integer => |number| number,
-        else => diag.fail(code, subject, "field \"{s}\" must be an integer", .{key}, hint),
-    };
+        return diag.fail(.manifest_malformed, manifest_name, "missing required field \"{s}\"", .{key}, manifest_hint);
+    if (value != tag) {
+        const expected = switch (tag) {
+            .string => "a string",
+            .integer => "an integer",
+            .array => "an array",
+            else => @compileError("unsupported manifest field type"),
+        };
+        return diag.fail(.manifest_malformed, manifest_name, "field \"{s}\" must be {s}", .{ key, expected }, manifest_hint);
+    }
+    return @field(value, @tagName(tag));
 }
 
 fn isPrintable(text: []const u8) bool {
@@ -157,9 +124,9 @@ fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag
         .object => |object| object,
         else => return diag.fail(.manifest_malformed, manifest_name, "top-level value must be an object", .{}, manifest_hint),
     };
-    try rejectUnknown(root, &manifest_keys, .manifest_malformed, manifest_name, diag, manifest_hint);
+    try checkManifestKeys(Manifest, root, diag);
 
-    const found_schema = try textField(root, "schema", .manifest_malformed, manifest_name, diag, manifest_hint);
+    const found_schema = try manifestField(root, "schema", .string, diag);
     if (!std.mem.eql(u8, found_schema, table.manifest_schema))
         return diag.fail(
             .manifest_schema_unsupported,
@@ -169,7 +136,7 @@ fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag
             manifest_hint,
         );
 
-    const found_format = try integerField(root, "format_version", .manifest_malformed, manifest_name, diag, manifest_hint);
+    const found_format = try manifestField(root, "format_version", .integer, diag);
     if (found_format < 1 or found_format > std.math.maxInt(u32))
         return diag.fail(.manifest_malformed, manifest_name, "format_version {d} is not a valid version", .{found_format}, manifest_hint);
     if (@as(u32, @intCast(found_format)) != table.format_version)
@@ -181,23 +148,11 @@ fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag
             "rebuild the package for this runtime, or run a runtime that supports the package's format version",
         );
 
-    const found_content_schema = try textField(root, "content_schema", .manifest_malformed, manifest_name, diag, manifest_hint);
-    var schema_supported = false;
+    const found_content_schema = try manifestField(root, "content_schema", .string, diag);
     for (table.supported_content_schemas) |candidate| {
-        if (std.mem.eql(u8, candidate, found_content_schema)) schema_supported = true;
-    }
-    if (!schema_supported) {
-        var supported_buffer: [512]u8 = undefined;
-        var supported_length: usize = 0;
-        for (table.supported_content_schemas, 0..) |candidate, index| {
-            if (index != 0) {
-                supported_buffer[supported_length..][0..2].* = ", ".*;
-                supported_length += 2;
-            }
-            @memcpy(supported_buffer[supported_length..][0..candidate.len], candidate);
-            supported_length += candidate.len;
-        }
-        const supported = supported_buffer[0..supported_length];
+        if (std.mem.eql(u8, candidate, found_content_schema)) break;
+    } else {
+        const supported = try std.mem.join(arena, ", ", table.supported_content_schemas);
         return diag.fail(
             .content_schema_unsupported,
             manifest_name,
@@ -207,11 +162,11 @@ fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag
         );
     }
 
-    const found_version = try textField(root, "content_version", .manifest_malformed, manifest_name, diag, manifest_hint);
+    const found_version = try manifestField(root, "content_version", .string, diag);
     if (found_version.len == 0 or found_version.len > 96 or !isPrintable(found_version))
         return diag.fail(.content_version_invalid, manifest_name, "content_version must be 1..96 printable bytes", .{}, manifest_hint);
 
-    const found_status = try textField(root, "status", .manifest_malformed, manifest_name, diag, manifest_hint);
+    const found_status = try manifestField(root, "status", .string, diag);
     if (!std.mem.eql(u8, found_status, table.package_status))
         return diag.fail(
             .package_status_unsupported,
@@ -221,12 +176,7 @@ fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag
             "this runtime only opens private candidate packages; promotion and review are separate gates",
         );
 
-    const resources_value = root.get("resources") orelse
-        return diag.fail(.manifest_malformed, manifest_name, "missing required field \"resources\"", .{}, manifest_hint);
-    const entries = switch (resources_value) {
-        .array => |array| array,
-        else => return diag.fail(.manifest_malformed, manifest_name, "field \"resources\" must be an array", .{}, manifest_hint),
-    };
+    const entries = try manifestField(root, "resources", .array, diag);
     if (entries.items.len == 0 or entries.items.len > table.max_resources)
         return diag.fail(
             .manifest_malformed,
@@ -236,30 +186,29 @@ fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag
             manifest_hint,
         );
 
-    var list: std.ArrayList(Resource) = .empty;
-    try list.ensureTotalCapacity(arena, entries.items.len);
-    for (entries.items) |entry| {
+    const resources = try arena.alloc(Resource, entries.items.len);
+    for (entries.items, resources) |entry, *resource| {
         const object = switch (entry) {
             .object => |object| object,
             else => return diag.fail(.manifest_malformed, manifest_name, "each resource entry must be an object", .{}, manifest_hint),
         };
-        try rejectUnknown(object, &resource_keys, .manifest_malformed, manifest_name, diag, manifest_hint);
-        const id = try textField(object, "id", .manifest_malformed, manifest_name, diag, manifest_hint);
-        const path = try textField(object, "path", .manifest_malformed, manifest_name, diag, manifest_hint);
-        const digest = try textField(object, "sha256", .manifest_malformed, manifest_name, diag, manifest_hint);
-        const byte_count = try integerField(object, "bytes", .manifest_malformed, manifest_name, diag, manifest_hint);
+        try checkManifestKeys(Resource, object, diag);
+        const id = try manifestField(object, "id", .string, diag);
+        const path = try manifestField(object, "path", .string, diag);
+        const digest = try manifestField(object, "sha256", .string, diag);
+        const byte_count = try manifestField(object, "bytes", .integer, diag);
         if (id.len == 0 or id.len > 64 or path.len == 0 or path.len > 160 or !isPrintable(id) or !isPrintable(path))
             return diag.fail(.manifest_malformed, manifest_name, "resource id/path lengths or characters are outside the contract", .{}, manifest_hint);
         if (!validation.isLowerHex64(digest))
             return diag.fail(.manifest_malformed, manifest_name, "resource \"{s}\" sha256 must be 64 lowercase hex characters", .{id}, manifest_hint);
         if (byte_count <= 0)
             return diag.fail(.manifest_malformed, manifest_name, "resource \"{s}\" bytes must be a positive integer", .{id}, manifest_hint);
-        list.appendAssumeCapacity(.{
+        resource.* = .{
             .id = id,
             .path = path,
             .sha256 = digest,
             .bytes = @intCast(byte_count),
-        });
+        };
     }
 
     const manifest = Manifest{
@@ -268,7 +217,7 @@ fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag
         .content_schema = found_content_schema,
         .content_version = found_version,
         .status = found_status,
-        .resources = try arena.dupe(Resource, list.items),
+        .resources = resources,
     };
 
     // Declared ids, paths and required coverage.
