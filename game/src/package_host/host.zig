@@ -57,7 +57,7 @@ const DiscIdentity = struct { boot: [32]u8, main: [32]u8 };
 fn discIdentity(allocator: std.mem.Allocator, bytes: []const u8) !DiscIdentity {
     const File = struct { sha256: []const u8 };
     const Receipt = struct { schema: []const u8, boot: File, main: File };
-    const parsed = @import("zon_load").parseFromSlice(Receipt, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false }) catch |err| switch (err) {
+    const parsed = zon_load.parseFromSlice(Receipt, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false }) catch |err| switch (err) {
         error.ParseZon => return error.DiscSourceMismatch,
         else => return err,
     };
@@ -71,7 +71,7 @@ fn discIdentity(allocator: std.mem.Allocator, bytes: []const u8) !DiscIdentity {
     return result;
 }
 
-pub const PackageKind = enum { absent, journey_manifest, validated_package };
+pub const PackageKind = enum { absent, journey_manifest };
 
 /// Inspect the optional native manifest. Explicit content checks verify all
 /// file hashes and require the directory to match the manifest.
@@ -95,39 +95,6 @@ pub fn verifyPackage(
     return .journey_manifest;
 }
 
-/// Historical manifest probe; not consulted by canonical startup.
-pub fn verifyLegacyPackage(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    root: []const u8,
-    check_journey_files: bool,
-    diagnostic: *discovery.Diagnostic,
-) !PackageKind {
-    const path = try std.fs.path.join(allocator, &.{ root, "manifest.json" });
-    defer allocator.free(path);
-    const file = std.Io.Dir.cwd().openFile(io, path, .{ .follow_symlinks = !check_journey_files, .allow_directory = false }) catch |err| switch (err) {
-        error.FileNotFound => return .absent,
-        error.SymLinkLoop => return diagnostic.fail(.manifest_symlink, "manifest.json", "manifest must be a regular file", .{}, "restore the package manifest"),
-        else => return err,
-    };
-    defer file.close(io);
-    var buffer: [8192]u8 = undefined;
-    var reader = file.reader(io, &buffer);
-    const bytes = try reader.interface.allocRemaining(allocator, .limited(256 * 1024));
-    defer allocator.free(bytes);
-    const Version = struct { schema: []const u8 };
-    const parsed = zon_load.parseAnyWire(Version, allocator, bytes, .{ .ignore_unknown_fields = true }) catch return error.MalformedManifest;
-    defer parsed.deinit();
-    if (std.mem.eql(u8, parsed.value.schema, "suikoden-journey-manifest/1")) {
-        if (check_journey_files) try discovery.package.verifyJourneyFiles(allocator, io, root, bytes, diagnostic);
-        return .journey_manifest;
-    }
-    if (!std.mem.eql(u8, parsed.value.schema, discovery.package.schema)) return error.UnsupportedManifestSchema;
-    var opened = try discovery.package.open(allocator, io, root, .{}, diagnostic);
-    opened.deinit();
-    return .validated_package;
-}
-
 /// Resolve an explicit user-data override; otherwise the platform default applies.
 pub fn stateDirectory(
     allocator: std.mem.Allocator,
@@ -149,30 +116,6 @@ pub fn stateDirectory(
         return user.path;
     }
     return null;
-}
-
-/// Historical bundle layout probe; not consulted by canonical startup.
-pub fn legacyStateDirectory(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    content_root: []const u8,
-    environ: *const std.process.Environ.Map,
-) !?[]u8 {
-    const parent = std.fs.path.dirname(content_root) orelse return null;
-    const path = try std.fs.path.join(allocator, &.{ parent, "manifest.json" });
-    defer allocator.free(path);
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(512 * 1024)) catch |err| switch (err) {
-        error.FileNotFound => return null,
-        else => return err,
-    };
-    defer allocator.free(bytes);
-    var parsed = bundle.manifest.Manifest.parse(allocator, bytes) catch return null;
-    defer parsed.deinit();
-    parsed.value.validate(allocator) catch return null;
-    const scheme = bundle.state.Scheme.fromManifest(parsed.value) catch return null;
-    const home = environ.get("HOME") orelse environ.get("USERPROFILE") orelse return null;
-    if (!std.fs.path.isAbsolute(home)) return null;
-    return try scheme.rootPath(allocator, home);
 }
 
 /// Map the existing save summaries to the entry slot snapshot.  A stored name

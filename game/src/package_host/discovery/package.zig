@@ -599,23 +599,6 @@ fn isJourneyResourcePath(path: []const u8) bool {
     return true;
 }
 
-pub fn verifyJourneyFiles(allocator: std.mem.Allocator, io: std.Io, root: []const u8, bytes: []const u8, diag: *Diagnostic) !void {
-    const metadata = try parseJson(allocator, bytes, .manifest_malformed, manifest_name, diag);
-    defer metadata.deinit();
-    const files = if (metadata.value == .object) metadata.value.object.get("files") else null;
-    if (files == null or files.? != .object or files.?.object.count() == 0)
-        return diag.fail(.manifest_malformed, manifest_name, "expected a nonempty object of file hashes", .{}, manifest_hint);
-    const declared = files.?.object;
-    var directory = try openRoot(io, root, false);
-    defer directory.close(io);
-    for (declared.keys(), declared.values()) |path, digest| {
-        if (!isJourneyResourcePath(path) or digest != .string or !validation.isLowerHex64(digest.string))
-            return diag.fail(.manifest_malformed, manifest_name, "invalid path or SHA-256 for {s}", .{path}, manifest_hint);
-        try verifyJourneyHash(io, directory, path, digest.string, diag);
-    }
-    try scanClosed(io, root, manifest_name, declared, allocator, diag);
-}
-
 pub fn verifyNativeJourney(allocator: std.mem.Allocator, io: std.Io, root: []const u8, check_files: bool, diag: *Diagnostic) !void {
     var directory = try openRoot(io, root, false);
     defer directory.close(io);
