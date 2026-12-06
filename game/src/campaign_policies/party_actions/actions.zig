@@ -269,21 +269,6 @@ pub const Content = struct {
     records: []const Record,
 };
 
-pub const ParseError = error{
-    ContentMismatch,
-    InvalidSchema,
-    InvalidInputPin,
-    InvalidConvention,
-    InvalidCoverage,
-    InvalidRecord,
-    InvalidBoundary,
-    InvalidEventOperand,
-    UnknownEventKind,
-    InvalidResidency,
-    FalseComplete,
-    MissingBlocker,
-} || std.mem.Allocator.Error || std.json.ParseError(std.json.Scanner);
-
 /// Exact-file digest check for the embedded runtime packet.
 pub fn verifyAssetDigest(bytes: []const u8) !void {
     const hex = validation.sha256Hex(bytes);
@@ -340,70 +325,36 @@ fn checkConvention(c: Convention) !void {
 // Timeline operand typing
 // ---------------------------------------------------------------------------
 
-const Operand = enum {
-    ticks,
-    animation,
-    duration,
-    frames,
-    flag_byte,
-    mode,
-    mask,
-    selector,
-    value,
-    id,
-    flags,
-    table_index,
-    callback,
-    offset,
-    delta,
-    x,
-    y,
-};
+const OperandSet = std.EnumSet(std.meta.FieldEnum(Event));
 
-fn bit(operand: Operand) u32 {
-    return @as(u32, 1) << @backingInt(operand);
-}
-
-fn expectedOperands(kind: Kind) u32 {
+fn expectedOperands(kind: Kind) OperandSet {
     return switch (kind) {
-        .timer => bit(.ticks),
-        .animation_request => bit(.animation) | bit(.duration) | bit(.frames) | bit(.flag_byte),
-        .wait_animation => bit(.animation),
-        .motion_jump => bit(.mode) | bit(.duration) | bit(.offset) | bit(.delta),
-        .motion_long => bit(.mode) | bit(.duration) | bit(.offset),
-        .wait_movement, .teardown => 0,
-        .auxiliary_spawn => bit(.flags) | bit(.animation) | bit(.table_index) | bit(.offset),
-        .set_action_mask, .wait_action_mask => bit(.mode) | bit(.mask),
-        .external_call => bit(.id),
-        .invoke_callback => bit(.mode) | bit(.callback),
-        .set_compare_value, .wait_compare_value => bit(.value),
-        .set_global_flag, .clear_global_flag => bit(.selector),
-        .set_secondary_flag, .clear_secondary_flag => bit(.mask),
-        .set_actor_flag, .clear_actor_flag => bit(.mode) | bit(.mask),
-        .screen_offset => bit(.mode) | bit(.x) | bit(.y),
+        .timer => .initOne(.ticks),
+        .animation_request => .initMany(&.{ .animation, .duration, .frames, .flag_byte }),
+        .wait_animation => .initOne(.animation),
+        .motion_jump => .initMany(&.{ .mode, .duration, .offset, .delta }),
+        .motion_long => .initMany(&.{ .mode, .duration, .offset }),
+        .wait_movement, .teardown => .empty,
+        .auxiliary_spawn => .initMany(&.{ .flags, .animation, .table_index, .offset }),
+        .set_action_mask, .wait_action_mask => .initMany(&.{ .mode, .mask }),
+        .external_call => .initOne(.id),
+        .invoke_callback => .initMany(&.{ .mode, .callback }),
+        .set_compare_value, .wait_compare_value => .initOne(.value),
+        .set_global_flag, .clear_global_flag => .initOne(.selector),
+        .set_secondary_flag, .clear_secondary_flag => .initOne(.mask),
+        .set_actor_flag, .clear_actor_flag => .initMany(&.{ .mode, .mask }),
+        .screen_offset => .initMany(&.{ .mode, .x, .y }),
     };
 }
 
-fn presentOperands(event: Event) u32 {
-    var mask: u32 = 0;
-    if (event.ticks != null) mask |= bit(.ticks);
-    if (event.animation != null) mask |= bit(.animation);
-    if (event.duration != null) mask |= bit(.duration);
-    if (event.frames != null) mask |= bit(.frames);
-    if (event.flag_byte != null) mask |= bit(.flag_byte);
-    if (event.mode != null) mask |= bit(.mode);
-    if (event.mask != null) mask |= bit(.mask);
-    if (event.selector != null) mask |= bit(.selector);
-    if (event.value != null) mask |= bit(.value);
-    if (event.id != null) mask |= bit(.id);
-    if (event.flags != null) mask |= bit(.flags);
-    if (event.table_index != null) mask |= bit(.table_index);
-    if (event.callback != null) mask |= bit(.callback);
-    if (event.offset != null) mask |= bit(.offset);
-    if (event.delta != null) mask |= bit(.delta);
-    if (event.x != null) mask |= bit(.x);
-    if (event.y != null) mask |= bit(.y);
-    return mask;
+fn presentOperands(event: Event) OperandSet {
+    var present = OperandSet.empty;
+    inline for (comptime std.meta.fieldNames(Event)) |name| {
+        if (@typeInfo(@TypeOf(@field(event, name))) == .optional and @field(event, name) != null) {
+            present.insert(@field(OperandSet.Key, name));
+        }
+    }
+    return present;
 }
 
 fn expectedConsumer(kind: Kind) Consumer {
@@ -421,7 +372,7 @@ pub fn trackRank(track: Track) u8 {
 pub fn validateEvent(event: Event) !void {
     if (event.tick < 1) return error.InvalidEventOperand;
     if (event.consumer != expectedConsumer(event.kind)) return error.InvalidEventOperand;
-    if (presentOperands(event) != expectedOperands(event.kind)) return error.InvalidEventOperand;
+    if (!presentOperands(event).eql(expectedOperands(event.kind))) return error.InvalidEventOperand;
     switch (event.kind) {
         .timer => if (event.ticks.? == 0) return error.InvalidEventOperand,
         .animation_request => {
@@ -719,22 +670,6 @@ fn checkRecord(record: Record, content: Content) !void {
     }
 }
 
-fn familyCount(records: []const Record, family: Family) u16 {
-    var total: u16 = 0;
-    for (records) |record| if (record.family == family) {
-        total += 1;
-    };
-    return total;
-}
-
-fn admittedFamilyCount(records: []const Record, family: Family) u16 {
-    var total: u16 = 0;
-    for (records) |record| if (record.family == family and record.admitted) {
-        total += 1;
-    };
-    return total;
-}
-
 fn isArtGap(id: []const u8) bool {
     for (art_gap_ids) |name| if (eq(name, id)) return true;
     return false;
@@ -781,13 +716,15 @@ fn checkCoverage(content: Content) !void {
     }
     if (art_gaps != art_gap_ids.len) return error.InvalidCoverage;
     var admitted_total: u16 = 0;
-    var blocked_total: u16 = 0;
+    var families = std.EnumArray(Family, u16).initFill(0);
+    var admitted_families = std.EnumArray(Family, u16).initFill(0);
     for (content.records) |record| {
+        families.getPtr(record.family).* += 1;
         if (record.admitted) {
+            admitted_families.getPtr(record.family).* += 1;
             admitted_total += 1;
             if (membership(coverage.admitted_ids, record.id) != 1) return error.InvalidCoverage;
         } else {
-            blocked_total += 1;
             if (membership(coverage.admitted_ids, record.id) != 0) return error.InvalidCoverage;
             var listed = false;
             for (coverage.blocked) |blocked| if (eq(blocked.id, record.id)) {
@@ -796,7 +733,12 @@ fn checkCoverage(content: Content) !void {
             if (!listed) return error.InvalidCoverage;
         }
     }
-    if (admitted_total != admitted_count or blocked_total != 4) return error.InvalidCoverage;
+    if (admitted_total != admitted_count) return error.InvalidCoverage;
+    inline for (comptime std.meta.fieldNames(FamilyCounts)) |name| {
+        const family = @field(Family, name);
+        if (families.get(family) != @field(coverage.families, name) or
+            admitted_families.get(family) != @field(coverage.admitted_families, name)) return error.InvalidCoverage;
+    }
 }
 
 pub fn validate(content: *const Content) !void {
@@ -809,12 +751,6 @@ pub fn validate(content: *const Content) !void {
         try checkRecord(record, content.*);
     }
     try checkCoverage(content.*);
-    if (familyCount(content.records, .melee) != content.coverage.families.melee or
-        familyCount(content.records, .stationary_auxiliary) != content.coverage.families.stationary_auxiliary or
-        familyCount(content.records, .ranged_sequence) != content.coverage.families.ranged_sequence) return error.InvalidCoverage;
-    if (admittedFamilyCount(content.records, .melee) != content.coverage.admitted_families.melee or
-        admittedFamilyCount(content.records, .stationary_auxiliary) != content.coverage.admitted_families.stationary_auxiliary or
-        admittedFamilyCount(content.records, .ranged_sequence) != content.coverage.admitted_families.ranged_sequence) return error.InvalidCoverage;
 }
 
 pub fn lookup(content: Content, id: []const u8) !usize {
