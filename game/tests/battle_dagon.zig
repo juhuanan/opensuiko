@@ -14,24 +14,6 @@ fn content(alloc: std.mem.Allocator) !battle.Content {
     });
 }
 
-test "Dagon actor admission refuses missing body art before custody" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const alloc = arena.allocator();
-    const actors = try battle_fixtures.journeyActors(alloc);
-    const data = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
-    const items = try field.items.load(alloc, field.items.zon);
-    var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(data, items.value, &members, 1234);
-    const graphics = try alloc.dupe(battle.UniteGraphic, data.unite_graphics);
-    for (graphics) |*graphic| if (std.mem.eql(u8, graphic.id, "dagon")) {
-        graphic.poses = &.{};
-    };
-    state.content.unite_graphics = graphics;
-    try std.testing.expectError(error.MissingPhysicalArt, state.attachUniteActors(&actors));
-    try std.testing.expect(state.unite_actors == null and !state.unite_vm.hasActors());
-}
-
 test "Dagon actor admission completes all six G formations with ordinary and poison branches" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

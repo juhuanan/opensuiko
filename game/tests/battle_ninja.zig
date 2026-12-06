@@ -14,30 +14,6 @@ fn content(alloc: std.mem.Allocator) !battle.Content {
     });
 }
 
-test "Ninja actor admission refuses missing afterimages and projectile pieces before custody" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const alloc = arena.allocator();
-    const actors = try battle_fixtures.journeyActors(alloc);
-    const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
-    for (0..2) |missing| {
-        var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(base.value, items.value, &members, 1234);
-        const graphics = try alloc.dupe(battle.UniteGraphic, base.value.unite_graphics);
-        for (graphics) |*graphic| if (std.mem.eql(u8, graphic.id, "ninja_master")) {
-            const poses = try alloc.dupe(battle.UniteGraphicPose, graphic.poses);
-            for (poses) |*pose| {
-                if (missing == 0) pose.trail = null else pose.pieces = &.{};
-            }
-            graphic.poses = poses;
-        };
-        state.content.unite_graphics = graphics;
-        try std.testing.expectError(error.MissingPhysicalArt, state.attachUniteActors(&actors));
-        try std.testing.expect(state.unite_actors == null and !state.unite_vm.hasActors());
-    }
-}
-
 test "Ninja actor admission composes both branches and enemy afterimages in all seven new Z formations" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

@@ -4,6 +4,48 @@ const battle = @import("battle");
 const field = @import("field");
 const allocator = std.testing.allocator;
 
+test "enemy actor admission rejects missing body, trail and projectile art before taking custody" {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const actors = try battle_fixtures.journeyActors(alloc);
+    const base = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
+    const items = try field.items.load(alloc, field.items.zon);
+    const Case = struct { enemy: []const u8, missing: enum { body, trail, pieces }, encounter: ?[]const u8 = null };
+    for ([_]Case{
+        .{ .enemy = "dagon", .missing = .body },
+        .{ .enemy = "holly_fairy", .missing = .body },
+        .{ .enemy = "whip_wolf", .missing = .body, .encounter = "area_e_1" },
+        .{ .enemy = "ninja_master", .missing = .trail },
+        .{ .enemy = "ninja_master", .missing = .pieces },
+    }) |case| {
+        var content = base;
+        if (case.encounter) |id| {
+            const index = try battle_fixtures.encounterIndex(base, id);
+            content.encounters = base.encounters[index..][0..1];
+        }
+        var members: [6]battle.Member = undefined;
+        var state = try battle.State.init(content, items.value, &members, 1234);
+        const graphics = try alloc.dupe(battle.UniteGraphic, content.unite_graphics);
+        for (graphics) |*graphic| {
+            if (!std.mem.eql(u8, graphic.id, case.enemy)) continue;
+            if (case.missing == .body) {
+                graphic.poses = &.{};
+            } else {
+                const poses = try alloc.dupe(battle.UniteGraphicPose, graphic.poses);
+                for (poses) |*pose| {
+                    if (case.missing == .trail) pose.trail = null else pose.pieces = &.{};
+                }
+                graphic.poses = poses;
+            }
+            break;
+        } else return error.MissingTestGraphic;
+        state.content.unite_graphics = graphics;
+        try std.testing.expectError(error.MissingPhysicalArt, state.attachUniteActors(&actors));
+        try std.testing.expect(state.unite_actors == null and !state.unite_vm.hasActors());
+    }
+}
+
 test "Unite child art validates source pose keys and preserves legacy serialization" {
     const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.json"));
     defer parsed.deinit();

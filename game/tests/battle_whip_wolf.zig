@@ -29,24 +29,6 @@ fn prepare(state: *battle.State, members: []battle.Member) void {
     state.phase = .battle_menu;
 }
 
-test "Whip Wolf actor admission refuses missing body art before library custody" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const alloc = arena.allocator();
-    const actors = try battle_fixtures.journeyActors(alloc);
-    const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.zon);
-    var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(data, items.value, &members, 1234);
-    const graphics = try alloc.dupe(battle.UniteGraphic, data.unite_graphics);
-    for (graphics) |*graphic| if (std.mem.eql(u8, graphic.id, "whip_wolf")) {
-        graphic.poses = &.{};
-    };
-    state.content.unite_graphics = graphics;
-    try std.testing.expectError(error.MissingPhysicalArt, state.attachUniteActors(&actors));
-    try std.testing.expect(state.unite_actors == null and !state.unite_vm.hasActors());
-}
-
 test "Whip Wolf actor admission queues E1 orders through normal enemy priority and finishes the round" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
