@@ -31,6 +31,19 @@ pub const Leap = struct {
     acceleration_step: f64,
     offset: struct { x: i16, y: i16, z: i16 },
     velocity: struct { x: f64, y: f64, z: f64 },
+
+    pub fn fromOperands(args: []const i16) Leap {
+        return .{
+            .ticks = args[1],
+            .acceleration_step = 1.0 / 4096.0,
+            .offset = .{ .x = args[2], .y = args[3], .z = args[4] },
+            .velocity = .{
+                .x = @as(f64, @floatFromInt(args[5])) / 2.0,
+                .y = @as(f64, @floatFromInt(args[6])) / 2.0,
+                .z = @as(f64, @floatFromInt(args[7])) / 2.0,
+            },
+        };
+    }
 };
 
 /// Placeholder stage type: `battle_art.Motion` never exports staged leaps;
@@ -151,6 +164,100 @@ fn ptr(data: []const u8, off: usize, base: u32) !usize {
     return ps1_reader.pointer(data, off, base);
 }
 
+const SpriteTextures = struct {
+    planes: [][]u8,
+    palettes: [][256]u16,
+
+    fn load(allocator: std.mem.Allocator, data: []const u8, section: usize, base: u32) !SpriteTextures {
+        const nc = data[section + 4];
+        const flags = data[section + 5];
+        const ct = try ptr(data, section + 8, base);
+        const dt = try ptr(data, section + 12, base);
+        const planes = try allocator.alloc([]u8, nc);
+        @memset(planes, &.{});
+        errdefer {
+            for (planes) |p| if (p.len > 0) allocator.free(p);
+            allocator.free(planes);
+        }
+        for (planes, 0..) |*plane, i| {
+            const blob = try ptr(data, ct + 4 * i, base);
+            const container = try lzss.decodeContainer(allocator, data, blob);
+            if (container.output.len != 16384) {
+                allocator.free(container.output);
+                return error.InvalidSpritePageSize;
+            }
+            plane.* = container.output;
+        }
+
+        const pal_words: usize = if (flags & 0xC0 != 0) 32 else 256;
+        const pal_count: usize = flags & 63;
+        const palettes = try allocator.alloc([256]u16, pal_count);
+        errdefer allocator.free(palettes);
+        for (palettes, 0..) |*pal, i| {
+            pal.* = @splat(0);
+            const po = try ptr(data, dt + 4 * i, base);
+            if (po + pal_words * 2 > data.len) return error.SourceShort;
+            for (0..pal_words) |k| {
+                pal[k] = try readU16(data, po + k * 2);
+            }
+        }
+
+        return .{ .planes = planes, .palettes = palettes };
+    }
+
+    fn deinit(self: SpriteTextures, allocator: std.mem.Allocator) void {
+        for (self.planes) |plane| allocator.free(plane);
+        allocator.free(self.planes);
+        allocator.free(self.palettes);
+    }
+
+    fn renderPiece(self: SpriteTextures, allocator: std.mem.Allocator, descriptor: *const [8]u8, extra: usize, allow_adjacent: bool, palette_override: ?[32]u16) !area_art.RgbaImage {
+        const page = descriptor[2];
+        const tile = descriptor[3];
+        const wm = descriptor[4];
+        const hm = descriptor[5];
+        const pal = descriptor[6];
+        const flip = descriptor[7];
+        const u: usize = @as(usize, tile & 15) * 8;
+        const v: usize = @as(usize, tile >> 4) * 8;
+        const w: usize = @as(usize, wm) + extra;
+        const h: usize = @as(usize, hm) + extra;
+        if (page >= self.planes.len or (palette_override == null and pal >= self.palettes.len) or (flip & ~@as(u8, 3)) != 0 or
+            (!allow_adjacent and (u + w > 128 or v + h > 128)))
+        {
+            return error.UnsupportedBattlePieceSampling;
+        }
+        var part = try area_art.RgbaImage.init(allocator, @intCast(w), @intCast(h), .{ 0, 0, 0, 0 });
+        errdefer part.deinit(allocator);
+        for (0..h) |py| {
+            const dy = if (flip & 1 != 0) h - 1 - py else py;
+            for (0..w) |px| {
+                const dx = if (flip & 2 != 0) w - 1 - px else px;
+                var spage: usize = page;
+                var sx: usize = u + px;
+                var sy: usize = v + py;
+                if (sx >= 128) {
+                    if (spage % 5 == 4) return error.UnsupportedBattlePieceSampling;
+                    spage += 1;
+                    sx -= 128;
+                }
+                if (sy >= 128) {
+                    spage += 5;
+                    sy -= 128;
+                }
+                if (spage >= self.planes.len or sx >= 128 or sy >= 128) return error.UnsupportedBattlePieceSampling;
+                const cidx = self.planes[spage][sy * 128 + sx];
+                const word: u16 = if (palette_override) |pov| blk: {
+                    if (cidx >= 32) return error.UnsupportedBattlePieceSampling;
+                    break :blk pov[cidx];
+                } else self.palettes[pal][cidx];
+                part.pixels[dy * w + dx] = area_art.rgb555Pixel(word, false);
+            }
+        }
+        return part;
+    }
+};
+
 pub fn decodeSectionArt(
     allocator: std.mem.Allocator,
     data: []const u8,
@@ -161,11 +268,6 @@ pub fn decodeSectionArt(
     if (section + 24 > data.len) return error.SourceShort;
     var ne: usize = try readU16(data, section);
     var nf: usize = try readU16(data, section + 2);
-    const nc: usize = data[section + 4];
-    const flags = data[section + 5];
-
-    const ct = try ptr(data, section + 8, base);
-    const dt = try ptr(data, section + 12, base);
     const et = try ptr(data, section + 16, base);
     const ft = try ptr(data, section + 20, base);
 
@@ -194,34 +296,8 @@ pub fn decodeSectionArt(
         for (0..nf) |idx| try selected_set.put(idx, {});
     }
 
-    const planes = try allocator.alloc([]u8, nc);
-    @memset(planes, &.{});
-    defer {
-        for (planes) |p| if (p.len > 0) allocator.free(p);
-        allocator.free(planes);
-    }
-    for (planes, 0..) |*plane, i| {
-        const blob = try ptr(data, ct + 4 * i, base);
-        const container = try lzss.decodeContainer(allocator, data, blob);
-        if (container.output.len != 16384) {
-            allocator.free(container.output);
-            return error.InvalidSpritePageSize;
-        }
-        plane.* = container.output;
-    }
-
-    const pal_words: usize = if (flags & 0xC0 != 0) 32 else 256;
-    const pal_count: usize = flags & 63;
-    const palettes = try allocator.alloc([256]u16, pal_count);
-    defer allocator.free(palettes);
-    for (palettes, 0..) |*pal, i| {
-        pal.* = @splat(0);
-        const po = try ptr(data, dt + 4 * i, base);
-        if (po + pal_words * 2 > data.len) return error.SourceShort;
-        for (0..pal_words) |k| {
-            pal[k] = try readU16(data, po + k * 2);
-        }
-    }
+    const textures = try SpriteTextures.load(allocator, data, section, base);
+    defer textures.deinit(allocator);
 
     var used_poses: ?std.AutoHashMap(usize, void) = null;
     defer if (used_poses) |*up| up.deinit();
@@ -273,53 +349,10 @@ pub fn decodeSectionArt(
             const p = off + 8 + k * 8;
             const px_off = data[p];
             const py_off = data[p + 1];
-            const page = data[p + 2];
-            const tile = data[p + 3];
-            const wm = data[p + 4];
-            const hm = data[p + 5];
-            const pal = data[p + 6];
-            const flip = data[p + 7];
-            if (opts.axis_aligned_packet and (flip != 0 or wm == 0 or hm == 0)) {
-                return error.UnsupportedPacketFootprint;
-            }
-            const u: usize = @as(usize, tile & 15) * 8;
-            const v: usize = @as(usize, tile >> 4) * 8;
-            const w: usize = @as(usize, wm) + extra;
-            const h: usize = @as(usize, hm) + extra;
-            const allow_adjacent = (base == 0 and !opts.axis_aligned_packet);
-            if (page >= planes.len or (opts.palette_override == null and pal >= palettes.len) or (flip & ~@as(u8, 3)) != 0 or
-                (!allow_adjacent and (u + w > 128 or v + h > 128)) or
-                @as(usize, px_off) + w > width or @as(usize, py_off) + h > height)
-            {
-                return error.UnsupportedBattlePieceSampling;
-            }
-            var part = try area_art.RgbaImage.init(allocator, @intCast(w), @intCast(h), .{ 0, 0, 0, 0 });
+            const descriptor = data[p..][0..8];
+            if (opts.axis_aligned_packet and (descriptor[7] != 0 or descriptor[4] == 0 or descriptor[5] == 0)) return error.UnsupportedPacketFootprint;
+            var part = try textures.renderPiece(allocator, descriptor, extra, base == 0 and !opts.axis_aligned_packet, opts.palette_override);
             defer part.deinit(allocator);
-            for (0..h) |py| {
-                const dy = if (flip & 1 != 0) h - 1 - py else py;
-                for (0..w) |px| {
-                    const dx = if (flip & 2 != 0) w - 1 - px else px;
-                    var spage: usize = page;
-                    var sx: usize = u + px;
-                    var sy: usize = v + py;
-                    if (sx >= 128) {
-                        if (spage % 5 == 4) return error.UnsupportedBattlePieceSampling;
-                        spage += 1;
-                        sx -= 128;
-                    }
-                    if (sy >= 128) {
-                        spage += 5;
-                        sy -= 128;
-                    }
-                    if (spage >= planes.len or sx >= 128 or sy >= 128) return error.UnsupportedBattlePieceSampling;
-                    const cidx = planes[spage][sy * 128 + sx];
-                    const word: u16 = if (opts.palette_override) |pov| blk: {
-                        if (cidx >= 32) return error.UnsupportedBattlePieceSampling;
-                        break :blk pov[cidx];
-                    } else palettes[pal][cidx];
-                    part.pixels[dy * w + dx] = area_art.rgb555Pixel(word, false);
-                }
-            }
             try img.alphaComposite(part, px_off, py_off);
         }
         poses[idx] = .{ .image = img, .anchor_x = ax, .anchor_y = ay };
@@ -516,16 +549,7 @@ pub fn partyAttackSchedule(
                 const mode = s.args[0];
                 const dur = s.args[1];
                 if ((mode != 2 and mode != 3) or dur < 2) return error.UnsupportedTrialLeap;
-                const leap: Leap = .{
-                    .ticks = dur,
-                    .acceleration_step = 1.0 / 4096.0,
-                    .offset = .{ .x = s.args[2], .y = s.args[3], .z = s.args[4] },
-                    .velocity = .{
-                        .x = @as(f64, @floatFromInt(s.args[5])) / 2.0,
-                        .y = @as(f64, @floatFromInt(s.args[6])) / 2.0,
-                        .z = @as(f64, @floatFromInt(s.args[7])) / 2.0,
-                    },
-                };
+                const leap = Leap.fromOperands(s.args);
                 if (mode == 2) {
                     approach_start = clock;
                     approach_leap = leap;
@@ -719,16 +743,7 @@ pub fn bonbonMotion(allocator: std.mem.Allocator, data: []const u8, rec_off: usi
                 const mode = s.args[0];
                 const dur = s.args[1];
                 if ((mode != 2 and mode != 3) or dur < 2) return error.UnsupportedBonbonMotion;
-                const leap: Leap = .{
-                    .ticks = dur,
-                    .acceleration_step = 1.0 / 4096.0,
-                    .offset = .{ .x = s.args[2], .y = s.args[3], .z = s.args[4] },
-                    .velocity = .{
-                        .x = @as(f64, @floatFromInt(s.args[5])) / 2.0,
-                        .y = @as(f64, @floatFromInt(s.args[6])) / 2.0,
-                        .z = @as(f64, @floatFromInt(s.args[7])) / 2.0,
-                    },
-                };
+                const leap = Leap.fromOperands(s.args);
                 if (mode == 2) {
                     app_start = clock;
                     app_leap = leap;
@@ -815,16 +830,7 @@ pub fn va2AttackSchedule(
                 const mode = s.args[0];
                 const dur = s.args[1];
                 if ((mode != 2 and mode != 3) or dur < 2) return error.UnsupportedVa2Leap;
-                const leap: Leap = .{
-                    .ticks = dur,
-                    .acceleration_step = 1.0 / 4096.0,
-                    .offset = .{ .x = s.args[2], .y = s.args[3], .z = s.args[4] },
-                    .velocity = .{
-                        .x = @as(f64, @floatFromInt(s.args[5])) / 2.0,
-                        .y = @as(f64, @floatFromInt(s.args[6])) / 2.0,
-                        .z = @as(f64, @floatFromInt(s.args[7])) / 2.0,
-                    },
-                };
+                const leap = Leap.fromOperands(s.args);
                 if (mode == 2) {
                     app_start = clock;
                     app_leap = leap;
@@ -955,25 +961,11 @@ pub fn enemyDodge(allocator: std.mem.Allocator, data: []const u8, table_off: usi
     const ops = try scriptAt(allocator, data, @intCast(addr - base));
     defer actor_script.freeOps(allocator, ops);
     // Expected layout matching `export_world_travel.enemy_dodge`: [1]=op4, [2]=op23(back), [9]=op3(ready), [10]=op23(retreat)
-    const leapFrom = struct {
-        fn build(args: []const i16) Leap {
-            return .{
-                .ticks = args[1],
-                .acceleration_step = 1.0 / 4096.0,
-                .offset = .{ .x = args[2], .y = args[3], .z = args[4] },
-                .velocity = .{
-                    .x = @as(f64, @floatFromInt(args[5])) / 2.0,
-                    .y = @as(f64, @floatFromInt(args[6])) / 2.0,
-                    .z = @as(f64, @floatFromInt(args[7])) / 2.0,
-                },
-            };
-        }
-    }.build;
     return .{
         .animation = ops[1].args[0],
-        .back = leapFrom(ops[2].args),
+        .back = Leap.fromOperands(ops[2].args),
         .ready_wait = ops[9].args[0],
-        .retreat = leapFrom(ops[10].args),
+        .retreat = Leap.fromOperands(ops[10].args),
     };
 }
 
@@ -989,38 +981,10 @@ pub fn decodePosePieces(
     if (section + 24 > data.len) return error.SourceShort;
     const ne: usize = try readU16(data, section);
     if (pose_index >= ne) return error.AnimationPoseMissing;
-    const nc: usize = data[section + 4];
-    const flags = data[section + 5];
-    const ct = try ptr(data, section + 8, base);
-    const dt = try ptr(data, section + 12, base);
     const et = try ptr(data, section + 16, base);
 
-    const planes = try allocator.alloc([]u8, nc);
-    @memset(planes, &.{});
-    defer {
-        for (planes) |p| if (p.len > 0) allocator.free(p);
-        allocator.free(planes);
-    }
-    for (planes, 0..) |*plane, i| {
-        const blob = try ptr(data, ct + 4 * i, base);
-        const container = try lzss.decodeContainer(allocator, data, blob);
-        if (container.output.len != 16384) {
-            allocator.free(container.output);
-            return error.InvalidSpritePageSize;
-        }
-        plane.* = container.output;
-    }
-
-    const pal_words: usize = if (flags & 0xC0 != 0) 32 else 256;
-    const pal_count: usize = flags & 63;
-    const palettes = try allocator.alloc([256]u16, pal_count);
-    defer allocator.free(palettes);
-    for (palettes, 0..) |*pal, i| {
-        pal.* = @splat(0);
-        const po = try ptr(data, dt + 4 * i, base);
-        if (po + pal_words * 2 > data.len) return error.SourceShort;
-        for (0..pal_words) |k| pal[k] = try readU16(data, po + k * 2);
-    }
+    const textures = try SpriteTextures.load(allocator, data, section, base);
+    defer textures.deinit(allocator);
 
     const off = try ptr(data, et + 4 * pose_index, base);
     if (off + 8 > data.len) return error.SourceShort;
@@ -1041,30 +1005,7 @@ pub fn decodePosePieces(
         const p = off + 8 + k * 8;
         const px_off: i32 = data[p];
         const py_off: i32 = data[p + 1];
-        const page = data[p + 2];
-        const tile = data[p + 3];
-        const wm = data[p + 4];
-        const hm = data[p + 5];
-        const pal = data[p + 6];
-        const flip = data[p + 7];
-        const u: usize = @as(usize, tile & 15) * 8;
-        const v: usize = @as(usize, tile >> 4) * 8;
-        const w: usize = @as(usize, wm) + extra;
-        const h: usize = @as(usize, hm) + extra;
-        if (page >= planes.len or pal >= palettes.len or (flip & ~@as(u8, 3)) != 0 or u + w > 128 or v + h > 128) {
-            return error.UnsupportedBattlePieceSampling;
-        }
-        var part = try area_art.RgbaImage.init(allocator, @intCast(w), @intCast(h), .{ 0, 0, 0, 0 });
-        const plane = planes[page];
-        const words = palettes[pal];
-        for (0..h) |py| {
-            const dy = if (flip & 1 != 0) h - 1 - py else py;
-            for (0..w) |px| {
-                const dx = if (flip & 2 != 0) w - 1 - px else px;
-                const cidx = plane[(v + py) * 128 + u + px];
-                part.pixels[dy * w + dx] = area_art.rgb555Pixel(words[cidx], false);
-            }
-        }
+        const part = try textures.renderPiece(allocator, data[p..][0..8], extra, false, null);
         pieces[k] = .{
             .image = part,
             .anchor_x = @intCast(ax - px_off),

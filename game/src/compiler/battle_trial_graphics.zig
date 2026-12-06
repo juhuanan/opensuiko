@@ -408,16 +408,7 @@ fn evalTrack(
             try stages.append(arena, .{
                 .start = clock,
                 .home = mode == 3,
-                .leap = .{
-                    .ticks = dur,
-                    .acceleration_step = 1.0 / 4096.0,
-                    .offset = .{ .x = args[2], .y = args[3], .z = args[4] },
-                    .velocity = .{
-                        .x = @as(f64, @floatFromInt(args[5])) / 2.0,
-                        .y = @as(f64, @floatFromInt(args[6])) / 2.0,
-                        .z = @as(f64, @floatFromInt(args[7])) / 2.0,
-                    },
-                },
+                .leap = battle_art.Leap.fromOperands(args),
             });
             pending_end = clock + @as(u32, @intCast(dur));
         } else if (op == 26 and args[0] == 0 and (args[1] == 2 or args[1] == 8)) {
