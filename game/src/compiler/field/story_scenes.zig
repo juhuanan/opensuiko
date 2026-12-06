@@ -3,7 +3,6 @@ const std = @import("std");
 const zon_load = @import("zon_load");
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
-const identity = @import("../identity.zig");
 const items = @import("../items.zig");
 const region = @import("../region.zig");
 const field_ast = @import("../field_ast.zig");
@@ -1938,14 +1937,6 @@ pub fn koboldVillage(room: []const u8) bool {
     return std.mem.eql(u8, room, "vb6_room_6");
 }
 
-pub fn koboldVillageSource(data: []const u8, record: region.RoomRecord, entities: []const region.Entity) bool {
-    // Pin the room predicates, streams and constructors, plus the shared
-    // VB6 initializer and idle actor pointers they reference.
-    return entities.len == 36 and record.entity_off == 0x3572C and data.len >= 0x35A8C and
-        std.mem.eql(u8, &identity.sha256Hex(data[0x35084..0x35A8C]), "5dcc499c02fa013eae6c519e3a9cdcf03f7cfddf5607f7c38f185df761ca9cdc") and
-        std.mem.eql(u8, &identity.sha256Hex(data[0x34830..0x3484D]), "9df755befb9585123fa28941dd9bc78fa1d392c06f7cdfd950cfc39da4f0c2c7");
-}
-
 pub fn lowerFieldBattle(allocator: std.mem.Allocator, data: []const u8, room: []const u8, index: usize, graph: region.FieldGraph, i: usize, ctx: *const GraphMotion, callback_scene: ?CallbackScene, cmds: *CommandList, transitions: *std.ArrayList(usize)) !void {
     const instruction = graph.instructions[i];
     const row = instruction.row;
@@ -1960,7 +1951,7 @@ pub fn lowerFieldBattle(allocator: std.mem.Allocator, data: []const u8, room: []
             try singleBattleDirectory(data, ctx.section, 0) != 0x3A2F8) return error.UnsupportedScript;
         return appendFieldBattle(allocator, cmds, "vb1_school");
     }
-    if (koboldVillage(room) and index == 10 and row.pc == 0x35705 and std.mem.eql(u8, args, &.{ 0xFF, 0 })) {
+    if (koboldVillage(room) and index == 10 and std.mem.eql(u8, args, &.{ 0xFF, 0 })) {
         return appendFieldBattle(allocator, cmds, "war:pannu_yakuta");
     }
     if (ctx.room.scenery_scene == .prison_doors) {
@@ -2087,8 +2078,10 @@ pub fn compileStoryOverride(allocator: std.mem.Allocator, data: []const u8, room
     if (koboldVillage(room) and index == 15) {
         // Authored recap, not playback of the longer source exchange or
         // its separate encounter request.
-        const effects = data[0x353E1..0x353EE];
-        if (!std.mem.eql(u8, effects, &.{ 0x4B, 2, 14, 2, 0x4A, 0, 14, 9, 17, 4, 9, 17, 8 })) return error.UnsupportedScript;
+        const effects = for (graph.instructions) |instruction| {
+            const tail = data[instruction.row.pc..];
+            if (instruction.row.op == 0x4B and std.mem.startsWith(u8, tail, &.{ 0x4B, 2, 14, 2, 0x4A, 0, 14, 9, 17, 4, 9, 17, 8 })) break tail;
+        } else return error.UnsupportedScript;
         var recap: CommandList = .empty;
         var recap_anchors: DialogueAnchors = .empty;
         try authoredDialogue(allocator, dialogue, room, id, &.{

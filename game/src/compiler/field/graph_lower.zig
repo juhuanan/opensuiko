@@ -1084,7 +1084,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             },
             0x4B => {
                 const ctx = &(motion orelse return error.UnsupportedScript);
-                if (kobold_village and index == 10 and row.pc == 0x356C2 and std.mem.eql(u8, args, &.{ 0, 21, 22 })) {
+                if (kobold_village and index == 10 and std.mem.eql(u8, args, &.{ 0, 21, 22 })) {
                     try appendPartyLoadAndGrowth(allocator, &cmds, args, room_graph.party_ids);
                     continue;
                 }

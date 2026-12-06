@@ -148,7 +148,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     }
     const kobold_village = story_scenes.koboldVillage(spec.id);
     if (kobold_village) {
-        if (!story_scenes.koboldVillageSource(data, record, entities))
+        if (record.entity_count != 36 or entities.len != 36 or !initializers_mod.presentationOnlyInitializer(data, entities[28]))
             return BlockerTrace.reject(spec.trace, "kobold_village_source");
         const request = try catalog_reader.vword(main_body, items.main_base, 0x8016F258);
         const size = try catalog_reader.vword(main_body, items.main_base, request);
@@ -160,17 +160,15 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     }
     const welcome_hall = std.mem.eql(u8, spec.id, "vb5a1_room_0");
     if (welcome_hall) {
-        // The pinned overlay includes both the complete room source and the
-        // callback bodies whose side effects the default export omits.
-        if (entities.len != 51 or record.entity_off != 0x3ACD8 or
-            !std.mem.eql(u8, &identity.sha256Hex(data), "d395ea052942a878faac6fa10c23985792fb0b0a8cd803d397ace03448c65e0c") or
+        if (record.entity_count != 51 or entities.len != 51 or
             try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0xAF) != 0x0548 or
             story_scenes.graphOverlayFacility(data, main_body, 0x2C, spec.graph.service_extents) != .storage)
             return BlockerTrace.reject(spec.trace, "toran_welcome_hall_source");
         for (entities[43..50]) |entity| if (graphStageStream(data, entity, 62) == null) return false;
         spec.graph.features.insert(.scenery);
         spec.graph.features.insert(.toran_welcome_hall);
-        const banquet = try region.fieldGraph(allocator, data, entities[15].stream_offsets[2].?, 512);
+        const banquet_entry = entities[15].stream_offsets[2] orelse return false;
+        const banquet = try region.fieldGraph(allocator, data, banquet_entry, 512);
         defer banquet.deinit(allocator);
         for (banquet.instructions) |instruction| {
             const row = instruction.row;
