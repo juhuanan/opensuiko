@@ -37,8 +37,7 @@ pub fn prepare(arena: std.mem.Allocator, main_body: []const u8, archive: *const 
             const members = try arena.alloc(u16, piece.entries.len);
             for (piece.entries, 0..) |en, ei| {
                 const img = try archive.crop(arena, sid, en);
-                const dx: i32 = @as(i32, en.bytes[0]) - @as(i32, piece.header[4]);
-                const dy: i32 = @as(i32, en.bytes[1]) - @as(i32, piece.header[5]);
+                const dx, const dy = piece.placement(en);
                 members[ei] = try packer.addDedupSpellEntry(img, dx, dy);
             }
             mapping[pi] = pieces_list.items.len;

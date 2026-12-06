@@ -118,13 +118,8 @@ const initial_32_enemies = [_]InitialEnemySpec{
 
 const IdleFlashDeferred = struct {
     hurt_index: usize,
-    raw: []const u8,
-    section_off: usize,
-    atab_off: usize,
-    base: u32,
-    anim_indices: ?[]const usize,
-    anim0: []const battle_art.AnimPair,
-    anim0_flags: u8,
+    normal: battle_art.SectionArt,
+    flashes: [3]battle_art.SectionArt,
 };
 
 fn routeKnockoutTicks(
@@ -163,6 +158,10 @@ fn routeKnockoutTicks(
     return @intCast(@max(@as(i32, 3), total));
 }
 
+fn packPose(packer: *SpellAtlasPacker, pose: battle_art.DecodedPose) !u16 {
+    return packer.addRawBitmap(pose.image, -@as(i32, pose.anchor_x), -@as(i32, pose.anchor_y));
+}
+
 fn buildEnemyHurtPose(
     arena: std.mem.Allocator,
     packer: *SpellAtlasPacker,
@@ -175,13 +174,12 @@ fn buildEnemyHurtPose(
     white_pal: [32]u16,
     shock_pals: [3][32]u16,
     ko_last_frame: bool,
-    defer_idle_flash: bool,
     deferred_list: ?*std.ArrayList(IdleFlashDeferred),
     hurt_list: *std.ArrayList(packet.HurtPose),
 ) !void {
     const atab_off: usize = @intCast(readU32(raw, rec_off + 40) - base);
     const sec_off: usize = @intCast(readU32(raw, rec_off + 44) - base);
-    const poses_art = try battle_art.decodeEnemyArtOpts(arena, raw, sec_off, atab_off, base, anim_indices, false);
+    const poses_art = try battle_art.decodeEnemyArt(arena, raw, sec_off, atab_off, base, anim_indices);
     if (poses_art.animations[1].len == 0 or poses_art.animations[3].len == 0) return error.MissingHurtOrKnockoutTrack;
 
     const hurt_idx = poses_art.animations[1][0].pose;
@@ -192,12 +190,8 @@ fn buildEnemyHurtPose(
         poses_art.animations[3][0].pose;
 
     const et_off: usize = @intCast(readU32(raw, sec_off + 16) - base);
-    const ft_off: usize = @intCast(readU32(raw, sec_off + 20) - base);
     const hurt_off: usize = @intCast(readU32(raw, et_off + 4 * hurt_idx) - base);
     const idle_off: usize = @intCast(readU32(raw, et_off + 4 * idle_idx) - base);
-    const anim0_off: usize = @intCast(readU32(raw, ft_off + 0) - base);
-    const anim0_flags = raw[anim0_off + 1];
-
     const center: [2]i16 = .{
         @as(i16, @intCast(raw[hurt_off + 2] / 2)) - (@as(i16, raw[hurt_off + 4]) - @as(i16, raw[hurt_off + 8])),
         @as(i16, @intCast(raw[hurt_off + 3] / 2)) - (@as(i16, raw[hurt_off + 5]) - @as(i16, raw[hurt_off + 9])),
@@ -212,26 +206,26 @@ fn buildEnemyHurtPose(
     const imp_y: i16 = @as(i16, @intCast(@mod(raw_att_y + 128, 256))) - 128;
 
     const hurt_dp = poses_art.poses[hurt_idx].?;
-    const entry_id = try packer.addRawBitmap(hurt_dp.image, -@as(i32, hurt_dp.anchor_x), -@as(i32, hurt_dp.anchor_y));
+    const entry_id = try packPose(packer, hurt_dp);
 
     var flash_entries: [3]u16 = undefined;
     var flash_arts: [3]battle_art.SectionArt = undefined;
     for (flash_pals, 0..) |pal, i| {
-        const fart = try decodeEnemyPalArt(arena, raw, sec_off, atab_off, base, anim_indices, pal);
+        const fart = try battle_art.decodeEnemyArtOpts(arena, raw, sec_off, atab_off, base, anim_indices, .{ .palette_override = pal });
         flash_arts[i] = fart;
         const vp = fart.poses[hurt_idx].?;
         flash_entries[i] = try packer.addRawBitmap(vp.image, -@as(i32, hurt_dp.anchor_x), -@as(i32, hurt_dp.anchor_y));
     }
 
-    const white_art = try decodeEnemyPalArt(arena, raw, sec_off, atab_off, base, anim_indices, white_pal);
+    const white_art = try battle_art.decodeEnemyArtOpts(arena, raw, sec_off, atab_off, base, anim_indices, .{ .palette_override = white_pal });
     const wp = white_art.poses[hurt_idx].?;
-    const white_entry = try packer.addRawBitmap(wp.image, -@as(i32, wp.anchor_x), -@as(i32, wp.anchor_y));
+    const white_entry = try packPose(packer, wp);
 
     var shock_entries: [3]u16 = undefined;
     for (shock_pals, 0..) |pal, i| {
-        const sart = try decodeEnemyPalArt(arena, raw, sec_off, atab_off, base, anim_indices, pal);
+        const sart = try battle_art.decodeEnemyArtOpts(arena, raw, sec_off, atab_off, base, anim_indices, .{ .palette_override = pal });
         const sp = sart.poses[hurt_idx].?;
-        shock_entries[i] = try packer.addRawBitmap(sp.image, -@as(i32, sp.anchor_x), -@as(i32, sp.anchor_y));
+        shock_entries[i] = try packPose(packer, sp);
     }
 
     const ko_ticks: u16 = if (ko_last_frame)
@@ -239,17 +233,9 @@ fn buildEnemyHurtPose(
     else
         @intCast(try battle_art.knockoutTicksAt(arena, raw, atab_off, base));
     const ko_dp = poses_art.poses[ko_idx].?;
-    const ko_entry = try packer.addRawBitmap(ko_dp.image, -@as(i32, ko_dp.anchor_x), -@as(i32, ko_dp.anchor_y));
+    const ko_entry = try packPose(packer, ko_dp);
 
-    const idle_flash: ?packet.IdleFlash = if (defer_idle_flash) null else try buildIdleFlash(
-        arena,
-        packer,
-        poses_art.poses,
-        flash_arts,
-        poses_art.animations[0],
-        anim0_flags,
-    );
-
+    const idle_flash = if (deferred_list == null) try buildIdleFlash(arena, packer, poses_art, flash_arts) else null;
     const h_idx = hurt_list.items.len;
     try hurt_list.append(arena, .{
         .id = id,
@@ -266,86 +252,19 @@ fn buildEnemyHurtPose(
         .source_attachment = .{ raw_att_x, raw_att_y },
     });
 
-    if (defer_idle_flash) {
-        try deferred_list.?.append(arena, .{
-            .hurt_index = h_idx,
-            .raw = raw,
-            .section_off = sec_off,
-            .atab_off = atab_off,
-            .base = base,
-            .anim_indices = anim_indices,
-            .anim0 = poses_art.animations[0],
-            .anim0_flags = anim0_flags,
-        });
-    }
-}
-
-fn decodeEnemyPalArt(
-    arena: std.mem.Allocator,
-    raw: []const u8,
-    sec_off: usize,
-    atab_off: usize,
-    base: u32,
-    anim_indices: ?[]const usize,
-    pal: [32]u16,
-) !battle_art.SectionArt {
-    if (battle_art.decodeSectionArt(arena, raw, sec_off, base, .{
-        .selected_poses_only = (anim_indices != null),
-        .animation_indices = anim_indices,
-        .axis_aligned_packet = false,
-        .palette_override = pal,
-    })) |ok| {
-        return ok;
-    } else |err| switch (err) {
-        error.UnsupportedBattlePieceSampling, error.UnsupportedPacketFootprint, error.AnimationPoseMissing => {
-            var aset = std.AutoHashMap(usize, void).init(arena);
-            const nf = readU16(raw, sec_off + 2);
-            if (anim_indices) |list| {
-                for (list) |ai| try aset.put(ai, {});
-            } else {
-                for ([3]usize{ 0, 1, 3 }) |b| if (b < nf) try aset.put(b, {});
-                for ([2]usize{ 1, 4 }) |slot| {
-                    const p = readU32(raw, atab_off + 4 * slot);
-                    if (p >= base) {
-                        const rel: usize = @intCast(p - base);
-                        if (rel < raw.len) {
-                            if (battle_art.scriptAt(arena, raw, rel)) |ops| {
-                                for (ops) |op| if (op.op == 4 and op.args.len > 0 and op.args[0] >= 0) {
-                                    const aid: usize = @intCast(op.args[0]);
-                                    if (aid < nf) try aset.put(aid, {});
-                                };
-                            } else |_| {}
-                        }
-                    }
-                }
-            }
-            const used = try arena.alloc(usize, aset.count());
-            var it = aset.keyIterator();
-            var i: usize = 0;
-            while (it.next()) |k| {
-                used[i] = k.*;
-                i += 1;
-            }
-            std.mem.sort(usize, used, {}, std.sort.asc(usize));
-            return battle_art.decodeSectionArt(arena, raw, sec_off, base, .{
-                .selected_poses_only = true,
-                .animation_indices = used,
-                .axis_aligned_packet = false,
-                .palette_override = pal,
-            });
-        },
-        else => return err,
+    if (deferred_list) |list| {
+        try list.append(arena, .{ .hurt_index = h_idx, .normal = poses_art, .flashes = flash_arts });
     }
 }
 
 fn buildIdleFlash(
     arena: std.mem.Allocator,
     packer: *SpellAtlasPacker,
-    normal_poses: []?battle_art.DecodedPose,
+    normal: battle_art.SectionArt,
     flash_arts: [3]battle_art.SectionArt,
-    anim0: []const battle_art.AnimPair,
-    anim0_flags: u8,
 ) !packet.IdleFlash {
+    const anim0 = normal.animations[0];
+    const anim0_flags = normal.anim_flags[0];
     const Mapped = struct { vars: [3]u16, normal: u16 };
     var by_pose = std.AutoHashMap(usize, Mapped).init(arena);
     for (anim0) |pair| {
@@ -354,10 +273,10 @@ fn buildIdleFlash(
         var v_ids: [3]u16 = undefined;
         for (0..3) |ri| {
             const vp = flash_arts[ri].poses[sp_idx].?;
-            v_ids[ri] = try packer.addRawBitmap(vp.image, -@as(i32, vp.anchor_x), -@as(i32, vp.anchor_y));
+            v_ids[ri] = try packPose(packer, vp);
         }
-        const np = normal_poses[sp_idx].?;
-        const norm_id = try packer.addRawBitmap(np.image, -@as(i32, np.anchor_x), -@as(i32, np.anchor_y));
+        const np = normal.poses[sp_idx].?;
+        const norm_id = try packPose(packer, np);
         try by_pose.put(sp_idx, .{ .vars = v_ids, .normal = norm_id });
     }
     const advances = (anim0_flags & 1) != 0;
@@ -379,12 +298,11 @@ pub const SpellsPackage = struct {
     spell_effects_png: []const u8,
 };
 
-fn appendImpactClips(
+fn packAnimationPoses(
     arena: std.mem.Allocator,
     packer: *SpellAtlasPacker,
     art: battle_art.SectionArt,
     entries: *std.AutoHashMap(usize, u16),
-    impacts: *std.ArrayList(packet.UniteImpact),
     animations: []const usize,
 ) !void {
     var missing = std.AutoHashMap(usize, void).init(arena);
@@ -395,9 +313,20 @@ fn appendImpactClips(
     }
     for (try sortedPoseIds(arena, &missing)) |pose_id| {
         const pose = art.poses[pose_id].?;
-        const entry = try packer.addRawBitmap(pose.image, -@as(i32, pose.anchor_x), -@as(i32, pose.anchor_y));
+        const entry = try packPose(packer, pose);
         try entries.put(pose_id, entry);
     }
+}
+
+fn appendImpactClips(
+    arena: std.mem.Allocator,
+    packer: *SpellAtlasPacker,
+    art: battle_art.SectionArt,
+    entries: *std.AutoHashMap(usize, u16),
+    impacts: *std.ArrayList(packet.UniteImpact),
+    animations: []const usize,
+) !void {
+    try packAnimationPoses(arena, packer, art, entries, animations);
     for (animations) |animation| {
         const frames = art.animations[animation];
         const out = try arena.alloc(packet.StatusFrame, frames.len);
@@ -459,22 +388,9 @@ fn buildStatusArt(
         .selected_poses_only = true,
         .axis_aligned_packet = true,
     });
-    var sym_poses = std.AutoHashMap(usize, void).init(arena);
-    for (status_selected) |sa| for (status_art.animations[sa]) |pr| try sym_poses.put(pr.pose, {});
-    var burst_only = std.AutoHashMap(usize, void).init(arena);
-    for (status_art.animations[5]) |pr| if (!sym_poses.contains(pr.pose)) try burst_only.put(pr.pose, {});
-
-    const sym_sorted = try sortedPoseIds(arena, &sym_poses);
-    const burst_sorted = try sortedPoseIds(arena, &burst_only);
     var st_pose_to_entry = std.AutoHashMap(usize, u16).init(arena);
-    for (sym_sorted) |p| {
-        const dp = status_art.poses[p].?;
-        try st_pose_to_entry.put(p, try packer.addRawBitmap(dp.image, -@as(i32, dp.anchor_x), -@as(i32, dp.anchor_y)));
-    }
-    for (burst_sorted) |p| {
-        const dp = status_art.poses[p].?;
-        try st_pose_to_entry.put(p, try packer.addRawBitmap(dp.image, -@as(i32, dp.anchor_x), -@as(i32, dp.anchor_y)));
-    }
+    try packAnimationPoses(arena, packer, status_art, &st_pose_to_entry, &status_selected);
+    try packAnimationPoses(arena, packer, status_art, &st_pose_to_entry, &.{5});
     const status_kinds = [8]packet.StatusKind{ .poison, .balloon_one, .balloon_two, .balloon_three, .accuracy_reduced, .sleep, .rune_blocked, .recovery };
     var status_icons: [8]packet.StatusIcon = undefined;
     for (status_kinds, status_selected, 0..) |sk, sa, i| {
@@ -538,8 +454,7 @@ fn buildEnemyMagic(
         const piece = sec1.pieces[pi];
         const en = piece.entries[0];
         const img = try archive.crop(arena, 1, en);
-        const dx: i32 = @as(i32, en.bytes[0]) - @as(i32, piece.header[4]);
-        const dy: i32 = @as(i32, en.bytes[1]) - @as(i32, piece.header[5]);
+        const dx, const dy = piece.placement(en);
         try magic_pose_to_entry.put(pi, try packer.addRawBitmap(img, dx, dy));
     }
     const magic_clips = try arena.alloc(packet.MagicClip, 5);
@@ -589,7 +504,7 @@ pub fn buildSpellsPackage(
             break :blk try battle_ground.ptr(raw, dir.enemy_table + 4 * @as(usize, spec.native_id.?), area_base);
         };
         try hurt_by_id.put(spec.id, hurt_list.items.len);
-        try buildEnemyHurtPose(arena, &packer, raw, spec.id, area_base, rec_off, spec.anim_indices, flash_pals, white_pal, shock_pals, false, true, &deferred_idle, &hurt_list);
+        try buildEnemyHurtPose(arena, &packer, raw, spec.id, area_base, rec_off, spec.anim_indices, flash_pals, white_pal, shock_pals, false, &deferred_idle, &hurt_list);
     }
 
     const support_party = [_]struct { native_id: u32, id: []const u8 }{
@@ -621,12 +536,12 @@ pub fn buildSpellsPackage(
 
         const ip = art.poses[idle_idx].?;
         const wp = w_art.poses[idle_idx].?;
-        const entry_id = try packer.addRawBitmap(ip.image, -@as(i32, ip.anchor_x), -@as(i32, ip.anchor_y));
+        const entry_id = try packPose(&packer, ip);
         const white_id = try packer.addRawBitmap(wp.image, -@as(i32, ip.anchor_x), -@as(i32, ip.anchor_y));
 
         const hp = art.poses[hurt_idx].?;
         const hwp = w_art.poses[hurt_idx].?;
-        const u_entry = try packer.addRawBitmap(hp.image, -@as(i32, hp.anchor_x), -@as(i32, hp.anchor_y));
+        const u_entry = try packPose(&packer, hp);
         const uw_entry = try packer.addRawBitmap(hwp.image, -@as(i32, hp.anchor_x), -@as(i32, hp.anchor_y));
 
         try hurt_by_id.put(sp.id, hurt_list.items.len);
@@ -682,12 +597,7 @@ pub fn buildSpellsPackage(
 
     // Initial 32 enemies `idle_flash` entries (placed right after `enemy_magic_art`!)
     for (deferred_idle.items) |di| {
-        const nart = try battle_art.decodeEnemyArtOpts(arena, di.raw, di.section_off, di.atab_off, di.base, di.anim_indices, false);
-        var farts: [3]battle_art.SectionArt = undefined;
-        for (flash_pals, 0..) |pal, ri| {
-            farts[ri] = try decodeEnemyPalArt(arena, di.raw, di.section_off, di.atab_off, di.base, di.anim_indices, pal);
-        }
-        hurt_list.items[di.hurt_index].idle_flash = try buildIdleFlash(arena, &packer, nart.poses, farts, di.anim0, di.anim0_flags);
+        hurt_list.items[di.hurt_index].idle_flash = try buildIdleFlash(arena, &packer, di.normal, di.flashes);
     }
 
     // Late impact images (`clip 3`) + Couple `clip 6` + `clip 13` (ordinary_dust) + `14, 17, 20` (party_melee)
@@ -712,13 +622,13 @@ pub fn buildSpellsPackage(
         if (hurt_by_id.contains(src.id)) continue;
         const raw = try files.get(src.path);
         try hurt_by_id.put(src.id, hurt_list.items.len);
-        try buildEnemyHurtPose(arena, &packer, raw, src.id, src.base, src.rec_off, src.anim_indices, flash_pals, white_pal, shock_pals, false, false, null, &hurt_list);
+        try buildEnemyHurtPose(arena, &packer, raw, src.id, src.base, src.rec_off, src.anim_indices, flash_pals, white_pal, shock_pals, false, null, &hurt_list);
     }
     for (route_disc_sources) |src| {
         if (hurt_by_id.contains(src.id)) continue;
         const raw = try files.get(src.path);
         try hurt_by_id.put(src.id, hurt_list.items.len);
-        try buildEnemyHurtPose(arena, &packer, raw, src.id, src.base, src.rec_off, src.anim_indices, flash_pals, white_pal, shock_pals, true, false, null, &hurt_list);
+        try buildEnemyHurtPose(arena, &packer, raw, src.id, src.base, src.rec_off, src.anim_indices, flash_pals, white_pal, shock_pals, true, null, &hurt_list);
     }
     if (hurt_by_id.get("vh1_ninja_63074")) |donor_idx| {
         var intr = hurt_list.items[donor_idx];

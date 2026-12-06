@@ -365,7 +365,7 @@ pub fn decodeEnemyArt(
     base: u32,
     anim_indices: ?[]const usize,
 ) !SectionArt {
-    return decodeEnemyArtOpts(allocator, raw, sec_off, atab_off, base, anim_indices, false);
+    return decodeEnemyArtOpts(allocator, raw, sec_off, atab_off, base, anim_indices, .{});
 }
 
 pub fn decodeEnemyArtOpts(
@@ -375,12 +375,13 @@ pub fn decodeEnemyArtOpts(
     atab_off: usize,
     base: u32,
     anim_indices: ?[]const usize,
-    axis_aligned_packet: bool,
+    opts: struct { axis_aligned_packet: bool = false, palette_override: ?[32]u16 = null },
 ) !SectionArt {
     if (decodeSectionArt(allocator, raw, sec_off, base, .{
         .selected_poses_only = (anim_indices != null),
         .animation_indices = anim_indices,
-        .axis_aligned_packet = axis_aligned_packet,
+        .axis_aligned_packet = opts.axis_aligned_packet,
+        .palette_override = opts.palette_override,
     })) |ok| {
         return ok;
     } else |err| switch (err) {
@@ -388,12 +389,9 @@ pub fn decodeEnemyArtOpts(
         else => return err,
     }
 
-    var used_buf: [256]usize = undefined;
-    var used_len: usize = 0;
-    if (anim_indices) |list| {
-        used_len = list.len;
-        @memcpy(used_buf[0..used_len], list);
-    } else {
+    var selected: std.ArrayList(usize) = .empty;
+    defer selected.deinit(allocator);
+    const used = anim_indices orelse blk: {
         const nf = try readU16(raw, sec_off + 2);
         var set = std.AutoHashMap(usize, void).init(allocator);
         defer set.deinit();
@@ -418,20 +416,20 @@ pub fn decodeEnemyArtOpts(
         }
         var it = set.keyIterator();
         while (it.next()) |k| {
-            used_buf[used_len] = k.*;
-            used_len += 1;
+            try selected.append(allocator, k.*);
         }
-        std.mem.sort(usize, used_buf[0..used_len], {}, std.sort.asc(usize));
-    }
-
-    const used = used_buf[0..used_len];
+        std.mem.sort(usize, selected.items, {}, std.sort.asc(usize));
+        break :blk selected.items;
+    };
     if (decodeSectionArt(allocator, raw, sec_off, base, .{
         .selected_poses_only = true,
         .animation_indices = used,
+        .palette_override = opts.palette_override,
     })) |ok| {
         return ok;
     } else |err| switch (err) {
         error.UnsupportedBattlePieceSampling => {
+            if (opts.palette_override != null) return err;
             return decodeSectionArt(allocator, raw, sec_off, base, .{
                 .selected_poses_only = true,
                 .animation_indices = used,

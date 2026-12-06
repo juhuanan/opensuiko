@@ -632,7 +632,7 @@ fn buildRegularEnemy(
     const sec_off: usize = @intCast(readU32(raw_rec, 44) - base);
     const money = decodeMoney(raw_rec);
 
-    var art = try battle_art.decodeEnemyArtOpts(arena, raw, sec_off, atab_off, base, anim_indices, opts.axis_aligned);
+    var art = try battle_art.decodeEnemyArtOpts(arena, raw, sec_off, atab_off, base, anim_indices, .{ .axis_aligned_packet = opts.axis_aligned });
     defer art.deinit(arena);
 
     const packed_poses = try arena.alloc(?battle_art.PackedPose, art.poses.len);
