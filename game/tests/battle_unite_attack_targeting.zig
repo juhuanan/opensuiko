@@ -53,10 +53,7 @@ test "Master pupil source programs claim targets and repeat independently" {
             combat.enemy_hp[1] = 0;
             combat.enemy_hp[2] = 0;
         }
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.action_ticks = 100;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
+        h.resumeActorDispatch(&combat, owner);
         var tape = Tape{};
         var draws = tape.init();
         if (scenario_index == 0) {
@@ -228,10 +225,7 @@ test "Flash normal owners run single-target damage and delayed source returns" {
         combat.choose(owner);
         combat.queue(.{ .unite = target_index });
         try std.testing.expect(combat.unite_boundaries[owner] != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.action_ticks = 100;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
+        h.resumeActorDispatch(&combat, owner);
         const target = combat.partyCount() + target_index;
         if (protected) combat.protection[target] = 1;
         var tape = Tape{};

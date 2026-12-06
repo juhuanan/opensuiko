@@ -97,10 +97,7 @@ test "Bumpy and Fatal Unite recipients preserve damage, reactions and independen
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
         try std.testing.expect(combat.unite_boundaries[owner] != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.action_ticks = 100;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
+        h.resumeActorDispatch(&combat, owner);
         var tape = Tape{};
         var draws = tape.init();
         if (owner == 0) {
@@ -278,10 +275,7 @@ test "Beauty normal owners run shared controller particles group sleep damage an
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
         try std.testing.expect(combat.unite_boundaries[owner] != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.action_ticks = 100;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
+        h.resumeActorDispatch(&combat, owner);
         var tape = Tape{};
         var draws = tape.init();
         if (owner == 0) {
@@ -366,10 +360,7 @@ test "Pretty Girl normal owners retain Tengaar redispatch airborne recipient and
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
         try std.testing.expect(combat.unite_boundaries[owner] != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.action_ticks = 100;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
+        h.resumeActorDispatch(&combat, owner);
         var tape = Tape{};
         var draws = tape.init();
         try combat.tickReplay(.{}, &draws);

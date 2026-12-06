@@ -63,10 +63,7 @@ test "Warriors owners play the orbit reaction and source damage clock" {
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
         try std.testing.expect(combat.uniteBoundaryFor(owner) != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
-        combat.action_ticks = 100;
+        h.resumeActorDispatch(&combat, owner);
         const target = combat.partyCount();
         if (protected) combat.protection[target] = 1;
         const hp = combat.enemy_hp[0];
@@ -180,10 +177,7 @@ test "Couple owners play the source handoff palette cycle and target impact" {
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
         try std.testing.expect(combat.uniteBoundaryFor(owner) != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
-        combat.action_ticks = 100;
+        h.resumeActorDispatch(&combat, owner);
         var tape = Tape{};
         var draws = tape.init();
         const hp = combat.enemy_hp[0];
@@ -293,16 +287,7 @@ test "Lepant Family normal owners run three recipient reactions before signalled
         errdefer std.debug.print("Family owner={d} protected={} starts={any} impact={any} phase={s}\n", .{ owner, protected, started, impact, @tagName(combat.phase) });
         for (1..701) |age| {
             if (case == 0 and age == 260) {
-                var failed = combat;
-                var short = draws;
-                short.values = short.values[0 .. short.cursor + 1];
-                try std.testing.expectError(error.RandomInputExhausted, failed.tickReplay(.{}, &short));
-                try std.testing.expectEqualDeep(combat.unite_vm, failed.unite_vm);
-                try std.testing.expectEqualDeep(combat.unite_reactions, failed.unite_reactions);
-                try std.testing.expectEqualDeep(combat.unite_boundaries, failed.unite_boundaries);
-                try std.testing.expectEqualDeep(combat.unite_flags, failed.unite_flags);
-                try std.testing.expectEqualDeep(combat.enemy_hp, failed.enemy_hp);
-                try std.testing.expectEqual(draws.cursor, short.cursor);
+                try h.expectUniteDrawRollback(&combat, draws, 1, .{ "unite_reactions", "unite_boundaries", "unite_flags" });
             }
             try combat.tickReplay(.{}, &draws);
             if (combat.unite_reactions[6]) |reaction| if (reaction.record == 30 and reaction.variant >= 1 and reaction.variant <= 3) {
@@ -329,36 +314,22 @@ test "Lepant Family normal owners run three recipient reactions before signalled
 test "Bandit normal owners retain the first recipient lock through Sydonia and commit one target-signalled hit" {
     const host = try hostFixture();
     defer host.deinit();
-    const content_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(content_bytes);
-    const content = try battle.load(allocator, content_bytes);
-    defer content.deinit();
-    const library_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(1024 * 1024));
-    defer allocator.free(library_bytes);
-    const library = try battle.actor_host.loadBundle(allocator, library_bytes);
-    defer library.deinit();
-    const effect_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/spell_scene_library.json", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(effect_bytes);
-    const effects = try battle.spell_scene.load(allocator, effect_bytes);
-    defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
+    const fixture = try battle_fixtures.JourneyBattle.loadBlacksmith(allocator);
+    defer fixture.deinit();
     for (0..4) |case| {
         const owner = case % 2;
         const protected = case >= 2;
-        var view = content.value;
-        const enemies = try allocator.dupe(battle.Profile, content.value.enemies);
+        var view = fixture.content.value;
+        const enemies = try allocator.dupe(battle.Profile, fixture.content.value.enemies);
         defer allocator.free(enemies);
         for (enemies) |*enemy| enemy.affinities = .{ .fire = .weak };
         view.enemies = enemies;
         view.initial_party = &.{ "varkas", "sydonia", "hero", "pahn", "gremio", "camille" };
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(view, items.value, &members, 17);
+        var combat = try fixture.start(view, &members, 17);
         combat.characterMut(0).extra = .{ .member_id = combat.progress.party.at(0).id, .weapon_element = .fire, .weapon_fragments = .{ 3, 0, 0, 0, 0 } };
         combat.integration = .{ .host = host };
         if (protected) combat.protection[6] = 3;
-        try combat.attachUniteActors(&library.value);
-        try combat.attachSpellScenes(&effects.value);
         combat.selected_unites[owner] = 17;
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
@@ -383,17 +354,7 @@ test "Bandit normal owners retain the first recipient lock through Sydonia and c
         const hp = combat.enemy_hp[0];
         for (1..501) |age| {
             if (case == 0 and age == 97) {
-                var failed = combat;
-                var short = draws;
-                short.values = short.values[0 .. short.cursor + 1];
-                try std.testing.expectError(error.RandomInputExhausted, failed.tickReplay(.{}, &short));
-                try std.testing.expectEqualDeep(combat.unite_vm, failed.unite_vm);
-                try std.testing.expectEqualDeep(combat.unite_reactions, failed.unite_reactions);
-                try std.testing.expectEqualDeep(combat.unite_boundaries, failed.unite_boundaries);
-                try std.testing.expectEqualDeep(combat.actor_camera, failed.actor_camera);
-                try std.testing.expectEqualDeep(combat.unite_flags, failed.unite_flags);
-                try std.testing.expectEqualDeep(combat.enemy_hp, failed.enemy_hp);
-                try std.testing.expectEqual(draws.cursor, short.cursor);
+                try h.expectUniteDrawRollback(&combat, draws, 1, .{ "unite_reactions", "unite_boundaries", "actor_camera", "unite_flags" });
             }
             try combat.tickReplay(.{}, &draws);
             errdefer std.debug.print("Bandit owner={d} age={d}\n", .{ owner, age });

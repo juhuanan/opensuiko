@@ -152,10 +152,7 @@ test "ordinary journey export runs Flash Master pupil and Couple with its own ac
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
         try std.testing.expect(combat.uniteBoundaryFor(owner) != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
-        combat.action_ticks = 100;
+        h.resumeActorDispatch(&combat, owner);
         var tape = Tape{};
         var draws = tape.init();
         var hit = false;

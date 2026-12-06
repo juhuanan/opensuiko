@@ -636,10 +636,7 @@ test "live qualified Unite batches retain source clocks and independent member o
             for (combat.actions[0..combat.partyCount()]) |*action| if (action.* == null) {
                 action.* = .defend;
             };
-            combat.phase = .resolving;
-            combat.acted = @splat(true);
-            combat.action_ticks = 100;
-            combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
+            h.resumeActorDispatch(&combat, owner);
             combat.unite_flags[6] = 0x8000;
             var tape = Tape{};
             var draws = tape.init();

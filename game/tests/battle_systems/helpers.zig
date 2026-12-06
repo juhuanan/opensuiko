@@ -280,6 +280,14 @@ pub fn startSpellReplay(combat: *battle.State, spell: usize, target: usize) rule
     return draws;
 }
 
+/// Resume the selected actor at the dispatch boundary used by playback tests.
+pub fn resumeActorDispatch(combat: *battle.State, owner: usize) void {
+    combat.phase = .resolving;
+    combat.acted = @splat(true);
+    combat.action_ticks = 100;
+    combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
+}
+
 /// Attempt the next Unite tick with a truncated tape, then compare the live
 /// playback, recipients, and case-specific state against the untouched battle.
 pub fn expectUniteDrawRollback(combat: *const battle.State, tape: rules.Draws, remaining: usize, comptime fields: anytype) !void {

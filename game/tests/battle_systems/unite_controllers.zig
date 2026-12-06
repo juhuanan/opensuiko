@@ -203,10 +203,7 @@ test "Martial arts source actors recipient handoff and delayed HP run as one bat
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
         try std.testing.expect(combat.uniteBoundaryFor(owner) != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
-        combat.action_ticks = 100;
+        h.resumeActorDispatch(&combat, owner);
         const target = combat.partyCount();
         if (protected) combat.protection[target] = 1;
         const hp = combat.enemy_hp[0];
@@ -399,10 +396,7 @@ test "Beat battle host runs both recipient stages child and source damage throug
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
         try std.testing.expect(combat.uniteBoundaryFor(owner) != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
-        combat.action_ticks = 100;
+        h.resumeActorDispatch(&combat, owner);
         const target = combat.partyCount();
         if (protected) combat.protection[target] = 1;
         combat.enemy_hp[0] = if (scenario >= 4) 1 else 5000;
@@ -531,10 +525,7 @@ test "Trick battle host crosses each target once then returns both source actors
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
         try std.testing.expect(combat.uniteBoundaryFor(owner) != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
-        combat.action_ticks = 100;
+        h.resumeActorDispatch(&combat, owner);
         combat.enemy_hp = @splat(if (case >= 4 and case < 6) @as(u16, 1) else 5000);
         if (protected) for (0..3) |enemy| {
             combat.protection[combat.partyCount() + enemy] = 1;

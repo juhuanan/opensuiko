@@ -152,10 +152,7 @@ test "Elf Unite runs member and arrow programs without flattened tracks for ever
         for (combat.actions[0..combat.partyCount()]) |*action| if (action.* == null) {
             action.* = .defend;
         };
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.action_ticks = 100;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
+        h.resumeActorDispatch(&combat, owner);
         var tape = Tape{};
         var draws = tape.init();
         if (owner == 0) {
@@ -253,10 +250,7 @@ test "Wild Arrow scenes bind source profiles group damage fans and returns for e
         combat.choose(owner);
         combat.queue(.{ .unite = 0 });
         try std.testing.expect(combat.unite_boundaries[owner] != null);
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.action_ticks = 100;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
+        h.resumeActorDispatch(&combat, owner);
         var tape = Tape{};
         var draws = tape.init();
         if (record == 2 and owner == 0) for ([_]u16{ 4, 10 }) |missing_pose| {
@@ -389,10 +383,7 @@ test "Ninja full scene binds recipient assist member phases and independent targ
         for (combat.actions[0..combat.partyCount()]) |*action| if (action.* == null) {
             action.* = .defend;
         };
-        combat.phase = .resolving;
-        combat.acted = @splat(true);
-        combat.action_ticks = 100;
-        combat.coordinator = .{ .stage = .dispatch, .current_actor = owner, .elapsed = 100 };
+        h.resumeActorDispatch(&combat, owner);
         var tape = Tape{};
         var draws = tape.init();
         if (owner == 0) {
