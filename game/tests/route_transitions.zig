@@ -176,6 +176,11 @@ test "unrestricted doorways accept headings and world entrances cover two by two
     defer allocator.free(copied);
     var changed = packet.value;
     changed.routes = copied;
+    copied[0].origin.trigger.point.?.x = 4096;
+    try routes.validate(changed);
+    copied[0].origin.trigger.point.?.x += 1;
+    try std.testing.expectError(error.InvalidRouteCoordinate, routes.validate(changed));
+    copied[0] = packet.value.routes[0];
     copied[22].origin.trigger.direction = .up;
     const gated = routes.Request{
         .route_id = copied[22].id,

@@ -27,15 +27,21 @@ pub const Rectangle = coordinates.Rectangle;
 pub const Direction = enum { down, up, left, right };
 pub const Trigger = coordinates.Trigger(Direction);
 pub const Origin = struct { location_id: []const u8, trigger: Trigger };
-pub const Destination = struct {
-    location_id: []const u8,
-    source_spawn: Coordinate,
-    spawn: Coordinate,
-};
+pub const Destination = coordinates.Destination;
 pub const StoryValue = struct {
     id: []const u8,
     storage: enum { scenario },
     byte_index: u8,
+
+    pub fn scenarioIndex(id: []const u8) ?u8 {
+        const index = validation.parseScenarioId(id) orelse return null;
+        return if (index < 240) @intCast(index) else null;
+    }
+
+    pub fn alreadyDefined(self: StoryValue, previous: []const StoryValue) bool {
+        for (previous) |other| if (other.byte_index == self.byte_index) return true;
+        return false;
+    }
 };
 pub const TrackCommand = struct {
     kind: enum { move, finish },
@@ -84,11 +90,26 @@ pub const Reconstruction = struct {
     required: bool,
     same_room: bool,
     construction_story: enum { not_applicable, current_after_prefix_effects },
+
+    pub fn matches(self: Reconstruction, field: bool, same_room: bool) bool {
+        return self.required == field and self.same_room == same_room and
+            (self.construction_story == .current_after_prefix_effects) == field;
+    }
 };
+
 pub const Continuation = struct {
     kind: enum { field_ready, world_ready, ordinary_source_selection },
     automatic_program_id: ?[]const u8 = null,
+
+    pub fn matches(self: Continuation, reconstruction: Reconstruction) bool {
+        return switch (self.kind) {
+            .world_ready => !reconstruction.required,
+            .field_ready => reconstruction.required and !reconstruction.same_room,
+            .ordinary_source_selection => reconstruction.same_room,
+        };
+    }
 };
+
 pub const Provenance = struct {
     file: []const u8,
     room: ?u8 = null,
@@ -177,17 +198,8 @@ fn validHash(hash: []const u8) !void {
     if (!validation.isHex64(hash)) return error.InvalidRouteIdentity;
 }
 
-fn parseScenarioId(id: []const u8) ?u16 {
-    return validation.parseScenarioId(id);
-}
-
 fn validCoordinate(value: Coordinate) !void {
-    if (value.x < 0 or value.y < 0) return error.InvalidRouteCoordinate;
-    switch (value.domain) {
-        .half_cell => if (value.x > 255 or value.y > 255) return error.InvalidRouteCoordinate,
-        .field_pixel => if (value.x > 2040 or value.y > 2040) return error.InvalidRouteCoordinate,
-        .world_cell => if (value.x > 4096 or value.y > 4096) return error.InvalidRouteCoordinate,
-    }
+    if (!value.inBounds(4096)) return error.InvalidRouteCoordinate;
 }
 
 fn validateCondition(packet: Packet, condition: event_runtime.Condition) !void {
@@ -246,11 +258,8 @@ pub fn validate(packet: Packet) !void {
     }
     for (packet.story_values, 0..) |value, index| {
         try validId(value.id);
-        const byte_index = parseScenarioId(value.id) orelse return error.InvalidRouteStoryValue;
-        if (byte_index >= 240 or byte_index != value.byte_index) return error.InvalidRouteStoryValue;
-        for (packet.story_values[0..index]) |other| {
-            if (std.mem.eql(u8, value.id, other.id) or value.byte_index == other.byte_index) return error.DuplicateRouteStoryValue;
-        }
+        if (StoryValue.scenarioIndex(value.id) != value.byte_index) return error.InvalidRouteStoryValue;
+        if (value.alreadyDefined(packet.story_values[0..index])) return error.DuplicateRouteStoryValue;
     }
     for (packet.routes, 0..) |route, index| {
         try validId(route.id);
@@ -276,29 +285,16 @@ pub fn validate(packet: Packet) !void {
             .ordinary_event => if (origin.kind != .field_room or trigger.rectangle != null or trigger.point != null or trigger.direction != null) return error.InvalidRouteTrigger,
         }
         const destination = route.destination;
-        const expected_domain: CoordinateDomain = if (destination_location.kind == .world_region) .world_cell else .field_pixel;
-        const source_domain: CoordinateDomain = if (expected_domain == .world_cell) .world_cell else .half_cell;
-        if (destination.spawn.domain != expected_domain or destination.source_spawn.domain != source_domain) return error.InvalidRouteCoordinateDomain;
+        if (!destination.hasDomains(destination_location.kind == .world_region)) return error.InvalidRouteCoordinateDomain;
         try validCoordinate(destination.spawn);
         try validCoordinate(destination.source_spawn);
-        if (source_domain == .half_cell) {
-            const source: coordinates.HalfCell = .{ .x = destination.source_spawn.x, .y = destination.source_spawn.y };
-            const pixels = source.toPixels();
-            if (destination.spawn.x != pixels.x or destination.spawn.y != pixels.y) return error.RouteCoordinateMismatch;
-        }
-        if (source_domain == .world_cell and (destination.spawn.x != destination.source_spawn.x or destination.spawn.y != destination.source_spawn.y)) return error.RouteCoordinateMismatch;
+        if (!destination.matchesSource()) return error.RouteCoordinateMismatch;
         for (route.conditions) |condition| try validateCondition(packet, condition);
         for (route.effects) |effect| try validateEffect(packet, effect);
-        const reconstruction = route.reconstruction;
-        if (reconstruction.required != (destination_location.kind == .field_room) or reconstruction.same_room != (origin.kind == .field_room and std.mem.eql(u8, route.origin.location_id, destination.location_id))) return error.InvalidRouteReconstruction;
-        if (reconstruction.required != (reconstruction.construction_story == .current_after_prefix_effects)) return error.InvalidRouteReconstruction;
-        const continuation = route.continuation;
-        if (continuation.automatic_program_id != null) return error.UnsupportedRouteContinuation;
-        switch (continuation.kind) {
-            .world_ready => if (destination_location.kind != .world_region) return error.InvalidRouteContinuation,
-            .field_ready => if (destination_location.kind != .field_room or reconstruction.same_room) return error.InvalidRouteContinuation,
-            .ordinary_source_selection => if (!reconstruction.same_room) return error.InvalidRouteContinuation,
-        }
+        const same_room = origin.kind == .field_room and std.mem.eql(u8, route.origin.location_id, destination.location_id);
+        if (!route.reconstruction.matches(destination_location.kind == .field_room, same_room)) return error.InvalidRouteReconstruction;
+        if (route.continuation.automatic_program_id != null) return error.UnsupportedRouteContinuation;
+        if (!route.continuation.matches(route.reconstruction)) return error.InvalidRouteContinuation;
         if (origin.kind == .field_room) {
             if (route.provenance.room == null or route.provenance.entity == null or route.provenance.entity.? != route.source_order or route.provenance.stream_offset == null) return error.InvalidRouteProvenance;
             if (!std.mem.eql(u8, route.provenance.file, "DATA/02_AREA.B/VB6.BIN")) return error.InvalidRouteProvenance;

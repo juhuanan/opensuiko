@@ -311,7 +311,7 @@ pub fn build(b: *std.Build) !void {
         .{ "route_transitions", "src/route_transitions.zig", &.{ "event_runtime", "validation", "route_coordinates", "zon_load" } },
         .{ "travel_modes", "src/travel_modes/controller.zig", &.{ "route_transitions", "event_runtime", "travel_data" } },
         .{ "travel_checkpoint", "src/travel_modes/checkpoint.zig", &.{ "travel_modes", "route_transitions", "event_runtime", "zon_load" } },
-        .{ "travel", "src/travel/root.zig", &.{ "validation", "event_runtime", "world", "campaign_policies", "field_actors", "field_motion", "scene_dispatch", "scene_population", "travel_data", "route_coordinates", "zon_load" } },
+        .{ "travel", "src/travel/root.zig", &.{ "validation", "event_runtime", "world", "campaign_policies", "field_actors", "field_motion", "scene_dispatch", "scene_population", "travel_data", "route_coordinates", "route_transitions", "zon_load" } },
         .{ "world_graph", "src/world_graph/root.zig", &.{ "world_graph_data", "validation", "zon_load" } },
         .{ "duel", "src/duel.zig", &.{ "duel_data", "zon_load" } },
         .{ "optional_game_contracts", "src/optional_game_contracts.zig", &.{ "battle_rules", "zon_load" } },

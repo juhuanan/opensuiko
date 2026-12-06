@@ -459,6 +459,16 @@ test "a tampered catalogue fails validation before selection" {
     try std.testing.expectError(error.DuplicateEdge, edges.validate(packet.value));
     packet.value.edges[1] = saved_second;
     try edges.validate(packet.value);
+    for (packet.value.edges) |*edge| {
+        if (edge.origin.trigger.point) |*point| {
+            point.x = 4095;
+            try edges.validate(packet.value);
+            point.x += 1;
+            try std.testing.expectError(error.InvalidEdgeCoordinate, edges.validate(packet.value));
+            return;
+        }
+    }
+    return error.MissingWorldPoint;
 }
 
 fn terminal(packet: *const edges.Packet, cue: consumer.Cue, scope: consumer.Scope) anyerror!void {

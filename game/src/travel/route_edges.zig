@@ -8,6 +8,7 @@ const std = @import("std");
 const zon_load = @import("zon_load");
 const validation = @import("validation");
 const event_runtime = @import("event_runtime");
+const transitions = @import("route_transitions");
 const coordinates = @import("route_coordinates");
 
 pub const schema = "suikoden-campaign-route-edges/1";
@@ -18,12 +19,7 @@ pub const max_story_values = 32;
 pub const max_effects = 16;
 pub const source_base = 0x80010000;
 
-pub const Source = struct {
-    file: []const u8,
-    lba: u32,
-    size: u32,
-    sha256: []const u8,
-};
+pub const Source = transitions.Source;
 pub const CoordinateContracts = coordinates.Contracts;
 pub const CoordinateDomain = coordinates.Domain;
 pub const Coordinate = coordinates.Coordinate;
@@ -41,11 +37,7 @@ pub const Location = struct {
     constructible: bool = true,
     pixel_size: ?PixelSize = null,
 };
-pub const StoryValue = struct {
-    id: []const u8,
-    storage: enum { scenario },
-    byte_index: u8,
-};
+pub const StoryValue = transitions.StoryValue;
 pub const Flag = event_runtime.Flag;
 pub const Condition = event_runtime.Condition;
 pub const EffectKind = enum {
@@ -84,22 +76,11 @@ pub const Origin = struct {
     trigger: Trigger,
     event_flags_low2_clear: bool,
 };
-pub const Destination = struct {
-    location_id: []const u8,
-    source_spawn: Coordinate,
-    spawn: Coordinate,
-};
-pub const ConstructionStory = enum { not_applicable, current_after_prefix_effects };
-pub const Reconstruction = struct {
-    required: bool,
-    same_room: bool,
-    construction_story: ConstructionStory,
-};
-pub const ContinuationKind = enum { field_ready, world_ready, ordinary_source_selection };
-pub const Continuation = struct {
-    kind: ContinuationKind,
-    automatic_program_id: ?[]const u8 = null,
-};
+pub const Destination = coordinates.Destination;
+pub const Reconstruction = transitions.Reconstruction;
+pub const Continuation = transitions.Continuation;
+pub const ConstructionStory = @FieldType(Reconstruction, "construction_story");
+pub const ContinuationKind = @FieldType(Continuation, "kind");
 pub const Provenance = struct {
     file: []const u8,
     room: ?u8 = null,
@@ -172,17 +153,10 @@ pub const Packet = struct {
         for (self.story_values) |entry| if (std.mem.eql(u8, entry.id, id)) return entry;
         return null;
     }
-    pub fn destination(self: Packet, id: []const u8) ?Location {
-        return self.location(id);
-    }
+    pub const destination = location;
 };
 
-pub fn scenarioIndex(id: []const u8) ?u8 {
-    if (id.len != 13 or !std.mem.startsWith(u8, id, "scenario_")) return null;
-    const value = std.fmt.parseInt(u16, id[9..], 10) catch return null;
-    if (value >= 240) return null;
-    return @intCast(value);
-}
+pub const scenarioIndex = StoryValue.scenarioIndex;
 
 fn validId(id: []const u8) !void {
     if (!validation.isAsciiId(id, 96, "_")) return error.InvalidEdgeId;
@@ -193,12 +167,7 @@ fn validHash(hash: []const u8) !void {
 }
 
 fn validCoordinate(value: Coordinate) !void {
-    if (value.x < 0 or value.y < 0) return error.InvalidEdgeCoordinate;
-    switch (value.domain) {
-        .half_cell => if (value.x > 255 or value.y > 255) return error.InvalidEdgeCoordinate,
-        .field_pixel => if (value.x > 2040 or value.y > 2040) return error.InvalidEdgeCoordinate,
-        .world_cell => if (value.x > 4095 or value.y > 4095) return error.InvalidEdgeCoordinate,
-    }
+    if (!value.inBounds(4095)) return error.InvalidEdgeCoordinate;
 }
 
 fn validateCondition(packet: Packet, condition: Condition) !void {
@@ -259,26 +228,14 @@ fn checkFamily(packet: Packet, edge: Edge) !void {
     } else {
         if (trigger.rectangle != null or trigger.point != null or trigger.direction != null) return error.InvalidEdgeTrigger;
     }
-    const spawn_domain: CoordinateDomain = if (destination.kind == .world_region) .world_cell else .field_pixel;
-    const source_domain: CoordinateDomain = if (destination.kind == .world_region) .world_cell else .half_cell;
-    if (edge.destination.spawn.domain != spawn_domain or edge.destination.source_spawn.domain != source_domain) return error.InvalidEdgeCoordinateDomain;
+    if (!edge.destination.hasDomains(destination.kind == .world_region)) return error.InvalidEdgeCoordinateDomain;
     try validCoordinate(edge.destination.spawn);
     try validCoordinate(edge.destination.source_spawn);
-    const scale: i32 = if (spawn_domain == .world_cell) 1 else coordinates.half_cell_pixels;
-    if (edge.destination.spawn.x != edge.destination.source_spawn.x * scale or
-        edge.destination.spawn.y != edge.destination.source_spawn.y * scale) return error.EdgeCoordinateMismatch;
-    const required = destination.kind == .field_room;
-    if (edge.reconstruction.required != required) return error.InvalidEdgeReconstruction;
-    if (edge.reconstruction.same_room != (edge.origin.location_id.len == edge.destination.location_id.len and
-        std.mem.eql(u8, edge.origin.location_id, edge.destination.location_id))) return error.InvalidEdgeReconstruction;
-    const expected_story: ConstructionStory = if (required) .current_after_prefix_effects else .not_applicable;
-    if (edge.reconstruction.construction_story != expected_story) return error.InvalidEdgeReconstruction;
+    if (!edge.destination.matchesSource()) return error.EdgeCoordinateMismatch;
+    const same_room = std.mem.eql(u8, edge.origin.location_id, edge.destination.location_id);
+    if (!edge.reconstruction.matches(destination.kind == .field_room, same_room)) return error.InvalidEdgeReconstruction;
     if (edge.continuation.automatic_program_id != null) return error.UnsupportedEdgeContinuation;
-    switch (edge.continuation.kind) {
-        .world_ready => if (destination.kind != .world_region) return error.InvalidEdgeContinuation,
-        .field_ready => if (destination.kind != .field_room or edge.reconstruction.same_room) return error.InvalidEdgeContinuation,
-        .ordinary_source_selection => if (!edge.reconstruction.same_room) return error.InvalidEdgeContinuation,
-    }
+    if (!edge.continuation.matches(edge.reconstruction)) return error.InvalidEdgeContinuation;
     if (edge.origin.event_flags_low2_clear != (origin.kind == .field_room)) return error.InvalidEdgeBarrier;
     for (edge.conditions) |condition| try validateCondition(packet, condition);
     for (edge.effects) |effect| try validateEffect(packet, effect);
@@ -312,11 +269,8 @@ pub fn validate(packet: Packet) !void {
     }
     for (packet.story_values, 0..) |value, index| {
         try validId(value.id);
-        const byte_index = scenarioIndex(value.id) orelse return error.InvalidEdgeStoryValue;
-        if (byte_index != value.byte_index) return error.InvalidEdgeStoryValue;
-        for (packet.story_values[0..index]) |other| {
-            if (std.mem.eql(u8, value.id, other.id) or value.byte_index == other.byte_index) return error.DuplicateEdgeStoryValue;
-        }
+        if (StoryValue.scenarioIndex(value.id) != value.byte_index) return error.InvalidEdgeStoryValue;
+        if (value.alreadyDefined(packet.story_values[0..index])) return error.DuplicateEdgeStoryValue;
     }
     var previous_origin: []const u8 = "";
     var previous_order: u8 = 0;

@@ -1,4 +1,4 @@
-//! Route coordinate domains and activation bounds for field and world travel.
+//! Coordinate domains and activation bounds for field and world travel.
 
 pub const half_cell_pixels = 8;
 
@@ -23,7 +23,39 @@ pub fn pixelsToHalfCells(pixels: i32) i32 {
 }
 
 pub const Domain = enum { half_cell, field_pixel, world_cell };
-pub const Coordinate = struct { domain: Domain, x: i32, y: i32 };
+pub const Coordinate = struct {
+    domain: Domain,
+    x: i32,
+    y: i32,
+
+    pub fn inBounds(self: Coordinate, world_max: i32) bool {
+        const limit: i32 = switch (self.domain) {
+            .half_cell => 255,
+            .field_pixel => halfCellsToPixels(255),
+            .world_cell => world_max,
+        };
+        return self.x >= 0 and self.y >= 0 and self.x <= limit and self.y <= limit;
+    }
+};
+
+pub const Destination = struct {
+    location_id: []const u8,
+    source_spawn: Coordinate,
+    spawn: Coordinate,
+
+    pub fn hasDomains(self: Destination, world: bool) bool {
+        return if (world)
+            self.source_spawn.domain == .world_cell and self.spawn.domain == .world_cell
+        else
+            self.source_spawn.domain == .half_cell and self.spawn.domain == .field_pixel;
+    }
+
+    pub fn matchesSource(self: Destination) bool {
+        const scale: i64 = if (self.source_spawn.domain == .half_cell) half_cell_pixels else 1;
+        return self.spawn.x == self.source_spawn.x * scale and self.spawn.y == self.source_spawn.y * scale;
+    }
+};
+
 pub const Rectangle = struct { domain: Domain, x: i32, y: i32, w: i32, h: i32 };
 
 pub const Contracts = struct {
