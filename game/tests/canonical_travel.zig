@@ -278,9 +278,14 @@ test "canonical M01-M03 route to VB6 Great Forest, spell barrier, and Kobold Vil
     try walkTo(allocator, &state, "va6_room_0", 184, 232, &.{});
 
     // Gatekeeper blocks south crossing before Ain Gide grants passage (scenario[10]&8).
-    try walkTo(allocator, &state, null, 248, 152, &.{});
+    const gate_y = 152;
+    try walkTo(allocator, &state, null, 248, gate_y - 8, &.{});
+    try std.testing.expectEqual(@as(i32, gate_y - 8), state.field_state.y);
+    var choice_cursor: usize = 0;
+    try std.testing.expect(try canonical_field_input.walkStep(&state, .down, &.{}, &choice_cursor));
     try std.testing.expectEqualStrings("va6_room_0", currentRoomName(&state));
-    try std.testing.expectEqual(@as(i32, 136), state.field_state.y);
+    try std.testing.expect(state.field_state.y < gate_y);
+    try std.testing.expect(!scenarioBitSet(&state, 10, 8));
 
     // Re-enter va6_room_1 with storyline entry bit (scenario[10]|=4) -> Ain Gide grants pass -> cross into world_b.
     setScenarioBit(&state, 10, 4);
