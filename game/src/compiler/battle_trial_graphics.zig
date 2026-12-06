@@ -147,24 +147,6 @@ pub fn repackAtlas(
 const readU16 = ps1_reader.u16Le;
 const readU32 = ps1_reader.u32Le;
 
-fn decodeActorSection(
-    a: std.mem.Allocator,
-    ident: []const u8,
-    kind: []const u8,
-    raw: []const u8,
-    section: usize,
-    base: u32,
-    opts: battle_art.SectionOpts,
-) !battle_art.SectionArt {
-    return battle_art.decodeSectionArt(a, raw, section, base, opts) catch |err| {
-        const nf_hdr = readU16(raw, section + 2);
-        std.log.err("decodeSectionArt failed: ident={s} kind={s} err={s} nf_hdr={d} extent={any} anims={any}", .{
-            ident, kind, @errorName(err), nf_hdr, opts.animation_table_end, opts.animation_indices,
-        });
-        return err;
-    };
-}
-
 fn decodeVmAnimations(
     arena: std.mem.Allocator,
     data: []const u8,
@@ -656,6 +638,94 @@ const ActorSectionLoc = struct {
     is_special_13: bool = false,
     has_special_white_hurt: bool = false,
     inclusive_anims_10_12: bool = false,
+};
+
+const PoseLayout = enum { axis, inclusive };
+
+const LayoutCache = struct {
+    art: ?battle_art.SectionArt = null,
+    white_art: ?battle_art.SectionArt = null,
+    flash_art: [3]?battle_art.SectionArt = @splat(null),
+    ordinary: std.AutoHashMapUnmanaged(usize, battle_art.PackedPose) = .empty,
+    white: std.AutoHashMapUnmanaged(usize, battle_art.PackedPose) = .empty,
+    flash: std.AutoHashMapUnmanaged(usize, [3]battle_art.PackedPose) = .empty,
+    trail: std.AutoHashMapUnmanaged(usize, [8]battle_art.PackedPose) = .empty,
+};
+
+const ActorCache = struct {
+    allocator: std.mem.Allocator,
+    source: ActorSectionLoc,
+    selected_anims: []const usize,
+    incl_anims: []const usize,
+    axis: LayoutCache = .{},
+    inclusive: LayoutCache = .{},
+    pieces: std.AutoHashMapUnmanaged(usize, []battle_art.PackedPose) = .empty,
+
+    fn cache(self: *ActorCache, layout: PoseLayout) *LayoutCache {
+        return if (layout == .axis) &self.axis else &self.inclusive;
+    }
+
+    fn sectionArt(self: *ActorCache, layout: PoseLayout, slot: *?battle_art.SectionArt, palette: ?[32]u16) !battle_art.SectionArt {
+        if (slot.* == null) {
+            slot.* = battle_art.decodeSectionArt(self.allocator, self.source.raw, self.source.section, self.source.base, .{
+                .animation_indices = if (layout == .inclusive and palette == null) self.incl_anims else self.selected_anims,
+                .selected_poses_only = true,
+                .axis_aligned_packet = layout == .axis,
+                .palette_override = palette,
+                .animation_table_end = self.source.extent,
+            }) catch |err| {
+                std.log.err("actor {s} {s} section at 0x{x}, extent {any}, palette override {}: {s}", .{
+                    self.source.id, @tagName(layout), self.source.section, self.source.extent, palette != null, @errorName(err),
+                });
+                return err;
+            };
+        }
+        return slot.*.?;
+    }
+
+    fn ordinaryArt(self: *ActorCache, layout: PoseLayout) !battle_art.SectionArt {
+        return self.sectionArt(layout, &self.cache(layout).art, null);
+    }
+
+    fn pose(self: *ActorCache, atlas: *battle_art.SpriteAtlas, id: usize, layout: PoseLayout, white: ?[32]u16) !battle_art.PackedPose {
+        const c = self.cache(layout);
+        const map = if (white != null) &c.white else &c.ordinary;
+        if (map.get(id)) |existing| return existing;
+        const art = try self.sectionArt(layout, if (white != null) &c.white_art else &c.art, white);
+        const packed_pose = try atlas.packPose(art.poses[id].?);
+        try map.put(self.allocator, id, packed_pose);
+        return packed_pose;
+    }
+
+    fn flashPoses(self: *ActorCache, atlas: *battle_art.SpriteAtlas, id: usize, layout: PoseLayout, palettes: [3][32]u16) ![3]battle_art.PackedPose {
+        const c = self.cache(layout);
+        if (c.flash.get(id)) |existing| return existing;
+        var poses: [3]battle_art.PackedPose = undefined;
+        for (&poses, &c.flash_art, palettes) |*result, *slot, palette| {
+            const art = try self.sectionArt(layout, slot, palette);
+            result.* = try atlas.packPose(art.poses[id].?);
+        }
+        try c.flash.put(self.allocator, id, poses);
+        return poses;
+    }
+
+    fn trailPoses(self: *ActorCache, atlas: *battle_art.SpriteAtlas, id: usize, layout: PoseLayout) ![8]battle_art.PackedPose {
+        const map = &self.cache(layout).trail;
+        if (map.get(id)) |existing| return existing;
+        const art = try self.ordinaryArt(layout);
+        const poses = try exportBluePoses(self.allocator, art.poses[id].?, atlas);
+        try map.put(self.allocator, id, poses);
+        return poses;
+    }
+
+    fn posePieces(self: *ActorCache, atlas: *battle_art.SpriteAtlas, id: usize) ![]battle_art.PackedPose {
+        if (self.pieces.get(id)) |existing| return existing;
+        const decoded = try battle_art.decodePosePieces(self.allocator, self.source.raw, self.source.section, self.source.base, id, false);
+        const poses = try self.allocator.alloc(battle_art.PackedPose, decoded.len);
+        for (decoded, poses) |piece, *result| result.* = try atlas.packPose(piece);
+        try self.pieces.put(self.allocator, id, poses);
+        return poses;
+    }
 };
 
 const PoseVariantsReq = struct {
@@ -1246,30 +1316,6 @@ pub fn buildUniteGraphics(
     const ret_unite_ops = try battle_art.scriptAt(arena, main_body, @intCast(battle_unites.common_unite_return_va - main_base));
     const ret_fish_ops = try battle_art.scriptAt(arena, main_body, @intCast(battle_unites.common_fisherman_return_va - main_base));
 
-    // 4. Cache decoded Art per actor ID so every rec_null and rec_nonnull pose is fast.
-    const ActorCache = struct {
-        raw: []const u8,
-        section: usize,
-        base: u32,
-        extent: ?usize,
-        selected_anims: []usize,
-        incl_anims: []usize,
-        axis: ?battle_art.SectionArt = null,
-        inclusive: ?battle_art.SectionArt = null,
-        white_art: ?battle_art.SectionArt = null,
-        white_incl_art: ?battle_art.SectionArt = null,
-        flash_arts: [3]?battle_art.SectionArt = .{ null, null, null },
-        flash_incl_arts: [3]?battle_art.SectionArt = .{ null, null, null },
-        axis_packed: std.AutoHashMap(usize, battle_art.PackedPose),
-        incl_packed: std.AutoHashMap(usize, battle_art.PackedPose),
-        white_packed: std.AutoHashMap(usize, battle_art.PackedPose),
-        white_incl_packed: std.AutoHashMap(usize, battle_art.PackedPose),
-        flash_packed: std.AutoHashMap(usize, [3]battle_art.PackedPose),
-        flash_incl_packed: std.AutoHashMap(usize, [3]battle_art.PackedPose),
-        trail_packed: std.AutoHashMap(usize, [8]battle_art.PackedPose),
-        trail_incl_packed: std.AutoHashMap(usize, [8]battle_art.PackedPose),
-        pieces_packed: std.AutoHashMap(usize, []battle_art.PackedPose),
-    };
     var caches = std.StringHashMap(*ActorCache).init(arena);
     const getCache = struct {
         fn collectAnims(
@@ -1336,170 +1382,16 @@ pub fn buildUniteGraphics(
             ident: []const u8,
         ) !*ActorCache {
             if (cmap.get(ident)) |c| return c;
+            const path = pp.get(ident);
+            const loc: ActorSectionLoc = if (path) |file| blk: {
+                const raw = try fcache.get(file);
+                break :blk .{ .id = ident, .raw = raw, .section = readU32(raw, 36), .base = 0, .extent = null };
+            } else el.get(ident) orelse return error.MissingActorSource;
+            const anims = try collectAnims(a, loc.raw, path != null, ident, rmap, pkt, c_ops, ru_ops, rf_ops, el);
             const c = try a.create(ActorCache);
-            if (pp.get(ident)) |path| {
-                const raw = try fcache.get(path);
-                const anims = try collectAnims(a, raw, true, ident, rmap, pkt, c_ops, ru_ops, rf_ops, el);
-                c.* = .{
-                    .raw = raw,
-                    .section = readU32(raw, 36),
-                    .base = 0,
-                    .extent = null,
-                    .selected_anims = anims.selected,
-                    .incl_anims = anims.incl,
-                    .axis_packed = std.AutoHashMap(usize, battle_art.PackedPose).init(a),
-                    .incl_packed = std.AutoHashMap(usize, battle_art.PackedPose).init(a),
-                    .white_packed = std.AutoHashMap(usize, battle_art.PackedPose).init(a),
-                    .white_incl_packed = std.AutoHashMap(usize, battle_art.PackedPose).init(a),
-                    .flash_packed = std.AutoHashMap(usize, [3]battle_art.PackedPose).init(a),
-                    .flash_incl_packed = std.AutoHashMap(usize, [3]battle_art.PackedPose).init(a),
-                    .trail_packed = std.AutoHashMap(usize, [8]battle_art.PackedPose).init(a),
-                    .trail_incl_packed = std.AutoHashMap(usize, [8]battle_art.PackedPose).init(a),
-                    .pieces_packed = std.AutoHashMap(usize, []battle_art.PackedPose).init(a),
-                };
-            } else if (el.get(ident)) |loc| {
-                const anims = try collectAnims(a, loc.raw, false, ident, rmap, pkt, c_ops, ru_ops, rf_ops, el);
-                c.* = .{
-                    .raw = loc.raw,
-                    .section = loc.section,
-                    .base = loc.base,
-                    .extent = loc.extent,
-                    .selected_anims = anims.selected,
-                    .incl_anims = anims.incl,
-                    .axis_packed = std.AutoHashMap(usize, battle_art.PackedPose).init(a),
-                    .incl_packed = std.AutoHashMap(usize, battle_art.PackedPose).init(a),
-                    .white_packed = std.AutoHashMap(usize, battle_art.PackedPose).init(a),
-                    .white_incl_packed = std.AutoHashMap(usize, battle_art.PackedPose).init(a),
-                    .flash_packed = std.AutoHashMap(usize, [3]battle_art.PackedPose).init(a),
-                    .flash_incl_packed = std.AutoHashMap(usize, [3]battle_art.PackedPose).init(a),
-                    .trail_packed = std.AutoHashMap(usize, [8]battle_art.PackedPose).init(a),
-                    .trail_incl_packed = std.AutoHashMap(usize, [8]battle_art.PackedPose).init(a),
-                    .pieces_packed = std.AutoHashMap(usize, []battle_art.PackedPose).init(a),
-                };
-            } else {
-                return error.MissingActorSource;
-            }
+            c.* = .{ .allocator = a, .source = loc, .selected_anims = anims.selected, .incl_anims = anims.incl };
             try cmap.put(ident, c);
             return c;
-        }
-    }.get;
-
-    const getAxisPose = struct {
-        fn get(a: std.mem.Allocator, ident: []const u8, ac: *ActorCache, at: *battle_art.SpriteAtlas, p: usize) !battle_art.PackedPose {
-            if (ac.axis_packed.get(p)) |v| return v;
-            if (ac.axis == null) {
-                ac.axis = try decodeActorSection(a, ident, "axis", ac.raw, ac.section, ac.base, .{
-                    .animation_indices = ac.selected_anims,
-                    .selected_poses_only = true,
-                    .axis_aligned_packet = true,
-                    .animation_table_end = ac.extent,
-                });
-            }
-            const pk = try at.packPose(ac.axis.?.poses[p].?);
-            try ac.axis_packed.put(p, pk);
-            return pk;
-        }
-    }.get;
-
-    const getInclPose = struct {
-        fn get(a: std.mem.Allocator, ident: []const u8, ac: *ActorCache, at: *battle_art.SpriteAtlas, p: usize) !battle_art.PackedPose {
-            if (ac.incl_packed.get(p)) |v| return v;
-            if (ac.inclusive == null) {
-                ac.inclusive = try decodeActorSection(a, ident, "incl", ac.raw, ac.section, ac.base, .{
-                    .animation_indices = ac.incl_anims,
-                    .selected_poses_only = true,
-                    .axis_aligned_packet = false,
-                    .animation_table_end = ac.extent,
-                });
-            }
-            const pk = try at.packPose(ac.inclusive.?.poses[p].?);
-            try ac.incl_packed.put(p, pk);
-            return pk;
-        }
-    }.get;
-
-    const getWhitePose = struct {
-        fn get(a: std.mem.Allocator, ident: []const u8, ac: *ActorCache, at: *battle_art.SpriteAtlas, wp: [32]u16, p: usize, axis_aligned: bool) !battle_art.PackedPose {
-            const pmap = if (axis_aligned) &ac.white_packed else &ac.white_incl_packed;
-            if (pmap.get(p)) |v| return v;
-            const art_slot = if (axis_aligned) &ac.white_art else &ac.white_incl_art;
-            if (art_slot.* == null) {
-                art_slot.* = try decodeActorSection(a, ident, "white", ac.raw, ac.section, ac.base, .{
-                    .animation_indices = ac.selected_anims,
-                    .selected_poses_only = true,
-                    .axis_aligned_packet = axis_aligned,
-                    .palette_override = wp,
-                    .animation_table_end = ac.extent,
-                });
-            }
-            const pk = try at.packPose(art_slot.*.?.poses[p].?);
-            try pmap.put(p, pk);
-            return pk;
-        }
-    }.get;
-
-    const getFlashPose = struct {
-        fn get(a: std.mem.Allocator, ident: []const u8, ac: *ActorCache, at: *battle_art.SpriteAtlas, fp: [3][32]u16, p: usize, axis_aligned: bool) ![3]battle_art.PackedPose {
-            const pmap = if (axis_aligned) &ac.flash_packed else &ac.flash_incl_packed;
-            if (pmap.get(p)) |v| return v;
-            const arts_slot = if (axis_aligned) &ac.flash_arts else &ac.flash_incl_arts;
-            var out: [3]battle_art.PackedPose = undefined;
-            for (0..3) |ri| {
-                if (arts_slot[ri] == null) {
-                    arts_slot[ri] = try decodeActorSection(a, ident, "flash", ac.raw, ac.section, ac.base, .{
-                        .animation_indices = ac.selected_anims,
-                        .selected_poses_only = true,
-                        .axis_aligned_packet = axis_aligned,
-                        .palette_override = fp[ri],
-                        .animation_table_end = ac.extent,
-                    });
-                }
-                out[ri] = try at.packPose(arts_slot[ri].?.poses[p].?);
-            }
-            try pmap.put(p, out);
-            return out;
-        }
-    }.get;
-
-    const getTrailPose = struct {
-        fn get(a: std.mem.Allocator, ident: []const u8, ac: *ActorCache, at: *battle_art.SpriteAtlas, p: usize, incl: bool) ![8]battle_art.PackedPose {
-            const tmap = if (incl) &ac.trail_incl_packed else &ac.trail_packed;
-            if (tmap.get(p)) |v| return v;
-            const dec = if (incl) blk: {
-                if (ac.inclusive == null) {
-                    ac.inclusive = try decodeActorSection(a, ident, "trail_incl", ac.raw, ac.section, ac.base, .{
-                        .animation_indices = ac.incl_anims,
-                        .selected_poses_only = true,
-                        .axis_aligned_packet = false,
-                        .animation_table_end = ac.extent,
-                    });
-                }
-                break :blk ac.inclusive.?.poses[p].?;
-            } else blk: {
-                if (ac.axis == null) {
-                    ac.axis = try decodeActorSection(a, ident, "trail_axis", ac.raw, ac.section, ac.base, .{
-                        .animation_indices = ac.selected_anims,
-                        .selected_poses_only = true,
-                        .axis_aligned_packet = true,
-                        .animation_table_end = ac.extent,
-                    });
-                }
-                break :blk ac.axis.?.poses[p].?;
-            };
-            const tr = try exportBluePoses(a, dec, at);
-            try tmap.put(p, tr);
-            return tr;
-        }
-    }.get;
-
-    const getPieces = struct {
-        fn get(a: std.mem.Allocator, ac: *ActorCache, at: *battle_art.SpriteAtlas, p: usize) ![]battle_art.PackedPose {
-            if (ac.pieces_packed.get(p)) |v| return v;
-            const decoded = try battle_art.decodePosePieces(a, ac.raw, ac.section, ac.base, p, false);
-            const out = try a.alloc(battle_art.PackedPose, decoded.len);
-            for (decoded, out) |dp, *dst| dst.* = try at.packPose(dp);
-            try ac.pieces_packed.put(p, out);
-            return out;
         }
     }.get;
 
@@ -1516,7 +1408,7 @@ pub fn buildUniteGraphics(
         const ac = try getCache(arena, &caches, files, &party_play, &enemy_loc, &res_map, packet, cast_ops, ret_unite_ops, ret_fish_ops, ident);
         const r = reqs.getPtr(ident);
         if (opening_set.contains(ident)) {
-            const open_poses = try buildOpeningReactionPoses(arena, ac.raw, ident, packet, &progs, if (r) |rp| rp else null, atlas);
+            const open_poses = try buildOpeningReactionPoses(arena, ac.source.raw, ident, packet, &progs, if (r) |rp| rp else null, atlas);
             try ug_list.append(arena, .{ .id = ident, .record = null, .poses = open_poses });
             continue;
         }
@@ -1528,23 +1420,16 @@ pub fn buildUniteGraphics(
             if (hasCastPlus14Override(ident)) {
                 var aset = std.AutoHashMap(usize, void).init(arena);
                 for (cast_ops) |op| if (op.op == 4 and op.args[0] >= 0) try aset.put(@intCast(op.args[0]), {});
-                const tab = readU32(ac.raw, 32);
+                const tab = readU32(ac.source.raw, 32);
                 for ([2]usize{ 1, 4 }) |slot| {
-                    const ops = try battle_art.scriptAt(arena, ac.raw, readU32(ac.raw, tab + slot * 4));
+                    const ops = try battle_art.scriptAt(arena, ac.source.raw, readU32(ac.source.raw, tab + slot * 4));
                     for (ops) |op| if (op.op == 4 and op.args[0] >= 0) try aset.put(@intCast(op.args[0]), {});
                 }
                 const al = try sortedPoseList(arena, &aset);
-                if (ac.axis == null) {
-                    ac.axis = try battle_art.decodeSectionArt(arena, ac.raw, ac.section, ac.base, .{
-                        .animation_indices = ac.selected_anims,
-                        .selected_poses_only = true,
-                        .axis_aligned_packet = true,
-                        .animation_table_end = ac.extent,
-                    });
-                }
+                const art = try ac.ordinaryArt(.axis);
                 for (al) |ai| {
-                    if (ai < ac.axis.?.animations.len) {
-                        for (ac.axis.?.animations[ai]) |pair| try pset.put(pair.pose, {});
+                    if (ai < art.animations.len) {
+                        for (art.animations[ai]) |pair| try pset.put(pair.pose, {});
                     }
                 }
             }
@@ -1577,15 +1462,7 @@ pub fn buildUniteGraphics(
         const vm_only_poses: std.AutoHashMap(usize, void) = blk: {
             var s = std.AutoHashMap(usize, void).init(arena);
             if (hasInclusiveVmSprite(ident)) {
-                if (ac.inclusive == null) {
-                    ac.inclusive = try battle_art.decodeSectionArt(arena, ac.raw, ac.section, ac.base, .{
-                        .animation_indices = ac.incl_anims,
-                        .selected_poses_only = true,
-                        .axis_aligned_packet = false,
-                        .animation_table_end = ac.extent,
-                    });
-                }
-                const inc_anims = ac.inclusive.?.animations;
+                const inc_anims = (try ac.ordinaryArt(.inclusive)).animations;
                 if (0 < inc_anims.len) {
                     for (inc_anims[0]) |pair| try s.put(pair.pose, {});
                 }
@@ -1593,9 +1470,9 @@ pub fn buildUniteGraphics(
                     const ai: usize = @intCast(op.args[0]);
                     if (ai < inc_anims.len) for (inc_anims[ai]) |pair| try s.put(pair.pose, {});
                 };
-                const tab = readU32(ac.raw, 32);
+                const tab = readU32(ac.source.raw, 32);
                 for ([2]usize{ 1, 4 }) |si| {
-                    const ops = try battle_art.scriptAt(arena, ac.raw, readU32(ac.raw, tab + si * 4));
+                    const ops = try battle_art.scriptAt(arena, ac.source.raw, readU32(ac.source.raw, tab + si * 4));
                     for (ops) |op| if (op.op == 4 and op.args[0] >= 0) {
                         const ai: usize = @intCast(op.args[0]);
                         if (ai < inc_anims.len) for (inc_anims[ai]) |pair| try s.put(pair.pose, {});
@@ -1604,7 +1481,7 @@ pub fn buildUniteGraphics(
                 for (packet.unites) |u| {
                     for (u.members) |m| if (std.mem.eql(u8, m.id, ident)) {
                         for (try deriveUnitePrimaryScripts(arena, u, m)) |sc_idx| {
-                            const ops = try battle_art.scriptAt(arena, ac.raw, readU32(ac.raw, tab + sc_idx * 4));
+                            const ops = try battle_art.scriptAt(arena, ac.source.raw, readU32(ac.source.raw, tab + sc_idx * 4));
                             for (ops) |op| if (op.op == 4 and op.args[0] >= 0) {
                                 const ai: usize = @intCast(op.args[0]);
                                 if (ai < inc_anims.len) for (inc_anims[ai]) |pair| try s.put(pair.pose, {});
@@ -1625,38 +1502,35 @@ pub fn buildUniteGraphics(
 
         const poses = try arena.alloc(UniteGraphicPose, pose_ids.len);
         for (pose_ids, poses) |pid, *dst| {
-            const use_incl = ivy_incl_poses.contains(pid) or vm_only_poses.contains(pid);
-            const sp = if (use_incl)
-                try getInclPose(arena, ident, ac, atlas, pid)
-            else
-                try getAxisPose(arena, ident, ac, atlas, pid);
+            const layout: PoseLayout = if (ivy_incl_poses.contains(pid) or vm_only_poses.contains(pid)) .inclusive else .axis;
+            const sp = try ac.pose(atlas, pid, layout, null);
 
             const ord: ?battle_art.PackedPose = if (has_ordinary_set) blk: {
                 if (hasCastPlus14Override(ident)) {
-                    if (r != null and r.?.ordinary.contains(pid)) break :blk try getAxisPose(arena, ident, ac, atlas, pid);
+                    if (r != null and r.?.ordinary.contains(pid)) break :blk try ac.pose(atlas, pid, .axis, null);
                     break :blk null;
                 }
                 if (clip3_only.contains(pid)) break :blk null;
-                break :blk try getAxisPose(arena, ident, ac, atlas, pid);
+                break :blk try ac.pose(atlas, pid, .axis, null);
             } else null;
 
             const wh: ?battle_art.PackedPose = if (r != null and r.?.white.contains(pid))
-                try getWhitePose(arena, ident, ac, atlas, white_pal, pid, true)
+                try ac.pose(atlas, pid, .axis, white_pal)
             else
                 null;
 
             const fl: ?[3]battle_art.PackedPose = if (r != null and r.?.flash.contains(pid))
-                try getFlashPose(arena, ident, ac, atlas, flash_pals, pid, !use_incl)
+                try ac.flashPoses(atlas, pid, layout, flash_pals)
             else
                 null;
 
             const tr: ?[8]battle_art.PackedPose = if (r != null and r.?.trail.contains(pid))
-                try getTrailPose(arena, ident, ac, atlas, pid, use_incl)
+                try ac.trailPoses(atlas, pid, layout)
             else
                 null;
 
             const pcs: ?[]battle_art.PackedPose = if (r != null and r.?.pieces.contains(pid))
-                try getPieces(arena, ac, atlas, pid)
+                try ac.posePieces(atlas, pid)
             else
                 null;
 
@@ -1680,25 +1554,18 @@ pub fn buildUniteGraphics(
             const ident = m.id;
             const ac = try getCache(arena, &caches, files, &party_play, &enemy_loc, &res_map, packet, cast_ops, ret_unite_ops, ret_fish_ops, ident);
             const is_ax_nonnull = std.mem.eql(u8, ident, "humphrey") or std.mem.eql(u8, ident, "sonya");
-            const use_incl = !is_ax_nonnull;
-            if (is_ax_nonnull and ac.axis == null) {
-                ac.axis = try decodeActorSection(arena, ident, "rec_nonnull", ac.raw, ac.section, ac.base, .{
-                    .animation_indices = ac.selected_anims,
-                    .selected_poses_only = true,
-                    .axis_aligned_packet = true,
-                    .animation_table_end = ac.extent,
-                });
-            }
-            const tab = readU32(ac.raw, 32);
+            const layout: PoseLayout = if (is_ax_nonnull) .axis else .inclusive;
+            if (is_ax_nonnull) _ = try ac.ordinaryArt(.axis);
+            const tab = readU32(ac.source.raw, 32);
             const prim_scripts = try deriveUnitePrimaryScripts(arena, u, m);
 
             // Detect white (`krin` rec 6 except pose 10, `varkas` rec 17), flash (`lepant`), and trail across unite scripts
-            const vm_anims = try decodeVmAnimations(arena, ac.raw, ac.section, ac.base);
+            const vm_anims = try decodeVmAnimations(arena, ac.source.raw, ac.source.section, ac.source.base);
             const has_white = (u.record == 6 and std.mem.eql(u8, ident, "krin")) or (u.record == 17 and std.mem.eql(u8, ident, "varkas"));
             const has_flash = std.mem.eql(u8, ident, "lepant");
             var trail_pose_set = std.AutoHashMap(usize, void).init(arena);
             for (prim_scripts) |si| {
-                const ops = try battle_art.scriptAt(arena, ac.raw, readU32(ac.raw, tab + si * 4));
+                const ops = try battle_art.scriptAt(arena, ac.source.raw, readU32(ac.source.raw, tab + si * 4));
                 var saw_trail_sig = false;
                 for (ops) |op| {
                     if (op.op == 35 and op.args.len >= 2 and op.args[0] == 0 and op.args[1] == 4) saw_trail_sig = true;
@@ -1779,13 +1646,10 @@ pub fn buildUniteGraphics(
             for (pids, poses) |pid, *dst| {
                 dst.* = .{
                     .id = pid,
-                    .sprite = if (use_incl)
-                        try getInclPose(arena, ident, ac, atlas, pid)
-                    else
-                        try getAxisPose(arena, ident, ac, atlas, pid),
-                    .white = if (has_white and !(u.record == 6 and pid == 10)) try getWhitePose(arena, ident, ac, atlas, white_pal, pid, false) else null,
-                    .flash = if (has_flash) try getFlashPose(arena, ident, ac, atlas, flash_pals, pid, false) else null,
-                    .trail = if (trail_pose_set.contains(pid)) try getTrailPose(arena, ident, ac, atlas, pid, use_incl) else null,
+                    .sprite = try ac.pose(atlas, pid, layout, null),
+                    .white = if (has_white and !(u.record == 6 and pid == 10)) try ac.pose(atlas, pid, .inclusive, white_pal) else null,
+                    .flash = if (has_flash) try ac.flashPoses(atlas, pid, .inclusive, flash_pals) else null,
+                    .trail = if (trail_pose_set.contains(pid)) try ac.trailPoses(atlas, pid, layout) else null,
                 };
             }
             try ug_list.append(arena, .{ .id = ident, .record = u.record, .poses = poses });
