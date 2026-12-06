@@ -1,5 +1,4 @@
 const std = @import("std");
-const status = @import("battle_status");
 const camera = @import("battle_camera");
 const field = @import("field");
 const battle_systems = @import("battle_systems");
@@ -13,10 +12,6 @@ const hitsWithAccuracyPenalty = systems.hitsWithAccuracyPenalty;
 const critical = systems.criticalHit;
 const Protection = types_mod.Protection;
 const Effect = types_mod.Effect;
-
-pub fn clearKnockoutStatuses(self: *State, target: usize) void {
-    status.clearKnockoutStatuses(self, target);
-}
 
 pub fn resolveCommanderOrder(self: *State) void {
     const effect = &self.active.?;
@@ -725,9 +720,6 @@ pub fn beginAttack(self: *State, actor: usize, requested: usize, enemy_special: 
         .retargeted_from = if (target != requested_target) requested_target else null,
     };
     if (party_attack) self.beginAttackPresentation(actor);
-}
-pub fn recoverSleep(self: *State, actor: usize) void {
-    status.recoverSleep(self, actor);
 }
 
 pub const EnemyTarget = union(enum) { selected: usize, pending, none };

@@ -1,5 +1,4 @@
 const std = @import("std");
-const status = @import("battle_status");
 const turn = @import("battle_turn");
 const field = @import("field");
 const battle_systems = @import("battle_systems");
@@ -10,7 +9,6 @@ const battle = @import("battle.zig");
 const types_mod = @import("battle_types.zig");
 const State = battle.State;
 const Member = types_mod.Member;
-const Ailment = types_mod.Ailment;
 const Frame = types_mod.Frame;
 const Input = types_mod.Input;
 
@@ -72,18 +70,6 @@ pub fn detachRune(self: *State, member: usize) !void {
 pub fn hasRune(self: *const State, member: usize, id: []const u8) bool {
     const owned = self.rune(member) orelse return false;
     return std.mem.eql(u8, owned.id, id);
-}
-pub fn statusImmune(self: State, actor: usize) bool {
-    return status.statusImmune(self, actor);
-}
-pub fn requestUniteRecovery(self: *State, actor: usize, round_boundaries: u8) !void {
-    try status.requestUniteRecovery(self, actor, round_boundaries);
-}
-pub fn requestActorStatus(self: *State, actor: usize, attempt: @import("battle_actor_program.zig").Status) !void {
-    try status.requestActorStatus(self, actor, attempt);
-}
-pub fn inflictStatus(self: *State, target: usize, ailment: Ailment) bool {
-    return status.inflictStatus(self, target, ailment);
 }
 pub fn runeHint(self: *const State, member: usize) []const u8 {
     if (self.rune_blocked[member]) return "Runes are blocked by a status condition.";

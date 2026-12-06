@@ -280,10 +280,8 @@ pub fn build(b: *std.Build) !void {
         .{ "ui", "src/ui.zig", &.{ "raylib", "ui_font", "field" } },
         .{ "world", "src/world.zig", &.{ "battle_rules", "validation", "world_data", "field", "zon_load" } },
         .{ "save_file", "src/save_file.zig", &.{ "field", "zon_load" } },
-        .{ "battle_rewards", "src/battle_rewards.zig", &.{"field"} },
-        .{ "battle_status", "src/battle_status.zig", &.{ "battle_rules", "battle_systems" } },
         .{ "battle_turn", "src/battle_turn.zig", &.{ "battle_rules", "field" } },
-        .{ "battle", "src/battle.zig", &.{ "content_identity", "character", "field", "game", "validation", "battle_rules", "battle_rewards", "battle_status", "battle_turn", "battle_camera", "combat_systems", "battle_systems", "zon_load" } },
+        .{ "battle", "src/battle.zig", &.{ "content_identity", "character", "field", "game", "validation", "battle_rules", "battle_turn", "battle_camera", "combat_systems", "battle_systems", "zon_load" } },
         .{ "combat_session", "src/combat_session/session.zig", &.{ "content_identity", "battle", "battle_rules", "battle_systems" } },
         .{ "combat_world_gate", "src/combat_session/world_gate.zig", &.{ "combat_session", "battle", "world" } },
         .{ "pause_menu", "src/pause_menu.zig", &.{ "field", "battle", "audio_route", "settings", "zon_load" } },
@@ -730,7 +728,7 @@ pub fn build(b: *std.Build) !void {
     if (r.test_filter == null) full_replay.filters = &.{"canonical continuous New Game story through full and partial-roster credits"};
     _ = r.addTest(campaign_test, "tests/campaign_policies_suite.zig", &.{ "reference_fixtures", "campaign_policies", "campaign_policies_data", "battle_rules", "battle", "field", "party_session", "item_ledger", "world", "world_view", "zon_load" }, true);
     _ = r.addTest(campaign_test, "tests/travel_suite.zig", &.{ "travel", "travel_data", "event_runtime", "pause_menu", "campaign_policies", "world", "field_actors", "scene_dispatch", "scene_population", "zon_load" }, true);
-    const battle_system_test_deps: []const []const u8 = &.{ "reference_fixtures", "zon_load", "battle_systems", "battle_systems_data", "battle_rules", "battle_status", "campaign_policies", "battle", "world_battle", "world", "field", "combat_session" };
+    const battle_system_test_deps: []const []const u8 = &.{ "reference_fixtures", "zon_load", "battle_systems", "battle_systems_data", "battle_rules", "campaign_policies", "battle", "world_battle", "world", "field", "combat_session" };
     _ = r.addTest(campaign_test, "tests/battle_systems_suite.zig", battle_system_test_deps, true);
     _ = r.addFocusedDomains(&.{
         "tests/battle_melee_catalogue.zig",

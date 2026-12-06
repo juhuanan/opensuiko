@@ -1,6 +1,6 @@
 const actor_host = @import("battle_actor_host.zig");
 const std = @import("std");
-const status = @import("battle_status");
+const status = @import("battle_status.zig");
 const battle_systems = @import("battle_systems");
 const unite_systems = battle_systems.unite;
 const layout = @import("battle_layout.zig");

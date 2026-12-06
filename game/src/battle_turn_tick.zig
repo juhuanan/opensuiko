@@ -3,7 +3,6 @@ const menu = @import("game");
 const layout = @import("battle_layout.zig");
 const presentation = @import("battle_presentation.zig");
 const systems = @import("battle_rules");
-const status = @import("battle_status");
 const camera = @import("battle_camera");
 const battle = @import("battle.zig");
 const types_mod = @import("battle_types.zig");
@@ -103,7 +102,7 @@ pub fn startEncounter(self: *State) void {
     self.acted = @splat(false);
     self.actions = @splat(null);
     self.enterRoundMenu();
-    status.advanceIcons(self);
+    self.advanceStatusIcons();
 }
 
 /// Play the entrance when a field or world encounter takes over the screen.
@@ -333,7 +332,7 @@ fn beginCommandRound(self: *State) void {
 }
 
 pub fn tickCore(self: *State, input: Input) void {
-    defer status.advanceIcons(self);
+    defer self.advanceStatusIcons();
     defer self.advanceEnemyIdle();
     self.unite_vm.beginSoundFrame(self.camera_ticks +% 1);
     for (0..self.partyCount() + self.enemyCount()) |member| if (self.unite_vm.ownsActor(member)) {

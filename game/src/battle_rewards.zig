@@ -1,13 +1,13 @@
 //! Battle reward readiness, money/experience awards and drop placement.
-//! Parameterized over the battle state so it does not import battle.zig.
+const State = @import("battle.zig").State;
 const std = @import("std");
 const field = @import("field");
 
-pub fn rewardReady(state: anytype) bool {
+pub fn rewardReady(state: *const State) bool {
     return state.dropped_item == null or state.drop_received or state.loot_declined;
 }
 
-pub fn commitRewards(state: anytype) void {
+pub fn commitRewards(state: *State) void {
     if (state.rewards_committed) return;
     state.rewards_committed = true;
     state.reward_levels = state.activeCharacters().levels;
@@ -49,7 +49,7 @@ pub fn commitRewards(state: anytype) void {
     }
 }
 
-pub fn experienceAward(state: anytype, index: usize) u32 {
+pub fn experienceAward(state: *const State, index: usize) u32 {
     if (state.content.encounters[state.encounter].reward_policy == .none) return 0;
     const rules = state.content.systems orelse return state.content.encounters[state.encounter].experience_per_member;
     if (!state.participates(index)) return 0;
@@ -59,4 +59,40 @@ pub fn experienceAward(state: anytype, index: usize) u32 {
         award +|= rules.experience[@intCast(difference + 14)];
     }
     return @max(5, award / @as(u32, @intCast(state.partyCount()))) * @as(u32, if (state.hasRune(index, "fortune")) 2 else 1);
+}
+
+pub fn applyExperience(self: *State, index: usize) void {
+    // Bounded: a legitimate award can cross several levels, but a corrupt
+    // counter must not spin the reward commit.  99 is the source cap.
+    var levels: u8 = 0;
+    while (self.characterMut(index).experience >= 1000 and self.characterAt(index).level < 99 and levels < 99) : (levels += 1) {
+        self.characterMut(index).experience -= 1000;
+        var randoms: [7]u15 = undefined;
+        for (&randoms) |*value| value.* = self.roll();
+        self.levelUp(index, randoms);
+    }
+    if (self.characterAt(index).level == 99) self.characterMut(index).experience = 0 else if (self.characterMut(index).experience >= 1000) self.characterMut(index).experience = 999;
+}
+pub fn sceneExperience(self: *State, gain: bool) !void {
+    if (self.content.systems == null) return error.MissingGrowthRules;
+    for (0..self.partyCount()) |index| if (self.characterMut(index).experience >= 1000) return error.InvalidExperience;
+    for (0..self.partyCount()) |index| {
+        if (!gain) {
+            self.characterMut(index).experience -|= 10;
+            continue;
+        }
+        self.characterMut(index).experience += 10;
+        if (self.characterAt(index).experience < 1000) continue;
+        self.characterMut(index).experience %= 1000;
+        // The event wraps EXP at the cap without consuming growth draws.
+        if (self.characterAt(index).level == 99) continue;
+        var randoms: [7]u15 = undefined;
+        for (&randoms) |*value| value.* = self.roll();
+        self.levelUp(index, randoms);
+    }
+}
+pub fn levelUp(self: *State, index: usize, randoms: [7]u15) void {
+    var member = self.ownedMember(index);
+    self.content.characterRules().levelUp(&member, randoms);
+    self.setOwnedMember(index, member);
 }

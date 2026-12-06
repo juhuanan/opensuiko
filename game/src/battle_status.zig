@@ -1,10 +1,11 @@
 //! Status application, immunity, sleep recovery and round-boundary status ticks.
+const battle = @import("battle.zig");
 const std = @import("std");
 const systems = @import("battle_rules");
 
 pub const IconClock = struct { active: u8 = 0, started_at: [8]u32 = @splat(0) };
 
-pub fn partyIconMask(state: anytype, actor: usize) u8 {
+pub fn partyIconMask(state: *const battle.State, actor: usize) u8 {
     const member = state.progress.party.at(actor).*;
     const persistent = state.knockout_status[actor] orelse member.status;
     var mask: u8 = if (persistent == .poisoned) 1 else 0;
@@ -16,7 +17,7 @@ pub fn partyIconMask(state: anytype, actor: usize) u8 {
     return mask;
 }
 
-pub fn advanceIcons(state: anytype) void {
+pub fn advanceIcons(state: *battle.State) void {
     for (0..state.partyCount()) |actor| {
         const mask = partyIconMask(state, actor);
         const clock = &state.status_icons[actor];
@@ -28,11 +29,11 @@ pub fn advanceIcons(state: anytype) void {
     }
 }
 
-pub fn statusImmune(state: anytype, actor: usize) bool {
+pub fn statusImmune(state: *const battle.State, actor: usize) bool {
     return actor < state.partyCount() and state.hasRune(actor, "turtle");
 }
 
-pub fn requestUniteRecovery(state: anytype, actor: usize, round_boundaries: u8) !void {
+pub fn requestUniteRecovery(state: *battle.State, actor: usize, round_boundaries: u8) !void {
     if (actor >= state.partyCount() or round_boundaries == 0) return error.InvalidActorRecovery;
     if (statusImmune(state, actor)) return;
     _ = state.roll();
@@ -41,7 +42,7 @@ pub fn requestUniteRecovery(state: anytype, actor: usize, round_boundaries: u8) 
     if (state.unbalanced[actor] == 0) state.unbalanced[actor] = round_boundaries;
 }
 
-pub fn requestActorStatus(state: anytype, actor: usize, attempt: anytype) !void {
+pub fn requestActorStatus(state: *battle.State, actor: usize, attempt: battle.actor_program.Status) !void {
     const party = actor < state.partyCount();
     // shortcut: add enemy poison/balloon state before admitting those recipients.
     if (actor >= state.partyCount() + state.enemyCount() or attempt.threshold_percent > 100 or (!party and (attempt.kind == .poison or attempt.kind == .balloon))) return error.InvalidActorStatus;
@@ -53,7 +54,7 @@ pub fn requestActorStatus(state: anytype, actor: usize, attempt: anytype) !void 
     _ = setStatus(state, actor, attempt.kind);
 }
 
-pub fn requestUniteEnemySleep(state: anytype, actor: usize, failure_percent: u8) !void {
+pub fn requestUniteEnemySleep(state: *battle.State, actor: usize, failure_percent: u8) !void {
     if (actor < state.partyCount() or actor >= state.partyCount() + state.enemyCount() or failure_percent > 100) return error.InvalidActorStatus;
     const draw = state.roll();
     if (state.replay_exhausted) return error.RandomInputExhausted;
@@ -61,12 +62,12 @@ pub fn requestUniteEnemySleep(state: anytype, actor: usize, failure_percent: u8)
     if (systems.statusPercent(draw) >= failure_percent) _ = inflictStatus(state, actor, .sleep);
 }
 
-pub fn inflictStatus(state: anytype, target: usize, ailment: anytype) bool {
+pub fn inflictStatus(state: *battle.State, target: usize, ailment: battle.Ailment) bool {
     if (target >= state.partyCount() + state.enemyCount() or !state.participates(target) or statusImmune(state, target)) return false;
     return setStatus(state, target, ailment);
 }
 
-fn setStatus(state: anytype, target: usize, ailment: anytype) bool {
+fn setStatus(state: *battle.State, target: usize, ailment: anytype) bool {
     advanceIcons(state);
     defer advanceIcons(state);
     if (ailment == .sleep) {
@@ -98,7 +99,7 @@ fn setStatus(state: anytype, target: usize, ailment: anytype) bool {
     return true;
 }
 
-pub fn applyRoundBoundaryStatuses(state: anytype) void {
+pub fn applyRoundBoundaryStatuses(state: *battle.State) void {
     for (state.progress.party.items(), 0..) |member, index| {
         if (member.balloons == 3) state.beginDeparture(index);
     }
@@ -117,7 +118,7 @@ pub fn applyRoundBoundaryStatuses(state: anytype) void {
     if (state.content.systems != null) for (state.partyCount()..state.partyCount() + state.enemyCount()) |index| recoverSleep(state, index);
 }
 
-pub fn recoverSleep(state: anytype, actor: usize) void {
+pub fn recoverSleep(state: *battle.State, actor: usize) void {
     // The source reset rolls only for living enemies, after the party loop.
     if (state.asleep[actor] == 0 or actor < state.partyCount() or !state.participates(actor)) return;
     const rules = state.content.systems orelse return;
@@ -125,7 +126,7 @@ pub fn recoverSleep(state: anytype, actor: usize) void {
     if (@as(u32, state.roll()) * 100 / 32767 < percent) state.asleep[actor] = 0;
 }
 
-pub fn clearKnockoutStatuses(state: anytype, target: usize) void {
+pub fn clearKnockoutStatuses(state: *battle.State, target: usize) void {
     state.progress.party.at(target).balloons = 0;
     state.asleep[target] = 0;
     state.accuracy_reduced[target] = false;

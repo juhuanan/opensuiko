@@ -1,6 +1,4 @@
 const std = @import("std");
-const rewards = @import("battle_rewards");
-const status = @import("battle_status");
 const battle_systems = @import("battle_systems");
 const status_systems = battle_systems.status;
 const spell_systems = battle_systems.spells;
@@ -266,49 +264,4 @@ pub fn applySpell(self: *State, effect: *Effect) void {
         effect.amounts[target] = member.hp - before;
     }
     if (effect.affected == 0) effect.kind = .unavailable else actor.rune_charges[tier] -= 1;
-}
-pub fn rewardReady(self: State) bool {
-    return rewards.rewardReady(self);
-}
-pub fn commitRewards(self: *State) void {
-    rewards.commitRewards(self);
-}
-pub fn experienceAward(self: State, index: usize) u32 {
-    return rewards.experienceAward(self, index);
-}
-
-pub fn applyExperience(self: *State, index: usize) void {
-    // Bounded: a legitimate award can cross several levels, but a corrupt
-    // counter must not spin the reward commit.  99 is the source cap.
-    var levels: u8 = 0;
-    while (self.characterMut(index).experience >= 1000 and self.characterAt(index).level < 99 and levels < 99) : (levels += 1) {
-        self.characterMut(index).experience -= 1000;
-        var randoms: [7]u15 = undefined;
-        for (&randoms) |*value| value.* = self.roll();
-        self.levelUp(index, randoms);
-    }
-    if (self.characterAt(index).level == 99) self.characterMut(index).experience = 0 else if (self.characterMut(index).experience >= 1000) self.characterMut(index).experience = 999;
-}
-pub fn sceneExperience(self: *State, gain: bool) !void {
-    if (self.content.systems == null) return error.MissingGrowthRules;
-    for (0..self.partyCount()) |index| if (self.characterMut(index).experience >= 1000) return error.InvalidExperience;
-    for (0..self.partyCount()) |index| {
-        if (!gain) {
-            self.characterMut(index).experience -|= 10;
-            continue;
-        }
-        self.characterMut(index).experience += 10;
-        if (self.characterAt(index).experience < 1000) continue;
-        self.characterMut(index).experience %= 1000;
-        // The event wraps EXP at the cap without consuming growth draws.
-        if (self.characterAt(index).level == 99) continue;
-        var randoms: [7]u15 = undefined;
-        for (&randoms) |*value| value.* = self.roll();
-        self.levelUp(index, randoms);
-    }
-}
-pub fn levelUp(self: *State, index: usize, randoms: [7]u15) void {
-    var member = self.ownedMember(index);
-    self.content.characterRules().levelUp(&member, randoms);
-    self.setOwnedMember(index, member);
 }
