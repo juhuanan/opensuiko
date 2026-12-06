@@ -148,6 +148,25 @@ pub fn graphStoryInit(data: []const u8, entity: region.Entity) ?[2]u8 {
     return raw[2..4].*;
 }
 
+// A bracketed initialization can set a story flag while arranging the cast.
+pub fn stagedStoryInit(data: []const u8, entity: region.Entity) ?[2]u8 {
+    if (!gateInitializer(entity) or entity.stream_offsets[1] == null) return null;
+    const raw = sourceTail(data, entity.stream_offsets[2]);
+    if (!std.mem.startsWith(u8, raw, &.{ 0x30, 9 }) or raw.len < 4) return null;
+    var pc: usize = 4;
+    while (pc < raw.len) {
+        if (std.mem.startsWith(u8, raw[pc..], &.{ 0x31, 0xFD })) return raw[2..4].*;
+        const instruction = region.readFieldInstruction(raw, pc, .compile) catch return null;
+        switch (instruction.row.op) {
+            7 => if (instruction.row.operands[1] > 2) return null,
+            0x11 => {},
+            else => return null,
+        }
+        pc = instruction.end;
+    }
+    return null;
+}
+
 pub fn standaloneStoryInit(data: []const u8, entity: region.Entity) ?[2]u8 {
     if (!gateInitializer(entity) or !std.mem.startsWith(u8, sourceTail(data, entity.stream_offsets[1]), &.{ 7, 33, 0x40, 6 })) return null;
     const raw = sourceTail(data, entity.stream_offsets[2]);

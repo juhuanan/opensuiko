@@ -438,7 +438,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
         const camera_transfer = spec.camera_transfer != null and spec.camera_transfer.?.entity == index;
         const init_graph = (spec.graph.has(.scenery) or spec.graph.has(.gate_reset) or scene_init.len != 0) and entity.flags & 0x10 != 0;
         const standalone_story: ?[2]u8 = if (spec.graph.has(.gregminster_opening) and index == 41)
-            sourceTail(data, entity.stream_offsets[2])[2..4].*
+            initializers.stagedStoryInit(data, entity)
         else if (spec.graph.mode != .none)
             initializers.standaloneStoryInit(data, entity)
         else

@@ -2,7 +2,6 @@
 const std = @import("std");
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
-const identity = @import("../identity.zig");
 const items = @import("../items.zig");
 const region = @import("../region.zig");
 const world_points = @import("../world_points.zig");
@@ -100,10 +99,8 @@ const singleBattleDirectory = story_scenes.singleBattleDirectory;
 
 pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_body: []const u8, record: region.RoomRecord, entities: []const region.Entity, present: *const [256]bool, spec: *RoomSpec, warps: []?DirectWarp, owners: []?usize, programs: []u8, clips: field_art.ClipIndex, directories: world_points.Directories, io: std.Io, image: anytype, rooms: []const region.RoomRef, entries: []const catalog_reader.CatalogEntry, toran_media: bool) !bool {
     if (std.mem.eql(u8, spec.id, "va1_room_0")) {
-        // The complete source block includes constructors, guards, actions
-        // (including e41's 24 actor writes), and the entity table.
-        if (record.entity_off != 0x3BAD8 or entities.len != 55 or data.len < 0x3C000 or
-            !std.mem.eql(u8, &identity.sha256Hex(data[0x3B214..0x3C000]), "db56fd223ac8d6dcb708df70cecbe153032f6e494261f9111f5862a9a6d950cb") or
+        if (record.entity_count != 55 or entities.len != 55 or
+            initializers_mod.stagedStoryInit(data, entities[41]) == null or
             try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x53) != 0x042C or
             try catalog_reader.vword(main_body, items.main_base, 0x800C1ADC) != 0x80141974 or
             !callbackWords(main_body, 0x80141974 - items.main_base, &.{
@@ -112,15 +109,26 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             return BlockerTrace.reject(spec.trace, "gregminster_opening_source");
         for ([_]usize{ 1, 3, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 38 }) |index| {
             var entity = entities[index];
-            const prefix: u8 = switch (index) {
-                3 => 8,
-                4 => 8,
-                38 => 27,
-                else => 0,
-            };
-            if (prefix != 0) entity.stream_offsets[2] = entity.stream_offsets[2].? + prefix;
+            var prefix: u8 = 0;
+            var delay: u8 = 0;
+            if (index == 3 or index == 4 or index == 38) {
+                const raw = sourceTail(data, entity.stream_offsets[2]);
+                while (prefix < raw.len and raw[prefix] != 3) {
+                    const inst = region.readFieldInstruction(raw, prefix, .compile) catch return false;
+                    switch (inst.row.op) {
+                        0x0A => delay = inst.row.operands[0],
+                        0x41 => if (inst.row.operands[0] != 0x53) return false,
+                        0x42 => if (inst.row.operands[0] != 7) return false,
+                        0x0E, 0x11, 0x32, 0x33 => {},
+                        else => return false,
+                    }
+                    prefix = std.math.cast(u8, inst.end) orelse return false;
+                }
+                if (prefix >= raw.len) return false;
+                entity.stream_offsets[2] = entity.stream_offsets[2].? + prefix;
+            }
             // e38 is the resident's scripted approach rather than a
-            // plain exit entity. The pinned action's terminal warp is shared.
+            // plain exit entity. Its action ends in the same local warp as the door.
             if (index == 38) {
                 const raw = sourceTail(data, entity.stream_offsets[2]);
                 if (!std.mem.startsWith(u8, raw, &.{ 3, 1, 23, 44, 0xFD }) or !present[1]) return false;
@@ -130,7 +138,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 if (warp.point != null or !present[warp.room]) return false;
                 if (prefix != 0) {
                     warp.local_prefix = prefix;
-                    warp.delay_ticks = 2;
+                    warp.delay_ticks = delay;
                 }
                 warps[index] = warp;
             }

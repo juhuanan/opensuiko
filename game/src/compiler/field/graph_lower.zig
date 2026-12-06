@@ -514,7 +514,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             50 => row.op == 0x41 or row.op == 0x40,
             else => false,
         }) continue;
-        // In the pinned opening composition these writes and movement
+        // In the opening scene these writes and movement
         // queues stage the source cast but do not appear in the packet.
         if (gregminster_opening and switch (index) {
             2, 7, 9, 11, 13, 15, 17, 19, 21, 23 => row.op == 0,
@@ -1102,7 +1102,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     else => false,
                 } else false;
                 if (scene_join or
-                    (gregminster_opening and index == 37 and row.pc == 0x3B827 and std.mem.eql(u8, args, &.{ 0, 35, 6 })) or
+                    (gregminster_opening and index == 37 and std.mem.eql(u8, args, &.{ 0, 35, 6 })) or
                     (toran_muster and index == 22 and std.mem.eql(u8, args, &.{ 0, 10, 47 })))
                 {
                     try cmds.append(allocator, partyJoin(try partyMember(room_graph.party_ids, args[1]), args[2]));
