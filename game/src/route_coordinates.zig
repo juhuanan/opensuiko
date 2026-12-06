@@ -1,4 +1,4 @@
-//! Field coordinates and the tagged coordinate domains in route packets.
+//! Route coordinate domains and activation bounds for field and world travel.
 
 pub const half_cell_pixels = 8;
 
@@ -31,3 +31,36 @@ pub const Contracts = struct {
     field_pixel: []const u8,
     world_cell: []const u8,
 };
+
+/// The two route catalogues use different enum ordinals for up and down.
+pub fn Trigger(comptime Direction: type) type {
+    return struct {
+        kind: enum { field_rectangle, world_point, ordinary_event },
+        rectangle: ?Rectangle = null,
+        point: ?Coordinate = null,
+        direction: ?Direction = null,
+
+        pub const FieldInput = struct { position: Coordinate, direction: ?Direction = null };
+        pub const Input = union(enum) { field_rectangle: FieldInput, world_point: Coordinate, ordinary_event: void };
+
+        pub fn matches(self: @This(), input: Input) bool {
+            return switch (input) {
+                .field_rectangle => |field| blk: {
+                    if (self.kind != .field_rectangle or field.position.domain != .field_pixel) return false;
+                    if (self.direction != null and self.direction != field.direction) return false;
+                    const rect = self.rectangle orelse return false;
+                    break :blk field.position.x >= rect.x and field.position.x < rect.x + rect.w and
+                        field.position.y >= rect.y and field.position.y < rect.y + rect.h;
+                },
+                .world_point => |cell| blk: {
+                    if (self.kind != .world_point or cell.domain != .world_cell) return false;
+                    const anchor = self.point orelse return false;
+                    // A world point activates from any cell in its 2x2 footprint.
+                    break :blk cell.x >= anchor.x and cell.x <= anchor.x + 1 and
+                        cell.y >= anchor.y and cell.y <= anchor.y + 1;
+                },
+                .ordinary_event => self.kind == .ordinary_event,
+            };
+        }
+    };
+}

@@ -12,15 +12,8 @@ pub const edges = @import("route_edges.zig");
 pub const schema = "suikoden-campaign-route-consumer/1";
 pub const State = enum { idle, effects_pending, committed };
 
-pub const FieldTrigger = struct {
-    position: edges.Coordinate,
-    direction: ?edges.Direction = null,
-};
-pub const Trigger = union(enum) {
-    field_rectangle: FieldTrigger,
-    world_point: edges.Coordinate,
-    ordinary_event: void,
-};
+pub const FieldTrigger = edges.Trigger.FieldInput;
+pub const Trigger = edges.Trigger.Input;
 pub const Cue = struct {
     origin_id: []const u8,
     trigger: Trigger,
@@ -70,47 +63,8 @@ pub const Snapshot = struct {
 
 const Pending = struct {
     edge_index: usize,
-    trigger: Trigger,
-    receipt: u64,
-    next_effect: usize,
-    story_before: event_runtime.StoryState,
-    proposal: Proposal,
+    effects: []const edges.Effect,
 };
-const Committed = struct {
-    edge_index: usize,
-    edge_id: []const u8,
-    receipt: u64,
-};
-
-fn matches(trigger: edges.Trigger, cue: Trigger) bool {
-    switch (trigger.kind) {
-        .field_rectangle => switch (cue) {
-            .field_rectangle => |input| {
-                if (input.position.domain != .field_pixel) return false;
-                if (trigger.direction) |required| {
-                    const requested = input.direction orelse return false;
-                    if (requested != required) return false;
-                }
-                const rect = trigger.rectangle orelse return false;
-                return input.position.x >= rect.x and input.position.y >= rect.y and
-                    input.position.x < rect.x + rect.w and input.position.y < rect.y + rect.h;
-            },
-            else => return false,
-        },
-        .world_point => switch (cue) {
-            .world_point => |point| {
-                const anchor = trigger.point orelse return false;
-                // Source point activation is the inclusive 2x2 block, not a
-                // single cell and not the exclusive rectangle rule.
-                return point.domain == .world_cell and
-                    point.x >= anchor.x and point.x <= anchor.x + 1 and
-                    point.y >= anchor.y and point.y <= anchor.y + 1;
-            },
-            else => return false,
-        },
-        .ordinary_event => return cue == .ordinary_event,
-    }
-}
 
 /// A guard bit that the same edge's prefix rewrites is expected to change; every
 /// other guard bit must still hold when the host commits. That keeps a real
@@ -142,10 +96,8 @@ fn validField(position: edges.Coordinate) !void {
 }
 
 pub const Consumer = struct {
-    state: State = .idle,
-    settled_receipt: u64 = 0,
+    progress: Snapshot = .{ .state = .idle },
     pending: ?Pending = null,
-    committed: ?Committed = null,
 
     pub fn begin(
         self: *Consumer,
@@ -154,7 +106,7 @@ pub const Consumer = struct {
         story: *const event_runtime.StoryState,
         scope: Scope,
     ) !Proposal {
-        if (self.state != .idle) return error.CuePending;
+        if (self.progress.state != .idle) return error.CuePending;
         _ = packet.location(cue.origin_id) orelse return error.UnknownOrigin;
         switch (cue.trigger) {
             .field_rectangle => |input| try validField(input.position),
@@ -163,14 +115,14 @@ pub const Consumer = struct {
         }
         for (packet.edges, 0..) |edge, index| {
             if (!std.mem.eql(u8, edge.origin.location_id, cue.origin_id)) continue;
-            if (!matches(edge.origin.trigger, cue.trigger)) continue;
+            if (!edge.origin.trigger.matches(cue.trigger)) continue;
             if (edge.origin.event_flags_low2_clear and cue.event_flags_low2 != 0) continue;
             if (!story.matches(edge.conditions)) continue;
             const destination = packet.location(edge.destination.location_id) orelse return error.UnknownEdgeDestination;
             // The first eligible edge owns the cue. An unavailable destination is
             // a refusal, never a reason to fall through to another edge.
             if (!scope.includes(destination.id)) return error.UnavailableDestination;
-            const receipt = std.math.add(u64, self.settled_receipt, 1) catch return error.ReceiptOverflow;
+            const receipt = std.math.add(u64, self.progress.settled_receipt, 1) catch return error.ReceiptOverflow;
             const proposal = Proposal{
                 .receipt = receipt,
                 .edge_id = edge.id,
@@ -182,15 +134,14 @@ pub const Consumer = struct {
                 .reconstruction = edge.reconstruction,
                 .continuation = edge.continuation,
             };
-            self.pending = .{
-                .edge_index = index,
-                .trigger = cue.trigger,
+            self.progress = .{
+                .state = .effects_pending,
+                .edge_id = edge.id,
                 .receipt = receipt,
-                .next_effect = 0,
+                .settled_receipt = self.progress.settled_receipt,
                 .story_before = story.*,
-                .proposal = proposal,
             };
-            self.state = .effects_pending;
+            self.pending = .{ .edge_index = index, .effects = edge.effects };
             return proposal;
         }
         return error.NoMatchingEdge;
@@ -199,13 +150,13 @@ pub const Consumer = struct {
     /// Returns the next required effect. Hosts execute it and call again with the
     /// following index; the source order is part of the contract, not a hint.
     pub fn acknowledgeEffect(self: *Consumer, receipt: u64, index: usize) !edges.Effect {
-        if (self.state != .effects_pending) return error.NoPendingCue;
-        const pending = if (self.pending) |*value| value else return error.NoPendingCue;
-        if (pending.receipt != receipt) return error.InvalidReceipt;
-        if (index != pending.next_effect) return error.PrefixOutOfOrder;
-        if (index >= pending.proposal.effects.len) return error.NoMoreEffects;
-        pending.next_effect += 1;
-        return pending.proposal.effects[index];
+        if (self.progress.state != .effects_pending) return error.NoPendingCue;
+        const pending = self.pending orelse return error.NoPendingCue;
+        if (self.progress.receipt != receipt) return error.InvalidReceipt;
+        if (index != self.progress.next_effect) return error.PrefixOutOfOrder;
+        if (index >= pending.effects.len) return error.NoMoreEffects;
+        self.progress.next_effect += 1;
+        return pending.effects[index];
     }
 
     /// Commits only after every prefix effect and revalidates the source facts.
@@ -218,12 +169,13 @@ pub const Consumer = struct {
         receipt: u64,
         story: *const event_runtime.StoryState,
     ) !Commit {
-        if (self.state != .effects_pending) return error.NoPendingCue;
-        const pending = if (self.pending) |*value| value else return error.NoPendingCue;
-        if (pending.receipt != receipt) return error.InvalidReceipt;
+        if (self.progress.state != .effects_pending) return error.NoPendingCue;
+        const pending = self.pending orelse return error.NoPendingCue;
+        if (self.progress.receipt != receipt) return error.InvalidReceipt;
+        if (pending.edge_index >= packet.edges.len) return error.InvalidEdgeIdentity;
         const edge = &packet.edges[pending.edge_index];
-        if (pending.next_effect != edge.effects.len) return error.PrefixIncomplete;
-        if (!std.mem.eql(u8, edge.id, pending.proposal.edge_id)) return error.InvalidEdgeIdentity;
+        if (self.progress.next_effect != edge.effects.len) return error.PrefixIncomplete;
+        if (!std.mem.eql(u8, edge.id, self.progress.edge_id)) return error.InvalidEdgeIdentity;
         if (!stillEligible(edge.*, story)) return error.StaleStory;
         for (edge.effects) |effect| {
             if (effect.kind != .story_or) continue;
@@ -238,10 +190,8 @@ pub const Consumer = struct {
             .reconstruction = edge.reconstruction,
             .continuation = edge.continuation,
         };
-        const edge_index = pending.edge_index;
         self.pending = null;
-        self.committed = .{ .edge_index = edge_index, .edge_id = result.edge_id, .receipt = receipt };
-        self.state = .committed;
+        self.progress = .{ .state = .committed, .edge_id = edge.id, .receipt = receipt, .settled_receipt = self.progress.settled_receipt };
         return result;
     }
 
@@ -249,49 +199,23 @@ pub const Consumer = struct {
     /// Only then may a new cue begin, so a repeated input cannot replay the same
     /// exit while its destination is still being built.
     pub fn settle(self: *Consumer, receipt: u64) !void {
-        if (self.state != .committed) return error.NoCommittedCue;
-        const committed = self.committed orelse return error.NoCommittedCue;
-        if (committed.receipt != receipt) return error.InvalidReceipt;
-        self.settled_receipt = receipt;
-        self.committed = null;
-        self.state = .idle;
+        if (self.progress.state != .committed) return error.NoCommittedCue;
+        if (self.progress.receipt != receipt) return error.InvalidReceipt;
+        self.progress = .{ .state = .idle, .settled_receipt = receipt };
     }
 
     /// Drops a pending cue only before any effect was acknowledged, so no host
     /// state can have changed yet.
     pub fn cancel(self: *Consumer, receipt: u64) !void {
-        if (self.state != .effects_pending) return error.NoPendingCue;
-        const pending = self.pending orelse return error.NoPendingCue;
-        if (pending.receipt != receipt) return error.InvalidReceipt;
-        if (pending.next_effect != 0) return error.PrefixStarted;
+        if (self.progress.state != .effects_pending) return error.NoPendingCue;
+        if (self.progress.receipt != receipt) return error.InvalidReceipt;
+        if (self.progress.next_effect != 0) return error.PrefixStarted;
         self.pending = null;
-        self.state = .idle;
+        self.progress = .{ .state = .idle, .settled_receipt = self.progress.settled_receipt };
     }
 
     pub fn snapshot(self: *const Consumer) Snapshot {
-        return switch (self.state) {
-            .idle => .{ .state = .idle, .settled_receipt = self.settled_receipt },
-            .effects_pending => blk: {
-                const pending = self.pending orelse break :blk .{ .state = .idle, .settled_receipt = self.settled_receipt };
-                break :blk .{
-                    .state = .effects_pending,
-                    .edge_id = pending.proposal.edge_id,
-                    .receipt = pending.receipt,
-                    .settled_receipt = self.settled_receipt,
-                    .next_effect = @intCast(pending.next_effect),
-                    .story_before = pending.story_before,
-                };
-            },
-            .committed => blk: {
-                const committed = self.committed orelse break :blk .{ .state = .idle, .settled_receipt = self.settled_receipt };
-                break :blk .{
-                    .state = .committed,
-                    .edge_id = committed.edge_id,
-                    .receipt = committed.receipt,
-                    .settled_receipt = self.settled_receipt,
-                };
-            },
-        };
+        return self.progress;
     }
 
     /// Rebuilds a consumer from its snapshot by replaying the source facts: the
@@ -305,34 +229,28 @@ pub const Consumer = struct {
         scope: Scope,
     ) !Consumer {
         if (saved.version != 1) return error.InvalidSnapshot;
+        var consumer = Consumer{ .progress = .{ .state = .idle, .settled_receipt = saved.settled_receipt } };
         switch (saved.state) {
             .idle => {
                 if (saved.edge_id.len != 0 or saved.receipt != 0 or saved.next_effect != 0) return error.InvalidSnapshot;
-                return .{ .settled_receipt = saved.settled_receipt };
             },
             .effects_pending => {
-                var consumer = Consumer{ .settled_receipt = saved.settled_receipt };
                 const proposal = try consumer.begin(packet, cue, story, scope);
                 if (!std.mem.eql(u8, proposal.edge_id, saved.edge_id)) return error.InvalidSnapshot;
-                if (consumer.pending.?.receipt != saved.receipt) return error.InvalidSnapshot;
+                if (proposal.receipt != saved.receipt) return error.InvalidSnapshot;
                 if (saved.next_effect > proposal.effects.len) return error.InvalidSnapshot;
-                var index: usize = 0;
-                while (index < saved.next_effect) : (index += 1) {
-                    _ = try consumer.acknowledgeEffect(saved.receipt, index);
-                }
-                return consumer;
+                consumer.progress.next_effect = saved.next_effect;
             },
             .committed => {
                 if (saved.next_effect != 0) return error.InvalidSnapshot;
                 const edge_index = packet.edgeIndex(saved.edge_id) orelse return error.InvalidSnapshot;
                 const edge = &packet.edges[edge_index];
                 if (!scope.includes(edge.destination.location_id)) return error.UnavailableDestination;
-                return .{
-                    .state = .committed,
-                    .settled_receipt = saved.settled_receipt,
-                    .committed = .{ .edge_index = edge_index, .edge_id = edge.id, .receipt = saved.receipt },
-                };
+                consumer.progress.state = .committed;
+                consumer.progress.edge_id = edge.id;
+                consumer.progress.receipt = saved.receipt;
             },
         }
+        return consumer;
     }
 };

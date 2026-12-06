@@ -128,7 +128,7 @@ test "every edge selects itself, orders its prefix and commits its units" {
         const destination = packet.value.location(edge.destination.location_id).?;
         if (!destination.constructible) {
             try std.testing.expectError(error.UnavailableDestination, c.begin(&packet.value, cue, &story, identity));
-            try std.testing.expectEqual(consumer.State.idle, c.state);
+            try std.testing.expectEqual(consumer.State.idle, c.snapshot().state);
             try std.testing.expect(c.pending == null);
             continue;
         }
@@ -145,7 +145,7 @@ test "every edge selects itself, orders its prefix and commits its units" {
         try std.testing.expect(std.meta.eql(edge.reconstruction, commit.reconstruction));
         try std.testing.expect(std.meta.eql(edge.continuation, commit.continuation));
         try c.settle(commit.receipt);
-        try std.testing.expectEqual(consumer.State.idle, c.state);
+        try std.testing.expectEqual(consumer.State.idle, c.snapshot().state);
     }
 }
 
@@ -281,7 +281,7 @@ test "stale story and repeated cues never replay the ordinary event" {
     for (0..proposal.effects.len) |index| _ = try c.acknowledgeEffect(proposal.receipt, index);
     // The host did not apply the final OR0x40: refuse instead of teleporting.
     try std.testing.expectError(error.UnexecutedStoryEffect, c.commit(&packet.value, proposal.receipt, &story));
-    try std.testing.expectEqual(consumer.State.effects_pending, c.state);
+    try std.testing.expectEqual(consumer.State.effects_pending, c.snapshot().state);
     var committed_story = story;
     committed_story.scenario[15] |= 0x40;
     const commit = try c.commit(&packet.value, proposal.receipt, &committed_story);
@@ -320,9 +320,8 @@ test "unavailable destination refuses without a substitute edge" {
     const cue = fieldCue("vb6_village", rect.x, rect.y, .up);
     var refused: consumer.Consumer = .{};
     try std.testing.expectError(error.UnavailableDestination, refused.begin(&packet.value, cue, &story, identity));
-    try std.testing.expectEqual(consumer.State.idle, refused.state);
-    try std.testing.expect(refused.pending == null);
     try std.testing.expectEqual(consumer.State.idle, refused.snapshot().state);
+    try std.testing.expect(refused.pending == null);
     // The same source edge works once a package can construct that room, and it
     // still resolves to room 8 rather than any nearby available room.
     var allowed: consumer.Consumer = .{};
@@ -413,15 +412,15 @@ test "snapshot restore replays facts and rejects tampering" {
     try std.testing.expectEqual(consumer.State.effects_pending, pending.state);
     try std.testing.expectEqual(@as(u8, 2), pending.next_effect);
     var restored = try consumer.Consumer.restore(&packet.value, pending, cue, &story, identity);
-    try std.testing.expectEqual(consumer.State.effects_pending, restored.state);
-    try std.testing.expectEqual(@as(usize, 2), restored.pending.?.next_effect);
+    try std.testing.expectEqual(consumer.State.effects_pending, restored.snapshot().state);
+    try std.testing.expectEqual(@as(usize, 2), restored.snapshot().next_effect);
     _ = try restored.acknowledgeEffect(pending.receipt, 2);
     const commit = try restored.commit(&packet.value, pending.receipt, &story);
     const committed = restored.snapshot();
     try std.testing.expectEqual(consumer.State.committed, committed.state);
     var committed_restore = try consumer.Consumer.restore(&packet.value, committed, cue, &story, identity);
     try committed_restore.settle(committed.receipt);
-    try std.testing.expectEqual(consumer.State.idle, committed_restore.state);
+    try std.testing.expectEqual(consumer.State.idle, committed_restore.snapshot().state);
     var tampered = pending;
     tampered.next_effect = 99;
     try std.testing.expectError(error.InvalidSnapshot, consumer.Consumer.restore(&packet.value, tampered, cue, &story, identity));

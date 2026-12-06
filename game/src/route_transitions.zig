@@ -25,12 +25,7 @@ pub const CoordinateDomain = coordinates.Domain;
 pub const Coordinate = coordinates.Coordinate;
 pub const Rectangle = coordinates.Rectangle;
 pub const Direction = enum { down, up, left, right };
-pub const Trigger = struct {
-    kind: enum { field_rectangle, world_point, ordinary_event },
-    rectangle: ?Rectangle = null,
-    point: ?Coordinate = null,
-    direction: ?Direction = null,
-};
+pub const Trigger = coordinates.Trigger(Direction);
 pub const Origin = struct { location_id: []const u8, trigger: Trigger };
 pub const Destination = struct {
     location_id: []const u8,
@@ -157,15 +152,8 @@ pub const Packet = struct {
     }
 };
 
-pub const FieldTrigger = struct {
-    position: Coordinate,
-    direction: ?Direction = null,
-};
-pub const RequestTrigger = union(enum) {
-    field_rectangle: FieldTrigger,
-    world_point: Coordinate,
-    ordinary_event: void,
-};
+pub const FieldTrigger = Trigger.FieldInput;
+pub const RequestTrigger = Trigger.Input;
 pub const Request = struct {
     route_id: []const u8,
     origin_id: []const u8,
@@ -328,38 +316,13 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPacket {
     return parsed;
 }
 
-fn matchesTrigger(trigger: Trigger, request: RequestTrigger) bool {
-    switch (trigger.kind) {
-        .field_rectangle => switch (request) {
-            .field_rectangle => |input| {
-                if (input.position.domain != .field_pixel) return false;
-                if (trigger.direction != null and input.direction != trigger.direction) return false;
-                const rect = trigger.rectangle.?;
-                return input.position.x >= rect.x and input.position.y >= rect.y and
-                    input.position.x < rect.x + rect.w and input.position.y < rect.y + rect.h;
-            },
-            else => return false,
-        },
-        .world_point => switch (request) {
-            .world_point => |point| {
-                const expected = trigger.point.?;
-                return point.domain == .world_cell and
-                    point.x >= expected.x and point.x <= expected.x + 1 and
-                    point.y >= expected.y and point.y <= expected.y + 1;
-            },
-            else => return false,
-        },
-        .ordinary_event => return request == .ordinary_event,
-    }
-}
-
 pub fn plan(packet: Packet, story: *const event_runtime.StoryState, request: Request) !TransitionPlan {
     try validate(packet);
     const route = packet.route(request.route_id) orelse return error.UnknownRoute;
     if (!std.mem.eql(u8, route.origin.location_id, request.origin_id)) return error.RouteOriginMismatch;
     if (!story.matches(route.conditions)) return error.RouteIneligible;
     if (route.event_flags_low2_clear and request.event_flags_low2 != 0) return error.TransitionBarrierBlocked;
-    if (!matchesTrigger(route.origin.trigger, request.trigger)) return error.RouteTriggerMismatch;
+    if (!route.origin.trigger.matches(request.trigger)) return error.RouteTriggerMismatch;
     return .{
         .route_id = route.id,
         .source_order = route.source_order,

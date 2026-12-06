@@ -78,12 +78,7 @@ pub const Effect = struct {
     slot: ?u8 = null,
     layout: ?u8 = null,
 };
-pub const Trigger = struct {
-    kind: enum { field_rectangle, world_point, ordinary_event },
-    rectangle: ?Rectangle = null,
-    point: ?Coordinate = null,
-    direction: ?Direction = null,
-};
+pub const Trigger = coordinates.Trigger(Direction);
 pub const Origin = struct {
     location_id: []const u8,
     trigger: Trigger,
