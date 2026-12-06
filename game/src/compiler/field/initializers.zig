@@ -37,7 +37,6 @@ const appendFade = common_mod.appendFade;
 const appendHeroTrack = common_mod.appendHeroTrack;
 const appendNamedHeroTrack = common_mod.appendNamedHeroTrack;
 const authoredDialogue = common_mod.authoredDialogue;
-const boundedAction = common_mod.boundedAction;
 const callbackWords = common_mod.callbackWords;
 const discoveredChest = common_mod.discoveredChest;
 const finishChoiceProgram = common_mod.finishChoiceProgram;
@@ -337,9 +336,6 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
     // the separate street track moves the cast back into bounds.
     const arrival_staging = entities.len == 21 and width == 184 and height == 112 and
         std.mem.startsWith(u8, guard, &.{ 8, 25, 1, 6 }) and gregminsterMusterStage(raw);
-    const palace_staging = entities.len == 22 and width == 48 and height == 64 and
-        entity.stream_offsets[2] == 0x854C and std.mem.startsWith(u8, guard, &.{ 7, 33, 16, 8, 33, 32, 6 }) and
-        boundedAction(data, entity, 0x45, "b1501c67e2913295dd291a9cc76a73d0a09ceb6074621a8d15cc677f5b3541b6");
     // Position-qualified, single-effect Hero facing is run by the
     // initializer pump. Its eligibility stays in population.event_selection.
     if (guard.len >= 7 and guard[0] == 0x0B and guard[3] == 0x0C and guard[6] == 6 and
@@ -518,12 +514,10 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
         const placed = actor.x_half > 0 and actor.x_half < width and actor.y_half > 0 and actor.y_half < height;
         const conditional = !initializerGuardCovers(sourceTail(data, actor.stream_offsets[0]), guard[0..g]);
         const siege_conditional = conditional_staging and siegeInitGuard(guard);
-        // Room 1's three off-map descriptors start at (99,99), not FE/FF.
-        const palace_offstage = palace_staging and actor.x_half == 99 and actor.y_half == 99 and
-            actor_index == @as(usize, selector) + 7 and selector >= 7 and selector <= 9 and
-            actor.id == ([_]u16{ 150, 140, 157 })[selector - 7];
+        // Some constructed actors wait at (99,99) until an initializer places them on the map.
+        const offstage = actor.x_half == 99 and actor.y_half == 99 and (width <= 99 or height <= 99);
         if (actor.id == 0 or actor.flags & ~@as(u16, 7) != 0 or (conditional and !parked and !siege_conditional) or
-            (!placed and !palace_offstage and (actor.x_half < 0xFE or actor.y_half < 0xFE)) or result.positioned.isSet(actor_index)) return null;
+            (!placed and !offstage and (actor.x_half < 0xFE or actor.y_half < 0xFE)) or result.positioned.isSet(actor_index)) return null;
         if (!parked) result.positioned.set(actor_index);
         result.presentation = true;
         try result.effects.append(allocator, .{ .actor_axis = .{ .entity = @intCast(actor_index), .x_axis = true, .cell = x, .if_constructed = conditional } });

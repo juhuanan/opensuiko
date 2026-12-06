@@ -92,7 +92,6 @@ const graphCustomization = common_mod.graphCustomization;
 const graphRecoveryMenu = common_mod.graphRecoveryMenu;
 const handoffAt = common_mod.handoffAt;
 const initializerActor = common_mod.initializerActor;
-const matchesDigest = common_mod.matchesDigest;
 const pointerAt = common_mod.pointerAt;
 const readU16 = common_mod.readU16;
 const readU32 = common_mod.readU32;
@@ -259,7 +258,7 @@ pub fn crystalGiftRoom(data: []const u8, entities: []const region.Entity) ?Cryst
     return family;
 }
 
-pub fn kirinjiRewardRoom(data: []const u8, entities: []const region.Entity, scenery_count: u16) bool {
+pub fn kirinjiRewardRoom(data: []const u8, entities: []const region.Entity, scenery_count: u16, graph: region.FieldGraph) bool {
     if (entities.len != 3) return false;
     const reward = entities[1];
     if (reward.flags != 2 or reward.id != 0 or reward.x_half != 19 or reward.y_half != 16 or
@@ -267,10 +266,8 @@ pub fn kirinjiRewardRoom(data: []const u8, entities: []const region.Entity, scen
         !std.mem.startsWith(u8, sourceTail(data, reward.stream_offsets[1]), &.{ 8, 13, 16, 5, 6 })) return false;
     const stage = sceneryStageSource(data, entities[2]) orelse return false;
     if (!std.mem.eql(u8, &stage.guard, &.{ 7, 13, 16 }) or stage.object != 12 or stage.object >= scenery_count) return false;
-    const raw = sourceTail(data, reward.stream_offsets[2]);
-    // The action through FD qualifies the legacy projection: it leaves
-    // the live cast, immediate prop hide and fixed-box setup source-only.
-    return matchesDigest(raw, 0x61, "69176687cdeadad4609f67e4bbb124ed0d6102c9be8ec570723abccf431e3fde");
+    return graph.hasInstruction(0x0F, &.{stage.object}) and graph.hasInstruction(0x41, &.{0x96}) and
+        graph.hasInstruction(0x50, &.{ 0, 0xAF }) and graph.hasInstruction(9, &.{ 13, 16 });
 }
 
 pub fn compileGraphCustomization(allocator: std.mem.Allocator, room: []const u8, index: usize, program_id: []const u8, conditions: []const Term, selection: []const field_ast.Selection, dialogue: *DialoguePool, facility: Facility) !Compiled {

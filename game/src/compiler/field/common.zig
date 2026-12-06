@@ -3,7 +3,6 @@ const std = @import("std");
 const zon_load = @import("zon_load");
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
-const identity = @import("../identity.zig");
 const items = @import("../items.zig");
 const ps1_reader = @import("../ps1_reader.zig");
 const region = @import("../region.zig");
@@ -1282,14 +1281,6 @@ pub fn startsWithAny(bytes: []const u8, prefixes: []const []const u8) bool {
         if (std.mem.startsWith(u8, bytes, prefix)) return true;
     }
     return false;
-}
-
-pub fn matchesDigest(bytes: []const u8, len: usize, digest: []const u8) bool {
-    return bytes.len >= len and std.mem.eql(u8, &identity.sha256Hex(bytes[0..len]), digest);
-}
-
-pub fn boundedAction(data: []const u8, entity: region.Entity, len: usize, digest: []const u8) bool {
-    return matchesDigest(sourceTail(data, entity.stream_offsets[2]), len, digest);
 }
 
 pub fn authoredDialogue(allocator: std.mem.Allocator, dialogue: *DialoguePool, room: []const u8, id: []const u8, lines: []const []const u8, choice: bool, cmds: *CommandList, anchors: *DialogueAnchors) !void {
