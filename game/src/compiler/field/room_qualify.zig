@@ -456,7 +456,10 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         }
     }
     const rikon = exits.rikonHarbor(data, entities);
-    const scenery_scene = try initializers_mod.sceneryScene(data, spec.file, spec.number, section, record, entities);
+    const scenery_scene = if (entities.len == record.entity_count)
+        try initializers_mod.sceneryScene(data, spec.file, spec.number, section, entities.len, static_scenery)
+    else
+        null;
     if (scenery_scene == .kwanda_resolution) {
         if (!try story_scenes.loadsDuel(data, main_body, entries, 3, "DATA/12_IKKI/SHU_KWA.BIN")) return false;
         graph_scenery = true;
