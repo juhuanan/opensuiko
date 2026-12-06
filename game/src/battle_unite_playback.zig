@@ -1,5 +1,6 @@
 //! Live member programs; gameplay owns damage, locks, camera and status rules.
 const std = @import("std");
+const zon_load = @import("zon_load");
 const host = @import("battle_actor_host.zig");
 const vm = @import("battle_actor_program.zig");
 const camera = @import("battle_camera");
@@ -126,15 +127,7 @@ pub const State = struct {
     sound_count: u5 = 0,
 
     pub fn jsonStringify(self: State, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (@typeInfo(State).@"struct".field_names) |name| {
-            const emit = if (comptime std.mem.eql(u8, name, "commander_actions")) self.hasCommander() else if (comptime std.mem.eql(u8, name, "wave_actions")) self.hasEnemyWave() else if (comptime std.mem.eql(u8, name, "idle")) self.hasIdle() else true;
-            if (emit) {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "commander_actions", "wave_actions", "idle" } });
     }
 
     pub fn takeSounds(self: *State) []const Sound {

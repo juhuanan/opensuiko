@@ -18,28 +18,8 @@ pub const MeleeSpecial = struct {
     clear_contact_signal: bool = true,
     return_camera: ?RangedCamera = null,
     pub fn jsonStringify(self: MeleeSpecial, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (.{ "attack_program", "hurt_program" }) |name| {
-            try writer.objectField(name);
-            try writer.write(@field(self, name));
-        }
-        if (self.return_program) |program| {
-            try writer.objectField("return_program");
-            try writer.write(program);
-            try writer.objectField("damage_numerator");
-            try writer.write(self.damage_numerator);
-            try writer.objectField("damage_denominator");
-            try writer.write(self.damage_denominator);
-            if (!self.clear_contact_signal) {
-                try writer.objectField("clear_contact_signal");
-                try writer.write(false);
-            }
-            if (self.return_camera) |camera| {
-                try writer.objectField("return_camera");
-                try writer.write(camera);
-            }
-        }
-        try writer.endObject();
+        if (self.return_program == null) return writer.write(.{ .attack_program = self.attack_program, .hurt_program = self.hurt_program });
+        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "clear_contact_signal", "return_camera" } });
     }
 };
 pub const SelfProjectile = struct {

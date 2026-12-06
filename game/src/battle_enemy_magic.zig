@@ -342,18 +342,10 @@ pub const Playback = struct {
     area: ?AreaState = null,
 
     pub fn jsonStringify(self: Playback, writer: anytype) !void {
-        try writer.beginObject();
-        inline for (.{ "owner", "recipient", "start_at", "prepared", "recipient_started", "owner_done", "recipient_done", "amount", "phase", "remaining", "update", "root", "flight_delta_q12" }) |name| {
-            try writer.objectField(name);
-            try writer.write(@field(self, name));
-        }
-        if (self.area != null) {
-            inline for (.{ "group", "group_recipients_started", "group_recipients_done", "group_amounts", "area" }) |name| {
-                try writer.objectField(name);
-                try writer.write(@field(self, name));
-            }
-        }
-        try writer.endObject();
+        if (self.area == null) return zon_load.writeJsonObject(self, writer, .{
+            .skip = &.{ "group", "group_recipients_started", "group_recipients_done", "group_amounts", "area" },
+        });
+        return zon_load.writeJsonObject(self, writer, .{});
     }
     pub fn ownsRecipient(self: Playback, actor: usize) bool {
         if (!self.group) return actor == self.recipient and self.recipient_started and !self.recipient_done;
