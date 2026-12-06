@@ -325,13 +325,18 @@ pub fn isolateSpell(packet: *battle.spell_scene.Packet, selected: usize) ![]batt
     return spells;
 }
 
-// Older-schema tests isolate spell fields from newer shared presentation data.
-pub fn spellOnlyFixture(original: battle.spell_scene.Packet) battle.spell_scene.Packet {
+pub fn legacySceneFixture(original: battle.spell_scene.Packet) battle.spell_scene.Packet {
     var packet = original;
     packet.status_icons = &.{};
     packet.status_anchors = &.{};
     packet.enemy_magic_art = null;
     packet.needle_burst = &.{};
+    return packet;
+}
+
+// Older-schema tests isolate spell fields from newer shared presentation data.
+pub fn spellOnlyFixture(original: battle.spell_scene.Packet) battle.spell_scene.Packet {
+    var packet = legacySceneFixture(original);
     packet.unite_scenes = &.{};
     packet.unite_impacts = &.{};
     packet.physical_white_poses = &.{};

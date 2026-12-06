@@ -173,11 +173,7 @@ test "primary Unite white art requires schema and matching geometry and atlas bo
 test "Beauty recipient colors and terminal sleep require schema36 and preserve omitted defaults" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
-    var packet = parsed.value;
-    packet.status_icons = &.{};
-    packet.status_anchors = &.{};
-    packet.enemy_magic_art = null;
-    packet.needle_burst = &.{};
+    var packet = battle_fixtures.legacySceneFixture(parsed.value);
     packet.physical_white_poses = &.{};
     packet.unite_impacts = packet.unite_impacts[0..3];
     var reaction = for (packet.unite_reactions) |r| {
@@ -185,9 +181,7 @@ test "Beauty recipient colors and terminal sleep require schema36 and preserve o
     } else unreachable;
     packet.unite_reactions = (&reaction)[0..1];
     try packet.validate(4096, 4096);
-    const pose = for (packet.hurt_poses) |p| {
-        if (std.mem.eql(u8, p.id, "bonbon")) break p;
-    } else unreachable;
+    const pose = packet.reactionPose("bonbon") orelse return error.MissingBonBonReactionPose;
     for (0..133) |age| {
         const sample = battle.spell_scene.uniteReactionAt(reaction, pose, @intCast(age));
         if (age == 132) {
@@ -203,12 +197,10 @@ test "Beauty recipient colors and terminal sleep require schema36 and preserve o
     packet.schema = parsed.value.schema;
     var attempts = [_]battle.spell_scene.UniteStatusAttempt{reaction.status_attempts[0]};
     reaction.status_attempts = &attempts;
-    attempts[0].at = 133;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    attempts[0].at = 132;
-    attempts[0].failure_percent = 101;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    attempts[0].failure_percent = 30;
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &attempts[0], .{
+        .{ .at = 133 },
+        .{ .at = 132, .failure_percent = 101 },
+    });
     const colors = reaction.colors;
     var invalid_colors = [_]@TypeOf(colors[0]){colors[0]};
     reaction.colors = &invalid_colors;
@@ -228,11 +220,7 @@ test "Beauty recipient colors and terminal sleep require schema36 and preserve o
 test "Beauty shared scene rejects incomplete seeds and unsupported packet versions" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
-    var packet = parsed.value;
-    packet.status_icons = &.{};
-    packet.status_anchors = &.{};
-    packet.enemy_magic_art = null;
-    packet.needle_burst = &.{};
+    var packet = battle_fixtures.legacySceneFixture(parsed.value);
     packet.schema = "suikoden-spell-scenes/36";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     packet.schema = parsed.value.schema;
@@ -245,19 +233,14 @@ test "Beauty shared scene rejects incomplete seeds and unsupported packet versio
     try battle_fixtures.expectInvalidSpellVariants(&packet, &scenes[0].program.?.emitter.?, .{
         .{ .initial_warmup = 0 },
         .{ .oscillation = &.{} },
+        .{ .loop_stop = original.emitter.?.spawn_stop },
     });
-    scenes[0].program.?.emitter.?.loop_stop = original.emitter.?.spawn_stop;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "Unite recipient signals require schema38 and validate terminal ordered events" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
-    var packet = parsed.value;
-    packet.status_icons = &.{};
-    packet.status_anchors = &.{};
-    packet.enemy_magic_art = null;
-    packet.needle_burst = &.{};
+    var packet = battle_fixtures.legacySceneFixture(parsed.value);
     packet.physical_white_poses = &.{};
     packet.unite_impacts = packet.unite_impacts[0..3];
     var reaction = for (packet.unite_reactions) |r| {
@@ -298,11 +281,7 @@ test "Unite recipient signals require schema38 and validate terminal ordered eve
 test "Unite recipient retained locks require schema40 and preserve the final pose" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
-    var packet = parsed.value;
-    packet.status_icons = &.{};
-    packet.status_anchors = &.{};
-    packet.enemy_magic_art = null;
-    packet.needle_burst = &.{};
+    var packet = battle_fixtures.legacySceneFixture(parsed.value);
     var reaction = for (packet.unite_reactions) |r| {
         if (r.record == 17 and r.variant == 1) break r;
     } else unreachable;

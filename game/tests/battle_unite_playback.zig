@@ -111,9 +111,7 @@ test "Unite recipient recoil preserves Q12 residue fixed-white poses and home re
         blocked += 1;
     };
     try std.testing.expectEqual(@as(usize, 0), blocked);
-    const pose = for (packet.hurt_poses) |p| {
-        if (std.mem.eql(u8, p.id, "bonbon")) break p;
-    } else unreachable;
+    const pose = packet.reactionPose("bonbon") orelse return error.MissingBonBonReactionPose;
     for (packet.unite_reactions) |reaction| {
         if (reaction.record > 1) continue;
         const duration: i32 = if (reaction.record == 0) 32 else 16;
@@ -249,11 +247,7 @@ test "Ninja recipient keeps absolute movement flip uncentered impact and focus p
 test "Ninja recipient schema validates absolute motion flip pulses and legacy serialization" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
-    var packet = parsed.value;
-    packet.status_icons = &.{};
-    packet.status_anchors = &.{};
-    packet.enemy_magic_art = null;
-    packet.needle_burst = &.{};
+    var packet = battle_fixtures.legacySceneFixture(parsed.value);
     packet.physical_white_poses = &.{};
     packet.unite_impacts = packet.unite_impacts[0..3];
     packet.unite_scenes = &.{};
@@ -280,14 +274,11 @@ test "Ninja recipient schema validates absolute motion flip pulses and legacy se
     const pulses = try allocator.dupe(@TypeOf(original.focus_z_pulses[0]), original.focus_z_pulses);
     defer allocator.free(pulses);
     reactions[0].focus_z_pulses = pulses;
-    pulses[0].delta_q12 = std.math.minInt(i32);
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    pulses[0] = original.focus_z_pulses[0];
-    pulses[1].at = pulses[0].at;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    pulses[1] = original.focus_z_pulses[1];
-    pulses[1].at = original.duration;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &pulses[0], .{.{ .delta_q12 = std.math.minInt(i32) }});
+    try battle_fixtures.expectInvalidSpellVariants(&packet, &pulses[1], .{
+        .{ .at = pulses[0].at },
+        .{ .at = original.duration },
+    });
     reactions[0] = original;
     const motions = try allocator.dupe(battle.spell_scene.UniteMotion, original.motions);
     defer allocator.free(motions);
@@ -311,11 +302,7 @@ test "Ninja recipient schema validates absolute motion flip pulses and legacy se
 test "Unite scene parser rejects unsafe motion events and missing impact art" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
-    var packet = parsed.value;
-    packet.status_icons = &.{};
-    packet.status_anchors = &.{};
-    packet.enemy_magic_art = null;
-    packet.needle_burst = &.{};
+    var packet = battle_fixtures.legacySceneFixture(parsed.value);
     const reactions = try allocator.dupe(battle.spell_scene.UniteReaction, packet.unite_reactions);
     defer allocator.free(reactions);
     packet.unite_reactions = reactions;
