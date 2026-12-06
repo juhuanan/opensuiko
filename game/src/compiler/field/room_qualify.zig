@@ -341,10 +341,12 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 !std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[1]), &.{ 8, 198, 1, 5, 6 }) or
                 !std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[2]), &.{0xFD})) break :dance false;
         }
-        break :dance scenes[2] == .mina_dance and
-            scenes[3] == .mina_dance and
-            reviewedWarpRequest(main_body, 0x39);
+        for (entities[2..4]) |actor| {
+            if (!std.mem.startsWith(u8, sourceTail(data, actor.stream_offsets[2]), &.{ 0x0B, 2, 0x12, 0, @intCast(actor.id), 0x1C, 0, 3 })) break :dance false;
+        }
+        break :dance reviewedWarpRequest(main_body, 0x39);
     };
+    if (mina_dance) @memset(scenes[2..4], .mina_dance);
     const callback_scene_room = if (mina_dance) CallbackScene.mina_dance else if (milich_town) CallbackScene.milich_town_choice else if (kimberly_letter) CallbackScene.kimberly_letter else if (kouan_rescue) CallbackScene.kouan_rescue else if (final_court) CallbackScene.final_court_council else if (warriors_house) CallbackScene.warriors_house else for (scenes) |matched| {
         const scene = matched orelse continue;
         if (scene == .gregminster_muster and std.mem.eql(u8, spec.id, "vac_room_0") and entities.len == 21 and initializers_mod.gregminsterMusterSelector(data)) break scene;
