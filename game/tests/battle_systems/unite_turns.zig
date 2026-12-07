@@ -11,7 +11,7 @@ const unite_mod = h.unite_mod;
 const Tape = h.Tape;
 const queueRound = h.queueRound;
 const tickToVictory = h.tickToVictory;
-const stateBytes = h.stateBytes;
+const StateSnapshot = h.StateSnapshot;
 
 test "queued Unite with no enemies releases the reservation and reaches victory" {
     const host = try hostFixture();
@@ -306,8 +306,7 @@ test "imported Unite tracks preserve member clocks for either command owner" {
             }
             try std.testing.expectEqual(damage.?, combat.enemy_hp[0]);
             if (initiator == 4 and !case.lethal and elapsed + 1 == case.duration) {
-                const before = try stateBytes(combat);
-                defer allocator.free(before);
+                const before = StateSnapshot.capture(combat);
                 var short = draws;
                 short.values = draws.values[0 .. draws.cursor + 1];
                 try h.expectRejectedTick(&combat, &short, error.RandomInputExhausted, draws.cursor);
@@ -326,15 +325,10 @@ test "imported Unite tracks preserve member clocks for either command owner" {
                 forward.progress.party = .init(&forward_members);
                 var forward_draws = draws;
                 try forward.tickReplay(.{}, &forward_draws);
-                const expected = try stateBytes(forward);
-                defer allocator.free(expected);
-                const actual = try stateBytes(resumed.state);
-                defer allocator.free(actual);
-                try std.testing.expectEqualStrings(expected, actual);
+                const expected = StateSnapshot.capture(forward);
+                try expected.expectEqual(resumed.state);
                 try std.testing.expectEqual(forward_draws.cursor, replay_draws.cursor);
-                const unchanged = try stateBytes(combat);
-                defer allocator.free(unchanged);
-                try std.testing.expectEqualStrings(before, unchanged);
+                try before.expectEqual(combat);
             }
             try combat.tickReplay(.{}, &draws);
         }

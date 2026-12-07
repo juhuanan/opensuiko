@@ -243,9 +243,37 @@ pub fn tickToVictory(state: *battle.State, draws: *rules.Draws, limit: usize) !v
     if (state.phase != .victory) return error.BattleNotWon;
 }
 
-pub fn stateBytes(state: battle.State) ![]u8 {
-    return std.json.Stringify.valueAlloc(allocator, state, .{});
-}
+pub const StateSnapshot = struct {
+    state: battle.State,
+    party_members: [battle.Party.capacity]battle.Member = undefined,
+    party_len: usize = 0,
+
+    pub fn capture(state: battle.State) StateSnapshot {
+        var result: StateSnapshot = .{ .state = state, .party_len = state.progress.party.len };
+        for (state.progress.party.items(), 0..) |member, i| result.party_members[i] = member.*;
+        return result;
+    }
+
+    pub fn expectEqual(self: *const StateSnapshot, actual: battle.State) !void {
+        try std.testing.expectEqual(self.party_len, actual.progress.party.len);
+        for (self.party_members[0..self.party_len], actual.progress.party.items()) |expected_member, actual_member| {
+            try std.testing.expectEqualDeep(expected_member, actual_member.*);
+        }
+        try std.testing.expectEqualDeep(self.state.progress.storage, actual.progress.storage);
+        try std.testing.expectEqual(self.state.progress.money, actual.progress.money);
+        try std.testing.expectEqualDeep(self.state.progress.story, actual.progress.story);
+        inline for (@typeInfo(battle.State).@"struct".field_names) |name| {
+            if (comptime std.mem.eql(u8, name, "progress") or
+                std.mem.eql(u8, name, "integration") or
+                std.mem.eql(u8, name, "effects") or
+                std.mem.eql(u8, name, "effect_composer"))
+            {
+                continue;
+            }
+            try std.testing.expectEqualDeep(@field(self.state, name), @field(actual, name));
+        }
+    }
+};
 
 pub fn sourceRoundBoundary(combat: *battle.State, data: world_battle.Data) !void {
     combat.content.enemies = data.enemies;
@@ -306,11 +334,8 @@ pub fn expectUniteDrawRollback(combat: *const battle.State, tape: rules.Draws, r
 }
 
 pub fn expectRejectedTick(combat: *battle.State, short_draws: *rules.Draws, expected_error: anyerror, expected_cursor: usize) !void {
-    const before = try stateBytes(combat.*);
-    defer allocator.free(before);
+    const before = StateSnapshot.capture(combat.*);
     try std.testing.expectError(expected_error, combat.tickReplay(.{}, short_draws));
-    const after = try stateBytes(combat.*);
-    defer allocator.free(after);
-    try std.testing.expectEqualSlices(u8, before, after);
+    try before.expectEqual(combat.*);
     try std.testing.expectEqual(expected_cursor, short_draws.cursor);
 }

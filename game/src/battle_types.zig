@@ -437,31 +437,16 @@ pub const Effect = struct { unite_impact_effect: ?UniteImpactEffect = null, moti
 pub const Input = struct { up: bool = false, down: bool = false, left: bool = false, right: bool = false, confirm: bool = false, cancel: bool = false, restart: bool = false };
 
 /// Session integration host.  The pointer is opaque to serialisation:
-/// a battle digest/fingerprint must not depend on which immutable packet
-/// objects are attached, and a `battle.State` is never parsed back from JSON
-/// (the save owner captures named fields).  Writing `null` keeps both true.
+/// Immutable battle host handle attached to a live `battle.State`.
 pub const IntegrationHost = battle_host_systems.Host;
 
 pub const Integration = struct {
     host: *const battle_host_systems.Host,
-
-    pub fn jsonStringify(self: Integration, writer: anytype) !void {
-        _ = self;
-        try writer.write(null);
-    }
 };
 
-/// Effect-composition packet handle.  The pointer is opaque to
-/// serialisation for the same reason as `Integration`: a digest or fingerprint
-/// must not depend on which immutable packet is attached, and a battle state is
-/// never parsed back from JSON.  `null` keeps both true.
+/// Immutable effect-composition packet handle attached to a live `battle.State`.
 pub const Effects = struct {
     packet: *const combat_effects.Packet,
-
-    pub fn jsonStringify(self: Effects, writer: anytype) !void {
-        _ = self;
-        try writer.write(null);
-    }
 };
 
 pub const UniteReturn = struct { record: ?u8 = null, owner: usize, target: usize, ticks: u16, target_released: bool, target_release: ?u16 = null, handoff_at: u32 };

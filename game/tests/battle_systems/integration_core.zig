@@ -13,7 +13,7 @@ const outcomes_mod = h.outcomes_mod;
 const Tape = h.Tape;
 const queueRound = h.queueRound;
 const tickToVictory = h.tickToVictory;
-const stateBytes = h.stateBytes;
+const StateSnapshot = h.StateSnapshot;
 
 test "host binds the reviewed spell, unite and outcome catalogues and the character ids" {
     const host = try hostFixture();
@@ -133,8 +133,7 @@ test "a mid-round checkpoint continues in a fresh session without drift" {
     const checkpoint_cursor = draws.cursor;
 
     try tickToVictory(&session.state, &draws, 4000);
-    const expected = try stateBytes(session.state);
-    defer allocator.free(expected);
+    const expected = StateSnapshot.capture(session.state);
     const expected_cursor = draws.cursor;
 
     // Fresh session over the same content and a reset copy of the same tape.
@@ -157,9 +156,7 @@ test "a mid-round checkpoint continues in a fresh session without drift" {
     try std.testing.expect(session2.state.integration.?.host == host);
     try std.testing.expectEqual(checkpoint_cursor, draws2.cursor);
     try tickToVictory(&session2.state, &draws2, 4000);
-    const resumed = try stateBytes(session2.state);
-    defer allocator.free(resumed);
-    try std.testing.expectEqualStrings(expected, resumed);
+    try expected.expectEqual(session2.state);
     try std.testing.expectEqual(expected_cursor, draws2.cursor);
 }
 

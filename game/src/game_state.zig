@@ -151,10 +151,6 @@ pub const Party = struct {
         return self.buffer == other.buffer and self.buffer_len == other.buffer_len and
             std.mem.eql(*Member, self.items(), other.items());
     }
-
-    pub fn jsonStringify(self: Party, writer: anytype) !void {
-        try writer.write(self.items());
-    }
 };
 
 // The caller owns the roster backing; progress copies share its selected members.

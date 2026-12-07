@@ -250,14 +250,6 @@ pub const Adapter = struct {
         bribe_before: ?u32 = null,
         carry: [6]?techniques_mod.carry.Loadout = @splat(null),
     };
-    pub fn jsonStringify(self: Adapter, writer: anytype) !void {
-        try writer.beginObject();
-        if (self.transaction) |tx| {
-            try writer.objectField("transaction");
-            try writer.write(.{ .entry = tx.session.entry, .state = tx.session.state, .draws = tx.session.draws, .receipt = tx.receipt, .original = tx.original });
-        }
-        try writer.endObject();
-    }
     pub fn deinit(self: *Adapter, allocator: std.mem.Allocator) void {
         if (self.transaction) |value| allocator.destroy(value);
         self.transaction = null;

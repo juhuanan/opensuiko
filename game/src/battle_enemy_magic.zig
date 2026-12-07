@@ -339,12 +339,6 @@ pub const Playback = struct {
     group_amounts: [6]?u32 = @splat(null),
     area: ?AreaState = null,
 
-    pub fn jsonStringify(self: Playback, writer: anytype) !void {
-        if (self.area == null) return zon_load.writeJsonObject(self, writer, .{
-            .skip = &.{ "group", "group_recipients_started", "group_recipients_done", "group_amounts", "area" },
-        });
-        return zon_load.writeJsonObject(self, writer, .{});
-    }
     pub fn ownsRecipient(self: Playback, actor: usize) bool {
         if (!self.group) return actor == self.recipient and self.recipient_started and !self.recipient_done;
         if (actor >= 6) return false;

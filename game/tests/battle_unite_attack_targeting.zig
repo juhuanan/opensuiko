@@ -137,13 +137,10 @@ test "Master pupil source programs claim targets and repeat independently" {
         for (0..700) |_| {
             if (combat.active == null) break;
             if (!checked_rollback and (combat.unite_vm.signalReady(0, 2) or combat.unite_vm.signalReady(1, 2))) {
-                const before = try h.stateBytes(combat);
-                defer allocator.free(before);
+                const before = h.StateSnapshot.capture(combat);
                 var empty = rules.Draws{};
                 try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &empty));
-                const after = try h.stateBytes(combat);
-                defer allocator.free(after);
-                try std.testing.expectEqualStrings(before, after);
+                try before.expectEqual(combat);
                 checked_rollback = true;
             }
             try combat.tickReplay(.{}, &draws);

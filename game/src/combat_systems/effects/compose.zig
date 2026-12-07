@@ -149,13 +149,6 @@ pub const Composer = struct {
     impact_ack: bool,
     finish_ack: bool,
 
-    /// Keep the packet pointer out of any serialized battle state; the pure
-    /// `Snapshot` value is the persistence contract.
-    pub fn jsonStringify(self: Composer, writer: anytype) !void {
-        _ = self;
-        try writer.write(null);
-    }
-
     pub fn spell(self: *const Composer) *const p.Spell {
         return &self.packet.spells[self.index];
     }
