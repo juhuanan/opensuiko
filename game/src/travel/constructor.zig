@@ -70,11 +70,13 @@ pub const AreaResource = struct {
     context_index: u32,
 };
 
-pub const LoadedRequirement = struct {
+pub const LoadedEntry = struct {
     character_id: u8,
     resource: []const u8,
     graphic: []const u8,
 };
+
+pub const LoadedRequirement = LoadedEntry;
 
 pub const SceneData = struct {
     id: []const u8,
@@ -113,12 +115,6 @@ pub const Asset = struct {
     contract: Contract,
     scenes: []const SceneData,
     content_sha256: []const u8,
-};
-
-pub const LoadedEntry = struct {
-    character_id: u8,
-    resource: []const u8,
-    graphic: []const u8,
 };
 
 pub const Loaded = struct {
@@ -335,23 +331,6 @@ fn sameCondition(term: Term, condition: event_runtime.Condition) bool {
     return kind_matches and std.mem.eql(u8, flag.id, condition.flag.id) and flag.mask == condition.flag.mask;
 }
 
-fn hasAreaResource(scene_data: *const SceneData, resource: []const u8, character: u16) bool {
-    for (scene_data.area_resources) |entry| {
-        if (std.mem.eql(u8, entry.id, resource) and entry.character_id == character) return true;
-    }
-    return false;
-}
-
-fn hasLoadedRequirement(scene_data: *const SceneData, record: *const Record) bool {
-    const resource = record.resource orelse return false;
-    const graphic = record.graphic orelse return false;
-    const character = record.character_id orelse return false;
-    for (scene_data.loaded_requirements) |entry| {
-        if (entry.character_id == character and std.mem.eql(u8, entry.resource, resource) and std.mem.eql(u8, entry.graphic, graphic)) return true;
-    }
-    return false;
-}
-
 fn validateScene(scene_data: *const SceneData) !void {
     if (!validId(scene_data.id) or scene_data.capacity == 0 or scene_data.capacity > 64) return error.InvalidPopulationScene;
     if (scene_data.source.file.len == 0 or scene_data.source.size == 0 or !validHash(scene_data.source.sha256)) return error.InvalidPopulationSource;
@@ -385,6 +364,8 @@ fn validateScene(scene_data: *const SceneData) !void {
         if (validation.containsField(@TypeOf(animation), "graphic", scene_data.animations[0..index], animation.graphic)) return error.DuplicatePopulationAnimation;
     }
 
+    var area_used: [255]bool = @splat(false);
+    var party_used: [255]bool = @splat(false);
     var slot: u16 = 0;
     var previous_entity: u16 = 0;
     var have_previous = false;
@@ -412,30 +393,27 @@ fn validateScene(scene_data: *const SceneData) !void {
         const expected_kind: @TypeOf(record.kind) = if (record.conditions.len == 0) .unconditional else .conditional;
         if (record.kind != expected_kind) return error.InvalidPopulationRecord;
         switch (record.resource_domain.?) {
-            .area_character_context => if (!hasAreaResource(scene_data, record.resource.?, record.character_id.?)) return error.UnknownAreaResource,
-            .active_party_character => if (!hasLoadedRequirement(scene_data, record)) return error.MissingLoadedRequirement,
+            .area_character_context => for (scene_data.area_resources, 0..) |entry, index| {
+                if (entry.character_id == record.character_id.? and std.mem.eql(u8, entry.id, definition.resource)) {
+                    area_used[index] = true;
+                    break;
+                }
+            } else return error.UnknownAreaResource,
+            .active_party_character => for (scene_data.loaded_requirements, 0..) |entry, index| {
+                if (entry.character_id == record.character_id.? and std.mem.eql(u8, entry.resource, definition.resource) and
+                    std.mem.eql(u8, entry.graphic, definition.graphic))
+                {
+                    party_used[index] = true;
+                    break;
+                }
+            } else return error.MissingLoadedRequirement,
         }
         slot += 1;
     }
     if (slot != scene_data.capacity or slot != scene_data.packet.actors.len) return error.InvalidPopulationCapacity;
 
-    for (scene_data.area_resources) |entry| {
-        var used = false;
-        for (scene_data.records) |record| {
-            if (record.kind == .alias) continue;
-            if (record.resource_domain == .area_character_context and
-                std.mem.eql(u8, record.resource.?, entry.id) and record.character_id.? == entry.character_id) used = true;
-        }
-        if (!used) return error.UnusedPopulationResource;
-    }
-    for (scene_data.loaded_requirements) |entry| {
-        var used = false;
-        for (scene_data.records) |record| {
-            if (record.kind == .alias or record.resource_domain != .active_party_character) continue;
-            if (record.character_id.? == entry.character_id and std.mem.eql(u8, record.resource.?, entry.resource) and std.mem.eql(u8, record.graphic.?, entry.graphic)) used = true;
-        }
-        if (!used) return error.UnusedPopulationLoadedRequirement;
-    }
+    if (std.mem.indexOfScalar(bool, area_used[0..scene_data.area_resources.len], false) != null) return error.UnusedPopulationResource;
+    if (std.mem.indexOfScalar(bool, party_used[0..scene_data.loaded_requirements.len], false) != null) return error.UnusedPopulationLoadedRequirement;
 }
 
 pub fn validateAsset(asset: *const Asset) !void {
@@ -452,7 +430,7 @@ pub fn parseAsset(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Par
     const parsed = try zon_load.document.parse(Asset, allocator, bytes, .{ .allocate = .alloc_always });
     errdefer parsed.deinit();
     try validateAsset(&parsed.value);
-    return .{ .arena = parsed.arena, .value = parsed.value };
+    return parsed;
 }
 
 fn checkLoaded(scene_data: *const SceneData, loaded: Loaded) !void {
