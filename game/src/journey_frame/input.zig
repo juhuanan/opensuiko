@@ -7,7 +7,7 @@ const battle = @import("battle");
 const pause = @import("pause_menu");
 const recovery_layer = @import("platform_recovery");
 const journey = @import("journey");
-const dice_view = @import("../dice_view.zig");
+const dice_view = @import("../dice/dice_view.zig");
 
 pub const FrameInput = struct {
     safe: recovery_layer.Sample,

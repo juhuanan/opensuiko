@@ -13,12 +13,12 @@ RUNTIME = GAME / "src"
 RAYLIB_FILES = frozenset("""
     audio_player.zig battle_effect_palette.zig battle_ground_view.zig
     battle_spell_view.zig battle_trial_view.zig battle_world_view.zig
-    controller_platform.zig dice_view.zig field_view.zig item_overload_view.zig
+    controller_platform.zig dice/dice_view.zig field_view.zig item_overload_view.zig
     journey_frame.zig journey_frame/atlas_checks.zig journey_frame/input.zig
     journey_frame/render.zig journey_frame/resources.zig journey_main.zig
     menu_view.zig movie_player.zig party_view.zig raylib_app.zig settings_platform.zig
-    side_game_view.zig title_view.zig ui.zig war_audio_platform.zig
-    war_mode.zig war_view_platform.zig
+    side_game_view.zig title_view.zig ui.zig war/war_audio_platform.zig
+    war/war_mode.zig war/war_view_platform.zig
 """.split())
 
 # Skip comments and quoted literals so source examples cannot introduce a dependency.
@@ -108,7 +108,7 @@ def test_runtime_cannot_reach_build_tools() -> None:
 def test_native_compiler_uses_only_compiler_and_content_schema_code() -> None:
     modules = registered_modules()
     for chain in dependency_paths(RUNTIME / 'compiler/main.zig', modules):
-        allowed = {RUNTIME / name for name in ('field_events.zig', 'event_runtime.zig', 'scene_population.zig', 'route_coordinates.zig', 'field.zig', 'zon_load.zig', 'dice_presentation.zig', 'audio_route.zig', 'war_sound.zig')} | {GAME / 'assets/compiler_provenance.zig'}
+        allowed = {RUNTIME / name for name in ('field_events.zig', 'event_runtime.zig', 'scene_population.zig', 'route_coordinates.zig', 'field.zig', 'zon_load.zig', 'dice/dice_presentation.zig', 'audio_route.zig', 'war/war_sound.zig')} | {GAME / 'assets/compiler_provenance.zig'}
         assert any(chain[-1].is_relative_to(RUNTIME / folder) for folder in ('compiler', 'content')) or any(path in allowed for path in chain), show_chain(chain)
 
 
@@ -177,7 +177,7 @@ def test_canonical_setup_does_not_use_legacy_json_inputs() -> None:
 def test_shared_dialogue_and_dice_do_not_depend_on_audience_scene() -> None:
     modules = registered_modules()
     forbidden = {modules[name] for name in ('opening_assets', 'audience_data')}
-    entries = (modules['field_dialogue'], modules['dice_presentation'], RUNTIME / 'dice_entry.zig', RUNTIME / 'dice_result.zig')
+    entries = (modules['field_dialogue'], modules['dice_presentation'], RUNTIME / 'dice/dice_entry.zig', RUNTIME / 'dice/dice_result.zig')
     for entry in entries:
         for chain in dependency_paths(entry, modules):
             assert chain[-1] not in forbidden, show_chain(chain)

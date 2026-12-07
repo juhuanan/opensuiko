@@ -176,7 +176,7 @@ pub fn build(b: *std.Build) !void {
     };
     r.mods.put(b.allocator, "raylib", raylib.module("raylib")) catch @panic("OOM");
 
-    r.addData("war_sound", b.path("src/war_sound.zig"));
+    r.addData("war_sound", b.path("src/war/war_sound.zig"));
 
     // Opt in with an explicit build input so the disc bytes participate in
     // the generator's cache key. No host compiler import points back at the
@@ -265,7 +265,7 @@ pub fn build(b: *std.Build) !void {
         .{ "battle_camera", "src/battle_camera.zig", &.{ "battle_camera_content", "battle_sin_cos_data", "fixed_q12" } },
         .{ "hq_state", "src/hq_state.zig", &.{} },
         .{ "campaign_state", "src/campaign_state.zig", &.{} },
-        .{ "war", "src/war.zig", &.{ "zon_load", "war_sound" } },
+        .{ "war", "src/war/war.zig", &.{ "zon_load", "war_sound" } },
         .{ "field_dialogue", "src/field_dialogue.zig", &.{"field_motion"} },
         .{ "field_movement", "src/field_movement.zig", &.{} },
         .{ "field_services", "src/field_services.zig", &.{} },
@@ -289,7 +289,7 @@ pub fn build(b: *std.Build) !void {
         .{ "world_battle", "src/world_battle.zig", &.{ "content_identity", "world", "world_field", "battle", "combat_session", "combat_world_gate", "world_battle_data", "battle_systems", "zon_load" } },
         .{ "world_view", "src/world_view.zig", &.{ "world", "field", "world_art_data", "zon_load" } },
         .{ "demo_batch", "src/demo_batch.zig", &.{ "battle", "field", "zon_load" } },
-        .{ "dice_presentation", "src/dice_presentation.zig", &.{ "battle_camera", "field_dialogue", "zon_load" } },
+        .{ "dice_presentation", "src/dice/dice_presentation.zig", &.{ "battle_camera", "field_dialogue", "zon_load" } },
         .{ "scene_population", "src/scene_population.zig", &.{ "event_runtime", "validation", "zon_load" } },
         .{ "field_ast", "src/compiler/field_ast.zig", &.{ "event_runtime", "route_coordinates", "scene_population" } },
         .{ "scene_dispatch", "src/scene_dispatch.zig", &.{ "scene_population", "event_runtime", "validation", "zon_load" } },
@@ -370,13 +370,13 @@ pub fn build(b: *std.Build) !void {
         .{ "journey_roster", "src/journey_roster.zig", &.{ "character", "field", "party_session" } },
         .{ "journey_save", "src/journey_save.zig", &.{ "battle", "character", "field", "campaign_policies", "pause_menu", "route", "campaign_state", "hq_state", "save_file", "journey_travel", "field_actors", "journey_roster", "zon_load" } },
         .{ "journey_battle", "src/journey_battle.zig", &.{ "character", "battle", "campaign_policies", "field" } },
-        .{ "war_session", "src/war_session.zig", &.{ "war", "zon_load" } },
-        .{ "war_content", "src/war_content.zig", &.{ "war_data", "zon_load" } },
-        .{ "war_view", "src/war_view.zig", &.{ "war", "war_content", "war_data" } },
-        .{ "war_view_platform", "src/war_view_platform.zig", &.{ "raylib", "war", "war_view", "ui" } },
+        .{ "war_session", "src/war/war_session.zig", &.{ "war", "zon_load" } },
+        .{ "war_content", "src/war/war_content.zig", &.{ "war_data", "zon_load" } },
+        .{ "war_view", "src/war/war_view.zig", &.{ "war", "war_content", "war_data" } },
+        .{ "war_view_platform", "src/war/war_view_platform.zig", &.{ "raylib", "war", "war_view", "ui" } },
         .{ "settings_platform", "src/settings_platform.zig", &.{ "raylib", "pause_menu" } },
-        .{ "war_audio_platform", "src/war_audio_platform.zig", &.{ "raylib", "war_sound", "zon_load" } },
-        .{ "war_mode", "src/war_mode.zig", &.{ "raylib", "raylib_app", "war", "war_session", "war_content", "war_view", "war_view_platform", "war_audio_platform", "package_host", "settings_platform", "save_file", "war_scenarios_data", "war_manifest_data", "zon_load" } },
+        .{ "war_audio_platform", "src/war/war_audio_platform.zig", &.{ "raylib", "war_sound", "zon_load" } },
+        .{ "war_mode", "src/war/war_mode.zig", &.{ "raylib", "raylib_app", "war", "war_session", "war_content", "war_view", "war_view_platform", "war_audio_platform", "package_host", "settings_platform", "save_file", "war_scenarios_data", "war_manifest_data", "zon_load" } },
         .{ "endings", "src/endings.zig", &.{"zon_load"} },
         .{ "journey", "src/journey.zig", &.{ "character", "campaign_state", "hq_state", "hq", "new_game", "field", "field_events", "field_dialogue", "field_presentation", "ui_font", "battle", "pause_menu", "recruitment", "party_session", "route", "journey_save", "journey_roster", "journey_battle", "audio_route", "item_ledger", "dice_presentation", "travel_modes", "journey_travel", "item_overload_data", "duel", "war", "war_session", "war_scenarios_data", "endings", "ending_data", "validation", "zon_load" } },
         .{ "journey_content", "src/journey_content.zig", &.{ "journey_manifest", "pause_menu", "field", "field_events", "battle", "journey", "journey_battle", "ui_font", "item_ledger", "campaign_policies_data", "hq_data", "audio_route", "dice_presentation", "world_view", "zon_load" } },
@@ -532,7 +532,7 @@ pub fn build(b: *std.Build) !void {
     const war_playback_tests = b.step("test-war-playback", "Check war sessions, music routing and effects");
     _ = r.addTest(war_playback_tests, "tests/war_session.zig", &.{ "war", "war_session", "zon_load" }, true);
     _ = r.addTest(war_playback_tests, "tests/audio_route.zig", &.{"audio_route"}, true);
-    const war_audio_files = r.addTest(war_playback_tests, "src/war_audio_platform.zig", &.{ "raylib", "war_sound", "zon_load" }, false);
+    const war_audio_files = r.addTest(war_playback_tests, "src/war/war_audio_platform.zig", &.{ "raylib", "war_sound", "zon_load" }, false);
     war_audio_files.root_module.linkLibrary(raylib.artifact("raylib"));
     _ = r.addTest(test_step, "tests/war_view.zig", &.{ "war", "war_content", "war_view" }, true);
 
