@@ -19,106 +19,105 @@ const library_pages = [_]struct { title: []const u8, lines: [3][]const u8 }{
     .{ .title = "Returning", .lines = .{ "Use the Blinking Mirror outdoors on the world map.", "It brings the party back to headquarters.", "Talk to Viki to set out for another destination." } },
 };
 
-pub fn draw(menu: pause.State, game: field.State, room: field.Room, shared_items: []const ?[]const u8, context: *const ui.Context) void {
-    rl.clearBackground(.{ .r = 3, .g = 8, .b = 34, .a = 255 });
-    if (menu.phase == .jukebox) {
-        const catalogue = menu.region_bgm.?;
-        context.window(24, 26, 464, 370);
-        context.text("Kasios's music player", 48, 48, 22, .gold);
-        for (catalogue.jukebox, 0..) |id, index| {
-            const x: i32 = 48 + 220 * @as(i32, @intCast(index / 8));
-            const y: i32 = 99 + 25 * @as(i32, @intCast(index % 8));
-            const color: rl.Color = if (menu.jukebox_playing == index) .gold else .ray_white;
-            if (menu.slot == index) context.selection(x - 4, y - 3, 206, 24);
-            if (catalogue.trackById(id).?.title) |title| context.text(title, x, y, 15, color) else context.numberText("Track {d}", .{index + 1}, x, y, 15, color);
-        }
-        if (menu.jukebox_failed) context.text("This track could not be played.", 48, 310, 15, .gold);
-        context.text("Arrows: browse   Confirm: play or stop   Cancel: return", 48, 350, 14, .light_gray);
+fn drawJukebox(menu: pause.State, context: *const ui.Context) void {
+    const catalogue = menu.region_bgm.?;
+    context.window(24, 26, 464, 370);
+    context.text("Kasios's music player", 48, 48, 22, .gold);
+    for (catalogue.jukebox, 0..) |id, index| {
+        const x: i32 = 48 + 220 * @as(i32, @intCast(index / 8));
+        const y: i32 = 99 + 25 * @as(i32, @intCast(index % 8));
+        const color: rl.Color = if (menu.jukebox_playing == index) .gold else .ray_white;
+        if (menu.slot == index) context.selection(x - 4, y - 3, 206, 24);
+        if (catalogue.trackById(id).?.title) |title| context.text(title, x, y, 15, color) else context.numberText("Track {d}", .{index + 1}, x, y, 15, color);
+    }
+    if (menu.jukebox_failed) context.text("This track could not be played.", 48, 310, 15, .gold);
+    context.text("Arrows: browse   Confirm: play or stop   Cancel: return", 48, 350, 14, .light_gray);
+}
+
+fn drawSoundTheme(menu: pause.State, game: field.State, context: *const ui.Context) void {
+    const Theme = field.game_state.event_runtime.SoundTheme;
+    const story = game.progress.story.scenario orelse return;
+    const names = [_][]const u8{ "Standard", "Chime", "Reed", "Pulse", "Pluck" };
+    context.window(40, 32, 432, 352);
+    context.text("Sound themes", 66, 58, 22, .gold);
+    var y: i32 = 112;
+    for (names, 0..) |name, index| {
+        const theme: Theme = @fromBackingInt(@intCast(index));
+        if (!story.hasSoundTheme(theme)) continue;
+        if (menu.sound_theme_cursor == theme) context.selection(62, y - 3, 386, 28);
+        context.text(name, 76, y, 17, .ray_white);
+        if (story.sound_theme == theme) context.text("Selected", 330, y, 16, .gold);
+        y += 34;
+    }
+    if (y == 146) context.text("Bring a Sound Set to unlock another theme.", 66, 182, 14, .light_gray);
+    context.text("Arrows: browse   Confirm: apply and hear", 66, 306, 14, .light_gray);
+    context.text("Cancel: return", 66, 334, 14, .light_gray);
+}
+
+fn drawWindowAppearance(menu: pause.State, context: *const ui.Context) void {
+    const names = [_][]const u8{ "Classic", "Rounded", "Double", "Corners", "Inset" };
+    const colors = [_][]const u8{ "Blue", "Slate", "Forest", "Teal", "Plum", "Burgundy", "Bronze", "Graphite" };
+    const appearance = context.appearance;
+    context.window(24, 24, 464, 376);
+    context.text("Window appearance", 48, 48, 22, .gold);
+    context.window(70, 114, 372, 142);
+    context.numberText("Style    {s}", .{names[@backingInt(appearance.style)]}, 94, 150, 17, if (menu.phase == .window_style) .gold else .ray_white);
+    context.numberText("Color    {s}", .{colors[@backingInt(appearance.color)]}, 94, 196, 17, if (menu.phase == .window_color) .gold else .ray_white);
+    context.text(if (menu.phase == .window_style) "Arrows: change style   Confirm: choose color" else "Arrows: change color   Confirm: finish", 48, 323, 14, .light_gray);
+    context.text("Cancel: return", 48, 351, 14, .light_gray);
+}
+
+fn drawLibrary(menu: pause.State, game: field.State, context: *const ui.Context) void {
+    context.window(24, 22, 464, 378);
+    if (menu.phase == .library_reading) {
+        const page = library_pages[menu.slot];
+        context.numberText("Old Book Vol. {d}  /  {s}", .{ menu.slot + 1, page.title }, 48, 50, 22, .gold);
+        for (page.lines, 0..) |line, index| context.text(line, 48, 134 + 38 * @as(i32, @intCast(index)), 16, .ray_white);
+        context.text("Confirm or Cancel to close the book", 48, 351, 14, .light_gray);
         return;
     }
-    if (menu.phase == .sound_theme) {
-        const Theme = field.game_state.event_runtime.SoundTheme;
-        const story = game.progress.story.scenario orelse return;
-        const names = [_][]const u8{ "Standard", "Chime", "Reed", "Pulse", "Pluck" };
-        context.window(40, 32, 432, 352);
-        context.text("Sound themes", 66, 58, 22, .gold);
-        var y: i32 = 112;
-        for (names, 0..) |name, index| {
-            const theme: Theme = @fromBackingInt(@intCast(index));
-            if (!story.hasSoundTheme(theme)) continue;
-            if (menu.sound_theme_cursor == theme) context.selection(62, y - 3, 386, 28);
-            context.text(name, 76, y, 17, .ray_white);
-            if (story.sound_theme == theme) context.text("Selected", 330, y, 16, .gold);
-            y += 34;
-        }
-        if (y == 146) context.text("Bring a Sound Set to unlock another theme.", 66, 182, 14, .light_gray);
-        context.text("Arrows: browse   Confirm: apply and hear", 66, 306, 14, .light_gray);
-        context.text("Cancel: return", 66, 334, 14, .light_gray);
+    context.text("Library", 48, 50, 22, .gold);
+    const books = if (game.progress.story.scenario) |story| story.library_books else 0;
+    if (books == 0) {
+        context.text("There are no books on the shelf yet.", 48, 124, 16, .ray_white);
+        context.text("Cancel to return", 48, 351, 14, .light_gray);
         return;
     }
-    if (menu.phase == .window_style or menu.phase == .window_color) {
-        const names = [_][]const u8{ "Classic", "Rounded", "Double", "Corners", "Inset" };
-        const colors = [_][]const u8{ "Blue", "Slate", "Forest", "Teal", "Plum", "Burgundy", "Bronze", "Graphite" };
-        const appearance = context.appearance;
-        context.window(24, 24, 464, 376);
-        context.text("Window appearance", 48, 48, 22, .gold);
-        context.window(70, 114, 372, 142);
-        context.numberText("Style    {s}", .{names[@backingInt(appearance.style)]}, 94, 150, 17, if (menu.phase == .window_style) .gold else .ray_white);
-        context.numberText("Color    {s}", .{colors[@backingInt(appearance.color)]}, 94, 196, 17, if (menu.phase == .window_color) .gold else .ray_white);
-        context.text(if (menu.phase == .window_style) "Arrows: change style   Confirm: choose color" else "Arrows: change color   Confirm: finish", 48, 323, 14, .light_gray);
-        context.text("Cancel: return", 48, 351, 14, .light_gray);
-        return;
+    for (0..library_pages.len) |index| {
+        if (books & (@as(u8, 1) << @as(u3, @intCast(index))) == 0) continue;
+        const y = 100 + 27 * @as(i32, @intCast(index));
+        if (menu.slot == index) context.selection(44, y - 2, 414, 23);
+        context.numberText("Old Book Vol. {d}  /  {s}", .{ index + 1, library_pages[index].title }, 48, y, 16, .ray_white);
     }
-    if (menu.phase == .library or menu.phase == .library_reading) {
-        context.window(24, 22, 464, 378);
-        if (menu.phase == .library_reading) {
-            const page = library_pages[menu.slot];
-            context.numberText("Old Book Vol. {d}  /  {s}", .{ menu.slot + 1, page.title }, 48, 50, 22, .gold);
-            for (page.lines, 0..) |line, index| context.text(line, 48, 134 + 38 * @as(i32, @intCast(index)), 16, .ray_white);
-            context.text("Confirm or Cancel to close the book", 48, 351, 14, .light_gray);
-        } else {
-            context.text("Library", 48, 50, 22, .gold);
-            const books = if (game.progress.story.scenario) |story| story.library_books else 0;
-            if (books == 0) {
-                context.text("There are no books on the shelf yet.", 48, 124, 16, .ray_white);
-                context.text("Cancel to return", 48, 351, 14, .light_gray);
-            } else {
-                for (0..library_pages.len) |index| {
-                    if (books & (@as(u8, 1) << @as(u3, @intCast(index))) == 0) continue;
-                    const y = 100 + 27 * @as(i32, @intCast(index));
-                    if (menu.slot == index) context.selection(44, y - 2, 414, 23);
-                    context.numberText("Old Book Vol. {d}  /  {s}", .{ index + 1, library_pages[index].title }, 48, y, 16, .ray_white);
-                }
-                context.text("Up/Down: choose   Confirm: read   Cancel: return", 48, 351, 14, .light_gray);
-            }
-        }
-        return;
+    context.text("Up/Down: choose   Confirm: read   Cancel: return", 48, 351, 14, .light_gray);
+}
+
+fn drawTablet(view: *const pause.tablet.View, game: field.State, context: *const ui.Context) void {
+    const page = pause.tablet.source.page(view.cursor).?;
+    const hero_name = for (game.progress.party.items()) |member| {
+        if (std.mem.eql(u8, member.id, "hero")) break member.name;
+    } else "Hero";
+    context.window(12, 12, 488, 408);
+    context.text("Stars of Destiny", 28, 28, 22, .gold);
+    context.numberText("{d} listed   Page {d}/{d}", .{ view.listedCount(), page.index + 1, pause.tablet.data.page_count }, 28, 57, 15, .ray_white);
+    for (page.start..page.end + 1) |i| {
+        const entry: u8 = @intCast(i);
+        const x: i32 = 28 + 232 * @as(i32, entry % 2);
+        const y: i32 = 94 + 26 * @as(i32, (entry - page.start) / 2);
+        const listed = view.listed(entry);
+        const record = pause.tablet.source.entry(entry).?;
+        const name = if (!listed) "-" else if (pause.tablet.source.nameKind(record) == .player_named) hero_name else record.name;
+        if (view.cursor == entry) context.selection(x - 4, y - 3, 222, 23);
+        context.text(name, x, y, 16, if (listed) .ray_white else .gray);
     }
-    if (menu.tablet_view) |*view| {
-        const page = pause.tablet.source.page(view.cursor).?;
-        const hero_name = for (game.progress.party.items()) |member| {
-            if (std.mem.eql(u8, member.id, "hero")) break member.name;
-        } else "Hero";
-        context.window(12, 12, 488, 408);
-        context.text("Stars of Destiny", 28, 28, 22, .gold);
-        context.numberText("{d} listed   Page {d}/{d}", .{ view.listedCount(), page.index + 1, pause.tablet.data.page_count }, 28, 57, 15, .ray_white);
-        for (page.start..page.end + 1) |i| {
-            const entry: u8 = @intCast(i);
-            const x: i32 = 28 + 232 * @as(i32, entry % 2);
-            const y: i32 = 94 + 26 * @as(i32, (entry - page.start) / 2);
-            const listed = view.listed(entry);
-            const record = pause.tablet.source.entry(entry).?;
-            const name = if (!listed) "-" else if (pause.tablet.source.nameKind(record) == .player_named) hero_name else record.name;
-            if (view.cursor == entry) context.selection(x - 4, y - 3, 222, 23);
-            context.text(name, x, y, 16, if (listed) .ray_white else .gray);
-        }
-        if (view.lastReveal()) |reveal| {
-            const record = pause.tablet.source.entry(reveal.entry).?;
-            context.text(if (pause.tablet.source.nameKind(record) == .player_named) hero_name else reveal.name, 28, 330, 18, .gold);
-        }
-        context.text("Arrows: browse   Confirm: reveal   Cancel: return", 28, 381, 14, .light_gray);
-        return;
+    if (view.lastReveal()) |reveal| {
+        const record = pause.tablet.source.entry(reveal.entry).?;
+        context.text(if (pause.tablet.source.nameKind(record) == .player_named) hero_name else reveal.name, 28, 330, 18, .gold);
     }
+    context.text("Arrows: browse   Confirm: reveal   Cancel: return", 28, 381, 14, .light_gray);
+}
+
+fn drawPauseBackdrop(menu: pause.State, game: field.State, room: field.Room, context: *const ui.Context) void {
     frame(context, layout.top);
     context.text("Suikoden", 22, 17, 18, .ray_white);
     context.numberText("{d} bits", .{game.progress.money}, 366, 18, 16, .ray_white);
@@ -151,6 +150,16 @@ pub fn draw(menu: pause.State, game: field.State, room: field.Room, shared_items
     frame(context, layout.room);
     context.text(room.title, 170, 366, 14, .ray_white);
     context.text("Up/Down: choose    Z/Enter: select    X/Esc: back", 16, 407, 12, .light_gray);
+}
+
+pub fn draw(menu: pause.State, game: field.State, room: field.Room, shared_items: []const ?[]const u8, context: *const ui.Context) void {
+    rl.clearBackground(.{ .r = 3, .g = 8, .b = 34, .a = 255 });
+    if (menu.phase == .jukebox) return drawJukebox(menu, context);
+    if (menu.phase == .sound_theme) return drawSoundTheme(menu, game, context);
+    if (menu.phase == .window_style or menu.phase == .window_color) return drawWindowAppearance(menu, context);
+    if (menu.phase == .library or menu.phase == .library_reading) return drawLibrary(menu, game, context);
+    if (menu.tablet_view) |*view| return drawTablet(view, game, context);
+    drawPauseBackdrop(menu, game, room, context);
     switch (menu.phase) {
         .closed, .root, .tablet, .library, .library_reading, .window_style, .window_color, .sound_theme, .jukebox => {},
         .bathhouse, .bath => {
