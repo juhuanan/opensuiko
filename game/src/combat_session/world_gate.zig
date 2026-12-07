@@ -47,7 +47,7 @@ pub fn returnPlan(content: world.Content, travel: world.State, expected: session
     try travel.validate(content);
     if (travel.mode != .battle) return error.NotInWorldBattle;
     const selected = travel.selected orelse return error.InvalidWorldState;
-    if (!std.mem.eql(u8, selected, result.entry.encounter_id) or !std.mem.eql(u8, expected.id, result.entry.id) or !std.mem.eql(u8, expected.receipt, result.entry.receipt) or !std.mem.eql(u8, expected.content_id, result.entry.content_id) or !std.mem.eql(u8, expected.encounter_id, result.entry.encounter_id) or !std.mem.eql(u8, expected.content_fingerprint, result.entry.content_fingerprint)) return error.CombatIdentityMismatch;
+    if (!std.mem.eql(u8, selected, result.entry.encounter_id) or !expected.eql(result.entry)) return error.CombatIdentityMismatch;
     if (!result.draws.valid() or result.member_count == 0 or result.member_count > 6) return error.InvalidCombatResult;
     const outcome: world.Outcome = switch (result.outcome) {
         .victory => .victory,

@@ -9,6 +9,14 @@ pub const Entry = struct {
     content_id: []const u8,
     encounter_id: []const u8,
     content_fingerprint: []const u8,
+
+    pub fn eql(a: Entry, b: Entry) bool {
+        return std.mem.eql(u8, a.id, b.id) and
+            std.mem.eql(u8, a.receipt, b.receipt) and
+            std.mem.eql(u8, a.content_id, b.content_id) and
+            std.mem.eql(u8, a.encounter_id, b.encounter_id) and
+            std.mem.eql(u8, a.content_fingerprint, b.content_fingerprint);
+    }
 };
 pub const Outcome = enum { victory, fled, released, bribed, defeat };
 pub const Result = struct {
@@ -154,7 +162,7 @@ pub const Session = struct {
         const current_fingerprint = try fingerprint(self.state);
         if (!std.mem.eql(u8, self.entry.content_fingerprint, &current_fingerprint)) return error.CombatContentMismatch;
         if (checkpoint.version != 1 or self.finished or checkpoint.member_count != self.state.partyCount() or checkpoint.member_count > 6 or checkpoint.state.replay_draws != null) return error.InvalidCombatCheckpoint;
-        if (!std.mem.eql(u8, self.entry.id, checkpoint.entry.id) or !std.mem.eql(u8, self.entry.receipt, checkpoint.entry.receipt) or !std.mem.eql(u8, self.entry.content_id, checkpoint.entry.content_id) or !std.mem.eql(u8, self.entry.encounter_id, checkpoint.entry.encounter_id) or !std.mem.eql(u8, self.entry.content_fingerprint, checkpoint.entry.content_fingerprint)) return error.CombatIdentityMismatch;
+        if (!self.entry.eql(checkpoint.entry)) return error.CombatIdentityMismatch;
         const restored_draws = try draws.restorePosition(checkpoint.draws.cursor, checkpoint.draws.bios_state, checkpoint.draws.prng);
         if (checkpoint.state.encounter >= self.state.content.encounters.len or !std.mem.eql(u8, self.state.content.encounters[checkpoint.state.encounter].id, self.entry.encounter_id)) return error.CombatIdentityMismatch;
         // Validate all members before mutating the live session.
