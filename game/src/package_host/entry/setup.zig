@@ -75,7 +75,11 @@ pub const Profile = struct {
             const at = @as(usize, index);
             break :block @intCast(if (forward) (at + 1) % count else (at + count - 1) % count);
         } else if (forward) 0 else @intCast(count - 1);
-        self.set(id, next) catch unreachable;
+        switch (id) {
+            .message_speed => self.message_speed = next,
+            .window_setup => self.window_setup = next,
+            .sound_setup => self.sound_setup = next,
+        }
     }
 
     pub fn validate(self: Profile) !void {
@@ -124,8 +128,8 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !Profile {
 test "canonical profile round trip keeps unset groups unset" {
     const allocator = std.testing.allocator;
     var profile = Profile{};
-    profile.set(.message_speed, 1) catch unreachable;
-    profile.set(.sound_setup, 0) catch unreachable;
+    try profile.set(.message_speed, 1);
+    try profile.set(.sound_setup, 0);
     const bytes = try encode(allocator, profile);
     defer allocator.free(bytes);
     const decoded = try decode(allocator, bytes);

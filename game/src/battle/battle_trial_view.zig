@@ -6,9 +6,13 @@ const ui = @import("ui");
 const presentation = battle.presentation;
 const command_x = 326;
 
+fn formatLabel(buffer: []u8, comptime fmt: []const u8, args: anytype, fallback: []const u8) []const u8 {
+    return std.fmt.bufPrint(buffer, fmt, args) catch fallback;
+}
+
 pub fn fighterLabel(state: *const battle.State, index: usize, buffer: *[96]u8) []const u8 {
     if (index < state.partyCount()) return state.name(index);
-    return std.fmt.bufPrint(buffer, "{s} {d}", .{ state.name(index), state.enemySourceSlot(index - state.partyCount()) + 1 }) catch unreachable;
+    return formatLabel(buffer, "{s} {d}", .{ state.name(index), state.enemySourceSlot(index - state.partyCount()) + 1 }, state.name(index));
 }
 
 pub fn choosingMember(state: battle.State) ?usize {
@@ -44,17 +48,17 @@ fn drawTargetList(context: *const ui.Context, state: *const battle.State, headin
 fn actionText(state: battle.State, member: usize, action: battle.Action, buffer: *[256]u8) []const u8 {
     var target_buffer: [96]u8 = undefined;
     return switch (action) {
-        .attack => |target| std.fmt.bufPrint(buffer, "Attack > {s}", .{fighterLabel(&state, target + state.partyCount(), &target_buffer)}) catch unreachable,
-        .rune_attack => |target| std.fmt.bufPrint(buffer, "{s} > {s}", .{ if (state.rune(member)) |rune| rune.name else "Rune", fighterLabel(&state, target + state.partyCount(), &target_buffer) }) catch unreachable,
+        .attack => |target| formatLabel(buffer, "Attack > {s}", .{fighterLabel(&state, target + state.partyCount(), &target_buffer)}, "Attack"),
+        .rune_attack => |target| formatLabel(buffer, "{s} > {s}", .{ if (state.rune(member)) |rune| rune.name else "Rune", fighterLabel(&state, target + state.partyCount(), &target_buffer) }, "Rune"),
         .defend => "Defend",
-        .item => |item| std.fmt.bufPrint(buffer, "{s} > {s}", .{ item.id.name(), if (state.rules.consumable(item.id).?.partyWide()) "All allies" else state.name(item.target) }) catch unreachable,
+        .item => |item| formatLabel(buffer, "{s} > {s}", .{ item.id.name(), if (state.rules.consumable(item.id).?.partyWide()) "All allies" else state.name(item.target) }, item.id.name()),
         .spell => |cast| blk: {
             const spell = state.content.systems.?.spells[cast.index];
             const target = if (spell.group) (if (spell.allies) "All allies" else "All enemies") else fighterLabel(&state, cast.target + if (spell.allies) @as(usize, 0) else state.partyCount(), &target_buffer);
-            break :blk std.fmt.bufPrint(buffer, "{s} > {s}", .{ spell.name, target }) catch unreachable;
+            break :blk formatLabel(buffer, "{s} > {s}", .{ spell.name, target }, spell.name);
         },
-        .unite => |target| std.fmt.bufPrint(buffer, "{s} > {s}", .{ state.uniteName(member), fighterLabel(&state, target + state.partyCount(), &target_buffer) }) catch unreachable,
-        .assist => |partner| std.fmt.bufPrint(buffer, "Unite with {s}", .{state.name(partner)}) catch unreachable,
+        .unite => |target| formatLabel(buffer, "{s} > {s}", .{ state.uniteName(member), fighterLabel(&state, target + state.partyCount(), &target_buffer) }, state.uniteName(member)),
+        .assist => |partner| formatLabel(buffer, "Unite with {s}", .{state.name(partner)}, "Unite"),
     };
 }
 
@@ -77,7 +81,7 @@ pub fn draftActionText(state: battle.State, buffer: *[256]u8) []const u8 {
             const selected = state.progress.party.at(state.actor).inventory.slots[state.selection].?;
             if (selected.id == .dragon_seal_incense) break :blk "Dragon seal incense - reusable, all allies";
             if (selected.id == .sacrificial_buddha) break :blk "Sacrificial Buddha - automatic revival";
-            break :blk std.fmt.bufPrint(buffer, "{s} - {d} uses", .{ selected.name(), selected.uses }) catch unreachable;
+            break :blk formatLabel(buffer, "{s} - {d} uses", .{ selected.name(), selected.uses }, selected.name());
         },
         .item_target => actionText(state, state.actor, .{ .item = .{ .slot = state.item_slot, .target = state.selection, .id = state.progress.party.at(state.actor).inventory.slots[state.item_slot].?.id } }, buffer),
         .spell => state.rune(state.actor).?.spell_names[state.selection],

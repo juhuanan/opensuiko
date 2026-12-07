@@ -387,12 +387,12 @@ test "ledger: the pinned ZON matches the source and parses its proven caller sit
     try std.testing.expectEqual(@as(u8, 0x47), ledger.entry.event_opcode);
     try std.testing.expectEqual(@as(u8, 16), ledger.entry.table_entries);
     try std.testing.expectEqual(@as(u32, 0x8016F258), ledger.entry.table_va);
-    try std.testing.expectEqual(@as(usize, 3), (ledger.requireFamily(.coin) catch unreachable).callers.len);
-    try std.testing.expect((ledger.requireFamily(.coin) catch unreachable).admitsSite(0x26430));
-    try std.testing.expect((ledger.requireFamily(.coin) catch unreachable).admitsSite(0x38D71));
-    try std.testing.expect((ledger.requireFamily(.karuta) catch unreachable).admitsSite(0x3162D));
-    try std.testing.expect((ledger.requireFamily(.karuta) catch unreachable).admitsSite(0x29D75));
-    try std.testing.expectEqual(CallerStatus.proven, (ledger.requireFamily(.dice) catch unreachable).entry_status);
+    try std.testing.expectEqual(@as(usize, 3), (try ledger.requireFamily(.coin)).callers.len);
+    try std.testing.expect((try ledger.requireFamily(.coin)).admitsSite(0x26430));
+    try std.testing.expect((try ledger.requireFamily(.coin)).admitsSite(0x38D71));
+    try std.testing.expect((try ledger.requireFamily(.karuta)).admitsSite(0x3162D));
+    try std.testing.expect((try ledger.requireFamily(.karuta)).admitsSite(0x29D75));
+    try std.testing.expectEqual(CallerStatus.proven, (try ledger.requireFamily(.dice)).entry_status);
     try std.testing.expect(ledger.blockers.len >= 3);
 }
 
