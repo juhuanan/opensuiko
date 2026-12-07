@@ -13,7 +13,7 @@ RUNTIME = GAME / "src"
 RAYLIB_FILES = frozenset("""
     audio_player.zig battle_effect_palette.zig battle_ground_view.zig
     battle_spell_view.zig battle_trial_view.zig battle_world_view.zig
-    controller_platform.zig dice/dice_view.zig field_view.zig item_overload_view.zig
+    controller_platform.zig dice/dice_view.zig field/field_view.zig item_overload_view.zig
     journey/journey_frame.zig journey/journey_frame/atlas_checks.zig journey/journey_frame/input.zig
     journey/journey_frame/render.zig journey/journey_frame/resources.zig journey/journey_main.zig
     menu_view.zig movie_player.zig party_view.zig platform_views.zig raylib_app.zig settings_platform.zig
@@ -108,7 +108,7 @@ def test_runtime_cannot_reach_build_tools() -> None:
 def test_native_compiler_uses_only_compiler_and_content_schema_code() -> None:
     modules = registered_modules()
     for chain in dependency_paths(RUNTIME / 'compiler/main.zig', modules):
-        allowed = {RUNTIME / name for name in ('field_events.zig', 'event_runtime.zig', 'scene_population.zig', 'route_coordinates.zig', 'field.zig', 'zon_load.zig', 'dice/dice_presentation.zig', 'audio_route.zig', 'war/war_sound.zig')} | {GAME / 'assets/compiler_provenance.zig'}
+        allowed = {RUNTIME / name for name in ('field/field_events.zig', 'event_runtime.zig', 'scene_population.zig', 'route_coordinates.zig', 'field/field.zig', 'zon_load.zig', 'dice/dice_presentation.zig', 'audio_route.zig', 'war/war_sound.zig')} | {GAME / 'assets/compiler_provenance.zig'}
         assert any(chain[-1].is_relative_to(RUNTIME / folder) for folder in ('compiler', 'content')) or any(path in allowed for path in chain), show_chain(chain)
 
 
@@ -164,7 +164,7 @@ def test_canonical_setup_does_not_use_legacy_json_inputs() -> None:
         'battle_systems/unite/root.zig': ('data.unite_catalogue_json)',),
         'hq/host.zig': ('stages_data.stages_json', 'windows_data.json', 'roster_data.json', 'services_data.json'),
         'hq/launch.zig': ('roster_data.json',),
-        'field_battle_rooms/loader.zig': ('data.queues_json',),
+        'field/field_battle_rooms/loader.zig': ('data.queues_json',),
         'compiler/main.zig': ('combat_systems/pose_families.json', 'item_shared_ledger.json'),
         'settings.zig': ('std.json',),
     }

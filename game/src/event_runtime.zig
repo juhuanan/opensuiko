@@ -1,7 +1,7 @@
 //! Event IR data model, validation and execution.
 const std = @import("std");
 const zon_load = @import("zon_load");
-pub const camera_push = @import("field_camera_push.zig");
+pub const camera_push = @import("field/field_camera_push.zig");
 const wire = @import("event_runtime/schema.zig");
 const story_mod = @import("event_runtime/story.zig");
 const validate_mod = @import("event_runtime/validate.zig");
