@@ -109,6 +109,14 @@ pub fn validateWait(wait: runtime.Wait) !void {
 }
 
 pub fn validateCommand(self: Content, command: Command, count: usize, index: usize) !void {
+    try validateCommandReferences(self, command);
+    try validateCommandBranches(command, count);
+    try validateCommandFieldGuards(command, count);
+    if (!try validateCommandPayload(self, command, count)) return error.InvalidEventCommand;
+    try validateCommandPostChecks(self, command, count, index);
+}
+
+fn validateCommandReferences(self: Content, command: Command) !void {
     if (command.actor) |id| if (!self.knownActor(id)) return error.UnknownEventActor;
     if (command.text) |id| if (self.text(id) == null) return error.UnknownEventText;
     if (command.track) |id| if (self.track(id) == null) return error.UnknownEventTrack;
@@ -121,6 +129,9 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
     if ((command.requires != null and command.requires.?.kind == .field_effect) or
         (command.wait != null and command.wait.?.kind == .field_effect)) return error.InvalidEventWait;
     if (command.updates) |updates| if ((updates == 0 and command.kind != .wheel_turn) or updates > 4096) return error.InvalidEventDuration;
+}
+
+fn validateCommandBranches(command: Command, count: usize) !void {
     if (command.kind == .jump and (command.target == null or command.target.? >= count or command.targets != null)) return error.InvalidEventBranch;
     if (command.kind == .branch_choice) {
         if (command.targets) |targets| {
@@ -141,6 +152,9 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         if (command.target != null or targets.len != count_required) return error.InvalidEventBranch;
         for (targets) |target| if (target >= count) return error.InvalidEventBranch;
     }
+}
+
+fn validateCommandFieldGuards(command: Command, count: usize) !void {
     if (command.kind == .item_overload) try validId(command.item_name orelse return error.InvalidEventCommand);
     if (command.side != null and command.kind != .branch_actor_side) return error.InvalidEventCommand;
     if (command.kind != .room_transition and command.arrival_facing != null) return error.InvalidEventCommand;
@@ -156,7 +170,83 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         if (command.kind != .battle) return error.InvalidEventCommand;
         if (target >= count) return error.InvalidEventBranch;
     };
-    const valid = switch (command.kind) {
+}
+
+fn validateBranchPayload(command: Command) bool {
+    return switch (command.kind) {
+        .branch_wheel => command.targets != null and
+            semanticEqual(command, Command{ .kind = .branch_wheel, .targets = command.targets, .origin = command.origin }),
+        .branch_castle_tier => command.targets != null and
+            (command.parameter == null or command.parameter == 1) and
+            semanticEqual(command, Command{ .kind = .branch_castle_tier, .targets = command.targets, .parameter = command.parameter, .origin = command.origin }),
+        .branch_funds => command.amount != null and command.amount.? > 0 and command.targets != null and
+            semanticEqual(command, Command{ .kind = .branch_funds, .amount = command.amount, .targets = command.targets, .origin = command.origin }),
+        .branch_party_full => command.targets != null and
+            semanticEqual(command, Command{ .kind = .branch_party_full, .targets = command.targets, .origin = command.origin }),
+        .branch_party_size => semanticEqual(command, Command{ .kind = command.kind, .targets = command.targets, .origin = command.origin }),
+        .branch_story_mask => command.flag != null and command.flag.?.scenarioIndex() != null and
+            semanticEqual(command, Command{ .kind = command.kind, .flag = command.flag, .targets = command.targets, .origin = command.origin }),
+        .branch_recruit_dead => command.index != null and command.index.? < 108 and
+            semanticEqual(command, Command{ .kind = command.kind, .index = command.index, .targets = command.targets, .origin = command.origin }),
+        .branch_actor_side => command.side != null and
+            semanticEqual(command, Command{ .kind = command.kind, .side = command.side, .targets = command.targets, .origin = command.origin }),
+        .branch_party => command.index != null and command.index.? < 108 and command.targets != null and
+            semanticEqual(command, Command{ .kind = .branch_party, .index = command.index, .targets = command.targets, .origin = command.origin }),
+        else => false,
+    };
+}
+
+fn validateSourceCommand(command: Command) bool {
+    return switch (command.kind) {
+        .source_move_batch => command.source_offset != null and (command.source_offset.? == 0x3d17c or command.source_offset.? == 0x3d181 or command.source_offset.? == 0x3d19f),
+        .native_slot_prefix => command.source_offset != null and (command.source_offset.? == 0x3d195 or command.source_offset.? == 0x3d1cb) and command.box == 0 and command.code == 108,
+        .source_release_descriptor => command.source_offset == 0x3d1a4 and command.selector == 0,
+        .source_party_add => command.source_offset == 0x3d1a6 and command.code == 108,
+        .source_spawn_text => command.source_offset == 0x3d1c5 and command.box == 0 and command.x == 10 and command.y == 10 and command.width == 12 and command.height == 2,
+        .source_close_keep_image => command.source_offset == 0x3d1d3 and command.box == 0,
+        .source_hero_transition => command.selector == 0x80 and ((command.source_offset == 0x3d18d and command.transition == 1) or (command.source_offset == 0x3d1ac and command.transition == 2) or (command.source_offset == 0x3d1b1 and command.transition == 3) or (command.source_offset == 0x3d1b6 and command.transition == 0) or (command.source_offset == 0x3d1bb and command.transition == 1) or (command.source_offset == 0x3d1c0 and command.transition == 2)),
+        .source_hero_alignment => command.source_offset == 0x3d18a and command.x == 27 and command.y == 30,
+        .source_area_command => command.source_offset == 0x3d1a8 and command.selector == 0x96 and command.cue == 0x52a,
+        .source_timer => command.source_offset != null and (command.source_offset.? == 0x3d1aa or command.source_offset.? == 0x3d1af or command.source_offset.? == 0x3d1b4 or command.source_offset.? == 0x3d1b9 or command.source_offset.? == 0x3d1be or command.source_offset.? == 0x3d1c3) and command.updates == 5 and command.wait != null and command.wait.?.kind == .delay and std.mem.eql(u8, command.wait.?.id, "delay"),
+        else => false,
+    };
+}
+
+fn validateServiceCommand(command: Command) !bool {
+    const facility = command.fieldService() orelse return false;
+    if (command.facility != null) return switch (facility) {
+        .save_point, .storage, .cup_game, .card_game, .teleport, .bathhouse, .tablet, .library, .window_styles, .sound_themes, .music_player => semanticEqual(command, Command{ .kind = .service, .facility = facility, .origin = command.origin }),
+        else => false,
+    };
+    if (command.index == null) return false;
+    if (command.shop_items) |items| {
+        if (facility != .shop or items.len == 0 or items.len > 8) return false;
+        for (items) |id| try validId(id);
+    }
+    return true;
+}
+
+fn validatePartySelectCommand(command: Command) bool {
+    if (command.parameter != null and command.parameter != 5) return false;
+    if (command.index) |requested| {
+        const required = command.required_party orelse return false;
+        if (command.parameter != 5 or required.len == 0 or required.len > 5 or
+            std.mem.indexOfScalar(u8, required, requested) == null) return false;
+        for (required, 0..) |member, member_index| {
+            if (member == 0 or member >= 108 or std.mem.indexOfScalar(u8, required[0..member_index], member) != null) return false;
+        }
+    } else if (command.required_party != null) return false;
+    return semanticEqual(command, Command{
+        .kind = .party_select,
+        .parameter = command.parameter,
+        .index = command.index,
+        .required_party = command.required_party,
+        .origin = command.origin,
+    });
+}
+
+fn validateCommandPayload(self: Content, command: Command, count: usize) !bool {
+    return switch (command.kind) {
         .choice => command.box != null and command.box.? <= 1 and command.options != null and command.options.? >= 2 and command.options.? <= 4,
         .story_or, .story_andnot => command.flag != null,
         .show_prop => command.prop != null and semanticEqual(command, Command{ .kind = .show_prop, .prop = command.prop, .origin = command.origin }),
@@ -193,24 +283,16 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         .wheel_spin, .wheel_restore, .wheel_align => semanticEqual(command, Command{ .kind = command.kind, .origin = command.origin }),
         .wheel_turn => command.updates != null and command.updates.? <= 255 and
             semanticEqual(command, Command{ .kind = .wheel_turn, .updates = command.updates, .origin = command.origin }),
-        .branch_wheel => command.targets != null and
-            semanticEqual(command, Command{ .kind = .branch_wheel, .targets = command.targets, .origin = command.origin }),
-        .branch_castle_tier => command.targets != null and
-            (command.parameter == null or command.parameter == 1) and
-            semanticEqual(command, Command{ .kind = .branch_castle_tier, .targets = command.targets, .parameter = command.parameter, .origin = command.origin }),
-        .branch_funds => command.amount != null and command.amount.? > 0 and command.targets != null and
-            semanticEqual(command, Command{ .kind = .branch_funds, .amount = command.amount, .targets = command.targets, .origin = command.origin }),
-        .branch_party_full => command.targets != null and
-            semanticEqual(command, Command{ .kind = .branch_party_full, .targets = command.targets, .origin = command.origin }),
-        .branch_party_size => semanticEqual(command, Command{ .kind = command.kind, .targets = command.targets, .origin = command.origin }),
-        .branch_story_mask => command.flag != null and command.flag.?.scenarioIndex() != null and
-            semanticEqual(command, Command{ .kind = command.kind, .flag = command.flag, .targets = command.targets, .origin = command.origin }),
-        .branch_recruit_dead => command.index != null and command.index.? < 108 and
-            semanticEqual(command, Command{ .kind = command.kind, .index = command.index, .targets = command.targets, .origin = command.origin }),
-        .branch_actor_side => command.side != null and
-            semanticEqual(command, Command{ .kind = command.kind, .side = command.side, .targets = command.targets, .origin = command.origin }),
-        .branch_party => command.index != null and command.index.? < 108 and command.targets != null and
-            semanticEqual(command, Command{ .kind = .branch_party, .index = command.index, .targets = command.targets, .origin = command.origin }),
+        .branch_wheel,
+        .branch_castle_tier,
+        .branch_funds,
+        .branch_party_full,
+        .branch_party_size,
+        .branch_story_mask,
+        .branch_recruit_dead,
+        .branch_actor_side,
+        .branch_party,
+        => validateBranchPayload(command),
         .field_effect => command.effect != null and command.x != null and command.y != null and
             command.x.? >= 0 and command.x.? <= 2040 and @mod(command.x.?, 8) == 0 and
             command.y.? >= 0 and command.y.? <= 2040 and @mod(command.y.?, 8) == 0 and command.wait == null and command.requires == null,
@@ -271,16 +353,17 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         .create_double => command.actor != null and command.character != null and command.x != null and command.y != null,
         .follow_character => command.character != null,
         .start_or_wait_dialogue => command.box != null and command.code != null,
-        .source_move_batch => command.source_offset != null and (command.source_offset.? == 0x3d17c or command.source_offset.? == 0x3d181 or command.source_offset.? == 0x3d19f),
-        .native_slot_prefix => command.source_offset != null and (command.source_offset.? == 0x3d195 or command.source_offset.? == 0x3d1cb) and command.box == 0 and command.code == 108,
-        .source_release_descriptor => command.source_offset == 0x3d1a4 and command.selector == 0,
-        .source_party_add => command.source_offset == 0x3d1a6 and command.code == 108,
-        .source_spawn_text => command.source_offset == 0x3d1c5 and command.box == 0 and command.x == 10 and command.y == 10 and command.width == 12 and command.height == 2,
-        .source_close_keep_image => command.source_offset == 0x3d1d3 and command.box == 0,
-        .source_hero_transition => command.selector == 0x80 and ((command.source_offset == 0x3d18d and command.transition == 1) or (command.source_offset == 0x3d1ac and command.transition == 2) or (command.source_offset == 0x3d1b1 and command.transition == 3) or (command.source_offset == 0x3d1b6 and command.transition == 0) or (command.source_offset == 0x3d1bb and command.transition == 1) or (command.source_offset == 0x3d1c0 and command.transition == 2)),
-        .source_hero_alignment => command.source_offset == 0x3d18a and command.x == 27 and command.y == 30,
-        .source_area_command => command.source_offset == 0x3d1a8 and command.selector == 0x96 and command.cue == 0x52a,
-        .source_timer => command.source_offset != null and (command.source_offset.? == 0x3d1aa or command.source_offset.? == 0x3d1af or command.source_offset.? == 0x3d1b4 or command.source_offset.? == 0x3d1b9 or command.source_offset.? == 0x3d1be or command.source_offset.? == 0x3d1c3) and command.updates == 5 and command.wait != null and command.wait.?.kind == .delay and std.mem.eql(u8, command.wait.?.id, "delay"),
+        .source_move_batch,
+        .native_slot_prefix,
+        .source_release_descriptor,
+        .source_party_add,
+        .source_spawn_text,
+        .source_close_keep_image,
+        .source_hero_transition,
+        .source_hero_alignment,
+        .source_area_command,
+        .source_timer,
+        => validateSourceCommand(command),
         .inn_stay => command.amount != null and command.amount.? <= std.math.maxInt(u16) and command.wait == null,
         .room_flag_clear => command.index != null and command.index.? < 20 and command.mask != null and command.mask.? != 0,
         .world_mode => command.code != null,
@@ -288,19 +371,7 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         .money_edit => command.parameter != null and command.amount != null and (command.failure_target == null or command.failure_target.? < count),
         .recruit_toggle => command.index != null and command.index.? < 108,
         .recruit_mark_loaded => command.index != null and command.index.? < 108,
-        .service => blk: {
-            const facility = command.fieldService() orelse break :blk false;
-            if (command.facility != null) break :blk switch (facility) {
-                .save_point, .storage, .cup_game, .card_game, .teleport, .bathhouse, .tablet, .library, .window_styles, .sound_themes, .music_player => semanticEqual(command, Command{ .kind = .service, .facility = facility, .origin = command.origin }),
-                else => false,
-            };
-            if (command.index == null) break :blk false;
-            if (command.shop_items) |items| {
-                if (facility != .shop or items.len == 0 or items.len > 8) break :blk false;
-                for (items) |id| try validId(id);
-            }
-            break :blk true;
-        },
+        .service => try validateServiceCommand(command),
         .chest_grant => command.item_name != null and command.item_name.?.len != 0 and
             command.failure_target != null and command.failure_target.? < count and semanticEqual(command, Command{
             .kind = .chest_grant,
@@ -313,27 +384,12 @@ pub fn validateCommand(self: Content, command: Command, count: usize, index: usi
         .auto_route => command.value != null,
         .special_checkpoint => command.selector != null,
         .fixed_dice => command.wait == null and command.requires == null,
-        .party_select => blk: {
-            if (command.parameter != null and command.parameter != 5) break :blk false;
-            if (command.index) |requested| {
-                const required = command.required_party orelse break :blk false;
-                if (command.parameter != 5 or required.len == 0 or required.len > 5 or
-                    std.mem.indexOfScalar(u8, required, requested) == null) break :blk false;
-                for (required, 0..) |member, member_index| {
-                    if (member == 0 or member >= 108 or std.mem.indexOfScalar(u8, required[0..member_index], member) != null) break :blk false;
-                }
-            } else if (command.required_party != null) break :blk false;
-            break :blk semanticEqual(command, Command{
-                .kind = .party_select,
-                .parameter = command.parameter,
-                .index = command.index,
-                .required_party = command.required_party,
-                .origin = command.origin,
-            });
-        },
+        .party_select => validatePartySelectCommand(command),
         else => true,
     };
-    if (!valid) return error.InvalidEventCommand;
+}
+
+fn validateCommandPostChecks(self: Content, command: Command, count: usize, index: usize) !void {
     if (command.return_to_entry and (command.kind != .world_transition)) return error.InvalidEventCommand;
     if (command.retain_world_region and (command.kind != .world_transition or command.return_to_entry or command.destination != null)) return error.InvalidEventCommand;
     if (command.world_point != null and (command.kind != .room_transition)) return error.InvalidEventCommand;
