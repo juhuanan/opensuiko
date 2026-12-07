@@ -5,7 +5,7 @@ const zon_load = @import("zon_load");
 pub const entry = @import("entry/entry.zig");
 pub const discovery = @import("discovery/discovery.zig");
 pub const bundle = @import("bundle/bundle.zig");
-pub const frontiers = @import("frontiers/consumers.zig");
+pub const frontiers = @import("frontiers.zig");
 const summaries = @import("pause_menu").save_slots;
 
 pub const Diagnostic = discovery.Diagnostic;
