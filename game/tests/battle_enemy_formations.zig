@@ -361,6 +361,7 @@ test "Dagon and Ninja actor specials preserve damage, status, return and camera 
                         saw_effect = saw_effect or switch (spec.family) {
                             .dagon => (state.knockout_status[target] orelse members[target].status) == .poisoned,
                             .ninja => state.rune_blocked[target],
+                            .rabbit, .holly => unreachable,
                         };
                     }
                     if (playback.action != null and playback.action.?.stage == .returning) {
