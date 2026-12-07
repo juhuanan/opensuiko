@@ -4,7 +4,7 @@ const field = @import("field");
 const fixtures = @import("battle_fixtures.zig");
 const counter = battle.counter;
 
-const Formation = enum { dagon, ninja };
+const Formation = enum { dagon, ninja, rabbit, holly };
 
 const SpecialSpec = struct {
     family: Formation,
@@ -80,28 +80,38 @@ fn start(f: *const fixtures.EnemyFixtures, index: usize, members: *[6]battle.Mem
     return state;
 }
 
-test "G and Z formations complete ordinary and special enemy rounds" {
+test "B, D, G and Z formations complete ordinary and special enemy rounds" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const f = try fixtures.EnemyFixtures.init(arena.allocator());
-    const Case = struct { family: Formation, prefix: []const u8, formations: usize };
+    const Case = struct { family: Formation, prefix: []const u8, exact: []const []const u8 = &.{}, formations: usize };
     const cases = [_]Case{
         .{ .family = .dagon, .prefix = "area_g_", .formations = 9 },
         .{ .family = .ninja, .prefix = "area_z_", .formations = 13 },
+        .{ .family = .rabbit, .prefix = "", .exact = &.{ "area_b_5", "area_b_7", "area_b_8" }, .formations = 3 },
+        .{ .family = .holly, .prefix = "area_d_", .formations = 12 },
     };
     for (cases) |case| {
         var count: usize = 0;
         for (f.content.encounters, 0..) |entry, index| {
-            if (!std.mem.startsWith(u8, entry.id, case.prefix)) continue;
+            const matched = if (case.exact.len > 0) blk: {
+                for (case.exact) |id| if (std.mem.eql(u8, entry.id, id)) break :blk true;
+                break :blk false;
+            } else std.mem.startsWith(u8, entry.id, case.prefix);
+            if (!matched) continue;
             count += 1;
-            for ([_]bool{ false, true }) |alternate| {
-                errdefer std.debug.print("formation {s}, alternate draws {}\n", .{ entry.id, alternate });
+            const variants: usize = if (case.family == .holly) 3 else 2;
+            for (0..variants) |variant| {
+                const alternate = variant == 1;
+                errdefer std.debug.print("formation {s}, variant {d}\n", .{ entry.id, variant });
                 var members: [6]battle.Member = undefined;
                 var state = try start(&f, index, &members);
                 for (&members, 0..) |*member, i| {
                     member.hp = 9999;
                     member.max_hp = 9999;
                     state.actions[i] = .defend;
+                    if (case.family == .holly and variant == 1) state.protection[i] = 2;
+                    if (case.family == .holly and variant == 2) state.characterMut(i).rune = f.content.systems.?.runeIndex("turtle").?;
                 }
                 const first = state.partyCount();
                 const end = first + state.enemyCount();
@@ -111,30 +121,47 @@ test "G and Z formations complete ordinary and special enemy rounds" {
                 state.coordinator = .{ .stage = .dispatch, .current_actor = state.partyCount() };
                 var values: [4096]u15 = @splat(switch (case.family) {
                     .dagon => if (alternate) 76 else 75,
-                    .ninja => 32767,
+                    .ninja, .rabbit => 32767,
+                    .holly => 51,
                 });
                 if (case.family == .ninja and alternate) values[1..3].* = .{ 0, 0 };
+                if (case.family == .rabbit and alternate) values[0] = 0;
                 var draws = battle.systems.Draws{ .values = &values };
                 var saw_spin = false;
+                var saw_body = false;
                 for (0..2400) |update| {
                     errdefer std.debug.print("enemy round update {d}\n", .{update});
                     try state.tickReplay(.{}, &draws);
-                    if (case.family == .dagon) {
+                    if (case.family == .dagon or case.family == .holly) {
                         for (first..end) |actor| {
-                            if (state.unite_vm.scripted_actors[actor] != null) try std.testing.expect(state.physicalRunePose(actor) != null);
+                            if (state.unite_vm.scripted_actors[actor] != null) {
+                                try std.testing.expect(state.physicalRunePose(actor) != null);
+                                saw_body = true;
+                            }
                         }
-                        saw_spin = saw_spin or state.unite_vm.actors[0].draw_angles[2] != 0;
+                        if (case.family == .dagon) saw_spin = saw_spin or state.unite_vm.actors[0].draw_angles[2] != 0;
                     }
                     if (state.round >= 2 and state.phase == .battle_menu and !state.unite_vm.hasActors()) break;
                 }
                 try std.testing.expectEqual(@as(u32, 2), state.round);
                 try std.testing.expect(state.phase == .battle_menu and state.active == null and !state.unite_vm.hasActors());
-                if (case.family == .dagon) {
-                    const poison_spin = alternate and std.mem.eql(u8, state.enemy(0).id, "dagon");
-                    try std.testing.expect(members[0].hp < 9999);
-                    try std.testing.expectEqual(poison_spin, saw_spin);
-                    try std.testing.expectEqual(poison_spin, members[0].status == .poisoned);
-                    try std.testing.expectEqual(@as(i16, 0), state.unite_vm.actors[0].draw_angles[2]);
+                switch (case.family) {
+                    .dagon => {
+                        const poison_spin = alternate and std.mem.eql(u8, state.enemy(0).id, "dagon");
+                        try std.testing.expect(members[0].hp < 9999);
+                        try std.testing.expectEqual(poison_spin, saw_spin);
+                        try std.testing.expectEqual(poison_spin, members[0].status == .poisoned);
+                        try std.testing.expectEqual(@as(i16, 0), state.unite_vm.actors[0].draw_angles[2]);
+                    },
+                    .rabbit => try std.testing.expect(for (members) |member| {
+                        if (member.hp < 9999) break true;
+                    } else false),
+                    .holly => {
+                        try std.testing.expect(saw_body);
+                        if (variant == 1) for (members) |member| try std.testing.expectEqual(@as(u16, 9999), member.hp);
+                        if (variant == 2) for (members) |member| try std.testing.expectEqual(@as(u8, 0), member.balloons);
+                    },
+                    .ninja => {},
                 }
             }
         }
@@ -142,23 +169,32 @@ test "G and Z formations complete ordinary and special enemy rounds" {
     }
 }
 
-test "Dagon and Ninja formations receive party melee contacts and resolve counter or parry" {
+test "B, D, G and Z formations receive party melee contacts and resolve counter or parry" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const f = try fixtures.EnemyFixtures.init(arena.allocator());
     const Contact = enum { ordinary, critical, dodge, lethal, counter, parry };
-    for ([_]Formation{ .dagon, .ninja }) |family| {
-        const id = if (family == .dagon) "area_g_2" else "area_z_2";
-        const index = try fixtures.encounterIndex(f.content, id);
-        for ([_]Contact{ .ordinary, .critical, .dodge, .lethal, if (family == .dagon) .counter else .parry }) |contact| {
-            errdefer std.debug.print("formation {s}, contact {s}\n", .{ id, @tagName(contact) });
+    const Case = struct { family: Formation, id: []const u8, contacts: []const Contact, limit: usize };
+    const cases = [_]Case{
+        .{ .family = .dagon, .id = "area_g_2", .contacts = &.{ .ordinary, .critical, .dodge, .lethal, .counter }, .limit = 600 },
+        .{ .family = .ninja, .id = "area_z_2", .contacts = &.{ .ordinary, .critical, .dodge, .lethal, .parry }, .limit = 400 },
+        .{ .family = .rabbit, .id = "area_b_5", .contacts = &.{ .ordinary, .critical, .dodge, .lethal }, .limit = 320 },
+        .{ .family = .holly, .id = "area_d_2", .contacts = &.{ .ordinary, .critical, .parry, .lethal, .counter }, .limit = 900 },
+    };
+    for (cases) |case| {
+        const index = try fixtures.encounterIndex(f.content, case.id);
+        for (case.contacts) |contact| {
+            errdefer std.debug.print("formation {s}, contact {s}\n", .{ case.id, @tagName(contact) });
             var members: [6]battle.Member = undefined;
             var state = try start(&f, index, &members);
             state.phase = .battle_menu;
             state.acted = @splat(true);
-            members[0].hp = 9999;
-            members[0].max_hp = 9999;
-            const target = @intFromBool(contact == .counter);
+            for (&members, 0..) |*member, i| {
+                member.hp = 9999;
+                member.max_hp = 9999;
+                if (case.family == .holly) state.actions[i] = .defend;
+            }
+            const target: usize = if (case.family == .holly or contact == .counter) 1 else 0;
             const enemy = state.partyCount() + target;
             state.enemy_hp[target] = if (contact == .lethal) 1 else 9999;
             const initial = state.enemy_hp[target];
@@ -166,34 +202,57 @@ test "Dagon and Ninja formations receive party melee contacts and resolve counte
                 .dodge, .parry => 0,
                 else => state.resolvePhysicalDamage(0, enemy, 0, false) * @as(u32, if (contact == .critical) 3 else 1),
             };
-            const parry_damage = if (contact == .parry) state.resolvePhysicalDamage(enemy, 0, 0, false) else 0;
+            const parry_damage = if (contact == .parry and case.family != .holly) state.resolvePhysicalDamage(enemy, 0, 0, false) else 0;
             switch (contact) {
                 .counter => {
                     state.actions[0] = .defend;
-                    try std.testing.expect(!try state.counterAvailable(state.partyCount(), 0));
-                    try std.testing.expectError(error.InvalidActorBinding, state.beginCounter(state.partyCount(), 0));
-                    try std.testing.expect(try state.counterAvailable(enemy, 0));
+                    if (case.family == .dagon) {
+                        try std.testing.expect(!try state.counterAvailable(state.partyCount(), 0));
+                        try std.testing.expectError(error.InvalidActorBinding, state.beginCounter(state.partyCount(), 0));
+                        try std.testing.expect(try state.counterAvailable(enemy, 0));
+                    }
                     try state.beginCounter(enemy, 0);
                 },
-                .parry => try state.beginParry(0, enemy),
+                .parry => {
+                    if (case.family == .holly) try std.testing.expect(try state.parryAvailable(0, enemy));
+                    try state.beginParry(0, enemy);
+                },
                 else => try state.beginPartyMelee(0, enemy, contact != .dodge, contact == .critical),
             }
-            var draws = battle.systems.Draws{ .values = &.{0} };
+            const values: [16]u15 = @splat(0);
+            var draws = battle.systems.Draws{ .values = &values };
             var saw_dodge = false;
-            const limit: usize = if (family == .dagon) 600 else 400;
-            for (0..limit) |_| {
+            var saw_body = false;
+            for (0..case.limit) |_| {
                 try state.tickReplay(.{}, &draws);
-                if (contact == .dodge and state.unite_vm.scripted_actors[enemy] != null) {
-                    const actor = state.unite_vm.actors[enemy];
-                    saw_dodge = saw_dodge or !std.meta.eql(actor.position_q12, actor.home_q12);
+                if (state.unite_vm.scripted_actors[enemy] != null) {
+                    if (case.family == .holly) {
+                        try std.testing.expect(state.physicalRunePose(enemy) != null);
+                        saw_body = true;
+                    }
+                    if (contact == .dodge) {
+                        const actor = state.unite_vm.actors[enemy];
+                        saw_dodge = saw_dodge or !std.meta.eql(actor.position_q12, actor.home_q12);
+                    }
                 }
                 if (state.active == null and !state.unite_vm.hasActors()) break;
             }
             try std.testing.expect(state.active == null and !state.unite_vm.hasActors());
-            try std.testing.expectEqual(@as(u16, @intCast(initial -| damage)), state.enemy_hp[target]);
-            try std.testing.expectEqual(@as(u16, @intCast(9999 - parry_damage)), members[0].hp);
-            try std.testing.expectEqual(@as(usize, @intFromBool(contact != .dodge)), draws.cursor);
-            if (family == .dagon and contact == .dodge) try std.testing.expect(saw_dodge);
+            if (case.family == .holly) {
+                try std.testing.expect(saw_body);
+                if (contact == .parry) {
+                    try std.testing.expectEqual(@as(u16, 9999), state.enemy_hp[target]);
+                    try std.testing.expect(members[0].hp < 9999);
+                    try std.testing.expectEqual(@as(u8, 1), members[0].balloons);
+                } else if (contact == .lethal) {
+                    try std.testing.expectEqual(@as(u16, 0), state.enemy_hp[target]);
+                } else try std.testing.expect(state.enemy_hp[target] < 9999);
+            } else {
+                try std.testing.expectEqual(@as(u16, @intCast(initial -| damage)), state.enemy_hp[target]);
+                try std.testing.expectEqual(@as(u16, @intCast(9999 - parry_damage)), members[0].hp);
+                try std.testing.expectEqual(@as(usize, @intFromBool(contact != .dodge)), draws.cursor);
+                if (case.family == .dagon and contact == .dodge) try std.testing.expect(saw_dodge);
+            }
         }
     }
 }
