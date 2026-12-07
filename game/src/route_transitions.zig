@@ -120,7 +120,6 @@ pub const Provenance = struct {
     prefix_hex: ?[]const u8 = null,
     transition_offset: ?u32 = null,
     transition_operands: ?[]const u8 = null,
-    predicate: ?std.json.Value = null,
     world_table: ?[]const u8 = null,
     point_index: ?u8 = null,
     record_stride: ?u8 = null,
