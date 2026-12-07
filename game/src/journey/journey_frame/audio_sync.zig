@@ -1,7 +1,7 @@
 //! Unified field music mapping and per-tick BGM/SFX routing for the main loop.
 const std = @import("std");
 const field = @import("field");
-const audio = @import("../audio.zig");
+const audio = @import("platform_views").audio;
 const audio_route = @import("audio_route");
 const journey = @import("journey");
 const FieldMusic = field.game_state.event_runtime.FieldMusic;

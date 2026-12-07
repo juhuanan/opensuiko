@@ -10,7 +10,7 @@ const war_session = @import("war_session");
 const war_scenarios_data = @import("war_scenarios_data");
 const endings = @import("endings");
 const ending_data = @import("ending_data");
-const journey = @import("../journey.zig");
+const journey = @import("journey.zig");
 
 pub fn deinitActiveModes(state: *journey.State) void {
     if (state.active_duel) |*active| {

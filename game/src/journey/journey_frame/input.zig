@@ -1,13 +1,13 @@
 //! Window/controller polling, text entry, and per-tick input accumulation.
 const rl = @import("raylib");
 const raylib_app = @import("raylib_app");
-const controller_platform = @import("../controller_platform.zig");
+const controller_platform = @import("platform_views").controller_platform;
 const field = @import("field");
 const battle = @import("battle");
 const pause = @import("pause_menu");
 const recovery_layer = @import("platform_recovery");
 const journey = @import("journey");
-const dice_view = @import("../dice/dice_view.zig");
+const dice_view = @import("dice_view");
 
 pub const FrameInput = struct {
     safe: recovery_layer.Sample,

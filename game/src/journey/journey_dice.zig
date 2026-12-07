@@ -4,8 +4,8 @@ const events = @import("field_events");
 const pause = @import("pause_menu");
 pub const games = @import("hq").optional_games;
 pub const visual = @import("dice_presentation");
-pub const Entry = @import("dice/dice_entry.zig");
-pub const Result = @import("dice/dice_result.zig");
+pub const Entry = @import("dice_entry");
+pub const Result = @import("dice_result");
 
 const Before = struct {
     money: u32,

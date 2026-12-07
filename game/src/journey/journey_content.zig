@@ -13,7 +13,7 @@ pub const BattleRooms = @import("field_events").BattleRooms;
 const optional_games = journey.dice.games;
 const dice_presentation = @import("dice_presentation");
 const world_view = @import("world_view");
-pub const duel_presentation = @import("duel_presentation.zig");
+pub const duel_presentation = @import("duel_presentation");
 const title = @import("pause_menu").title;
 
 fn isWarBattleId(id: []const u8) bool {

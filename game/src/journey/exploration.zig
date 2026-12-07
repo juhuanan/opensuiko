@@ -5,7 +5,7 @@ const battle_flow = @import("journey_battle");
 const field = @import("field");
 const field_events = @import("field_events");
 const pause = @import("pause_menu");
-const journey = @import("../journey.zig");
+const journey = @import("journey.zig");
 const events_host = @import("events_host.zig");
 
 pub fn handleReadyFieldEncounter(state: *journey.State) bool {

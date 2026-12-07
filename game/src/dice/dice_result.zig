@@ -1,6 +1,6 @@
 //! Fixed-game hand reports and continuations after a throw has settled.
 const contracts = @import("hq").optional_games.contracts;
-const Entry = @import("dice_entry.zig");
+const Entry = @import("dice_entry");
 const visual = @import("dice_presentation");
 const dialogue = @import("field_dialogue");
 

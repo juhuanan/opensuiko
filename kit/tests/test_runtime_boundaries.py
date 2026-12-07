@@ -14,9 +14,9 @@ RAYLIB_FILES = frozenset("""
     audio_player.zig battle_effect_palette.zig battle_ground_view.zig
     battle_spell_view.zig battle_trial_view.zig battle_world_view.zig
     controller_platform.zig dice/dice_view.zig field_view.zig item_overload_view.zig
-    journey_frame.zig journey_frame/atlas_checks.zig journey_frame/input.zig
-    journey_frame/render.zig journey_frame/resources.zig journey_main.zig
-    menu_view.zig movie_player.zig party_view.zig raylib_app.zig settings_platform.zig
+    journey/journey_frame.zig journey/journey_frame/atlas_checks.zig journey/journey_frame/input.zig
+    journey/journey_frame/render.zig journey/journey_frame/resources.zig journey/journey_main.zig
+    menu_view.zig movie_player.zig party_view.zig platform_views.zig raylib_app.zig settings_platform.zig
     side_game_view.zig title_view.zig ui.zig war/war_audio_platform.zig
     war/war_mode.zig war/war_view_platform.zig
 """.split())
@@ -98,7 +98,7 @@ def test_headless_runtime_cannot_reach_the_platform() -> None:
 
 def test_runtime_cannot_reach_build_tools() -> None:
     modules = registered_modules()
-    entries = [RUNTIME / 'journey_main.zig', *(modules[name] for name in ('journey_boot', 'journey_frame', 'journey_persistence', 'war_mode'))]
+    entries = [RUNTIME / 'journey/journey_main.zig', *(modules[name] for name in ('journey_boot', 'journey_frame', 'journey_persistence', 'war_mode'))]
     for entry in entries:
         for chain in dependency_paths(entry, modules):
             target = chain[-1]
@@ -116,7 +116,7 @@ def test_launcher_cannot_reach_chapter_evidence() -> None:
     modules = registered_modules()
     assert 'final_assets' not in modules
     evidence = {modules['middle_assets']}
-    for chain in dependency_paths(RUNTIME / 'journey_main.zig', modules):
+    for chain in dependency_paths(RUNTIME / 'journey/journey_main.zig', modules):
         target = chain[-1]
         assert target not in evidence and not target.is_relative_to(GAME / 'tests/evidence'), show_chain(chain)
 
@@ -141,7 +141,7 @@ def test_campaign_runtime_cannot_reach_legacy_opening_scene() -> None:
         & modules.keys()
     )
     forbidden = {modules[name] for name in ('opening_assets', 'opening_data')}
-    for entry in (RUNTIME / 'journey_main.zig', modules['engine'], modules['journey_boot']):
+    for entry in (RUNTIME / 'journey/journey_main.zig', modules['engine'], modules['journey_boot']):
         for chain in dependency_paths(entry, modules):
             assert chain[-1] not in forbidden and not chain[-1].is_relative_to(RUNTIME / 'opening'), show_chain(chain)
 
@@ -150,14 +150,14 @@ def test_runtime_cannot_reach_room2_json_witness_loaders() -> None:
     modules = registered_modules()
     assert not ({'room2_text', 'field_text_data'} & modules.keys())
     retired = GAME / 'assets/campaign/field_text_data.zig'
-    for entry in (RUNTIME / 'journey_main.zig', modules['engine'], modules['journey_boot'], modules['field_events']):
+    for entry in (RUNTIME / 'journey/journey_main.zig', modules['engine'], modules['journey_boot'], modules['field_events']):
         for chain in dependency_paths(entry, modules):
             assert chain[-1] != retired, show_chain(chain)
 
 
 def test_canonical_setup_does_not_use_legacy_json_inputs() -> None:
     owners = {
-        'journey_boot.zig': ('Bundle.load(', 'verifyLegacyPackage(', 'legacyStateDirectory('),
+        'journey/journey_boot.zig': ('Bundle.load(', 'verifyLegacyPackage(', 'legacyStateDirectory('),
         'audio_player.zig': ('route.readManifest(',),
         '../tests/combat_systems/fixtures.zig': ('.json',),
         'battle_systems/host.zig': ('spells_mod.asset.json', 'outcomes_data.json'),
@@ -192,7 +192,7 @@ def test_field_code_does_not_import_audience_scene_or_opening_records() -> None:
 
 
 def test_launcher_has_no_runtime_merge_fallback() -> None:
-    text = (RUNTIME / "journey_main.zig").read_text()
+    text = (RUNTIME / "journey/journey_main.zig").read_text()
     assert "mergeOpeningRooms" not in text
     assert "opening/scene.json" not in text
 
