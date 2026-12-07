@@ -11,8 +11,8 @@ RUNTIME = GAME / "src"
 # Keep the external API at these adapters. Draw-list models such as world_view
 # and war_view are headless and can be consumed on either side of this boundary.
 RAYLIB_FILES = frozenset("""
-    audio_player.zig battle_effect_palette.zig battle_ground_view.zig
-    battle_spell_view.zig battle_trial_view.zig battle_world_view.zig
+    audio_player.zig battle/battle_effect_palette.zig battle/battle_ground_view.zig
+    battle/battle_spell_view.zig battle/battle_trial_view.zig battle/battle_world_view.zig
     controller_platform.zig dice/dice_view.zig field/field_view.zig item_overload_view.zig
     journey/journey_frame.zig journey/journey_frame/atlas_checks.zig journey/journey_frame/input.zig
     journey/journey_frame/render.zig journey/journey_frame/resources.zig journey/journey_main.zig
