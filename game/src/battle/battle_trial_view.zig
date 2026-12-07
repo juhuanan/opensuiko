@@ -561,6 +561,94 @@ fn drawHudWindow(context: *const ui.Context, x: i32, y: i32, w: i32, h: i32, ste
     context.window(x + @divTrunc(w - width, 2), y + @divTrunc(h - height, 2), width, height);
 }
 
+fn drawResolvingOverlay(context: *const ui.Context, state: battle.State) void {
+    context.numberText("Round {d}", .{state.round}, 18, 352, 17, .gold);
+    context.text(if (state.active != null and state.active.?.kind == .unite) "UNITE" else "ACTING", 18, 382, 12, .sky_blue);
+    const acting = if (state.partyStrike()) |strike| state.name(strike.actor) else if (state.active) |effect| state.name(effect.actor) else if (state.medicine_action) |item| (if (!item.owner_released) state.name(item.actor) else "Next actor...") else "Next actor...";
+    context.text(acting, 18, 400, 18, .sky_blue);
+    if (state.active == null and state.partyStrike() == null) if (state.medicine_action) |item| if (!item.owner_released) {
+        context.window(6, 456, 628, 24);
+        context.numberText("{s} uses {s} on {s}.", .{ state.name(item.actor), item.id.name(), if (state.rules.consumable(item.id).?.partyWide()) "all allies" else state.name(item.target) }, 16, 462, 14, .green);
+    };
+    if (state.active) |effect| if (effect.kind == .unite) if (effect.partner) |partner| context.numberText("+ {s}", .{state.name(partner)}, 18, 423, 18, .sky_blue);
+    const effect = state.active orelse return;
+    context.window(6, 456, 628, 24);
+    var target_buffer: [96]u8 = undefined;
+    const target = fighterLabel(&state, effect.target, &target_buffer);
+    if (effect.retargeted_from) |original| {
+        var original_buffer: [96]u8 = undefined;
+        context.numberText("{s}: {s} {s} -> {s}{s}", .{ state.name(effect.actor), fighterLabel(&state, original, &original_buffer), if (state.hp(original) == 0) "down" else "out of reach", target, if (effect.kind == .miss) " (miss)" else "" }, 16, 462, 14, .gold);
+        return;
+    }
+    switch (effect.kind) {
+        .attack => context.numberText("{s}: {s} > {s} - {d} HP", .{ state.name(effect.actor), if (effect.rune_attack) state.rune(effect.actor).?.name else if (effect.followup_from != null) "Double-beat" else if (effect.enemy_special and state.enemy(effect.actor - state.partyCount()).action_policy == .ant_double_strike) "Double strike" else if (effect.critical) "Critical" else "Attack", target, effect.amount }, 16, 462, 14, .ray_white),
+        .miss => context.numberText("{s}'s attack on {s} missed.", .{ state.name(effect.actor), target }, 16, 462, 14, .ray_white),
+        .defend => context.numberText("{s} defends.", .{state.name(effect.actor)}, 16, 462, 14, .sky_blue),
+        .item => context.numberText("{s} uses {s} on {s}.", .{ state.name(effect.actor), effect.item_id.name(), state.name(effect.target) }, 16, 462, 14, .green),
+        .cast => context.numberText("{s}: {s}", .{ state.name(effect.actor), state.content.systems.?.spells[effect.spell].name }, 16, 462, 14, .gold),
+        .enemy_magic => context.numberText("{s} casts magic at {s}.", .{ state.name(effect.actor), target }, 16, 462, 14, .gold),
+        .unite => context.numberText("{s}: {s} > {s}", .{ state.name(effect.actor), state.uniteName(effect.actor), target }, 16, 462, 14, .gold),
+        .group_order => context.numberText("{s} issues an order.", .{state.name(effect.actor)}, 16, 462, 14, .sky_blue),
+        .enemy_command => if (effect.target == effect.actor) context.numberText("{s} issues an order.", .{state.name(effect.actor)}, 16, 462, 14, .sky_blue) else context.numberText("{s} targets {s}.", .{ state.name(effect.actor), target }, 16, 462, 14, .sky_blue),
+        .status_attack => context.numberText("{s} targets {s}.", .{ state.name(effect.actor), state.name(effect.target) }, 16, 462, 14, .sky_blue),
+        .sleeping => context.numberText("{s} is asleep.", .{state.name(effect.actor)}, 16, 462, 14, .sky_blue),
+        .escape_failed => context.text("Run failed - party defends this round.", 16, 462, 14, .gold),
+        .escape => context.text("Trying to escape...", 16, 462, 14, .ray_white),
+        .unavailable => context.text("No effect. No item or rune charge consumed.", 16, 462, 14, .light_gray),
+    }
+}
+
+fn drawLootOverlay(context: *const ui.Context, state: battle.State) void {
+    context.window(72, 58, 496, 274);
+    context.numberText("Found {s}", .{state.dropped_item.?.name()}, 94, 76, 23, .gold);
+    if (state.phase == .loot) {
+        context.text("Choose a recipient or press X to leave it.", 94, 116, 17, .ray_white);
+        for (state.progress.party.items(), 0..) |member, i| context.numberText("{s}{s}  {d}/9 items", .{ if (state.selection == i) "> " else "  ", member.name, member.inventory.count() }, 94, 147 + @as(i32, @intCast(i)) * 25, 18, .ray_white);
+    } else if (state.phase == .loot_replace) {
+        context.numberText("{s}'s bag is full. Choose an item to replace.", .{state.name(state.actor)}, 94, 111, 16, .ray_white);
+        for (state.progress.party.at(state.actor).inventory.slots, 0..) |slot, i| context.numberText("{s}{s}{s}", .{ if (state.selection == i) "> " else "  ", slot.?.name(), if (state.itemEquipped(state.actor, i)) " [worn]" else "" }, 94, 139 + @as(i32, @intCast(i)) * 20, 17, if (state.itemEquipped(state.actor, i)) .gray else .ray_white);
+    } else {
+        context.text(if (state.phase == .confirm_leave_loot) "Leave this reward behind?" else "Discard the selected item and take this reward?", 94, 140, 18, .ray_white);
+        context.text(if (state.yes) "> Yes      No" else "  Yes    > No", 110, 240, 20, .ray_white);
+    }
+}
+
+fn drawOutcomeOverlay(context: *const ui.Context, state: battle.State) void {
+    if (state.phase == .defeat and state.hasDepartureFlights()) return;
+    const short_victory = state.phase == .victory and state.content.encounters[state.encounter].reward_policy == .none;
+    context.window(72, 58, 496, if (short_victory) 106 else 274);
+    context.text(switch (state.phase) {
+        .victory => "Victory!",
+        .defeat => "Party defeated",
+        else => "Trial complete",
+    }, 94, 74, 26, .gold);
+    if (short_victory) {
+        context.text("Z/Enter: continue", 94, 122, 18, .gold);
+    } else if (state.phase == .victory) {
+        context.numberText("Earned {d} bits", .{state.reward_money}, 94, 107, 18, .ray_white);
+        if (state.reward_received < state.reward_money) context.numberText("Kept {d} - wallet limit", .{state.reward_received}, 330, 110, 12, .gold);
+        context.text("Member", 94, 134, 15, .sky_blue);
+        context.text("Level", 215, 134, 15, .sky_blue);
+        context.text("Gained", 331, 134, 15, .sky_blue);
+        context.text("EXP", 447, 134, 15, .sky_blue);
+        for (0..state.partyCount()) |i| {
+            const y = 157 + @as(i32, @intCast(i)) * 20;
+            context.text(state.name(i), 94, y, 16, if (!state.participates(i)) .gray else .ray_white);
+            if (state.reward_levels[i] != state.characterAt(i).level) context.numberText("{d} -> {d}", .{ state.reward_levels[i], state.characterAt(i).level }, 215, y, 16, .gold) else context.numberText("{d}", .{state.characterAt(i).level}, 215, y, 16, .ray_white);
+            context.numberText("+{d}{s}", .{ state.award_exp[i], if (state.departed[i]) " (departed)" else if (state.hp(i) == 0) " (KO)" else "" }, 331, y, 16, if (!state.participates(i)) .gray else .green);
+            if (state.characterAt(i).level == 99) context.text("MAX", 447, y, 16, .gold) else context.numberText("{d}/1000", .{state.characterAt(i).experience}, 447, y, 16, .ray_white);
+        }
+        if (state.dropped_item) |item| context.numberText("{s}: {s}", .{ item.name(), if (state.drop_received) (if (state.loot_recipient) |member| state.name(member) else "added to inventory") else if (state.loot_declined) "left behind" else "choose recipient on Continue" }, 94, 282, 16, if (state.drop_received) .green else .gold);
+        context.text("Z/Enter: continue", 94, 308, 18, .gold);
+    } else if (state.phase == .defeat and state.content.world_art != null) {
+        context.text("No rewards. Close the window to leave.", 94, 145, 18, .ray_white);
+    } else {
+        context.numberText("Balance: {d} bits", .{state.progress.money}, 118, 145, 20, .ray_white);
+        context.numberText("Earned EXP: Hero {d} / Gremio {d}", .{ state.characterAt(0).experience, state.characterAt(1).experience }, 118, 185, 17, .ray_white);
+        context.text("Z/Enter/R: restart    X/Esc: leave", 118, 264, 18, .gold);
+    }
+}
+
 pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, floor: rl.Texture2D, ground_texture: ?rl.Texture2D, effect_atlas: ?rl.Texture2D, dynamic: ?*@import("battle_spell_view.zig").DynamicTexture) void {
     if (state.content.world_art != null) {
         @import("battle_world_view.zig").draw(context, state, atlas, floor, ground_texture, effect_atlas, dynamic);
@@ -658,43 +746,7 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
             context.text(if (state.phase == .run_refused) "Escape blocked" else "You failed to make a deal", 130, 140, 22, .gold);
             context.text("Enter: the party defends this round", 130, 222, 18, .ray_white);
         },
-        .resolving => {
-            context.numberText("Round {d}", .{state.round}, 18, 352, 17, .gold);
-            context.text(if (state.active != null and state.active.?.kind == .unite) "UNITE" else "ACTING", 18, 382, 12, .sky_blue);
-            const acting = if (state.partyStrike()) |strike| state.name(strike.actor) else if (state.active) |effect| state.name(effect.actor) else if (state.medicine_action) |item| (if (!item.owner_released) state.name(item.actor) else "Next actor...") else "Next actor...";
-            context.text(acting, 18, 400, 18, .sky_blue);
-            if (state.active == null and state.partyStrike() == null) if (state.medicine_action) |item| if (!item.owner_released) {
-                context.window(6, 456, 628, 24);
-                context.numberText("{s} uses {s} on {s}.", .{ state.name(item.actor), item.id.name(), if (state.rules.consumable(item.id).?.partyWide()) "all allies" else state.name(item.target) }, 16, 462, 14, .green);
-            };
-            if (state.active) |effect| if (effect.kind == .unite) if (effect.partner) |partner| context.numberText("+ {s}", .{state.name(partner)}, 18, 423, 18, .sky_blue);
-            if (state.active) |effect| {
-                context.window(6, 456, 628, 24);
-                var target_buffer: [96]u8 = undefined;
-                const target = fighterLabel(&state, effect.target, &target_buffer);
-                if (effect.retargeted_from) |original| {
-                    var original_buffer: [96]u8 = undefined;
-                    context.numberText("{s}: {s} {s} -> {s}{s}", .{ state.name(effect.actor), fighterLabel(&state, original, &original_buffer), if (state.hp(original) == 0) "down" else "out of reach", target, if (effect.kind == .miss) " (miss)" else "" }, 16, 462, 14, .gold);
-                } else {
-                    switch (effect.kind) {
-                        .attack => context.numberText("{s}: {s} > {s} - {d} HP", .{ state.name(effect.actor), if (effect.rune_attack) state.rune(effect.actor).?.name else if (effect.followup_from != null) "Double-beat" else if (effect.enemy_special and state.enemy(effect.actor - state.partyCount()).action_policy == .ant_double_strike) "Double strike" else if (effect.critical) "Critical" else "Attack", target, effect.amount }, 16, 462, 14, .ray_white),
-                        .miss => context.numberText("{s}'s attack on {s} missed.", .{ state.name(effect.actor), target }, 16, 462, 14, .ray_white),
-                        .defend => context.numberText("{s} defends.", .{state.name(effect.actor)}, 16, 462, 14, .sky_blue),
-                        .item => context.numberText("{s} uses {s} on {s}.", .{ state.name(effect.actor), effect.item_id.name(), state.name(effect.target) }, 16, 462, 14, .green),
-                        .cast => context.numberText("{s}: {s}", .{ state.name(effect.actor), state.content.systems.?.spells[effect.spell].name }, 16, 462, 14, .gold),
-                        .enemy_magic => context.numberText("{s} casts magic at {s}.", .{ state.name(effect.actor), target }, 16, 462, 14, .gold),
-                        .unite => context.numberText("{s}: {s} > {s}", .{ state.name(effect.actor), state.uniteName(effect.actor), target }, 16, 462, 14, .gold),
-                        .group_order => context.numberText("{s} issues an order.", .{state.name(effect.actor)}, 16, 462, 14, .sky_blue),
-                        .enemy_command => if (effect.target == effect.actor) context.numberText("{s} issues an order.", .{state.name(effect.actor)}, 16, 462, 14, .sky_blue) else context.numberText("{s} targets {s}.", .{ state.name(effect.actor), target }, 16, 462, 14, .sky_blue),
-                        .status_attack => context.numberText("{s} targets {s}.", .{ state.name(effect.actor), state.name(effect.target) }, 16, 462, 14, .sky_blue),
-                        .sleeping => context.numberText("{s} is asleep.", .{state.name(effect.actor)}, 16, 462, 14, .sky_blue),
-                        .escape_failed => context.text("Run failed - party defends this round.", 16, 462, 14, .gold),
-                        .escape => context.text("Trying to escape...", 16, 462, 14, .ray_white),
-                        .unavailable => context.text("No effect. No item or rune charge consumed.", 16, 462, 14, .light_gray),
-                    }
-                }
-            }
-        },
+        .resolving => drawResolvingOverlay(context, state),
         .confirm_round, .confirm_quit => {
             context.window(110, 60, 420, 270);
             context.text(if (state.phase == .confirm_round) "Begin this round?" else "Leave the battle trial?", 132, 76, 22, .gold);
@@ -718,54 +770,7 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
             context.text("HP and Medicine carry between fights.", 94, 210, 17, .ray_white);
             context.text("Z/Enter: begin    X/Esc: leave", 94, 262, 17, .gold);
         },
-        .loot, .loot_replace, .confirm_loot_replace, .confirm_leave_loot => {
-            context.window(72, 58, 496, 274);
-            context.numberText("Found {s}", .{state.dropped_item.?.name()}, 94, 76, 23, .gold);
-            if (state.phase == .loot) {
-                context.text("Choose a recipient or press X to leave it.", 94, 116, 17, .ray_white);
-                for (state.progress.party.items(), 0..) |member, i| context.numberText("{s}{s}  {d}/9 items", .{ if (state.selection == i) "> " else "  ", member.name, member.inventory.count() }, 94, 147 + @as(i32, @intCast(i)) * 25, 18, .ray_white);
-            } else if (state.phase == .loot_replace) {
-                context.numberText("{s}'s bag is full. Choose an item to replace.", .{state.name(state.actor)}, 94, 111, 16, .ray_white);
-                for (state.progress.party.at(state.actor).inventory.slots, 0..) |slot, i| context.numberText("{s}{s}{s}", .{ if (state.selection == i) "> " else "  ", slot.?.name(), if (state.itemEquipped(state.actor, i)) " [worn]" else "" }, 94, 139 + @as(i32, @intCast(i)) * 20, 17, if (state.itemEquipped(state.actor, i)) .gray else .ray_white);
-            } else {
-                context.text(if (state.phase == .confirm_leave_loot) "Leave this reward behind?" else "Discard the selected item and take this reward?", 94, 140, 18, .ray_white);
-                context.text(if (state.yes) "> Yes      No" else "  Yes    > No", 110, 240, 20, .ray_white);
-            }
-        },
-        .victory, .defeat, .complete => {
-            if (state.phase == .defeat and state.hasDepartureFlights()) return;
-            const short_victory = state.phase == .victory and state.content.encounters[state.encounter].reward_policy == .none;
-            context.window(72, 58, 496, if (short_victory) 106 else 274);
-            context.text(switch (state.phase) {
-                .victory => "Victory!",
-                .defeat => "Party defeated",
-                else => "Trial complete",
-            }, 94, 74, 26, .gold);
-            if (short_victory) {
-                context.text("Z/Enter: continue", 94, 122, 18, .gold);
-            } else if (state.phase == .victory) {
-                context.numberText("Earned {d} bits", .{state.reward_money}, 94, 107, 18, .ray_white);
-                if (state.reward_received < state.reward_money) context.numberText("Kept {d} - wallet limit", .{state.reward_received}, 330, 110, 12, .gold);
-                context.text("Member", 94, 134, 15, .sky_blue);
-                context.text("Level", 215, 134, 15, .sky_blue);
-                context.text("Gained", 331, 134, 15, .sky_blue);
-                context.text("EXP", 447, 134, 15, .sky_blue);
-                for (0..state.partyCount()) |i| {
-                    const y = 157 + @as(i32, @intCast(i)) * 20;
-                    context.text(state.name(i), 94, y, 16, if (!state.participates(i)) .gray else .ray_white);
-                    if (state.reward_levels[i] != state.characterAt(i).level) context.numberText("{d} -> {d}", .{ state.reward_levels[i], state.characterAt(i).level }, 215, y, 16, .gold) else context.numberText("{d}", .{state.characterAt(i).level}, 215, y, 16, .ray_white);
-                    context.numberText("+{d}{s}", .{ state.award_exp[i], if (state.departed[i]) " (departed)" else if (state.hp(i) == 0) " (KO)" else "" }, 331, y, 16, if (!state.participates(i)) .gray else .green);
-                    if (state.characterAt(i).level == 99) context.text("MAX", 447, y, 16, .gold) else context.numberText("{d}/1000", .{state.characterAt(i).experience}, 447, y, 16, .ray_white);
-                }
-                if (state.dropped_item) |item| context.numberText("{s}: {s}", .{ item.name(), if (state.drop_received) (if (state.loot_recipient) |member| state.name(member) else "added to inventory") else if (state.loot_declined) "left behind" else "choose recipient on Continue" }, 94, 282, 16, if (state.drop_received) .green else .gold);
-                context.text("Z/Enter: continue", 94, 308, 18, .gold);
-            } else if (state.phase == .defeat and state.content.world_art != null) {
-                context.text("No rewards. Close the window to leave.", 94, 145, 18, .ray_white);
-            } else {
-                context.numberText("Balance: {d} bits", .{state.progress.money}, 118, 145, 20, .ray_white);
-                context.numberText("Earned EXP: Hero {d} / Gremio {d}", .{ state.characterAt(0).experience, state.characterAt(1).experience }, 118, 185, 17, .ray_white);
-                context.text("Z/Enter/R: restart    X/Esc: leave", 118, 264, 18, .gold);
-            }
-        },
+        .loot, .loot_replace, .confirm_loot_replace, .confirm_leave_loot => drawLootOverlay(context, state),
+        .victory, .defeat, .complete => drawOutcomeOverlay(context, state),
     }
 }

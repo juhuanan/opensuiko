@@ -162,6 +162,167 @@ pub fn skipInactiveEnemyTurn(self: *State, actor: usize) void {
     }
 }
 
+fn finishCoordinatorTurn(self: *State, clock: *Coordinator, actor: usize) void {
+    self.acted[actor] = true;
+    clock.completed = true;
+    clock.stage = .select;
+    clock.remaining = 0;
+}
+
+fn dispatchPartySpecialAction(self: *State, clock: *Coordinator, actor: usize) bool {
+    // Spell / physical-rune / Unite actions now reach the same coordinator;
+    // each one keeps its own module rule and the shared Draws stream.
+    const action = self.actions[actor].?;
+    const queued_spell = if (action == .spell) dispatch.queuedSpell(self, actor, action.spell) orelse {
+        self.replay_unsupported = .coordinator_action;
+        return false;
+    } else null;
+    const needs_enemy = switch (action) {
+        .spell => !queued_spell.?.allies,
+        .rune_attack => |target| self.canPhysicalRune(actor) and target < self.enemyCount(),
+        .unite => |target| self.uniteBoundaryFor(actor) != null and target < self.enemyCount(),
+        else => false,
+    };
+    if (needs_enemy and self.firstLiving(false) == null) {
+        for (0..self.enemyCount()) |enemy| if (!self.enemyInactive(enemy)) return false;
+        for (0..self.partyCount() + self.enemyCount()) |index| if (self.coordinatorLocked(index)) return false;
+        if (action == .unite) self.discardUnite(actor);
+        finishCoordinatorTurn(self, clock, actor);
+        return false;
+    }
+    switch (action) {
+        .spell => |cast| switch (dispatch.startSpellAction(self, actor, cast)) {
+            .started => {},
+            .wait => return false,
+            .rejected => {
+                clock.stage = .select;
+                clock.remaining = 0;
+                return false;
+            },
+        },
+        .rune_attack => |target| {
+            if (!self.canPhysicalRune(actor) or target >= self.enemyCount()) {
+                self.replay_unsupported = .coordinator_action;
+                return false;
+            }
+            switch (dispatch.startRuneAttack(self, actor, target)) {
+                .started => {},
+                .wait => return false,
+                .rejected => {
+                    clock.stage = .select;
+                    clock.remaining = 0;
+                    return false;
+                },
+            }
+        },
+        .unite => |target| {
+            if (self.uniteBoundaryFor(actor) == null or target >= self.enemyCount()) {
+                self.replay_unsupported = .coordinator_action;
+                return false;
+            }
+            switch (self.startUniteAction(actor, target)) {
+                .started => {},
+                .wait => return false,
+                .rejected => {
+                    self.discardUnite(actor);
+                    finishCoordinatorTurn(self, clock, actor);
+                    return false;
+                },
+            }
+        },
+        .assist => |owner| {
+            if (owner >= self.partyCount() or !self.acted[owner]) {
+                self.replay_unsupported = .coordinator_action;
+                return false;
+            }
+            finishCoordinatorTurn(self, clock, actor);
+            return false;
+        },
+        else => {
+            self.replay_unsupported = .coordinator_action;
+            return false;
+        },
+    }
+    // Unite selection installs its initializer for the next primary pass.
+    self.active.?.started_at = if (self.active.?.kind == .unite) clock.elapsed else clock.elapsed -| 1;
+    self.acted[actor] = true;
+    clock.remaining = 0;
+    clock.completed = !self.sourcePhysicalRuneOwner(actor);
+    clock.stage = .select;
+    return true;
+}
+
+fn dispatchCoordinatorActor(self: *State, clock: *Coordinator) void {
+    const actor = clock.current_actor;
+    const party_actor = actor < self.partyCount();
+    const party_inactive = party_actor and battle.revival.committedPartyInactive(self.*, actor);
+    const enemy_inactive = !party_actor and (self.hp(actor) == 0 or self.asleep[actor] > 0);
+    if (party_actor and !party_inactive and (!self.participates(actor) or self.revivals[actor] != null)) return;
+    const action_interrupted = party_actor and switch (self.actions[actor] orelse .defend) {
+        .attack => self.unbalanced[actor] > 0,
+        .spell, .rune_attack => self.rune_blocked[actor] or self.unbalanced[actor] > 0,
+        else => false,
+    };
+    if (enemy_inactive) {
+        self.skipInactiveEnemyTurn(actor);
+    } else if (party_inactive or self.asleep[actor] > 0 or action_interrupted) {
+        if (party_inactive) self.discardUnite(actor);
+        finishCoordinatorTurn(self, clock, actor);
+    } else if (dispatch.usesScriptedEnemyAction(self, actor)) {
+        self.sourceEnemyDecision(actor);
+        if (self.pending_enemy_actor != null or self.replay_unsupported != null or self.replay_exhausted) return;
+    } else if (self.hasSourceRabbit(actor)) {
+        self.rabbitDecision(actor);
+        if (self.pending_enemy_actor != null or self.replay_unsupported != null or self.replay_exhausted) return;
+    } else if (self.hasSourceCommander(actor)) {
+        self.commanderDecision(actor);
+        if (self.pending_enemy_actor != null or self.replay_unsupported != null or self.replay_exhausted) return;
+    } else if (actor >= self.partyCount() and self.enemy(actor - self.partyCount()).action_policy == .front_projectile) {
+        if (!self.frontProjectileDecision(actor)) return;
+    } else if (actor >= self.partyCount() and self.enemy(actor - self.partyCount()).action_policy == .roc) {
+        self.rocDecision(actor);
+        if (self.active == null) return;
+    } else if (!party_actor and self.enemy(actor - self.partyCount()).action_policy == .attack) {
+        if (self.active != null) return;
+        if (!self.ordinaryEnemyDecision(actor)) return;
+        clock.remaining = 0;
+        clock.stage = .select;
+    } else if (actor < self.partyCount() and self.actions[actor] != null and self.actions[actor].? == .defend) {
+        finishCoordinatorTurn(self, clock, actor);
+    } else if (actor < self.partyCount() and self.actions[actor] != null and self.actions[actor].? == .attack) {
+        if (self.content.world_art == null and !self.sourceRounds()) {
+            // shortcut: serialize legacy party attacks until their source actor tracks are bound.
+            if (self.active != null) return;
+            const requested = self.actions[actor].?.attack;
+            if (attack.queuedAttackTarget(self, requested)) |target| if (self.coordinatorLocked(self.partyCount() + target)) return;
+            self.beginAttack(actor, requested, false, null);
+            if (self.replay_exhausted or self.replay_unsupported != null or self.active == null) return;
+            self.active.?.started_at = clock.elapsed -| 1;
+        } else if (!self.beginPartyStrike(actor, self.actions[actor].?.attack)) return;
+        self.acted[actor] = true;
+        clock.remaining = 0;
+        clock.stage = .select;
+    } else if (actor < self.partyCount() and self.actions[actor] != null and self.actions[actor].? == .item) {
+        switch (startMedicine(self, actor)) {
+            .wait => return,
+            .rejected => {
+                finishCoordinatorTurn(self, clock, actor);
+                return;
+            },
+            .started => {},
+        }
+        self.acted[actor] = true;
+        clock.stage = .item_wait;
+    } else if (actor < self.partyCount() and self.actions[actor] != null) {
+        if (!dispatchPartySpecialAction(self, clock, actor)) return;
+    } else {
+        self.replay_unsupported = .coordinator_action;
+        return;
+    }
+    clock.dispatch_count += 1;
+    clock.last_dispatched = actor;
+}
+
 pub fn advanceCoordinator(self: *State) void {
     const clock = &self.coordinator.?;
     for (self.unite_vm.wave_actions) |maybe| if (maybe) |playback| {
@@ -204,175 +365,7 @@ pub fn advanceCoordinator(self: *State) void {
             clock.cross_side_pending = false;
             clock.stage = .dispatch;
         },
-        .dispatch => {
-            const actor = clock.current_actor;
-            const party_actor = actor < self.partyCount();
-            const party_inactive = party_actor and battle.revival.committedPartyInactive(self.*, actor);
-            const enemy_inactive = !party_actor and (self.hp(actor) == 0 or self.asleep[actor] > 0);
-            if (party_actor and !party_inactive and (!self.participates(actor) or self.revivals[actor] != null)) return;
-            const action_interrupted = party_actor and switch (self.actions[actor] orelse .defend) {
-                .attack => self.unbalanced[actor] > 0,
-                .spell, .rune_attack => self.rune_blocked[actor] or self.unbalanced[actor] > 0,
-                else => false,
-            };
-            if (enemy_inactive) {
-                self.skipInactiveEnemyTurn(actor);
-            } else if (party_inactive or self.asleep[actor] > 0 or action_interrupted) {
-                if (party_inactive) self.discardUnite(actor);
-                self.acted[actor] = true;
-                clock.completed = true;
-                clock.stage = .select;
-                clock.remaining = 0;
-            } else if (dispatch.usesScriptedEnemyAction(self, actor)) {
-                self.sourceEnemyDecision(actor);
-                if (self.pending_enemy_actor != null or self.replay_unsupported != null or self.replay_exhausted) return;
-            } else if (self.hasSourceRabbit(actor)) {
-                self.rabbitDecision(actor);
-                if (self.pending_enemy_actor != null or self.replay_unsupported != null or self.replay_exhausted) return;
-            } else if (self.hasSourceCommander(actor)) {
-                self.commanderDecision(actor);
-                if (self.pending_enemy_actor != null or self.replay_unsupported != null or self.replay_exhausted) return;
-            } else if (actor >= self.partyCount() and self.enemy(actor - self.partyCount()).action_policy == .front_projectile) {
-                if (!self.frontProjectileDecision(actor)) return;
-            } else if (actor >= self.partyCount() and self.enemy(actor - self.partyCount()).action_policy == .roc) {
-                self.rocDecision(actor);
-                if (self.active == null) return;
-            } else if (!party_actor and self.enemy(actor - self.partyCount()).action_policy == .attack) {
-                if (self.active != null) return;
-                if (!self.ordinaryEnemyDecision(actor)) return;
-                clock.remaining = 0;
-                clock.stage = .select;
-            } else if (actor < self.partyCount() and self.actions[actor] != null and self.actions[actor].? == .defend) {
-                self.acted[actor] = true;
-                clock.completed = true;
-                clock.remaining = 0;
-                clock.stage = .select;
-            } else if (actor < self.partyCount() and self.actions[actor] != null and self.actions[actor].? == .attack) {
-                if (self.content.world_art == null and !self.sourceRounds()) {
-                    // shortcut: serialize legacy party attacks until their source actor tracks are bound.
-                    if (self.active != null) return;
-                    const requested = self.actions[actor].?.attack;
-                    if (attack.queuedAttackTarget(self, requested)) |target| if (self.coordinatorLocked(self.partyCount() + target)) return;
-                    self.beginAttack(actor, requested, false, null);
-                    if (self.replay_exhausted or self.replay_unsupported != null or self.active == null) return;
-                    self.active.?.started_at = clock.elapsed -| 1;
-                } else if (!self.beginPartyStrike(actor, self.actions[actor].?.attack)) return;
-                self.acted[actor] = true;
-                clock.remaining = 0;
-                clock.stage = .select;
-            } else if (actor < self.partyCount() and self.actions[actor] != null and self.actions[actor].? == .item) {
-                switch (startMedicine(self, actor)) {
-                    .wait => return,
-                    .rejected => {
-                        self.acted[actor] = true;
-                        clock.completed = true;
-                        clock.stage = .select;
-                        clock.remaining = 0;
-                        return;
-                    },
-                    .started => {},
-                }
-                self.acted[actor] = true;
-                clock.stage = .item_wait;
-            } else if (actor < self.partyCount() and self.actions[actor] != null) {
-                // Spell / physical-rune / Unite actions now reach
-                // the same coordinator; each one keeps its own module rule
-                // and the shared Draws stream.
-                const action = self.actions[actor].?;
-                const queued_spell = if (action == .spell) dispatch.queuedSpell(self, actor, action.spell) orelse {
-                    self.replay_unsupported = .coordinator_action;
-                    return;
-                } else null;
-                const needs_enemy = switch (action) {
-                    .spell => !queued_spell.?.allies,
-                    .rune_attack => |target| self.canPhysicalRune(actor) and target < self.enemyCount(),
-                    .unite => |target| self.uniteBoundaryFor(actor) != null and target < self.enemyCount(),
-                    else => false,
-                };
-                if (needs_enemy and self.firstLiving(false) == null) {
-                    for (0..self.enemyCount()) |enemy| if (!self.enemyInactive(enemy)) return;
-                    for (0..self.partyCount() + self.enemyCount()) |index| if (self.coordinatorLocked(index)) return;
-                    if (action == .unite) {
-                        self.discardUnite(actor);
-                    }
-                    self.acted[actor] = true;
-                    clock.completed = true;
-                    clock.stage = .select;
-                    clock.remaining = 0;
-                    return;
-                }
-                switch (action) {
-                    .spell => |cast| switch (dispatch.startSpellAction(self, actor, cast)) {
-                        .started => {},
-                        .wait => return,
-                        .rejected => {
-                            clock.stage = .select;
-                            clock.remaining = 0;
-                            return;
-                        },
-                    },
-                    .rune_attack => |target| {
-                        if (!self.canPhysicalRune(actor) or target >= self.enemyCount()) {
-                            self.replay_unsupported = .coordinator_action;
-                            return;
-                        }
-                        switch (dispatch.startRuneAttack(self, actor, target)) {
-                            .started => {},
-                            .wait => return,
-                            .rejected => {
-                                clock.stage = .select;
-                                clock.remaining = 0;
-                                return;
-                            },
-                        }
-                    },
-                    .unite => |target| {
-                        if (self.uniteBoundaryFor(actor) == null or target >= self.enemyCount()) {
-                            self.replay_unsupported = .coordinator_action;
-                            return;
-                        }
-                        switch (self.startUniteAction(actor, target)) {
-                            .started => {},
-                            .wait => return,
-                            .rejected => {
-                                self.discardUnite(actor);
-                                self.acted[actor] = true;
-                                clock.completed = true;
-                                clock.stage = .select;
-                                clock.remaining = 0;
-                                return;
-                            },
-                        }
-                    },
-                    .assist => |owner| {
-                        if (owner >= self.partyCount() or !self.acted[owner]) {
-                            self.replay_unsupported = .coordinator_action;
-                            return;
-                        }
-                        self.acted[actor] = true;
-                        clock.completed = true;
-                        clock.stage = .select;
-                        clock.remaining = 0;
-                        return;
-                    },
-                    else => {
-                        self.replay_unsupported = .coordinator_action;
-                        return;
-                    },
-                }
-                // Unite selection installs its initializer for the next primary pass.
-                self.active.?.started_at = if (self.active.?.kind == .unite) clock.elapsed else clock.elapsed -| 1;
-                self.acted[actor] = true;
-                clock.remaining = 0;
-                clock.completed = !self.sourcePhysicalRuneOwner(actor);
-                clock.stage = .select;
-            } else {
-                self.replay_unsupported = .coordinator_action;
-                return;
-            }
-            clock.dispatch_count += 1;
-            clock.last_dispatched = actor;
-        },
+        .dispatch => dispatchCoordinatorActor(self, clock),
         .item_wait => {
             if (self.medicine_action.?.ticks + 1 == self.medicine_action.?.timing.target_start) {
                 clock.completed = true;

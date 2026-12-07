@@ -331,6 +331,221 @@ fn beginCommandRound(self: *State) void {
     self.phase = .resolving;
 }
 
+fn tickBattleMenu(self: *State, input: Input) void {
+    if (input.up) self.selection = (self.selection + 3) % 4;
+    if (input.down) self.selection = (self.selection + 1) % 4;
+    if (input.cancel) {
+        self.phase = .confirm_quit;
+        self.yes = false;
+    } else if (input.confirm) switch (self.selection) {
+        0 => advanceCommands(self, 0),
+        1 => {
+            self.actions = @splat(.defend);
+            self.released_enemies = self.canLetGo();
+            if (self.released_enemies) {
+                self.phase = .escaped;
+            } else if (self.canEscape()) {
+                self.acted = @splat(false);
+                self.phase = .resolving;
+                self.action_ticks = 0;
+                const first = self.firstLiving(true).?;
+                self.active = .{ .actor = first, .target = first, .kind = .escape };
+            } else self.phase = .run_refused;
+        },
+        2 => if (self.content.encounters[self.encounter].bribe_cost) |cost| {
+            self.actions = @splat(.defend);
+            if (self.canEscape() and self.progress.money >= cost) {
+                self.progress.money -= cost;
+                self.bribed_enemies = true;
+                self.phase = .escaped;
+            } else self.phase = .bribe_refused;
+        },
+        3 => if (self.canFreeWill()) {
+            self.chooseFreeWill();
+            self.command_menu.free_will = true;
+            self.phase = .confirm_round;
+            self.yes = true;
+        },
+        else => unreachable,
+    };
+}
+
+fn tickCommandPicker(self: *State, input: Input) void {
+    switch (self.picker.update(.{ .up = input.up, .down = input.down, .confirm = input.confirm, .cancel = input.cancel })) {
+        .none => {},
+        .cancelled => backToCommand(self, self.previousActor()),
+        .confirmed => |command| {
+            self.command_menu.rows[self.actor] = command;
+            switch (command) {
+                .attack => {
+                    self.selection = self.firstAttackTarget(self.actor).?;
+                    self.phase = .target;
+                },
+                .defend => self.queue(.defend),
+                .item => {
+                    self.selection = firstBattleItem(self, self.actor) orelse return;
+                    self.phase = .item;
+                },
+                .rune => {
+                    if (self.canPhysicalRune(self.actor)) {
+                        self.selection = self.firstLiving(false).? - self.partyCount();
+                        self.phase = .rune_target;
+                        return;
+                    }
+                    self.selection = 0;
+                    for (self.rune(self.actor).?.spells, 0..) |slot, tier| if (slot) |spell| if (self.canSelectSpell(spell)) {
+                        self.selection = tier;
+                        break;
+                    };
+                    self.phase = .spell;
+                },
+                .unite => {
+                    self.selection = self.firstLiving(false).? - self.partyCount();
+                    self.phase = .unite_target;
+                },
+            }
+        },
+    }
+}
+
+fn tickTargetSelection(self: *State, input: Input) void {
+    const party = self.phase == .item_target;
+    if (input.cancel) {
+        self.phase = if (party) .item else .command;
+        if (party) self.selection = self.item_slot;
+        return;
+    }
+    const unite_choice = self.phase == .unite_target and self.integration != null;
+    if (unite_choice and (input.left or input.right)) self.cycleUnite(self.actor, input.left);
+    if (input.up or (!unite_choice and input.left)) self.moveTarget(true);
+    if (input.down or (!unite_choice and input.right)) self.moveTarget(false);
+    if (input.confirm) {
+        if (party) {
+            self.queue(.{ .item = .{ .slot = self.item_slot, .target = self.selection, .id = self.progress.party.at(self.actor).inventory.slots[self.item_slot].?.id } });
+        } else if (self.phase == .unite_target) self.queue(.{ .unite = self.selection }) else if (self.phase == .rune_target) self.queue(.{ .rune_attack = self.selection }) else self.queue(.{ .attack = self.selection });
+    }
+}
+
+fn tickItemMenu(self: *State, input: Input) void {
+    if (input.cancel) {
+        self.phase = .command;
+        return;
+    }
+    const count = self.progress.party.at(self.actor).inventory.count();
+    const first = firstBattleItem(self, self.actor) orelse {
+        self.phase = .command;
+        return;
+    };
+    if (!self.canSelectItem(self.actor, self.selection)) self.selection = first;
+    if (input.up != input.down) {
+        const step = if (input.up) count - 1 else 1;
+        for (0..count) |_| {
+            self.selection = (self.selection + step) % count;
+            if (self.canSelectItem(self.actor, self.selection)) break;
+        }
+    }
+    if (input.confirm) {
+        const id = self.progress.party.at(self.actor).inventory.slots[self.selection].?.id;
+        const definition = self.rules.consumable(id) orelse return;
+        self.item_slot = self.selection;
+        if (definition.partyWide()) {
+            self.queue(.{ .item = .{ .slot = self.item_slot, .target = self.actor, .id = id } });
+        } else {
+            self.selection = self.actor;
+            self.phase = .item_target;
+        }
+    }
+}
+
+fn tickSpellMenu(self: *State, input: Input) void {
+    if (input.cancel) {
+        self.phase = .command;
+        return;
+    }
+    const owned = self.rune(self.actor) orelse return;
+    if (input.up) self.selection = (self.selection + 3) % 4;
+    if (input.down) self.selection = (self.selection + 1) % 4;
+    if (input.confirm) {
+        self.spell_slot = owned.spells[self.selection] orelse return;
+        const spell = self.content.systems.?.spells[self.spell_slot];
+        if (!self.canCast(self.actor, self.spell_slot)) return;
+        if (spell.group) self.queue(.{ .spell = .{ .index = self.spell_slot, .target = 0 } }) else {
+            self.selection = firstSpellTarget(self, spell) orelse return;
+            self.phase = .spell_target;
+        }
+    }
+}
+
+fn tickSpellTarget(self: *State, input: Input) void {
+    const spell = self.content.systems.?.spells[self.spell_slot];
+    const selected = if (self.canSelectTarget(self.selection)) self.selection else firstSpellTarget(self, spell);
+    if (input.cancel or selected == null) {
+        self.phase = .spell;
+        self.selection = self.spellTier(self.actor, self.spell_slot) orelse 0;
+        return;
+    }
+    if (self.selection != selected.?) {
+        self.selection = selected.?;
+        return;
+    }
+    const back = input.up or input.left;
+    const forward = input.down or input.right;
+    if (back != forward) self.moveTarget(back);
+    if (input.confirm) self.queue(.{ .spell = .{ .index = self.spell_slot, .target = self.selection } });
+}
+
+fn tickLootPhase(self: *State, input: Input) void {
+    switch (self.phase) {
+        .loot => {
+            if (input.up or input.left) self.selection = (self.selection + self.partyCount() - 1) % self.partyCount();
+            if (input.down or input.right) self.selection = (self.selection + 1) % self.partyCount();
+            if (input.cancel) {
+                self.phase = .confirm_leave_loot;
+                self.yes = false;
+            }
+            if (input.confirm) {
+                const inventory = &self.progress.party.at(self.selection).inventory;
+                if (inventory.count() < 9) {
+                    inventory.slots[inventory.count()] = self.dropped_item.?;
+                    self.drop_received = true;
+                    self.loot_recipient = self.selection;
+                    self.phase = .victory;
+                } else {
+                    self.actor = self.selection;
+                    self.selection = 0;
+                    self.phase = .loot_replace;
+                }
+            }
+        },
+        .loot_replace => {
+            if (input.up) self.selection = (self.selection + 8) % 9;
+            if (input.down) self.selection = (self.selection + 1) % 9;
+            if (input.cancel) {
+                self.phase = .loot;
+                self.selection = self.actor;
+            }
+            if (input.confirm and !self.itemEquipped(self.actor, self.selection)) {
+                self.item_slot = self.selection;
+                self.yes = false;
+                self.phase = .confirm_loot_replace;
+            }
+        },
+        .confirm_loot_replace, .confirm_leave_loot => {
+            const leaving = self.phase == .confirm_leave_loot;
+            if (input.up or input.down or input.left or input.right) self.yes = !self.yes;
+            if (input.cancel or (input.confirm and !self.yes)) self.phase = if (leaving) .loot else .loot_replace else if (input.confirm) {
+                if (leaving) self.loot_declined = true else {
+                    self.progress.party.at(self.actor).inventory.slots[self.item_slot] = self.dropped_item.?;
+                    self.drop_received = true;
+                    self.loot_recipient = self.actor;
+                }
+                self.phase = .victory;
+            }
+        },
+        else => unreachable,
+    }
+}
+
 pub fn tickCore(self: *State, input: Input) void {
     defer self.advanceStatusIcons();
     defer self.advanceEnemyIdle();
@@ -380,163 +595,12 @@ pub fn tickCore(self: *State, input: Input) void {
                 self.yes = false;
             }
         },
-        .battle_menu => {
-            if (input.up) self.selection = (self.selection + 3) % 4;
-            if (input.down) self.selection = (self.selection + 1) % 4;
-            if (input.cancel) {
-                self.phase = .confirm_quit;
-                self.yes = false;
-            } else if (input.confirm) switch (self.selection) {
-                0 => advanceCommands(self, 0),
-                1 => {
-                    self.actions = @splat(.defend);
-                    self.released_enemies = self.canLetGo();
-                    if (self.released_enemies) {
-                        self.phase = .escaped;
-                    } else {
-                        if (self.canEscape()) {
-                            self.acted = @splat(false);
-                            self.phase = .resolving;
-                            self.action_ticks = 0;
-                            const first = self.firstLiving(true).?;
-                            self.active = .{ .actor = first, .target = first, .kind = .escape };
-                        } else self.phase = .run_refused;
-                    }
-                },
-                2 => if (self.content.encounters[self.encounter].bribe_cost) |cost| {
-                    self.actions = @splat(.defend);
-                    if (self.canEscape() and self.progress.money >= cost) {
-                        self.progress.money -= cost;
-                        self.bribed_enemies = true;
-                        self.phase = .escaped;
-                    } else self.phase = .bribe_refused;
-                },
-                3 => if (self.canFreeWill()) {
-                    self.chooseFreeWill();
-                    self.command_menu.free_will = true;
-                    self.phase = .confirm_round;
-                    self.yes = true;
-                },
-                else => unreachable,
-            };
-        },
-        .command => switch (self.picker.update(.{ .up = input.up, .down = input.down, .confirm = input.confirm, .cancel = input.cancel })) {
-            .none => {},
-            .cancelled => backToCommand(self, self.previousActor()),
-            .confirmed => |command| {
-                self.command_menu.rows[self.actor] = command;
-                switch (command) {
-                    .attack => {
-                        self.selection = self.firstAttackTarget(self.actor).?;
-                        self.phase = .target;
-                    },
-                    .defend => self.queue(.defend),
-                    .item => {
-                        self.selection = firstBattleItem(self, self.actor) orelse return;
-                        self.phase = .item;
-                    },
-                    .rune => {
-                        if (self.canPhysicalRune(self.actor)) {
-                            self.selection = self.firstLiving(false).? - self.partyCount();
-                            self.phase = .rune_target;
-                            return;
-                        }
-                        self.selection = 0;
-                        for (self.rune(self.actor).?.spells, 0..) |slot, tier| if (slot) |spell| if (self.canSelectSpell(spell)) {
-                            self.selection = tier;
-                            break;
-                        };
-                        self.phase = .spell;
-                    },
-                    .unite => {
-                        self.selection = self.firstLiving(false).? - self.partyCount();
-                        self.phase = .unite_target;
-                    },
-                }
-            },
-        },
-        .target, .item_target, .unite_target, .rune_target => {
-            const party = self.phase == .item_target;
-            if (input.cancel) {
-                self.phase = if (party) .item else .command;
-                if (party) self.selection = self.item_slot;
-                return;
-            }
-            const unite_choice = self.phase == .unite_target and self.integration != null;
-            if (unite_choice and (input.left or input.right)) self.cycleUnite(self.actor, input.left);
-            if (input.up or (!unite_choice and input.left)) self.moveTarget(true);
-            if (input.down or (!unite_choice and input.right)) self.moveTarget(false);
-            if (input.confirm) {
-                if (party) {
-                    self.queue(.{ .item = .{ .slot = self.item_slot, .target = self.selection, .id = self.progress.party.at(self.actor).inventory.slots[self.item_slot].?.id } });
-                } else if (self.phase == .unite_target) self.queue(.{ .unite = self.selection }) else if (self.phase == .rune_target) self.queue(.{ .rune_attack = self.selection }) else self.queue(.{ .attack = self.selection });
-            }
-        },
-        .item => {
-            if (input.cancel) {
-                self.phase = .command;
-                return;
-            }
-            const count = self.progress.party.at(self.actor).inventory.count();
-            const first = firstBattleItem(self, self.actor) orelse {
-                self.phase = .command;
-                return;
-            };
-            if (!self.canSelectItem(self.actor, self.selection)) self.selection = first;
-            if (input.up != input.down) {
-                const step = if (input.up) count - 1 else 1;
-                for (0..count) |_| {
-                    self.selection = (self.selection + step) % count;
-                    if (self.canSelectItem(self.actor, self.selection)) break;
-                }
-            }
-            if (input.confirm) {
-                const id = self.progress.party.at(self.actor).inventory.slots[self.selection].?.id;
-                const definition = self.rules.consumable(id) orelse return;
-                self.item_slot = self.selection;
-                if (definition.partyWide()) {
-                    self.queue(.{ .item = .{ .slot = self.item_slot, .target = self.actor, .id = id } });
-                } else {
-                    self.selection = self.actor;
-                    self.phase = .item_target;
-                }
-            }
-        },
-        .spell => {
-            if (input.cancel) {
-                self.phase = .command;
-                return;
-            }
-            const owned = self.rune(self.actor) orelse return;
-            if (input.up) self.selection = (self.selection + 3) % 4;
-            if (input.down) self.selection = (self.selection + 1) % 4;
-            if (input.confirm) {
-                self.spell_slot = owned.spells[self.selection] orelse return;
-                const spell = self.content.systems.?.spells[self.spell_slot];
-                if (!self.canCast(self.actor, self.spell_slot)) return;
-                if (spell.group) self.queue(.{ .spell = .{ .index = self.spell_slot, .target = 0 } }) else {
-                    self.selection = firstSpellTarget(self, spell) orelse return;
-                    self.phase = .spell_target;
-                }
-            }
-        },
-        .spell_target => {
-            const spell = self.content.systems.?.spells[self.spell_slot];
-            const selected = if (self.canSelectTarget(self.selection)) self.selection else firstSpellTarget(self, spell);
-            if (input.cancel or selected == null) {
-                self.phase = .spell;
-                self.selection = self.spellTier(self.actor, self.spell_slot) orelse 0;
-                return;
-            }
-            if (self.selection != selected.?) {
-                self.selection = selected.?;
-                return;
-            }
-            const back = input.up or input.left;
-            const forward = input.down or input.right;
-            if (back != forward) self.moveTarget(back);
-            if (input.confirm) self.queue(.{ .spell = .{ .index = self.spell_slot, .target = self.selection } });
-        },
+        .battle_menu => tickBattleMenu(self, input),
+        .command => tickCommandPicker(self, input),
+        .target, .item_target, .unite_target, .rune_target => tickTargetSelection(self, input),
+        .item => tickItemMenu(self, input),
+        .spell => tickSpellMenu(self, input),
+        .spell_target => tickSpellTarget(self, input),
         .escaped => {
             if (input.confirm) self.phase = .complete;
         },
@@ -549,52 +613,7 @@ pub fn tickCore(self: *State, input: Input) void {
             } else if (input.left or input.right or input.up or input.down) self.yes = !self.yes;
         },
         .resolving => self.resolveTick(),
-        .loot => {
-            if (input.up or input.left) self.selection = (self.selection + self.partyCount() - 1) % self.partyCount();
-            if (input.down or input.right) self.selection = (self.selection + 1) % self.partyCount();
-            if (input.cancel) {
-                self.phase = .confirm_leave_loot;
-                self.yes = false;
-            }
-            if (input.confirm) {
-                const inventory = &self.progress.party.at(self.selection).inventory;
-                if (inventory.count() < 9) {
-                    inventory.slots[inventory.count()] = self.dropped_item.?;
-                    self.drop_received = true;
-                    self.loot_recipient = self.selection;
-                    self.phase = .victory;
-                } else {
-                    self.actor = self.selection;
-                    self.selection = 0;
-                    self.phase = .loot_replace;
-                }
-            }
-        },
-        .loot_replace => {
-            if (input.up) self.selection = (self.selection + 8) % 9;
-            if (input.down) self.selection = (self.selection + 1) % 9;
-            if (input.cancel) {
-                self.phase = .loot;
-                self.selection = self.actor;
-            }
-            if (input.confirm and !self.itemEquipped(self.actor, self.selection)) {
-                self.item_slot = self.selection;
-                self.yes = false;
-                self.phase = .confirm_loot_replace;
-            }
-        },
-        .confirm_loot_replace, .confirm_leave_loot => {
-            const leaving = self.phase == .confirm_leave_loot;
-            if (input.up or input.down or input.left or input.right) self.yes = !self.yes;
-            if (input.cancel or (input.confirm and !self.yes)) self.phase = if (leaving) .loot else .loot_replace else if (input.confirm) {
-                if (leaving) self.loot_declined = true else {
-                    self.progress.party.at(self.actor).inventory.slots[self.item_slot] = self.dropped_item.?;
-                    self.drop_received = true;
-                    self.loot_recipient = self.actor;
-                }
-                self.phase = .victory;
-            }
-        },
+        .loot, .loot_replace, .confirm_loot_replace, .confirm_leave_loot => tickLootPhase(self, input),
         .victory => if (input.confirm) {
             if (!self.rewardReady()) {
                 self.phase = .loot;
