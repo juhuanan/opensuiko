@@ -129,6 +129,260 @@ pub const Bundle = struct {
         return loadWithFormat(backing, io, directory, diagnostic, .native_only);
     }
 
+    fn readAudioManifest(
+        comptime format: ArtifactFormat,
+        directory: std.Io.Dir,
+        io: std.Io,
+        allocator_in: std.mem.Allocator,
+        path: []const u8,
+        max_bytes: usize,
+    ) ![]u8 {
+        return switch (format) {
+            .native_only => audio_route.readNativeManifest(directory, io, allocator_in, path, max_bytes),
+            .legacy_allowed => audio_route.readManifest(directory, io, allocator_in, path, max_bytes),
+        };
+    }
+
+    fn validateRequiredBattleSounds(
+        backing: std.mem.Allocator,
+        content_allocator: std.mem.Allocator,
+        io: std.Io,
+        directory: std.Io.Dir,
+        combat_value: battle.Content,
+        diagnostic: *Diagnostic,
+        comptime format: ArtifactFormat,
+    ) !void {
+        if (combat_value.required_sound_cues.len == 0) return;
+        const sound_path = audio_route.SoundContent.manifest_path;
+        const bytes = readAudioManifest(format, directory, io, content_allocator, sound_path, audio_route.SoundContent.max_bytes) catch |err| return diagnostic.record(sound_path, err);
+        const sounds = audio_route.loadSounds(content_allocator, bytes) catch |err| return diagnostic.record(sound_path, err);
+        for (combat_value.required_sound_cues) |id| {
+            const index = sounds.value.cueIndex(id) orelse return diagnostic.record(sound_path, error.MissingBattleSoundCue);
+            const cue = sounds.value.cues[index];
+            const path = try std.fs.path.join(content_allocator, &.{ "audio/sfx", cue.path });
+            const wave = try read(backing, io, directory, path, @as(usize, cue.frames) * 4 + 44, diagnostic);
+            defer backing.free(wave);
+            if (!cue.matches(wave)) return diagnostic.record(path, error.BattleSoundResourceMismatch);
+        }
+    }
+
+    fn validateRoomBattleBindings(
+        backing: std.mem.Allocator,
+        content_allocator: std.mem.Allocator,
+        io: std.Io,
+        directory: std.Io.Dir,
+        file_path: []const u8,
+        rooms: *const BattleRooms,
+        package_value: field.Package,
+        combat_value: battle.Content,
+        shared_items_value: shared_catalogue.Packet,
+        ui: ?ui_font.Font,
+        ui_path: []const u8,
+        diagnostic: *Diagnostic,
+        comptime format: ArtifactFormat,
+    ) !void {
+        if (rooms.opening_route) |route| for (route.initial_party) |id| {
+            if (combat_value.partyProfile(id) == null)
+                return diagnostic.record(file_path, error.UnknownOpeningPartyMember);
+        };
+        var sounds: ?audio_route.SoundContent = null;
+        var field_audio_checked = false;
+        var has_headquarters_audio = false;
+        var has_founding_audio = false;
+        var has_infiltration_audio = false;
+        var has_mansion_audio = false;
+        var has_wheel_audio = false;
+        for (rooms.bindings) |binding| {
+            for (binding.content.programs) |program| for (program.commands) |command| {
+                if (command.kind == .field_music and !field_audio_checked) {
+                    const manifest = audio_route.FieldContent.manifest_path;
+                    const raw = readAudioManifest(format, directory, io, content_allocator, manifest, 4096) catch |err| return diagnostic.record(manifest, err);
+                    const packet = audio_route.loadField(content_allocator, raw) catch |err| return diagnostic.record(manifest, err);
+                    has_headquarters_audio = packet.value.get(.headquarters) != null;
+                    has_founding_audio = packet.value.get(.founding) != null;
+                    has_infiltration_audio = packet.value.get(.infiltration) != null;
+                    has_mansion_audio = packet.value.get(.mansion) != null;
+                    has_wheel_audio = packet.value.get(.wheel) != null;
+                    for (packet.value.tracks) |track| {
+                        const path = try std.fs.path.join(content_allocator, &.{ "audio", track.path });
+                        const wave = try read(backing, io, directory, path, @as(usize, track.frames) * 4 + 44, diagnostic);
+                        defer backing.free(wave);
+                        if (!track.matches(wave)) return diagnostic.record(path, error.FieldAudioResourceMismatch);
+                    }
+                    field_audio_checked = true;
+                }
+                if (command.kind == .field_music and command.music == .headquarters and !has_headquarters_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
+                if (command.kind == .field_music and command.music == .founding and !has_founding_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
+                if (command.kind == .field_music and command.music == .infiltration and !has_infiltration_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
+                if (command.kind == .field_music and command.music == .wheel and !has_wheel_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
+                if (command.kind == .field_music and command.music == .mansion and !has_mansion_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
+                if (command.kind == .auto_route and command.value != 255) journey.travel.validateContent(package_value, binding, program) catch |err| return diagnostic.record(file_path, err);
+                if (command.kind == .battle and !isSpecialBattleId(command.battle.?) and journey_battle.encounterIndex(combat_value, command.battle.?) == null)
+                    return diagnostic.record(file_path, error.UnknownEncounter);
+                const implicit_window = command.kind == .open_box or command.kind == .open_fixed_box;
+                if (command.kind == .play_sound or implicit_window) {
+                    const sound_manifest = audio_route.SoundContent.manifest_path;
+                    if (sounds == null) {
+                        const raw = readAudioManifest(format, directory, io, content_allocator, sound_manifest, audio_route.SoundContent.max_bytes) catch |err| return diagnostic.record(sound_manifest, err);
+                        sounds = (audio_route.loadSounds(content_allocator, raw) catch |err| return diagnostic.record(sound_manifest, err)).value;
+                    }
+                    if (sounds.?.cueIndex(if (implicit_window) audio_route.SoundContent.window_open else command.cue.?) == null)
+                        return diagnostic.record(sound_manifest, error.MissingFieldSoundCue);
+                }
+                if (command.kind == .party_load or command.kind == .advance_character) {
+                    if (combat_value.partyProfile(command.character.?) == null) return diagnostic.record(file_path, error.UnknownFieldEventPartyMember);
+                    if (combat_value.systems == null) return diagnostic.record(file_path, error.InvalidSystems);
+                }
+                if (command.kind == .rune_grant) {
+                    const profile = combat_value.partyProfile(command.character.?) orelse return diagnostic.record(file_path, error.UnknownRuneRecipient);
+                    const rules = combat_value.systems orelse return diagnostic.record(file_path, error.UnknownStoryRune);
+                    const rune = rules.runeIndex(command.rune.?) orelse return diagnostic.record(file_path, error.UnknownStoryRune);
+                    if (!rules.runes[rune].allows(profile.id)) return diagnostic.record(file_path, error.IncompatibleRune);
+                    if (profile.rune_locked and (profile.rune == null or !std.mem.eql(u8, profile.rune.?, command.rune.?)))
+                        return diagnostic.record(file_path, error.RuneLocked);
+                }
+                if (command.kind == .inventory_edit) {
+                    if (combat_value.partyProfile(command.character.?) == null) return diagnostic.record(file_path, error.UnknownItemRecipient);
+                    const edit = command.inventory.?;
+                    for ([_]?[]const u8{ edit.give, edit.take }) |name| if (name) |id| {
+                        if (std.meta.stringToEnum(field.items.Id, id) == null) return diagnostic.record(file_path, error.UnknownStoryItem);
+                    };
+                }
+                if (command.kind == .warehouse_deposit and combat_value.partyProfile(command.character.?) == null)
+                    return diagnostic.record(file_path, error.UnknownItemRecipient);
+                if (command.kind == .shared_inventory_edit) {
+                    const edit = command.inventory.?;
+                    for ([_]?[]const u8{ edit.give, edit.take }) |name| if (name) |id| {
+                        _ = shared_catalogue.sharedKey(shared_items_value, id) catch |err| return diagnostic.record(file_path, err);
+                    };
+                }
+            };
+            if (binding.dialogue.anchors.len != 0 or binding.dialogue.texts.len != 0) {
+                const font = ui orelse return diagnostic.record(ui_path, error.MissingUiFont);
+                for (binding.dialogue.texts) |entry| for (entry.tokens) |token| {
+                    const text = if (token.kind == .player_name) name: {
+                        const hero = combat_value.partyProfile("hero") orelse return diagnostic.record(file_path, error.MissingSourcePartyIdentity);
+                        break :name hero.name;
+                    } else token.text orelse continue;
+                    var chars = (std.unicode.Utf8View.init(text) catch return diagnostic.record(ui_path, error.MissingOpeningGlyph)).iterator();
+                    while (chars.nextCodepointSlice()) |ch| if (font.fieldGlyph(ch) == null) return diagnostic.record(ui_path, error.MissingOpeningGlyph);
+                };
+            }
+        }
+    }
+
+    fn loadDicePresentation(
+        backing: std.mem.Allocator,
+        content_allocator: std.mem.Allocator,
+        io: std.Io,
+        directory: std.Io.Dir,
+        needs_dice_model: bool,
+        diagnostic: *Diagnostic,
+        comptime format: ArtifactFormat,
+    ) !?*const dice_presentation.Packet {
+        if (!needs_dice_model) return null;
+        const dice_file = try readOptionalArtifact(content_allocator, io, directory, "dice/presentation", 128 * 1024, diagnostic, format);
+        if (dice_file == null) {
+            const audio_path = audio_route.DiceContent.manifest_path;
+            if (readAudioManifest(format, directory, io, content_allocator, audio_path, 4096)) |raw| {
+                content_allocator.free(raw);
+                return diagnostic.record(format.missingPath("dice/presentation"), error.MissingDicePresentation);
+            } else |err| {
+                if (err != error.FileNotFound) return diagnostic.record(audio_path, err);
+            }
+            return null;
+        }
+        const file = dice_file.?;
+        const sound_path = audio_route.SoundContent.manifest_path;
+        const sound_bytes = readAudioManifest(format, directory, io, content_allocator, sound_path, audio_route.SoundContent.max_bytes) catch |err| return diagnostic.record(sound_path, err);
+        const sounds = audio_route.loadSounds(content_allocator, sound_bytes) catch |err| return diagnostic.record(sound_path, err);
+        for ([_]u16{ audio_route.SoundContent.dice_box_open, audio_route.SoundContent.dice_win, audio_route.SoundContent.dice_landing }) |id| {
+            const index = sounds.value.cueIndex(id) orelse return diagnostic.record(sound_path, error.MissingDiceSoundCue);
+            const cue = sounds.value.cues[index];
+            const bank: u8 = if (id == audio_route.SoundContent.dice_landing) 2 else 0;
+            if (cue.bank != bank) return diagnostic.record(sound_path, error.InvalidDiceSoundBank);
+            const cue_path = try std.fs.path.join(content_allocator, &.{ "audio/sfx", cue.path });
+            const cue_wave = try read(backing, io, directory, cue_path, @as(usize, cue.frames) * 4 + 44, diagnostic);
+            defer backing.free(cue_wave);
+            if (!cue.matches(cue_wave)) return diagnostic.record(cue_path, error.DiceAudioResourceMismatch);
+        }
+        const dice_audio_path = audio_route.DiceContent.manifest_path;
+        const audio_bytes = readAudioManifest(format, directory, io, content_allocator, dice_audio_path, 4096) catch |err| return diagnostic.record(dice_audio_path, err);
+        const audio_packet = audio_route.loadDice(content_allocator, audio_bytes) catch |err| return diagnostic.record(audio_route.DiceContent.manifest_path, err);
+        for (audio_packet.value.tracks) |track| {
+            const audio_path = try std.fs.path.join(content_allocator, &.{ "audio", track.path });
+            const wave = try read(backing, io, directory, audio_path, @as(usize, track.frames) * 4 + 44, diagnostic);
+            defer backing.free(wave);
+            if (!track.matches(wave)) return diagnostic.record(audio_path, error.DiceAudioResourceMismatch);
+        }
+        const parsed = dice_presentation.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err);
+        const model_packet = try content_allocator.create(dice_presentation.Packet);
+        model_packet.* = parsed.value;
+        return model_packet;
+    }
+
+    fn loadCrossingTravel(
+        backing: std.mem.Allocator,
+        content_allocator: std.mem.Allocator,
+        io: std.Io,
+        directory: std.Io.Dir,
+        package_value: field.Package,
+        diagnostic: *Diagnostic,
+        comptime format: ArtifactFormat,
+    ) !struct { crossing_art: ?*world_view.Data = null, boat_data: ?*journey.travel.BoatData = null } {
+        if (package_value.roomIndex(journey.travel.source.world_room) == null) return .{};
+        try journey.travel.validatePackage(package_value);
+        const file = try readArtifact(content_allocator, io, directory, "travel/crossing", 1024 * 1024, diagnostic, format);
+        const parsed = world_view.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err);
+        if (!parsed.value.isCrossing()) return diagnostic.record(file.path, error.InvalidWorldArt);
+        const png = try read(backing, io, directory, parsed.value.atlas, 4 * 1024 * 1024, diagnostic);
+        defer backing.free(png);
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(png, &digest, .{});
+        const hex = std.fmt.bytesToHex(digest, .lower);
+        if (!std.mem.eql(u8, &hex, parsed.value.atlas_sha256.?)) return diagnostic.record(parsed.value.atlas, error.CrossingArtMismatch);
+        const crossing_art = try content_allocator.create(world_view.Data);
+        crossing_art.* = parsed.value;
+        const water = try journey.travel.loadBoatData(content_allocator, journey.travel.boat_zon);
+        const boat_data = try content_allocator.create(journey.travel.BoatData);
+        boat_data.* = water.value;
+        return .{ .crossing_art = crossing_art, .boat_data = boat_data };
+    }
+
+    fn loadDuelPresentation(
+        backing: std.mem.Allocator,
+        content_allocator: std.mem.Allocator,
+        io: std.Io,
+        directory: std.Io.Dir,
+        ui: ?ui_font.Font,
+        ui_path: []const u8,
+        diagnostic: *Diagnostic,
+        comptime format: ArtifactFormat,
+    ) !?duel_presentation.Packet {
+        const file = (try readOptionalArtifact(content_allocator, io, directory, "duel/presentation", 2 * 1024 * 1024, diagnostic, format)) orelse return null;
+        const parsed = zon_load.parseWire(duel_presentation.Packet, content_allocator, file.bytes, .{}) catch |err| return diagnostic.record(file.path, err);
+        const value = parsed.value;
+        const rules = try journey.duel.load(backing, journey.duel.content_zon);
+        defer rules.deinit();
+        value.validate(rules.value) catch |err| return diagnostic.record(file.path, err);
+        if (ui) |font| for (rules.value.duels) |match| {
+            for (match.cues) |row| for (row) |cue| {
+                for (cue) |byte| if (byte != '\n' and font.glyph(byte) == null)
+                    return diagnostic.record(ui_path, error.MissingDuelGlyph);
+            };
+            for (match.fighters) |fighter| for (fighter.name) |byte| {
+                if (font.glyph(byte) == null) return diagnostic.record(ui_path, error.MissingDuelGlyph);
+            };
+        };
+        const png = try read(backing, io, directory, duel_presentation.atlas_path, 16 * 1024 * 1024, diagnostic);
+        defer backing.free(png);
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(png, &digest, .{});
+        const hex = std.fmt.bytesToHex(digest, .lower);
+        if (!std.mem.eql(u8, &hex, value.atlas_sha256)) return diagnostic.record(duel_presentation.atlas_path, error.DuelAtlasMismatch);
+        return value;
+    }
+
     fn loadWithFormat(backing: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic, comptime format: ArtifactFormat) !Bundle {
         diagnostic.* = .{};
         // Keep allocator handles stable even when the returned bundle moves.
@@ -139,10 +393,6 @@ pub const Bundle = struct {
             backing.destroy(arena);
         }
         const content_allocator = arena.allocator();
-        const readAudioManifest = switch (format) {
-            .native_only => audio_route.readNativeManifest,
-            .legacy_allowed => audio_route.readManifest,
-        };
         const package = room: {
             const file = try readArtifact(backing, io, directory, "room", field.Package.max_file_size, diagnostic, format);
             defer backing.free(file.bytes);
@@ -155,7 +405,7 @@ pub const Bundle = struct {
         if (format == .native_only and !std.mem.eql(u8, data.value.battle, combat_file.path)) return diagnostic.record(journey_file.path, error.InvalidJourney);
         const canonical = std.mem.eql(u8, data.value.schema, journey.Data.canonical_schema);
         const region_path = audio_route.RegionBgmContent.manifest_path;
-        const region_bytes = readAudioManifest(directory, io, content_allocator, region_path, audio_route.RegionBgmContent.max_bytes) catch |err| switch (err) {
+        const region_bytes = readAudioManifest(format, directory, io, content_allocator, region_path, audio_route.RegionBgmContent.max_bytes) catch |err| switch (err) {
             error.FileNotFound => null,
             else => return diagnostic.record(region_path, err),
         };
@@ -195,19 +445,7 @@ pub const Bundle = struct {
             unite_actors = try content_allocator.create(battle.actor_host.Bundle);
             unite_actors.?.* = parsed.value;
         }
-        if (combat.value.required_sound_cues.len != 0) {
-            const sound_path = audio_route.SoundContent.manifest_path;
-            const bytes = readAudioManifest(directory, io, content_allocator, sound_path, audio_route.SoundContent.max_bytes) catch |err| return diagnostic.record(sound_path, err);
-            const sounds = audio_route.loadSounds(content_allocator, bytes) catch |err| return diagnostic.record(sound_path, err);
-            for (combat.value.required_sound_cues) |id| {
-                const index = sounds.value.cueIndex(id) orelse return diagnostic.record(sound_path, error.MissingBattleSoundCue);
-                const cue = sounds.value.cues[index];
-                const path = try std.fs.path.join(content_allocator, &.{ "audio/sfx", cue.path });
-                const wave = try read(backing, io, directory, path, @as(usize, cue.frames) * 4 + 44, diagnostic);
-                defer backing.free(wave);
-                if (!cue.matches(wave)) return diagnostic.record(path, error.BattleSoundResourceMismatch);
-            }
-        }
+        try validateRequiredBattleSounds(backing, content_allocator, io, directory, combat.value, diagnostic, format);
         const event_file: ?Artifact = if (canonical)
             try readArtifact(backing, io, directory, "battle/field_events", BattleRooms.max_bytes, diagnostic, format)
         else
@@ -216,94 +454,7 @@ pub const Bundle = struct {
             defer backing.free(file.bytes);
             const rooms = BattleRooms.openWithScratch(content_allocator, backing, file.bytes, package.value) catch |err| return diagnostic.record(file.path, err);
             field_locale = localization.load(content_allocator, backing, io, directory, file.bytes, rooms, &ui) catch |err| return diagnostic.record(localization.Locale.path, err);
-            if (rooms.opening_route) |route| for (route.initial_party) |id| {
-                if (combat.value.partyProfile(id) == null)
-                    return diagnostic.record(file.path, error.UnknownOpeningPartyMember);
-            };
-            var sounds: ?audio_route.SoundContent = null;
-            var field_audio_checked = false;
-            var has_headquarters_audio = false;
-            var has_founding_audio = false;
-            var has_infiltration_audio = false;
-            var has_mansion_audio = false;
-            var has_wheel_audio = false;
-            for (rooms.bindings) |binding| {
-                for (binding.content.programs) |program| for (program.commands) |command| {
-                    if (command.kind == .field_music and !field_audio_checked) {
-                        const manifest = audio_route.FieldContent.manifest_path;
-                        const raw = readAudioManifest(directory, io, content_allocator, manifest, 4096) catch |err| return diagnostic.record(manifest, err);
-                        const packet = audio_route.loadField(content_allocator, raw) catch |err| return diagnostic.record(manifest, err);
-                        has_headquarters_audio = packet.value.get(.headquarters) != null;
-                        has_founding_audio = packet.value.get(.founding) != null;
-                        has_infiltration_audio = packet.value.get(.infiltration) != null;
-                        has_mansion_audio = packet.value.get(.mansion) != null;
-                        has_wheel_audio = packet.value.get(.wheel) != null;
-                        for (packet.value.tracks) |track| {
-                            const path = try std.fs.path.join(content_allocator, &.{ "audio", track.path });
-                            const wave = try read(backing, io, directory, path, @as(usize, track.frames) * 4 + 44, diagnostic);
-                            defer backing.free(wave);
-                            if (!track.matches(wave)) return diagnostic.record(path, error.FieldAudioResourceMismatch);
-                        }
-                        field_audio_checked = true;
-                    }
-                    if (command.kind == .field_music and command.music == .headquarters and !has_headquarters_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
-                    if (command.kind == .field_music and command.music == .founding and !has_founding_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
-                    if (command.kind == .field_music and command.music == .infiltration and !has_infiltration_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
-                    if (command.kind == .field_music and command.music == .wheel and !has_wheel_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
-                    if (command.kind == .field_music and command.music == .mansion and !has_mansion_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
-                    if (command.kind == .auto_route and command.value != 255) journey.travel.validateContent(package.value, binding, program) catch |err| return diagnostic.record(file.path, err);
-                    if (command.kind == .battle and !isSpecialBattleId(command.battle.?) and journey_battle.encounterIndex(combat.value, command.battle.?) == null)
-                        return diagnostic.record(file.path, error.UnknownEncounter);
-                    const implicit_window = command.kind == .open_box or command.kind == .open_fixed_box;
-                    if (command.kind == .play_sound or implicit_window) {
-                        const sound_manifest = audio_route.SoundContent.manifest_path;
-                        if (sounds == null) {
-                            const raw = readAudioManifest(directory, io, content_allocator, sound_manifest, audio_route.SoundContent.max_bytes) catch |err| return diagnostic.record(sound_manifest, err);
-                            sounds = (audio_route.loadSounds(content_allocator, raw) catch |err| return diagnostic.record(sound_manifest, err)).value;
-                        }
-                        if (sounds.?.cueIndex(if (implicit_window) audio_route.SoundContent.window_open else command.cue.?) == null)
-                            return diagnostic.record(sound_manifest, error.MissingFieldSoundCue);
-                    }
-                    if (command.kind == .party_load or command.kind == .advance_character) {
-                        if (combat.value.partyProfile(command.character.?) == null) return diagnostic.record(file.path, error.UnknownFieldEventPartyMember);
-                        if (combat.value.systems == null) return diagnostic.record(file.path, error.InvalidSystems);
-                    }
-                    if (command.kind == .rune_grant) {
-                        const profile = combat.value.partyProfile(command.character.?) orelse return diagnostic.record(file.path, error.UnknownRuneRecipient);
-                        const rules = combat.value.systems orelse return diagnostic.record(file.path, error.UnknownStoryRune);
-                        const rune = rules.runeIndex(command.rune.?) orelse return diagnostic.record(file.path, error.UnknownStoryRune);
-                        if (!rules.runes[rune].allows(profile.id)) return diagnostic.record(file.path, error.IncompatibleRune);
-                        if (profile.rune_locked and (profile.rune == null or !std.mem.eql(u8, profile.rune.?, command.rune.?)))
-                            return diagnostic.record(file.path, error.RuneLocked);
-                    }
-                    if (command.kind == .inventory_edit) {
-                        if (combat.value.partyProfile(command.character.?) == null) return diagnostic.record(file.path, error.UnknownItemRecipient);
-                        const edit = command.inventory.?;
-                        for ([_]?[]const u8{ edit.give, edit.take }) |name| if (name) |id| {
-                            if (std.meta.stringToEnum(field.items.Id, id) == null) return diagnostic.record(file.path, error.UnknownStoryItem);
-                        };
-                    }
-                    if (command.kind == .warehouse_deposit and combat.value.partyProfile(command.character.?) == null)
-                        return diagnostic.record(file.path, error.UnknownItemRecipient);
-                    if (command.kind == .shared_inventory_edit) {
-                        const edit = command.inventory.?;
-                        for ([_]?[]const u8{ edit.give, edit.take }) |name| if (name) |id| {
-                            _ = shared_catalogue.sharedKey(shared_items.value, id) catch |err| return diagnostic.record(file.path, err);
-                        };
-                    }
-                };
-                if (binding.dialogue.anchors.len != 0 or binding.dialogue.texts.len != 0) {
-                    const font = ui orelse return diagnostic.record(ui_path, error.MissingUiFont);
-                    for (binding.dialogue.texts) |entry| for (entry.tokens) |token| {
-                        const text = if (token.kind == .player_name) name: {
-                            const hero = combat.value.partyProfile("hero") orelse return diagnostic.record(file.path, error.MissingSourcePartyIdentity);
-                            break :name hero.name;
-                        } else token.text orelse continue;
-                        var chars = (std.unicode.Utf8View.init(text) catch return diagnostic.record(ui_path, error.MissingOpeningGlyph)).iterator();
-                        while (chars.nextCodepointSlice()) |ch| if (font.fieldGlyph(ch) == null) return diagnostic.record(ui_path, error.MissingOpeningGlyph);
-                    };
-                }
-            }
+            try validateRoomBattleBindings(backing, content_allocator, io, directory, file.path, rooms, package.value, combat.value, shared_items.value, ui, ui_path, diagnostic, format);
             break :rooms rooms;
         } else null;
         var dice_host: ?*optional_games.Host = null;
@@ -330,91 +481,9 @@ pub const Bundle = struct {
                 }
             };
         }
-        var dice_model: ?*const dice_presentation.Packet = null;
-        const dice_file = if (needs_dice_model)
-            try readOptionalArtifact(content_allocator, io, directory, "dice/presentation", 128 * 1024, diagnostic, format)
-        else
-            null;
-        if (needs_dice_model and dice_file == null) {
-            const audio_path = audio_route.DiceContent.manifest_path;
-            if (readAudioManifest(directory, io, content_allocator, audio_path, 4096)) |raw| {
-                content_allocator.free(raw);
-                return diagnostic.record(format.missingPath("dice/presentation"), error.MissingDicePresentation);
-            } else |err| {
-                if (err != error.FileNotFound) return diagnostic.record(audio_path, err);
-            }
-        }
-        if (dice_file) |file| {
-            const sound_path = audio_route.SoundContent.manifest_path;
-            const sound_bytes = readAudioManifest(directory, io, content_allocator, sound_path, audio_route.SoundContent.max_bytes) catch |err| return diagnostic.record(sound_path, err);
-            const sounds = audio_route.loadSounds(content_allocator, sound_bytes) catch |err| return diagnostic.record(sound_path, err);
-            for ([_]u16{ audio_route.SoundContent.dice_box_open, audio_route.SoundContent.dice_win, audio_route.SoundContent.dice_landing }) |id| {
-                const index = sounds.value.cueIndex(id) orelse return diagnostic.record(sound_path, error.MissingDiceSoundCue);
-                const cue = sounds.value.cues[index];
-                const bank: u8 = if (id == audio_route.SoundContent.dice_landing) 2 else 0;
-                if (cue.bank != bank) return diagnostic.record(sound_path, error.InvalidDiceSoundBank);
-                const cue_path = try std.fs.path.join(content_allocator, &.{ "audio/sfx", cue.path });
-                const cue_wave = try read(backing, io, directory, cue_path, @as(usize, cue.frames) * 4 + 44, diagnostic);
-                defer backing.free(cue_wave);
-                if (!cue.matches(cue_wave)) return diagnostic.record(cue_path, error.DiceAudioResourceMismatch);
-            }
-            const dice_audio_path = audio_route.DiceContent.manifest_path;
-            const audio_bytes = readAudioManifest(directory, io, content_allocator, dice_audio_path, 4096) catch |err| return diagnostic.record(dice_audio_path, err);
-            const audio_packet = audio_route.loadDice(content_allocator, audio_bytes) catch |err| return diagnostic.record(audio_route.DiceContent.manifest_path, err);
-            for (audio_packet.value.tracks) |track| {
-                const audio_path = try std.fs.path.join(content_allocator, &.{ "audio", track.path });
-                const wave = try read(backing, io, directory, audio_path, @as(usize, track.frames) * 4 + 44, diagnostic);
-                defer backing.free(wave);
-                if (!track.matches(wave)) return diagnostic.record(audio_path, error.DiceAudioResourceMismatch);
-            }
-            const parsed = dice_presentation.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err);
-            const model_packet = try content_allocator.create(dice_presentation.Packet);
-            model_packet.* = parsed.value;
-            dice_model = model_packet;
-        }
-        var crossing_art: ?*world_view.Data = null;
-        var boat_data: ?*journey.travel.BoatData = null;
-        if (package.value.roomIndex(journey.travel.source.world_room) != null) {
-            try journey.travel.validatePackage(package.value);
-            const file = try readArtifact(content_allocator, io, directory, "travel/crossing", 1024 * 1024, diagnostic, format);
-            const parsed = world_view.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err);
-            if (!parsed.value.isCrossing()) return diagnostic.record(file.path, error.InvalidWorldArt);
-            const png = try read(backing, io, directory, parsed.value.atlas, 4 * 1024 * 1024, diagnostic);
-            defer backing.free(png);
-            var digest: [32]u8 = undefined;
-            std.crypto.hash.sha2.Sha256.hash(png, &digest, .{});
-            const hex = std.fmt.bytesToHex(digest, .lower);
-            if (!std.mem.eql(u8, &hex, parsed.value.atlas_sha256.?)) return diagnostic.record(parsed.value.atlas, error.CrossingArtMismatch);
-            crossing_art = try content_allocator.create(world_view.Data);
-            crossing_art.?.* = parsed.value;
-            const water = try journey.travel.loadBoatData(content_allocator, journey.travel.boat_zon);
-            boat_data = try content_allocator.create(journey.travel.BoatData);
-            boat_data.?.* = water.value;
-        }
-        const duel_art: ?duel_presentation.Packet = art: {
-            const file = (try readOptionalArtifact(content_allocator, io, directory, "duel/presentation", 2 * 1024 * 1024, diagnostic, format)) orelse break :art null;
-            const parsed = zon_load.parseWire(duel_presentation.Packet, content_allocator, file.bytes, .{}) catch |err| return diagnostic.record(file.path, err);
-            const value = parsed.value;
-            const rules = try journey.duel.load(backing, journey.duel.content_zon);
-            defer rules.deinit();
-            value.validate(rules.value) catch |err| return diagnostic.record(file.path, err);
-            if (ui) |font| for (rules.value.duels) |match| {
-                for (match.cues) |row| for (row) |cue| {
-                    for (cue) |byte| if (byte != '\n' and font.glyph(byte) == null)
-                        return diagnostic.record(ui_path, error.MissingDuelGlyph);
-                };
-                for (match.fighters) |fighter| for (fighter.name) |byte| {
-                    if (font.glyph(byte) == null) return diagnostic.record(ui_path, error.MissingDuelGlyph);
-                };
-            };
-            const png = try read(backing, io, directory, duel_presentation.atlas_path, 16 * 1024 * 1024, diagnostic);
-            defer backing.free(png);
-            var digest: [32]u8 = undefined;
-            std.crypto.hash.sha2.Sha256.hash(png, &digest, .{});
-            const hex = std.fmt.bytesToHex(digest, .lower);
-            if (!std.mem.eql(u8, &hex, value.atlas_sha256)) return diagnostic.record(duel_presentation.atlas_path, error.DuelAtlasMismatch);
-            break :art value;
-        };
+        const dice_model = try loadDicePresentation(backing, content_allocator, io, directory, needs_dice_model, diagnostic, format);
+        const crossing = try loadCrossingTravel(backing, content_allocator, io, directory, package.value, diagnostic, format);
+        const duel_art = try loadDuelPresentation(backing, content_allocator, io, directory, ui, ui_path, diagnostic, format);
         if (room_battles) |bindings| for (bindings.bindings) |binding| {
             for (binding.content.programs) |program| for (program.commands) |command| {
                 if (command.facility == .music_player and (region_bgm == null or region_bgm.?.jukebox.len == 0))
@@ -423,7 +492,7 @@ pub const Bundle = struct {
         };
         const save_hashes = try content_allocator.create(journey.SaveContentHashes);
         save_hashes.* = .{ .spells = .{ .packet = spell_scenes }, .unites = .{ .packet = unite_actors } };
-        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = field.inn.embedded(), .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing_art, .boat_data = boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
+        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = field.inn.embedded(), .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
     }
 
     pub fn allocator(self: *const Bundle) std.mem.Allocator {
