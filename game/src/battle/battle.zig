@@ -378,10 +378,10 @@ pub const State = struct {
         // An interrupted camera move retains its fractional position for the return.
         if (self.actor_camera == null) {
             const held = self.source_camera_hold orelse return;
-            self.actor_camera = camera.ActorController.init(held) catch unreachable;
+            self.actor_camera = camera.ActorController.init(held) catch return;
         }
         self.source_camera_hold = null;
-        self.actor_camera.?.requestBlock(camera.formation_view, camera.recenter_updates) catch unreachable;
+        self.actor_camera.?.requestBlock(camera.formation_view, camera.recenter_updates) catch return;
     }
 
     pub const requestCriticalCamera = battle_coordinator_mod.requestCriticalCamera;

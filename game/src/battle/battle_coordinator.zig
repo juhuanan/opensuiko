@@ -426,7 +426,10 @@ fn startMedicine(self: *State, actor: usize) ItemStart {
         if (!self.departed[selected.target] and (self.knockout_pending[selected.target] or !self.partyInactive(selected.target))) return .wait;
         return .rejected;
     }
-    if (definition.uses != 0) inventory.spendUse(selected.slot, selected.id) catch unreachable;
+    if (definition.uses != 0) inventory.spendUse(selected.slot, selected.id) catch {
+        self.replay_unsupported = .coordinator_action;
+        return .wait;
+    };
     var targets: u8 = 0;
     if (definition.partyWide()) for (0..self.partyCount()) |index| if (self.participates(index)) {
         targets |= @as(u8, 1) << @intCast(index);

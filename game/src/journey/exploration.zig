@@ -33,7 +33,7 @@ pub fn onRoomChange(state: *journey.State, scripted_world_exit: bool) !void {
     const world_entry = scripted_world_exit or state.field_state.crossed_world_exit;
     if (world_entry) try clearWorldEncounterSuppression(state);
     if (world_entry and state.route.stage == .first_town) {
-        _ = state.route.complete(.first_town) catch unreachable;
+        _ = try state.route.complete(.first_town);
     } else state.syncRoute();
     state.join_failure_room = null;
     const new_id = journey.roomId(state.package, state.field_state.room);
@@ -267,7 +267,7 @@ pub fn tickFieldExploration(state: *journey.State, input: pause.Input) !pause.Ef
         for (state.data.encounters, 0..) |trigger, i| if (!std.mem.eql(u8, trigger.room, "world_a") and state.suppressed_trigger != i and !state.combat.progress.story.has(trigger.flag) and state.containsLegacyTrigger(trigger)) {
             _ = try events_host.admitRoomEvent(state, .{ .direction = input.field.direction }, .automatic);
             if (state.field_event != null) break;
-            state.beginEncounter(i) catch unreachable;
+            try state.beginEncounter(i);
             break;
         };
     }

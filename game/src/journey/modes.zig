@@ -212,7 +212,12 @@ pub fn tickDefeat(state: *journey.State, combat_input: battle.Input) void {
             state.checkpoint = null;
             state.field_event = null;
             state.scripted_battle = null;
-        } else battle_flow.retryCombat(state) catch unreachable;
+        } else battle_flow.retryCombat(state) catch {
+            state.mode = .game_over;
+            state.checkpoint = null;
+            state.field_event = null;
+            state.scripted_battle = null;
+        };
     }
 }
 

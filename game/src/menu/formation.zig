@@ -13,7 +13,10 @@ pub fn handle(state: *pause.State, game: *field.State, input: pause.Input) void 
             state.phase = .formation_target;
         } else {
             const combat = state.combat.?;
-            combat.swapFormation(state.member, state.target) catch unreachable;
+            combat.swapFormation(state.member, state.target) catch {
+                state.phase = .formation;
+                return;
+            };
             state.phase = .formation;
         }
     }

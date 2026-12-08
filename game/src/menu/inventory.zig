@@ -116,7 +116,11 @@ fn handleConfirmDiscard(state: *pause.State, game: *field.State, input: pause.In
                 state.phase = .item_notice;
                 return .party_discard;
             }
-            game.progress.discard(state.member, state.slot) catch unreachable;
+            game.progress.discard(state.member, state.slot) catch {
+                state.message = "Cannot discard this item.";
+                state.phase = .item_notice;
+                return .none;
+            };
             state.message = "Item discarded.";
             state.phase = .item_notice;
             state.slot = @min(state.slot, game.progress.party.at(state.member).inventory.count() -| 1);

@@ -793,7 +793,7 @@ pub const State = struct {
         else
             null;
         if (river == .rapids) {
-            self.progress.story.scenario.?.apply(room.boat_rapids.?.warned) catch unreachable;
+            self.progress.story.scenario.?.apply(room.boat_rapids.?.warned) catch {};
             self.dialogue = .{ .source = .boat_rapids, .reveal_started = self.scene_ticks };
             self.action_pending = false;
             self.walking = false;

@@ -452,7 +452,7 @@ pub const State = struct {
         if (self.usesPrototypeWorldExit() and std.mem.eql(u8, id, "world_a")) {
             if (self.route.stage == .world) return;
             if (self.route.stage == .first_town) {
-                _ = self.route.complete(.first_town) catch unreachable;
+                _ = self.route.complete(.first_town) catch return;
                 return;
             }
             self.route.stage = .world;
@@ -467,7 +467,7 @@ pub const State = struct {
             .palace => if (route) |configured| configured.first_town else "va1_room_0",
             else => return,
         };
-        if (std.mem.eql(u8, id, next_room)) _ = self.route.complete(self.route.stage) catch unreachable;
+        if (std.mem.eql(u8, id, next_room)) _ = self.route.complete(self.route.stage) catch return;
     }
 
     pub fn updateOpeningPartyMilestone(self: *State) void {

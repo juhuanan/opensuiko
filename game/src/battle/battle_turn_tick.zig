@@ -110,8 +110,8 @@ pub fn beginEntrance(self: *State) void {
     if (self.phase == .defeat) return;
     self.phase = .entering;
     self.camera_ticks = 0;
-    self.actor_camera = camera.ActorController.init(camera.entrance_view) catch unreachable;
-    self.actor_camera.?.requestBlock(camera.formation_view, battle.entrance.camera_updates) catch unreachable;
+    self.actor_camera = camera.ActorController.init(camera.entrance_view) catch return;
+    self.actor_camera.?.requestBlock(camera.formation_view, battle.entrance.camera_updates) catch return;
 }
 
 pub fn canSelectItem(self: *const State, actor: usize, slot: usize) bool {
