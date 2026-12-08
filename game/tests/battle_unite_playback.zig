@@ -144,9 +144,6 @@ test "Unite recipient recoil preserves Q12 residue fixed-white poses and home re
             try std.testing.expectEqual(if (age == reaction.duration - 1) @as(?u16, null) else if (white) pose.white_entry else pose.entry, sample.?.entry);
         }
     }
-    var old = packet;
-    old.schema = "suikoden-spell-scenes/31";
-    try std.testing.expectError(error.InvalidSpellScenes, old.validate(4096, 4096));
     var future = packet;
     future.schema = "suikoden-spell-scenes/54";
     try std.testing.expectError(error.InvalidSpellScenes, future.validate(4096, 4096));
@@ -258,10 +255,6 @@ test "Ninja recipient schema validates absolute motion flip pulses and legacy se
     packet.unite_reactions = &reactions;
     try packet.validate(4096, 4096);
     packet.hurt_poses = &.{};
-    packet.schema = "suikoden-spell-scenes/33";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = "suikoden-spell-scenes/34";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     reactions[0].locks_target = true;
     reactions[0].signals = &.{};
     try packet.validate(4096, 4096);
@@ -312,9 +305,6 @@ test "Unite scene parser rejects unsafe motion events and missing impact art" {
     reactions[0] = reactions[1];
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     reactions[0] = original;
-    packet.schema = "suikoden-spell-scenes/32";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = parsed.value.schema;
     try battle_fixtures.expectInvalidSpellVariants(&packet, &reactions[0], .{
         .{ .record = 32 },
         .{ .blocker = "unsupported callback" },

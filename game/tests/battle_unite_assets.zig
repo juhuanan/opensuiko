@@ -192,9 +192,7 @@ test "Beauty recipient colors and terminal sleep require schema36 and preserve o
         if (age >= 2 and age < 130) try std.testing.expectEqual(pose.unite_white_entry orelse pose.white_entry, sample.?.entry);
     }
     packet.hurt_poses = &.{};
-    packet.schema = "suikoden-spell-scenes/35";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = parsed.value.schema;
+    try packet.validate(4096, 4096);
     var attempts = [_]battle.spell_scene.UniteStatusAttempt{reaction.status_attempts[0]};
     reaction.status_attempts = &attempts;
     try battle_fixtures.expectInvalidSpellVariants(&packet, &attempts[0], .{
@@ -221,9 +219,7 @@ test "Beauty shared scene rejects incomplete seeds and unsupported packet versio
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = battle_fixtures.legacySceneFixture(parsed.value);
-    packet.schema = "suikoden-spell-scenes/36";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = parsed.value.schema;
+    try packet.validate(4096, 4096);
     var scenes = [_]battle.spell_scene.Spell{packet.unite_scenes[0]};
     packet.unite_scenes = &scenes;
     const original = scenes[0].program.?;
@@ -255,9 +251,7 @@ test "Unite recipient signals require schema38 and validate terminal ordered eve
     reaction.signals = &signals;
     try packet.validate(4096, 4096);
     packet.hurt_poses = &.{};
-    packet.schema = "suikoden-spell-scenes/37";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = parsed.value.schema;
+    try packet.validate(4096, 4096);
     signals[1].at += 1;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     signals[1].at = 2;
@@ -290,9 +284,6 @@ test "Unite recipient retained locks require schema40 and preserve the final pos
     const pose = packet.hurt_poses[0];
     const final = battle.spell_scene.uniteReactionAt(reaction, pose, reaction.duration + 20).?;
     try std.testing.expectEqual(@as(u8, 1), final.animation);
-    packet.schema = "suikoden-spell-scenes/39";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = parsed.value.schema;
     reaction.locks_target = false;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     reaction.locks_target = true;

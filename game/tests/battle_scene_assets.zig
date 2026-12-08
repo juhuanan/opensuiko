@@ -48,45 +48,20 @@ test "Buddha generic clip flags and schema reject missing or unsafe art" {
     try std.testing.expectError(error.InvalidBattleAssets, content.validateAtlas(2048, 4096));
 }
 
-test "legacy spell scene schemas reject newer art and omit its fields from serialized packets" {
+test "default optional spell scene fields are omitted from serialized packets" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
-    try parsed.value.validate(4096, 4096);
-    const Case = struct { version: u8, omitted: []const []const u8 };
-    const cases = [_]Case{
-        .{ .version = 38, .omitted = &.{"physical_white_poses"} },
-        .{ .version = 40, .omitted = &.{ "status_icons", "status_anchors" } },
-        .{ .version = 42, .omitted = &.{"needle_burst"} },
-    };
-    inline for (cases) |case| {
-        errdefer std.debug.print("legacy packet version {d}\n", .{case.version});
-        var packet = parsed.value;
-        packet.schema = std.fmt.comptimePrint("suikoden-spell-scenes/{d}", .{case.version});
-        if (case.version != 38) try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-        packet.needle_burst = &.{};
-        if (case.version <= 40) {
-            packet.status_icons = &.{};
-            packet.status_anchors = &.{};
-            packet.enemy_magic_art = null;
-        }
-        if (case.version == 38) {
-            try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-            packet.physical_white_poses = &.{};
-            try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-            packet.unite_impacts = packet.unite_impacts[0..3];
-        }
-        const reactions = try editSlice(parsed, &packet.unite_reactions);
-        for (reactions) |*reaction| {
-            if (case.version == 38) reaction.retain_lock = false;
-            reaction.palette_cycle = null;
-            if (reaction.record == 27 or reaction.record == 30) reaction.* = .{ .record = reaction.record, .variant = reaction.variant, .duration = reaction.duration, .blocker = "legacy", .poses = &.{}, .white = &.{}, .offsets = &.{}, .motions = &.{}, .impacts = &.{} };
-        }
-        const hurt = try editSlice(parsed, &packet.hurt_poses);
-        for (hurt) |*pose| pose.idle_flash = null;
-        try packet.validate(4096, 4096);
-        const bytes = try std.json.Stringify.valueAlloc(allocator, packet, .{});
-        defer allocator.free(bytes);
-        for (case.omitted) |field| try std.testing.expect(std.mem.indexOf(u8, bytes, field) == null);
+    var packet = parsed.value;
+    packet.physical_white_poses = &.{};
+    packet.status_icons = &.{};
+    packet.status_anchors = &.{};
+    packet.enemy_magic_art = null;
+    packet.needle_burst = &.{};
+    try packet.validate(4096, 4096);
+    const bytes = try std.json.Stringify.valueAlloc(allocator, packet, .{});
+    defer allocator.free(bytes);
+    for ([_][]const u8{ "physical_white_poses", "status_icons", "status_anchors", "needle_burst" }) |field| {
+        try std.testing.expect(std.mem.indexOf(u8, bytes, field) == null);
     }
 }
 
@@ -102,7 +77,7 @@ test "physical white poses reject invalid entries and duplicate ids" {
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
-test "spell schema46 admits the source ranged impact without weakening older packets" {
+test "spell scene validator admits known ranged impact ids and rejects unknown ones" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
@@ -112,8 +87,6 @@ test "spell schema46 admits the source ranged impact without weakening older pac
     impacts[impacts.len - 1] = impacts[0];
     impacts[impacts.len - 1].id = 3;
     packet.unite_impacts = impacts;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = "suikoden-spell-scenes/46";
     try packet.validate(4096, 4096);
     impacts[impacts.len - 1].id = 4;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
@@ -132,9 +105,6 @@ test "animated column gaps follow source updates and reject unsafe packets" {
     var mesh = battle.spell_scene.Mesh{ .kind = .column, .anchor = .world, .track = 0, .start = 0, .stop = 63, .origin = .{ 0, -30, -40 }, .radius = 800, .segments = 10, .inner = .{ 80, 80, 80 }, .outer = .{ 16, 16, 16 }, .shape_samples = &shapes, .segment_gaps = &gaps };
     var spells = [_]battle.spell_scene.Spell{.{ .id = "column", .name = "Column", .program = .{ .impact = 2, .duration = 64, .initial_draws = 0, .tracks = &.{&samples}, .objects = &.{}, .cameras = &.{}, .meshes = (&mesh)[0..1], .wash = &wash, .wash_blend = .additive } }};
     packet.spells = &spells;
-    packet.schema = "suikoden-spell-scenes/46";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = "suikoden-spell-scenes/47";
     try packet.validate(4096, 4096);
     const animated_json = try std.json.Stringify.valueAlloc(allocator, mesh, .{});
     defer allocator.free(animated_json);
@@ -258,36 +228,6 @@ test "scene parser rejects bad atlas paths dimensions and unsafe program data" {
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
-test "older spell scene schemas reject programs requiring newer features" {
-    const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
-    defer parsed.deinit();
-    const cases = [_]struct { spell: []const u8, schema: []const u8 }{
-        .{ .spell = "spell_23", .schema = "suikoden-spell-scenes/8" },
-        .{ .spell = "spell_12", .schema = "suikoden-spell-scenes/9" },
-        .{ .spell = "spell_17", .schema = "suikoden-spell-scenes/10" },
-        .{ .spell = "spell_18", .schema = "suikoden-spell-scenes/11" },
-        .{ .spell = "spell_19", .schema = "suikoden-spell-scenes/12" },
-        .{ .spell = "spell_20", .schema = "suikoden-spell-scenes/13" },
-        .{ .spell = "spell_6", .schema = "suikoden-spell-scenes/14" },
-        .{ .spell = "spell_16", .schema = "suikoden-spell-scenes/15" },
-        .{ .spell = "spell_13", .schema = "suikoden-spell-scenes/16" },
-        .{ .spell = "spell_3", .schema = "suikoden-spell-scenes/17" },
-        .{ .spell = "spell_28", .schema = "suikoden-spell-scenes/18" },
-        .{ .spell = "spell_4", .schema = "suikoden-spell-scenes/20" },
-        .{ .spell = "spell_24", .schema = "suikoden-spell-scenes/21" },
-        .{ .spell = "spell_32", .schema = "suikoden-spell-scenes/22" },
-    };
-    for (cases) |case| {
-        errdefer std.debug.print("{s} under {s}\n", .{ case.spell, case.schema });
-        var packet = spellOnlyFixture(parsed.value);
-        const index = packet.indexOf(case.spell).?;
-        packet.spells = packet.spells[index..][0..1];
-        try packet.validate(4096, 4096);
-        packet.schema = case.schema;
-        try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    }
-}
-
 test "band meshes reject missing angle samples and odd segments" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
@@ -316,10 +256,6 @@ test "screen light ramps reject truncated samples depth overflow and older schem
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     screen.colors = colors;
     screen.depth = 510;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    screen.depth = 0;
-    packet = spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/8";
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 

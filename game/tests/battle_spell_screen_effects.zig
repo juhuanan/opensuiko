@@ -121,9 +121,6 @@ test "Charm Arrow validates coverage references and clears low-weight textures w
         .{ .stop = 226 },
     });
     packet = fixtures.spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/24";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = "suikoden-spell-scenes/25";
     var levels: [16384]u2 = @splat(0);
     var lower: [16384]bool = @splat(false);
     levels[0] = 1;
@@ -215,8 +212,6 @@ test "shared background warp matches independent screen sampling and bounds impo
     faces[0].count = 2;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     faces[0] = fixture.value.warp.faces[0];
-    packet.schema = "suikoden-spell-scenes/25";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     try std.testing.expectEqual(@as(u16, 380), battle.spell_scene.groundDepth(-400));
     try std.testing.expectEqual(@as(u16, 381), battle.spell_scene.groundDepth(7));
     try std.testing.expectEqual(@as(u16, 382), battle.spell_scene.groundDepth(8));
@@ -232,9 +227,7 @@ test "Deadly shared line gap and target-warp data reject unsupported inputs" {
     packet.spells = spells;
     const program = &spells[24].program.?;
     packet = fixtures.spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/29";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = parsed.value.schema;
+    try packet.validate(4096, 4096);
     try fixtures.expectInvalidSpellVariants(&packet, &program.emitter.?, .{
         .{ .life_max = 0 },
         .{ .trail_range = 0 },

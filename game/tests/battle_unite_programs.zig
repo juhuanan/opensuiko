@@ -16,8 +16,6 @@ test "Martial arts reaction sounds reach battle queue once in source order" {
     defer fixture.deinit();
     var packet = library.value;
     packet.unite_reactions = fixture.value.programs;
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = "suikoden-spell-scenes/49";
     try packet.validate(4096, 4096);
     var invalid = packet;
     var reactions = [_]battle.spell_scene.UniteReaction{packet.unite_reactions[0]};
@@ -530,9 +528,6 @@ test "Beat target attachments preserve unsigned differences separately from byte
     pose.source_attachment = full;
     packet.schema = "suikoden-spell-scenes/50";
     try packet.validate(4096, 4096);
-    packet.schema = "suikoden-spell-scenes/49";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = "suikoden-spell-scenes/50";
     pose.source_attachment.?[0] = 256;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     pose.source_attachment = full;

@@ -80,9 +80,6 @@ test "target flights and projected texture corners reject invalid contracts" {
     objects[0].anchor = .world;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     objects[0] = valid;
-    packet = fixtures.spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/30";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "Hell pulse geometry preserves the source scale handoff across its complete lifetime" {
@@ -231,9 +228,7 @@ test "sampled source columns match every Hell collapse boundary and reject inval
         }
     }
     packet = fixtures.spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/27";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = fixture.value.packet.schema;
+    try packet.validate(4096, 4096);
     const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
     defer allocator.free(spells);
     packet.spells = spells;

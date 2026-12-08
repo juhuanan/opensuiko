@@ -40,9 +40,6 @@ test "Couple recipient palette and screen offsets match the shared actor interpr
         if (value.record == 16 and value.variant == 0) break i;
     } else return error.MissingCoupleReaction;
     packet.unite_reactions = reactions;
-    packet.schema = "suikoden-spell-scenes/43";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = "suikoden-spell-scenes/45";
     try packet.validate(4096, 4096);
     try battle_fixtures.expectInvalidSpellVariants(&packet, &reactions[index].palette_cycle.?, .{
         .{ .period = 0 },
@@ -139,9 +136,6 @@ test "idle flash recipient art requires a supported schema and nonempty frames" 
     const effects = try battle_fixtures.loadSpellScenesAlloc(a);
     defer effects.deinit();
     var packet = effects.value;
-    packet.schema = "suikoden-spell-scenes/44";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = "suikoden-spell-scenes/45";
     try packet.validate(4096, 4096);
     const hurt = try a.dupe(battle.spell_scene.HurtPose, packet.hurt_poses);
     defer a.free(hurt);

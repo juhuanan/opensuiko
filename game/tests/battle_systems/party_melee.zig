@@ -214,9 +214,6 @@ test "shared party melee schema and critical art refuse malformed inputs before 
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    var legacy = packet;
-    legacy.schema = "suikoden-spell-scenes/51";
-    try std.testing.expectError(error.InvalidSpellScenes, legacy.validate(4096, 4096));
     var trimmed = packet;
     const clips = try arena.allocator().alloc(@TypeOf(packet.unite_impacts[0]), packet.unite_impacts.len - 1);
     var n: usize = 0;

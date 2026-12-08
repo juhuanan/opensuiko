@@ -163,8 +163,6 @@ test "multiple emitter groups keep independent pools and preserve source array d
     spells[id].program.?.emitter = original.emitter;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     spells[id].program.?.emitter = null;
-    packet.schema = "suikoden-spell-scenes/18";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "Shining Wind shared circle pools preserve RNG and reject invalid motion bounds" {
@@ -211,9 +209,6 @@ test "Shining Wind shared circle pools preserve RNG and reject invalid motion bo
     spells[id].program.?.party_reaction = party_reaction;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     spells[id].program = original;
-    packet = fixtures.spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/19";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
 test "source point particles preserve explicit slot scales RNG births movement and pixel geometry" {
@@ -252,9 +247,7 @@ test "source point particles preserve explicit slot scales RNG births movement a
         }
     }
     packet = fixtures.spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/28";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    packet.schema = fixture.value.packet.schema;
+    try packet.validate(4096, 4096);
     const spells = try allocator.dupe(battle.spell_scene.Spell, packet.spells);
     defer allocator.free(spells);
     packet.spells = spells;

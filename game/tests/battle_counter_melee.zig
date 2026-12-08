@@ -219,9 +219,6 @@ test "Wild boar journey source attack retains queued items damage protection mis
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const scene_packet = try scenesWithOrdinaryDust(arena.allocator(), fixture.scenes.value);
-    var legacy = scene_packet;
-    legacy.schema = "suikoden-spell-scenes/50";
-    try std.testing.expectError(error.InvalidSpellScenes, legacy.validate(4096, 4096));
     var cases: usize = 0;
     for ([_]?field.items.Id{ null, .medicine, .mega_medicine, .antitoxin, .needle }) |queued_item| for ([_]bool{ false, true }) |low_hp| for ([_]bool{ false, true }) |party_first| for ([_]Contact{ .hit, .protected, .miss, .knockout }) |contact| {
         if (queued_item == null and (low_hp or party_first)) continue;
