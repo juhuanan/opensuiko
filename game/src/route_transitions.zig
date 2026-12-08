@@ -110,12 +110,28 @@ pub const Continuation = struct {
     }
 };
 
+pub const PredicateTerm = struct {
+    offset: u32,
+    opcode: u8,
+    operands: []const u8 = &.{},
+    kind: []const u8,
+    byte_index: ?u16 = null,
+    mask: ?u8 = null,
+};
+
+pub const Predicate = struct {
+    offset: u32,
+    size: u32,
+    terms: []const PredicateTerm = &.{},
+};
+
 pub const Provenance = struct {
     file: []const u8,
     room: ?u8 = null,
     entity: ?u8 = null,
     entry_offset: ?u32 = null,
     predicate_offset: ?u32 = null,
+    predicate: ?Predicate = null,
     stream_offset: ?u32 = null,
     prefix_hex: ?[]const u8 = null,
     transition_offset: ?u32 = null,
