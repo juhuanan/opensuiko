@@ -3,72 +3,134 @@ const host = @import("../battle_actor_host.zig");
 const vm = @import("../battle_actor_program.zig");
 const Runtime = @import("runtime.zig").Runtime;
 
+const BuiltinEffect = enum {
+    camera_facing,
+    rabbit_return,
+    ivy_vine,
+    crow_dive,
+    rabbit_projectile_spin,
+    fixed_projectile,
+    aimed_projectile,
+    spinning_projectile,
+    blue_afterimages,
+    palette_cycle,
+    recipient_spin,
+    shadow_hurt,
+    shadow_fade,
+    mirage_vanish_left,
+    mirage_fade,
+    mirage_vanish_right,
+    airborne_recipient,
+    decoy_retaliation,
+};
+
+fn hasActiveBodyEffect(current: *const host.Actor) bool {
+    return current.projectile != null or current.blue_trail_active or current.palette_cycle_active;
+}
+
 pub fn activate(rt: *Runtime, id: u16, effect: vm.Effect, request: vm.Command, resuming: bool) !bool {
     const current = try rt.actor(id);
-    if (current.ivy_vine != null) return error.ActorEffectAlreadyActive;
-    if (current.crow_dive != null) return error.ActorEffectAlreadyActive;
-    if (current.rabbit_return != null) return error.ActorEffectAlreadyActive;
+    if (current.ivy_vine != null or current.crow_dive != null or current.rabbit_return != null) return error.ActorEffectAlreadyActive;
     if (effect.binding == .shared and current.reaction_callback != null) return error.ActorEffectAlreadyActive;
-    if (effect.binding == .self and std.mem.eql(u8, effect.id, "camera_facing")) {
-        if (current.projectile != null or current.blue_trail_active or current.palette_cycle_active or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
-        current.reaction_callback = .camera_facing;
-    } else if (effect.binding == .self and std.mem.eql(u8, effect.id, "rabbit_return")) {
-        if (current.projectile != null or current.blue_trail_active or current.palette_cycle_active or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
-        current.rabbit_return = .{};
-    } else if (effect.binding == .self and std.mem.eql(u8, effect.id, "ivy_vine")) {
-        if (current.projectile != null or current.blue_trail_active or current.palette_cycle_active or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
-        _ = try rt.owner(id);
-        current.ivy_vine = .{};
-    } else if (effect.binding == .self and std.mem.eql(u8, effect.id, "crow_dive")) {
-        if (current.projectile != null or current.blue_trail_active or current.palette_cycle_active or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
-        _ = try rt.owner(id);
-        current.crow_dive = .{};
-    } else if (effect.binding == .self and std.mem.eql(u8, effect.id, "rabbit_projectile_spin")) {
-        if (current.projectile != null or current.blue_trail_active or current.palette_cycle_active or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
-        current.projectile = .rabbit_spin;
-    } else if ((effect.binding == .shared and (std.mem.eql(u8, effect.id, "aimed_projectile") or std.mem.eql(u8, effect.id, "spinning_projectile"))) or (effect.binding == .self and std.mem.eql(u8, effect.id, "fixed_projectile"))) {
-        if (current.projectile != null or current.blue_trail_active or current.palette_cycle_active) return error.ActorEffectAlreadyActive;
-        _ = try rt.owner(id);
-        current.projectile = if (std.mem.eql(u8, effect.id, "fixed_projectile")) .fixed else if (std.mem.eql(u8, effect.id, "aimed_projectile")) .aimed else .spinning;
-    } else if (effect.binding == .shared and std.mem.eql(u8, effect.id, "blue_afterimages")) {
-        const external = rt.external orelse return error.MissingActorProjection;
-        if (external.previous_screen_position == null) return error.MissingActorProjection;
-        if (current.projectile != null or current.palette_cycle_active or current.blue_trail_active) return error.ActorEffectAlreadyActive;
-        current.blue_trail_active = true;
-    } else if (effect.binding == .shared and std.mem.eql(u8, effect.id, "palette_cycle")) {
-        if (current.palette_cycle_config == null) return error.MissingPaletteCycleConfig;
-        if (current.projectile != null or current.blue_trail_active or current.palette_cycle_active) return error.ActorEffectAlreadyActive;
-        current.palette_cycle_active = true;
-    } else if (effect.binding == .owner and std.mem.eql(u8, effect.id, "recipient_spin")) {
-        if (current.projectile != null or current.blue_trail_active or current.palette_cycle_active or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
-        _ = try rt.owner(id);
-        current.reaction_callback = .spin;
-    } else if (effect.binding == .owner and std.mem.eql(u8, effect.id, "shadow_hurt")) {
-        if (current.projectile != null or current.blue_trail_active or current.palette_cycle_active or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
-        if (rt.camera_controller == null) return error.MissingActorCamera;
-        if ((try rt.owner(id)).regional == null) return error.MissingRegionalBinding;
-        current.reaction_callback = .shadow_airborne;
-    } else if (effect.binding == .self and std.mem.eql(u8, effect.id, "shadow_fade")) {
-        if (current.shadow_fade != null or current.projectile != null or current.blue_trail_active or current.palette_cycle_active or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
-        current.shadow_fade = .{};
-    } else if (effect.binding == .self and (std.mem.eql(u8, effect.id, "mirage_vanish_left") or std.mem.eql(u8, effect.id, "mirage_fade") or std.mem.eql(u8, effect.id, "mirage_vanish_right"))) {
-        if (current.mirage_worker != null or current.projectile != null or current.blue_trail_active or current.palette_cycle_active or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
-        const regional = current.regional orelse return error.MissingRegionalBinding;
-        if (std.mem.eql(u8, effect.id, "mirage_vanish_left")) {
+
+    const builtin = std.meta.stringToEnum(BuiltinEffect, effect.id) orelse {
+        const external = rt.external orelse return error.UnsupportedActorCommand;
+        return external.command(external.context, id, request, resuming);
+    };
+    const expected_binding: @TypeOf(effect.binding) = switch (builtin) {
+        .camera_facing, .rabbit_return, .ivy_vine, .crow_dive, .rabbit_projectile_spin, .fixed_projectile, .shadow_fade, .mirage_vanish_left, .mirage_fade, .mirage_vanish_right => .self,
+        .aimed_projectile, .spinning_projectile, .blue_afterimages, .palette_cycle, .airborne_recipient, .decoy_retaliation => .shared,
+        .recipient_spin, .shadow_hurt => .owner,
+    };
+    if (effect.binding != expected_binding) {
+        const external = rt.external orelse return error.UnsupportedActorCommand;
+        return external.command(external.context, id, request, resuming);
+    }
+
+    switch (builtin) {
+        .camera_facing => {
+            if (hasActiveBodyEffect(current) or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
+            current.reaction_callback = .camera_facing;
+        },
+        .rabbit_return => {
+            if (hasActiveBodyEffect(current) or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
+            current.rabbit_return = .{};
+        },
+        .ivy_vine => {
+            if (hasActiveBodyEffect(current) or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
             _ = try rt.owner(id);
-            current.mirage_worker = .{ .kind = .vanish_left, .phase_updates = regional.vanish_phase_updates, .offset_q12 = -regional.vanish_offset_q12 };
-        } else if (std.mem.eql(u8, effect.id, "mirage_vanish_right")) {
+            current.ivy_vine = .{};
+        },
+        .crow_dive => {
+            if (hasActiveBodyEffect(current) or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
             _ = try rt.owner(id);
-            current.mirage_worker = .{ .kind = .vanish_right, .phase_updates = regional.vanish_phase_updates, .offset_q12 = regional.vanish_offset_q12 };
-        } else {
-            current.mirage_worker = .{ .kind = .fade, .phase_updates = regional.vanish_phase_updates, .offset_q12 = 0 };
-        }
-    } else if (effect.binding == .shared and (std.mem.eql(u8, effect.id, "airborne_recipient") or std.mem.eql(u8, effect.id, "decoy_retaliation"))) {
-        if (current.projectile != null or current.blue_trail_active or current.palette_cycle_active) return error.ActorEffectAlreadyActive;
-        if (std.mem.eql(u8, effect.id, "airborne_recipient")) {
+            current.crow_dive = .{};
+        },
+        .rabbit_projectile_spin => {
+            if (hasActiveBodyEffect(current) or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
+            current.projectile = .rabbit_spin;
+        },
+        .fixed_projectile, .aimed_projectile, .spinning_projectile => {
+            if (hasActiveBodyEffect(current)) return error.ActorEffectAlreadyActive;
+            _ = try rt.owner(id);
+            current.projectile = switch (builtin) {
+                .fixed_projectile => .fixed,
+                .aimed_projectile => .aimed,
+                .spinning_projectile => .spinning,
+                else => unreachable,
+            };
+        },
+        .blue_afterimages => {
+            const external = rt.external orelse return error.MissingActorProjection;
+            if (external.previous_screen_position == null) return error.MissingActorProjection;
+            if (hasActiveBodyEffect(current)) return error.ActorEffectAlreadyActive;
+            current.blue_trail_active = true;
+        },
+        .palette_cycle => {
+            if (current.palette_cycle_config == null) return error.MissingPaletteCycleConfig;
+            if (hasActiveBodyEffect(current)) return error.ActorEffectAlreadyActive;
+            current.palette_cycle_active = true;
+        },
+        .recipient_spin => {
+            if (hasActiveBodyEffect(current) or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
+            _ = try rt.owner(id);
+            current.reaction_callback = .spin;
+        },
+        .shadow_hurt => {
+            if (hasActiveBodyEffect(current) or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
+            if (rt.camera_controller == null) return error.MissingActorCamera;
+            if ((try rt.owner(id)).regional == null) return error.MissingRegionalBinding;
+            current.reaction_callback = .shadow_airborne;
+        },
+        .shadow_fade => {
+            if (current.shadow_fade != null or hasActiveBodyEffect(current) or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
+            current.shadow_fade = .{};
+        },
+        .mirage_vanish_left, .mirage_fade, .mirage_vanish_right => {
+            if (current.mirage_worker != null or hasActiveBodyEffect(current) or current.reaction_callback != null) return error.ActorEffectAlreadyActive;
+            const regional = current.regional orelse return error.MissingRegionalBinding;
+            switch (builtin) {
+                .mirage_vanish_left => {
+                    _ = try rt.owner(id);
+                    current.mirage_worker = .{ .kind = .vanish_left, .phase_updates = regional.vanish_phase_updates, .offset_q12 = -regional.vanish_offset_q12 };
+                },
+                .mirage_vanish_right => {
+                    _ = try rt.owner(id);
+                    current.mirage_worker = .{ .kind = .vanish_right, .phase_updates = regional.vanish_phase_updates, .offset_q12 = regional.vanish_offset_q12 };
+                },
+                .mirage_fade => {
+                    current.mirage_worker = .{ .kind = .fade, .phase_updates = regional.vanish_phase_updates, .offset_q12 = 0 };
+                },
+                else => unreachable,
+            }
+        },
+        .airborne_recipient => {
+            if (hasActiveBodyEffect(current)) return error.ActorEffectAlreadyActive;
             if (rt.camera_controller == null) return error.MissingActorCamera;
             current.reaction_callback = .airborne;
-        } else {
+        },
+        .decoy_retaliation => {
+            if (hasActiveBodyEffect(current)) return error.ActorEffectAlreadyActive;
             if (id < rt.actors.len) return error.InvalidDecoyActor;
             const target = try rt.owner(id);
             const external = rt.external orelse return error.MissingDecoyContact;
@@ -77,10 +139,7 @@ pub fn activate(rt: *Runtime, id: u16, effect: vm.Effect, request: vm.Command, r
             if (library.programs.find("common/decoy_response") == null) return error.MissingActorChildProgram;
             if (target.resource == null or target.resource.?.find(0) == null or target.resource.?.find(1) == null) return error.MissingActorResource;
             current.reaction_callback = .decoy;
-        }
-    } else {
-        const external = rt.external orelse return error.UnsupportedActorCommand;
-        return external.command(external.context, id, request, resuming);
+        },
     }
     return true;
 }
