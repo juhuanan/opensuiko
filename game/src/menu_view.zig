@@ -152,6 +152,387 @@ fn drawPauseBackdrop(menu: pause.State, game: field.State, room: field.Room, con
     context.text("Up/Down: choose    Z/Enter: select    X/Esc: back", 16, 407, 12, .light_gray);
 }
 
+fn drawBathhouse(menu: pause.State, context: *const ui.Context) void {
+    frame(context, layout.detail);
+    context.text("Bathhouse", 174, 65, 22, .gold);
+    if (menu.phase == .bathhouse) {
+        context.text("Take a bath?", 174, 135, 19, .ray_white);
+        context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 174, 185, 19, .gold);
+    } else {
+        context.text("Steam rises from the warm water.", 174, 135, 17, .ray_white);
+        context.text("Confirm to leave", 174, 185, 16, .gold);
+    }
+}
+
+fn drawAppraisal(menu: pause.State, game: field.State, context: *const ui.Context) void {
+    frame(context, layout.detail);
+    context.text("Appraisal", 174, 65, 22, .gold);
+    const inventory = game.progress.party.at(menu.member).inventory;
+    context.numberText("< {s} >", .{game.progress.party.at(menu.member).name}, 174, 100, 18, .sky_blue);
+    for (inventory.slots, 0..) |slot, i| if (slot) |item| {
+        context.numberText("{s}{s}", .{ if (i == menu.slot) "> " else "  ", item.name() }, 168, 142 + @as(i32, @intCast(i)) * 23, 15, if (item.identified) .gray else .ray_white);
+    };
+    if (menu.phase == .confirm_appraisal) {
+        const item = inventory.slots[menu.slot].?;
+        var fee: u32 = 0;
+        for (game.item_rules.?.appraisals) |record| if (record.id == item.id) {
+            fee = record.fee;
+        };
+        frame(context, layout.dialog);
+        context.numberText("Appraise this urn for {d} bits?", .{fee}, 80, 174, 18, .ray_white);
+        context.text(if (menu.yes) "> Yes    No" else "  Yes  > No", 100, 230, 20, .gold);
+    } else if (menu.phase == .appraisal_notice) {
+        frame(context, layout.notice);
+        context.text(menu.message, 48, 191, 17, .gold);
+    }
+}
+
+fn drawStorage(menu: pause.State, context: *const ui.Context) void {
+    frame(context, layout.detail);
+    context.text("Storage", 174, 65, 22, .gold);
+    for ([_][]const u8{ "Deposit", "Withdraw", "End" }, 0..) |label, i| context.numberText("{s}{s}", .{ if (menu.service_action == i) "> " else "  ", label }, 174, 130 + @as(i32, @intCast(i)) * 48, 20, .ray_white);
+    context.text("254 bundles per item type.", 174, 304, 15, .sky_blue);
+    context.text("Supplies withdraw at full uses.", 174, 330, 15, .light_gray);
+}
+
+fn drawStorageItems(menu: pause.State, game: field.State, context: *const ui.Context) void {
+    frame(context, layout.detail);
+    context.text(if (menu.storage_withdraw) "Withdraw" else "Deposit", 174, 65, 22, .gold);
+    context.numberText("< {s} >", .{game.progress.party.at(menu.member).name}, 174, 103, 18, .sky_blue);
+    const count = if (menu.storage_withdraw) game.progress.storage.count() else game.progress.party.at(menu.member).inventory.count();
+    const start = menu.slot -| 7;
+    if (count == 0) context.text("No items.", 174, 153, 18, .light_gray);
+    for (start..@min(count, start + 9)) |i| {
+        const item = if (menu.storage_withdraw) game.progress.storage.itemAt(i).? else game.progress.party.at(menu.member).inventory.slots[i].?.id;
+        context.numberText("{s}{s}  x{d}", .{ if (i == menu.slot) "> " else "  ", if (menu.storage_withdraw) item.name() else game.progress.party.at(menu.member).inventory.slots[i].?.name(), game.progress.storage.quantity(item) }, 168, 142 + @as(i32, @intCast(i - start)) * 23, 14, .ray_white);
+    }
+    if (menu.phase == .confirm_storage) {
+        frame(context, layout.dialog);
+        context.numberText("{s} {s}?", .{ if (menu.storage_withdraw) "Withdraw" else "Deposit", menu.storage_id.?.name() }, 80, 172, 17, .ray_white);
+        context.text(if (menu.yes) "> Yes    No" else "  Yes  > No", 100, 230, 20, .gold);
+    } else if (menu.phase == .storage_notice) {
+        context.window(24, 166, 464, 116);
+        context.text(menu.message, 38, 191, 16, .gold);
+    }
+}
+
+fn drawSaveSlots(menu: pause.State, context: *const ui.Context) void {
+    frame(context, layout.detail);
+    context.text(if (menu.phase == .save_slots) "Save slot" else "Load slot", 174, 64, 21, .gold);
+    for (menu.summaries, 0..) |entry, i| {
+        const y: i32 = 102 + @as(i32, @intCast(i)) * 82;
+        context.numberText("{s}{d}: {s}", .{ if (menu.save_slot == i) "> " else "  ", i + 1, entry.name.text() }, 170, y, 15, if (entry.status == .future) .gray else .ray_white);
+        if (entry.status == .ready or entry.status == .backup) {
+            context.text(entry.scene, 190, y + 21, 13, .sky_blue);
+            context.numberText("{s} Lv{d}  {d}:{d:0>2}", .{ entry.leaderName(), entry.level, @min(9999, entry.seconds / 3600), entry.seconds / 60 % 60 }, 190, y + 39, 12, .ray_white);
+            if (entry.status == .backup) context.text("Recovery copy", 190, y + 55, 11, .gold);
+        } else context.text(switch (entry.status) {
+            .empty => "Empty",
+            .damaged => "Damaged",
+            .future => "Newer save format",
+            else => unreachable,
+        }, 190, y + 25, 13, .light_gray);
+    }
+    context.text("Choose a slot. X/Esc: return", 174, 361, 14, .light_gray);
+}
+
+fn drawNameSave(menu: pause.State, context: *const ui.Context) void {
+    context.window(64, 112, 384, 190);
+    context.text("Name this save", 82, 130, 22, .gold);
+    context.text(menu.save_label.text(), 82, 174, 17, .ray_white);
+    context.text("Type / Backspace, or keep the name.", 82, 215, 14, .sky_blue);
+    context.text("Enter/Confirm: continue   Esc/Cancel: return", 82, 258, 14, .light_gray);
+}
+
+fn drawSetup(menu: pause.State, context: *const ui.Context) void {
+    frame(context, layout.detail);
+    context.text("Setup", 174, 65, 22, .gold);
+    const names = [_][]const u8{ "Music", "Sound effects", "Display", "VSync" };
+    for (names, 0..) |label, i| {
+        const y: i32 = 116 + @as(i32, @intCast(i)) * 46;
+        context.numberText("{s}{s}", .{ if (menu.setup_row == i) "> " else "  ", label }, 174, y, 18, .ray_white);
+        if (i < 2) context.numberText("{d}%", .{@as(u16, if (i == 0) menu.preferences.music else menu.preferences.effects) * 10}, 388, y, 18, .sky_blue) else context.text(if (i == 2) (if (menu.preferences.fullscreen) "Full screen" else "Windowed") else (if (menu.preferences.vsync) "On" else "Off"), 366, y, 16, .sky_blue);
+    }
+    context.text("Left / right: change", 174, 324, 16, .ray_white);
+    context.text("Changes save separately from your journey.", 174, 350, 12, .light_gray);
+}
+
+fn drawFormation(menu: pause.State, game: field.State, context: *const ui.Context) void {
+    const combat = menu.combat.?;
+    frame(context, layout.list);
+    context.text("Formation", 174, 64, 22, .gold);
+    context.text(if (menu.phase == .formation) "Choose a position to swap." else "Choose its new position.", 174, 98, 15, .ray_white);
+    for (0..game.progress.party.len) |slot| {
+        const member = combat.formationMember(slot);
+        context.numberText("{s}{d} {s}  {s}", .{ if ((if (menu.phase == .formation) menu.member else menu.target) == slot) "> " else "  ", slot + 1, if (slot < 3) "Front" else "Back", combat.name(member) }, 174, 134 + @as(i32, @intCast(slot)) * 27, 18, if (menu.phase == .formation_target and slot == menu.member) .sky_blue else .ray_white);
+    }
+    context.text("Up/Down: position   Enter: select", 174, 318, 14, .light_gray);
+}
+
+fn drawEquipment(menu: pause.State, game: field.State, context: *const ui.Context) void {
+    const combat = menu.combat.?;
+    const rules = combat.content.systems.?;
+    frame(context, layout.detail_344);
+    context.numberText("Equipment: {s}", .{combat.name(menu.member)}, 174, 64, 20, .gold);
+    const names = [_][]const u8{ "Head", "Body", "Shield", "Accessory 1", "Accessory 2" };
+    if (menu.phase == .equipment) {
+        for (std.enums.values(@TypeOf(menu.equipment_slot)), 0..) |slot, i| {
+            const current = combat.characterAt(menu.member).loadout.get(slot);
+            context.numberText("{s}{s}: {s}", .{ if (slot == menu.equipment_slot) "> " else "  ", names[i], if (current) |id| rules.equipment[id].name else "None" }, 174, 110 + @as(i32, @intCast(i)) * 31, 16, .ray_white);
+        }
+        context.text("Left/Right: member   Up/Down: slot", 174, 303, 14, .light_gray);
+        context.text("Z: select slot   X: back", 174, 331, 14, .light_gray);
+        return;
+    }
+    context.numberText("{s} - choose carried item", .{names[@backingInt(menu.equipment_slot)]}, 174, 99, 16, .gold);
+    const inventory = game.progress.party.at(menu.member).inventory;
+    const start = menu.slot -| 5;
+    for (start..@min(start + 6, inventory.count() + 1)) |index| {
+        const gear = if (index == 0) null else combat.gearIndex(inventory.slots[index - 1].?.id);
+        const enabled = if (index == 0) true else if (gear != null) available: {
+            combat.checkEquipment(menu.member, menu.equipment_slot, gear) catch break :available false;
+            break :available true;
+        } else false;
+        context.numberText("{s}{s}", .{ if (index == menu.slot) "> " else "  ", if (index == 0) "Remove" else inventory.slots[index - 1].?.name() }, 174, 133 + @as(i32, @intCast(index - start)) * 23, 16, if (enabled) .ray_white else .gray);
+    }
+    const selected = if (menu.slot == 0) null else combat.gearIndex(inventory.slots[menu.slot - 1].?.id);
+    var preview = combat.*;
+    const available = if (menu.slot == 0 or selected != null) checked: {
+        combat.checkEquipment(menu.member, menu.equipment_slot, selected) catch break :checked false;
+        break :checked true;
+    } else false;
+    if (available) preview.characterMut(menu.member).loadout.set(menu.equipment_slot, selected);
+    const current = combat.stats(menu.member);
+    const next = preview.stats(menu.member);
+    context.numberText("ATK {d} -> {d}   DEF {d} -> {d}", .{ current.attack, next.attack, current.defense, next.defense }, 174, 290, 15, .sky_blue);
+    context.numberText("MGC {d} -> {d}   SPD {d} -> {d}", .{ current.magic, next.magic, current.speed, next.speed }, 174, 315, 15, .sky_blue);
+    context.text("Z: equip/remove   X: back", 174, 350, 14, .light_gray);
+}
+
+fn drawRune(menu: pause.State, game: field.State, context: *const ui.Context) void {
+    const combat = menu.combat.?;
+    frame(context, layout.detail_344);
+    context.numberText("Rune: {s}", .{combat.name(menu.member)}, 174, 64, 20, .gold);
+    if (combat.rune(menu.member)) |rune| {
+        context.numberText("{s}  MGC {d}", .{ rune.name, combat.stats(menu.member).magic }, 174, 99, 17, .sky_blue);
+        for (rune.spell_names, rune.spells, 0..) |name, spell, i| {
+            const usable = spell != null and combat.content.systems.?.spells[spell.?].allies and combat.content.systems.?.spells[spell.?].field_use and combat.canCast(menu.member, spell.?);
+            context.numberText("{s}{s}", .{ if (menu.slot == i) "> " else "  ", name }, 174, 140 + @as(i32, @intCast(i)) * 35, 16, if (usable) .ray_white else .gray);
+            context.numberText("{d}/{d}", .{ game.progress.party.at(menu.member).rune_charges[i], game.progress.party.at(menu.member).max_rune_charges[i] }, 427, 140 + @as(i32, @intCast(i)) * 35, 14, .sky_blue);
+        }
+        context.text("Dimmed: battle-only/unavailable spells.", 174, 310, 12, .light_gray);
+        context.text(combat.runeHint(menu.member), 174, 329, 12, .sky_blue);
+    } else context.text("No rune equipped.", 174, 128, 18, .ray_white);
+    if (!menu.travel_context) context.numberText("{s}Manage: attach / remove", .{if (menu.slot == 4) "> " else "  "}, 174, 282, 16, .gold);
+    context.text("Left/Right: member   Enter: use", 174, 353, 14, .light_gray);
+    if (menu.phase == .rune_target) {
+        context.window(158, 92, 344, 254);
+        const spell = combat.content.systems.?.spells[combat.rune(menu.member).?.spells[menu.slot].?];
+        context.text(if (spell.group) "All allies" else "Rune target", 174, 108, 20, .gold);
+        for (game.progress.party.items(), 0..) |member, i| context.numberText("{s}{s}  HP {d}/{d}", .{ if (spell.group or menu.target == i) "> " else "  ", member.name, member.hp, member.max_hp }, 174, 144 + @as(i32, @intCast(i)) * 29, 16, .ray_white);
+    }
+}
+
+fn drawStrength(menu: pause.State, game: field.State, context: *const ui.Context) void {
+    const member = game.progress.party.at(@min(menu.member, game.progress.party.len - 1)).*;
+    frame(context, layout.item_panel);
+    context.text("Strength", 178, 64, 18, .ray_white);
+    context.text(member.name, 178, 100, 22, .gold);
+    context.numberText("HP  {d} / {d}", .{ member.hp, member.max_hp }, 178, 138, 18, .ray_white);
+    context.text(@tagName(member.status), 178, 167, 16, .ray_white);
+    if (menu.combat) |combat| {
+        if (menu.strength_details) {
+            const labels = [_][]const u8{ "Head", "Body", "Shield", "Accessory 1", "Accessory 2" };
+            for (std.enums.values(@TypeOf(menu.equipment_slot)), 0..) |slot, i| {
+                const item = combat.characterAt(menu.member).loadout.get(slot);
+                context.numberText("{s}: {s}", .{ labels[i], if (item) |id| combat.content.systems.?.equipment[id].name else "None" }, 178, 195 + @as(i32, @intCast(i)) * 22, 15, .ray_white);
+            }
+            context.numberText("Rune: {s}", .{if (combat.rune(menu.member)) |rune| rune.name else "None"}, 178, 309, 15, .sky_blue);
+        } else {
+            const stats = combat.stats(menu.member);
+            context.numberText("Level {d}    EXP {d}/1000", .{ combat.characterAt(menu.member).level, combat.characterAt(menu.member).experience }, 178, 195, 16, .sky_blue);
+            context.numberText("ATK {d}  DEF {d}  SKL {d}", .{ stats.attack, stats.defense, stats.skill }, 178, 222, 16, .ray_white);
+            context.numberText("SPD {d}  MGC {d}  LUK {d}", .{ stats.speed, stats.magic, stats.luck }, 178, 248, 16, .ray_white);
+            context.numberText("{s} row  /  {s} reach", .{ combat.partyRow(menu.member).label(), combat.weaponRange(menu.member).label() }, 178, 276, 15, .ray_white);
+            context.numberText("{s} LV {d}", .{ combat.weaponName(menu.member), combat.characterAt(menu.member).weapon_level }, 178, 303, 15, .gold);
+            if (combat.characterAt(menu.member).level == 99) context.text("Maximum level", 178, 329, 14, .light_gray) else context.numberText("Next level: {d} EXP", .{1000 - combat.characterAt(menu.member).experience}, 178, 329, 14, .sky_blue);
+        }
+    } else {
+        context.text("Rune charges", 178, 204, 16, .ray_white);
+        for (member.rune_charges, member.max_rune_charges, 0..) |current, maximum, index| context.numberText("{d}: {d}/{d}", .{ index + 1, current, maximum }, 178 + @as(i32, @intCast(index % 2)) * 148, 234 + @as(i32, @intCast(index / 2)) * 27, 16, .ray_white);
+        if (!menu.opening_context) context.text(if (game.progress.story.village_south_exit_reached) "Village south exit: reached" else "Village south exit: not reached", 178, 294, 12, .ray_white);
+    }
+    context.text(if (menu.combat != null) "Up/Down: details  Left/Right: member" else "Left/Right: member    X: back", 178, 355, 12, .light_gray);
+}
+
+fn drawRuneService(menu: pause.State, game: field.State, context: *const ui.Context) void {
+    const combat = menu.combat.?;
+    frame(context, layout.wide);
+    context.text(if (menu.rune_from_menu) "Rune management" else "Rune master", 48, 72, 22, .gold);
+    if (menu.phase == .rune_service) {
+        context.numberText("{s}: {s}", .{ combat.name(menu.member), if (combat.rune(menu.member)) |rune| rune.name else "No rune" }, 48, 121, 18, .ray_white);
+        if (combat.partyProfile(menu.member).rune_locked) context.text("Fixed rune", 48, 150, 15, .gold);
+        for ([_][]const u8{ "Attach crystal", "Remove rune", "End" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.service_action == index) "> " else "  ", label }, 48, 190 + @as(i32, @intCast(index)) * 32, 18, .ray_white);
+        context.text("Prototype service: no fee.", 48, 304, 14, .sky_blue);
+        context.text("Left/Right: member   Z: choose   X: leave", 48, 334, 14, .light_gray);
+    } else if (menu.phase == .rune_attach) {
+        context.numberText("Attach to {s}", .{combat.name(menu.target)}, 48, 113, 19, .gold);
+        const inventory = game.progress.party.at(menu.member).inventory;
+        context.numberText("Crystals carried by {s}", .{combat.name(menu.member)}, 48, 144, 16, .ray_white);
+        const start = menu.slot -| 5;
+        if (inventory.count() == 0) context.text("No items", 48, 185, 17, .light_gray);
+        for (start..@min(start + 6, inventory.count())) |index| {
+            const usable = valid: {
+                _ = combat.checkRuneAttachment(menu.target, menu.member, index) catch break :valid false;
+                break :valid true;
+            };
+            context.numberText("{s}{s}", .{ if (menu.slot == index) "> " else "  ", inventory.slots[index].?.name() }, 48, 180 + @as(i32, @intCast(index - start)) * 22, 16, if (usable) .ray_white else .gray);
+        }
+        context.text("Left/Right: bag   Up/Down: item   Z: select", 48, 334, 14, .light_gray);
+    } else {
+        context.numberText("{s} {s}'s rune?", .{ if (menu.phase == .confirm_rune_remove) "Remove" else "Change", combat.name(menu.target) }, 48, 131, 19, .ray_white);
+        if (menu.phase == .confirm_rune_attach) context.text(game.progress.party.at(menu.member).inventory.slots[menu.slot].?.name(), 48, 180, 18, .gold);
+        context.text("No service fee.", 48, 228, 16, .light_gray);
+        context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 48, 288, 20, .ray_white);
+    }
+}
+
+fn drawBlacksmith(menu: pause.State, context: *const ui.Context) void {
+    const combat = menu.combat.?;
+    const level = combat.characterAt(menu.member).weapon_level;
+    frame(context, layout.wide);
+    context.numberText("Blacksmith - up to level {d}", .{menu.service_limit}, 48, 72, 21, .gold);
+    context.numberText("{s}: {s}", .{ combat.name(menu.member), combat.weaponName(menu.member) }, 48, 120, 20, .ray_white);
+    context.numberText("Weapon level {d}   ATK {d}", .{ level, combat.stats(menu.member).attack }, 48, 163, 18, .ray_white);
+    if (combat.sharpenPrice(menu.member, menu.service_limit)) |price| {
+        var preview = combat.*;
+        preview.characterMut(menu.member).weapon_level += 1;
+        const next = preview.stats(menu.member).attack;
+        context.numberText("Level {d} -> {d}   ATK {d} -> {d}", .{ level, level + 1, combat.stats(menu.member).attack, next }, 48, 211, 18, .sky_blue);
+        context.numberText("Price: {d} bits", .{price}, 48, 245, 18, .ray_white);
+        if (menu.phase == .confirm_blacksmith) context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 48, 294, 20, .ray_white);
+    } else |_| context.text("I cannot sharpen this weapon further.", 48, 211, 17, .light_gray);
+    if (menu.phase == .blacksmith) context.text("Left/Right: member   Z: sharpen   X: leave", 48, 330, 14, .light_gray);
+}
+
+fn drawShop(menu: pause.State, game: field.State, context: *const ui.Context) void {
+    frame(context, layout.full);
+    context.text("Item Shop", 24, 64, 22, .gold);
+    if (menu.phase == .shop) {
+        for ([_][]const u8{ "Buy", "Sell", "End" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.shop_choice == index) "> " else "  ", label }, 28, 112 + @as(i32, @intCast(index)) * 36, 20, .ray_white);
+        context.text("Supplies and rune crystals available.", 28, 246, 17, .ray_white);
+        context.text("Nine inventory slots per member.", 28, 276, 15, .light_gray);
+        context.text("Z: choose    X: back", 28, 344, 14, .light_gray);
+        return;
+    }
+    const member = game.progress.party.at(menu.member).*;
+    const rules = game.item_rules.?;
+    const stock = menu.shopStock(rules);
+    const stock_start = menu.stock_slot -| 2;
+    for (stock_start..@min(stock_start + 3, stock.len)) |index| {
+        const id = stock[index];
+        const item = rules.offerGood(id).?;
+        if (item.uses > 0) context.numberText("{s}{s}  {d} bits / {d} uses", .{ if (index == menu.stock_slot) "> " else "  ", item.name, item.price, item.uses }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white) else context.numberText("{s}{s}  {d} bits", .{ if (index == menu.stock_slot) "> " else "  ", item.name, item.price }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white);
+    }
+    context.text(member.name, 28, 204, 20, .gold);
+    context.numberText("Inventory {d}/9", .{member.inventory.count()}, 28, 234, 17, .ray_white);
+    if (menu.phase == .confirm_buy) {
+        context.numberText("Buy {s} for this member?", .{stock[menu.stock_slot].name()}, 28, 269, 17, .ray_white);
+        context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 40, 311, 20, .ray_white);
+    } else context.text("Up/Down: item   Left/Right: member   Z: buy", 28, 307, 14, .light_gray);
+}
+
+fn drawSharedItems(shared_items: []const ?[]const u8, context: *const ui.Context) void {
+    frame(context, layout.detail_344);
+    context.text("Shared items", 174, 64, 18, .gold);
+    for (shared_items, 0..) |slot, index| {
+        const name = slot orelse break;
+        context.text(name, 190, 102 + @as(i32, @intCast(index)) * 25, 15, .ray_white);
+    }
+    context.text("Left/Right  Switch inventory", 174, 351, 14, .light_gray);
+}
+
+fn drawItems(menu: pause.State, game: field.State, shared_items: []const ?[]const u8, context: *const ui.Context) void {
+    frame(context, layout.detail_344);
+    const member = game.progress.party.at(menu.member).*;
+    context.numberText("{s}    {d}/9", .{ member.name, member.inventory.count() }, 174, 64, 18, .gold);
+    if (member.inventory.count() == 0) context.text("No items", 180, 110, 18, .light_gray);
+    for (member.inventory.slots, 0..) |slot, index| {
+        const item = slot orelse break;
+        const y = 102 + @as(i32, @intCast(index)) * 25;
+        if (index == menu.slot) context.text(">", 170, y, 17, .ray_white);
+        if (item.uses > 0) context.numberText("{s}  {d} uses", .{ item.name(), item.uses }, 190, y, 15, .ray_white) else context.text(item.name(), 190, y, 15, .ray_white);
+    }
+    context.text(if (menu.phase == .items and shared_items.len != 0 and shared_items[0] != null)
+        "Left/Right  Member or shared items"
+    else if (menu.phase == .sell_items or menu.phase == .confirm_sell)
+        "Left/Right: member    Z: sell"
+    else if (menu.combat == null)
+        "Left/Right: member    Z: use"
+    else
+        "Left/Right: member    Z: item actions", 174, 351, 14, .light_gray);
+    if (menu.phase == .sell_items and member.inventory.count() > 0) {
+        const price = (if (menu.shop_allow_equipment) game.progress.shopSalePrice(game.item_rules.?, menu.member, menu.slot) else game.progress.salePrice(game.item_rules.?, menu.member, menu.slot)) catch 0;
+        if (price > 0) context.numberText("Offer: {d} bits for this bundle", .{price}, 174, 323, 15, .gold) else context.text("This item cannot be sold here.", 174, 323, 15, .light_gray);
+    }
+    if (menu.phase == .confirm_sell) {
+        context.window(158, 122, 344, 180);
+        context.text("Sell this item bundle?", 174, 140, 19, .gold);
+        context.text(member.inventory.slots[menu.slot].?.name(), 174, 178, 17, .ray_white);
+        const price = (if (menu.shop_allow_equipment) game.progress.shopSalePrice(game.item_rules.?, menu.member, menu.slot) else game.progress.salePrice(game.item_rules.?, menu.member, menu.slot)) catch 0;
+        context.numberText("{d} bits   {s}", .{ price, if (menu.yes) "> Yes     No" else "  Yes   > No" }, 174, 237, 18, .ray_white);
+    }
+    if (menu.phase == .item_action) {
+        context.window(158, 92, 344, 254);
+        context.text(member.inventory.slots[menu.slot].?.name(), 174, 108, 20, .gold);
+        for ([_][]const u8{ "Use", "Give", "Discard" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.item_action == index) "> " else "  ", label }, 174, 156 + @as(i32, @intCast(index)) * 34, 18, .ray_white);
+    }
+    if (menu.phase == .confirm_discard) {
+        context.window(158, 122, 344, 180);
+        context.text("Discard this item?", 174, 140, 19, .gold);
+        context.text(member.inventory.slots[menu.slot].?.name(), 174, 178, 17, .ray_white);
+        context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 174, 237, 20, .ray_white);
+    }
+    if (menu.phase == .confirm_weapon_piece) {
+        context.window(158, 122, 344, 180);
+        context.text("Replace this weapon's rune?", 174, 140, 19, .gold);
+        context.text("Existing pieces will be lost.", 174, 178, 17, .ray_white);
+        context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 174, 237, 20, .ray_white);
+    }
+    if (menu.phase == .item_target or menu.phase == .item_transfer) {
+        context.window(158, 92, 344, 254);
+        if (menu.phase == .item_transfer) context.text("Give item to:", 174, 108, 19, .gold) else context.numberText("Use {s} on:", .{member.inventory.slots[menu.slot].?.name()}, 174, 108, 19, .gold);
+        for (game.progress.party.items(), 0..) |target, index| {
+            const y = 144 + @as(i32, @intCast(index)) * 29;
+            if (index == menu.target) context.text(">", 170, y, 17, .ray_white);
+            context.numberText("{s}  HP {d}/{d}", .{ target.name, target.hp, target.max_hp }, 190, y, 16, .ray_white);
+        }
+    }
+}
+
+fn drawConfirmNewGame(menu: pause.State, context: *const ui.Context) void {
+    frame(context, layout.new_game);
+    context.text("Start a New Game?", 96, 146, 18, .gold);
+    context.text("Route, story, roster, inventory and money reset.", 96, 178, 14, .light_gray);
+    context.text("Save slots are kept.", 96, 199, 14, .light_gray);
+    context.text(if (menu.yes) "> Yes" else "  Yes", 110, 241, 18, .ray_white);
+    context.text(if (!menu.yes) "> No" else "  No", 110, 271, 18, .ray_white);
+}
+
+fn drawConfirmSaveLoad(menu: pause.State, context: *const ui.Context) void {
+    frame(context, layout.confirm);
+    context.numberText("{s} progress {s} Slot {d}?", .{ if (menu.phase == .confirm_save) "Save" else "Load", if (menu.phase == .confirm_save) "to" else "from", if (menu.combat != null or menu.opening_context) menu.save_slot + 1 else 1 }, 96, 154, 17, .ray_white);
+    context.text(if (menu.phase == .confirm_save) "The existing save will be replaced." else "Unsaved progress will be replaced.", 96, 187, 14, .light_gray);
+    context.text(if (menu.yes) "> Yes" else "  Yes", 110, 231, 18, .ray_white);
+    context.text(if (!menu.yes) "> No" else "  No", 110, 261, 18, .ray_white);
+}
+
+fn drawNotice(menu: pause.State, context: *const ui.Context) void {
+    context.window(56, 150, 400, 130);
+    context.text(menu.message, 74, 174, 17, .ray_white);
+    context.text("Z/Enter: continue", 74, 249, 12, .light_gray);
+}
+
 pub fn draw(menu: pause.State, game: field.State, room: field.Room, shared_items: []const ?[]const u8, context: *const ui.Context) void {
     rl.clearBackground(.{ .r = 3, .g = 8, .b = 34, .a = 255 });
     if (menu.phase == .jukebox) return drawJukebox(menu, context);
@@ -162,367 +543,24 @@ pub fn draw(menu: pause.State, game: field.State, room: field.Room, shared_items
     drawPauseBackdrop(menu, game, room, context);
     switch (menu.phase) {
         .closed, .root, .tablet, .library, .library_reading, .window_style, .window_color, .sound_theme, .jukebox => {},
-        .bathhouse, .bath => {
-            frame(context, layout.detail);
-            context.text("Bathhouse", 174, 65, 22, .gold);
-            if (menu.phase == .bathhouse) {
-                context.text("Take a bath?", 174, 135, 19, .ray_white);
-                context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 174, 185, 19, .gold);
-            } else {
-                context.text("Steam rises from the warm water.", 174, 135, 17, .ray_white);
-                context.text("Confirm to leave", 174, 185, 16, .gold);
-            }
-        },
-        .appraisal, .confirm_appraisal, .appraisal_notice => {
-            frame(context, layout.detail);
-            context.text("Appraisal", 174, 65, 22, .gold);
-            const inventory = game.progress.party.at(menu.member).inventory;
-            context.numberText("< {s} >", .{game.progress.party.at(menu.member).name}, 174, 100, 18, .sky_blue);
-            for (inventory.slots, 0..) |slot, i| if (slot) |item| {
-                context.numberText("{s}{s}", .{ if (i == menu.slot) "> " else "  ", item.name() }, 168, 142 + @as(i32, @intCast(i)) * 23, 15, if (item.identified) .gray else .ray_white);
-            };
-            if (menu.phase == .confirm_appraisal) {
-                const item = inventory.slots[menu.slot].?;
-                var fee: u32 = 0;
-                for (game.item_rules.?.appraisals) |record| if (record.id == item.id) {
-                    fee = record.fee;
-                };
-                frame(context, layout.dialog);
-                context.numberText("Appraise this urn for {d} bits?", .{fee}, 80, 174, 18, .ray_white);
-                context.text(if (menu.yes) "> Yes    No" else "  Yes  > No", 100, 230, 20, .gold);
-            } else if (menu.phase == .appraisal_notice) {
-                frame(context, layout.notice);
-                context.text(menu.message, 48, 191, 17, .gold);
-            }
-        },
-        .storage => {
-            frame(context, layout.detail);
-            context.text("Storage", 174, 65, 22, .gold);
-            for ([_][]const u8{ "Deposit", "Withdraw", "End" }, 0..) |label, i| context.numberText("{s}{s}", .{ if (menu.service_action == i) "> " else "  ", label }, 174, 130 + @as(i32, @intCast(i)) * 48, 20, .ray_white);
-            context.text("254 bundles per item type.", 174, 304, 15, .sky_blue);
-            context.text("Supplies withdraw at full uses.", 174, 330, 15, .light_gray);
-        },
-        .storage_items, .confirm_storage, .storage_notice => {
-            frame(context, layout.detail);
-            context.text(if (menu.storage_withdraw) "Withdraw" else "Deposit", 174, 65, 22, .gold);
-            context.numberText("< {s} >", .{game.progress.party.at(menu.member).name}, 174, 103, 18, .sky_blue);
-            const count = if (menu.storage_withdraw) game.progress.storage.count() else game.progress.party.at(menu.member).inventory.count();
-            const start = menu.slot -| 7;
-            if (count == 0) context.text("No items.", 174, 153, 18, .light_gray);
-            for (start..@min(count, start + 9)) |i| {
-                const item = if (menu.storage_withdraw) game.progress.storage.itemAt(i).? else game.progress.party.at(menu.member).inventory.slots[i].?.id;
-                context.numberText("{s}{s}  x{d}", .{ if (i == menu.slot) "> " else "  ", if (menu.storage_withdraw) item.name() else game.progress.party.at(menu.member).inventory.slots[i].?.name(), game.progress.storage.quantity(item) }, 168, 142 + @as(i32, @intCast(i - start)) * 23, 14, .ray_white);
-            }
-            if (menu.phase == .confirm_storage) {
-                frame(context, layout.dialog);
-                context.numberText("{s} {s}?", .{ if (menu.storage_withdraw) "Withdraw" else "Deposit", menu.storage_id.?.name() }, 80, 172, 17, .ray_white);
-                context.text(if (menu.yes) "> Yes    No" else "  Yes  > No", 100, 230, 20, .gold);
-            } else if (menu.phase == .storage_notice) {
-                context.window(24, 166, 464, 116);
-                context.text(menu.message, 38, 191, 16, .gold);
-            }
-        },
-        .save_slots, .load_slots => {
-            frame(context, layout.detail);
-            context.text(if (menu.phase == .save_slots) "Save slot" else "Load slot", 174, 64, 21, .gold);
-            for (menu.summaries, 0..) |entry, i| {
-                const y: i32 = 102 + @as(i32, @intCast(i)) * 82;
-                context.numberText("{s}{d}: {s}", .{ if (menu.save_slot == i) "> " else "  ", i + 1, entry.name.text() }, 170, y, 15, if (entry.status == .future) .gray else .ray_white);
-                if (entry.status == .ready or entry.status == .backup) {
-                    context.text(entry.scene, 190, y + 21, 13, .sky_blue);
-                    context.numberText("{s} Lv{d}  {d}:{d:0>2}", .{ entry.leaderName(), entry.level, @min(9999, entry.seconds / 3600), entry.seconds / 60 % 60 }, 190, y + 39, 12, .ray_white);
-                    if (entry.status == .backup) context.text("Recovery copy", 190, y + 55, 11, .gold);
-                } else context.text(switch (entry.status) {
-                    .empty => "Empty",
-                    .damaged => "Damaged",
-                    .future => "Newer save format",
-                    else => unreachable,
-                }, 190, y + 25, 13, .light_gray);
-            }
-            context.text("Choose a slot. X/Esc: return", 174, 361, 14, .light_gray);
-        },
-        .name_save => {
-            context.window(64, 112, 384, 190);
-            context.text("Name this save", 82, 130, 22, .gold);
-            context.text(menu.save_label.text(), 82, 174, 17, .ray_white);
-            context.text("Type / Backspace, or keep the name.", 82, 215, 14, .sky_blue);
-            context.text("Enter/Confirm: continue   Esc/Cancel: return", 82, 258, 14, .light_gray);
-        },
-        .setup => {
-            frame(context, layout.detail);
-            context.text("Setup", 174, 65, 22, .gold);
-            const names = [_][]const u8{ "Music", "Sound effects", "Display", "VSync" };
-            for (names, 0..) |label, i| {
-                const y: i32 = 116 + @as(i32, @intCast(i)) * 46;
-                context.numberText("{s}{s}", .{ if (menu.setup_row == i) "> " else "  ", label }, 174, y, 18, .ray_white);
-                if (i < 2) context.numberText("{d}%", .{@as(u16, if (i == 0) menu.preferences.music else menu.preferences.effects) * 10}, 388, y, 18, .sky_blue) else context.text(if (i == 2) (if (menu.preferences.fullscreen) "Full screen" else "Windowed") else (if (menu.preferences.vsync) "On" else "Off"), 366, y, 16, .sky_blue);
-            }
-            context.text("Left / right: change", 174, 324, 16, .ray_white);
-            context.text("Changes save separately from your journey.", 174, 350, 12, .light_gray);
-        },
-        .formation, .formation_target => {
-            const combat = menu.combat.?;
-            frame(context, layout.list);
-            context.text("Formation", 174, 64, 22, .gold);
-            context.text(if (menu.phase == .formation) "Choose a position to swap." else "Choose its new position.", 174, 98, 15, .ray_white);
-            for (0..game.progress.party.len) |slot| {
-                const member = combat.formationMember(slot);
-                context.numberText("{s}{d} {s}  {s}", .{ if ((if (menu.phase == .formation) menu.member else menu.target) == slot) "> " else "  ", slot + 1, if (slot < 3) "Front" else "Back", combat.name(member) }, 174, 134 + @as(i32, @intCast(slot)) * 27, 18, if (menu.phase == .formation_target and slot == menu.member) .sky_blue else .ray_white);
-            }
-            context.text("Up/Down: position   Enter: select", 174, 318, 14, .light_gray);
-        },
-        .equipment, .equipment_items => {
-            const combat = menu.combat.?;
-            const rules = combat.content.systems.?;
-            frame(context, layout.detail_344);
-            context.numberText("Equipment: {s}", .{combat.name(menu.member)}, 174, 64, 20, .gold);
-            const names = [_][]const u8{ "Head", "Body", "Shield", "Accessory 1", "Accessory 2" };
-            if (menu.phase == .equipment) {
-                for (std.enums.values(@TypeOf(menu.equipment_slot)), 0..) |slot, i| {
-                    const current = combat.characterAt(menu.member).loadout.get(slot);
-                    context.numberText("{s}{s}: {s}", .{ if (slot == menu.equipment_slot) "> " else "  ", names[i], if (current) |id| rules.equipment[id].name else "None" }, 174, 110 + @as(i32, @intCast(i)) * 31, 16, .ray_white);
-                }
-                context.text("Left/Right: member   Up/Down: slot", 174, 303, 14, .light_gray);
-                context.text("Z: select slot   X: back", 174, 331, 14, .light_gray);
-            } else {
-                context.numberText("{s} - choose carried item", .{names[@backingInt(menu.equipment_slot)]}, 174, 99, 16, .gold);
-                const inventory = game.progress.party.at(menu.member).inventory;
-                const start = menu.slot -| 5;
-                for (start..@min(start + 6, inventory.count() + 1)) |index| {
-                    const gear = if (index == 0) null else combat.gearIndex(inventory.slots[index - 1].?.id);
-                    const enabled = if (index == 0) true else if (gear != null) available: {
-                        combat.checkEquipment(menu.member, menu.equipment_slot, gear) catch break :available false;
-                        break :available true;
-                    } else false;
-                    context.numberText("{s}{s}", .{ if (index == menu.slot) "> " else "  ", if (index == 0) "Remove" else inventory.slots[index - 1].?.name() }, 174, 133 + @as(i32, @intCast(index - start)) * 23, 16, if (enabled) .ray_white else .gray);
-                }
-                const selected = if (menu.slot == 0) null else combat.gearIndex(inventory.slots[menu.slot - 1].?.id);
-                var preview = combat.*;
-                const available = if (menu.slot == 0 or selected != null) checked: {
-                    combat.checkEquipment(menu.member, menu.equipment_slot, selected) catch break :checked false;
-                    break :checked true;
-                } else false;
-                if (available) preview.characterMut(menu.member).loadout.set(menu.equipment_slot, selected);
-                const current = combat.stats(menu.member);
-                const next = preview.stats(menu.member);
-                context.numberText("ATK {d} -> {d}   DEF {d} -> {d}", .{ current.attack, next.attack, current.defense, next.defense }, 174, 290, 15, .sky_blue);
-                context.numberText("MGC {d} -> {d}   SPD {d} -> {d}", .{ current.magic, next.magic, current.speed, next.speed }, 174, 315, 15, .sky_blue);
-                context.text("Z: equip/remove   X: back", 174, 350, 14, .light_gray);
-            }
-        },
-        .rune, .rune_target => {
-            const combat = menu.combat.?;
-            frame(context, layout.detail_344);
-            context.numberText("Rune: {s}", .{combat.name(menu.member)}, 174, 64, 20, .gold);
-            if (combat.rune(menu.member)) |rune| {
-                context.numberText("{s}  MGC {d}", .{ rune.name, combat.stats(menu.member).magic }, 174, 99, 17, .sky_blue);
-                for (rune.spell_names, rune.spells, 0..) |name, spell, i| {
-                    const usable = spell != null and combat.content.systems.?.spells[spell.?].allies and combat.content.systems.?.spells[spell.?].field_use and combat.canCast(menu.member, spell.?);
-                    context.numberText("{s}{s}", .{ if (menu.slot == i) "> " else "  ", name }, 174, 140 + @as(i32, @intCast(i)) * 35, 16, if (usable) .ray_white else .gray);
-                    context.numberText("{d}/{d}", .{ game.progress.party.at(menu.member).rune_charges[i], game.progress.party.at(menu.member).max_rune_charges[i] }, 427, 140 + @as(i32, @intCast(i)) * 35, 14, .sky_blue);
-                }
-                context.text("Dimmed: battle-only/unavailable spells.", 174, 310, 12, .light_gray);
-                context.text(combat.runeHint(menu.member), 174, 329, 12, .sky_blue);
-            } else context.text("No rune equipped.", 174, 128, 18, .ray_white);
-            if (!menu.travel_context) context.numberText("{s}Manage: attach / remove", .{if (menu.slot == 4) "> " else "  "}, 174, 282, 16, .gold);
-            context.text("Left/Right: member   Enter: use", 174, 353, 14, .light_gray);
-            if (menu.phase == .rune_target) {
-                context.window(158, 92, 344, 254);
-                const spell = combat.content.systems.?.spells[combat.rune(menu.member).?.spells[menu.slot].?];
-                context.text(if (spell.group) "All allies" else "Rune target", 174, 108, 20, .gold);
-                for (game.progress.party.items(), 0..) |member, i| context.numberText("{s}{s}  HP {d}/{d}", .{ if (spell.group or menu.target == i) "> " else "  ", member.name, member.hp, member.max_hp }, 174, 144 + @as(i32, @intCast(i)) * 29, 16, .ray_white);
-            }
-        },
-        .strength => {
-            const member = game.progress.party.at(@min(menu.member, game.progress.party.len - 1)).*;
-            frame(context, layout.item_panel);
-            context.text("Strength", 178, 64, 18, .ray_white);
-            context.text(member.name, 178, 100, 22, .gold);
-            context.numberText("HP  {d} / {d}", .{ member.hp, member.max_hp }, 178, 138, 18, .ray_white);
-            context.text(@tagName(member.status), 178, 167, 16, .ray_white);
-            if (menu.combat) |combat| {
-                if (menu.strength_details) {
-                    const labels = [_][]const u8{ "Head", "Body", "Shield", "Accessory 1", "Accessory 2" };
-                    for (std.enums.values(@TypeOf(menu.equipment_slot)), 0..) |slot, i| {
-                        const item = combat.characterAt(menu.member).loadout.get(slot);
-                        context.numberText("{s}: {s}", .{ labels[i], if (item) |id| combat.content.systems.?.equipment[id].name else "None" }, 178, 195 + @as(i32, @intCast(i)) * 22, 15, .ray_white);
-                    }
-                    context.numberText("Rune: {s}", .{if (combat.rune(menu.member)) |rune| rune.name else "None"}, 178, 309, 15, .sky_blue);
-                } else {
-                    const stats = combat.stats(menu.member);
-                    context.numberText("Level {d}    EXP {d}/1000", .{ combat.characterAt(menu.member).level, combat.characterAt(menu.member).experience }, 178, 195, 16, .sky_blue);
-                    context.numberText("ATK {d}  DEF {d}  SKL {d}", .{ stats.attack, stats.defense, stats.skill }, 178, 222, 16, .ray_white);
-                    context.numberText("SPD {d}  MGC {d}  LUK {d}", .{ stats.speed, stats.magic, stats.luck }, 178, 248, 16, .ray_white);
-                    context.numberText("{s} row  /  {s} reach", .{ combat.partyRow(menu.member).label(), combat.weaponRange(menu.member).label() }, 178, 276, 15, .ray_white);
-                    context.numberText("{s} LV {d}", .{ combat.weaponName(menu.member), combat.characterAt(menu.member).weapon_level }, 178, 303, 15, .gold);
-                    if (combat.characterAt(menu.member).level == 99) context.text("Maximum level", 178, 329, 14, .light_gray) else context.numberText("Next level: {d} EXP", .{1000 - combat.characterAt(menu.member).experience}, 178, 329, 14, .sky_blue);
-                }
-            } else {
-                context.text("Rune charges", 178, 204, 16, .ray_white);
-                for (member.rune_charges, member.max_rune_charges, 0..) |current, maximum, index| context.numberText("{d}: {d}/{d}", .{ index + 1, current, maximum }, 178 + @as(i32, @intCast(index % 2)) * 148, 234 + @as(i32, @intCast(index / 2)) * 27, 16, .ray_white);
-                if (!menu.opening_context) context.text(if (game.progress.story.village_south_exit_reached) "Village south exit: reached" else "Village south exit: not reached", 178, 294, 12, .ray_white);
-            }
-            context.text(if (menu.combat != null) "Up/Down: details  Left/Right: member" else "Left/Right: member    X: back", 178, 355, 12, .light_gray);
-        },
-        .rune_service, .rune_attach, .confirm_rune_attach, .confirm_rune_remove => {
-            const combat = menu.combat.?;
-            frame(context, layout.wide);
-            context.text(if (menu.rune_from_menu) "Rune management" else "Rune master", 48, 72, 22, .gold);
-            if (menu.phase == .rune_service) {
-                context.numberText("{s}: {s}", .{ combat.name(menu.member), if (combat.rune(menu.member)) |rune| rune.name else "No rune" }, 48, 121, 18, .ray_white);
-                if (combat.partyProfile(menu.member).rune_locked) context.text("Fixed rune", 48, 150, 15, .gold);
-                for ([_][]const u8{ "Attach crystal", "Remove rune", "End" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.service_action == index) "> " else "  ", label }, 48, 190 + @as(i32, @intCast(index)) * 32, 18, .ray_white);
-                context.text("Prototype service: no fee.", 48, 304, 14, .sky_blue);
-                context.text("Left/Right: member   Z: choose   X: leave", 48, 334, 14, .light_gray);
-            } else if (menu.phase == .rune_attach) {
-                context.numberText("Attach to {s}", .{combat.name(menu.target)}, 48, 113, 19, .gold);
-                const inventory = game.progress.party.at(menu.member).inventory;
-                context.numberText("Crystals carried by {s}", .{combat.name(menu.member)}, 48, 144, 16, .ray_white);
-                const start = menu.slot -| 5;
-                if (inventory.count() == 0) context.text("No items", 48, 185, 17, .light_gray);
-                for (start..@min(start + 6, inventory.count())) |index| {
-                    const usable = valid: {
-                        _ = combat.checkRuneAttachment(menu.target, menu.member, index) catch break :valid false;
-                        break :valid true;
-                    };
-                    context.numberText("{s}{s}", .{ if (menu.slot == index) "> " else "  ", inventory.slots[index].?.name() }, 48, 180 + @as(i32, @intCast(index - start)) * 22, 16, if (usable) .ray_white else .gray);
-                }
-                context.text("Left/Right: bag   Up/Down: item   Z: select", 48, 334, 14, .light_gray);
-            } else {
-                context.numberText("{s} {s}'s rune?", .{ if (menu.phase == .confirm_rune_remove) "Remove" else "Change", combat.name(menu.target) }, 48, 131, 19, .ray_white);
-                if (menu.phase == .confirm_rune_attach) context.text(game.progress.party.at(menu.member).inventory.slots[menu.slot].?.name(), 48, 180, 18, .gold);
-                context.text("No service fee.", 48, 228, 16, .light_gray);
-                context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 48, 288, 20, .ray_white);
-            }
-        },
-        .blacksmith, .confirm_blacksmith => {
-            const combat = menu.combat.?;
-            const level = combat.characterAt(menu.member).weapon_level;
-            frame(context, layout.wide);
-            context.numberText("Blacksmith - up to level {d}", .{menu.service_limit}, 48, 72, 21, .gold);
-            context.numberText("{s}: {s}", .{ combat.name(menu.member), combat.weaponName(menu.member) }, 48, 120, 20, .ray_white);
-            context.numberText("Weapon level {d}   ATK {d}", .{ level, combat.stats(menu.member).attack }, 48, 163, 18, .ray_white);
-            if (combat.sharpenPrice(menu.member, menu.service_limit)) |price| {
-                var preview = combat.*;
-                preview.characterMut(menu.member).weapon_level += 1;
-                const next = preview.stats(menu.member).attack;
-                context.numberText("Level {d} -> {d}   ATK {d} -> {d}", .{ level, level + 1, combat.stats(menu.member).attack, next }, 48, 211, 18, .sky_blue);
-                context.numberText("Price: {d} bits", .{price}, 48, 245, 18, .ray_white);
-                if (menu.phase == .confirm_blacksmith) context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 48, 294, 20, .ray_white);
-            } else |_| context.text("I cannot sharpen this weapon further.", 48, 211, 17, .light_gray);
-            if (menu.phase == .blacksmith) context.text("Left/Right: member   Z: sharpen   X: leave", 48, 330, 14, .light_gray);
-        },
-        .shop, .buy_member, .confirm_buy => {
-            frame(context, layout.full);
-            context.text("Item Shop", 24, 64, 22, .gold);
-            if (menu.phase == .shop) {
-                for ([_][]const u8{ "Buy", "Sell", "End" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.shop_choice == index) "> " else "  ", label }, 28, 112 + @as(i32, @intCast(index)) * 36, 20, .ray_white);
-                context.text("Supplies and rune crystals available.", 28, 246, 17, .ray_white);
-                context.text("Nine inventory slots per member.", 28, 276, 15, .light_gray);
-                context.text("Z: choose    X: back", 28, 344, 14, .light_gray);
-            } else {
-                const member = game.progress.party.at(menu.member).*;
-                const rules = game.item_rules.?;
-                const stock = menu.shopStock(rules);
-                const stock_start = menu.stock_slot -| 2;
-                for (stock_start..@min(stock_start + 3, stock.len)) |index| {
-                    const id = stock[index];
-                    const item = rules.offerGood(id).?;
-                    if (item.uses > 0) context.numberText("{s}{s}  {d} bits / {d} uses", .{ if (index == menu.stock_slot) "> " else "  ", item.name, item.price, item.uses }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white) else context.numberText("{s}{s}  {d} bits", .{ if (index == menu.stock_slot) "> " else "  ", item.name, item.price }, 28, 110 + @as(i32, @intCast(index - stock_start)) * 27, 17, .ray_white);
-                }
-                context.text(member.name, 28, 204, 20, .gold);
-                context.numberText("Inventory {d}/9", .{member.inventory.count()}, 28, 234, 17, .ray_white);
-                if (menu.phase == .confirm_buy) {
-                    context.numberText("Buy {s} for this member?", .{stock[menu.stock_slot].name()}, 28, 269, 17, .ray_white);
-                    context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 40, 311, 20, .ray_white);
-                } else context.text("Up/Down: item   Left/Right: member   Z: buy", 28, 307, 14, .light_gray);
-            }
-        },
-        .shared_items => {
-            frame(context, layout.detail_344);
-            context.text("Shared items", 174, 64, 18, .gold);
-            for (shared_items, 0..) |slot, index| {
-                const name = slot orelse break;
-                context.text(name, 190, 102 + @as(i32, @intCast(index)) * 25, 15, .ray_white);
-            }
-            context.text("Left/Right  Switch inventory", 174, 351, 14, .light_gray);
-        },
-        .items, .item_action, .item_target, .item_transfer, .confirm_discard, .confirm_weapon_piece, .sell_items, .confirm_sell => {
-            frame(context, layout.detail_344);
-            const member = game.progress.party.at(menu.member).*;
-            context.numberText("{s}    {d}/9", .{ member.name, member.inventory.count() }, 174, 64, 18, .gold);
-            if (member.inventory.count() == 0) context.text("No items", 180, 110, 18, .light_gray);
-            for (member.inventory.slots, 0..) |slot, index| {
-                const item = slot orelse break;
-                const y = 102 + @as(i32, @intCast(index)) * 25;
-                if (index == menu.slot) context.text(">", 170, y, 17, .ray_white);
-                if (item.uses > 0) context.numberText("{s}  {d} uses", .{ item.name(), item.uses }, 190, y, 15, .ray_white) else context.text(item.name(), 190, y, 15, .ray_white);
-            }
-            context.text(if (menu.phase == .items and shared_items.len != 0 and shared_items[0] != null)
-                "Left/Right  Member or shared items"
-            else if (menu.phase == .sell_items or menu.phase == .confirm_sell)
-                "Left/Right: member    Z: sell"
-            else if (menu.combat == null)
-                "Left/Right: member    Z: use"
-            else
-                "Left/Right: member    Z: item actions", 174, 351, 14, .light_gray);
-            if (menu.phase == .sell_items and member.inventory.count() > 0) {
-                const price = (if (menu.shop_allow_equipment) game.progress.shopSalePrice(game.item_rules.?, menu.member, menu.slot) else game.progress.salePrice(game.item_rules.?, menu.member, menu.slot)) catch 0;
-                if (price > 0) context.numberText("Offer: {d} bits for this bundle", .{price}, 174, 323, 15, .gold) else context.text("This item cannot be sold here.", 174, 323, 15, .light_gray);
-            }
-            if (menu.phase == .confirm_sell) {
-                context.window(158, 122, 344, 180);
-                context.text("Sell this item bundle?", 174, 140, 19, .gold);
-                context.text(member.inventory.slots[menu.slot].?.name(), 174, 178, 17, .ray_white);
-                const price = (if (menu.shop_allow_equipment) game.progress.shopSalePrice(game.item_rules.?, menu.member, menu.slot) else game.progress.salePrice(game.item_rules.?, menu.member, menu.slot)) catch 0;
-                context.numberText("{d} bits   {s}", .{ price, if (menu.yes) "> Yes     No" else "  Yes   > No" }, 174, 237, 18, .ray_white);
-            }
-            if (menu.phase == .item_action) {
-                context.window(158, 92, 344, 254);
-                context.text(member.inventory.slots[menu.slot].?.name(), 174, 108, 20, .gold);
-                for ([_][]const u8{ "Use", "Give", "Discard" }, 0..) |label, index| context.numberText("{s}{s}", .{ if (menu.item_action == index) "> " else "  ", label }, 174, 156 + @as(i32, @intCast(index)) * 34, 18, .ray_white);
-            }
-            if (menu.phase == .confirm_discard) {
-                context.window(158, 122, 344, 180);
-                context.text("Discard this item?", 174, 140, 19, .gold);
-                context.text(member.inventory.slots[menu.slot].?.name(), 174, 178, 17, .ray_white);
-                context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 174, 237, 20, .ray_white);
-            }
-            if (menu.phase == .confirm_weapon_piece) {
-                context.window(158, 122, 344, 180);
-                context.text("Replace this weapon's rune?", 174, 140, 19, .gold);
-                context.text("Existing pieces will be lost.", 174, 178, 17, .ray_white);
-                context.text(if (menu.yes) "> Yes     No" else "  Yes   > No", 174, 237, 20, .ray_white);
-            }
-            if (menu.phase == .item_target or menu.phase == .item_transfer) {
-                context.window(158, 92, 344, 254);
-                if (menu.phase == .item_transfer) context.text("Give item to:", 174, 108, 19, .gold) else context.numberText("Use {s} on:", .{member.inventory.slots[menu.slot].?.name()}, 174, 108, 19, .gold);
-                for (game.progress.party.items(), 0..) |target, index| {
-                    const y = 144 + @as(i32, @intCast(index)) * 29;
-                    if (index == menu.target) context.text(">", 170, y, 17, .ray_white);
-                    context.numberText("{s}  HP {d}/{d}", .{ target.name, target.hp, target.max_hp }, 190, y, 16, .ray_white);
-                }
-            }
-        },
-        .confirm_new_game => {
-            frame(context, layout.new_game);
-            context.text("Start a New Game?", 96, 146, 18, .gold);
-            context.text("Route, story, roster, inventory and money reset.", 96, 178, 14, .light_gray);
-            context.text("Save slots are kept.", 96, 199, 14, .light_gray);
-            context.text(if (menu.yes) "> Yes" else "  Yes", 110, 241, 18, .ray_white);
-            context.text(if (!menu.yes) "> No" else "  No", 110, 271, 18, .ray_white);
-        },
-        .confirm_save, .confirm_load => {
-            frame(context, layout.confirm);
-            context.numberText("{s} progress {s} Slot {d}?", .{ if (menu.phase == .confirm_save) "Save" else "Load", if (menu.phase == .confirm_save) "to" else "from", if (menu.combat != null or menu.opening_context) menu.save_slot + 1 else 1 }, 96, 154, 17, .ray_white);
-            context.text(if (menu.phase == .confirm_save) "The existing save will be replaced." else "Unsaved progress will be replaced.", 96, 187, 14, .light_gray);
-            context.text(if (menu.yes) "> Yes" else "  Yes", 110, 231, 18, .ray_white);
-            context.text(if (!menu.yes) "> No" else "  No", 110, 261, 18, .ray_white);
-        },
-        .notice, .item_notice, .shop_notice, .character_notice => {
-            context.window(56, 150, 400, 130);
-            context.text(menu.message, 74, 174, 17, .ray_white);
-            context.text("Z/Enter: continue", 74, 249, 12, .light_gray);
-        },
+        .bathhouse, .bath => drawBathhouse(menu, context),
+        .appraisal, .confirm_appraisal, .appraisal_notice => drawAppraisal(menu, game, context),
+        .storage => drawStorage(menu, context),
+        .storage_items, .confirm_storage, .storage_notice => drawStorageItems(menu, game, context),
+        .save_slots, .load_slots => drawSaveSlots(menu, context),
+        .name_save => drawNameSave(menu, context),
+        .setup => drawSetup(menu, context),
+        .formation, .formation_target => drawFormation(menu, game, context),
+        .equipment, .equipment_items => drawEquipment(menu, game, context),
+        .rune, .rune_target => drawRune(menu, game, context),
+        .strength => drawStrength(menu, game, context),
+        .rune_service, .rune_attach, .confirm_rune_attach, .confirm_rune_remove => drawRuneService(menu, game, context),
+        .blacksmith, .confirm_blacksmith => drawBlacksmith(menu, context),
+        .shop, .buy_member, .confirm_buy => drawShop(menu, game, context),
+        .shared_items => drawSharedItems(shared_items, context),
+        .items, .item_action, .item_target, .item_transfer, .confirm_discard, .confirm_weapon_piece, .sell_items, .confirm_sell => drawItems(menu, game, shared_items, context),
+        .confirm_new_game => drawConfirmNewGame(menu, context),
+        .confirm_save, .confirm_load => drawConfirmSaveLoad(menu, context),
+        .notice, .item_notice, .shop_notice, .character_notice => drawNotice(menu, context),
     }
 }
