@@ -29,7 +29,6 @@ pub const Snapshot = view.Snapshot;
 pub const NameKind = source.NameKind;
 
 pub const version = view.version;
-pub const snapshot_schema = view.snapshot_schema;
 
 pub fn loadView(flags: [data.entry_count]u8) View {
     return View.init(flags);

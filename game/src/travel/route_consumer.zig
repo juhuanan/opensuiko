@@ -58,7 +58,6 @@ pub const Snapshot = struct {
     receipt: u64 = 0,
     settled_receipt: u64 = 0,
     next_effect: u8 = 0,
-    story_before: event_runtime.StoryState = .{},
 };
 
 const Pending = struct {
@@ -139,7 +138,6 @@ pub const Consumer = struct {
                 .edge_id = edge.id,
                 .receipt = receipt,
                 .settled_receipt = self.progress.settled_receipt,
-                .story_before = story.*,
             };
             self.pending = .{ .edge_index = index, .effects = edge.effects };
             return proposal;

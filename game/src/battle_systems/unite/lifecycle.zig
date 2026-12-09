@@ -293,7 +293,6 @@ pub const Boundary = struct {
     prior: [max_members]SlotState = @splat(.{}),
     stage: Stage = .planned,
     finished_members: u8 = 0,
-    saved_draws: ?rng.Draws = null,
     amount: u32 = 0,
 
     pub fn wireOrdinal(self: Boundary) u8 {
@@ -578,7 +577,6 @@ fn impactBoundaryImpl(
         if (total > std.math.maxInt(u32)) return failImpact(boundary, host, .{ .refusal = .overflow });
         amounts[target_index] = @intCast(amount);
     }
-    boundary.saved_draws = draws.*;
     draws.* = staged_draws;
     for (0..target_count) |target_index| {
         if (all_targets and !view.enemies[target_index].active) continue;
@@ -598,7 +596,6 @@ fn impactBoundaryImpl(
 }
 
 fn failImpact(boundary: *Boundary, host: Host, failure: Failure) Impact {
-    boundary.saved_draws = null;
     restoreBoundary(boundary, host);
     return .{ .failed = failure };
 }

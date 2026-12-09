@@ -11,7 +11,6 @@ pub const host = @import("host.zig");
 pub const launch = @import("launch.zig");
 
 pub const Host = host.Host;
-pub const Snapshot = host.Snapshot;
 pub const Screen = host.Screen;
 pub const Intent = host.Intent;
 pub const Entry = host.Entry;

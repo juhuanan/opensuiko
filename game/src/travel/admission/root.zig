@@ -23,7 +23,6 @@ pub const runtime = @import("event_runtime");
 
 pub const version = host.version;
 pub const schema = host.schema;
-pub const snapshot_schema = host.snapshot_schema;
 
 pub const Phase = source.Phase;
 pub const Frame = source.Frame;
@@ -44,7 +43,6 @@ pub const Result = host.Result;
 pub const Action = host.Action;
 pub const Reason = host.Reason;
 pub const Host = host.Host;
-pub const Snapshot = host.Host.Snapshot;
 
 pub fn loadHost(binding: Binding) !Host {
     return Host.init(binding);

@@ -34,7 +34,6 @@ pub const Reaction = interaction.Reaction;
 pub const HpChange = interaction.HpChange;
 pub const Frame = coordinator.Frame;
 pub const Event = coordinator.Event;
-pub const Snapshot = coordinator.Snapshot;
 
 pub const maskOf = status.maskOf;
 pub const selectProtector = interaction.selectProtector;
