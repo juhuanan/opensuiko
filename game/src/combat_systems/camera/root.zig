@@ -87,15 +87,9 @@ pub const State = struct {
     finish_owner: Owner,
 };
 
-pub const Snapshot = struct {
-    version: u16 = 1,
-    owner: Owner,
-    family: Family,
-    finish_owner: Owner,
-    projection_id: []const u8,
-    mode: Mode,
-    transition: ?Transition,
-};
+/// A restart value is the state itself: every field is restart state, and
+/// `projection` is re-derived from `projection_id` and the packet on restore.
+pub const Snapshot = State;
 
 pub const TickResult = enum { idle, active, finished };
 
@@ -627,19 +621,10 @@ pub fn frame(state: *const State, bounds: Bounds) !ScreenRect {
 }
 
 pub fn capture(state: *const State) Snapshot {
-    return .{
-        .owner = state.owner,
-        .family = state.family,
-        .finish_owner = state.finish_owner,
-        .projection_id = state.projection_id,
-        .mode = state.mode,
-        .transition = state.transition,
-    };
+    return state.*;
 }
 
 pub fn restore(packet: *const Packet, snapshot: Snapshot) !State {
-    if (snapshot.version != 1) return error.UnsupportedSnapshotVersion;
-    if (snapshot.projection_id.len == 0) return error.UnknownProjection;
     const projection = try findProjection(packet, snapshot.projection_id);
     switch (snapshot.mode) {
         .field => if (projection != .ortho_2d) return error.ProjectionMismatch,
@@ -682,13 +667,7 @@ pub fn restore(packet: *const Packet, snapshot: Snapshot) !State {
             snapshot.family == .battle_transition or snapshot.family == .battle_actor_track)
             return error.InconsistentOwner;
     }
-    return .{
-        .owner = snapshot.owner,
-        .family = snapshot.family,
-        .projection_id = snapshot.projection_id,
-        .projection = projection,
-        .mode = snapshot.mode,
-        .transition = snapshot.transition,
-        .finish_owner = snapshot.finish_owner,
-    };
+    var restored = snapshot;
+    restored.projection = projection;
+    return restored;
 }

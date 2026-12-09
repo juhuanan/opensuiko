@@ -212,7 +212,6 @@ pub const Slot = struct {
     first: usize = 0,
     known: [max_id]u8 = undefined,
     known_len: u8 = 0,
-    opened: bool = false,
 };
 
 pub const Snapshot = struct {
@@ -503,7 +502,6 @@ pub const Menu = struct {
             slot.known_len = screen.known_len;
             const length: usize = screen.known_len;
             @memcpy(slot.known[0..length], screen.known[0..length]);
-            slot.opened = screen.opened;
         }
         return result;
     }

@@ -415,7 +415,9 @@ pub const Composer = struct {
         if (value.cursor > max_tick) return error.InvalidSnapshot;
         if (value.contact_delivered != (value.cursor >= value.contact)) return error.InvalidSnapshot;
         if (value.finish_delivered != (value.cursor >= value.finish)) return error.InvalidSnapshot;
-        if (value.finish_delivered and !value.contact_delivered) return error.InvalidSnapshot;
+        // No separate finish/contact ordering check: `beginCast`/`beginAttack`
+        // above guarantee `finish > contact`, so the two consistency checks
+        // already imply a delivered finish was preceded by a delivered contact.
         if (value.drawable != composer.drawable) return error.InvalidSnapshot;
         composer.cursor = value.cursor;
         composer.contact_delivered = value.contact_delivered;

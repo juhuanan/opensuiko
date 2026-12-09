@@ -157,6 +157,13 @@ const ReceiptLedger = struct {
         self.items[self.len] = entry;
         self.len += 1;
     }
+
+    fn get(self: *const ReceiptLedger, batch: u64, origin: u16) ?Service {
+        for (self.items[0..self.len]) |entry| {
+            if (entry.batch == batch and entry.origin == origin) return entry.service;
+        }
+        return null;
+    }
 };
 
 const PendingKind = enum { bank, score };
@@ -262,6 +269,539 @@ fn pendingEql(a: ?events.Pending, b: ?events.Pending) bool {
         std.mem.eql(u8, left.phase, right.phase);
 }
 
+/// Restart value of one host: the ledgers and owners the host interpreted from
+/// planner events, plus the planner's own restart value.
+///
+/// Capture is a plain copy; restore validates the captured value before
+/// installing it, so a corrupt restart cannot replay a scene acknowledgement.
+fn HostSnapshot(comptime Planner: type) type {
+    return struct {
+        const Self = @This();
+
+        owners: Owners,
+        requests: RequestLedger,
+        receipts: ReceiptLedger,
+        pending_receipts: PendingLedger,
+        planner: Planner.Snapshot,
+
+        fn capture(host: anytype) Self {
+            return .{
+                .owners = host.owners,
+                .requests = host.requests,
+                .receipts = host.receipts,
+                .pending_receipts = host.pending_receipts,
+                .planner = host.planner.snapshot(),
+            };
+        }
+
+        fn apply(state: Self, host: anytype) !void {
+            if (state.requests.len > ledger_capacity or
+                state.receipts.len > ledger_capacity or
+                state.pending_receipts.len > ledger_capacity)
+            {
+                return error.CorruptSnapshot;
+            }
+            if (state.owners.bank) |bank| {
+                if (host.content.bankRecord(bank.request) == null or bank.slot > 2) return error.CorruptSnapshot;
+            }
+            if (state.owners.score) |cue| {
+                if (host.content.scoreRecord(cue) == null) return error.CorruptSnapshot;
+            }
+            var restored = host.*;
+            try restored.planner.restore(state.planner);
+            restored.owners = state.owners;
+            restored.requests = state.requests;
+            restored.receipts = state.receipts;
+            restored.pending_receipts = state.pending_receipts;
+            restored.last_owner = null;
+            restored.syncVoices();
+            try restored.emitPending(true);
+            host.* = restored;
+        }
+    };
+}
+
+/// Trace emitter: owns the row grammar of the gate and the dedupe cursors for
+/// the derived `pending` and `owner` rows.
+const TraceLog = struct {
+    sink: *trace_mod.Trace,
+
+    fn request(self: TraceLog, input: Request, family: u8, name: []const u8, disposition: Disposition, track: ?[]const u8) !void {
+        try self.sink.append(
+            "request batch={d} command=0x{X:0>4} origin={d} family={d} plan={s} disposition={s} track={s}",
+            .{ input.batch, input.command, input.origin, family, name, @tagName(disposition), track orelse "-" },
+        );
+    }
+
+    fn call(self: TraceLog, op: []const u8, arg: ?[]const u8, outcome: []const u8) !void {
+        try self.sink.append("call op={s} arg={s} outcome={s}", .{ op, arg orelse "-", outcome });
+    }
+
+    fn pending(self: TraceLog, row: events.Pending) !void {
+        try self.sink.append(
+            "pending kind={s} request=0x{X:0>2} generation={d} chunk={d} phase={s}",
+            .{ @tagName(row.kind), row.request, row.generation, row.chunk, row.phase },
+        );
+    }
+
+    fn device(self: TraceLog, op: []const u8, track: ?[]const u8, value: u16) !void {
+        try self.sink.append("device op={s} track={s} value={d}", .{ op, track orelse "-", value });
+    }
+
+    fn owner(self: TraceLog, owners: Owners) !void {
+        var buffer: [160]u8 = undefined;
+        var cursor: usize = 0;
+        const head = try std.fmt.bufPrint(buffer[cursor..], "owner stream={s} sequence=", .{owners.stream orelse "-"});
+        cursor += head.len;
+        if (owners.sequence) |generation| {
+            const part = try std.fmt.bufPrint(buffer[cursor..], "{d}", .{generation});
+            cursor += part.len;
+        } else {
+            buffer[cursor] = '-';
+            cursor += 1;
+        }
+        const bank_head = try std.fmt.bufPrint(buffer[cursor..], " bank=", .{});
+        cursor += bank_head.len;
+        if (owners.bank) |bank| {
+            const part = try std.fmt.bufPrint(buffer[cursor..], "0x{X:0>2}:{d}:{d}", .{ bank.request, bank.slot, bank.generation });
+            cursor += part.len;
+        } else {
+            buffer[cursor] = '-';
+            cursor += 1;
+        }
+        const score_head = try std.fmt.bufPrint(buffer[cursor..], " score=", .{});
+        cursor += score_head.len;
+        if (owners.score) |cue| {
+            const part = try std.fmt.bufPrint(buffer[cursor..], "{d}", .{cue});
+            cursor += part.len;
+        } else {
+            buffer[cursor] = '-';
+            cursor += 1;
+        }
+        const tail = try std.fmt.bufPrint(buffer[cursor..], " voices={d}", .{owners.voices});
+        cursor += tail.len;
+        try self.sink.append("{s}", .{buffer[0..cursor]});
+    }
+
+    fn receipt(self: TraceLog, input: Request, service_kind: Service, playback: Playback) !void {
+        try self.sink.append(
+            "receipt batch={d} origin={d} service={s} playback={s}",
+            .{ input.batch, input.origin, @tagName(service_kind), @tagName(playback) },
+        );
+    }
+
+    fn refuse(self: TraceLog, reason: []const u8) !void {
+        try self.sink.append("refuse reason={s}", .{reason});
+    }
+
+    fn note(self: TraceLog, comptime fmt: []const u8, args: anytype) !void {
+        var buffer: [96]u8 = undefined;
+        const text = try std.fmt.bufPrint(&buffer, fmt, args);
+        try self.sink.append("note {s}", .{text});
+    }
+
+    fn pendingChanged(self: TraceLog, last: *?events.Pending, row: ?events.Pending, force: bool) !void {
+        if (!force and pendingEql(row, last.*)) return;
+        if (row) |value| try self.pending(value);
+        last.* = row;
+    }
+
+    fn ownerChanged(self: TraceLog, last: *?Owners, owners: Owners, force: bool) !void {
+        if (!force and ownersEql(owners, last.*)) return;
+        try self.owner(owners);
+        last.* = owners;
+    }
+};
+
+/// Device-operation order: the port call and its trace row are one act.
+const DeviceService = struct {
+    port: Port,
+    log: TraceLog,
+
+    fn start(self: DeviceService, track: []const u8) !void {
+        try self.port.start(track);
+        try self.log.device("start", track, 0);
+    }
+
+    fn stop(self: DeviceService, track: []const u8) !void {
+        try self.port.stop(track);
+        try self.log.device("stop", track, 0);
+    }
+
+    fn volume(self: DeviceService, value: u16) !void {
+        try self.port.volume(value);
+        try self.log.device("volume", null, value);
+    }
+
+    fn loop(self: DeviceService, enabled: bool) !void {
+        try self.port.loop(enabled);
+        try self.log.device("loop", null, 0);
+    }
+};
+
+/// Borrowed view of the three ledgers the host writes and reads.
+const LedgerBook = struct {
+    requests: *RequestLedger,
+    receipts: *ReceiptLedger,
+    pending: *PendingLedger,
+
+    fn containsRequest(self: LedgerBook, key: RequestKey) bool {
+        return self.requests.contains(key);
+    }
+
+    fn addRequest(self: LedgerBook, key: RequestKey) !void {
+        try self.requests.add(key);
+    }
+
+    fn setReceipt(self: LedgerBook, entry: ReceiptEntry) !void {
+        try self.receipts.set(entry);
+    }
+
+    fn serviceFor(self: LedgerBook, batch: u64, origin: u16) ?Service {
+        return self.receipts.get(batch, origin);
+    }
+
+    fn addPendingReceipt(self: LedgerBook, request: Request, kind: PendingKind, key: u16) !void {
+        try self.pending.add(.{
+            .batch = request.batch,
+            .origin = request.origin,
+            .kind = kind,
+            .key = key,
+        });
+        try self.receipts.set(.{ .batch = request.batch, .origin = request.origin, .service = .pending });
+    }
+
+    fn takePendingReceipt(self: LedgerBook, kind: PendingKind, key: u16) ?PendingReceipt {
+        return self.pending.take(kind, key);
+    }
+};
+
+/// Receipt writing: trace, ledger, scene acknowledgement, in that source order.
+const ReceiptFlow = struct {
+    fn finish(host: anytype, request: Request, service_kind: Service, playback: Playback, disposition: Disposition) !Receipt {
+        try host.log().receipt(request, service_kind, playback);
+        try host.book().setReceipt(.{ .batch = request.batch, .origin = request.origin, .service = service_kind });
+        try host.log().sink.append("ack batch={d} origin={d}", .{ request.batch, request.origin });
+        host.scene.acknowledge(request.batch, request.origin) catch |err| {
+            try host.log().refuse("scene_receipt_rejected");
+            return err;
+        };
+        return .{ .service = service_kind, .playback = playback, .disposition = disposition };
+    }
+
+    fn resolvePending(host: anytype, kind: PendingKind, key: u16) !void {
+        const entry = host.book().takePendingReceipt(kind, key) orelse return;
+        _ = try finish(
+            host,
+            .{ .batch = entry.batch, .command = 0, .origin = entry.origin },
+            .accepted,
+            .not_attempted,
+            .pending,
+        );
+    }
+};
+
+/// Request admission and the planner calls one committed source event maps to.
+const RequestFlow = struct {
+    fn commit(host: anytype, request: Request) !Receipt {
+        if (request.batch == 0 or request.origin == 0) {
+            try host.log().refuse("invalid_request");
+            return error.InvalidRequest;
+        }
+        const key = RequestKey{ .batch = request.batch, .origin = request.origin, .command = request.command };
+        if (host.book().containsRequest(key)) {
+            try host.log().refuse("duplicate_request");
+            return error.DuplicateRequest;
+        }
+        const class = classifyCommand(host.content, request.command);
+        if (class.class == .stream) return commitStream(host, request, class);
+        try host.book().addRequest(key);
+        switch (class.class) {
+            .unmodeled, .unmapped => {
+                const disposition: Disposition = if (class.class == .unmodeled) .refused_unmodeled else .refused_unmapped;
+                try host.log().request(request, class.family, @tagName(class.class), disposition, null);
+                return ReceiptFlow.finish(host, request, .waived, .refused, disposition);
+            },
+            else => {},
+        }
+        return commitPlanned(host, request, class);
+    }
+
+    fn commitStream(host: anytype, request: Request, class: Classification) !Receipt {
+        const cue = host.content.cueCommand(request.command).?;
+        const target = cue.track;
+        if (optionalEql(target, host.owners.stream)) {
+            try host.log().refuse("no_state_change");
+            return error.NoStateChange;
+        }
+        try host.book().addRequest(.{ .batch = request.batch, .origin = request.origin, .command = request.command });
+        if (!host.port.available) {
+            try host.log().request(request, class.family, "stream", .waived_no_device, target);
+            try host.log().refuse("audio_device_unavailable");
+            return ReceiptFlow.finish(host, request, .waived, .unavailable, .waived_no_device);
+        }
+        try host.log().request(request, class.family, "stream", .accepted_stream, target);
+        if (host.owners.stream) |previous| try host.device().stop(previous);
+        if (target) |next| try host.device().start(next);
+        host.owners.stream = target;
+        const receipt = try ReceiptFlow.finish(host, request, .accepted, .not_attempted, .accepted_stream);
+        try host.emitOwner(false);
+        return receipt;
+    }
+
+    fn commitPlanned(host: anytype, request: Request, class: Classification) !Receipt {
+        const key: u16 = switch (class.class) {
+            .bank, .score, .volume => @as(u16, request.command & 0xFF),
+            else => request.command,
+        };
+        switch (class.class) {
+            .bank => {
+                var effects = events.PlanEffects{};
+                const outcome = host.planner.requestBank(@intCast(request.command & 0xFF), &effects) catch |err| {
+                    return refusal(host, request, class, "request_bank", bankArg(request.command), err);
+                };
+                const disposition: Disposition = if (outcome == .gated) .gated else .pending;
+                try host.log().request(request, class.family, "bank", disposition, null);
+                try host.log().call("request_bank", bankArg(request.command), if (outcome == .gated) "gated" else "accepted");
+                if (outcome == .gated) return ReceiptFlow.finish(host, request, .waived, .refused, .gated);
+                try host.book().addPendingReceipt(request, .bank, key);
+                try host.drain(effects.slice());
+                try host.emitPending(false);
+                return .{ .service = .pending, .playback = .not_attempted, .disposition = .pending };
+            },
+            .score => {
+                var effects = events.PlanEffects{};
+                host.planner.requestScore(@intCast(request.command & 0xFF), &effects) catch |err| {
+                    return refusal(host, request, class, "request_score", cueArg(request.command), err);
+                };
+                try host.log().request(request, class.family, "score", .pending, null);
+                try host.log().call("request_score", cueArg(request.command), "queued");
+                try host.book().addPendingReceipt(request, .score, key);
+                try host.drain(effects.slice());
+                try host.emitPending(false);
+                return .{ .service = .pending, .playback = .not_attempted, .disposition = .pending };
+            },
+            .volume => {
+                var effects = events.PlanEffects{};
+                host.planner.requestVolume(request.command, 24, &effects) catch |err| {
+                    return refusal(host, request, class, "request_volume", commandArg(request.command), err);
+                };
+                try host.log().request(request, class.family, "volume", .applied, null);
+                try host.log().call("request_volume", commandArg(request.command), "applied");
+                try host.drain(effects.slice());
+                return ReceiptFlow.finish(host, request, .accepted, .not_attempted, .applied);
+            },
+            .cue_candidate => {
+                var effects = events.PlanEffects{};
+                host.planner.requestCue(request.command, &effects) catch |err| {
+                    return refusal(host, request, class, "request_cue", commandArg(request.command), err);
+                };
+                try host.log().request(request, class.family, "cue_candidate", .candidate, null);
+                try host.log().call("request_cue", commandArg(request.command), "recorded");
+                try host.drain(effects.slice());
+                return ReceiptFlow.finish(host, request, .accepted, .not_attempted, .candidate);
+            },
+            else => unreachable,
+        }
+    }
+
+    fn refusal(host: anytype, request: Request, class: Classification, op: []const u8, arg: ?[]const u8, err: anyerror) !Receipt {
+        if (err == error.PlannerUnbound) {
+            try host.log().request(request, class.family, @tagName(class.class), .pending, null);
+            try host.log().call(op, arg, "unbound");
+            switch (class.class) {
+                .bank => try host.book().addPendingReceipt(request, .bank, @intCast(request.command & 0xFF)),
+                .score => try host.book().addPendingReceipt(request, .score, @intCast(request.command & 0xFF)),
+                else => try host.book().setReceipt(.{
+                    .batch = request.batch,
+                    .origin = request.origin,
+                    .service = .pending,
+                }),
+            }
+            return .{ .service = .pending, .playback = .not_attempted, .disposition = .pending };
+        }
+        try host.log().request(request, class.family, @tagName(class.class), .refused_unmapped, null);
+        try host.log().call(op, arg, reasonText(err));
+        return ReceiptFlow.finish(host, request, .waived, .refused, .refused_unmapped);
+    }
+};
+
+/// Frame service: planner progress, effect drain and derived-row emission.
+const FrameFlow = struct {
+    fn service(host: anytype) !void {
+        var effects = events.PlanEffects{};
+        host.planner.service(&effects) catch |err| {
+            try host.log().call("service", null, reasonText(err));
+            if (err == error.PlannerUnbound) return;
+            return err;
+        };
+        try host.log().call("service", null, "ok");
+        try host.drain(effects.slice());
+        try host.emitPending(false);
+        try host.emitOwner(false);
+    }
+
+    fn openSequence(host: anytype) !void {
+        var effects = events.PlanEffects{};
+        host.planner.requestSequenceOpen(&effects) catch |err| {
+            try host.log().call("request_sequence_open", null, reasonText(err));
+            if (err == error.PlannerUnbound) return;
+            return err;
+        };
+        try host.log().call("request_sequence_open", null, "accepted");
+        try host.drain(effects.slice());
+    }
+
+    fn complete(host: anytype, token: events.Token) !void {
+        var effects = events.PlanEffects{};
+        host.planner.complete(token, &effects) catch |err| {
+            try host.log().refuse(reasonText(err));
+            return err;
+        };
+        try host.log().call("complete", @tagName(token.kind), "ok");
+        try host.drain(effects.slice());
+        try host.emitPending(false);
+        try host.emitOwner(false);
+    }
+
+    fn completeSequence(host: anytype, token: events.Token) !void {
+        var effects = events.PlanEffects{};
+        host.planner.completeSequence(token, &effects) catch |err| {
+            try host.log().refuse(reasonText(err));
+            return err;
+        };
+        try host.log().call("complete_sequence", @tagName(token.kind), "ok");
+        try host.drain(effects.slice());
+        try host.emitPending(false);
+        try host.emitOwner(false);
+    }
+
+    /// Apply one planner effect batch to the owner/device ledgers, then settle
+    /// the derived receipt rows; device order is batch order.
+    fn drain(host: anytype, list: []const events.Event) !void {
+        var devices: [8]struct { op: DeviceOp, cue: u8 } = undefined;
+        var device_len: usize = 0;
+        var resolved: [4]struct { kind: PendingKind, key: u16 } = undefined;
+        var resolved_len: usize = 0;
+        var owner_changed = false;
+        for (list) |event| {
+            switch (event) {
+                .bank_close => |value| {
+                    if (host.owners.bank) |bank| {
+                        if (bank.slot == value.slot) {
+                            host.owners.bank = null;
+                            owner_changed = true;
+                        }
+                    }
+                },
+                .bank_open => |value| {
+                    host.owners.bank = .{ .request = value.request, .slot = value.slot, .generation = value.generation };
+                    owner_changed = true;
+                },
+                .bank_loaded => |value| {
+                    host.owners.bank = .{ .request = value.request, .slot = value.slot, .generation = value.generation };
+                    if (resolved_len < resolved.len) {
+                        resolved[resolved_len] = .{ .kind = .bank, .key = value.request };
+                        resolved_len += 1;
+                    }
+                    owner_changed = true;
+                },
+                .score_play => |value| {
+                    host.owners.score = value.cue;
+                    if (device_len < devices.len) {
+                        devices[device_len] = .{ .op = .score_start, .cue = value.cue };
+                        device_len += 1;
+                    }
+                    if (resolved_len < resolved.len) {
+                        resolved[resolved_len] = .{ .kind = .score, .key = value.cue };
+                        resolved_len += 1;
+                    }
+                    owner_changed = true;
+                },
+                .score_select => |value| {
+                    host.owners.score = value.cue;
+                    owner_changed = true;
+                },
+                .score_clear => {
+                    if (host.owners.score) |cue| {
+                        if (device_len < devices.len) {
+                            devices[device_len] = .{ .op = .score_stop, .cue = cue };
+                            device_len += 1;
+                        }
+                    }
+                    host.owners.score = null;
+                    owner_changed = true;
+                },
+                .voice_reset => owner_changed = true,
+                .sequences_open => {
+                    host.owners.sequence = host.planner.generationValue();
+                    owner_changed = true;
+                },
+                else => {},
+            }
+        }
+        for (devices[0..device_len]) |device| {
+            switch (device.op) {
+                .score_start => try host.log().device("score_start", null, device.cue),
+                .score_stop => try host.log().device("score_stop", null, device.cue),
+            }
+        }
+        if (owner_changed) {
+            host.syncVoices();
+            try host.emitOwner(false);
+        }
+        for (resolved[0..resolved_len]) |entry| try ReceiptFlow.resolvePending(host, entry.kind, entry.key);
+    }
+};
+
+/// Cleanup order the host must not reorder: stop, volume restore, loop
+/// disable, bank close (only with no pending transfer), score/sequence
+/// retention.
+const CleanupFlow = struct {
+    fn cleanup(host: anytype) !void {
+        var effects = events.PlanEffects{};
+        try host.planner.stopCueContext(&effects);
+        try host.drain(effects.slice());
+        if (host.owners.stream != null) {
+            if (host.port.available) {
+                try host.device().stop(host.owners.stream.?);
+            } else {
+                try host.log().refuse("audio_device_unavailable");
+            }
+            host.owners.stream = null;
+        }
+        if (host.port.available) {
+            try host.device().volume(host.content.policy.configured_volume);
+            try host.device().loop(false);
+        } else {
+            try host.log().refuse("audio_device_unavailable");
+            try host.log().refuse("audio_device_unavailable");
+        }
+        if (host.owners.bank) |bank| {
+            if (host.pendingRequest() != null) {
+                try host.log().refuse("pending_transfer_blocks_bank_close");
+            } else {
+                try host.log().note("bank_closed request=0x{X:0>2}", .{bank.request});
+                host.owners.bank = null;
+            }
+        }
+        if (host.owners.score != null) try host.log().refuse("score_stop_entry_point_missing");
+        if (host.owners.sequence != null) try host.log().note("sequence_owner_retained", .{});
+        host.syncVoices();
+        if (host.sequence_voices > 0 and host.owners.score == null) {
+            try host.log().refuse("voice_release_requires_score_stop");
+        }
+        try host.emitOwner(true);
+    }
+};
+
+/// The host between a committed request and the platform service.
+///
+/// The type only holds the state and the public seam; admission and planner
+/// calls live in `RequestFlow`, frame progress in `FrameFlow`, receipt writing
+/// in `ReceiptFlow`, cleanup in `CleanupFlow`, tracing in `TraceLog`, device
+/// order in `DeviceService`, ledgers in `LedgerBook` and restart in
+/// `HostSnapshot`.
 pub fn Host(comptime Planner: type) type {
     return struct {
         const Self = @This();
@@ -279,13 +819,7 @@ pub fn Host(comptime Planner: type) type {
         last_pending: ?events.Pending = null,
         last_owner: ?Owners = null,
 
-        pub const Snapshot = struct {
-            owners: Owners,
-            requests: RequestLedger,
-            receipts: ReceiptLedger,
-            pending_receipts: PendingLedger,
-            planner: Planner.Snapshot,
-        };
+        pub const Snapshot = HostSnapshot(Planner);
 
         pub fn init(
             content: *const plan.Content,
@@ -305,98 +839,18 @@ pub fn Host(comptime Planner: type) type {
             return self;
         }
 
-        // -- tracing ------------------------------------------------------
+        // -- borrowed helpers ---------------------------------------------
 
-        fn traceRequest(self: *Self, request: Request, family: u8, name: []const u8, disposition: Disposition, track: ?[]const u8) !void {
-            try self.trace.append(
-                "request batch={d} command=0x{X:0>4} origin={d} family={d} plan={s} disposition={s} track={s}",
-                .{ request.batch, request.command, request.origin, family, name, @tagName(disposition), track orelse "-" },
-            );
+        fn log(self: *const Self) TraceLog {
+            return .{ .sink = self.trace };
         }
 
-        fn traceCall(self: *Self, op: []const u8, arg: ?[]const u8, outcome: []const u8) !void {
-            try self.trace.append("call op={s} arg={s} outcome={s}", .{ op, arg orelse "-", outcome });
+        fn device(self: *const Self) DeviceService {
+            return .{ .port = self.port, .log = self.log() };
         }
 
-        fn tracePending(self: *Self, pending: events.Pending) !void {
-            try self.trace.append(
-                "pending kind={s} request=0x{X:0>2} generation={d} chunk={d} phase={s}",
-                .{ @tagName(pending.kind), pending.request, pending.generation, pending.chunk, pending.phase },
-            );
-        }
-
-        fn traceDevice(self: *Self, op: []const u8, track: ?[]const u8, value: u16) !void {
-            try self.trace.append("device op={s} track={s} value={d}", .{ op, track orelse "-", value });
-        }
-
-        fn traceOwner(self: *Self) !void {
-            var buffer: [160]u8 = undefined;
-            var cursor: usize = 0;
-            const head = try std.fmt.bufPrint(buffer[cursor..], "owner stream={s} sequence=", .{self.owners.stream orelse "-"});
-            cursor += head.len;
-            if (self.owners.sequence) |generation| {
-                const part = try std.fmt.bufPrint(buffer[cursor..], "{d}", .{generation});
-                cursor += part.len;
-            } else {
-                buffer[cursor] = '-';
-                cursor += 1;
-            }
-            const bank_head = try std.fmt.bufPrint(buffer[cursor..], " bank=", .{});
-            cursor += bank_head.len;
-            if (self.owners.bank) |bank| {
-                const part = try std.fmt.bufPrint(buffer[cursor..], "0x{X:0>2}:{d}:{d}", .{ bank.request, bank.slot, bank.generation });
-                cursor += part.len;
-            } else {
-                buffer[cursor] = '-';
-                cursor += 1;
-            }
-            const score_head = try std.fmt.bufPrint(buffer[cursor..], " score=", .{});
-            cursor += score_head.len;
-            if (self.owners.score) |cue| {
-                const part = try std.fmt.bufPrint(buffer[cursor..], "{d}", .{cue});
-                cursor += part.len;
-            } else {
-                buffer[cursor] = '-';
-                cursor += 1;
-            }
-            const tail = try std.fmt.bufPrint(buffer[cursor..], " voices={d}", .{self.owners.voices});
-            cursor += tail.len;
-            try self.trace.append("{s}", .{buffer[0..cursor]});
-        }
-
-        fn traceReceipt(self: *Self, request: Request, service_kind: Service, playback: Playback) !void {
-            try self.trace.append(
-                "receipt batch={d} origin={d} service={s} playback={s}",
-                .{ request.batch, request.origin, @tagName(service_kind), @tagName(playback) },
-            );
-        }
-
-        fn refuse(self: *Self, reason: []const u8) !void {
-            try self.trace.append("refuse reason={s}", .{reason});
-        }
-
-        fn note(self: *Self, comptime fmt: []const u8, args: anytype) !void {
-            var buffer: [96]u8 = undefined;
-            const text = try std.fmt.bufPrint(&buffer, fmt, args);
-            try self.trace.append("note {s}", .{text});
-        }
-
-        fn emitPending(self: *Self, force: bool) !void {
-            const pending = self.pendingRequest();
-            if (!force and pendingEql(pending, self.last_pending)) return;
-            if (pending) |value| try self.tracePending(value);
-            self.last_pending = pending;
-        }
-
-        fn emitOwner(self: *Self, force: bool) !void {
-            if (!force and ownersEql(self.owners, self.last_owner)) return;
-            try self.traceOwner();
-            self.last_owner = self.owners;
-        }
-
-        pub fn pendingRequest(self: *const Self) ?events.Pending {
-            if (self.planner.pending()) |pending| return pending;
-            return self.planner.pendingSequence();
+        fn book(self: *Self) LedgerBook {
+            return .{ .requests = &self.requests, .receipts = &self.receipts, .pending = &self.pending_receipts };
         }
 
         fn syncVoices(self: *Self) void {
@@ -404,385 +858,67 @@ pub fn Host(comptime Planner: type) type {
             self.sequence_voices = self.planner.activeSequenceVoices();
         }
 
-        // -- receipts -----------------------------------------------------
-
-        fn finish(self: *Self, request: Request, service_kind: Service, playback: Playback, disposition: Disposition) !Receipt {
-            try self.traceReceipt(request, service_kind, playback);
-            try self.receipts.set(.{ .batch = request.batch, .origin = request.origin, .service = service_kind });
-            try self.trace.append("ack batch={d} origin={d}", .{ request.batch, request.origin });
-            self.scene.acknowledge(request.batch, request.origin) catch |err| {
-                try self.refuse("scene_receipt_rejected");
-                return err;
-            };
-            return .{ .service = service_kind, .playback = playback, .disposition = disposition };
+        fn emitPending(self: *Self, force: bool) !void {
+            try self.log().pendingChanged(&self.last_pending, self.pendingRequest(), force);
         }
 
-        fn resolveReceipt(self: *Self, kind: PendingKind, key: u16) !void {
-            const entry = self.pending_receipts.take(kind, key) orelse return;
-            _ = try self.finish(
-                .{ .batch = entry.batch, .command = 0, .origin = entry.origin },
-                .accepted,
-                .not_attempted,
-                .pending,
-            );
+        fn emitOwner(self: *Self, force: bool) !void {
+            try self.log().ownerChanged(&self.last_owner, self.owners, force);
         }
 
-        fn addPendingReceipt(self: *Self, request: Request, kind: PendingKind, key: u16) !void {
-            try self.pending_receipts.add(.{
-                .batch = request.batch,
-                .origin = request.origin,
-                .kind = kind,
-                .key = key,
-            });
-            try self.receipts.set(.{ .batch = request.batch, .origin = request.origin, .service = .pending });
+        fn drain(self: *Self, list: []const events.Event) !void {
+            try FrameFlow.drain(self, list);
         }
 
-        // -- classification ----------------------------------------------
+        // -- planner access ----------------------------------------------
 
-        fn classify(self: *Self, command: u16) Classification {
-            return classifyCommand(self.content, command);
+        pub fn pendingRequest(self: *const Self) ?events.Pending {
+            if (self.planner.pending()) |pending| return pending;
+            return self.planner.pendingSequence();
         }
 
-        // -- commit -------------------------------------------------------
+        // -- request ------------------------------------------------------
 
         pub fn commit(self: *Self, request: Request) !Receipt {
-            if (request.batch == 0 or request.origin == 0) {
-                try self.refuse("invalid_request");
-                return error.InvalidRequest;
-            }
-            const key = RequestKey{ .batch = request.batch, .origin = request.origin, .command = request.command };
-            if (self.requests.contains(key)) {
-                try self.refuse("duplicate_request");
-                return error.DuplicateRequest;
-            }
-            const class = self.classify(request.command);
-            if (class.class == .stream) return self.commitStream(request, class);
-            try self.requests.add(key);
-            switch (class.class) {
-                .unmodeled, .unmapped => {
-                    const disposition: Disposition = if (class.class == .unmodeled) .refused_unmodeled else .refused_unmapped;
-                    try self.traceRequest(request, class.family, @tagName(class.class), disposition, null);
-                    return self.finish(request, .waived, .refused, disposition);
-                },
-                else => {},
-            }
-            return self.commitPlanned(request, class);
-        }
-
-        fn commitStream(self: *Self, request: Request, class: Classification) !Receipt {
-            const cue = self.content.cueCommand(request.command).?;
-            const target = cue.track;
-            if (optionalEql(target, self.owners.stream)) {
-                try self.refuse("no_state_change");
-                return error.NoStateChange;
-            }
-            try self.requests.add(.{ .batch = request.batch, .origin = request.origin, .command = request.command });
-            if (!self.port.available) {
-                try self.traceRequest(request, class.family, "stream", .waived_no_device, target);
-                try self.refuse("audio_device_unavailable");
-                return self.finish(request, .waived, .unavailable, .waived_no_device);
-            }
-            try self.traceRequest(request, class.family, "stream", .accepted_stream, target);
-            if (self.owners.stream) |previous| {
-                try self.port.stop(previous);
-                try self.traceDevice("stop", previous, 0);
-            }
-            if (target) |next| {
-                try self.port.start(next);
-                try self.traceDevice("start", next, 0);
-            }
-            self.owners.stream = target;
-            const receipt = try self.finish(request, .accepted, .not_attempted, .accepted_stream);
-            try self.emitOwner(false);
-            return receipt;
-        }
-
-        fn commitPlanned(self: *Self, request: Request, class: Classification) !Receipt {
-            const key: u16 = switch (class.class) {
-                .bank, .score, .volume => @as(u16, request.command & 0xFF),
-                else => request.command,
-            };
-            switch (class.class) {
-                .bank => {
-                    var effects = events.PlanEffects{};
-                    const outcome = self.planner.requestBank(@intCast(request.command & 0xFF), &effects) catch |err| {
-                        return self.plannerRefusal(request, class, "request_bank", bankArg(request.command), err);
-                    };
-                    const disposition: Disposition = if (outcome == .gated) .gated else .pending;
-                    try self.traceRequest(request, class.family, "bank", disposition, null);
-                    try self.traceCall("request_bank", bankArg(request.command), if (outcome == .gated) "gated" else "accepted");
-                    if (outcome == .gated) return self.finish(request, .waived, .refused, .gated);
-                    try self.addPendingReceipt(request, .bank, key);
-                    try self.drain(effects.slice());
-                    try self.emitPending(false);
-                    return .{ .service = .pending, .playback = .not_attempted, .disposition = .pending };
-                },
-                .score => {
-                    var effects = events.PlanEffects{};
-                    self.planner.requestScore(@intCast(request.command & 0xFF), &effects) catch |err| {
-                        return self.plannerRefusal(request, class, "request_score", cueArg(request.command), err);
-                    };
-                    try self.traceRequest(request, class.family, "score", .pending, null);
-                    try self.traceCall("request_score", cueArg(request.command), "queued");
-                    try self.addPendingReceipt(request, .score, key);
-                    try self.drain(effects.slice());
-                    try self.emitPending(false);
-                    return .{ .service = .pending, .playback = .not_attempted, .disposition = .pending };
-                },
-                .volume => {
-                    var effects = events.PlanEffects{};
-                    self.planner.requestVolume(request.command, 24, &effects) catch |err| {
-                        return self.plannerRefusal(request, class, "request_volume", commandArg(request.command), err);
-                    };
-                    try self.traceRequest(request, class.family, "volume", .applied, null);
-                    try self.traceCall("request_volume", commandArg(request.command), "applied");
-                    try self.drain(effects.slice());
-                    return self.finish(request, .accepted, .not_attempted, .applied);
-                },
-                .cue_candidate => {
-                    var effects = events.PlanEffects{};
-                    self.planner.requestCue(request.command, &effects) catch |err| {
-                        return self.plannerRefusal(request, class, "request_cue", commandArg(request.command), err);
-                    };
-                    try self.traceRequest(request, class.family, "cue_candidate", .candidate, null);
-                    try self.traceCall("request_cue", commandArg(request.command), "recorded");
-                    try self.drain(effects.slice());
-                    return self.finish(request, .accepted, .not_attempted, .candidate);
-                },
-                else => unreachable,
-            }
-        }
-
-        fn plannerRefusal(self: *Self, request: Request, class: Classification, op: []const u8, arg: ?[]const u8, err: anyerror) !Receipt {
-            if (err == error.PlannerUnbound) {
-                try self.traceRequest(request, class.family, @tagName(class.class), .pending, null);
-                try self.traceCall(op, arg, "unbound");
-                switch (class.class) {
-                    .bank => try self.addPendingReceipt(request, .bank, @intCast(request.command & 0xFF)),
-                    .score => try self.addPendingReceipt(request, .score, @intCast(request.command & 0xFF)),
-                    else => try self.receipts.set(.{
-                        .batch = request.batch,
-                        .origin = request.origin,
-                        .service = .pending,
-                    }),
-                }
-                return .{ .service = .pending, .playback = .not_attempted, .disposition = .pending };
-            }
-            try self.traceRequest(request, class.family, @tagName(class.class), .refused_unmapped, null);
-            try self.traceCall(op, arg, reasonText(err));
-            return self.finish(request, .waived, .refused, .refused_unmapped);
+            return RequestFlow.commit(self, request);
         }
 
         // -- frame service ------------------------------------------------
 
         pub fn service(self: *Self) !void {
-            var effects = events.PlanEffects{};
-            self.planner.service(&effects) catch |err| {
-                try self.traceCall("service", null, reasonText(err));
-                if (err == error.PlannerUnbound) return;
-                return err;
-            };
-            try self.traceCall("service", null, "ok");
-            try self.drain(effects.slice());
-            try self.emitPending(false);
-            try self.emitOwner(false);
+            return FrameFlow.service(self);
         }
 
         pub fn openSequence(self: *Self) !void {
-            var effects = events.PlanEffects{};
-            self.planner.requestSequenceOpen(&effects) catch |err| {
-                try self.traceCall("request_sequence_open", null, reasonText(err));
-                if (err == error.PlannerUnbound) return;
-                return err;
-            };
-            try self.traceCall("request_sequence_open", null, "accepted");
-            try self.drain(effects.slice());
+            return FrameFlow.openSequence(self);
         }
 
         pub fn complete(self: *Self, token: events.Token) !void {
-            var effects = events.PlanEffects{};
-            self.planner.complete(token, &effects) catch |err| {
-                try self.refuse(reasonText(err));
-                return err;
-            };
-            try self.traceCall("complete", @tagName(token.kind), "ok");
-            try self.drain(effects.slice());
-            try self.emitPending(false);
-            try self.emitOwner(false);
+            return FrameFlow.complete(self, token);
         }
 
         pub fn completeSequence(self: *Self, token: events.Token) !void {
-            var effects = events.PlanEffects{};
-            self.planner.completeSequence(token, &effects) catch |err| {
-                try self.refuse(reasonText(err));
-                return err;
-            };
-            try self.traceCall("complete_sequence", @tagName(token.kind), "ok");
-            try self.drain(effects.slice());
-            try self.emitPending(false);
-            try self.emitOwner(false);
-        }
-
-        // -- effect drain -------------------------------------------------
-
-        fn drain(self: *Self, list: []const events.Event) !void {
-            var devices: [8]struct { op: DeviceOp, cue: u8 } = undefined;
-            var device_len: usize = 0;
-            var resolved: [4]struct { kind: PendingKind, key: u16 } = undefined;
-            var resolved_len: usize = 0;
-            var owner_changed = false;
-            for (list) |event| {
-                switch (event) {
-                    .bank_close => |value| {
-                        if (self.owners.bank) |bank| {
-                            if (bank.slot == value.slot) {
-                                self.owners.bank = null;
-                                owner_changed = true;
-                            }
-                        }
-                    },
-                    .bank_open => |value| {
-                        self.owners.bank = .{ .request = value.request, .slot = value.slot, .generation = value.generation };
-                        owner_changed = true;
-                    },
-                    .bank_loaded => |value| {
-                        self.owners.bank = .{ .request = value.request, .slot = value.slot, .generation = value.generation };
-                        if (resolved_len < resolved.len) {
-                            resolved[resolved_len] = .{ .kind = .bank, .key = value.request };
-                            resolved_len += 1;
-                        }
-                        owner_changed = true;
-                    },
-                    .score_play => |value| {
-                        self.owners.score = value.cue;
-                        if (device_len < devices.len) {
-                            devices[device_len] = .{ .op = .score_start, .cue = value.cue };
-                            device_len += 1;
-                        }
-                        if (resolved_len < resolved.len) {
-                            resolved[resolved_len] = .{ .kind = .score, .key = value.cue };
-                            resolved_len += 1;
-                        }
-                        owner_changed = true;
-                    },
-                    .score_select => |value| {
-                        self.owners.score = value.cue;
-                        owner_changed = true;
-                    },
-                    .score_clear => {
-                        if (self.owners.score) |cue| {
-                            if (device_len < devices.len) {
-                                devices[device_len] = .{ .op = .score_stop, .cue = cue };
-                                device_len += 1;
-                            }
-                        }
-                        self.owners.score = null;
-                        owner_changed = true;
-                    },
-                    .voice_reset => owner_changed = true,
-                    .sequences_open => {
-                        self.owners.sequence = self.planner.generationValue();
-                        owner_changed = true;
-                    },
-                    else => {},
-                }
-            }
-            for (devices[0..device_len]) |device| {
-                switch (device.op) {
-                    .score_start => try self.traceDevice("score_start", null, device.cue),
-                    .score_stop => try self.traceDevice("score_stop", null, device.cue),
-                }
-            }
-            if (owner_changed) {
-                self.syncVoices();
-                try self.emitOwner(false);
-            }
-            for (resolved[0..resolved_len]) |entry| try self.resolveReceipt(entry.kind, entry.key);
+            return FrameFlow.completeSequence(self, token);
         }
 
         // -- cleanup ------------------------------------------------------
 
         pub fn cleanup(self: *Self) !void {
-            var effects = events.PlanEffects{};
-            try self.planner.stopCueContext(&effects);
-            try self.drain(effects.slice());
-            if (self.owners.stream != null) {
-                if (self.port.available) {
-                    try self.port.stop(self.owners.stream.?);
-                    try self.traceDevice("stop", self.owners.stream.?, 0);
-                } else {
-                    try self.refuse("audio_device_unavailable");
-                }
-                self.owners.stream = null;
-            }
-            if (self.port.available) {
-                try self.port.volume(self.content.policy.configured_volume);
-                try self.traceDevice("volume", null, self.content.policy.configured_volume);
-                try self.port.loop(false);
-                try self.traceDevice("loop", null, 0);
-            } else {
-                try self.refuse("audio_device_unavailable");
-                try self.refuse("audio_device_unavailable");
-            }
-            if (self.owners.bank) |bank| {
-                if (self.pendingRequest() != null) {
-                    try self.refuse("pending_transfer_blocks_bank_close");
-                } else {
-                    try self.note("bank_closed request=0x{X:0>2}", .{bank.request});
-                    self.owners.bank = null;
-                }
-            }
-            if (self.owners.score != null) try self.refuse("score_stop_entry_point_missing");
-            if (self.owners.sequence != null) try self.note("sequence_owner_retained", .{});
-            self.syncVoices();
-            if (self.sequence_voices > 0 and self.owners.score == null) {
-                try self.refuse("voice_release_requires_score_stop");
-            }
-            try self.emitOwner(true);
+            return CleanupFlow.cleanup(self);
         }
 
         pub fn serviceFor(self: *const Self, batch: u64, origin: u16) ?Service {
-            for (self.receipts.items[0..self.receipts.len]) |entry| {
-                if (entry.batch == batch and entry.origin == origin) return entry.service;
-            }
-            return null;
+            return self.receipts.get(batch, origin);
         }
 
         // -- restart ------------------------------------------------------
 
         pub fn snapshot(self: *Self) Snapshot {
-            return .{
-                .owners = self.owners,
-                .requests = self.requests,
-                .receipts = self.receipts,
-                .pending_receipts = self.pending_receipts,
-                .planner = self.planner.snapshot(),
-            };
+            return Snapshot.capture(self);
         }
 
         pub fn restore(self: *Self, state: Snapshot) !void {
-            if (state.requests.len > ledger_capacity or
-                state.receipts.len > ledger_capacity or
-                state.pending_receipts.len > ledger_capacity)
-            {
-                return error.CorruptSnapshot;
-            }
-            if (state.owners.bank) |bank| {
-                if (self.content.bankRecord(bank.request) == null or bank.slot > 2) return error.CorruptSnapshot;
-            }
-            if (state.owners.score) |cue| {
-                if (self.content.scoreRecord(cue) == null) return error.CorruptSnapshot;
-            }
-            var restored = self.*;
-            try restored.planner.restore(state.planner);
-            restored.owners = state.owners;
-            restored.requests = state.requests;
-            restored.receipts = state.receipts;
-            restored.pending_receipts = state.pending_receipts;
-            restored.last_owner = null;
-            restored.syncVoices();
-            try restored.emitPending(true);
-            self.* = restored;
+            return state.apply(self);
         }
     };
 }
