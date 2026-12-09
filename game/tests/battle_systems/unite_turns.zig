@@ -14,13 +14,11 @@ const tickToVictory = h.tickToVictory;
 const StateSnapshot = h.StateSnapshot;
 
 test "queued Unite with no enemies releases the reservation and reaches victory" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+    combat.integration = .{ .host = harness.host };
     combat.unite_flags[1] = 0x100;
     combat.unite_flags[2] = 0x200;
     try queueRound(&combat, .unite);
@@ -65,17 +63,15 @@ test "queued Unite with no enemies releases the reservation and reaches victory"
 }
 
 test "queued Unite retargets presentation and damage after a knockout reaction releases" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
     combat.encounter = 1;
     combat.startEncounter();
-    combat.integration = .{ .host = host };
+    combat.integration = .{ .host = harness.host };
     try combat.attachSpellScenes(&effects.value);
     try queueRound(&combat, .unite);
     const owner: usize = 1;
@@ -166,13 +162,11 @@ test "four-member Unite skips each remaining participant when enemies are gone" 
 }
 
 test "Talisman reserves and combines once without a recovery penalty" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 0x5355494b);
+    combat.integration = .{ .host = harness.host };
     var tape = Tape{};
     var draws = tape.init();
     try queueRound(&combat, .unite);
@@ -205,10 +199,8 @@ test "Talisman reserves and combines once without a recovery penalty" {
 }
 
 test "imported Unite tracks preserve member clocks for either command owner" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     const Case = struct { initiator: usize, participants: [2]usize, impact: u16, release: u16, duration: u16, recovery: u8, lethal: bool = false };
     for ([_]Case{
         .{ .initiator = 1, .participants = .{ 1, 2 }, .impact = 76, .release = 113, .duration = 189, .recovery = 0 },
@@ -220,8 +212,8 @@ test "imported Unite tracks preserve member clocks for either command owner" {
     }) |case| {
         const initiator = case.initiator;
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 0x5355494b);
+        combat.integration = .{ .host = harness.host };
         const initial_hp: u16 = if (case.lethal) 1 else 5000;
         combat.enemy_hp[0] = initial_hp;
         combat.characterMut(initiator).stats.speed = 999;
@@ -375,20 +367,18 @@ const UniteLineup = struct {
 };
 
 test "normal battle owner reserves and resolves three and four member Unites" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     const cases = [_]struct { participants: []const Participant, label: []const u8, record: u8 }{
         .{ .participants = &.{ .{ .id = "kirkis", .name = "Kirkis" }, .{ .id = "stallion", .name = "Stallion" }, .{ .id = "sylvina", .name = "Sylvina" } }, .label = "Elf attack", .record = 3 },
         .{ .participants = &.{ .{ .id = "maas", .name = "Maas" }, .{ .id = "moose", .name = "Moose" }, .{ .id = "meese", .name = "Meese" }, .{ .id = "mace", .name = "Mace" } }, .label = "Blacksmith attack", .record = 5 },
     };
     for (cases) |case| {
         var lineup = UniteLineup{};
-        const content = lineup.content(fixture.view, 0, case.participants);
+        const content = lineup.content(harness.fixture.view, 0, case.participants);
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content, fixture.items.value, &members, 1);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(content, harness.fixture.items.value, &members, 1);
+        combat.integration = .{ .host = harness.host };
         for (0..case.participants.len) |i| combat.progress.party.at(i).name = "Display alias";
         try std.testing.expect(combat.uniteDefinition(0) == null);
         combat.actor = 0;
@@ -410,13 +400,11 @@ test "normal battle owner reserves and resolves three and four member Unites" {
 }
 
 test "Unite draw exhaustion restores the entire production-owner update" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 1);
+    combat.integration = .{ .host = harness.host };
     var tape = Tape{};
     var draws = tape.init();
     try queueRound(&combat, .unite);
@@ -432,13 +420,11 @@ test "Unite draw exhaustion restores the entire production-owner update" {
 }
 
 test "Fisherman recovery survives the next boundary and clears on the following boundary" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 1);
+    combat.integration = .{ .host = harness.host };
     combat.unbalanced[1] = 1; // Keep Talisman unavailable for this command round.
     try queueRound(&combat, .unite);
     try std.testing.expect(combat.uniteBoundaryFor(4) != null);
@@ -459,15 +445,13 @@ test "Fisherman recovery survives the next boundary and clears on the following 
 }
 
 test "normal owner advances Master pupil through three distinct target impacts" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     var lineup = UniteLineup{};
-    const content = lineup.content(fixture.view, 1, &kai);
+    const content = lineup.content(harness.fixture.view, 1, &kai);
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(content, fixture.items.value, &members, 1);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(content, harness.fixture.items.value, &members, 1);
+    combat.integration = .{ .host = harness.host };
     combat.encounter = 1;
     combat.startEncounter();
     try queueRound(&combat, .unite);
@@ -497,16 +481,14 @@ test "normal owner advances Master pupil through three distinct target impacts" 
 }
 
 test "Master pupil waits for global locks then snapshots living enemies when its action starts" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     var lineup = UniteLineup{};
-    const content = lineup.content(fixture.view, 1, &kai);
+    const content = lineup.content(harness.fixture.view, 1, &kai);
     for (0..2) |scenario| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(content, fixture.items.value, &members, 1);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(content, harness.fixture.items.value, &members, 1);
+        combat.integration = .{ .host = harness.host };
         combat.encounter = 1;
         combat.startEncounter();
         if (scenario == 1) combat.enemy_hp[2] = 0;
@@ -538,13 +520,11 @@ test "Master pupil waits for global locks then snapshots living enemies when its
 }
 
 test "late coordinator spells keep their action clock and serialize a faster assisting Unite" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 1);
+    combat.integration = .{ .host = harness.host };
     combat.choose(0);
     combat.queue(.{ .spell = .{ .index = 0, .target = 0 } });
     combat.queue(.{ .unite = 0 });

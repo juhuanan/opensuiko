@@ -49,14 +49,12 @@ test "Unite return poses resolve through the world actor atlas after controller 
 }
 
 test "Fisherman releases its pending enemy after reaction while members still return" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     for ([_]usize{ 4, 5 }) |owner| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+        combat.integration = .{ .host = harness.host };
         var tape = Tape{};
         var draws = tape.init();
         combat.choose(owner);
@@ -363,18 +361,16 @@ test "Blacksmith delayed members and early returns retain all five source clock 
 }
 
 test "Unite actor content fingerprints retain current checkpoint bindings and reject mismatches" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(16 * 1024 * 1024));
     defer allocator.free(bytes);
     const packet = try battle.actor_host.loadBundle(allocator, bytes);
     defer packet.deinit();
     var rebound = packet.value;
     var members: [6]battle.Member = undefined;
-    var source = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    source.integration = .{ .host = host };
+    var source = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+    source.integration = .{ .host = harness.host };
     const old_identity = try combat_session.fingerprint(source);
     try source.attachUniteActors(&packet.value);
     var remapped = packet.value;
@@ -400,10 +396,8 @@ test "Unite actor content fingerprints retain current checkpoint bindings and re
 }
 
 test "native Unite dispatch holds selection0 and samples the first actor pass on update1" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(16 * 1024 * 1024));
     defer allocator.free(bytes);
     const programs = try battle.actor_host.loadBundle(allocator, bytes);
@@ -426,8 +420,8 @@ test "native Unite dispatch holds selection0 and samples the first actor pass on
         instructions[3].delay += extra;
         scripts[gremio].instructions = instructions;
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+        combat.integration = .{ .host = harness.host };
         try combat.attachUniteActors(&bundle);
         try combat.attachSpellScenes(&effects.value);
         combat.enterRoundMenu();

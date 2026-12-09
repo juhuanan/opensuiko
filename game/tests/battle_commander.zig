@@ -1,5 +1,6 @@
 const std = @import("std");
 const battle_fixtures = @import("battle_fixtures.zig");
+const battle_world_fixtures = @import("battle_world_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const world = @import("world");
@@ -85,11 +86,8 @@ test "Commander live bridge completes its original three Squirrel formation thro
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.zon);
-    const data = try overlay.load(alloc, overlay.zon);
+    var content = try battle_world_fixtures.journeyView(alloc);
     const items = try field.items.load(alloc, field.items.zon);
-    var content = try data.value.view(map.value, base.value);
     const enemies = try alloc.dupe(battle.Profile, content.enemies);
     content.enemies = enemies;
     for (enemies) |*enemy| if (std.mem.eql(u8, enemy.id, "flying_squirrel")) {
@@ -136,11 +134,8 @@ test "Commander live bridge retains protected defended Turtle and lethal recipie
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.zon);
-    const data = try overlay.load(alloc, overlay.zon);
+    const content = try battle_world_fixtures.journeyView(alloc);
     const items = try field.items.load(alloc, field.items.zon);
-    const content = try data.value.view(map.value, base.value);
     const library = try battle_fixtures.journeyActors(alloc);
     for ([_]bool{ false, true }) |lethal| {
         var members: [6]battle.Member = undefined;
@@ -185,11 +180,8 @@ test "Commander live bridge rolls back all group contacts and status children on
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.zon);
-    const data = try overlay.load(alloc, overlay.zon);
+    const content = try battle_world_fixtures.journeyView(alloc);
     const items = try field.items.load(alloc, field.items.zon);
-    const content = try data.value.view(map.value, base.value);
     const library = try battle_fixtures.journeyActors(alloc);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content, items.value, &members, 1234);
@@ -248,11 +240,8 @@ test "Commander live bridge checkpoints rebind active child and ordered return a
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.zon);
-    const data = try overlay.load(alloc, overlay.zon);
+    const content = try battle_world_fixtures.journeyView(alloc);
     const items = try field.items.load(alloc, field.items.zon);
-    const content = try data.value.view(map.value, base.value);
     const first_library = try battle_fixtures.journeyActors(alloc);
     const other_library = try battle_fixtures.journeyActors(alloc);
     const session = @import("combat_session");
@@ -305,11 +294,8 @@ test "Commander live bridge completes solo status and releases owner before reci
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.zon);
-    const data = try overlay.load(alloc, overlay.zon);
+    const content = try battle_world_fixtures.journeyView(alloc);
     const items = try field.items.load(alloc, field.items.zon);
-    const content = try data.value.view(map.value, base.value);
     const library = try battle_fixtures.journeyActors(alloc);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content, items.value, &members, 1234);
@@ -343,11 +329,8 @@ test "Commander live bridge dispatches zero through three allies with independen
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.zon);
-    const data = try overlay.load(alloc, overlay.zon);
+    const content = try battle_world_fixtures.journeyView(alloc);
     const items = try field.items.load(alloc, field.items.zon);
-    const content = try data.value.view(map.value, base.value);
     const library = try battle_fixtures.journeyActors(alloc);
     for (0..4) |count| {
         var members: [6]battle.Member = undefined;
@@ -400,15 +383,11 @@ test "Commander live bridge dispatches zero through three allies with independen
 }
 
 test "Commander decisions skip locked allies and party targets without spending their draws" {
-    const base = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
-    defer base.deinit();
-    const map = try world.load(allocator, world.zon);
-    defer map.deinit();
-    const data = try overlay.load(allocator, overlay.zon);
-    defer data.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
-    defer items.deinit();
-    var content = try data.value.view(map.value, base.value);
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var content = try battle_world_fixtures.journeyView(alloc);
+    const items = try field.items.load(alloc, field.items.zon);
     var rows = [_]battle.Row{ .front, .front, .front, .back };
     var encounters = [_]battle.Encounter{content.encounters[0]};
     encounters[0].enemy_rows = &rows;

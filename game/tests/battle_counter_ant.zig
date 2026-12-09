@@ -60,8 +60,7 @@ test "Ant journey plays source ordinary and special attacks" {
                 draws.values = values[0..cursor];
                 try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
                 try std.testing.expectEqualDeep(before_member, combat.progress.party.at(0).*);
-                try std.testing.expectEqualDeep(before.unite_vm, combat.unite_vm);
-                try std.testing.expectEqualDeep(before.active, combat.active);
+                try battle_fixtures.expectStateRollback(&.{ "unite_vm", "active" }, before, &combat);
                 try std.testing.expectEqual(cursor, draws.cursor);
                 draws.values = &values;
                 rolled_back = true;

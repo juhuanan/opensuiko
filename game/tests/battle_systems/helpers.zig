@@ -137,6 +137,8 @@ pub const Tape = struct {
     }
 };
 
+pub const Raise = struct { id: []const u8, max_hp: u16 };
+
 pub const Fixture = struct {
     content: battle.ParsedContent,
     items: field.items.ParsedRules,
@@ -145,7 +147,7 @@ pub const Fixture = struct {
     profiles: ?[]battle.Profile = null,
     view: battle.Content = undefined,
 
-    pub fn open(raise: ?struct { id: []const u8, max_hp: u16 }) !Fixture {
+    pub fn open(raise: ?Raise) !Fixture {
         const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/journey_battle.json", allocator, .limited(1024 * 1024));
         defer allocator.free(bytes);
         var result = Fixture{
@@ -168,6 +170,26 @@ pub const Fixture = struct {
         if (self.profiles) |profiles| allocator.free(profiles);
         self.items.deinit();
         self.content.deinit();
+    }
+};
+
+/// The integration host and the journey battle fixture owned together, for
+/// tests that drive `battle.State` directly without attached spell scenes.
+pub const HostFixture = struct {
+    host: *host_mod.Host,
+    fixture: Fixture,
+
+    pub fn open(raise: ?Raise) !HostFixture {
+        const host = try hostFixture();
+        errdefer host.deinit();
+        var fixture = try Fixture.open(raise);
+        errdefer fixture.deinit();
+        return .{ .host = host, .fixture = fixture };
+    }
+
+    pub fn deinit(self: *HostFixture) void {
+        self.fixture.deinit();
+        self.host.deinit();
     }
 };
 

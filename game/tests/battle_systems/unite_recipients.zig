@@ -171,21 +171,19 @@ test "Bumpy and Fatal Unite recipients preserve damage, reactions and independen
 }
 
 test "Beauty recipient sleep commits once after tint restoration and rolls back a late missing draw" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
     for ([_]u8{ 9, 25 }) |record| {
         var members: [6]battle.Member = undefined;
-        var content = fixture.view;
+        var content = harness.fixture.view;
         const profiles = try allocator.dupe(battle.Profile, content.enemies);
         defer allocator.free(profiles);
         for (profiles) |*profile| profile.death_immune = true;
         content.enemies = profiles;
-        var combat = try battle.State.init(content, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(content, harness.fixture.items.value, &members, 17);
+        combat.integration = .{ .host = harness.host };
         for (combat.content.encounters, 0..) |encounter, index| if (encounter.enemies.len == 3) {
             combat.encounter = index;
             combat.startEncounter();

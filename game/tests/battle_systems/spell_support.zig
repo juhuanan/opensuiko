@@ -150,10 +150,8 @@ test "no-effect cure self-use spends a use and retains the preparation owner" {
 }
 
 test "source Earth spell buffs preserve ailments and accept a Turtle target" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     const Case = struct { name: []const u8, defense: i16, protection: u8, ally_defense: i16 };
     for ([_]Case{
         .{ .name = "Clay Guardian", .defense = -76, .protection = 0, .ally_defense = 50 },
@@ -162,8 +160,8 @@ test "source Earth spell buffs preserve ailments and accept a Turtle target" {
     }) |case| {
         errdefer std.debug.print("Earth buff {s}\n", .{case.name});
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+        combat.integration = .{ .host = harness.host };
         const systems = combat.content.systems.?;
         const spell = for (systems.spells, 0..) |definition, i| {
             if (std.mem.eql(u8, definition.name, case.name)) break i;

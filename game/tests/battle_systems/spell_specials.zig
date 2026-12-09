@@ -142,15 +142,13 @@ test "generated Deadly Fingertips keeps retargeting immunity result306 charge an
 }
 
 test "Scolding replacement uses the normal owner and commits only at source impact" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+    combat.integration = .{ .host = harness.host };
     try combat.attachSpellScenes(&packet.value);
     const systems = combat.content.systems.?;
     const spell = try h.spellIndex(systems, "spell_5");

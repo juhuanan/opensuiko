@@ -39,25 +39,23 @@ test "combat checkpoints rebind imported spell data and refuse a different libra
 }
 
 test "imported Firestorm shares the action camera and drives group damage without hitting KO slots" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+    combat.integration = .{ .host = harness.host };
     try h.startEnemyFormation(&combat, "bonbon", 3);
     try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
     try combat.attachSpellScenes(&packet.value);
     combat.enemy_hp[0] = 0;
-    combat.characterMut(0).rune = fixture.view.systems.?.runeIndex("fire");
+    combat.characterMut(0).rune = harness.fixture.view.systems.?.runeIndex("fire");
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     combat.actions = @splat(.defend);
     var firestorm: usize = 0;
-    for (fixture.view.systems.?.spells, 0..) |spell, i| if (std.mem.eql(u8, spell.id, "spell_2")) {
+    for (harness.fixture.view.systems.?.spells, 0..) |spell, i| if (std.mem.eql(u8, spell.id, "spell_2")) {
         firestorm = i;
     };
     var fallback = combat;
@@ -139,15 +137,13 @@ test "imported Firestorm shares the action camera and drives group damage withou
 }
 
 test "imported Fog retains enemy bonuses and applies its group modifier only on impact" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+    combat.integration = .{ .host = harness.host };
     try h.startEnemyFormation(&combat, "bonbon", 3);
     try std.testing.expectEqual(@as(usize, 3), combat.enemyCount());
     try combat.attachSpellScenes(&packet.value);
@@ -156,11 +152,11 @@ test "imported Fog retains enemy bonuses and applies its group modifier only on 
     combat.temporary_stats[party].skill_bonus = 70;
     combat.temporary_stats[party + 1] = .{ .skill_bonus = 50, .defense_bonus = 91 };
     combat.temporary_stats[party + 2] = .{ .skill_bonus = -51, .defense_bonus = -7 };
-    combat.characterMut(0).rune = fixture.view.systems.?.runeIndex("water");
+    combat.characterMut(0).rune = harness.fixture.view.systems.?.runeIndex("water");
     combat.progress.party.at(0).rune_charges = .{ 9, 9, 9, 9 };
     combat.progress.party.at(0).max_rune_charges = .{ 9, 9, 9, 9 };
     var spell_index: usize = 0;
-    for (fixture.view.systems.?.spells, 0..) |spell, i| if (std.mem.eql(u8, spell.id, "spell_10")) {
+    for (harness.fixture.view.systems.?.spells, 0..) |spell, i| if (std.mem.eql(u8, spell.id, "spell_10")) {
         spell_index = i;
     };
     var draws = rules.Draws{ .bios_state = 17 };

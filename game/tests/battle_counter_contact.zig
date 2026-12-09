@@ -154,11 +154,7 @@ test "Counter live ordinary miss commits one protected or lethal enemy result an
                     const cursor = draws.cursor;
                     draws.values = values[0..cursor];
                     try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-                    try std.testing.expectEqualDeep(before.unite_vm, combat.unite_vm);
-                    try std.testing.expectEqualDeep(before.enemy_hp, combat.enemy_hp);
-                    try std.testing.expectEqualDeep(before.active, combat.active);
-                    try std.testing.expectEqualDeep(before.actor_camera, combat.actor_camera);
-                    try std.testing.expectEqual(before.camera_ticks, combat.camera_ticks);
+                    try battle_fixtures.expectStateRollback(&.{ "unite_vm", "enemy_hp", "active", "actor_camera", "camera_ticks" }, before, &combat);
                     try std.testing.expectEqual(cursor, draws.cursor);
                     draws.values = &values;
                     tested_rollback = true;
@@ -347,10 +343,7 @@ test "Counter and physical rune simultaneous callbacks consume variance in actor
     const before = combat;
     draws.values = values[0..1];
     try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-    try std.testing.expectEqualDeep(before.unite_vm, combat.unite_vm);
-    try std.testing.expectEqualDeep(before.enemy_hp, combat.enemy_hp);
-    try std.testing.expectEqualDeep(before.actor_camera, combat.actor_camera);
-    try std.testing.expectEqual(before.camera_ticks, combat.camera_ticks);
+    try battle_fixtures.expectStateRollback(&.{ "unite_vm", "enemy_hp", "actor_camera", "camera_ticks" }, before, &combat);
     try std.testing.expectEqual(@as(usize, 0), draws.cursor);
     draws.values = &values;
     try combat.tickReplay(.{}, &draws);

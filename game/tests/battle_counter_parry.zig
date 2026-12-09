@@ -207,12 +207,8 @@ test "Parry live party hurt protection KO Buddha and Double-Beat preserve source
                     const cursor = draws.cursor;
                     draws.values = values[0..cursor];
                     try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-                    try std.testing.expectEqualDeep(before.unite_vm, combat.unite_vm);
-                    try std.testing.expectEqualDeep(before.active, combat.active);
-                    try std.testing.expectEqualDeep(before.actor_camera, combat.actor_camera);
-                    try std.testing.expectEqualDeep(before.double_beat_pending, combat.double_beat_pending);
+                    try battle_fixtures.expectStateRollback(&.{ "unite_vm", "active", "actor_camera", "double_beat_pending", "camera_ticks" }, before, &combat);
                     try std.testing.expectEqualDeep(before_member, combat.progress.party.at(0).*);
-                    try std.testing.expectEqual(before.camera_ticks, combat.camera_ticks);
                     try std.testing.expectEqual(cursor, draws.cursor);
                     draws.values = &values;
                     if (contact_pending) contact_rollback = true else repeat_rollback = true;
@@ -309,12 +305,8 @@ test "Parry and physical rune simultaneous contacts restore party HP after a lat
     const before_member = combat.progress.party.at(0).*;
     draws.values = values[0..1];
     try std.testing.expectError(error.RandomInputExhausted, combat.tickReplay(.{}, &draws));
-    try std.testing.expectEqualDeep(before.unite_vm, combat.unite_vm);
-    try std.testing.expectEqualDeep(before.enemy_hp, combat.enemy_hp);
+    try battle_fixtures.expectStateRollback(&.{ "unite_vm", "enemy_hp", "knockout_pending", "actor_camera", "camera_ticks" }, before, &combat);
     try std.testing.expectEqualDeep(before_member, combat.progress.party.at(0).*);
-    try std.testing.expectEqualDeep(before.knockout_pending, combat.knockout_pending);
-    try std.testing.expectEqualDeep(before.actor_camera, combat.actor_camera);
-    try std.testing.expectEqual(before.camera_ticks, combat.camera_ticks);
     try std.testing.expectEqual(@as(usize, 0), draws.cursor);
     draws.values = &values;
     try combat.tickReplay(.{}, &draws);

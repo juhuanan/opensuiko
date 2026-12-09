@@ -11,15 +11,13 @@ const queueRound = h.queueRound;
 const sourceRoundBoundary = h.sourceRoundBoundary;
 
 test "Sleep source round continuation applies poison protection and balloons without a party wake draw" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     const source = try world_battle.load(allocator, world_battle.zon_c);
     defer source.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 1);
+    combat.integration = .{ .host = harness.host };
     try sourceRoundBoundary(&combat, source.value);
     combat.progress.party.at(0).hp = 1;
     combat.progress.party.at(0).status = .poisoned;
@@ -135,15 +133,13 @@ test "Sleep acquired after selection cancels every queued party command without 
 }
 
 test "Sleep source rounds skip sleeping actors before priority and roll back a later enemy wake" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     const source = try world_battle.load(allocator, world_battle.zon_c);
     defer source.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 1);
+    combat.integration = .{ .host = harness.host };
     try sourceRoundBoundary(&combat, source.value);
     const count = combat.partyCount() + combat.enemyCount();
     for (0..count) |actor| combat.asleep[actor] = 1;
@@ -186,15 +182,13 @@ test "Sleep source rounds skip sleeping actors before priority and roll back a l
 }
 
 test "third-balloon departure of the last active members reaches defeat with HP retained" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     const source = try world_battle.load(allocator, world_battle.zon_c);
     defer source.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 1);
+    combat.integration = .{ .host = harness.host };
     try sourceRoundBoundary(&combat, source.value);
     for (combat.progress.party.items()) |member| member.balloons = 3;
     var draws = rules.Draws{};
@@ -215,13 +209,11 @@ test "third-balloon departure of the last active members reaches defeat with HP 
 }
 
 test "Turtle skips only its own Unite recovery and its status RNG draw" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 1);
+    combat.integration = .{ .host = harness.host };
     combat.unbalanced[1] = 1;
     combat.characterMut(4).rune = combat.content.systems.?.runeIndex("turtle").?;
     try queueRound(&combat, .unite);

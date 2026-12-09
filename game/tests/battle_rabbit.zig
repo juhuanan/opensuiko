@@ -1,5 +1,6 @@
 const std = @import("std");
 const battle_fixtures = @import("battle_fixtures.zig");
+const battle_world_fixtures = @import("battle_world_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
 const world = @import("world");
@@ -7,10 +8,7 @@ const overlay = @import("world_battle");
 const a = std.testing.allocator;
 
 fn rabbitContent(alloc: std.mem.Allocator) !battle.Content {
-    const base = try battle.load(alloc, @embedFile("fixtures/journey_battle.json"));
-    const map = try world.load(alloc, world.zon);
-    const data = try overlay.load(alloc, overlay.zon);
-    var content = try data.value.view(map.value, base.value);
+    var content = try battle_world_fixtures.journeyView(alloc);
     content.encounters = content.encounters[4..5];
     return content;
 }
@@ -20,9 +18,8 @@ test "Rabbit source admission composes both branches in all three normal B forma
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
-    const library = try battle_fixtures.journeyActors(alloc);
+    const f = try battle_fixtures.ActorFixture.init(alloc);
     const scenes = try battle_fixtures.loadJourneyScenes(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
     for ([_][]const u8{ "area_b_5", "area_b_7", "area_b_8" }) |id| for ([_]bool{ false, true }) |projectile| {
         var content = base.value;
         const index = for (content.encounters, 0..) |encounter, ordinal| {
@@ -30,8 +27,8 @@ test "Rabbit source admission composes both branches in all three normal B forma
         } else return error.MissingRabbitFormation;
         content.encounters = content.encounters[index..][0..1];
         var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(content, items.value, &members, 1234);
-        try state.attachUniteActors(&library);
+        var state = try battle.State.init(content, f.items.value, &members, 1234);
+        try state.attachUniteActors(&f.actors.value);
         try state.attachSpellScenes(&scenes);
         state.phase = .resolving;
         state.acted = @splat(true);
@@ -75,13 +72,12 @@ test "Rabbit source admission refuses older missing bindings and missing rotated
     defer arena.deinit();
     const alloc = arena.allocator();
     const base = try battle_fixtures.loadUnitesBattleAlloc(alloc);
-    const library = try battle_fixtures.journeyActors(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const f = try battle_fixtures.ActorFixture.init(alloc);
     var older = base.value;
     older.schema = "suikoden-battle-trial/36";
     try std.testing.expectError(error.UnsupportedEnemyPresentation, older.validate());
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(base.value, items.value, &members, 1234);
+    var state = try battle.State.init(base.value, f.items.value, &members, 1234);
     const graphics = try alloc.dupe(battle.UniteGraphic, base.value.unite_graphics);
     for (graphics) |*graphic| if (std.mem.eql(u8, graphic.id, "killer_rabbit")) {
         const poses = try alloc.dupe(battle.UniteGraphicPose, graphic.poses);
@@ -91,12 +87,12 @@ test "Rabbit source admission refuses older missing bindings and missing rotated
         graphic.poses = poses;
     };
     state.content.unite_graphics = graphics;
-    try std.testing.expectError(error.MissingPhysicalArt, state.attachUniteActors(&library));
+    try std.testing.expectError(error.MissingPhysicalArt, state.attachUniteActors(&f.actors.value));
     try std.testing.expect(state.unite_actors == null and !state.unite_vm.hasActors());
     state.content = base.value;
-    var missing = try battle_fixtures.legacyEnemyBindings(alloc, library, 32);
+    var missing = try battle_fixtures.legacyEnemyBindings(alloc, f.actors.value, 32);
     var bindings: std.ArrayList(battle.counter.MeleeEnemy) = .empty;
-    for (library.counter.?.melee.?.enemies) |binding| if (binding.projectile == null and (binding.special == null or binding.special.?.return_program == null)) try bindings.append(alloc, binding);
+    for (f.actors.value.counter.?.melee.?.enemies) |binding| if (binding.projectile == null and (binding.special == null or binding.special.?.return_program == null)) try bindings.append(alloc, binding);
     missing.counter.?.melee.?.enemies = bindings.items;
     try std.testing.expectError(error.MissingRabbitBinding, state.attachUniteActors(&missing));
     try std.testing.expect(state.unite_actors == null and !state.unite_vm.hasActors());
@@ -107,12 +103,11 @@ test "Rabbit live projectile owns damage protection reaction and source release 
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
-    const library = try battle_fixtures.journeyActors(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const f = try battle_fixtures.ActorFixture.init(alloc);
     for (0..5) |scenario| {
         var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(content, items.value, &members, 1234);
-        try state.attachUniteActors(&library);
+        var state = try battle.State.init(content, f.items.value, &members, 1234);
+        try state.attachUniteActors(&f.actors.value);
         state.phase = .battle_menu;
         state.acted = @splat(true);
         for (&members) |*member| {
@@ -168,15 +163,15 @@ test "Rabbit live source packet versions and full auxiliary pool refuse without 
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
-    const library = try battle_fixtures.journeyActors(alloc);
-    var packet = library.counterPacket().?;
+    const f = try battle_fixtures.ActorFixture.init(alloc);
+    var packet = f.actors.value.counterPacket().?;
     packet.schema = "suikoden-counter-actors/9";
     try std.testing.expectError(error.InvalidCounterBindings, packet.validate());
     packet.schema = "suikoden-counter-actors/10";
     try std.testing.expectError(error.InvalidCounterBindings, packet.validate());
-    var legacy = try battle_fixtures.legacyEnemyBindings(alloc, library, 33);
+    var legacy = try battle_fixtures.legacyEnemyBindings(alloc, f.actors.value, 33);
     var legacy_melee: std.ArrayList(battle.counter.MeleeEnemy) = .empty;
-    for (library.counter.?.melee.?.enemies) |binding| if (binding.special == null or binding.special.?.return_program == null) try legacy_melee.append(alloc, binding);
+    for (f.actors.value.counter.?.melee.?.enemies) |binding| if (binding.special == null or binding.special.?.return_program == null) try legacy_melee.append(alloc, binding);
     const bindings = legacy_melee.items;
     for (bindings) |*binding| if (binding.projectile != null) {
         binding.projectile.?.camera = null;
@@ -186,10 +181,9 @@ test "Rabbit live source packet versions and full auxiliary pool refuse without 
     legacy.counter.?.melee.?.enemies = bindings;
     try legacy.validate();
     try std.testing.expectEqualStrings("suikoden-counter-actors/10", legacy.counterPacket().?.schema);
-    const items = try field.items.load(alloc, field.items.zon);
     var members: [6]battle.Member = undefined;
-    var state = try battle.State.init(content, items.value, &members, 1234);
-    try state.attachUniteActors(&library);
+    var state = try battle.State.init(content, f.items.value, &members, 1234);
+    try state.attachUniteActors(&f.actors.value);
     const capacity = 19 - state.partyCount() - state.enemyCount();
     for (state.unite_vm.auxiliary[0..capacity]) |*slot| slot.* = battle.actor_host.Actor.anchor(.{ 0, 0, 0 }, .{ 0, 0, 0 }, null);
     const before = state;
@@ -202,13 +196,12 @@ test "Rabbit live launch camera replaces moving channels before the same frame i
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
-    const library = try battle_fixtures.journeyActors(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
-    const request = library.counterPacket().?.meleeEnemy("killer_rabbit").?.projectile.?.camera.?;
+    const f = try battle_fixtures.ActorFixture.init(alloc);
+    const request = f.actors.value.counterPacket().?.meleeEnemy("killer_rabbit").?.projectile.?.camera.?;
     for ([_]bool{ false, true }) |moving| for ([_]bool{ false, true }) |scheduled| {
         var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(content, items.value, &members, 1234);
-        try state.attachUniteActors(&library);
+        var state = try battle.State.init(content, f.items.value, &members, 1234);
+        try state.attachUniteActors(&f.actors.value);
         state.phase = if (scheduled) .resolving else .battle_menu;
         state.acted = @splat(true);
         state.actor_camera = try @TypeOf(state.actor_camera.?).init(.{ .focus = .{ -83, 17, -9 }, .angles = .{ -700, 13, 501 }, .translation = .{ 3, -5, 1024 }, .scale = .{ 3840, 3841, 3839 } });
@@ -239,12 +232,11 @@ test "Rabbit live AI selects all six projectile targets and its ordinary fallbac
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
-    const library = try battle_fixtures.journeyActors(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const f = try battle_fixtures.ActorFixture.init(alloc);
     for (0..7) |scenario| {
         var members: [6]battle.Member = undefined;
-        var state = try battle.State.init(content, items.value, &members, 1234);
-        try state.attachUniteActors(&library);
+        var state = try battle.State.init(content, f.items.value, &members, 1234);
+        try state.attachUniteActors(&f.actors.value);
         for (&members) |*member| {
             member.hp = 9999;
             member.max_hp = 9999;
@@ -283,14 +275,13 @@ test "Rabbit live contact rolls back and checkpoints restore projectile and hurt
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try rabbitContent(alloc);
-    const library = try battle_fixtures.journeyActors(alloc);
+    const f = try battle_fixtures.ActorFixture.init(alloc);
     const other_library = try battle_fixtures.journeyActors(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
     const session = @import("combat_session");
     for ([_]u32{ 20, 50, 63, 64, 94, 110 }) |at| {
         var members: [6]battle.Member = undefined;
-        var source = try battle.State.init(content, items.value, &members, 1234);
-        try source.attachUniteActors(&library);
+        var source = try battle.State.init(content, f.items.value, &members, 1234);
+        try source.attachUniteActors(&f.actors.value);
         const values = [_]u15{0};
         var draws = battle.systems.Draws{ .values = &values };
         const fingerprint = try session.fingerprint(source);

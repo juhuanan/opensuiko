@@ -11,10 +11,8 @@ const queueRound = h.queueRound;
 const tickToVictory = h.tickToVictory;
 
 test "spell impact follows the reviewed spell plan with one atomic charge spend" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     const Case = struct { hp: u16, magic: u16, damage: u16 };
     for ([_]Case{
         .{ .hp = 5000, .magic = 65, .damage = 264 },
@@ -22,8 +20,8 @@ test "spell impact follows the reviewed spell plan with one atomic charge spend"
         .{ .hp = 18, .magic = 9999, .damage = 10198 },
     }) |case| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 0x5355494b);
+        combat.integration = .{ .host = harness.host };
         combat.characterMut(0).stats.magic = case.magic;
         var tape = Tape{};
         var draws = tape.init();
@@ -42,19 +40,17 @@ test "spell impact follows the reviewed spell plan with one atomic charge spend"
 }
 
 test "integrated Drops cures live ailments even at full HP and preserves protection" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
-    const system = fixture.view.systems.?;
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
+    const system = harness.fixture.view.systems.?;
     var spell_index: usize = 0;
     for (system.spells, 0..) |spell, i| if (std.mem.eql(u8, spell.name, "Drops of Kindness")) {
         spell_index = i;
     };
     for ([_]bool{ false, true }) |protected| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+        combat.integration = .{ .host = harness.host };
         var draws = rules.Draws{};
         combat.replay_draws = &draws;
         combat.characterMut(0).rune = system.runeIndex("water");
@@ -84,11 +80,9 @@ test "integrated Drops cures live ailments even at full HP and preserves protect
 }
 
 test "integrated spell adapter transfers resistance and immunity or refuses unknown required facts" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
-    var system = fixture.view.systems.?;
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
+    var system = harness.fixture.view.systems.?;
     const spells = try allocator.alloc(rules.Spell, system.spells.len);
     defer allocator.free(spells);
     @memcpy(spells[0..system.spells.len], system.spells);
@@ -97,7 +91,7 @@ test "integrated spell adapter transfers resistance and immunity or refuses unkn
     const spell_index = system.spells.len - 1;
     system.spells = spells;
     system.runes = runes;
-    fixture.view.systems = system;
+    harness.fixture.view.systems = system;
     for (runes) |*rune| for (&rune.spells, &rune.spell_names) |*slot, *name| {
         if (slot.* == spell_index) {
             slot.* = null;
@@ -118,14 +112,14 @@ test "integrated spell adapter transfers resistance and immunity or refuses unkn
     for (cases) |case| {
         spells[spell_index] = .{ .id = "adapter_spell", .name = case.name, .kind = .damage, .allies = false, .group = false, .power = 70, .field_use = false };
         runes[0].spell_names[0] = case.name;
-        for (fixture.profiles.?) |*profile| {
+        for (harness.fixture.profiles.?) |*profile| {
             profile.other_affinity = case.affinity;
             profile.death_immune = case.immune;
             profile.airborne = null;
         }
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+        combat.integration = .{ .host = harness.host };
         var draws = rules.Draws{};
         combat.replay_draws = &draws;
         combat.characterMut(0).rune = 0;
@@ -139,10 +133,8 @@ test "integrated spell adapter transfers resistance and immunity or refuses unkn
 }
 
 test "physical rune techniques use the technique numerator and spend no charge" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
 
     const Case = struct {
         rune: usize,
@@ -152,8 +144,8 @@ test "physical rune techniques use the technique numerator and spend no charge" 
     var cases: [2]Case = undefined;
     for (&cases, [_]usize{ 7, 10 }) |*entry, rune_index| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 0x5355494b);
+        combat.integration = .{ .host = harness.host };
         // Pahn is the third owned member in the fixture.
         combat.characterMut(2).rune = rune_index;
         entry.charges = combat.progress.party.at(2).rune_charges;
@@ -175,20 +167,18 @@ test "physical rune techniques use the technique numerator and spend no charge" 
 
     // Hate's auxiliary actor family is a typed refusal, not an ordinary strike.
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 0x5355494b);
+    combat.integration = .{ .host = harness.host };
     combat.characterMut(2).rune = 9; // Hate Rune catalogue index -> source byte 11
     try std.testing.expect(!combat.canPhysicalRune(2));
 }
 
 test "queued physical rune retargets a defeated enemy and skips an empty formation" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+    combat.integration = .{ .host = harness.host };
     combat.encounter = 1;
     combat.startEncounter();
     combat.characterMut(2).rune = 7; // Shrike Rune, source byte 9.
@@ -234,13 +224,11 @@ test "queued physical rune retargets a defeated enemy and skips an empty formati
 }
 
 test "queued spells reject invalid spell indices and target slots before effects start" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+    combat.integration = .{ .host = harness.host };
     combat.phase = .resolving;
     combat.coordinator = .{ .stage = .dispatch, .current_actor = 0 };
     combat.actor_camera = try @TypeOf(combat.actor_camera.?).init(battle.layout.currentCamera(combat));
@@ -268,10 +256,8 @@ test "queued spells reject invalid spell indices and target slots before effects
 }
 
 test "queued offensive spells skip empty enemies without blocking ally spells" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     for ([_]struct { rune: usize, spell: usize, allies: bool }{
         .{ .rune = 0, .spell = 0, .allies = false },
         .{ .rune = 0, .spell = 1, .allies = false },
@@ -279,8 +265,8 @@ test "queued offensive spells skip empty enemies without blocking ally spells" {
         .{ .rune = 1, .spell = 3, .allies = true },
     }) |case| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+        combat.integration = .{ .host = harness.host };
         combat.characterMut(0).rune = case.rune;
         combat.characterMut(0).stats.magic = 200;
         combat.refillMagic(0);
@@ -321,16 +307,14 @@ test "the integrated spell path uses the reviewed spell and unite catalogues" {
 }
 
 test "normal ticks use the integrated spell path and retain the saved PRNG sequence" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     var live_members: [6]battle.Member = undefined;
     var replay_members: [6]battle.Member = undefined;
-    var live = try battle.State.init(fixture.view, fixture.items.value, &live_members, 8123);
-    var replay = try battle.State.init(fixture.view, fixture.items.value, &replay_members, 8123);
-    live.integration = .{ .host = host };
-    replay.integration = .{ .host = host };
+    var live = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &live_members, 8123);
+    var replay = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &replay_members, 8123);
+    live.integration = .{ .host = harness.host };
+    replay.integration = .{ .host = harness.host };
     try queueRound(&live, .spell);
     try queueRound(&replay, .spell);
     var draws = rules.Draws{ .prng = replay.random };
@@ -372,16 +356,14 @@ test "rune source identity survives a compacted and reordered catalogue" {
 }
 
 test "all exported source-rule spells reach their reviewed effects through the normal owner" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
-    const systems = fixture.view.systems.?;
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
+    const systems = harness.fixture.view.systems.?;
     var covered: usize = 0;
     for (systems.spells, 0..) |spell, spell_index| {
         if (spell.kind != .source_rule) continue;
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 1);
+        var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 1);
         var rune_index: ?usize = null;
         for (systems.runes, 0..) |rune, index| {
             for (rune.spells) |slot| if (slot == spell_index) {
@@ -405,7 +387,7 @@ test "all exported source-rule spells reach their reviewed effects through the n
         combat.applySpell(&effect);
         try std.testing.expectEqual(@as(@FieldType(battle.Effect, "kind"), .unavailable), effect.kind);
         try std.testing.expectEqual(@as(u8, 9), combat.progress.party.at(0).rune_charges[combat.spellTier(0, spell_index).?]);
-        combat.integration = .{ .host = host };
+        combat.integration = .{ .host = harness.host };
         effect.kind = .cast;
         combat.applySpell(&effect);
         try std.testing.expect(effect.kind != .unavailable);
@@ -416,10 +398,8 @@ test "all exported source-rule spells reach their reviewed effects through the n
 }
 
 test "Queued rune actions wait for target release and retire on rune block or recovery" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
 
     const Case = struct { actor: usize, rune: usize, command: battle.Action };
     const cases = [_]Case{
@@ -428,8 +408,8 @@ test "Queued rune actions wait for target release and retire on rune block or re
     };
     for (cases) |case| for ([_]bool{ false, true }) |recovering| {
         var members: [6]battle.Member = undefined;
-        var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        combat.integration = .{ .host = host };
+        var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+        combat.integration = .{ .host = harness.host };
         combat.encounter = 1;
         combat.startEncounter();
         combat.characterMut(case.actor).rune = case.rune;

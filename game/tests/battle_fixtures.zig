@@ -297,6 +297,60 @@ pub const JourneyBattle = struct {
     }
 };
 
+/// Arena-resident content, item, actor and spell-scene fixtures for one actor
+/// battle. The values are borrowed by the state, so the fixture must outlive
+/// the `State` built from it; tests using an arena can skip `deinit`.
+pub const ActorFixture = struct {
+    content: battle.ParsedContent,
+    items: field.items.ParsedRules,
+    actors: ParsedActors,
+    scenes: battle.spell_scene.ParsedPacket,
+
+    pub fn init(allocator: std.mem.Allocator) !ActorFixture {
+        return initWith(allocator, "journey_unites_battle.json", "journey_unites_actor_library.json", "spell_scene_library.json");
+    }
+
+    pub fn initWith(
+        allocator: std.mem.Allocator,
+        comptime content_file: []const u8,
+        comptime actor_file: []const u8,
+        comptime scene_file: []const u8,
+    ) !ActorFixture {
+        const content = try battle.load(allocator, @embedFile("fixtures/" ++ content_file));
+        errdefer content.deinit();
+        const items = try field.items.load(allocator, field.items.zon);
+        errdefer items.deinit();
+        const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/" ++ actor_file));
+        errdefer actors.deinit();
+        return .{ .content = content, .items = items, .actors = actors, .scenes = try battle.spell_scene.load(allocator, @embedFile("fixtures/" ++ scene_file)) };
+    }
+
+    pub fn start(self: *const ActorFixture, content: battle.Content, members: *[6]battle.Member, seed: u64) !battle.State {
+        return self.startScenes(content, members, seed, &self.scenes.value);
+    }
+
+    /// Start a battle with the actor library attached but no spell scenes.
+    pub fn startActors(self: *const ActorFixture, content: battle.Content, members: *[6]battle.Member, seed: u64) !battle.State {
+        var combat = try battle.State.init(content, self.items.value, members, seed);
+        try combat.attachUniteActors(&self.actors.value);
+        return combat;
+    }
+
+    /// Start a battle with the actor library and the caller's spell scenes.
+    pub fn startScenes(self: *const ActorFixture, content: battle.Content, members: *[6]battle.Member, seed: u64, scenes: *const battle.spell_scene.Packet) !battle.State {
+        var combat = try self.startActors(content, members, seed);
+        try combat.attachSpellScenes(scenes);
+        return combat;
+    }
+
+    pub fn deinit(self: *ActorFixture) void {
+        self.scenes.deinit();
+        self.actors.deinit();
+        self.items.deinit();
+        self.content.deinit();
+    }
+};
+
 pub fn frontPair(base: battle.Encounter, enemies: *const [2][]const u8) battle.Encounter {
     var encounter = base;
     encounter.enemies = enemies;
@@ -359,6 +413,11 @@ pub fn spellOnlyFixture(original: battle.spell_scene.Packet) battle.spell_scene.
     packet.unite_reactions = &.{};
     packet.hurt_poses = &.{};
     return packet;
+}
+
+/// Compare the named `battle.State` fields captured before a rejected tick.
+pub fn expectStateRollback(comptime fields: []const []const u8, before: anytype, current: *const @TypeOf(before)) !void {
+    inline for (fields) |name| try std.testing.expectEqualDeep(@field(before, name), @field(current.*, name));
 }
 
 pub fn choose(state: *battle.State, command: @FieldType(@FieldType(battle.State, "picker"), "selected")) !void {

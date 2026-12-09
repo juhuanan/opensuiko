@@ -560,10 +560,8 @@ test "Ninja actor phases consume Kasumi signal and preserve embedded returns" {
 }
 
 test "early Unite completion request retains its VM drawing tail until halt" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.json", allocator, .limited(1024 * 1024));
     defer allocator.free(bytes);
     const parsed = try battle.actor_host.loadBundle(allocator, bytes);
@@ -584,8 +582,8 @@ test "early Unite completion request retains its VM drawing tail until halt" {
     code[0] = .{ .command = .{ .release_actor = true } };
     programs[index].instructions = code;
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 17);
+    combat.integration = .{ .host = harness.host };
     try combat.attachUniteActors(&bundle);
     try combat.attachSpellScenes(&effects.value);
     combat.enterRoundMenu();

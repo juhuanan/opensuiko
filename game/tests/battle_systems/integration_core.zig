@@ -63,13 +63,11 @@ test "scripted outcome commits exactly once and preserves its owner across a sna
 }
 
 test "an ordinary round still rewards and returns through the integrated state" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 0x5355494b);
+    combat.integration = .{ .host = harness.host };
     var tape = Tape{};
     var draws = tape.init();
     try queueRound(&combat, .ordinary);
@@ -80,13 +78,11 @@ test "an ordinary round still rewards and returns through the integrated state" 
 }
 
 test "a mid-update draw exhaustion restores the exact state and draw cursor" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 0x5355494b);
+    combat.integration = .{ .host = harness.host };
     var tape = Tape{};
     var draws = tape.init();
     try queueRound(&combat, .spell);
@@ -97,14 +93,12 @@ test "a mid-update draw exhaustion restores the exact state and draw cursor" {
 }
 
 test "a mid-round checkpoint continues in a fresh session without drift" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
 
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 0x5355494b);
+    combat.integration = .{ .host = harness.host };
     var tape = Tape{};
     var draws = tape.init();
     var fingerprint = try combat_session.fingerprint(combat);
@@ -138,8 +132,8 @@ test "a mid-round checkpoint continues in a fresh session without drift" {
 
     // Fresh session over the same content and a reset copy of the same tape.
     var members2: [6]battle.Member = undefined;
-    var combat2 = try battle.State.init(fixture.view, fixture.items.value, &members2, 0x5355494b);
-    combat2.integration = .{ .host = host };
+    var combat2 = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members2, 0x5355494b);
+    combat2.integration = .{ .host = harness.host };
     var tape2 = Tape{};
     var draws2 = tape2.init();
     var fingerprint2 = try combat_session.fingerprint(combat2);
@@ -153,7 +147,7 @@ test "a mid-round checkpoint continues in a fresh session without drift" {
     var scratch2: [6]battle.Member = undefined;
     var session2 = try combat_session.Session.begin(entry2, combat2, &scratch2, draws2);
     try session2.restore(checkpoint, &draws2);
-    try std.testing.expect(session2.state.integration.?.host == host);
+    try std.testing.expect(session2.state.integration.?.host == harness.host);
     try std.testing.expectEqual(checkpoint_cursor, draws2.cursor);
     try tickToVictory(&session2.state, &draws2, 4000);
     try expected.expectEqual(session2.state);
@@ -161,18 +155,16 @@ test "a mid-round checkpoint continues in a fresh session without drift" {
 }
 
 test "rune/weapon identity survives a transition guard and a substitution is refused" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 0x5355494b);
+    combat.integration = .{ .host = harness.host };
     combat.progress.party.at(2).name = "Renamed display text";
-    const source = try world_battle.loadoutOf(host, &combat, 2);
+    const source = try world_battle.loadoutOf(harness.host, &combat, 2);
     try std.testing.expectEqual(@as(u16, 6), source.member);
     combat.progress.party.at(2).rune_charges[0] += 1;
-    const spent = try world_battle.loadoutOf(host, &combat, 2);
+    const spent = try world_battle.loadoutOf(harness.host, &combat, 2);
     const carried = try techniques_mod.carry.carry(source, spent);
     try std.testing.expectEqual(source.rune.byte, carried.rune.byte);
     try std.testing.expectEqual(source.weapon_level, carried.weapon_level);
@@ -185,13 +177,11 @@ test "rune/weapon identity survives a transition guard and a substitution is ref
 }
 
 test "reward money saturates at the shared cap and experience levels are bounded" {
-    const host = try hostFixture();
-    defer host.deinit();
-    var fixture = try Fixture.open(null);
-    defer fixture.deinit();
+    var harness = try h.HostFixture.open(null);
+    defer harness.deinit();
     var members: [6]battle.Member = undefined;
-    var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 0x5355494b);
-    combat.integration = .{ .host = host };
+    var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 0x5355494b);
+    combat.integration = .{ .host = harness.host };
     combat.progress.money = field.game_state.max_money - 1;
     combat.characterMut(0).experience = std.math.maxInt(u32) - 5;
     var tape = Tape{};
