@@ -435,7 +435,7 @@ fn compileCanonicalAudioFromDisc(init: std.process.Init, arena: std.mem.Allocato
     }
     const ctx = compilerContext(init, arena);
     if (room_map_path) |rm_path| {
-        opts.room_map_json = try std.Io.Dir.cwd().readFileAlloc(ctx.io, rm_path, arena, .limited(16 * 1024 * 1024));
+        opts.room_map_zon = try std.Io.Dir.cwd().readFileAlloc(ctx.io, rm_path, arena, .limited(16 * 1024 * 1024));
     }
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
@@ -787,7 +787,7 @@ fn compileAudioFromDisc(init: std.process.Init, arena: std.mem.Allocator, output
 fn verifyDisc(init: std.process.Init, arena: std.mem.Allocator, manifest_path: []const u8) !void {
     const ctx = compilerContext(init, arena);
     const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, manifest_path, arena, .limited(64 * 1024 * 1024));
-    const parsed = try std.json.parseFromSlice(Oracle, arena, bytes, .{});
+    const parsed = try zon_fmt.parseFromSlice(Oracle, arena, bytes, .{});
     if (!std.mem.eql(u8, parsed.value.schema, oracle_schema)) return error.UnsupportedOracleSchema;
     var image = try disc.resolve(ctx, null);
     defer image.close(ctx.io);
@@ -809,13 +809,12 @@ fn verifyDisc(init: std.process.Init, arena: std.mem.Allocator, manifest_path: [
     if (failures != 0) std.process.exit(1);
 }
 
-/// Replay the golden LZSS fixtures (the same kit/tests/fixtures/lzss
-/// manifest that regress.py runs) against the native decoder, applying the
-/// identical assertions per mode.
+/// Replay the golden LZSS fixtures (`kit/tests/fixtures/lzss/manifest.zon`)
+/// against the native decoder, applying the identical assertions per mode.
 fn verifyLzss(init: std.process.Init, arena: std.mem.Allocator, fixtures_dir: []const u8) !void {
-    const manifest_path = try std.fs.path.join(arena, &.{ fixtures_dir, "manifest.json" });
+    const manifest_path = try std.fs.path.join(arena, &.{ fixtures_dir, "manifest.zon" });
     const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, manifest_path, arena, .limited(1024 * 1024));
-    const parsed = try std.json.parseFromSlice([]const Fixture, arena, bytes, .{});
+    const parsed = try zon_fmt.parseFromSlice([]const Fixture, arena, bytes, .{});
     var failures: usize = 0;
     for (parsed.value) |fixture| {
         const payload_path = try std.fs.path.join(arena, &.{ fixtures_dir, fixture.payload });

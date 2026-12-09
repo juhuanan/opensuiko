@@ -629,7 +629,6 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(compiler_tests, "src/compiler/battle_core.zig", &.{ "compiler_provenance", "battle_camera_content", "character_content", "item_tables_content", "growth_content", "magic_content", "preparation_content" }, false);
     _ = r.addTest(compiler_tests, "src/compiler/encounters.zig", &.{"encounter_content"}, false);
     // The private-disc comparison is opt-in through -Dtest-file.
-    _ = r.addTest(null, "src/compiler/source_inputs_test.zig", &.{ "compiler_provenance", "party_content", "magic_content", "preparation_content", "item_tables_content", "character_content", "dice_presentation", "field_events" }, true);
     _ = r.addTest(null, "tests/content_fingerprints.zig", &.{ "content_identity", "battle", "field_events", "zon_load" }, true);
     _ = r.addTest(null, "src/compiler/catalog_disc_test.zig", &.{}, true);
 

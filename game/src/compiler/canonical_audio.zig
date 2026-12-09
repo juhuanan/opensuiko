@@ -41,7 +41,7 @@ pub const Error = error{
 pub const Options = struct {
     /// Optional narrow room-music input (`suikoden-room-music-input/1`, ZON or JSON)
     /// from the room compiler. When null, uses `region.compile` standalone discovery.
-    room_map_json: ?[]const u8 = null,
+    room_map_zon: ?[]const u8 = null,
     /// When true, also emits `field.zon` (`suikoden-field-audio/6`), all 8 field WAVs
     /// (including `founding.wav`), and upgrades `sfx/battle_sfx.zon` to `suikoden-battle-sfx/5`
     /// with crossing cues `{0x501, 0x508, 0x50b, 0x52a, 0x813}`.
@@ -189,12 +189,12 @@ pub fn compileToDir(
 ) !Summary {
     try validateOutputPath(output_dir);
 
-    // Validate and parse narrow room-music input upfront so malformed JSON
+    // Validate and parse narrow room-music input upfront so malformed ZON
     // fails cleanly before creating directories or decoding large streams.
     var parsed_room_inputs: ?[]region.RoomMusicInput = null;
     defer if (parsed_room_inputs) |inputs| region.freeRoomMusicInput(allocator, inputs);
-    if (opts.room_map_json) |room_json| {
-        parsed_room_inputs = try region.parseRoomMusicInput(allocator, room_json);
+    if (opts.room_map_zon) |room_zon| {
+        parsed_room_inputs = try region.parseRoomMusicInput(allocator, room_zon);
     }
 
     var root_dir = try std.Io.Dir.cwd().createDirPathOpen(io, output_dir, .{});
@@ -380,15 +380,15 @@ test "validateOutputPath and compileToDir reject kit/work/accepted paths" {
     );
 }
 
-test "compileToDir validates bad room_map_json cleanly before touching disc" {
+test "compileToDir validates bad room_map_zon cleanly before touching disc" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     var dummy_image: disc.Image = undefined;
     var dummy_raw: disc.Image = undefined;
 
-    // Syntax error in JSON.
+    // Syntax error in ZON.
     const bad_syntax = compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "kit/work/scratch/unused-audio-test", .{
-        .room_map_json = "{not valid json",
+        .room_map_zon = ".{not valid zon",
     });
     try std.testing.expect(std.meta.isError(bad_syntax));
 
@@ -396,7 +396,7 @@ test "compileToDir validates bad room_map_json cleanly before touching disc" {
     try std.testing.expectError(
         error.InvalidRoomMusicInputSchema,
         compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "kit/work/scratch/unused-audio-test", .{
-            .room_map_json = "{\"schema\":\"suikoden-room-music-input/99\",\"rooms\":[]}",
+            .room_map_zon = ".{ .schema = \"suikoden-room-music-input/99\", .rooms = .{} }",
         }),
     );
 
@@ -404,7 +404,7 @@ test "compileToDir validates bad room_map_json cleanly before touching disc" {
     try std.testing.expectError(
         error.InvalidRoomMusicInput,
         compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "kit/work/scratch/unused-audio-test", .{
-            .room_map_json = "{\"schema\":\"suikoden-room-music-input/1\"}",
+            .room_map_zon = ".{ .schema = \"suikoden-room-music-input/1\" }",
         }),
     );
 
@@ -412,7 +412,7 @@ test "compileToDir validates bad room_map_json cleanly before touching disc" {
     try std.testing.expectError(
         error.InvalidRoomId,
         compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "kit/work/scratch/unused-audio-test", .{
-            .room_map_json = "{\"schema\":\"suikoden-room-music-input/1\",\"rooms\":[{\"room\":\"not_a_room\"}]}",
+            .room_map_zon = ".{ .schema = \"suikoden-room-music-input/1\", .rooms = .{.{ .room = \"not_a_room\" }} }",
         }),
     );
 
@@ -420,7 +420,7 @@ test "compileToDir validates bad room_map_json cleanly before touching disc" {
     try std.testing.expectError(
         error.InvalidMusicSelector,
         compileToDir(io, allocator, &dummy_image, &dummy_raw, &.{}, "kit/work/scratch/unused-audio-test", .{
-            .room_map_json = "{\"schema\":\"suikoden-room-music-input/1\",\"rooms\":[{\"room\":\"va2_room_0\",\"music_selectors\":[300]}]}",
+            .room_map_zon = ".{ .schema = \"suikoden-room-music-input/1\", .rooms = .{.{ .room = \"va2_room_0\", .music_selectors = .{300} }} }",
         }),
     );
 }

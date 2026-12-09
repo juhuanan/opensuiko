@@ -3,14 +3,8 @@ const std = @import("std");
 const zon = @import("zon_fmt.zig");
 const identity = @import("identity.zig");
 
-fn isZon(bytes: []const u8) bool {
-    return std.mem.startsWith(u8, std.mem.trimStart(u8, bytes, " \r\t\n"), ".");
-}
-
 pub fn read(comptime T: type, arena: std.mem.Allocator, bytes: []const u8) !T {
-    if (isZon(bytes)) return zon.parseFromSliceLeaky(T, arena, bytes, .{ .ignore_unknown_fields = true });
-    // Explicit legacy input overrides can still import the original evidence.
-    return std.json.parseFromSliceLeaky(T, arena, bytes, .{ .ignore_unknown_fields = true });
+    return zon.parseFromSliceLeaky(T, arena, bytes, .{ .ignore_unknown_fields = true });
 }
 
 pub const Witness = struct {

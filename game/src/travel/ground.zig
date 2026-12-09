@@ -144,14 +144,14 @@ pub const Room = struct {
     probes: []const Probe,
 };
 
-const JsonUnits = struct {
+const ZonUnits = struct {
     cell: struct { pixels: u8 },
     tile: struct { cells: u8, pixels: u8 },
     footprint: struct { cells: [2]u8, pixels: [2]u8 },
     level: struct { proven: []const u8 },
 };
 
-const JsonObject = struct {
+const ZonObject = struct {
     index: u16,
     x_cell: u16,
     y_cell: u16,
@@ -164,7 +164,7 @@ const JsonObject = struct {
     mask_sha256: []const u8,
 };
 
-const JsonRoom = struct {
+const ZonRoom = struct {
     id: []const u8,
     room: u8,
     section: u16,
@@ -178,14 +178,14 @@ const JsonRoom = struct {
     collision_sha256: []const u8,
     masks_sha256: []const u8,
     planes: []const u8,
-    objects: []const JsonObject,
+    objects: []const ZonObject,
     probes: []const Probe,
 };
 
-const JsonAsset = struct {
+const ZonAsset = struct {
     schema: []const u8,
-    units: JsonUnits,
-    rooms: []const JsonRoom,
+    units: ZonUnits,
+    rooms: []const ZonRoom,
 };
 
 pub const Geometry = struct {
@@ -200,22 +200,22 @@ pub const Geometry = struct {
         errdefer self.arena.deinit();
         const arena = self.arena.allocator();
 
-        const json = try @import("zon_load").parseWireLeaky(JsonAsset, allocator, arena, bytes, .{
+        const asset = try @import("zon_load").parseWireLeaky(ZonAsset, allocator, arena, bytes, .{
             .ignore_unknown_fields = true,
         });
-        if (!std.mem.eql(u8, json.schema, schema)) return error.UnsupportedSchema;
-        if (json.units.cell.pixels != cell_pixels or
-            json.units.tile.cells != tile_cells or
-            json.units.tile.pixels != cell_pixels * tile_cells or
-            json.units.footprint.cells[0] != 2 or json.units.footprint.cells[1] != 2 or
-            json.units.footprint.pixels[0] != 2 * cell_pixels or json.units.footprint.pixels[1] != 2 * cell_pixels or
-            json.units.level.proven.len != 2 or json.units.level.proven[0] != 0 or json.units.level.proven[1] != 1)
+        if (!std.mem.eql(u8, asset.schema, schema)) return error.UnsupportedSchema;
+        if (asset.units.cell.pixels != cell_pixels or
+            asset.units.tile.cells != tile_cells or
+            asset.units.tile.pixels != cell_pixels * tile_cells or
+            asset.units.footprint.cells[0] != 2 or asset.units.footprint.cells[1] != 2 or
+            asset.units.footprint.pixels[0] != 2 * cell_pixels or asset.units.footprint.pixels[1] != 2 * cell_pixels or
+            asset.units.level.proven.len != 2 or asset.units.level.proven[0] != 0 or asset.units.level.proven[1] != 1)
         {
             return error.InvalidUnits;
         }
 
-        const rooms = try arena.alloc(Room, json.rooms.len);
-        for (json.rooms, 0..) |source, room_index| {
+        const rooms = try arena.alloc(Room, asset.rooms.len);
+        for (asset.rooms, 0..) |source, room_index| {
             if (source.id.len == 0 or source.id.len > 64) return error.InvalidRoom;
             if (source.width_tiles == 0 or source.height_tiles == 0 or
                 source.width_tiles > 256 or source.height_tiles > 256) return error.InvalidRoom;

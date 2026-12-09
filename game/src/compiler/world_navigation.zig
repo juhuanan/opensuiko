@@ -6,33 +6,24 @@ const main_base = @import("items.zig").main_base;
 const maps = @import("world_maps.zig");
 const zon = @import("zon_fmt.zig");
 
-/// Compiler-owned wire documents are emitted as ZON. During the asset cutover
-/// an input may still be the legacy JSON form, so every reader accepts both
-/// without caring which module owns the schema.
-pub const WireFormat = enum { zon, json };
+/// Compiler-owned wire documents are ZON.
+pub const WireFormat = enum { zon };
 
-/// One compatibility rule for the whole world layer: the first non-whitespace
-/// byte decides the format. ZON documents are anonymous struct literals and
-/// therefore start with `.`; legacy JSON documents start with `{` (or `[`).
-/// Anything else is reported instead of being guessed at.
+/// The first non-whitespace byte must start an anonymous ZON struct literal (`.`).
 pub fn wireFormat(bytes: []const u8) !WireFormat {
     const trimmed = std.mem.trimStart(u8, bytes, " \t\r\n");
     if (trimmed.len == 0) return error.EmptyWireDocument;
     return switch (trimmed[0]) {
         '.' => .zon,
-        '{', '[' => .json,
         else => error.InvalidWireDocumentPrefix,
     };
 }
 
-/// Parse a compiler-owned document into `T` in either format, ignoring fields
-/// the reader does not model yet. Both branches return a value allocated in
-/// `arena`, so callers free nothing.
+/// Parse a compiler-owned ZON document into `T`, ignoring fields the reader
+/// does not model yet. The returned value is allocated in `arena`.
 pub fn parseWire(comptime T: type, arena: std.mem.Allocator, bytes: []const u8) !T {
-    return switch (try wireFormat(bytes)) {
-        .zon => zon.parseFromSliceLeaky(T, arena, bytes, .{ .ignore_unknown_fields = true }),
-        .json => std.json.parseFromSliceLeaky(T, arena, bytes, .{ .allocate = .alloc_always, .ignore_unknown_fields = true }),
-    };
+    _ = try wireFormat(bytes);
+    return zon.parseFromSliceLeaky(T, arena, bytes, .{ .ignore_unknown_fields = true });
 }
 
 pub const package_cell_pixels = maps.cell_pixels / 2;

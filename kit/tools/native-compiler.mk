@@ -164,7 +164,7 @@ region-bgm-zig:
 sound-context-zig:
 	@mkdir -p kit/work/build/sound-context-zig
 	@set -eu; \
-		( $(ZIG_BUILD) compile-sound-context -- --sound-context ../kit/work/build/sound-context-zig/battle_sound_context.json ) >/dev/null
+		( $(ZIG_BUILD) compile-sound-context -- --sound-context ../kit/work/build/sound-context-zig/battle_sound_context.zon ) >/dev/null
 
 battle-sfx-zig:
 	@rm -rf kit/work/build/battle-sfx-zig

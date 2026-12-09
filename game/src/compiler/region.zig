@@ -22,7 +22,6 @@ const ps1_reader = @import("ps1_reader.zig");
 const audio = @import("audio.zig");
 const catalog_reader = @import("catalog.zig");
 const disc = @import("disc.zig");
-const identity = @import("identity.zig");
 const items = @import("items.zig");
 const jukebox = @import("jukebox.zig");
 const zon = @import("zon_fmt.zig");
@@ -1193,15 +1192,15 @@ fn fallbackForRegion(reg: u8) u64 {
 }
 
 /// Parse the narrow room-to-music input packet supplied by the room compiler
-/// (`suikoden-room-music-input/1`, ZON or JSON). Validates schema, room IDs,
+/// (`suikoden-room-music-input/1`, ZON). Validates schema, room IDs,
 /// and optional `music_selectors`. Caller frees via `freeRoomMusicInput`.
 pub fn parseRoomMusicInput(allocator: std.mem.Allocator, raw_bytes: []const u8) ![]RoomMusicInput {
     const EntryDoc = struct {
-        room: []const u8,
+        room: ?[]const u8 = null,
         music_selectors: []const i64 = &.{},
     };
     const Doc = struct {
-        schema: []const u8,
+        schema: ?[]const u8 = null,
         rooms: ?[]const EntryDoc = null,
     };
 
@@ -1210,50 +1209,11 @@ pub fn parseRoomMusicInput(allocator: std.mem.Allocator, raw_bytes: []const u8) 
     const a = parse_arena.allocator();
 
     const trimmed = std.mem.trim(u8, raw_bytes, " \t\r\n");
-    const doc = if (trimmed.len > 0 and trimmed[0] == '.')
-        zon.parseFromSliceLeaky(Doc, a, raw_bytes, .{ .ignore_unknown_fields = true }) catch return error.InvalidRoomMusicInput
-    else blk: {
-        const parsed = std.json.parseFromSlice(std.json.Value, a, raw_bytes, .{}) catch |err| return err;
-        const root = switch (parsed.value) {
-            .object => |obj| obj,
-            else => return error.InvalidRoomMusicInput,
-        };
-        const schema_val = root.get("schema") orelse return error.InvalidRoomMusicInputSchema;
-        const schema = identity.valueString(schema_val) orelse return error.InvalidRoomMusicInputSchema;
-        if (!std.mem.eql(u8, schema, room_music_input_schema)) return error.InvalidRoomMusicInputSchema;
-        const rooms_val = root.get("rooms") orelse return error.InvalidRoomMusicInput;
-        const rooms_arr = switch (rooms_val) {
-            .array => |arr| arr.items,
-            else => return error.InvalidRoomMusicInput,
-        };
-        const entries = try a.alloc(EntryDoc, rooms_arr.len);
-        for (rooms_arr, entries) |entry_val, *dst| {
-            const entry = switch (entry_val) {
-                .object => |obj| obj,
-                else => return error.InvalidRoomMusicInput,
-            };
-            const room_val = entry.get("room") orelse return error.InvalidRoomId;
-            const room_str = identity.valueString(room_val) orelse return error.InvalidRoomId;
-            var sels: std.ArrayList(i64) = .empty;
-            if (entry.get("music_selectors")) |sel_val| {
-                const sel_arr = switch (sel_val) {
-                    .array => |arr| arr.items,
-                    else => return error.InvalidMusicSelector,
-                };
-                for (sel_arr) |item| {
-                    const n = switch (item) {
-                        .integer => |v| v,
-                        else => return error.InvalidMusicSelector,
-                    };
-                    try sels.append(a, n);
-                }
-            }
-            dst.* = .{ .room = room_str, .music_selectors = try sels.toOwnedSlice(a) };
-        }
-        break :blk Doc{ .schema = schema, .rooms = entries };
-    };
+    if (trimmed.len == 0 or trimmed[0] != '.') return error.InvalidRoomMusicInput;
+    const doc = zon.parseFromSliceLeaky(Doc, a, raw_bytes, .{ .ignore_unknown_fields = true }) catch return error.InvalidRoomMusicInput;
 
-    if (!std.mem.eql(u8, doc.schema, room_music_input_schema)) return error.InvalidRoomMusicInputSchema;
+    const schema = doc.schema orelse return error.InvalidRoomMusicInputSchema;
+    if (!std.mem.eql(u8, schema, room_music_input_schema)) return error.InvalidRoomMusicInputSchema;
     const doc_rooms = doc.rooms orelse return error.InvalidRoomMusicInput;
 
     var out: std.ArrayList(RoomMusicInput) = .empty;
@@ -1266,14 +1226,15 @@ pub fn parseRoomMusicInput(allocator: std.mem.Allocator, raw_bytes: []const u8) 
     }
 
     for (doc_rooms) |entry| {
-        if (parseAreaPrefix(entry.room) == null) return error.InvalidRoomId;
+        const room = entry.room orelse return error.InvalidRoomId;
+        if (parseAreaPrefix(room) == null) return error.InvalidRoomId;
         const selectors = try allocator.alloc(u8, entry.music_selectors.len);
         errdefer allocator.free(selectors);
         for (entry.music_selectors, selectors) |raw, *dst| {
             if (raw < 0 or raw > 255) return error.InvalidMusicSelector;
             dst.* = @intCast(raw);
         }
-        const owned_room = try allocator.dupe(u8, entry.room);
+        const owned_room = try allocator.dupe(u8, room);
         errdefer allocator.free(owned_room);
         try out.append(allocator, .{ .room = owned_room, .music_selectors = selectors });
     }
@@ -1802,13 +1763,13 @@ test "switch 2f targets resolve byte labels including the default arm" {
 test "parseRoomMusicInput accepts valid suikoden-room-music-input/1 packets" {
     const allocator = std.testing.allocator;
     const valid =
-        \\{
-        \\  "schema": "suikoden-room-music-input/1",
-        \\  "rooms": [
-        \\    { "room": "va2_room_0", "music_selectors": [12, 0, 255] },
-        \\    { "room": "vb6_room_3" },
-        \\    { "room": "vc1_room_1", "music_selectors": [] }
-        \\  ]
+        \\.{
+        \\    .schema = "suikoden-room-music-input/1",
+        \\    .rooms = .{
+        \\        .{ .room = "va2_room_0", .music_selectors = .{ 12, 0, 255 } },
+        \\        .{ .room = "vb6_room_3" },
+        \\        .{ .room = "vc1_room_1", .music_selectors = .{} },
+        \\    },
         \\}
     ;
     const inputs = try parseRoomMusicInput(allocator, valid);
@@ -1828,43 +1789,43 @@ test "parseRoomMusicInput rejects bad schema, malformed room IDs, and out-of-ran
 
     try std.testing.expectError(
         error.InvalidRoomMusicInputSchema,
-        parseRoomMusicInput(allocator, "{\"schema\":\"suikoden-room-music-input/2\",\"rooms\":[]}"),
+        parseRoomMusicInput(allocator, ".{ .schema = \"suikoden-room-music-input/2\", .rooms = .{} }"),
     );
     try std.testing.expectError(
         error.InvalidRoomMusicInputSchema,
-        parseRoomMusicInput(allocator, "{\"rooms\":[]}"),
+        parseRoomMusicInput(allocator, ".{ .rooms = .{} }"),
     );
     try std.testing.expectError(
         error.InvalidRoomMusicInput,
-        parseRoomMusicInput(allocator, "{\"schema\":\"suikoden-room-music-input/1\"}"),
+        parseRoomMusicInput(allocator, ".{ .schema = \"suikoden-room-music-input/1\" }"),
     );
     try std.testing.expectError(
         error.InvalidRoomId,
-        parseRoomMusicInput(allocator, "{\"schema\":\"suikoden-room-music-input/1\",\"rooms\":[{\"room\":\"\"}]}"),
+        parseRoomMusicInput(allocator, ".{ .schema = \"suikoden-room-music-input/1\", .rooms = .{.{ .room = \"\" }} }"),
     );
     try std.testing.expectError(
         error.InvalidRoomId,
-        parseRoomMusicInput(allocator, "{\"schema\":\"suikoden-room-music-input/1\",\"rooms\":[{\"room\":\"va2\"}]}"),
+        parseRoomMusicInput(allocator, ".{ .schema = \"suikoden-room-music-input/1\", .rooms = .{.{ .room = \"va2\" }} }"),
     );
     try std.testing.expectError(
         error.InvalidRoomId,
-        parseRoomMusicInput(allocator, "{\"schema\":\"suikoden-room-music-input/1\",\"rooms\":[{\"room\":\"_room_0\"}]}"),
+        parseRoomMusicInput(allocator, ".{ .schema = \"suikoden-room-music-input/1\", .rooms = .{.{ .room = \"_room_0\" }} }"),
     );
     try std.testing.expectError(
         error.InvalidRoomId,
-        parseRoomMusicInput(allocator, "{\"schema\":\"suikoden-room-music-input/1\",\"rooms\":[{\"room\":\"va2_room_\"}]}"),
+        parseRoomMusicInput(allocator, ".{ .schema = \"suikoden-room-music-input/1\", .rooms = .{.{ .room = \"va2_room_\" }} }"),
     );
     try std.testing.expectError(
         error.InvalidMusicSelector,
-        parseRoomMusicInput(allocator, "{\"schema\":\"suikoden-room-music-input/1\",\"rooms\":[{\"room\":\"va2_room_0\",\"music_selectors\":[256]}]}"),
+        parseRoomMusicInput(allocator, ".{ .schema = \"suikoden-room-music-input/1\", .rooms = .{.{ .room = \"va2_room_0\", .music_selectors = .{256} }} }"),
     );
     try std.testing.expectError(
         error.InvalidMusicSelector,
-        parseRoomMusicInput(allocator, "{\"schema\":\"suikoden-room-music-input/1\",\"rooms\":[{\"room\":\"va2_room_0\",\"music_selectors\":[-1]}]}"),
+        parseRoomMusicInput(allocator, ".{ .schema = \"suikoden-room-music-input/1\", .rooms = .{.{ .room = \"va2_room_0\", .music_selectors = .{-1} }} }"),
     );
     try std.testing.expectError(
-        error.InvalidMusicSelector,
-        parseRoomMusicInput(allocator, "{\"schema\":\"suikoden-room-music-input/1\",\"rooms\":[{\"room\":\"va2_room_0\",\"music_selectors\":\"bad\"}]}"),
+        error.InvalidRoomMusicInput,
+        parseRoomMusicInput(allocator, ".{ .schema = \"suikoden-room-music-input/1\", .rooms = .{.{ .room = \"va2_room_0\", .music_selectors = \"bad\" }} }"),
     );
 }
 

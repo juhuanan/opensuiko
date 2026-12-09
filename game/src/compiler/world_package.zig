@@ -2,9 +2,8 @@
 //! metadata plus the battle compiler's trial/discovery outputs. The caller
 //! alone writes files, runs package validators, and publishes a package.
 //!
-//! The field package is a named typed document: it is parsed from ZON (or the
-//! legacy JSON form, see `nav.parseWire`) into `Package`, patched as values,
-//! and emitted as ZON. No `std.json.Value` tree is built or mutated.
+//! The field package is a named typed document: it is parsed from ZON
+//! (`nav.parseWire`) into `Package`, patched as values, and emitted as ZON.
 const std = @import("std");
 const maps = @import("world_maps.zig");
 const terrain = @import("world_terrain_art.zig");
@@ -520,22 +519,18 @@ pub fn compile(io: std.Io, arena: Allocator, image: *disc.Image, entries: []cons
     };
 }
 
-test "world package documents parse from ZON and legacy JSON into the same type" {
+test "world package documents parse from ZON into Package" {
     var pool = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer pool.deinit();
     const arena = pool.allocator();
-    const json =
-        \\{"schema":"suikoden-room/16","atlas":"atlas.png","cell_size":8,"start_room":"world_a","start_x":0,"start_y":0,"step_ticks":4,"interaction_offsets":[{"x":0,"y":16},{"x":0,"y":-8},{"x":-16,"y":0},{"x":16,"y":0}],"player_clips":[],"rooms":[{"id":"world_a","title":"World map","width":1280,"height":960,"walkable":"10","draws":[],"unknown":true}],"world_entries":[],"initial_world_entry":null}
-    ;
     const zoned =
-        \\.{ .schema = "suikoden-room/16", .atlas = "atlas.png", .cell_size = 8, .start_room = "world_a", .start_x = 0, .start_y = 0, .step_ticks = 4, .interaction_offsets = .{ .{ .x = 0, .y = 16 }, .{ .x = 0, .y = -8 }, .{ .x = -16, .y = 0 }, .{ .x = 16, .y = 0 } }, .player_clips = .{}, .rooms = .{.{ .id = "world_a", .title = "World map", .width = 1280, .height = 960, .walkable = "10", .draws = .{} }}, .world_entries = .{} }
+        \\.{ .schema = "suikoden-room/16", .atlas = "atlas.png", .cell_size = 8, .start_room = "world_a", .start_x = 0, .start_y = 0, .step_ticks = 4, .interaction_offsets = .{ .{ .x = 0, .y = 16 }, .{ .x = 0, .y = -8 }, .{ .x = -16, .y = 0 }, .{ .x = 16, .y = 0 } }, .player_clips = .{}, .rooms = .{.{ .id = "world_a", .title = "World map", .width = 1280, .height = 960, .walkable = "10", .draws = .{}, .unknown = true }}, .world_entries = .{} }
     ;
-    const from_json = try nav.parseWire(Package, arena, json);
-    try std.testing.expectEqual(@as(usize, 1), from_json.rooms.len);
-    try std.testing.expectEqual(@as(usize, 0), from_json.rooms[0].npcs.len);
-    try std.testing.expect(from_json.initial_world_entry == null);
     const from_zon = try nav.parseWire(Package, arena, zoned);
-    try std.testing.expectEqualStrings(from_json.rooms[0].title, from_zon.rooms[0].title);
+    try std.testing.expectEqual(@as(usize, 1), from_zon.rooms.len);
+    try std.testing.expectEqual(@as(usize, 0), from_zon.rooms[0].npcs.len);
+    try std.testing.expect(from_zon.initial_world_entry == null);
+    try std.testing.expectEqualStrings("World map", from_zon.rooms[0].title);
     try std.testing.expectEqual(@as(i32, 960), from_zon.rooms[0].height);
     try std.testing.expectEqual(@as(usize, 0), from_zon.rooms[0].draws.len);
 }

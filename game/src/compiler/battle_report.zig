@@ -1,4 +1,4 @@
-//! Non-canonical projection of native battle decodes for the Python parity gate.
+//! Non-canonical ZON projection of native battle decodes for inspection.
 //! Indexed bytes and composed RGBA stay available to Zig callers; the report
 //! fingerprints them rather than embedding image payloads.
 const std = @import("std");
@@ -7,6 +7,7 @@ const battle = @import("battle_sections.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const sort = @import("sort.zig");
+const zon = @import("zon_fmt.zig");
 
 pub const schema = "suikoden-battle-sections/2";
 const party = @import("party_catalogue.zig");
@@ -20,23 +21,23 @@ const Source = struct {
     file: []const u8,
     lba: u64,
     size: u64,
-    sha256: [64]u8,
+    sha256: []const u8,
 
-    fn from(entry: catalog.CatalogEntry, bytes: []const u8) Source {
-        return .{ .file = entry.path, .lba = entry.lba, .size = entry.size, .sha256 = catalog.sha256Hex(bytes) };
+    fn from(alloc: std.mem.Allocator, entry: catalog.CatalogEntry, bytes: []const u8) !Source {
+        return .{ .file = entry.path, .lba = entry.lba, .size = entry.size, .sha256 = try zon.sha256HexAlloc(alloc, bytes) };
     }
 };
 
 const BlobSummary = struct {
     source_offset: usize,
     compressed_length: u32,
-    sha256: [64]u8,
+    sha256: []const u8,
 
-    fn from(blob: battle.Blob) BlobSummary {
+    fn from(alloc: std.mem.Allocator, blob: battle.Blob) !BlobSummary {
         return .{
             .source_offset = blob.source_offset,
             .compressed_length = blob.compressed_length,
-            .sha256 = catalog.sha256Hex(blob.bytes),
+            .sha256 = try zon.sha256HexAlloc(alloc, blob.bytes),
         };
     }
 };
@@ -59,32 +60,45 @@ const PoseSummary = struct {
     width: u16,
     height: u16,
     pieces: []const battle.Piece,
-    rgba_sha256: [64]u8,
+    rgba_sha256: []const u8,
 };
 
-fn writePlay(
-    json: *std.json.Stringify,
+const CharacterReport = struct {
+    id: []const u8,
+    source: Source,
+    layout: battle.Layout,
+    footprint: battle.Footprint,
+    pages: []const PageSummary,
+    palettes: []const battle.Palette,
+    poses: []const PoseSummary,
+    animations: []const battle.Animation,
+    script_table: ?usize,
+    script_inspection: battle.ScriptInspection,
+};
+
+fn buildPlay(
+    alloc: std.mem.Allocator,
     gpa: std.mem.Allocator,
     io: std.Io,
     image: *disc.Image,
     entries: []const catalog.CatalogEntry,
     row: Character,
-) !void {
+) !CharacterReport {
     var scratch = std.heap.ArenaAllocator.init(gpa);
     defer scratch.deinit();
-    const alloc = scratch.allocator();
+    const tmp = scratch.allocator();
     if (row.resource.len == 0 or std.mem.indexOfScalar(u8, row.resource, '/') != null) return error.InvalidPlayResource;
-    const path = try std.fmt.allocPrint(alloc, "DATA/04_PLAY/{s}", .{row.resource});
+    const path = try std.fmt.allocPrint(tmp, "DATA/04_PLAY/{s}", .{row.resource});
     const entry = try catalog.findEntry(entries, path);
-    const bytes = try image.extract(io, alloc, entry.lba, entry.size);
-    const source = Source.from(entry, bytes);
-    if (!std.mem.eql(u8, row.resource_sha256, &source.sha256)) return error.ResourceDigestMismatch;
+    const bytes = try image.extract(io, tmp, entry.lba, entry.size);
+    const source = try Source.from(alloc, entry, bytes);
+    if (!std.mem.eql(u8, row.resource_sha256, source.sha256)) return error.ResourceDigestMismatch;
     const section = try battle.decodePlay(alloc, bytes);
     const pages = try alloc.alloc(PageSummary, section.pages.len);
     for (section.pages, pages) |page, *out| out.* = .{
         .index = page.index,
         .slot = page.slot,
-        .blob = .from(page.blob),
+        .blob = try .from(alloc, page.blob),
         .vram_x_words = page.vram_x_words,
         .vram_y = page.vram_y,
     };
@@ -99,9 +113,9 @@ fn writePlay(
         .width = pose.width,
         .height = pose.height,
         .pieces = pose.pieces,
-        .rgba_sha256 = catalog.sha256Hex(pose.rgba),
+        .rgba_sha256 = try zon.sha256HexAlloc(alloc, pose.rgba),
     };
-    try json.write(.{
+    return .{
         .id = row.id,
         .source = source,
         .layout = section.layout,
@@ -112,7 +126,7 @@ fn writePlay(
         .animations = section.animations,
         .script_table = section.script_table,
         .script_inspection = section.script_inspection,
-    });
+    };
 }
 
 pub fn write(
@@ -126,8 +140,6 @@ pub fn write(
     defer scratch.deinit();
     const alloc = scratch.allocator();
     const facts = try party.fromDisc(io, alloc, image, entries);
-    // This compatibility report identifies the reviewed JSON witness. Only attach its
-    // original digest when the source catalogue exactly matches the native counterpart.
     const native = try party.emitZon(alloc, facts);
     if (!std.mem.eql(u8, &catalog.sha256Hex(native), catalogue_witness.zon_sha256)) return error.InvalidPartyCatalogue;
     const roster = try alloc.alloc(Character, facts.len);
@@ -141,25 +153,25 @@ pub fn write(
     const bytes = try image.extract(io, alloc, entry.lba, entry.size);
     const inventory = try battle.inventoryBattle(alloc, bytes);
     const blobs = try alloc.alloc(BlobSummary, inventory.blobs.len);
-    for (inventory.blobs, blobs) |blob, *out| out.* = .from(blob);
+    for (inventory.blobs, blobs) |blob, *out| out.* = try .from(alloc, blob);
 
-    var json: std.json.Stringify = .{ .writer = writer, .options = .{} };
-    try json.beginObject();
-    try json.objectField("schema");
-    try json.write(schema);
-    try json.objectField("catalogue_sha256");
-    try json.write(catalogue_witness.historical_sha256);
-    try json.objectField("battle_bin");
-    try json.write(.{ .source = Source.from(entry, bytes), .sections = inventory.sections, .blobs = blobs });
-    try json.objectField("characters");
-    try json.beginArray();
-    for (roster) |row| {
-        writePlay(&json, gpa, io, image, entries, row) catch |err| {
+    const characters = try alloc.alloc(CharacterReport, roster.len);
+    for (roster, characters) |row, *out| {
+        out.* = buildPlay(alloc, gpa, io, image, entries, row) catch |err| {
             std.log.err("battle section {s} ({s}): {s}", .{ row.id, row.resource, @errorName(err) });
             return err;
         };
     }
-    try json.endArray();
-    try json.endObject();
-    try writer.writeByte('\n');
+
+    const encoded = try zon.stringifyAlloc(alloc, .{
+        .schema = schema,
+        .catalogue_sha256 = catalogue_witness.historical_sha256,
+        .battle_bin = .{
+            .source = try Source.from(alloc, entry, bytes),
+            .sections = inventory.sections,
+            .blobs = blobs,
+        },
+        .characters = characters,
+    });
+    try writer.writeAll(encoded);
 }

@@ -6,6 +6,7 @@ const ps1 = @import("ps1_release.zig");
 const ps1_reader = @import("ps1_reader.zig");
 const sort = @import("sort.zig");
 const text = @import("text.zig");
+const zon = @import("zon_fmt.zig");
 
 pub const slus_path = "SLUS_002.92";
 pub const slus_base: u32 = 0x80010000;
@@ -50,7 +51,7 @@ pub const Error = error{
 };
 
 pub fn parseCatalog(allocator: std.mem.Allocator, catalog_bytes: []const u8) ![]const CatalogEntry {
-    return std.json.parseFromSliceLeaky([]const CatalogEntry, allocator, catalog_bytes, .{ .ignore_unknown_fields = true });
+    return zon.parseFromSliceLeaky([]const CatalogEntry, allocator, catalog_bytes, .{ .ignore_unknown_fields = true });
 }
 
 /// Enumerate directories and files in ISO record order, visiting each

@@ -2,9 +2,8 @@
 //! field groups and the trial catalogue; this join does not discover battle
 //! actors, resample selectors, or run encounter admission.
 //!
-//! Every document crossing this module is a named type parsed from ZON (the
-//! emitted form) or legacy JSON (`nav.parseWire`), never a `std.json.Value`
-//! tree. The emitted Journey document is ZON as well.
+//! Every document crossing this module is a named type parsed from ZON
+//! (`nav.parseWire`) and emitted as ZON.
 const std = @import("std");
 const admission = @import("world_encounter_admission.zig");
 const maps = @import("world_maps.zig");
@@ -328,21 +327,17 @@ test "trial join counts repeats and does not assign levels to incomplete encount
     try std.testing.expect(!incomplete.sums.contains("formation"));
 }
 
-test "journey documents parse from ZON and legacy JSON into the same type" {
+test "journey documents parse from ZON into Journey" {
     var pool = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer pool.deinit();
     const arena = pool.allocator();
-    const json =
-        \\{"schema":"suikoden-journey/3","title":"Suikoden","battle":"battle/trial.json","encounters":[{"id":"world_patrol","room":"world_a","x":1,"y":2,"w":3,"h":4,"encounter":"enc","flag":"world_patrol_won"}],"treasures":[],"recruitment":null,"field_encounters":null,"unknown":1}
-    ;
     const zoned =
-        \\.{ .schema = "suikoden-journey/3", .title = "Suikoden", .battle = "battle/trial.json", .encounters = .{.{ .id = "world_patrol", .room = "world_a", .x = 1, .y = 2, .w = 3, .h = 4, .encounter = "enc", .flag = .world_patrol_won }}, .treasures = .{}, .recruitment = null, .field_encounters = null }
+        \\.{ .schema = "suikoden-journey/3", .title = "Suikoden", .battle = "battle/trial.zon", .encounters = .{.{ .id = "world_patrol", .room = "world_a", .x = 1, .y = 2, .w = 3, .h = 4, .encounter = "enc", .flag = .world_patrol_won }}, .treasures = .{}, .recruitment = null, .field_encounters = null, .unknown = 1 }
     ;
-    const from_json = try nav.parseWire(Journey, arena, json);
-    try std.testing.expectEqual(@as(usize, 1), from_json.encounters.len);
-    try std.testing.expectEqual(StoryFlag.world_patrol_won, from_json.encounters[0].flag);
     const from_zon = try nav.parseWire(Journey, arena, zoned);
-    try std.testing.expectEqualStrings(from_json.schema, from_zon.schema);
+    try std.testing.expectEqual(@as(usize, 1), from_zon.encounters.len);
+    try std.testing.expectEqual(StoryFlag.world_patrol_won, from_zon.encounters[0].flag);
+    try std.testing.expectEqualStrings("suikoden-journey/3", from_zon.schema);
     try std.testing.expectEqual(@as(i32, 3), from_zon.encounters[0].w);
     try std.testing.expect(from_zon.field_encounters == null);
 }

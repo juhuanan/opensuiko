@@ -2,6 +2,7 @@
 const std = @import("std");
 const disc = @import("disc.zig");
 const catalog = @import("catalog.zig");
+const zon = @import("zon_fmt.zig");
 
 fn expectCatalog(path: []const u8) !void {
     const a = std.testing.allocator;
@@ -13,9 +14,9 @@ fn expectCatalog(path: []const u8) !void {
         image.close(io);
         a.free(image.path);
     }
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, "kit/data/catalogs/extracted/iso_files.json", a, .limited(1024 * 1024));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, "kit/data/catalogs/extracted/iso_files.zon", a, .limited(1024 * 1024));
     defer a.free(bytes);
-    const expected = try std.json.parseFromSlice([]const catalog.CatalogEntry, a, bytes, .{ .ignore_unknown_fields = true });
+    const expected = try zon.parseFromSlice([]const catalog.CatalogEntry, a, bytes, .{ .ignore_unknown_fields = true });
     defer expected.deinit();
     const actual = try catalog.readCatalog(io, a, &image);
     defer {

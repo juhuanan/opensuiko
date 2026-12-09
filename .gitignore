@@ -153,7 +153,7 @@ game/zig-out
 /kit/data/catalogs/*
 !/kit/data/catalogs/extracted/
 /kit/data/catalogs/extracted/*
-!/kit/data/catalogs/extracted/iso_files.json
+!/kit/data/catalogs/extracted/iso_files.zon
 !/kit/data/catalogs/extracted/overlay_lba_table.json
 /kit/extracted
 /kit/data/registry/

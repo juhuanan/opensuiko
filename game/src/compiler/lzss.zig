@@ -1,8 +1,8 @@
 //! Strict LZSS decoder -- the Zig port of `kit/tools/lzss.py` v2.0.0, the
 //! canonical implementation of `text_decode_stream @0x800C3144` (MAIN.EXE,
 //! load base 0x800C0800). The Python decoder stays the reference oracle;
-//! `make test-disc-compiler` replays the same golden fixtures
-//! (`kit/tests/fixtures/lzss/manifest.json`) that `regress.py` does.
+//! `make test-disc-compiler` replays the golden fixtures
+//! (`kit/tests/fixtures/lzss/manifest.zon`).
 //!
 //! Hardware contract (verified instruction-by-instruction; lzss.py carries
 //! the disassembly evidence):
