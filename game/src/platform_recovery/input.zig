@@ -160,7 +160,7 @@ pub const Gate = struct {
             return .{ .previous = previous, .current = next, .changed = false, .released_held = false, .armed = self.armed };
         }
         if (!self.lease.held) {
-            self.lease.acquire(next) catch unreachable;
+            self.lease.acquire(next) catch return .{ .previous = previous, .current = previous, .changed = false, .released_held = false, .armed = self.armed };
         } else {
             self.lease.transfer(next);
         }

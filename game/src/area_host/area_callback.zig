@@ -98,7 +98,7 @@ pub const Effect = struct {
 
     pub fn init(kind: Kind) Effect {
         var clock: State = .{};
-        _ = clock.install(if (kind == .appearance) 0 else 2) catch unreachable;
+        _ = clock.install(if (kind == .appearance) 0 else 2) catch {};
         return .{ .clock = clock };
     }
 

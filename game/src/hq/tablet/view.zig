@@ -47,13 +47,26 @@ fn digestFlags(flags: [entry_count]u8) [32]u8 {
     return validation.sha256(&flags);
 }
 
+fn hexNibble(byte: u8) u8 {
+    return switch (byte) {
+        '0'...'9' => byte - '0',
+        'a'...'f' => byte - 'a' + 10,
+        'A'...'F' => byte - 'A' + 10,
+        else => 0,
+    };
+}
+
 fn digestText(comptime text: []const u8) [32]u8 {
     @setEvalBranchQuota(100_000);
-    var out: [32]u8 = undefined;
-    var index: usize = 0;
-    while (index < 32) : (index += 1) {
-        out[index] = std.fmt.parseInt(u8, text[2 * index .. 2 * index + 2], 16) catch unreachable;
+    comptime {
+        if (text.len != 64) @compileError("tablet digest must be exactly 64 hex characters");
+        for (text) |byte| switch (byte) {
+            '0'...'9', 'a'...'f', 'A'...'F' => {},
+            else => @compileError("tablet digest must be hexadecimal"),
+        };
     }
+    var out: [32]u8 = undefined;
+    for (&out, 0..) |*byte, index| byte.* = (hexNibble(text[2 * index]) << 4) | hexNibble(text[2 * index + 1]);
     return out;
 }
 

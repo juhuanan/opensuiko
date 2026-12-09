@@ -194,7 +194,7 @@ pub fn choose(self: *State, actor: usize) void {
     self.actions[actor] = null;
     self.actor = actor;
     if (self.integration != null and self.selected_unites[actor] != null and !self.canUniteIntegrated(actor)) self.selected_unites[actor] = null;
-    self.picker = menu.Picker.init(.{ self.firstAttackTarget(actor) != null, true, self.canUseRune(actor), firstBattleItem(self, actor) != null, self.canUnite(actor) }, self.command_menu.rows[actor]) catch unreachable;
+    self.picker = menu.Picker.init(.{ self.firstAttackTarget(actor) != null, true, self.canUseRune(actor), firstBattleItem(self, actor) != null, self.canUnite(actor) }, self.command_menu.rows[actor]) catch return;
     self.phase = .command;
     self.selection = 0;
 }

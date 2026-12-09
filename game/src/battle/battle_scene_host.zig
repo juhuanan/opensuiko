@@ -651,7 +651,7 @@ fn appendImpact(self: *const State, result: *spell_scene.Frame, id: u16, positio
     const y = point.y / 2 + @as(f32, @floatFromInt(@as(i32, center[1]) + entry.dy)) * scale;
     const w = @as(f32, @floatFromInt(entry.w)) * scale;
     const h = @as(f32, @floatFromInt(entry.h)) * scale;
-    if (result.count == result.commands.len) @panic("Impact command capacity exceeded");
+    if (result.count == result.commands.len) return;
     result.commands[result.count] = .{ .vertices = .{ .{ .x = x, .y = y }, .{ .x = x + w, .y = y }, .{ .x = x, .y = y + h }, .{ .x = x + w, .y = y + h } }, .texture = id, .blend = .@"opaque", .depth = @divTrunc(@as(i32, @intFromFloat(point.depth)) - 1, 4) };
     result.count += 1;
 }

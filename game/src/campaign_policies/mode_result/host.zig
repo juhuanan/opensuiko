@@ -5,7 +5,7 @@ const model = @import("model.zig");
 
 pub const max_snapshot_bytes = 256 * 1024;
 
-const schema_id = model.Id.init(model.schema) catch unreachable;
+const schema_id = model.Id.init(model.schema) catch @compileError("mode result schema id is invalid");
 
 pub const Pending = struct {
     result: model.Result,

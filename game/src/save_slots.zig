@@ -33,11 +33,15 @@ pub const Label = struct {
     }
 };
 pub fn defaultLabel(index: usize) Label {
-    return Label.init(switch (index) {
+    const value: []const u8 = switch (index) {
         0 => "Adventure 1",
         1 => "Adventure 2",
         else => "Adventure 3",
-    }) catch unreachable;
+    };
+    var label = Label{};
+    @memcpy(label.bytes[0..value.len], value);
+    label.len = @intCast(value.len);
+    return label;
 }
 pub const Summary = struct {
     status: enum { empty, ready, backup, damaged, future } = .empty,

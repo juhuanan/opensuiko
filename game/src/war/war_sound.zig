@@ -97,6 +97,15 @@ pub const Manifest = struct {
 
 pub fn filename(id: u16) [8]u8 {
     var path: [8]u8 = undefined;
-    _ = std.fmt.bufPrint(&path, "{x:0>4}.wav", .{id}) catch unreachable;
+    const digits = "0123456789abcdef";
+    const value: usize = id;
+    path[0] = digits[(value >> 12) & 0xf];
+    path[1] = digits[(value >> 8) & 0xf];
+    path[2] = digits[(value >> 4) & 0xf];
+    path[3] = digits[value & 0xf];
+    path[4] = '.';
+    path[5] = 'w';
+    path[6] = 'a';
+    path[7] = 'v';
     return path;
 }

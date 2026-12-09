@@ -223,6 +223,22 @@ pub fn renderMenuCue(theme: usize, cue: MenuCue, samples: *[menu_sample_count]i1
     }
 }
 
+/// Zero-padded four-digit hex cue filename, matching the compiler's `{x:0>4}.wav` paths.
+fn cueFilename(id: u16) [8]u8 {
+    var path: [8]u8 = undefined;
+    const digits = "0123456789abcdef";
+    const value: usize = id;
+    path[0] = digits[(value >> 12) & 0xf];
+    path[1] = digits[(value >> 8) & 0xf];
+    path[2] = digits[(value >> 4) & 0xf];
+    path[3] = digits[value & 0xf];
+    path[4] = '.';
+    path[5] = 'w';
+    path[6] = 'a';
+    path[7] = 'v';
+    return path;
+}
+
 pub const SoundCue = struct {
     id: u16,
     path: []const u8,
@@ -281,8 +297,7 @@ pub const SoundContent = struct {
         const mode_banks = restoration or std.mem.eql(u8, self.schema, "suikoden-battle-sfx/3");
         if ((!std.mem.eql(u8, self.schema, "suikoden-battle-sfx/1") and !std.mem.eql(u8, self.schema, "suikoden-battle-sfx/2") and !mode_banks) or self.sample_rate != 44100 or self.cues.len > 256) return error.InvalidBattleSounds;
         for (self.cues, 0..) |cue, index| {
-            var path: [8]u8 = undefined;
-            const expected = std.fmt.bufPrint(&path, "{x:0>4}.wav", .{cue.id}) catch unreachable;
+            const expected = cueFilename(cue.id);
             const timed = (std.mem.eql(u8, self.schema, "suikoden-battle-sfx/2") or mode_banks) and switch (cue.id) {
                 0x813 => founding,
                 0x819, 0x81b, 0x81e, 0x81f => true,
@@ -300,7 +315,7 @@ pub const SoundContent = struct {
                 ((cue.bank != 0 or dwarf_trail or vault_boar) and !mode_bank) or
                 (vault_boar and (cue.program != 0 or cue.note != 24)) or
                 cue.program >= 128 or cue.note >= 128 or cue.frames == 0 or cue.frames > 441000 or
-                !std.mem.eql(u8, cue.path, expected) or cue.sha256.len != 64) return error.InvalidBattleSounds;
+                !std.mem.eql(u8, cue.path, &expected) or cue.sha256.len != 64) return error.InvalidBattleSounds;
             for (cue.sha256) |char| if (!(char >= '0' and char <= '9') and !(char >= 'a' and char <= 'f')) return error.InvalidBattleSounds;
             for (self.cues[0..index]) |previous| if (previous.id == cue.id) return error.InvalidBattleSounds;
         }

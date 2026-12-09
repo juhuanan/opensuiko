@@ -37,7 +37,7 @@ pub fn drawCommand(state: battle.State, atlas: rl.Texture2D, dynamic: ?*DynamicT
     var source = atlas;
     var mutable = false;
     if (command.background_uv != null) {
-        const cache = dynamic orelse @panic("background spell requires its render surface");
+        const cache = dynamic orelse return;
         source = cache.background.texture;
     }
     if (command.texture) |entry| if (dynamic) |cache| {
