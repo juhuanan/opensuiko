@@ -109,7 +109,7 @@ const HostJson = struct {
     owner: ?OwnerJson = null,
     pending_selection: ?SelectionJson = null,
     completed: bool = false,
-    last_completion: ?std.json.Value = null,
+    last_completion: ?zon_load.document.Value = null,
 };
 const ExpectJson = struct {
     phase: []const u8,

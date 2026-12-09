@@ -101,7 +101,7 @@ const VectorFile = struct {
         sha256: []const u8,
         source: []const u8,
     },
-    vectors: std.json.Value,
+    vectors: @import("zon_load").document.Value,
 };
 
 const Packets = struct {

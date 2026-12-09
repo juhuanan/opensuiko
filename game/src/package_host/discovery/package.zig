@@ -10,6 +10,7 @@ const std = @import("std");
 const validation = @import("validation");
 const native_manifest = @import("journey_manifest");
 const zon = @import("zon_load");
+const wire = zon.document;
 const data = @import("package_host_data");
 const diagnostics = @import("diagnostic.zig");
 
@@ -77,14 +78,14 @@ const manifest_hint =
 const resource_hint =
     "reinstall the declared file from the qualified content package; do not hand-edit the manifest";
 
-fn checkManifestKeys(comptime T: type, object: std.json.ObjectMap, diag: *Diagnostic) !void {
+fn checkManifestKeys(comptime T: type, object: wire.ObjectMap, diag: *Diagnostic) !void {
     for (object.keys()) |key| {
         if (std.meta.stringToEnum(std.meta.FieldEnum(T), key) == null)
             return diag.fail(.manifest_malformed, manifest_name, "unknown field \"{s}\" is not part of the contract", .{key}, manifest_hint);
     }
 }
 
-fn manifestField(object: std.json.ObjectMap, key: []const u8, comptime tag: std.meta.Tag(std.json.Value), diag: *Diagnostic) !@FieldType(std.json.Value, @tagName(tag)) {
+fn manifestField(object: wire.ObjectMap, key: []const u8, comptime tag: std.meta.Tag(wire.Value), diag: *Diagnostic) !@FieldType(wire.Value, @tagName(tag)) {
     const value = object.get(key) orelse
         return diag.fail(.manifest_malformed, manifest_name, "missing required field \"{s}\"", .{key}, manifest_hint);
     if (value != tag) {
@@ -115,12 +116,8 @@ pub fn findResource(manifest: Manifest, id: []const u8) ?Resource {
 }
 
 fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag: *Diagnostic) !Manifest {
-    const parsed = std.json.parseFromSlice(std.json.Value, arena, bytes, .{
-        .allocate = .alloc_always,
-        .max_value_len = bytes.len,
-    }) catch |err|
-        return diag.fail(.manifest_malformed, manifest_name, "not valid JSON ({s})", .{@errorName(err)}, manifest_hint);
-    const root = switch (parsed.value) {
+    const root = switch (wire.parseJsonValue(arena, bytes) catch |err|
+        return diag.fail(.manifest_malformed, manifest_name, "not valid JSON ({s})", .{@errorName(err)}, manifest_hint)) {
         .object => |object| object,
         else => return diag.fail(.manifest_malformed, manifest_name, "top-level value must be an object", .{}, manifest_hint),
     };
@@ -339,7 +336,7 @@ fn checkNotice(bytes: []const u8, subject: []const u8, diag: *Diagnostic) !void 
     }
 }
 
-fn checkProvenance(object: std.json.ObjectMap, subject: []const u8, diag: *Diagnostic) !void {
+fn checkProvenance(object: wire.ObjectMap, subject: []const u8, diag: *Diagnostic) !void {
     const document_schema = object.get("schema") orelse
         return diag.fail(.provenance_invalid, subject, "provenance document has no schema", .{}, resource_hint);
     switch (document_schema) {
@@ -405,12 +402,11 @@ fn checkResource(
     switch (spec.check) {
         .json_schema, .json_object, .provenance => {
             const code: Code = if (spec.check == .provenance) .provenance_invalid else .resource_format_invalid;
-            const parsed = std.json.parseFromSlice(std.json.Value, backing, bytes, .{
-                .allocate = .alloc_if_needed,
-                .max_value_len = bytes.len,
-            }) catch |err| return diag.fail(code, resource.path, "not valid JSON ({s})", .{@errorName(err)}, resource_hint);
-            defer parsed.deinit();
-            if (parsed.value != .object) {
+            var scratch = std.heap.ArenaAllocator.init(backing);
+            defer scratch.deinit();
+            const document = wire.parseJsonValue(scratch.allocator(), bytes) catch |err|
+                return diag.fail(code, resource.path, "not valid JSON ({s})", .{@errorName(err)}, resource_hint);
+            if (document != .object) {
                 const description: []const u8 = switch (spec.check) {
                     .json_schema => "content document",
                     .provenance => "provenance document",
@@ -418,7 +414,7 @@ fn checkResource(
                 };
                 return diag.fail(code, resource.path, "{s} must be a JSON object", .{description}, resource_hint);
             }
-            const object = parsed.value.object;
+            const object = document.object;
             if (spec.check == .json_object) return;
             if (spec.check == .provenance) return checkProvenance(object, resource.path, diag);
             const found = object.get("schema") orelse

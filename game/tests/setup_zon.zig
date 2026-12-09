@@ -38,8 +38,8 @@ const hq_inputs = .{
     .{ hq.services.Packet, "hq/service_callers.zon", references.hq_services },
 };
 
-fn parseReference(comptime T: type, a: std.mem.Allocator, bytes: []const u8) !std.json.Parsed(T) {
-    return std.json.parseFromSlice(T, a, bytes, .{ .ignore_unknown_fields = true });
+fn parseReference(comptime T: type, a: std.mem.Allocator, bytes: []const u8) !zon.Parsed(T) {
+    return zon.document.parse(T, a, bytes, .{ .ignore_unknown_fields = true });
 }
 
 pub fn main(init: std.process.Init) !void {

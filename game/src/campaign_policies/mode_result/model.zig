@@ -7,6 +7,7 @@
 //! `host.zig` owns the transaction.  Everything here is a fixed-size value:
 //! there is no borrowed content, allocator or pointer in the durable envelope.
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const schema = "suikoden-mode-result-host/1";
 pub const result_schema = "suikoden-mode-result/1";
@@ -76,19 +77,10 @@ pub const Id = struct {
         try writer.write(self.slice());
     }
 
-    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Id {
-        const text = try std.json.innerParse([]const u8, allocator, source, options);
-        return init(text) catch return error.SyntaxError;
-    }
-
-    /// The world-session envelope parses nested values through
-    /// `innerParseFromValue`, so the durable Id must also accept an
-    /// already-parsed JSON string.
-    pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !Id {
-        _ = allocator;
-        _ = options;
-        if (source != .string) return error.UnexpectedToken;
-        return init(source.string) catch return error.UnexpectedToken;
+    /// Legacy envelopes represent the identity as a JSON string.
+    pub fn wireParse(allocator: std.mem.Allocator, source: zon_load.document.Value, options: zon_load.document.ParseOptions) !Id {
+        const text = try zon_load.document.fromValue([]const u8, allocator, source, options);
+        return init(text) catch return error.UnexpectedToken;
     }
 };
 
@@ -121,16 +113,9 @@ pub const Sha = struct {
         try writer.write(&text);
     }
 
-    pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !Sha {
-        const text = try std.json.innerParse([]const u8, allocator, source, options);
-        return initHex(text) catch return error.SyntaxError;
-    }
-
-    pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !Sha {
-        _ = allocator;
-        _ = options;
-        if (source != .string) return error.UnexpectedToken;
-        return initHex(source.string) catch return error.UnexpectedToken;
+    pub fn wireParse(allocator: std.mem.Allocator, source: zon_load.document.Value, options: zon_load.document.ParseOptions) !Sha {
+        const text = try zon_load.document.fromValue([]const u8, allocator, source, options);
+        return initHex(text) catch return error.UnexpectedToken;
     }
 };
 

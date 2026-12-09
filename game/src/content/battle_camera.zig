@@ -1,5 +1,6 @@
 //! Shared battle camera pose schema and spell camera transition interpolation.
 const std = @import("std");
+const zon_load = @import("zon_load");
 
 pub const Vec3 = [3]i32;
 
@@ -38,14 +39,21 @@ pub fn PoseBlock(comptime minimum: i32, comptime maximum: i32) type {
             return .{ .focus = wire.position, .angles = wire.angles, .translation = wire.c, .scale = wire.d };
         }
 
-        pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: std.json.ParseOptions) !@This() {
-            const wire = try std.json.innerParse(WireBlock, allocator, source, options);
+        pub fn wireParse(allocator: std.mem.Allocator, source: zon_load.document.Value, options: zon_load.document.ParseOptions) !@This() {
+            const wire = try zon_load.document.fromValue(WireBlock, allocator, source, options);
             return fromWire(wire);
         }
 
-        pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: std.json.Value, options: std.json.ParseOptions) !@This() {
-            const wire = try std.json.innerParseFromValue(WireBlock, allocator, source, options);
-            return fromWire(wire);
+        /// Tool and fixture roots may parse historical JSON themselves; keep
+        /// the legacy wire-block projection reachable from both value forms.
+        pub fn jsonParse(allocator: std.mem.Allocator, source: anytype, options: anytype) !@This() {
+            const value = try zon_load.document.readScannerValue(allocator, source, options);
+            return wireParse(allocator, value, .{ .ignore_unknown_fields = options.ignore_unknown_fields });
+        }
+
+        pub fn jsonParseFromValue(allocator: std.mem.Allocator, source: anytype, options: anytype) !@This() {
+            const value = try zon_load.document.valueFromAny(allocator, source);
+            return wireParse(allocator, value, .{ .ignore_unknown_fields = options.ignore_unknown_fields });
         }
     };
 }

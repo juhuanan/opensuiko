@@ -422,11 +422,8 @@ pub const CompiledProgram = struct {
     tracks_branches: bool,
     checks_actor_side: bool = false,
 
-    pub fn jsonParse(_: std.mem.Allocator, _: anytype, _: std.json.ParseOptions) !CompiledProgram {
-        return error.UnexpectedToken;
-    }
-
-    pub fn jsonParseFromValue(_: std.mem.Allocator, _: std.json.Value, _: std.json.ParseOptions) !CompiledProgram {
+    /// Compiled instructions are runtime-derived and never appear in content.
+    pub fn wireParse(_: std.mem.Allocator, _: zon_load.document.Value, _: zon_load.document.ParseOptions) !CompiledProgram {
         return error.UnexpectedToken;
     }
 };

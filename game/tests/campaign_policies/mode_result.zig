@@ -3,18 +3,19 @@
 //! transaction.  No emulator, no original instructions, no game window.
 const std = @import("std");
 const mode_result_mod = @import("campaign_policies").mode_result;
+const zon_load = @import("zon_load");
 const mode_results = @import("campaign_policies").mode_result_host;
 const asset = @import("campaign_policies_data").mode_result_host;
 
 test "mode-result durable identities parse from the nested world-session value form" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const value = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), "{\"id\":\"hero\",\"sha\":\"106e9b6f4e57a0cbec2b3a1772d5d270db416fefdb22e69c5d5e1687c4f477dd\"}", .{ .allocate = .alloc_always });
-    const member_id = try std.json.innerParseFromValue(mode_result_mod.Id, arena.allocator(), value.object.get("id").?, .{});
+    const value = try zon_load.document.parseJsonValue(arena.allocator(), "{\"id\":\"hero\",\"sha\":\"106e9b6f4e57a0cbec2b3a1772d5d270db416fefdb22e69c5d5e1687c4f477dd\"}");
+    const member_id = try zon_load.document.fromValue(mode_result_mod.Id, arena.allocator(), value.object.get("id").?, .{});
     try std.testing.expectEqualStrings("hero", member_id.slice());
-    const content_sha = try std.json.innerParseFromValue(mode_result_mod.Sha, arena.allocator(), value.object.get("sha").?, .{});
+    const content_sha = try zon_load.document.fromValue(mode_result_mod.Sha, arena.allocator(), value.object.get("sha").?, .{});
     try std.testing.expectEqualStrings("106e9b6f4e57a0cbec2b3a1772d5d270db416fefdb22e69c5d5e1687c4f477dd", &content_sha.hex());
-    try std.testing.expectError(error.UnexpectedToken, std.json.innerParseFromValue(mode_result_mod.Id, arena.allocator(), .{ .integer = 1 }, .{}));
+    try std.testing.expectError(error.UnexpectedToken, zon_load.document.fromValue(mode_result_mod.Id, arena.allocator(), .{ .integer = 1 }, .{}));
 }
 
 const Op = enum { begin, commit, retry, abandon, save_load, load_bytes };

@@ -91,7 +91,7 @@ pub const SceneData = struct {
     records: []const Record,
     packet: field_actors.Packet,
     animations: []const motion.Animation,
-    provenance: std.json.Value = .null,
+    provenance: zon_load.document.Value = .null,
 };
 
 pub const Contract = struct {
@@ -105,7 +105,7 @@ pub const Contract = struct {
 
 pub const SourceSet = struct {
     main_image_sha256: []const u8,
-    files: std.json.Value,
+    files: zon_load.document.Value,
 };
 
 pub const Asset = struct {

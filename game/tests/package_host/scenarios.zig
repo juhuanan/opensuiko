@@ -57,7 +57,7 @@ test "the generated data pins the checked-in scenario and review bytes" {
 test "the scenario deck keeps canonical, optional and ending rows distinct" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const parsed = try @import("zon_load").document.parse(std.json.Value, arena.allocator(), scenarios_data.scenarios_zon, .{});
+    const parsed = try @import("zon_load").document.parse(@import("zon_load").document.Value, arena.allocator(), scenarios_data.scenarios_zon, .{});
     const root = parsed.value.object;
     try std.testing.expectEqualStrings("suikoden-scenario-deck/1", root.get("schema").?.string);
     try std.testing.expect(root.get("private_candidate_only").?.bool);
@@ -76,7 +76,7 @@ test "the scenario deck keeps canonical, optional and ending rows distinct" {
 test "the human review package defers every native/media gate" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const parsed = try @import("zon_load").document.parse(std.json.Value, arena.allocator(), scenarios_data.human_review_zon, .{});
+    const parsed = try @import("zon_load").document.parse(@import("zon_load").document.Value, arena.allocator(), scenarios_data.human_review_zon, .{});
     const root = parsed.value.object;
     try std.testing.expectEqualStrings("deferred", root.get("status").?.string);
     try std.testing.expect(root.get("gates").?.array.items.len >= 6);
