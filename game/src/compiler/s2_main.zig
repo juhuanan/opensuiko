@@ -1,0 +1,200 @@
+//! Standalone pure-Zig PlayStation Suikoden II asset extractor CLI.
+//! Mirrors `saturn_main.zig` (`suikoden-saturn-compiler`).
+const std = @import("std");
+const catalog = @import("catalog.zig");
+const cli_paths = @import("cli_paths.zig");
+const disc = @import("disc.zig");
+const s2_area = @import("s2_area.zig");
+const s2_play = @import("s2_play.zig");
+const s2_release = @import("s2_release.zig");
+const s2_tables = @import("s2_tables.zig");
+const zon = @import("zon_fmt.zig");
+
+const protected_dirs = [_][]const u8{
+    "kit/work/accepted",
+    "../kit/work/accepted",
+    "kit/work/assets_zig",
+    "../kit/work/assets_zig",
+    "game/assets",
+    "assets",
+};
+
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    if (args.len < 2) return usage();
+
+    if (std.mem.eql(u8, args[1], "inspect")) {
+        if (args.len < 3) return usage();
+        return cmdInspect(init, arena, args[2]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-tables")) {
+        if (args.len < 4) return usage();
+        return cmdExtractTables(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-play")) {
+        if (args.len < 4) return usage();
+        return cmdExtractPlay(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-area")) {
+        if (args.len < 5) return usage();
+        return cmdExtractArea(init, arena, args[2], args[3], args[4]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-all")) {
+        if (args.len < 4) return usage();
+        return cmdExtractAll(init, arena, args[2], args[3]);
+    }
+    return usage();
+}
+
+fn usage() !void {
+    std.debug.print(
+        \\Usage: suikoden-s2-compiler <command> ...
+        \\  inspect <disc.bin|iso>
+        \\  extract-tables <disc.bin|iso> <out_dir>
+        \\  extract-play <disc.bin|iso> <out_dir>
+        \\  extract-area <disc.bin|iso> <CDROM/.../VA01.BIN> <out_dir>
+        \\  extract-all <disc.bin|iso> <out_dir>
+        \\
+    , .{});
+    return error.InvalidArguments;
+}
+
+fn compilerContext(init: std.process.Init, arena: std.mem.Allocator) disc.Context {
+    return .{ .io = init.io, .allocator = arena, .environ = init.environ_map };
+}
+
+fn openCandidateDir(io: std.Io, arena: std.mem.Allocator, requested: []const u8) !std.Io.Dir {
+    // Reject writing into accepted staging or tracked assets.
+    if (std.mem.indexOf(u8, requested, "kit/work/accepted") != null or
+        std.mem.indexOf(u8, requested, "assets_zig") != null)
+    {
+        return error.ProtectedCandidatePath;
+    }
+    const cwd = std.Io.Dir.cwd();
+    const resolved = cli_paths.resolveCandidate(io, arena, requested, &protected_dirs) catch |err| switch (err) {
+        error.FileNotFound => blk: {
+            try cwd.createDirPath(io, requested);
+            break :blk try cli_paths.resolveCandidate(io, arena, requested, &protected_dirs);
+        },
+        else => return err,
+    };
+    return cwd.createDirPathOpen(io, resolved, .{});
+}
+
+fn writeStdout(io: std.Io, text: []const u8) !void {
+    var buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writerStreaming(io, &buf);
+    try stdout.interface.writeAll(text);
+    try stdout.interface.flush();
+}
+
+fn cmdInspect(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    const id = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    const out = try zon.stringifyAlloc(arena, .{
+        .schema = "suikoden2-disc-inspect/1",
+        .release = @tagName(id.id),
+        .boot_path = id.boot_path,
+        .boot_lba = id.boot_lba,
+        .boot_size = id.boot_size,
+        .boot_sha256 = @as([]const u8, &id.boot_sha256),
+        .file_count = id.file_count,
+    });
+    try writeStdout(ctx.io, out);
+}
+
+fn cmdExtractTables(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const summary = try s2_tables.extractToDir(ctx.io, arena, &image, entries, out_dir);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
+}
+
+fn cmdExtractPlay(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const manifest = try s2_play.extractToDir(ctx.io, arena, &image, entries, out_dir);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, .{
+        .files = manifest.files,
+        .portraits = manifest.portraits,
+        .pieces_rendered = manifest.pieces_rendered,
+        .pieces_placeholder = manifest.pieces_placeholder,
+        .anims = manifest.anims,
+        .frames = manifest.frames,
+        .rgba_sha256 = manifest.rgba_sha256,
+    }));
+}
+
+fn cmdExtractArea(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, iso_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const manifest = try s2_area.extractToDir(ctx.io, arena, &image, entries, iso_path, out_dir);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, .{
+        .source_path = manifest.source_path,
+        .load_base = manifest.load_base,
+        .room_count = manifest.room_count,
+        .npc_slots = manifest.npc_slots.len,
+        .dialogues = manifest.dialogues.len,
+        .combined_rgba_sha256 = manifest.combined_rgba_sha256,
+    }));
+}
+
+fn cmdExtractAll(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    const id = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var root_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer root_dir.close(ctx.io);
+
+    var tables_dir = try root_dir.createDirPathOpen(ctx.io, "tables", .{});
+    defer tables_dir.close(ctx.io);
+    const tables = try s2_tables.extractToDir(ctx.io, arena, &image, entries, tables_dir);
+
+    var play_dir = try root_dir.createDirPathOpen(ctx.io, "play", .{});
+    defer play_dir.close(ctx.io);
+    const play = try s2_play.extractToDir(ctx.io, arena, &image, entries, play_dir);
+
+    var va01_dir = try root_dir.createDirPathOpen(ctx.io, "areas/va01", .{});
+    defer va01_dir.close(ctx.io);
+    const va01 = try s2_area.extractToDir(ctx.io, arena, &image, entries, "CDROM/010_ARA/VA01.BIN", va01_dir);
+
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, .{
+        .schema = "suikoden2-extract-all/1",
+        .release = @tagName(id.id),
+        .file_count = id.file_count,
+        .tables_sha256 = tables.sha256,
+        .play_files = play.files,
+        .play_portraits = play.portraits,
+        .play_pieces_rendered = play.pieces_rendered,
+        .play_rgba_sha256 = play.rgba_sha256,
+        .va01_rooms = va01.room_count,
+        .va01_dialogues = va01.dialogues.len,
+        .va01_rgba_sha256 = va01.combined_rgba_sha256,
+    }));
+}

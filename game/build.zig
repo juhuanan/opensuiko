@@ -760,6 +760,18 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/pc_pack.zig",
     }, &.{}, false);
     compiler_tests.dependOn(pc_tests);
+
+    _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{});
+    const s2_tests = b.step("test-s2", "Run Suikoden II release, LZSS, text, table, play art, and area extractor tests");
+    r.addTests(s2_tests, &.{
+        "src/compiler/s2_release.zig",
+        "src/compiler/s2_lzss.zig",
+        "src/compiler/s2_text.zig",
+        "src/compiler/s2_tables.zig",
+        "src/compiler/s2_play.zig",
+        "src/compiler/s2_area.zig",
+    }, &.{}, false);
+    compiler_tests.dependOn(s2_tests);
     const hq_launch_test = b.step("test-hq-launch", "Check the production HQ context entry point");
     _ = r.addTest(hq_launch_test, "tests/hq/launch.zig", &.{"hq"}, false);
     b.step("test-hq-session", "Check the production HQ constructor").dependOn(hq_launch_test);
