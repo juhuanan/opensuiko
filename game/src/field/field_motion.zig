@@ -1,6 +1,5 @@
 //! Shared field actor motion, sprite clocks and event track playback.
 const std = @import("std");
-const zon_load = @import("zon_load");
 pub const Direction = enum {
     up,
     right,
@@ -49,8 +48,6 @@ pub const TrackCommand = struct {
     cells: ?u8 = null,
     motion: ?u8 = null,
     updates: ?u16 = null,
-
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"updates"} }).write;
 };
 pub const Track = struct { id: []const u8, actor: []const u8, commands: []const TrackCommand };
 pub const Bounds = struct { width: u8, height: u8 };

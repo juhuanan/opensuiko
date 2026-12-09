@@ -169,11 +169,6 @@ fn parseLeakyWithFormat(comptime T: type, gpa: std.mem.Allocator, arena: std.mem
     };
 }
 
-/// Historical content-identity projections are shared with `content_identity`.
-pub const JsonObjectOptions = @import("content_identity").JsonObjectOptions;
-pub const JsonObject = @import("content_identity").JsonObject;
-pub const writeJsonObject = @import("content_identity").writeJsonObject;
-
 test "parseWire accepts ZON and JSON into the same typed document" {
     const Doc = struct { schema: []const u8, values: []const u32 };
     const allocator = std.testing.allocator;

@@ -479,12 +479,8 @@ test "wheel ownership resets on room entry instead of event completion" {
     try std.testing.expect(state.wheel_state == null);
 }
 
-test "wheel Robot Soldier clip preserves nonrepeating flags and legacy clip encoding" {
-    const ordinary_clip: field.Clip = .{ .direction = .down, .idle_frame = 0, .frames = &.{} };
-    const old = try std.json.Stringify.valueAlloc(std.testing.allocator, ordinary_clip, .{});
-    defer std.testing.allocator.free(old);
-    try std.testing.expect(std.mem.indexOf(u8, old, "flags") == null);
-    var robot_clip = ordinary_clip;
+test "wheel Robot Soldier clip preserves nonrepeating flags across roundtrip" {
+    var robot_clip: field.Clip = .{ .direction = .down, .idle_frame = 0, .frames = &.{} };
     robot_clip.flags = 1;
     const encoded = try std.json.Stringify.valueAlloc(std.testing.allocator, robot_clip, .{});
     defer std.testing.allocator.free(encoded);

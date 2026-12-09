@@ -26,15 +26,6 @@ pub fn PoseBlock(comptime minimum: i32, comptime maximum: i32) type {
             };
         }
 
-        pub fn jsonStringify(self: @This(), writer: anytype) !void {
-            try writer.write(WireBlock{
-                .position = self.focus,
-                .angles = self.angles,
-                .c = self.translation,
-                .d = self.scale,
-            });
-        }
-
         fn fromWire(wire: WireBlock) @This() {
             return .{ .focus = wire.position, .angles = wire.angles, .translation = wire.c, .scale = wire.d };
         }

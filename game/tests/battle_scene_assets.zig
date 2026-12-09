@@ -48,7 +48,7 @@ test "Buddha generic clip flags and schema reject missing or unsafe art" {
     try std.testing.expectError(error.InvalidBattleAssets, content.validateAtlas(2048, 4096));
 }
 
-test "default optional spell scene fields are omitted from serialized packets" {
+test "default optional spell scene fields validate cleanly" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
@@ -58,11 +58,6 @@ test "default optional spell scene fields are omitted from serialized packets" {
     packet.enemy_magic_art = null;
     packet.needle_burst = &.{};
     try packet.validate(4096, 4096);
-    const bytes = try std.json.Stringify.valueAlloc(allocator, packet, .{});
-    defer allocator.free(bytes);
-    for ([_][]const u8{ "physical_white_poses", "status_icons", "status_anchors", "needle_burst" }) |field| {
-        try std.testing.expect(std.mem.indexOf(u8, bytes, field) == null);
-    }
 }
 
 test "physical white poses reject invalid entries and duplicate ids" {
@@ -106,14 +101,6 @@ test "animated column gaps follow source updates and reject unsafe packets" {
     var spells = [_]battle.spell_scene.Spell{.{ .id = "column", .name = "Column", .program = .{ .impact = 2, .duration = 64, .initial_draws = 0, .tracks = &.{&samples}, .objects = &.{}, .cameras = &.{}, .meshes = (&mesh)[0..1], .wash = &wash, .wash_blend = .additive } }};
     packet.spells = &spells;
     try packet.validate(4096, 4096);
-    const animated_json = try std.json.Stringify.valueAlloc(allocator, mesh, .{});
-    defer allocator.free(animated_json);
-    try std.testing.expect(std.mem.indexOf(u8, animated_json, "segment_gaps") != null);
-    mesh.segment_gaps = &.{};
-    const legacy_json = try std.json.Stringify.valueAlloc(allocator, mesh, .{});
-    defer allocator.free(legacy_json);
-    try std.testing.expect(std.mem.indexOf(u8, legacy_json, "segment_gaps") == null);
-    mesh.segment_gaps = &gaps;
     const instance = battle.spell_scene.Instance{ .spell = 0, .caster = .{ 0, 0, 0 }, .target = .{ 0, 0, 0 }, .initial_camera = battle.drops.initial_camera };
     for ([_]u16{ 0, 30, 62 }) |update| {
         const animated = battle.spell_scene.frameAt(&packet, &instance, update);

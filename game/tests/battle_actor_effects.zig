@@ -9,11 +9,8 @@ const support = @import("battle_actor_fixtures.zig");
 const resource = support.resource;
 const Observer = support.Observer;
 
-test "actor RGB checkpoint preserves an active color and omits the legacy default" {
+test "actor RGB checkpoint preserves an active color" {
     var actors = [_]host.Actor{try host.Actor.init(resource, .{ 0, 0, 0 })};
-    const neutral = try std.json.Stringify.valueAlloc(a, actors[0], .{});
-    defer a.free(neutral);
-    try std.testing.expect(std.mem.indexOf(u8, neutral, "\"color\"") == null);
     const code = [_]vm.Instruction{ .{ .command = .{ .color = .{ 255, 64, 64 } } }, .{ .delay = 4 }, .{ .command = .{ .animation = 1 } }, .{ .command = .{ .reset_draw = false } }, .{ .delay = 3 }, .{ .command = .{ .color = @splat(128) } }, .{ .halt = {} } };
     var runtime = host.Runtime{ .actors = &actors };
     try runtime.dispatch(0, null, .{ .id = "rgb", .instructions = &code });

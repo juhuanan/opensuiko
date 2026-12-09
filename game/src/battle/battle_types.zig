@@ -1,7 +1,6 @@
 const character = @import("character");
 const std = @import("std");
 const validation = @import("validation");
-const zon_load = @import("zon_load");
 const field = @import("field");
 const battle_systems = @import("battle_systems");
 const battle_host_systems = battle_systems.host;
@@ -46,7 +45,6 @@ pub const FrontProjectileTiming = struct {
     target_release_tick: u16,
     owner_release_tick: u16,
     dodges: []const DodgeTiming = &.{},
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"dodges"} }).write;
 };
 pub const FrontProjectile = struct { actor: usize, target: usize, ticks: u16 = 0, target_released: bool = false, owner_released: bool = false, dodge_release: ?u16 = null, low_hp_target: bool = false };
 pub const ProjectileTiming = struct { impact_tick: u16, release_tick: u16, duration: u16 };
@@ -64,10 +62,6 @@ pub const UniteTrack = struct {
     camera: []const @import("battle_camera").ActorRequest = &.{},
     start_after: u16 = 0,
     reaction_on_hit: bool = false,
-
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "screen_offsets", "trail", "start_after", "reaction_on_hit" },
-    }).write;
 };
 pub const UniteScene = struct { record: u8, track: UniteTrack };
 pub const AnimationClip = struct {
@@ -196,9 +190,6 @@ pub const Profile = struct {
         return if (self.unite_motion) |motion| .{ .attack = self.unite_attack, .motion = motion, .camera = self.unite_camera } else null;
     }
     // Keep prior content/save identities when the new source policy is absent.
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "dodge", "revival_art", "item_art", "front_projectile", "unite_scenes", "other_affinity", "death_immune", "airborne", "effect_offset" },
-    }).write;
 };
 
 pub const Encounter = struct {
@@ -216,10 +207,6 @@ pub const Encounter = struct {
     battlefield: ?[]const u8 = null,
     reward_policy: enum { standard, none } = .standard,
     scripted_finish: ?ScriptedFinish = null,
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .fields = &.{ "id", "title", "enemies", "experience_per_member", "positions", "enemy_rows", "escape_allowed", "source_slots", "music", "bribe_cost", "battlefield", "reward_policy", "scripted_finish" },
-        .omit_default = &.{ "music", "bribe_cost", "battlefield", "reward_policy", "scripted_finish" },
-    }).write;
 };
 pub const OwnedMember = character.OwnedMember;
 pub const Protection = struct {
@@ -279,9 +266,6 @@ pub const PartyAttackTiming = struct {
             if (!validation.isSortedField(@TypeOf(impacts.white[0]), "at", impacts.white)) return error.InvalidPartyAttackTiming;
         }
     }
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "dodge_start_tick", "motion", "impacts", "critical_camera" },
-    }).write;
 };
 pub const ItemImpact = struct {
     issued_at: u32,
@@ -400,16 +384,11 @@ pub const UniteGraphicPose = struct {
     white: ?Pose = null,
     flash: ?[3]Pose = null,
     ordinary: ?Pose = null,
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .fields = &.{ "id", "sprite", "pieces", "white", "flash", "ordinary", "trail" },
-        .omit_default = &.{ "pieces", "white", "flash", "ordinary", "trail" },
-    }).write;
 };
 pub const UniteGraphic = struct {
     id: []const u8,
     record: ?u8 = null,
     poses: []const UniteGraphicPose,
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"record"} }).write;
 };
 
 pub const Phase = enum { intro, battle_menu, command, target, rune_target, item, item_target, spell, spell_target, unite_target, escaped, run_refused, bribe_refused, confirm_round, resolving, victory, loot, loot_replace, confirm_loot_replace, confirm_leave_loot, defeat, complete, confirm_quit, entering };

@@ -534,7 +534,5 @@ test "Beat target attachments preserve unsigned differences separately from byte
     pose.source_attachment.?[0] += 1;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     pose.source_attachment = null;
-    const bytes = try std.json.Stringify.valueAlloc(allocator, pose, .{});
-    defer allocator.free(bytes);
-    try std.testing.expect(std.mem.indexOf(u8, bytes, "source_attachment") == null);
+    try packet.validate(4096, 4096);
 }

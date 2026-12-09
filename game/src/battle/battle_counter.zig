@@ -17,10 +17,6 @@ pub const MeleeSpecial = struct {
     damage_denominator: u8 = 1,
     clear_contact_signal: bool = true,
     return_camera: ?RangedCamera = null,
-    pub fn jsonStringify(self: MeleeSpecial, writer: anytype) !void {
-        if (self.return_program == null) return writer.write(.{ .attack_program = self.attack_program, .hurt_program = self.hurt_program });
-        return zon_load.writeJsonObject(self, writer, .{ .omit_default = &.{ "clear_contact_signal", "return_camera" } });
-    }
 };
 pub const SelfProjectile = struct {
     owner_program: []const u8,
@@ -28,7 +24,6 @@ pub const SelfProjectile = struct {
     animation: u16,
     position_z_q12: i32,
     camera: ?RangedCamera = null,
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"camera"} }).write;
 };
 pub const MeleeEnemy = struct {
     id: []const u8,
@@ -38,13 +33,11 @@ pub const MeleeEnemy = struct {
     special: ?MeleeSpecial = null,
     projectile: ?SelfProjectile = null,
     vine_art: ?@import("battle_ivy.zig").Art = null,
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{ "special", "projectile", "vine_art" } }).write;
 };
 pub const PartyReaction = struct {
     id: []const u8,
     response_program: []const u8,
     return_program: ?[]const u8 = null,
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"return_program"} }).write;
 };
 pub const MeleeBindings = struct { enemies: []const MeleeEnemy, party_reactions: []const PartyReaction };
 pub const PartyAttacker = struct {
@@ -53,7 +46,6 @@ pub const PartyAttacker = struct {
     return_program: []const u8,
     hurt_program: []const u8,
     critical_hurt_program: ?[]const u8 = null,
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"critical_hurt_program"} }).write;
 };
 pub const RangedAttacker = PartyAttacker;
 pub const RangedCamera = struct { updates: u16, target: @import("battle_camera").Q12Block };
@@ -61,7 +53,6 @@ pub const RangedBindings = struct {
     attackers: []const RangedAttacker,
     dodges: []const PartyReaction,
     critical_camera: ?RangedCamera = null,
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"critical_camera"} }).write;
 };
 pub const CoverBindings = struct { guard_program: []const u8, ward_program: []const u8, return_program: []const u8 };
 pub const CooperationBinding = struct { id: []const u8, allies: []const []const u8, fallback_program: []const u8, approach_program: []const u8, lift_program: []const u8, launch_program: []const u8 };
@@ -131,9 +122,6 @@ pub const Bindings = struct {
         for ((self.melee orelse return false).enemies) |enemy| if (enemy.special != null and enemy.special.?.return_camera != null) return true;
         return false;
     }
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "parries", "melee", "cover", "cooperation", "ranged", "party_melee" },
-    }).write;
 };
 pub const Kind = enum {
     counter,

@@ -73,10 +73,6 @@ pub const Id = struct {
         return self.len == 0;
     }
 
-    pub fn jsonStringify(self: Id, writer: anytype) !void {
-        try writer.write(self.slice());
-    }
-
     /// Legacy envelopes represent the identity as a JSON string.
     pub fn wireParse(allocator: std.mem.Allocator, source: zon_load.document.Value, options: zon_load.document.ParseOptions) !Id {
         const text = try zon_load.document.fromValue([]const u8, allocator, source, options);
@@ -106,11 +102,6 @@ pub const Sha = struct {
     pub fn isZero(self: Sha) bool {
         for (self.bytes) |byte| if (byte != 0) return false;
         return true;
-    }
-
-    pub fn jsonStringify(self: Sha, writer: anytype) !void {
-        const text = self.hex();
-        try writer.write(&text);
     }
 
     pub fn wireParse(allocator: std.mem.Allocator, source: zon_load.document.Value, options: zon_load.document.ParseOptions) !Sha {

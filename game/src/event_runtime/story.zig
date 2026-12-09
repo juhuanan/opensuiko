@@ -1,6 +1,5 @@
 //! Scenario flags, story state, window/sound presentation settings, and facility enums.
 const std = @import("std");
-const zon_load = @import("zon_load");
 const runtime = @import("../event_runtime.zig");
 
 pub const FieldEffect = enum { appearance, disappearance };
@@ -62,10 +61,6 @@ pub const StoryState = struct {
         const index = @backingInt(theme);
         return index == 0 or self.scenario[36] & (@as(u8, 1) << @as(u3, @intCast(@as(u8, index) + 3))) != 0;
     }
-
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "recruit_flags", "castle_tier", "world_mode", "soul_eater_spell_slots", "library_books", "window_appearance", "sound_theme", "save_counter" },
-    }).write;
 
     pub fn advanceSaveCounter(self: *StoryState, elapsed: u32) void {
         self.save_counter +%= elapsed;

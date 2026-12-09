@@ -1,6 +1,5 @@
 const std = @import("std");
 const validation = @import("validation");
-const zon_load = @import("zon_load");
 // BIOS A0/2F recurrence; seed ownership and unported consumers remain outside this stream.
 pub const Draws = struct {
     values: []const u15 = &.{},
@@ -78,8 +77,6 @@ pub const Weapon = struct {
     powers: [16]u16,
     upgrade_costs: [16]u32,
     element: ?Element = null,
-
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"element"} }).write;
 };
 pub const Loadout = struct {
     head: ?usize = null,

@@ -47,8 +47,6 @@ pub const Clip = struct {
     idle_frame: usize,
     frames: []const Frame,
     flags: u2 = 3,
-
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"flags"} }).write;
 };
 pub const DrawFrame = struct { rect: Rect, x: i32, y: i32, ticks: u16 };
 pub const Draw = struct {
@@ -61,11 +59,6 @@ pub const Draw = struct {
     room_conditions: ?[]const RoomFlagCondition = null,
     prop: ?u6 = null,
     scenery_object: ?u16 = null,
-
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "scenery_object", "room_conditions", "prop" },
-        .respect_null_option = true,
-    }).write;
 
     pub fn sampleVisible(self: Draw, state: *const State) ?Draw {
         if (self.prop) |id| if (state.shown_props & (@as(u64, 1) << id) == 0) return null;
@@ -183,11 +176,6 @@ pub const Exit = struct {
         }
         return true;
     }
-
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "world_exit", "source_arrival", "conditions", "room_conditions", "arrival_facing" },
-        .respect_null_option = true,
-    }).write;
 };
 pub const Room = struct {
     id: []const u8,
@@ -209,10 +197,6 @@ pub const Room = struct {
     scenery_model: ?scenery.Model = null,
     wheel_map: ?u12 = null,
     source_area: ?[]const u8 = null,
-
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "scenery_model", "scenery_atlas", "boat_walkable", "boat_rapids", "wheel_map", "source_area" },
-    }).write;
 
     pub fn validateSceneryAtlas(self: Room, width: i32, height: i32) !void {
         if (width <= 0 or height <= 0 or width > 4096 or height > 4096) return error.InvalidAtlas;

@@ -281,15 +281,9 @@ test "Ninja recipient schema validates absolute motion flip pulses and legacy se
     motions[0] = original.motions[0];
     motions[0].offset_q12[2] = std.math.minInt(i32);
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    // Default fields stay absent from previously supported packet identities.
     reactions[0] = parsed.value.unite_reactions[0];
     packet.schema = "suikoden-spell-scenes/33";
     try packet.validate(4096, 4096);
-    const legacy = try std.json.Stringify.valueAlloc(allocator, reactions[0], .{});
-    defer allocator.free(legacy);
-    for ([_][]const u8{ "absolute", "centered", "flip", "focus_z_pulses", "locks_target" }) |field_name| {
-        try std.testing.expect(std.mem.indexOf(u8, legacy, field_name) == null);
-    }
 }
 
 test "Unite scene parser rejects unsafe motion events and missing impact art" {
@@ -389,11 +383,6 @@ test "Unite delayed starts preserve idle phase locks camera offsets and local re
     content.schema = "suikoden-battle-trial/19";
     var scenes = [_]battle.UniteScene{profiles[5].unite_scenes[0]};
     const original = scenes[0].track;
-    const legacy_json = try std.json.Stringify.valueAlloc(allocator, original, .{});
-    defer allocator.free(legacy_json);
-    try std.testing.expect(std.mem.indexOf(u8, legacy_json, "start_after") == null);
-    try std.testing.expect(std.mem.indexOf(u8, legacy_json, "reaction_on_hit") == null);
-    try std.testing.expect(std.mem.indexOf(u8, legacy_json, "screen_offsets") == null);
     scenes[0].track.start_after = 45;
     profiles[5].unite_scenes = &scenes;
     try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());

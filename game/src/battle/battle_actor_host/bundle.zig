@@ -26,10 +26,6 @@ pub const Bundle = struct {
     enemy_area_magic: ?[]const enemy_magic.AreaBinding = null,
     enemy_regional: ?[]const host.RegionalBinding = null,
 
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "physical", "counter", "enemy_magic", "commander", "group_orders", "enemy_wave", "enemy_area_magic", "enemy_regional" },
-    }).write;
-
     pub fn regionalFor(self: Bundle, id: []const u8) ?*const host.RegionalBinding {
         for (self.enemy_regional orelse return null) |*binding| if (std.mem.eql(u8, binding.id, id)) return binding;
         return null;

@@ -50,9 +50,6 @@ pub const Content = struct {
     required_sound_cues: []const u16 = &.{},
     systems: ?systems.Systems = null,
 
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "unite_graphics", "battlefields", "required_sound_cues" },
-    }).write;
     pub fn uniteGraphicPose(self: Content, id: []const u8, pose: u16, record: ?u8) ?*const types_mod.UniteGraphicPose {
         if (record) |selected| for (self.unite_graphics) |graphic| {
             if (graphic.record != selected or !std.mem.eql(u8, graphic.id, id)) continue;

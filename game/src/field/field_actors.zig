@@ -1,5 +1,4 @@
 const std = @import("std");
-const zon_load = @import("zon_load");
 const runtime = @import("event_runtime");
 const motion = @import("field_motion");
 const population = @import("scene_population");
@@ -103,10 +102,6 @@ pub const Definition = struct {
         for (self.presence) |term| if (!(population.eventTermMatchesWithFacts(term, facts, false, null) orelse false)) return false;
         return true;
     }
-
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "presence", "entry_placement", "required_party_graphic", "scene_owned", "wandering" },
-    }).write;
 };
 pub const Packet = struct {
     schema: []const u8,

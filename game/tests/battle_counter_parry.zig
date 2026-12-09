@@ -7,13 +7,9 @@ const allocator = std.testing.allocator;
 const field = @import("field");
 const Sounds = @import("battle_counter_fixtures.zig").Sounds;
 
-test "Parry bundles preserve legacy counter identities and require the new role bindings" {
+test "Parry bundles validate legacy counter packets and require the new role bindings" {
     const old = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
     defer old.deinit();
-    const serialized = try std.json.Stringify.valueAlloc(allocator, old.value, .{});
-    defer allocator.free(serialized);
-    try std.testing.expect(std.mem.indexOf(u8, serialized, "\"parries\"") == null);
-    try std.testing.expect(std.mem.indexOf(u8, serialized, "\"melee\"") == null);
     try std.testing.expectEqualStrings("suikoden-counter-actors/1", old.value.counterPacket().?.schema);
     const current = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
     defer current.deinit();

@@ -81,7 +81,6 @@ test "event asset lowering keeps serialized identity and resolves combat launch 
     defer loaded.deinit();
     const program = loaded.value.program("p").?;
     try std.testing.expect(program.sameSource(source.programs[0]));
-    try std.testing.expectEqualStrings(bytes, try std.json.Stringify.valueAlloc(memory, loaded.value, .{}));
     const instructions = try program.instructions();
     try std.testing.expectEqualStrings("encounter", instructions[0].operation.start_battle.launch.battle);
     try std.testing.expectEqualStrings("trial", instructions[1].operation.start_battle.launch.duel);

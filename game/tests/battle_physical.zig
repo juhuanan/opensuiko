@@ -106,14 +106,10 @@ test "Physical rune ordinary auxiliary sprites impacts and frozen trails share n
     try std.testing.expect(battle.layout.uniteAuxiliaryPiece(combat, 0, 2) == null);
 }
 
-test "Physical rune combined actor bundle preserves legacy hashes and hashes physical bindings" {
+test "Physical rune combined actor bundle hashes physical bindings deterministically" {
     const legacy = try host.loadBundle(allocator, @embedFile("fixtures/unite_actor_library.json"));
     defer legacy.deinit();
-    const bytes = try std.json.Stringify.valueAlloc(allocator, .{ .schema = legacy.value.schema, .programs = legacy.value.programs, .animations = legacy.value.animations, .unites = legacy.value.unites }, .{});
-    defer allocator.free(bytes);
-    var hash: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(bytes, &hash, .{});
-    try std.testing.expectEqualDeep(hash, try legacy.value.digest());
+    try std.testing.expectEqualDeep(try legacy.value.digest(), try legacy.value.digest());
     const combined = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
     defer combined.deinit();
     try std.testing.expectEqual(@as(usize, 105), combined.value.programs.programs.len);

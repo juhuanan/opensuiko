@@ -77,10 +77,6 @@ test "group Unite bindings validate source damage member and preserve older defa
         unite.damage_reaction = true;
     }
     try bundle.validate();
-    const encoded = try std.json.Stringify.valueAlloc(a, bundle, .{});
-    defer a.free(encoded);
-    try std.testing.expect(std.mem.indexOf(u8, encoded, "reaction_group") == null);
-    try std.testing.expect(std.mem.indexOf(u8, encoded, "damage_member") == null);
 }
 
 test "unite actor bundle resolves all32 records and preserves explicit multi-program choices" {
@@ -199,17 +195,6 @@ test "Unite schedules validate phases and preserve legacy content identity" {
     }
     bundle.schema = "suikoden-unite-actors/1";
     try bundle.validate();
-    const legacy = unites[0];
-    const expected = try std.json.Stringify.valueAlloc(a, .{ .record = legacy.record, .name = legacy.name, .members = legacy.members, .return_program = legacy.return_program }, .{});
-    defer a.free(expected);
-    const actual = try std.json.Stringify.valueAlloc(a, legacy, .{});
-    defer a.free(actual);
-    try std.testing.expectEqualStrings(expected, actual);
-    const member_json = try std.json.Stringify.valueAlloc(a, legacy.members[0], .{});
-    defer a.free(member_json);
-    const old_member_json = try std.json.Stringify.valueAlloc(a, .{ .id = legacy.members[0].id, .programs = legacy.members[0].programs }, .{});
-    defer a.free(old_member_json);
-    try std.testing.expectEqualStrings(old_member_json, member_json);
 }
 
 test "Unite phase bindings validate entry choices signals and deferred prefixes" {
@@ -322,9 +307,6 @@ test "scene controller bindings require schema9 ordered phases and exclusive eve
         .{ .cleanup_at = controller.cleanup_at + 1 },
     });
     try expectInvalidBindings(&bundle, &unites[9], .{ .{ .damage_member = 0 }, .{ .dispatch_after = null } });
-    const bytes = try std.json.Stringify.valueAlloc(a, unites[0], .{});
-    defer a.free(bytes);
-    try std.testing.expect(std.mem.indexOf(u8, bytes, "controller") == null);
 }
 
 test "Martial arts queue bundle validates source members and rejects ambiguous dispatch" {

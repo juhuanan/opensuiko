@@ -164,9 +164,6 @@ test "Rabbit source return persists through JSON and keeps absent callback seria
     const data = parsed.value;
     const row = data.return_cases[1];
     var actors = [_]host.Actor{try host.Actor.init(data.animations.resources[0], row.home)};
-    const empty = try std.json.Stringify.valueAlloc(a, actors[0], .{});
-    defer a.free(empty);
-    try std.testing.expect(std.mem.indexOf(u8, empty, "rabbit_return") == null);
     var invalid = actors;
     invalid[0].rabbit_return = .{};
     invalid[0].shared_value = 3;

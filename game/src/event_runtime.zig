@@ -400,21 +400,6 @@ pub const Command = struct {
             else => null,
         };
     }
-
-    pub fn jsonStringify(self: Command, writer: anytype) !void {
-        @setEvalBranchQuota(30_000);
-        return zon_load.writeJsonObject(self, writer, .{
-            .omit_default = &.{
-                "push",            "effect",              "music",                "destination",
-                "arrival_facing",  "rune",                "inventory",            "escape_target",
-                "defeat_target",   "amount",              "item_id",              "item_name",
-                "failure_target",  "scenery_object",      "if_actor_constructed", "shop_items",
-                "facility",        "defeat_ends_run",     "hp_only",              "source_arrival",
-                "return_to_entry", "retain_world_region",
-            },
-            .respect_null_option = true,
-        });
-    }
 };
 
 pub const CompiledProgram = struct {
@@ -454,10 +439,7 @@ pub const Program = struct {
         return true;
     }
 
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{
-        .omit_default = &.{ "owner_actor", "owner_actors" },
-        .skip = &.{"compiled"},
-    }).write;
+    pub const identity_skip: []const []const u8 = &.{"compiled"};
 };
 
 pub const Content = struct {

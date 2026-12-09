@@ -312,9 +312,8 @@ test "Whip Wolf actor binding versions and independent-library checkpoint retain
     old_data.schema = "suikoden-battle-trial/39";
     try std.testing.expectError(error.UnsupportedEnemyPresentation, old_data.validate());
     const prior = try battle_fixtures.legacyEnemyBindings(alloc, actors, 36);
-    const prior_bytes = try std.json.Stringify.valueAlloc(alloc, prior, .{});
-    try std.testing.expect(std.mem.indexOf(u8, prior_bytes, "\"group_orders\"") == null);
-    const roundtrip = try host.loadBundle(alloc, try std.json.Stringify.valueAlloc(alloc, actors, .{}));
+    try prior.validate();
+    const roundtrip = try host.loadBundle(alloc, try @import("zon_load").stringifyAlloc(alloc, actors));
     try std.testing.expect(roundtrip.value.commanderFor("whip_wolf").?.solo_program == null);
     var invalid = actors;
     const orders = try alloc.dupe(battle.commander.Binding, actors.group_orders.?);

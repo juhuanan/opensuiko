@@ -81,9 +81,6 @@ test "camera push holds the issuing command and checks its operands" {
     content.schema = runtime.schema;
     commands[0].push.?.repeats = 0;
     try std.testing.expectError(error.InvalidEventCommand, content.validate());
-    const legacy = try std.json.Stringify.valueAlloc(allocator, runtime.Command{ .kind = .end_stream }, .{});
-    defer allocator.free(legacy);
-    try std.testing.expect(std.mem.indexOf(u8, legacy, "\"push\"") == null);
 }
 
 test "battle dice and party selection requests remain isolated across a core restart" {
@@ -262,9 +259,6 @@ test "inline room transition waits, commits once and exits without a second term
     try std.testing.expectError(error.NoPendingEventBatch, runtime.acknowledge(content, &pending.value.instance, &pending.value.story, transition.id));
     try std.testing.expectEqual(@as(u8, 0x68), pending.value.story.scenario[15]);
 
-    const legacy = try std.json.Stringify.valueAlloc(allocator, runtime.Command{ .kind = .end_stream }, .{});
-    defer allocator.free(legacy);
-    try std.testing.expect(std.mem.indexOf(u8, legacy, "destination") == null);
     const compact = try std.json.Stringify.valueAlloc(allocator, runtime.Command{ .kind = .end_stream }, .{ .emit_null_optional_fields = false });
     defer allocator.free(compact);
     try std.testing.expect(std.mem.indexOf(u8, compact, "actor") == null);
