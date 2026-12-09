@@ -256,10 +256,12 @@ pub fn attackIndex(packet: *const Packet, id: []const u8) ?usize {
     return null;
 }
 
-fn hasBlocker(blockers: []const []const u8, code: []const u8) bool {
-    for (blockers) |entry| if (std.mem.eql(u8, entry, code)) return true;
-    return false;
-}
+const PaletteStatus = enum { resolved, unresolved };
+const ReadyStatus = enum { ready, blocked };
+const RuleStatus = enum { supported, partial };
+const AttackKind = enum { attack, projectile };
+const Composition = enum { cast_upload_present_blocked, cast_rule_only };
+const QualifiedEffect = enum { damage, heal, physical_damage };
 
 pub fn validate(packet: *const Packet) !void {
     if (!std.mem.eql(u8, packet.schema, schema)) return error.InvalidPacket;
@@ -275,12 +277,7 @@ pub fn validate(packet: *const Packet) !void {
     if (!isHex64(presentation.contract_sha256) or !isHex64(presentation.catalogue_sha256)) return error.InvalidPacket;
     if (presentation.frontier.len == 0) return error.InvalidPacket;
     for (presentation.frontier) |code| {
-        if (code.len == 0) return error.InvalidPacket;
-        var known = false;
-        for (known_blockers) |candidate| if (std.mem.eql(u8, candidate, code)) {
-            known = true;
-        };
-        if (!known) return error.InvalidPacket;
+        if (code.len == 0 or !validation.containsString(&known_blockers, code)) return error.InvalidPacket;
     }
     for (packet.inputs) |input| {
         if (input.id.len == 0 or input.path.len == 0 or !isHex64(input.sha256)) return error.InvalidPacket;
@@ -311,7 +308,7 @@ pub fn validate(packet: *const Packet) !void {
 
     if (packet.blockers.len == 0) return error.InvalidPacket;
     for (packet.blockers) |info| {
-        if (!hasBlocker(known_blockers[0..], info.code)) return error.InvalidPacket;
+        if (!validation.containsString(&known_blockers, info.code)) return error.InvalidPacket;
         if (info.detail.len == 0) return error.InvalidPacket;
     }
 
@@ -325,11 +322,11 @@ pub fn validate(packet: *const Packet) !void {
         if (family.piece_count == 0 or family.animation_count == 0) return error.InvalidPacket;
         if (family.blockers.len == 0) return error.InvalidPacket;
         for (family.blockers) |code| {
-            if (!hasBlocker(known_blockers[0..], code)) return error.InvalidPacket;
+            if (!validation.containsString(&known_blockers, code)) return error.InvalidPacket;
         }
-        if (!std.mem.eql(u8, family.palette_status, "resolved") and !std.mem.eql(u8, family.palette_status, "unresolved")) return error.InvalidPacket;
-        if (!std.mem.eql(u8, family.page_status, "ready") and !std.mem.eql(u8, family.page_status, "blocked")) return error.InvalidPacket;
-        if (!std.mem.eql(u8, family.lifetime_status, "ready") and !std.mem.eql(u8, family.lifetime_status, "blocked")) return error.InvalidPacket;
+        if (std.meta.stringToEnum(PaletteStatus, family.palette_status) == null) return error.InvalidPacket;
+        if (std.meta.stringToEnum(ReadyStatus, family.page_status) == null) return error.InvalidPacket;
+        if (std.meta.stringToEnum(ReadyStatus, family.lifetime_status) == null) return error.InvalidPacket;
     }
 
     if (packet.spells.len != 33) return error.InvalidPacket;
@@ -343,64 +340,64 @@ pub fn validate(packet: *const Packet) !void {
         const expected = try std.fmt.bufPrint(&id_buf, "spell_{d}", .{index + 1});
         if (!std.mem.eql(u8, spell.id, expected)) return error.InvalidPacket;
         if (spell.native_spell_id != index + 1) return error.InvalidPacket;
-        if (findFamily(packet, spell.family) == null) return error.InvalidPacket;
-        if (spell.section != findFamily(packet, spell.family).?.section) return error.InvalidPacket;
-        if (!std.mem.eql(u8, spell.rule_status, "supported") and !std.mem.eql(u8, spell.rule_status, "partial")) return error.InvalidPacket;
-        if (spell.rule_status[0] == 's') {
-            supported += 1;
-        } else {
-            partial += 1;
+        const family = findFamily(packet, spell.family) orelse return error.InvalidPacket;
+        if (spell.section != family.section) return error.InvalidPacket;
+        const rule_status = std.meta.stringToEnum(RuleStatus, spell.rule_status) orelse return error.InvalidPacket;
+        switch (rule_status) {
+            .supported => supported += 1,
+            .partial => partial += 1,
         }
         if (spell.rule_effect.steps.len == 0 or !spell.rule_effect.one_time) return error.InvalidPacket;
         if (!std.mem.eql(u8, spell.rule_effect.status, spell.rule_status)) return error.InvalidPacket;
         if (!std.mem.eql(u8, spell.timeline.contact, "cast_impact")) return error.InvalidPacket;
         if (!std.mem.eql(u8, spell.timeline.finish, "cast_frames_total")) return error.InvalidPacket;
-        if (!std.mem.eql(u8, spell.presentation_status, "ready") and !std.mem.eql(u8, spell.presentation_status, "blocked")) return error.InvalidPacket;
-        if (std.mem.eql(u8, spell.presentation_status, "ready")) {
-            ready += 1;
-            if (spell.blockers.len != 0) return error.ForgedPresentation;
-            if (!std.mem.eql(u8, spell.palette_status, "resolved")) return error.ForgedPresentation;
-            if (!std.mem.eql(u8, spell.page_status, "ready")) return error.ForgedPresentation;
-            if (!std.mem.eql(u8, spell.lifetime_status, "ready")) return error.ForgedPresentation;
-            if (spell.present_animation == null or spell.present_ticks == 0) return error.ForgedPresentation;
-        } else {
-            if (spell.blockers.len == 0) return error.InvalidPacket;
-            if (!hasBlocker(spell.blockers, "palette_data_carrier")) return error.InvalidPacket;
-            for (spell.blockers) |code| {
-                if (!hasBlocker(known_blockers[0..], code)) return error.InvalidPacket;
-            }
+        const pres_status = std.meta.stringToEnum(ReadyStatus, spell.presentation_status) orelse return error.InvalidPacket;
+        switch (pres_status) {
+            .ready => {
+                ready += 1;
+                if (spell.blockers.len != 0) return error.ForgedPresentation;
+                if (std.meta.stringToEnum(PaletteStatus, spell.palette_status) != .resolved) return error.ForgedPresentation;
+                if (std.meta.stringToEnum(ReadyStatus, spell.page_status) != .ready) return error.ForgedPresentation;
+                if (std.meta.stringToEnum(ReadyStatus, spell.lifetime_status) != .ready) return error.ForgedPresentation;
+                if (spell.present_animation == null or spell.present_ticks == 0) return error.ForgedPresentation;
+            },
+            .blocked => {
+                if (spell.blockers.len == 0) return error.InvalidPacket;
+                if (!validation.containsString(spell.blockers, "palette_data_carrier")) return error.InvalidPacket;
+                for (spell.blockers) |code| {
+                    if (!validation.containsString(&known_blockers, code)) return error.InvalidPacket;
+                }
+            },
         }
         if (spell.upload_ticks != 0 and spell.upload_ticks != 10) return error.InvalidPacket;
         if (spell.lead_ticks != spell.upload_ticks + spell.present_ticks) return error.InvalidPacket;
         if (spell.composition_status.len == 0 or spell.present_status.len == 0 or spell.loop_status.len == 0) return error.InvalidPacket;
         if (std.mem.eql(u8, spell.composition_status, "direct_single_plane")) {
             if (spell.direct_plane == null or spell.upload_ticks != 0 or spell.present_animation != null) return error.InvalidPacket;
-            if (!std.mem.eql(u8, spell.composition, "cast_rule_only")) return error.InvalidPacket;
+            if (std.meta.stringToEnum(Composition, spell.composition) != .cast_rule_only) return error.InvalidPacket;
         } else if (spell.direct_plane != null) return error.InvalidPacket;
         if (spell.present_animation != null) {
             var ticks: u32 = 0;
             for (spell.present_frames) |frame| {
                 if (frame.ticks == 0) return error.InvalidPacket;
                 ticks += frame.ticks;
-                var found = false;
-                for (spell.present_pieces) |piece| if (piece.id == frame.piece) {
-                    found = true;
-                };
-                if (!found) return error.InvalidPacket;
+                if (!validation.containsScalar(Piece, "id", spell.present_pieces, frame.piece)) return error.InvalidPacket;
             }
             if (ticks != spell.present_ticks or spell.present_ticks == 0) return error.InvalidPacket;
             for (spell.present_pieces) |piece| {
                 if (piece.entries.len == 0 or piece.entries.len > 4) return error.InvalidPacket;
             }
         }
-        if (std.mem.eql(u8, spell.composition, "cast_upload_present_blocked")) upload_present += 1;
-        if (std.mem.eql(u8, spell.composition, "cast_rule_only")) rule_only += 1;
+        if (std.meta.stringToEnum(Composition, spell.composition)) |comp| switch (comp) {
+            .cast_upload_present_blocked => upload_present += 1,
+            .cast_rule_only => rule_only += 1,
+        };
     }
     if (supported != 32 or partial != 1) return error.InvalidPacket;
 
     if (packet.attacks.len != 2) return error.InvalidPacket;
     for (packet.attacks) |attack| {
-        if (!std.mem.eql(u8, attack.kind, "attack") and !std.mem.eql(u8, attack.kind, "projectile")) return error.InvalidPacket;
+        if (std.meta.stringToEnum(AttackKind, attack.kind) == null) return error.InvalidPacket;
         if (attack.rule_effect.steps.len == 0 or !attack.rule_effect.one_time) return error.InvalidPacket;
         if (attack.contact.len == 0 or attack.finish.len == 0) return error.InvalidPacket;
     }
@@ -410,18 +407,16 @@ pub fn validate(packet: *const Packet) !void {
     var has_heal = false;
     var has_attack = false;
     for (packet.qualified_families) |entry| {
-        if (std.mem.eql(u8, entry.effect, "damage")) has_damage = true;
-        if (std.mem.eql(u8, entry.effect, "heal")) has_heal = true;
-        if (std.mem.eql(u8, entry.effect, "physical_damage")) has_attack = true;
+        if (std.meta.stringToEnum(QualifiedEffect, entry.effect)) |effect| switch (effect) {
+            .damage => has_damage = true,
+            .heal => has_heal = true,
+            .physical_damage => has_attack = true,
+        };
         if (entry.rule_effect.steps.len == 0 or !entry.rule_effect.one_time) return error.InvalidPacket;
         if (entry.spell) |id| {
             const spell = findSpell(packet, id) orelse return error.InvalidPacket;
-            if (!std.mem.eql(u8, spell.rule_status, "supported")) return error.InvalidPacket;
-            var op_found = false;
-            for (spell.rule_effect.steps) |step| if (std.mem.eql(u8, step.op, entry.effect)) {
-                op_found = true;
-            };
-            if (!op_found) return error.InvalidPacket;
+            if (std.meta.stringToEnum(RuleStatus, spell.rule_status) != .supported) return error.InvalidPacket;
+            if (!validation.containsField(Step, "op", spell.rule_effect.steps, entry.effect)) return error.InvalidPacket;
         } else if (entry.attack) |id| {
             if (findAttack(packet, id) == null) return error.InvalidPacket;
         } else return error.InvalidPacket;

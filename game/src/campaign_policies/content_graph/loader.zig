@@ -111,22 +111,16 @@ const expected_fragments = 5;
 const action_families = [_][]const u8{ "melee", "ranged_sequence", "stationary_auxiliary" };
 const action_statuses = [_][]const u8{ "ready", "mechanics_ready", "blocked" };
 const residency_statuses = [_][]const u8{ "supported", "blocked" };
-const policy_families = [_][]const u8{
-    "random_target",
-    "target_then_script_chance",
-    "target_then_special_chance",
-    "own_row_special",
-    "target_row_special",
-    "always_special",
-    "blocked",
+const PolicyFamily = enum {
+    random_target,
+    target_then_script_chance,
+    target_then_special_chance,
+    own_row_special,
+    target_row_special,
+    always_special,
+    blocked,
 };
-const special_families = [_][]const u8{
-    "target_then_script_chance",
-    "target_then_special_chance",
-    "own_row_special",
-    "target_row_special",
-    "always_special",
-};
+const EquipmentSlot = enum { head, body, shield, feet_or_accessory };
 const blocker_kinds = [_][]const u8{
     "unproven_global_script_roots",
     "missing_resident_page",
@@ -180,23 +174,19 @@ fn findAnimation(animations: []const schema.Animation, index: u32) ?*const schem
 }
 
 fn hasIndex(values: []const u32, index: u32) bool {
-    for (values) |value| if (value == index) return true;
-    return false;
+    return std.mem.indexOfScalar(u32, values, index) != null;
 }
 
 fn hasPage(bindings: []const schema.PageBinding, index: u32) bool {
-    for (bindings) |binding| if (binding.index == index) return true;
-    return false;
+    return validation.containsScalar(schema.PageBinding, "index", bindings, index);
 }
 
 fn hasPalette(bindings: []const schema.PaletteBinding, index: u32) bool {
-    for (bindings) |binding| if (binding.index == index) return true;
-    return false;
+    return validation.containsScalar(schema.PaletteBinding, "index", bindings, index);
 }
 
 fn hasAnimation(animations: []const schema.Animation, index: u32) bool {
-    for (animations) |animation| if (animation.index == index) return true;
-    return false;
+    return validation.containsScalar(schema.Animation, "index", animations, index);
 }
 
 /// A piece samples its 128-pixel page column-wise.  Columns beyond the page
@@ -237,13 +227,8 @@ fn animationIdentityEqual(left: schema.Animation, right: schema.Animation) bool 
     return true;
 }
 
-fn blockerKindKnown(kind: []const u8) bool {
-    inline for (blocker_kinds) |candidate| if (std.mem.eql(u8, candidate, kind)) return true;
-    return false;
-}
-
 fn validateBlocker(value: schema.Blocker) Error!void {
-    if (!blockerKindKnown(value.kind)) return error.InvalidBlocker;
+    if (!validation.containsString(&blocker_kinds, value.kind)) return error.InvalidBlocker;
     if (value.poses) |poses| if (poses.len > 64) return error.InvalidBlocker;
     if (value.animations) |animations| if (animations.len > 64) return error.InvalidBlocker;
 }
@@ -385,9 +370,7 @@ fn validateItemCatalogue(graph: *const schema.Graph) Error!void {
         const equipment = resolved_category < 4;
         if (equipment) {
             const slot = item.equipment_slot orelse return error.InvalidItem;
-            if (!(std.mem.eql(u8, slot, "head") or std.mem.eql(u8, slot, "body") or
-                std.mem.eql(u8, slot, "shield") or std.mem.eql(u8, slot, "feet_or_accessory")))
-                return error.InvalidItem;
+            if (std.meta.stringToEnum(EquipmentSlot, slot) == null) return error.InvalidItem;
             if (item.equipment_type_mask == 0) return error.InvalidItem;
         } else {
             if (item.equipment_slot != null or item.equipment_type_mask != 0) return error.InvalidItem;
@@ -408,18 +391,13 @@ fn validateItemCatalogue(graph: *const schema.Graph) Error!void {
 }
 
 fn validatePolicy(policy: schema.Policy, enemy: schema.Enemy, graph: *const schema.Graph) Error!void {
-    if (!validation.containsString(&policy_families, policy.family)) return error.InvalidPolicy;
+    const family = std.meta.stringToEnum(PolicyFamily, policy.family) orelse return error.InvalidPolicy;
     for (enemy.drops) |drop| {
         if (drop.item) |source_id| {
-            var found = false;
-            for (graph.items) |item| if (item.source_item_id == source_id) {
-                found = true;
-                break;
-            };
-            if (!found) return error.InvalidDrop;
+            if (!validation.containsScalar(schema.Item, "source_item_id", graph.items, source_id)) return error.InvalidDrop;
         } else if (drop.rate != 0) return error.InvalidDrop;
     }
-    if (std.mem.eql(u8, policy.family, "blocked")) {
+    if (family == .blocked) {
         if (policy.blocker == null or policy.scan != null or policy.special != null) return error.InvalidPolicy;
         try validateBlocker(policy.blocker.?);
         return;
@@ -427,23 +405,25 @@ fn validatePolicy(policy: schema.Policy, enemy: schema.Enemy, graph: *const sche
     if (policy.blocker != null) return error.InvalidPolicy;
     const scan = policy.scan orelse return error.InvalidPolicy;
     if (scan.accept_at_least > 100) return error.InvalidPolicy;
-    if (validation.containsString(&special_families, policy.family)) {
-        const special = policy.special orelse return error.InvalidPolicy;
-        if (special.wait_frames > 600) return error.InvalidPolicy;
-        if (special.effect_blocker) |blocker| try validateBlocker(blocker);
-    } else if (policy.special != null) return error.InvalidPolicy;
-    if (std.mem.eql(u8, policy.family, "random_target")) {
-        if (policy.second_draw != null or policy.own_row_front_below != null or policy.target_row_front_below != null)
-            return error.InvalidPolicy;
-    }
-    if (std.mem.eql(u8, policy.family, "own_row_special")) {
-        if (policy.own_row_front_below == null) return error.InvalidPolicy;
-    }
-    if (std.mem.eql(u8, policy.family, "target_row_special")) {
-        if (policy.target_row_front_below == null) return error.InvalidPolicy;
-    }
-    if (std.mem.startsWith(u8, policy.family, "target_then_")) {
-        if (policy.second_draw == null) return error.InvalidPolicy;
+    switch (family) {
+        .random_target => {
+            if (policy.special != null) return error.InvalidPolicy;
+            if (policy.second_draw != null or policy.own_row_front_below != null or policy.target_row_front_below != null)
+                return error.InvalidPolicy;
+        },
+        .target_then_script_chance, .target_then_special_chance, .own_row_special, .target_row_special, .always_special => {
+            const special = policy.special orelse return error.InvalidPolicy;
+            if (special.wait_frames > 600) return error.InvalidPolicy;
+            if (special.effect_blocker) |blocker| try validateBlocker(blocker);
+            switch (family) {
+                .own_row_special => if (policy.own_row_front_below == null) return error.InvalidPolicy,
+                .target_row_special => if (policy.target_row_front_below == null) return error.InvalidPolicy,
+                .target_then_script_chance, .target_then_special_chance => if (policy.second_draw == null) return error.InvalidPolicy,
+                .always_special => {},
+                .random_target, .blocked => unreachable,
+            }
+        },
+        .blocked => unreachable,
     }
 }
 
