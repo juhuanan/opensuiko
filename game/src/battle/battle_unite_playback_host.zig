@@ -65,12 +65,12 @@ pub fn uniteMemberWaiting(self: *const State, member: usize) bool {
     return self.effectTicks() < track.start_after;
 }
 pub fn memberImpact(self: *const State, member: usize) u16 {
-    if (self.active) |effect| if (effect.damage_at_impact and effect.actor == member) return if (effect.projectile) self.enemy(member - self.partyCount()).projectile.?.impact_tick else self.enemy(member - self.partyCount()).ordinary_timing.?.impact_tick;
+    if (self.active) |*effect| if (effect.damage_at_impact and effect.actor == member) return if (effect.projectile) self.enemy(member - self.partyCount()).projectile.?.impact_tick else self.enemy(member - self.partyCount()).ordinary_timing.?.impact_tick;
     if (self.actionMotion(member)) |motion| return motion.impact_tick;
     return 20;
 }
 pub fn hasUniteTracks(self: *const State) bool {
-    const effect = self.active orelse return false;
+    const effect = if (self.active) |*value| value else return false;
     if (effect.kind != .unite or self.uniteTrack(effect.actor) == null) return false;
     if (self.activeUniteBoundary()) |boundary| {
         if (boundary.sequence != null) return false;
@@ -165,7 +165,7 @@ pub fn handoffUnite(self: *State) void {
         self.martial_queue = null;
         return;
     }
-    const effect = self.active.?;
+    const effect = &self.active.?;
     const boundary = self.activeUniteBoundary().?;
     const target_release = self.uniteTargetReleaseTick();
     for (boundary.participantsSlice(), 0..) |participant, ordinal| {
@@ -225,12 +225,12 @@ pub fn finishUniteMember(self: *State, owner: usize, member: usize) void {
     if (boundary.stage == .finished) self.unite_boundaries[owner] = null;
 }
 pub fn memberDuration(self: *const State, member: usize) u16 {
-    if (self.active) |effect| if (effect.damage_at_impact and effect.actor == member) return if (effect.projectile) self.enemy(member - self.partyCount()).projectile.?.duration else self.coverDuration(effect);
+    if (self.active) |*effect| if (effect.damage_at_impact and effect.actor == member) return if (effect.projectile) self.enemy(member - self.partyCount()).projectile.?.duration else self.coverDuration(effect);
     if (self.actionMotion(member)) |motion| return motion.duration;
     return 52;
 }
 pub fn hasLiveUniteActors(self: *const State) bool {
-    const effect = self.active orelse return false;
+    const effect = if (self.active) |*value| value else return false;
     if (effect.kind != .unite) return false;
     for (self.unite_vm.members) |maybe| if (maybe) |member| {
         if (member.leader == effect.actor) return true;

@@ -12,8 +12,14 @@ pub const couple_impact = scene.UniteImpact{
 };
 
 pub fn flashScene(base: scene.ParsedPacket) !scene.Spell {
-    const program = try @import("zon_load").document.parseLeaky(scene.Program, base.arena.allocator(), @embedFile("../fixtures/flash_scene_program.zon"), .{});
-    return .{ .id = "flash", .name = "Flash Attack", .program = program };
+    _ = base;
+    const State = struct {
+        var cached: ?scene.Program = null;
+    };
+    if (State.cached == null) {
+        State.cached = try @import("zon_load").document.parseLeaky(scene.Program, std.heap.page_allocator, @embedFile("../fixtures/flash_scene_program.zon"), .{});
+    }
+    return .{ .id = "flash", .name = "Flash Attack", .program = State.cached.? };
 }
 
 // The base packet owns the appended arrays. Each test can still inspect its original art.

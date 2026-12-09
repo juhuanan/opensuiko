@@ -250,13 +250,20 @@ pub const Packet = struct {
         for ((self.parries orelse return null).defenders) |binding| if (std.mem.eql(u8, id, binding.id)) return binding;
         return null;
     }
-    pub fn validateProgram(self: Packet, id: []const u8, resource: host.Resource) !void {
-        const program = self.programs.find(id) orelse return error.MissingCounterProgram;
+    fn validateResolvedProgram(program: vm.Program, resource: host.Resource) !void {
         for (program.instructions) |instruction| if (instruction == .command and instruction.command == .animation) {
             if (resource.find(instruction.command.animation) == null) return error.MissingActorAnimation;
         };
     }
-    pub fn validate(self: Packet) !void {
+    pub fn validateProgram(self: Packet, id: []const u8, resource: host.Resource) !void {
+        const program = self.programs.find(id) orelse return error.MissingCounterProgram;
+        try validateResolvedProgram(program, resource);
+    }
+    fn validateProgramIndexed(self: Packet, programs_index: *const vm.Packet.Index, id: []const u8, resource: host.Resource) !void {
+        const program = programs_index.find(self.programs, id) orelse return error.MissingCounterProgram;
+        try validateResolvedProgram(program, resource);
+    }
+    fn checkSchemaHeader(self: Packet) !bool {
         const thirteenth = std.mem.eql(u8, self.schema, "suikoden-counter-actors/13");
         const twelfth = std.mem.eql(u8, self.schema, "suikoden-counter-actors/12") or thirteenth;
         const eleventh = std.mem.eql(u8, self.schema, "suikoden-counter-actors/11") or twelfth;
@@ -288,8 +295,30 @@ pub const Packet = struct {
         if (eleventh != has_camera) return error.InvalidCounterBindings;
         if (twelfth != has_special_return) return error.InvalidCounterBindings;
         if (thirteenth != has_return_camera) return error.InvalidCounterBindings;
-        try self.programs.validate();
-        try self.animations.validate();
+        return seventh;
+    }
+    pub fn validate(self: Packet) !void {
+        const seventh = try self.checkSchemaHeader();
+        const programs_index = try self.programs.validateIndex();
+        const animations_index = try self.animations.validateIndex();
+        try self.validateBodyWithIndex(seventh, &programs_index, &animations_index, true);
+    }
+    pub fn validateWithIndex(
+        self: Packet,
+        programs_index: *const vm.Packet.Index,
+        animations_index: *const host.Resources.Index,
+        check_children: bool,
+    ) !void {
+        const seventh = try self.checkSchemaHeader();
+        try self.validateBodyWithIndex(seventh, programs_index, animations_index, check_children);
+    }
+    fn validateBodyWithIndex(
+        self: Packet,
+        seventh: bool,
+        programs_index: *const vm.Packet.Index,
+        animations_index: *const host.Resources.Index,
+        check_children: bool,
+    ) !void {
         for ([2]?RangedBindings{ self.ranged, self.party_melee }, 0..) |maybe, family| if (maybe) |bindings| {
             const has_critical = family == 1 or seventh;
             if (bindings.attackers.len == 0 or bindings.attackers.len > 78 or bindings.dodges.len > 256) return error.InvalidCounterBindings;
@@ -300,75 +329,90 @@ pub const Packet = struct {
             }
             for (bindings.attackers, 0..) |binding, index| {
                 if (validation.containsId(@TypeOf(binding), bindings.attackers[0..index], binding.id)) return error.InvalidCounterBindings;
-                const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
-                try self.validateProgram(binding.attack_program, resource);
-                try self.validateProgram(binding.return_program, resource);
-                if (self.programs.find(binding.hurt_program) == null) return error.MissingCounterProgram;
+                const resource = animations_index.find(self.animations, binding.id) orelse return error.MissingActorResource;
+                try self.validateProgramIndexed(programs_index, binding.attack_program, resource);
+                try self.validateProgramIndexed(programs_index, binding.return_program, resource);
+                if (programs_index.find(self.programs, binding.hurt_program) == null) return error.MissingCounterProgram;
                 if (has_critical != (binding.critical_hurt_program != null)) return error.InvalidCounterBindings;
-                if (binding.critical_hurt_program) |program| if (self.programs.find(program) == null) return error.MissingCounterProgram;
+                if (binding.critical_hurt_program) |program| if (programs_index.find(self.programs, program) == null) return error.MissingCounterProgram;
             }
             for (bindings.dodges, 0..) |binding, index| {
                 if (validation.containsId(@TypeOf(binding), bindings.dodges[0..index], binding.id)) return error.InvalidCounterBindings;
-                const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
-                try self.validateProgram(binding.response_program, resource);
+                const resource = animations_index.find(self.animations, binding.id) orelse return error.MissingActorResource;
+                try self.validateProgramIndexed(programs_index, binding.response_program, resource);
             }
         };
+        var defender_hurt_programs: [78]vm.Program = undefined;
         for (self.defenders, 0..) |binding, index| {
             if (validation.containsId(@TypeOf(binding), self.defenders[0..index], binding.id)) return error.InvalidCounterBindings;
-            const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
+            const resource = animations_index.find(self.animations, binding.id) orelse return error.MissingActorResource;
             if (resource.find(0) == null) return error.MissingActorAnimation;
-            inline for (.{ "response_program", "strike_program", "hurt_program" }) |name| try self.validateProgram(@field(binding, name), resource);
+            try self.validateProgramIndexed(programs_index, binding.response_program, resource);
+            try self.validateProgramIndexed(programs_index, binding.strike_program, resource);
+            const hurt_prog = programs_index.find(self.programs, binding.hurt_program) orelse return error.MissingCounterProgram;
+            try validateResolvedProgram(hurt_prog, resource);
+            defender_hurt_programs[index] = hurt_prog;
         }
         for (self.enemies, 0..) |binding, index| {
             if (validation.containsId(@TypeOf(binding), self.enemies[0..index], binding.id)) return error.InvalidCounterBindings;
             if (self.defender(binding.id) != null or binding.id.len == 0 or binding.id.len > 128 or binding.counterable != (binding.attack_program != null) or binding.counterable != (binding.return_program != null)) return error.InvalidCounterBindings;
             if (!binding.counterable) continue;
-            const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
+            const resource = animations_index.find(self.animations, binding.id) orelse return error.MissingActorResource;
             if (resource.find(0) == null) return error.MissingActorAnimation;
-            try self.validateProgram(binding.attack_program.?, resource);
-            try self.validateProgram(binding.return_program.?, resource);
-            for (self.defenders) |striker| try self.validateProgram(striker.hurt_program, resource);
+            try self.validateProgramIndexed(programs_index, binding.attack_program.?, resource);
+            try self.validateProgramIndexed(programs_index, binding.return_program.?, resource);
+            for (defender_hurt_programs[0..self.defenders.len]) |hurt_prog| try validateResolvedProgram(hurt_prog, resource);
         }
         if (self.parries) |parries| {
             if (parries.attackers.len != self.defenders.len or parries.defenders.len == 0 or parries.defenders.len > self.enemies.len) return error.InvalidCounterBindings;
+            var parry_attacker_resources: [78]host.Resource = undefined;
             for (parries.attackers, 0..) |binding, index| {
                 if (validation.containsId(Attacker, parries.attackers[0..index], binding.id)) return error.InvalidCounterBindings;
                 if (self.defender(binding.id) == null) return error.InvalidCounterBindings;
-                const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
-                try self.validateProgram(binding.attack_program, resource);
-                try self.validateProgram(binding.return_program, resource);
+                const resource = animations_index.find(self.animations, binding.id) orelse return error.MissingActorResource;
+                try self.validateProgramIndexed(programs_index, binding.attack_program, resource);
+                try self.validateProgramIndexed(programs_index, binding.return_program, resource);
+                parry_attacker_resources[index] = resource;
             }
             for (parries.defenders, 0..) |binding, index| {
                 if (validation.containsId(Defender, parries.defenders[0..index], binding.id)) return error.InvalidCounterBindings;
                 if (self.enemy(binding.id) == null) return error.InvalidCounterBindings;
-                const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
-                inline for (.{ "response_program", "strike_program", "hurt_program" }) |name| try self.validateProgram(@field(binding, name), resource);
-                for (parries.attackers) |recipient| try self.validateProgram(binding.hurt_program, self.animations.find(recipient.id).?);
+                const resource = animations_index.find(self.animations, binding.id) orelse return error.MissingActorResource;
+                try self.validateProgramIndexed(programs_index, binding.response_program, resource);
+                try self.validateProgramIndexed(programs_index, binding.strike_program, resource);
+                const hurt_prog = programs_index.find(self.programs, binding.hurt_program) orelse return error.MissingCounterProgram;
+                try validateResolvedProgram(hurt_prog, resource);
+                for (parry_attacker_resources[0..parries.attackers.len]) |recipient_resource| try validateResolvedProgram(hurt_prog, recipient_resource);
             }
         }
+        var melee_party_resources: [78]host.Resource = undefined;
+        var melee_party_len: usize = 0;
         if (self.melee) |melee| {
             if (melee.enemies.len == 0 or melee.enemies.len > self.enemies.len or melee.party_reactions.len == 0 or melee.party_reactions.len > 78) return error.InvalidCounterBindings;
+            melee_party_len = melee.party_reactions.len;
             for (melee.party_reactions, 0..) |binding, index| {
                 if (validation.containsId(PartyReaction, melee.party_reactions[0..index], binding.id)) return error.InvalidCounterBindings;
                 if (self.enemy(binding.id) != null) return error.InvalidCounterBindings;
-                const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
-                try self.validateProgram(binding.response_program, resource);
+                const resource = animations_index.find(self.animations, binding.id) orelse return error.MissingActorResource;
+                try self.validateProgramIndexed(programs_index, binding.response_program, resource);
+                melee_party_resources[index] = resource;
             }
             for (melee.enemies, 0..) |binding, index| {
                 if (validation.containsId(MeleeEnemy, melee.enemies[0..index], binding.id)) return error.InvalidCounterBindings;
                 if (self.enemy(binding.id) == null) return error.InvalidCounterBindings;
-                const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
+                const resource = animations_index.find(self.animations, binding.id) orelse return error.MissingActorResource;
                 if (binding.vine_art) |art| {
                     if (art.strip >= resource.pose_count or art.leaves[0] >= resource.pose_count or art.leaves[1] >= resource.pose_count or art.strip == art.leaves[0] or art.strip == art.leaves[1] or art.leaves[0] == art.leaves[1]) return error.InvalidCounterBindings;
                     for (art.leaf_extents) |extent| for (extent) |value| if (value == 0 or value > 512) return error.InvalidCounterBindings;
                 }
-                try self.validateProgram(binding.attack_program, resource);
-                try self.validateProgram(binding.return_program, resource);
-                for (melee.party_reactions) |recipient| try self.validateProgram(binding.hurt_program, self.animations.find(recipient.id).?);
+                try self.validateProgramIndexed(programs_index, binding.attack_program, resource);
+                try self.validateProgramIndexed(programs_index, binding.return_program, resource);
+                const hurt_prog = programs_index.find(self.programs, binding.hurt_program) orelse return error.MissingCounterProgram;
+                for (melee_party_resources[0..melee_party_len]) |recipient_resource| try validateResolvedProgram(hurt_prog, recipient_resource);
                 if (binding.projectile) |projectile| {
                     if (!std.mem.eql(u8, binding.id, "killer_rabbit") or projectile.animation != 16 or projectile.position_z_q12 != -81920 or resource.find(projectile.animation) == null) return error.InvalidCounterBindings;
-                    try self.validateProgram(projectile.owner_program, resource);
-                    try self.validateProgram(projectile.child_program, resource);
+                    try self.validateProgramIndexed(programs_index, projectile.owner_program, resource);
+                    try self.validateProgramIndexed(programs_index, projectile.child_program, resource);
                     if (projectile.camera) |request| {
                         if (request.updates != 20) return error.InvalidCounterBindings;
                         try request.target.validate();
@@ -382,33 +426,47 @@ pub const Packet = struct {
                             if (special.damage_numerator != 1 or special.damage_denominator != 2 or special.clear_contact_signal or special.return_camera == null or special.return_camera.?.updates != 10) return error.InvalidCounterBindings;
                             try special.return_camera.?.target.validate();
                         } else return error.InvalidCounterBindings;
-                        try self.validateProgram(program, resource);
+                        try self.validateProgramIndexed(programs_index, program, resource);
                     } else if (special.damage_numerator != 2 or special.damage_denominator != 1 or special.return_camera != null) return error.InvalidCounterBindings;
-                    try self.validateProgram(special.attack_program, resource);
-                    for (melee.party_reactions) |recipient| try self.validateProgram(special.hurt_program, self.animations.find(recipient.id).?);
+                    try self.validateProgramIndexed(programs_index, special.attack_program, resource);
+                    const special_hurt = programs_index.find(self.programs, special.hurt_program) orelse return error.MissingCounterProgram;
+                    for (melee_party_resources[0..melee_party_len]) |recipient_resource| try validateResolvedProgram(special_hurt, recipient_resource);
                 }
             }
         }
-        if (self.cover) |cover| for (self.melee.?.party_reactions) |party| {
-            const resource = self.animations.find(party.id) orelse return error.MissingActorResource;
-            inline for (.{ "guard_program", "ward_program", "return_program" }) |name| try self.validateProgram(@field(cover, name), resource);
-        };
+        if (self.cover) |cover| {
+            const guard_prog = programs_index.find(self.programs, cover.guard_program) orelse return error.MissingCounterProgram;
+            const ward_prog = programs_index.find(self.programs, cover.ward_program) orelse return error.MissingCounterProgram;
+            const return_prog = programs_index.find(self.programs, cover.return_program) orelse return error.MissingCounterProgram;
+            for (melee_party_resources[0..melee_party_len]) |resource| {
+                try validateResolvedProgram(guard_prog, resource);
+                try validateResolvedProgram(ward_prog, resource);
+                try validateResolvedProgram(return_prog, resource);
+            }
+        }
         if (self.cooperation) |binding| {
             if (self.meleeEnemy(binding.id) == null or binding.allies.len == 0 or binding.allies.len > self.enemies.len) return error.InvalidCounterBindings;
-            try self.validateProgram(binding.fallback_program, self.animations.find(binding.id).?);
+            try self.validateProgramIndexed(programs_index, binding.fallback_program, animations_index.find(self.animations, binding.id).?);
+            const approach_prog = programs_index.find(self.programs, binding.approach_program);
+            const lift_prog = programs_index.find(self.programs, binding.lift_program);
+            const launch_prog = programs_index.find(self.programs, binding.launch_program);
             for (binding.allies, 0..) |id, index| {
                 if (validation.containsString(binding.allies[0..index], id)) return error.InvalidCounterBindings;
                 if (self.enemy(id) == null) return error.InvalidCounterBindings;
-                const resource = self.animations.find(id) orelse return error.MissingActorResource;
-                inline for (.{ "approach_program", "lift_program", "launch_program" }) |name| try self.validateProgram(@field(binding, name), resource);
+                const resource = animations_index.find(self.animations, id) orelse return error.MissingActorResource;
+                try validateResolvedProgram(approach_prog orelse return error.MissingCounterProgram, resource);
+                try validateResolvedProgram(lift_prog orelse return error.MissingCounterProgram, resource);
+                try validateResolvedProgram(launch_prog orelse return error.MissingCounterProgram, resource);
             }
         }
-        for (self.programs.programs) |program| for (program.instructions) |instruction| if (instruction == .command and instruction.command == .child) {
-            const child = instruction.command.child;
-            const resource = self.animations.find(child.resource) orelse return error.MissingActorResource;
-            if (resource.find(child.animation) == null) return error.MissingActorAnimation;
-            try self.validateProgram(child.program, resource);
-        };
+        if (check_children) {
+            for (self.programs.programs) |program| for (program.instructions) |instruction| if (instruction == .command and instruction.command == .child) {
+                const child = instruction.command.child;
+                const resource = animations_index.find(self.animations, child.resource) orelse return error.MissingActorResource;
+                if (resource.find(child.animation) == null) return error.MissingActorAnimation;
+                try self.validateProgramIndexed(programs_index, child.program, resource);
+            };
+        }
         for (self.programs.programs) |program| for (program.instructions) |instruction| if (instruction == .command and instruction.command == .effect) {
             const effect = instruction.command.effect;
             if ((std.mem.eql(u8, effect.id, "ally_throw") or std.mem.eql(u8, effect.id, "fixed_projectile")) and (self.cooperation == null or effect.binding != .self)) return error.InvalidCounterBindings;

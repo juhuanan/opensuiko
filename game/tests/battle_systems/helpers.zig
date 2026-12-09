@@ -17,17 +17,96 @@ pub const outcomes_mod = battle_systems.outcomes;
 pub const allocator = std.testing.allocator;
 
 pub fn hostFixture() !*host_mod.Host {
-    return host_mod.Host.init(allocator);
+    const State = struct {
+        var cached: ?*host_mod.Host = null;
+    };
+    if (State.cached == null) {
+        State.cached = try host_mod.Host.init(std.heap.page_allocator);
+    }
+    const base = State.cached.?;
+    const self = try allocator.create(host_mod.Host);
+    errdefer allocator.destroy(self);
+    const spell_arena = try allocator.create(std.heap.ArenaAllocator);
+    errdefer allocator.destroy(spell_arena);
+    spell_arena.* = .init(allocator);
+    const unite_arena = try allocator.create(std.heap.ArenaAllocator);
+    errdefer allocator.destroy(unite_arena);
+    unite_arena.* = .init(allocator);
+    const outcomes_arena = try allocator.create(std.heap.ArenaAllocator);
+    errdefer allocator.destroy(outcomes_arena);
+    outcomes_arena.* = .init(allocator);
+    const records = try allocator.dupe(unite_mod.Record, base.unite.records);
+    self.* = .{
+        .allocator = allocator,
+        .spell = .{ .arena = spell_arena, .value = base.spell.value },
+        .unite = .{ .parsed = .{ .arena = unite_arena, .value = base.unite.parsed.value }, .records = records },
+        .outcomes = .{ .parsed = .{ .arena = outcomes_arena, .value = base.outcomes.parsed.value } },
+    };
+    return self;
 }
 
 pub const WorldRegion = enum { b, c };
 
-pub fn loadPartyArt(region: WorldRegion) !battle.world_art.ParsedData {
-    const bytes: []const u8 = switch (region) {
-        .b => @embedFile("../fixtures/world_b_party_art.zon"),
-        .c => @embedFile("../fixtures/world_c_party_art.zon"),
+fn WorldBattleCache(comptime path: []const u8) type {
+    return struct {
+        const key = path;
+        var cached: ?world_battle.ParsedData = null;
+        fn get() !world_battle.ParsedData {
+            if (cached == null) {
+                cached = try world_battle.load(std.heap.page_allocator, @embedFile(key));
+            }
+            const arena = try allocator.create(std.heap.ArenaAllocator);
+            arena.* = .init(allocator);
+            return .{ .arena = arena, .value = cached.?.value };
+        }
     };
-    return battle.world_art.load(allocator, bytes);
+}
+
+pub fn loadWorldBattle(comptime file: []const u8) !world_battle.ParsedData {
+    return WorldBattleCache("../fixtures/" ++ file).get();
+}
+
+pub fn loadWorldBattleRegion(region: WorldRegion) !world_battle.ParsedData {
+    const State = struct {
+        var cached_b: ?world_battle.ParsedData = null;
+        var cached_c: ?world_battle.ParsedData = null;
+    };
+    const slot = switch (region) {
+        .b => &State.cached_b,
+        .c => &State.cached_c,
+    };
+    if (slot.* == null) {
+        slot.* = try world_battle.load(std.heap.page_allocator, if (region == .b) world_battle.zon else world_battle.zon_c);
+    }
+    const arena = try allocator.create(std.heap.ArenaAllocator);
+    arena.* = .init(allocator);
+    return .{ .arena = arena, .value = slot.*.?.value };
+}
+
+pub fn loadWorldRegion(region: WorldRegion) !@typeInfo(@typeInfo(@TypeOf(@import("world").load)).@"fn".return_type.?).error_union.payload {
+    const world_mod = @import("world");
+    const ParsedWorld = @typeInfo(@typeInfo(@TypeOf(world_mod.load)).@"fn".return_type.?).error_union.payload;
+    const State = struct {
+        var cached_b: ?ParsedWorld = null;
+        var cached_c: ?ParsedWorld = null;
+    };
+    const slot = switch (region) {
+        .b => &State.cached_b,
+        .c => &State.cached_c,
+    };
+    if (slot.* == null) {
+        slot.* = try world_mod.load(std.heap.page_allocator, if (region == .b) world_mod.zon else world_mod.zon_c);
+    }
+    const arena = try allocator.create(std.heap.ArenaAllocator);
+    arena.* = .init(allocator);
+    return .{ .arena = arena, .value = slot.*.?.value };
+}
+
+pub fn loadPartyArt(region: WorldRegion) !battle.world_art.ParsedData {
+    return switch (region) {
+        .b => fixtures.loadWorldArt("world_b_party_art.zon", allocator),
+        .c => fixtures.loadWorldArt("world_c_party_art.zon", allocator),
+    };
 }
 
 pub const WorldCBattle = struct {
@@ -37,11 +116,11 @@ pub const WorldCBattle = struct {
     scenes: battle.spell_scene.ParsedPacket,
 
     pub fn load() !WorldCBattle {
-        const world = try world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.zon"));
+        const world = try loadWorldBattle("world_c_actor_library.zon");
         errdefer world.deinit();
-        const items = try field.items.load(allocator, field.items.zon);
+        const items = try fixtures.loadItems(allocator);
         errdefer items.deinit();
-        const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.zon"));
+        const actors = try fixtures.loadBundle("cover_actor_library.zon", allocator);
         errdefer actors.deinit();
         return .{ .world = world, .items = items, .actors = actors, .scenes = try fixtures.loadSpellScenesAlloc(allocator) };
     }
@@ -52,7 +131,7 @@ pub const WorldCBattle = struct {
         combat.startEncounter();
         if (host) |rules_host| combat.integration = .{ .host = rules_host };
         try combat.attachUniteActors(&self.actors.value);
-        try combat.attachSpellScenes(&self.scenes.value);
+        try fixtures.attachCachedSpellScenes(&combat, &self.scenes.value);
         return combat;
     }
 
@@ -74,7 +153,7 @@ pub fn startEnemyBattle(fixture: *const fixtures.EnemyFixtures, host: *host_mod.
     combat.startEncounter();
     combat.integration = .{ .host = host };
     try combat.attachUniteActors(&fixture.actors);
-    try combat.attachSpellScenes(&fixture.scenes);
+    try fixtures.attachCachedSpellScenes(&combat, &fixture.scenes);
     return combat;
 }
 
@@ -148,11 +227,9 @@ pub const Fixture = struct {
     view: battle.Content = undefined,
 
     pub fn open(raise: ?Raise) !Fixture {
-        const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/journey_battle.zon", allocator, .limited(1024 * 1024));
-        defer allocator.free(bytes);
         var result = Fixture{
-            .content = try battle.load(allocator, bytes),
-            .items = try field.items.load(allocator, field.items.zon),
+            .content = try fixtures.loadBattle("journey_battle.zon", allocator),
+            .items = try fixtures.loadItems(allocator),
         };
         result.view = result.content.value;
         if (raise) |request| {
@@ -211,7 +288,7 @@ pub const SpellBattle = struct {
         var combat = try battle.State.init(self.source.view, self.source.items.value, members, 17);
         combat.integration = .{ .host = self.host };
         if (self.lead_enemy) |id| try startEnemyFormation(&combat, id, enemy_count);
-        try combat.attachSpellScenes(&self.scenes.value);
+        try fixtures.attachCachedSpellScenes(&combat, &self.scenes.value);
         return combat;
     }
 

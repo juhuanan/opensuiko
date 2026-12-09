@@ -487,7 +487,7 @@ pub fn actorSample(data: Data, state: *const battle.State, index: usize) Visual 
     const effect_tick = state.effectTicks();
     if (covered and (index == 0 or index == 1)) {
         var cover_tick = effect_tick;
-        if (state.active) |effect| if (effect.target == index and effect.protector_revival_delay != 0) {
+        if (state.active) |*effect| if (effect.target == index and effect.protector_revival_delay != 0) {
             const old_return = state.protectorReleaseTick(effect) + @intFromBool(effect.protector.? > effect.target);
             if (effect_tick >= old_return) cover_tick = if (effect_tick < old_return + effect.protector_revival_delay) old_return - 1 else effect_tick - effect.protector_revival_delay;
         };
@@ -513,7 +513,7 @@ pub fn actorSample(data: Data, state: *const battle.State, index: usize) Visual 
             if (strikeSample(data, state, strike, if (covered) actor.covered_attack else actor.attack)) |sample| result.sample = sample;
             return result;
         }
-        if (state.active) |effect| {
+        if (state.active) |*effect| {
             if (effect.actor == 6 and effect.protector == null and effect_tick >= 49 and effect_tick < 62) {
                 result.sample = actor.hurt[effect_tick - 49];
                 if (state.roc_attack_from_settled and effect_tick < 51) result.sample.offset = .{ 0, -2 };
@@ -533,7 +533,7 @@ pub fn actorSample(data: Data, state: *const battle.State, index: usize) Visual 
             result.sample.position.z = if (state.roc_home_restored) home.z else 0;
             if (state.roc_idle_at == null and clock.elapsed >= 145) result.sample.pose = clipPose(actor, 0, clock.elapsed - 145);
         }
-        if (state.active) |effect| if (effect.actor == 6 and effect_tick > 0 and effect_tick <= actor.attack.len) {
+        if (state.active) |*effect| if (effect.actor == 6 and effect_tick > 0 and effect_tick <= actor.attack.len) {
             result.sample = (if (covered) actor.covered_attack else if (state.roc_attack_from_settled) actor.settled_attack else actor.attack)[effect_tick - 1];
             return result;
         };
@@ -642,11 +642,11 @@ pub fn compose(data: Data, state: battle.State) List {
         };
     }
     for (0..state.partyCount()) |recipient| if (state.revivalAge(recipient) != null) {
-        const light = battle.revival.revivalLight(state, recipient);
+        const light = battle.revival.revivalLight(&state, recipient);
         for (list.quads[0..list.length]) |*quad| if (quad.actor == recipient) {
             quad.light = .{ light, light, light };
         };
-        if (battle.revival.revivalParticlePositions(state, recipient)) |positions| {
+        if (battle.revival.revivalParticlePositions(&state, recipient)) |positions| {
             const sprite = data.actors[recipient].poses[data.actors[recipient].animations[3][0].pose];
             for (positions) |position| {
                 append(&list, sprite, p.project(data.camera, position), data.sprite_scale, null, null, position);

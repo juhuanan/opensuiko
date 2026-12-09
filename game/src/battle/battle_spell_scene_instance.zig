@@ -105,7 +105,7 @@ pub const Instance = struct {
     pub fn begin(packet: *const Packet, spell: usize, caster: [3]i32, target: [3]i32, initial: camera.Block, draws: *rng.Draws) !Instance {
         return beginForParty(packet, spell, caster, target, initial, draws, &.{});
     }
-    pub fn sceneProgram(self: Instance, packet: *const Packet) Program {
+    pub fn sceneProgram(self: *const Instance, packet: *const Packet) Program {
         return (if (self.unite_scene) packet.unite_scenes[self.spell] else packet.spells[self.spell]).program.?;
     }
     pub fn beginUnite(packet: *const Packet, scene: usize, initial: camera.Block, draws: *rng.Draws) !Instance {

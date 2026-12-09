@@ -6,7 +6,7 @@ const allocator = std.testing.allocator;
 const TrialBattle = battle_fixtures.TrialBattle;
 
 test "battle schema seventeen requires Unite return clocks and source pose identities" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer parsed.deinit();
     try parsed.value.validate();
     var content = parsed.value;
@@ -150,9 +150,9 @@ test "Unite recipient recoil preserves Q12 residue fixed-white poses and home re
 }
 
 test "Ninja recipient keeps absolute movement flip uncentered impact and focus pulse timing" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
     const packet = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer packet.deinit();
@@ -320,9 +320,9 @@ test "Unite scene parser rejects unsafe motion events and missing impact art" {
 }
 
 test "Unite record selection retains its own track after controller handoff" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
     var content = parsed.value;
     content.unite_graphics = &.{};
@@ -362,9 +362,9 @@ test "Unite record selection retains its own track after controller handoff" {
 }
 
 test "Unite delayed starts preserve idle phase locks camera offsets and local return clocks" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
     var content = parsed.value;
     content.unite_graphics = &.{};
@@ -416,7 +416,7 @@ test "Unite delayed starts preserve idle phase locks camera offsets and local re
     try std.testing.expect(combat.uniteMemberWaiting(5));
     try std.testing.expectEqual(@as(u16, 0), combat.animationTick(5));
     try std.testing.expectEqualDeep(profiles[5].sprite, battle.layout.actorLayout(combat, 5).sprite);
-    const art = try battle.world_art.load(allocator, @embedFile("fixtures/world_b_party_art.zon"));
+    const art = try battle_fixtures.loadWorldArt("world_b_party_art.zon", allocator);
     defer art.deinit();
     combat.content.world_art = art.value;
     var idle = combat;
@@ -454,7 +454,7 @@ test "Unite delayed starts preserve idle phase locks camera offsets and local re
 }
 
 test "Unite trail schema bounds serialization and retained screen ring" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
     content.unite_graphics = &.{};
@@ -487,7 +487,7 @@ test "Unite trail schema bounds serialization and retained screen ring" {
     try std.testing.expectError(error.InvalidBattleAssets, content.validate());
     scene[0].track.trail.?.poses[0] = sprite;
     try std.testing.expectError(error.InvalidBattleAssets, content.validateAtlas(1, 1));
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(content, items.value, &members, 17);
@@ -519,9 +519,9 @@ test "Unite trail schema bounds serialization and retained screen ring" {
 }
 
 test "Unite screen offsets use signed interpolation target anchors and return restoration" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
     var content = parsed.value;
     content.unite_graphics = &.{};
@@ -575,7 +575,7 @@ test "Unite screen offsets use signed interpolation target anchors and return re
         try std.testing.expectApproxEqAbs(original.point.x + @as(f32, @floatFromInt(case.x)) * original.scale, shifted.point.x, 0.001);
         try std.testing.expectApproxEqAbs(original.point.y - @as(f32, @floatFromInt(case.x)) * original.scale, shifted.point.y, 0.001);
     }
-    const art = try battle.world_art.load(allocator, @embedFile("fixtures/world_b_party_art.zon"));
+    const art = try battle_fixtures.loadWorldArt("world_b_party_art.zon", allocator);
     defer art.deinit();
     combat.content.world_art = art.value;
     combat.action_ticks = 42;

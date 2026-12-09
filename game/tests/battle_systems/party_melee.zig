@@ -9,7 +9,7 @@ test "first round camera launches from Fight Free Will and a refused Bribe" {
     defer content.deinit();
     const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
 
     for ([_]usize{ 0, 2, 3 }) |selection| {
@@ -70,7 +70,7 @@ test "actor-program strike keeps another actor's spell through impact and releas
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const items = try h.field.items.load(allocator, h.field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     var view = content.value;
     const enemies = try arena.allocator().dupe(@TypeOf(view.enemies[0]), view.enemies);
@@ -82,7 +82,7 @@ test "actor-program strike keeps another actor's spell through impact and releas
     combat.encounter = try h.encounterIndex(content.value, "world_c_encounter_2");
     combat.startEncounter();
     try combat.attachUniteActors(&actors.value);
-    try combat.attachSpellScenes(&packet);
+    try h.fixtures.attachCachedSpellScenes(&combat, &packet);
     combat.phase = .resolving;
     combat.round_start_pending = false;
     combat.actions[0] = .{ .spell = .{ .index = 0, .target = 0 } };
@@ -131,7 +131,7 @@ test "shared party melee simultaneous Double Beat owners retain independent foll
     for (enemies) |*enemy| enemy.max_hp = 5000;
     var content = parsed.value;
     content.enemies = enemies;
-    const items = try h.field.items.load(allocator, h.field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
@@ -141,7 +141,7 @@ test "shared party melee simultaneous Double Beat owners retain independent foll
     combat.startEncounter();
     combat.integration = .{ .host = host };
     try combat.attachUniteActors(&actors.value);
-    try combat.attachSpellScenes(&packet);
+    try h.fixtures.attachCachedSpellScenes(&combat, &packet);
     combat.phase = .resolving;
     combat.round_start_pending = false;
     combat.acted = @splat(true);
@@ -223,7 +223,7 @@ test "shared party melee schema and critical art refuse malformed inputs before 
     };
     try std.testing.expectEqual(clips.len, n);
     trimmed.unite_impacts = clips;
-    const items = try h.field.items.load(allocator, h.field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     var content = parsed.value;
     content.initial_party = &.{ "maas", "hero", "gremio", "pahn", "viktor", "tai_ho" };
@@ -243,7 +243,7 @@ test "shared party melee round boundary owns native statuses without an optional
     defer content.deinit();
     const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(content.value, items.value, &members, 17);

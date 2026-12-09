@@ -28,16 +28,52 @@ pub const Resource = struct {
 pub const Resources = struct {
     schema: []const u8,
     resources: []const Resource,
+
+    pub const Index = struct {
+        const empty: u16 = 0xFFFF;
+        slots: [512]u16 = @splat(empty),
+
+        fn hashKey(key: []const u8) usize {
+            var h: u64 = 14695981039346656037;
+            for (key) |b| h = (h ^ b) *% 1099511628211;
+            return @intCast(h & (512 - 1));
+        }
+
+        pub fn find(self: *const Index, resources: Resources, id: []const u8) ?Resource {
+            var pos = hashKey(id);
+            while (true) : (pos = (pos + 1) & (512 - 1)) {
+                const slot = self.slots[pos];
+                if (slot == empty) return null;
+                if (std.mem.eql(u8, resources.resources[slot].id, id)) return resources.resources[slot];
+            }
+        }
+    };
+
     pub fn find(self: Resources, id: []const u8) ?Resource {
         for (self.resources) |resource| if (std.mem.eql(u8, resource.id, id)) return resource;
         return null;
     }
-    pub fn validate(self: Resources) !void {
+
+    pub fn validateIndex(self: Resources) !Index {
         if (!std.mem.eql(u8, self.schema, "suikoden-actor-animations/1") or self.resources.len == 0 or self.resources.len > 256) return error.InvalidActorAnimations;
+        var index: Index = .{};
         for (self.resources, 0..) |resource, i| {
             try resource.validate();
-            for (self.resources[0..i]) |prior| if (std.mem.eql(u8, prior.id, resource.id)) return error.InvalidActorAnimations;
+            var pos = Index.hashKey(resource.id);
+            while (true) : (pos = (pos + 1) & (512 - 1)) {
+                const slot = index.slots[pos];
+                if (slot == Index.empty) {
+                    index.slots[pos] = @intCast(i);
+                    break;
+                }
+                if (std.mem.eql(u8, self.resources[slot].id, resource.id)) return error.InvalidActorAnimations;
+            }
         }
+        return index;
+    }
+
+    pub fn validate(self: Resources) !void {
+        _ = try self.validateIndex();
     }
 };
 pub const Palette = union(enum) { resource: void, shared: u8 };

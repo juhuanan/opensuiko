@@ -185,13 +185,13 @@ pub const State = struct {
     pub fn owns(self: *const State, actor: usize) bool {
         return actor < self.members.len and self.members[actor] != null;
     }
-    pub fn hitReady(self: State, actor: usize) bool {
+    pub fn hitReady(self: *const State, actor: usize) bool {
         return self.signalReady(actor, 2);
     }
-    pub fn signalReady(self: State, actor: usize, signal: u16) bool {
+    pub fn signalReady(self: *const State, actor: usize, signal: u16) bool {
         return self.owns(actor) and self.members[actor].?.initialized and self.actors[actor].signals & signal != 0;
     }
-    pub fn allReady(self: State, leader: usize) bool {
+    pub fn allReady(self: *const State, leader: usize) bool {
         var found = false;
         for (self.members, 0..) |maybe, actor| if (maybe) |member| {
             if (member.leader != leader) continue;
@@ -343,11 +343,13 @@ pub const State = struct {
     }
     fn bindAuxiliary(self: *State, bundle: *const host.Bundle) !void {
         for (&self.scripted_actors, 0..) |*maybe, actor| if (maybe.*) |*binding| {
-            binding.program = null;
             if (self.actors[actor].machine) |machine| {
+                if (binding.program) |prev| if (prev < bundle.programs.programs.len and bundle.programs.programs[prev].instructions.ptr == machine.instructions.ptr) continue;
                 binding.program = for (bundle.programs.programs, 0..) |program, index| {
                     if (program.instructions.ptr == machine.instructions.ptr) break @intCast(index);
                 } else return error.MissingPhysicalProgram;
+            } else {
+                binding.program = null;
             }
         };
         for (self.auxiliary, 0..) |maybe, index| {
@@ -357,6 +359,7 @@ pub const State = struct {
             };
             const resource = child.resource orelse return error.InvalidActorPlayback;
             const machine = child.machine orelse return error.InvalidActorPlayback;
+            if (self.auxiliary_bindings[index]) |prev| if (prev.resource < bundle.animations.resources.len and std.mem.eql(u8, bundle.animations.resources[prev.resource].id, resource.id) and prev.program < bundle.programs.programs.len and bundle.programs.programs[prev.program].instructions.ptr == machine.instructions.ptr) continue;
             var binding: AuxiliaryBinding = undefined;
             binding.resource = for (bundle.animations.resources, 0..) |candidate, id| {
                 if (std.mem.eql(u8, candidate.id, resource.id)) break @intCast(id);
@@ -367,7 +370,7 @@ pub const State = struct {
             self.auxiliary_bindings[index] = binding;
         }
     }
-    fn memberSlot(self: State, bundle: *const host.Bundle, leader: u8, id: []const u8) ?usize {
+    fn memberSlot(self: *const State, bundle: *const host.Bundle, leader: u8, id: []const u8) ?usize {
         for (self.members, 0..) |maybe, slot| if (maybe) |member| {
             if (member.leader == leader and std.mem.eql(u8, bundle.animations.resources[member.resource].id, id)) return slot;
         };

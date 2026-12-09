@@ -23,7 +23,7 @@ pub fn resolvePhysicalDamage(self: *const State, attacker: usize, target: usize,
 
 pub fn impactTick(self: *const State) u16 {
     if (self.hasSpellScene()) return self.spell_scenes.?.spells[self.active.?.scene.?.spell].program.?.impact;
-    const effect = self.active orelse return 20;
+    const effect = if (self.active) |*value| value else return 20;
     if (effect.kind == .enemy_magic or effect.kind == .enemy_command) return std.math.maxInt(u16);
     if (effect.kind == .group_order) return self.enemy(effect.actor - self.partyCount()).commander_order.?.launch_tick + self.enemy(effect.ordered.?.actor - self.partyCount()).ordered_attack.?.impact_tick - 1;
     if (effect.kind == .status_attack) return self.enemy(effect.actor - self.partyCount()).commander.?.status_tick;
@@ -55,7 +55,7 @@ pub fn impactTick(self: *const State) u16 {
 pub fn animationTick(self: *const State, member: usize) u16 {
     if (self.unite_vm.owns(member)) return self.unite_vm.members[member].?.age;
     if (self.uniteReturnFor(member)) |tail| return tail.ticks -| self.uniteTrack(member).?.start_after;
-    const effect = self.active orelse return 0;
+    const effect = if (self.active) |*value| value else return 0;
     if (effect.kind == .unite and self.hasUniteTracks()) if (self.uniteTrack(member)) |track| return self.effectTicks() -| track.start_after;
     const delay = if (effect.kind == .unite and !self.hasUniteTracks()) self.impactTick() - self.memberImpact(member) else 0;
     return self.effectTicks() -| delay;
@@ -82,7 +82,7 @@ pub fn actionDuration(self: *const State) u16 {
         }
         return duration;
     }
-    const effect = self.active orelse return 52;
+    const effect = if (self.active) |*value| value else return 52;
     if (effect.kind == .enemy_magic or effect.kind == .enemy_command) return std.math.maxInt(u16);
     if (effect.kind == .group_order) return @max(self.enemy(effect.actor - self.partyCount()).commander_order.?.owner_release_tick, self.enemy(effect.actor - self.partyCount()).commander_order.?.launch_tick + self.enemy(effect.ordered.?.actor - self.partyCount()).ordered_attack.?.duration - 1);
     if (effect.kind == .status_attack) return self.enemy(effect.actor - self.partyCount()).commander.?.duration;
@@ -163,14 +163,14 @@ pub fn partyRow(self: *const State, member: usize) Row {
     return if (self.formationSlot(member) < 3) .front else .back;
 }
 pub fn effectTicks(self: *const State) u16 {
-    return self.action_ticks - if (self.active) |effect| effect.started_at else @as(u16, 0);
+    return self.action_ticks - if (self.active) |*effect| effect.started_at else @as(u16, 0);
 }
 pub fn partyInactive(self: *const State, index: usize) bool {
     std.debug.assert(index < self.partyCount());
     if (self.hp(index) > 0) return false;
     if (self.revivals[index] != null) return false;
     for (self.front_projectiles) |maybe| if (maybe) |shot| if (shot.target == index and !shot.target_released) return false;
-    if (self.active) |effect| if (effect.damage_at_impact and self.enemy(effect.actor - self.partyCount()).action_policy == .roc) {
+    if (self.active) |*effect| if (effect.damage_at_impact and self.enemy(effect.actor - self.partyCount()).action_policy == .roc) {
         if (effect.protector == index) return effect.protector_down;
         if (effect.target == index) return effect.target_down;
     };

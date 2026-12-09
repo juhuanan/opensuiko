@@ -22,9 +22,9 @@ pub fn beginSourcePhysicalRune(self: *State, owner: usize, recipient: usize) !vo
     try packet.validateProgram(binding.owner_program, resource);
     try packet.validateProgram(binding.recipient_program, target);
     if (self.content.presentation_ready) {
-        try checkProgramArt(self.*, packet, resource, binding.owner_program, 0, 0, false);
-        try checkProgramArt(self.*, packet, target, binding.recipient_program, 0, 0, false);
-        if (binding.auxiliary) |child| try checkProgramArt(self.*, packet, packet.animations.find(child.resource).?, child.program, child.animation, 0, false);
+        try checkProgramArt(self, packet, resource, binding.owner_program, 0, 0, false);
+        try checkProgramArt(self, packet, target, binding.recipient_program, 0, 0, false);
+        if (binding.auxiliary) |child| try checkProgramArt(self, packet, packet.animations.find(child.resource).?, child.program, child.animation, 0, false);
     }
     const pose = self.uniteReactionPose(recipient) orelse return error.MissingPhysicalKnockout;
     if (pose.knockout == null) return error.MissingPhysicalKnockout;
@@ -111,7 +111,7 @@ pub fn finishPhysicalRuneActors(self: *State) void {
         if (playback.owner_done and playback.recipient_done and playback.action.?.stage == .released) maybe.* = null;
     };
 }
-fn resourcePose(self: State, resource: host.Resource, pose: u16) ?battle.Pose {
+fn resourcePose(self: *const State, resource: host.Resource, pose: u16) ?battle.Pose {
     if (self.content.uniteGraphic(resource.id, pose)) |sprite| return sprite;
     if (self.content.world_art) |art| for (art.actors) |actor| {
         if (std.mem.eql(u8, actor.id, resource.id) and pose < actor.poses.len) return actor.poses[pose];
@@ -125,7 +125,7 @@ fn resourcePose(self: State, resource: host.Resource, pose: u16) ?battle.Pose {
     };
     return null;
 }
-pub fn physicalRunePose(self: State, actor: usize) ?battle.Pose {
+pub fn physicalRunePose(self: *const State, actor: usize) ?battle.Pose {
     if (actor >= self.unite_vm.scripted_actors.len or (self.unite_vm.scripted_actors[actor] == null and self.unite_vm.idle[actor] == null)) return null;
     const current = self.unite_vm.actors[actor];
     const resource = current.resource.?;
@@ -134,7 +134,7 @@ pub fn physicalRunePose(self: State, actor: usize) ?battle.Pose {
     if (self.content.ordinaryActorGraphic(resource.id, pose)) |ordinary| return ordinary;
     return resourcePose(self, resource, pose);
 }
-pub fn physicalRuneReaction(self: State, actor: usize) ?battle.spell_scene.ReactionSample {
+pub fn physicalRuneReaction(self: *const State, actor: usize) ?battle.spell_scene.ReactionSample {
     if (actor >= self.unite_vm.scripted_actors.len) return null;
     const binding = self.unite_vm.scripted_actors[actor] orelse return null;
     if (actor < self.partyCount() and binding.family != .enemy_magic) return null;
@@ -164,7 +164,7 @@ pub fn physicalRuneReaction(self: State, actor: usize) ?battle.spell_scene.React
     } else pose.entry;
     return .{ .entry = entry, .offset = .{ 0, 0 } };
 }
-pub fn checkProgramArt(self: State, packet: anytype, resource: host.Resource, program: []const u8, initial_animation: u16, depth: u8, secondary: bool) !void {
+pub fn checkProgramArt(self: *const State, packet: anytype, resource: host.Resource, program: []const u8, initial_animation: u16, depth: u8, secondary: bool) !void {
     if (depth >= 19) return error.InvalidPhysicalBindings;
     var animation = initial_animation;
     try checkClipArt(self, resource, animation, secondary);
@@ -185,7 +185,7 @@ pub fn checkProgramArt(self: State, packet: anytype, resource: host.Resource, pr
         else => {},
     };
 }
-fn checkClipArt(self: State, resource: host.Resource, animation: u16, secondary: bool) !void {
+fn checkClipArt(self: *const State, resource: host.Resource, animation: u16, secondary: bool) !void {
     if (std.mem.eql(u8, resource.id, "shared_impacts")) {
         const packet = self.spell_scenes orelse return error.MissingPhysicalArt;
         for (packet.unite_impacts) |clip| if (clip.id == animation) return;

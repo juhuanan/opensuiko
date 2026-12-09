@@ -9,7 +9,7 @@ const types_mod = @import("battle_types.zig");
 const State = battle.State;
 const Effect = types_mod.Effect;
 
-pub fn enemyAffinity(self: State, enemy_index: usize, element: systems.Element) systems.Affinity {
+pub fn enemyAffinity(self: *const State, enemy_index: usize, element: systems.Element) systems.Affinity {
     const profile = self.enemy(enemy_index);
     if (profile.affinities) |values| return values.get(element);
     return if (element == .fire) profile.fire_affinity else .neutral;
@@ -40,7 +40,7 @@ pub fn runeSpells(self: *const State, host: *const battle_host_systems.Host, mem
     return result;
 }
 
-pub fn spellTarget(self: State, index: usize) spell_systems.plan.Target {
+pub fn spellTarget(self: *const State, index: usize) spell_systems.plan.Target {
     if (index < self.partyCount()) {
         const member = self.progress.party.at(index).*;
         return .{
@@ -82,7 +82,7 @@ pub fn spellTarget(self: State, index: usize) spell_systems.plan.Target {
     };
 }
 
-pub fn spellStatus(self: State, index: usize) u16 {
+pub fn spellStatus(self: *const State, index: usize) u16 {
     const member = self.progress.party.at(index).*;
     var mask: u16 = 0;
     if (member.status == .poisoned) mask |= status_systems.status.maskOf(.poison);
@@ -185,7 +185,7 @@ fn applySourceSpell(self: *State, effect: *Effect, host: *const battle_host_syst
             member.hp = after.hp;
             if (after.ko and !change.before.ko) {
                 self.markPartyKnockout(index);
-                if (!battle.revival.hasBuddha(self.*, index)) member.balloons = 0;
+                if (!battle.revival.hasBuddha(self, index)) member.balloons = 0;
             } else if (change.before.ko and !after.ko) {
                 member.status = .healthy;
                 // shortcut: revival restores normal placement until its departure interaction is qualified.
@@ -195,7 +195,7 @@ fn applySourceSpell(self: *State, effect: *Effect, host: *const battle_host_syst
                 self.knockout_status[index] = null;
                 if (self.actions[index] == null) self.acted[index] = true;
             }
-            if (after.status == 0 and change.before.status != 0 and !(after.ko and battle.revival.hasBuddha(self.*, index))) {
+            if (after.status == 0 and change.before.status != 0 and !(after.ko and battle.revival.hasBuddha(self, index))) {
                 if (!after.ko) member.status = .healthy;
                 member.balloons = 0;
                 self.accuracy_reduced[index] = false;

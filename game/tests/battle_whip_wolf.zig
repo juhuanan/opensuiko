@@ -36,7 +36,7 @@ test "Whip Wolf actor admission queues E1 orders through normal enemy priority a
     const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
     const effects = try battle_fixtures.loadJourneyScenes(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
     try state.attachUniteActors(&actors);
@@ -74,7 +74,7 @@ test "Whip Wolf actor admission receives ranged hits criticals dodges and KO in 
     party[0] = "cleo";
     data.initial_party = party;
     const effects = try battle_fixtures.loadJourneyScenes(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     for (0..4) |mode| {
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(data, items.value, &members, 1234);
@@ -112,7 +112,7 @@ test "Whip Wolf actor front scan uses scaled draws across both rows and keeps an
     const alloc = arena.allocator();
     const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, false);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const effects = try battle_fixtures.loadJourneyScenes(alloc);
     for ([_]u15{ 51, 16711, 16712, 32767 }) |draw| {
         var members: [6]battle.Member = undefined;
@@ -161,7 +161,7 @@ test "Whip Wolf actor group orders preserve launch delay eligibility mapping pro
     const alloc = arena.allocator();
     const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const effects = try battle_fixtures.loadJourneyScenes(alloc);
     for (0..8) |mode| {
         var members: [6]battle.Member = undefined;
@@ -230,7 +230,7 @@ test "Whip Wolf actor front ordinary attacks complete defended and protected rou
     const alloc = arena.allocator();
     const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, false);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const effects = try battle_fixtures.loadJourneyScenes(alloc);
     for (0..6) |target| for ([_]bool{ false, true }) |protected| {
         var members: [6]battle.Member = undefined;
@@ -264,7 +264,7 @@ test "Whip Wolf actor ordered contacts roll back all simultaneous damage when dr
     const alloc = arena.allocator();
     const actors = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const effects = try battle_fixtures.loadJourneyScenes(alloc);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, items.value, &members, 1234);
@@ -306,7 +306,7 @@ test "Whip Wolf actor binding versions and independent-library checkpoint retain
     const actors = try battle_fixtures.journeyActors(alloc);
     const other = try battle_fixtures.journeyActors(alloc);
     const data = try content(alloc, true);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const effects = try battle_fixtures.loadJourneyScenes(alloc);
     var old_data = data;
     old_data.schema = "suikoden-battle-trial/39";

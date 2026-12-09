@@ -80,7 +80,7 @@ test "Enemy magic source owner waits for its actual callback and leaves missing 
 test "Enemy magic source palette and six jiggles run on every exported party resource" {
     const parsed = try fixture();
     defer parsed.deinit();
-    const counters = try battle.counter.load(allocator, @embedFile("../fixtures/counter_actor_library.zon"));
+    const counters = try h.fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer counters.deinit();
     const program = parsed.value.programs.find("kobold_type_3/magic_recipient").?;
     var count: usize = 0;
@@ -149,7 +149,7 @@ test "Enemy magic callback drives source body waits graphics and one late varian
     const parsed = try fixture();
     defer parsed.deinit();
     const data = parsed.value;
-    const counters = try battle.counter.load(allocator, @embedFile("../fixtures/counter_actor_library.zon"));
+    const counters = try h.fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer counters.deinit();
     var frames: [3][32]magic.Frame = undefined;
     var clips: [3]magic.Clip = undefined;
@@ -237,7 +237,7 @@ test "Enemy magic binding rejects unsafe clocks and matches every target rune se
 }
 
 test "Enemy magic actor bundle validates binding and preserves omitted legacy data" {
-    const parsed = try host.loadBundle(allocator, @embedFile("../fixtures/enemy_magic_actor_library.zon"));
+    const parsed = try h.fixtures.loadBundle("enemy_magic_actor_library.zon", allocator);
     defer parsed.deinit();
     try std.testing.expectEqualStrings("suikoden-unite-actors/15", parsed.value.schema);
     try std.testing.expectEqualStrings("kobold_type_3", parsed.value.enemy_magic.?.id);
@@ -252,13 +252,13 @@ test "Enemy magic actor bundle validates binding and preserves omitted legacy da
 }
 
 test "Enemy magic live battle callback preserves protected lethal and exhausted-contact ownership" {
-    const parsed = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.zon"));
+    const parsed = try h.fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer parsed.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("../fixtures/enemy_magic_actor_library.zon"));
+    const actors = try h.fixtures.loadBundle("enemy_magic_actor_library.zon", allocator);
     defer actors.deinit();
-    const source_world = try h.world_battle.load(allocator, h.world_battle.zon_c);
+    const source_world = try h.loadWorldBattleRegion(.c);
     defer source_world.deinit();
     const profile = for (source_world.value.enemies) |enemy| {
         if (std.mem.eql(u8, enemy.id, "kobold_type_3")) break enemy;

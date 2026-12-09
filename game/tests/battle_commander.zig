@@ -13,7 +13,7 @@ test "Commander source admission validates art and plays normal solo and formati
     const alloc = arena.allocator();
     const parsed = try battle_fixtures.loadUnitesBattleAlloc(alloc);
     const library = try battle_fixtures.journeyActors(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const effects = try battle_fixtures.loadJourneyScenes(alloc);
     var content = parsed.value;
     const encounter = for (content.encounters, 0..) |entry, index| {
@@ -82,7 +82,7 @@ test "Commander live bridge completes its original three Squirrel formation thro
     defer arena.deinit();
     const alloc = arena.allocator();
     var content = try battle_world_fixtures.journeyView(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const enemies = try alloc.dupe(battle.Profile, content.enemies);
     content.enemies = enemies;
     for (enemies) |*enemy| if (std.mem.eql(u8, enemy.id, "flying_squirrel")) {
@@ -130,7 +130,7 @@ test "Commander live bridge retains protected defended Turtle and lethal recipie
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try battle_world_fixtures.journeyView(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const library = try battle_fixtures.journeyActors(alloc);
     for ([_]bool{ false, true }) |lethal| {
         var members: [6]battle.Member = undefined;
@@ -176,7 +176,7 @@ test "Commander live bridge rolls back all group contacts and status children on
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try battle_world_fixtures.journeyView(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const library = try battle_fixtures.journeyActors(alloc);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content, items.value, &members, 1234);
@@ -235,7 +235,7 @@ test "Commander live bridge checkpoints rebind active child and ordered return a
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try battle_world_fixtures.journeyView(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const first_library = try battle_fixtures.journeyActors(alloc);
     const other_library = (try battle.actor_host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.zon"))).value;
     const session = @import("combat_session");
@@ -289,7 +289,7 @@ test "Commander live bridge completes solo status and releases owner before reci
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try battle_world_fixtures.journeyView(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const library = try battle_fixtures.journeyActors(alloc);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content, items.value, &members, 1234);
@@ -324,7 +324,7 @@ test "Commander live bridge dispatches zero through three allies with independen
     defer arena.deinit();
     const alloc = arena.allocator();
     const content = try battle_world_fixtures.journeyView(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const library = try battle_fixtures.journeyActors(alloc);
     for (0..4) |count| {
         var members: [6]battle.Member = undefined;
@@ -381,7 +381,7 @@ test "Commander decisions skip locked allies and party targets without spending 
     defer arena.deinit();
     const alloc = arena.allocator();
     var content = try battle_world_fixtures.journeyView(alloc);
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     var rows = [_]battle.Row{ .front, .front, .front, .back };
     var encounters = [_]battle.Encounter{content.encounters[0]};
     encounters[0].enemy_rows = &rows;

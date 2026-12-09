@@ -256,7 +256,7 @@ test "queued Incense uses the active group even if its stored target is down" {
 }
 
 test "Incense normal owners heal the active party once with protection and reusable inventory" {
-    const world_data = try world_battle.load(allocator, world_battle.zon);
+    const world_data = try h.loadWorldBattleRegion(.b);
     defer world_data.deinit();
     var fixture = try Fixture.open(null);
     defer fixture.deinit();

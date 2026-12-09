@@ -191,7 +191,7 @@ test "imported Fog retains enemy bonuses and applies its group modifier only on 
 test "Spark launches an ordinary source strike and lets remaining allies follow before enemies" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon_c);
+    const source = try h.loadWorldBattleRegion(.c);
     defer source.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);

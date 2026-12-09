@@ -89,16 +89,18 @@ pub const Bundle = struct {
     pub fn validate(self: Bundle) !void {
         const schema_version = uniteActorsSchemaVersion(self.schema) orelse return error.InvalidUniteBindings;
         if (self.unites.len != 32) return error.InvalidUniteBindings;
-        try self.validateSchemaFeatureMatrix(schema_version);
-        try self.programs.validate();
-        try self.animations.validate();
-        try self.validateEnemyBindings(schema_version);
-        try self.validateRegionalBindings(schema_version);
-        try self.validateUniteBindings(schema_version);
-        try self.validateProgramReferences(schema_version);
+        try self.validateSchemaFlags(schema_version);
+        const programs_index = try self.programs.validateIndex();
+        const animations_index = try self.animations.validateIndex();
+        if (self.physicalPacket()) |packet| try packet.validateWithIndex(&programs_index, &animations_index, false);
+        if (self.counterPacket()) |packet| try packet.validateWithIndex(&programs_index, &animations_index, false);
+        try self.validateEnemyBindings(schema_version, &programs_index, &animations_index);
+        try self.validateRegionalBindings(schema_version, &programs_index, &animations_index);
+        try self.validateUniteBindings(schema_version, &programs_index, &animations_index);
+        try self.validateProgramReferences(schema_version, &programs_index, &animations_index);
     }
 
-    fn validateSchemaFeatureMatrix(self: Bundle, schema_version: u8) !void {
+    fn validateSchemaFlags(self: Bundle, schema_version: u8) !void {
         const standalone22 = schema_version >= 22 and self.physical == null and self.counter == null and self.enemy_magic == null and self.commander == null and self.group_orders == null and self.enemy_wave == null and self.enemy_area_magic == null and self.enemy_regional == null;
         if ((self.enemy_area_magic != null) != (schema_version >= 39 and !standalone22)) return error.InvalidUniteBindings;
         if ((self.enemy_regional != null) != (schema_version >= 40 and !standalone22)) return error.InvalidUniteBindings;
@@ -120,50 +122,49 @@ pub const Bundle = struct {
         if ((self.counter != null and self.counter.?.ranged != null and self.counter.?.ranged.?.critical_camera != null) != (schema_version >= 21 and !standalone22)) return error.InvalidUniteBindings;
         if ((self.counter != null and self.counter.?.hasSpecial()) != (schema_version >= 25 and !standalone22)) return error.InvalidUniteBindings;
         if ((self.counter != null and self.counter.?.party_melee != null) != (schema_version >= 31 and !standalone22)) return error.InvalidUniteBindings;
-        if (self.physicalPacket()) |packet| try packet.validate();
-        if (self.counterPacket()) |packet| try packet.validate();
     }
 
-    fn validateEnemyBindings(self: Bundle, schema_version: u8) !void {
+    fn validateEnemyBindings(self: Bundle, schema_version: u8, programs_index: *const vm.Packet.Index, animations_index: *const host.Resources.Index) !void {
         if (self.enemy_wave) |binding| {
             try binding.validate(self.library());
-            try self.validateProgram(self.animations.find(binding.id).?, binding.owner_program);
+            try self.validateProgramIndexed(programs_index, animations_index.find(self.animations, binding.id).?, binding.owner_program);
         }
         if (self.commander) |binding| {
             if (!std.mem.eql(u8, binding.id, "beast_commander")) return error.InvalidEnemyOrderBinding;
             try binding.validate(self.library());
-            const resource = self.animations.find(binding.id).?;
-            try self.validateProgram(resource, binding.order_program);
-            try self.validateProgram(resource, binding.solo_program.?);
-            for (self.counter.?.melee.?.party_reactions) |party| try self.validateProgram(self.animations.find(party.id).?, binding.recipient_program.?);
+            const resource = animations_index.find(self.animations, binding.id).?;
+            try self.validateProgramIndexed(programs_index, resource, binding.order_program);
+            try self.validateProgramIndexed(programs_index, resource, binding.solo_program.?);
+            const recip = programs_index.find(self.programs, binding.recipient_program.?) orelse return error.MissingUniteProgram;
+            for (self.counter.?.melee.?.party_reactions) |party| try validateResolvedProgram(animations_index.find(self.animations, party.id).?, recip);
         }
         if (self.group_orders) |bindings| {
             if (bindings.len != 1) return error.InvalidEnemyOrderBinding;
             for (bindings) |binding| {
                 if (!std.mem.eql(u8, binding.id, "whip_wolf")) return error.InvalidEnemyOrderBinding;
                 try binding.validate(self.library());
-                try self.validateProgram(self.animations.find(binding.id).?, binding.order_program);
+                try self.validateProgramIndexed(programs_index, animations_index.find(self.animations, binding.id).?, binding.order_program);
             }
         }
         if (self.enemy_magic) |binding| {
             try binding.validate();
-            const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
-            try self.validateProgram(resource, binding.owner_program);
-            if (self.programs.find(binding.recipient_program) == null) return error.MissingUniteProgram;
-            for (self.counter.?.melee.?.party_reactions) |party| try self.validateProgram(self.animations.find(party.id).?, binding.recipient_program);
+            const resource = animations_index.find(self.animations, binding.id) orelse return error.MissingActorResource;
+            try self.validateProgramIndexed(programs_index, resource, binding.owner_program);
+            const recip = programs_index.find(self.programs, binding.recipient_program) orelse return error.MissingUniteProgram;
+            for (self.counter.?.melee.?.party_reactions) |party| try validateResolvedProgram(animations_index.find(self.animations, party.id).?, recip);
         }
         if (self.enemy_area_magic) |bindings| {
             if (schema_version < 39 or bindings.len != 3) return error.InvalidEnemyMagicBinding;
             for (bindings, 0..) |binding, i| {
                 try binding.validate();
                 if (validation.containsId(@TypeOf(binding), bindings[0..i], binding.id)) return error.InvalidEnemyMagicBinding;
-                const resource = self.animations.find(binding.id) orelse return error.MissingActorResource;
-                try self.validateProgram(resource, binding.owner_program);
-                if (self.programs.find(binding.recipient_program) == null) return error.MissingUniteProgram;
-                for (self.counter.?.melee.?.party_reactions) |party| try self.validateProgram(self.animations.find(party.id).?, binding.recipient_program);
+                const resource = animations_index.find(self.animations, binding.id) orelse return error.MissingActorResource;
+                try self.validateProgramIndexed(programs_index, resource, binding.owner_program);
+                const recip = programs_index.find(self.programs, binding.recipient_program) orelse return error.MissingUniteProgram;
+                for (self.counter.?.melee.?.party_reactions) |party| try validateResolvedProgram(animations_index.find(self.animations, party.id).?, recip);
                 if (binding.wave_recipient_program) |wave_program| {
-                    if (self.programs.find(wave_program) == null) return error.MissingUniteProgram;
-                    for (self.counter.?.melee.?.party_reactions) |party| try self.validateProgram(self.animations.find(party.id).?, wave_program);
+                    const wave_prog = programs_index.find(self.programs, wave_program) orelse return error.MissingUniteProgram;
+                    for (self.counter.?.melee.?.party_reactions) |party| try validateResolvedProgram(animations_index.find(self.animations, party.id).?, wave_prog);
                 }
             }
         }
@@ -171,13 +172,13 @@ pub const Bundle = struct {
             for (melee.party_reactions) |party| {
                 if (schema_version >= 40) {
                     const ret = party.return_program orelse return error.InvalidCounterBindings;
-                    try self.validateProgram(self.animations.find(party.id) orelse return error.MissingActorResource, ret);
+                    try self.validateProgramIndexed(programs_index, animations_index.find(self.animations, party.id) orelse return error.MissingActorResource, ret);
                 } else if (party.return_program != null) return error.InvalidCounterBindings;
             }
         };
     }
 
-    fn validateRegionalBindings(self: Bundle, schema_version: u8) !void {
+    fn validateRegionalBindings(self: Bundle, schema_version: u8, programs_index: *const vm.Packet.Index, animations_index: *const host.Resources.Index) !void {
         if (self.enemy_regional) |bindings| {
             if (schema_version < 40 or bindings.len != 4 or self.counter == null or self.counter.?.melee == null) return error.InvalidUniteBindings;
             for (bindings, 0..) |binding, i| {
@@ -198,17 +199,17 @@ pub const Bundle = struct {
                         visual.spread_step_q12 == 0 or visual.spread_step_q12 > 4096) return error.InvalidUniteBindings;
                 }
                 if (validation.containsId(host.RegionalBinding, bindings[0..i], binding.id)) return error.InvalidUniteBindings;
-                _ = self.animations.find(binding.id) orelse return error.MissingActorResource;
+                _ = animations_index.find(self.animations, binding.id) orelse return error.MissingActorResource;
                 if (!validation.containsId(counter_mod.MeleeEnemy, self.counter.?.melee.?.enemies, binding.id)) return error.InvalidCounterBindings;
                 if (binding.special_recipient_return) |ret| {
-                    if (self.programs.find(ret) == null) return error.MissingUniteProgram;
-                    for (self.counter.?.melee.?.party_reactions) |party| try self.validateProgram(self.animations.find(party.id).?, ret);
+                    const ret_prog = programs_index.find(self.programs, ret) orelse return error.MissingUniteProgram;
+                    for (self.counter.?.melee.?.party_reactions) |party| try validateResolvedProgram(animations_index.find(self.animations, party.id).?, ret_prog);
                 }
             }
         }
     }
 
-    fn validateUniteBindings(self: Bundle, schema_version: u8) !void {
+    fn validateUniteBindings(self: Bundle, schema_version: u8, programs_index: *const vm.Packet.Index, animations_index: *const host.Resources.Index) !void {
         const target_signals = schema_version >= 10;
         const grouped = schema_version >= 5;
         const phased = schema_version >= 4;
@@ -233,7 +234,7 @@ pub const Bundle = struct {
                 if (schema_version < 29 or unite.record != 14 or unite.members.len != 2 or unite.dispatch_after != 1 or unite.return_program == null or !std.mem.eql(u8, unite.return_program.?, "common/unite_return") or unite.controller != null or unite.target_queue != null or unite.beat_child != null or unite.transition != null or unite.embedded_returns or unite.damage_member != null or unite.damage_target_signal != null or !unite.damage_reaction or unite.assist_after_damage or unite.impact_effect != null) return error.InvalidUniteBindings;
                 _ = unite_trick.State.init(heights) catch return error.InvalidUniteBindings;
                 for (unite.members) |member| if (member.entry_program == null or member.programs.len != 1 or member.reaction_on_hit or member.deferred_entry or member.fan != null or member.loop_program != null or member.start_after != 0) return error.InvalidUniteBindings;
-                const resource = self.animations.find(unite.members[1].id) orelse return error.MissingActorResource;
+                const resource = animations_index.find(self.animations, unite.members[1].id) orelse return error.MissingActorResource;
                 const clip = resource.find(19) orelse return error.MissingActorAnimation;
                 if (!clip.advances) return error.InvalidUniteBindings;
             }
@@ -244,11 +245,11 @@ pub const Bundle = struct {
                 const transition = unite.transition orelse return error.InvalidUniteBindings;
                 if (transition.trigger_member != 0 or transition.signal != 16 or transition.dispatches.len != 1 or transition.dispatches[0].member != 1) return error.InvalidUniteBindings;
                 for (unite.members, 0..) |member, ordinal| if (member.entry_program == null or member.deferred_entry or member.loop_program != null or member.start_after != 0 or member.fan != null or member.reaction_group or member.reaction_on_hit != (ordinal == 0) or member.reaction_variant != (if (ordinal == 0) @as(u8, 1) else 0)) return error.InvalidUniteBindings;
-                const resource = self.animations.find(child.resource) orelse return error.MissingActorResource;
+                const resource = animations_index.find(self.animations, child.resource) orelse return error.MissingActorResource;
                 if (resource.find(child.animation) == null) return error.MissingActorAnimation;
-                try self.validateProgram(resource, child.program);
+                try self.validateProgramIndexed(programs_index, resource, child.program);
             }
-            if (unite.transition) |transition| try self.validateUniteTransition(schema_version, unite, transition);
+            if (unite.transition) |transition| try self.validateUniteTransition(schema_version, unite, transition, programs_index);
             if (unite.assist_after_damage and (!variants or unite.dispatch_after == null)) return error.InvalidUniteBindings;
             if (unite.dispatch_after) |after| if (!scheduled or after == 0 or after > 1000 or (unite.return_program == null and !unite.embedded_returns)) return error.InvalidUniteBindings;
             if (unite.record == 31 and unite.dispatch_after != null and schema_version >= 23) {
@@ -261,7 +262,7 @@ pub const Bundle = struct {
                 _ = unite_queue.State.init(timing, @splat(false)) catch return error.InvalidUniteBindings;
                 for (unite.members) |member| if (member.loop_program == null or member.entry_program == null or member.reaction_on_hit or member.deferred_entry or member.start_after != 0 or member.fan != null) return error.InvalidUniteBindings;
             }
-            for (unite.members, 0..) |member, ordinal| try self.validateUniteMember(schema_version, unite, member, ordinal);
+            for (unite.members, 0..) |member, ordinal| try self.validateUniteMember(schema_version, unite, member, ordinal, programs_index, animations_index);
         }
     }
 
@@ -284,7 +285,7 @@ pub const Bundle = struct {
         for (spec.recipient_rolls) |roll| if (roll < -4096 or roll > 4096) return error.InvalidUniteBindings;
     }
 
-    fn validateUniteTransition(self: Bundle, schema_version: u8, unite: host.UniteBinding, transition: host.Transition) !void {
+    fn validateUniteTransition(self: Bundle, schema_version: u8, unite: host.UniteBinding, transition: host.Transition, programs_index: *const vm.Packet.Index) !void {
         const target_signals = schema_version >= 10;
         const signals = schema_version >= 7;
         const phased = schema_version >= 4;
@@ -295,7 +296,7 @@ pub const Bundle = struct {
             var listed = false;
             for (unite.members[dispatch.member].programs) |id| listed = listed or std.mem.eql(u8, id, dispatch.program);
             if (!listed) return error.InvalidUniteBindings;
-            const program = self.programs.find(dispatch.program) orelse return error.MissingUniteProgram;
+            const program = programs_index.find(self.programs, dispatch.program) orelse return error.MissingUniteProgram;
             // Deferred dispatch must not change callback-visible signals or positions before its first wait.
             for (program.instructions) |instruction| {
                 if (instruction != .command) break;
@@ -312,7 +313,7 @@ pub const Bundle = struct {
         }
     }
 
-    fn validateUniteMember(self: Bundle, schema_version: u8, unite: host.UniteBinding, member: host.MemberBinding, ordinal: usize) !void {
+    fn validateUniteMember(self: Bundle, schema_version: u8, unite: host.UniteBinding, member: host.MemberBinding, ordinal: usize, programs_index: *const vm.Packet.Index, animations_index: *const host.Resources.Index) !void {
         const target_signals = schema_version >= 10;
         const deferred = schema_version >= 8;
         const signals = schema_version >= 7;
@@ -352,7 +353,7 @@ pub const Bundle = struct {
             for (member.programs) |id| listed = listed or std.mem.eql(u8, id, loop);
             if (!listed or std.mem.eql(u8, member.entry_program.?, loop)) return error.InvalidUniteBindings;
         }
-        const resource = self.animations.find(member.id) orelse return error.MissingActorResource;
+        const resource = animations_index.find(self.animations, member.id) orelse return error.MissingActorResource;
         if (member.fan) |fan| {
             if (!fans or std.mem.eql(i16, &fan.node_angles, &.{ 0, 0, 0 }) or @popCount(fan.signal) != 1 or fan.velocity_q12 < -1048576 or fan.velocity_q12 > 1048576) return error.InvalidUniteBindings;
             const clip = resource.find(fan.animation) orelse return error.MissingActorAnimation;
@@ -363,12 +364,12 @@ pub const Bundle = struct {
         for (member.programs, 0..) |id, choice| {
             if (id.len <= member.id.len or !std.mem.startsWith(u8, id, member.id) or id[member.id.len] != '/') return error.InvalidUniteBindings;
             for (member.programs[0..choice]) |prior| if (std.mem.eql(u8, prior, id)) return error.InvalidUniteBindings;
-            try self.validateProgram(resource, id);
+            try self.validateProgramIndexed(programs_index, resource, id);
         }
-        if (unite.return_program) |id| try self.validateProgram(resource, id);
+        if (unite.return_program) |id| try self.validateProgramIndexed(programs_index, resource, id);
     }
 
-    fn validateProgramReferences(self: Bundle, schema_version: u8) !void {
+    fn validateProgramReferences(self: Bundle, schema_version: u8, programs_index: *const vm.Packet.Index, animations_index: *const host.Resources.Index) !void {
         for (self.programs.programs) |program| for (program.instructions) |instruction| {
             if (instruction == .command and instruction.command == .effect and std.mem.eql(u8, instruction.command.effect.id, "ivy_vine")) {
                 const bindings = if (self.counter) |counter| counter.melee else null;
@@ -379,18 +380,22 @@ pub const Bundle = struct {
             }
             if (instruction == .command and instruction.command == .child) {
                 const child = instruction.command.child;
-                const resource = self.animations.find(child.resource) orelse return error.MissingActorResource;
+                const resource = animations_index.find(self.animations, child.resource) orelse return error.MissingActorResource;
                 if (resource.find(child.animation) == null) return error.MissingActorAnimation;
-                try self.validateProgram(resource, child.program);
+                try self.validateProgramIndexed(programs_index, resource, child.program);
             }
         };
     }
 
-    fn validateProgram(self: Bundle, resource: host.Resource, id: []const u8) !void {
-        const program = self.programs.find(id) orelse return error.MissingUniteProgram;
+    fn validateResolvedProgram(resource: host.Resource, program: vm.Program) !void {
         for (program.instructions) |instruction| if (instruction == .command and instruction.command == .animation) {
             if (resource.find(instruction.command.animation) == null) return error.MissingActorAnimation;
         };
+    }
+
+    fn validateProgramIndexed(self: Bundle, programs_index: *const vm.Packet.Index, resource: host.Resource, id: []const u8) !void {
+        const program = programs_index.find(self.programs, id) orelse return error.MissingUniteProgram;
+        try validateResolvedProgram(resource, program);
     }
 };
 

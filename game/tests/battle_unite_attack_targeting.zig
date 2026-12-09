@@ -12,13 +12,13 @@ const Tape = h.Tape;
 test "Master pupil source programs claim targets and repeat independently" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/master_pupil_battle.zon"));
+    const content = try h.fixtures.loadBattle("master_pupil_battle.zon", allocator);
     defer content.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/master_pupil_actor_library.zon"));
+    const library = try h.fixtures.loadBundle("master_pupil_actor_library.zon", allocator);
     defer library.deinit();
     const effects = try loadSpellScenes();
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     try library.value.validate();
     const bindings = try allocator.dupe(battle.actor_host.UniteBinding, library.value.unites);
@@ -179,13 +179,13 @@ test "Master pupil source programs claim targets and repeat independently" {
 test "Flash normal owners run single-target damage and delayed source returns" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/flash_battle.zon"));
+    const content = try h.fixtures.loadBattle("flash_battle.zon", allocator);
     defer content.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/flash_actor_library.zon"));
+    const library = try h.fixtures.loadBundle("flash_actor_library.zon", allocator);
     defer library.deinit();
     const effects = try loadSpellScenes();
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     const packet = try scene_fixtures.withArt(effects, .{ .schema = "suikoden-spell-scenes/47", .spell = try scene_fixtures.flashScene(effects) });
     try library.value.validate();

@@ -9,9 +9,9 @@ const field = h.field;
 const Tape = h.Tape;
 
 test "Couple recipient palette refuses an enemy without the source palette images" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.zon"));
+    const world = try h.loadWorldBattle("world_c_actor_library.zon");
     defer world.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
@@ -42,9 +42,9 @@ test "Couple recipient palette refuses an enemy without the source palette image
 }
 
 test "Beat recipient uses the source idle colors and refuses missing idle art" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.zon"));
+    const world = try h.loadWorldBattle("world_c_actor_library.zon");
     defer world.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();

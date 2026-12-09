@@ -10,14 +10,14 @@ pub const Revival = struct {
     amount: u16 = 0,
 };
 
-pub fn hasBuddha(self: battle.State, actor: usize) bool {
+pub fn hasBuddha(self: *const battle.State, actor: usize) bool {
     if (actor >= self.partyCount() or self.rules.automatic_revival == null) return false;
     const inventory = self.progress.party.at(actor).inventory;
     for (inventory.slots[0..inventory.count()]) |item| if (item.?.id == .sacrificial_buddha) return true;
     return false;
 }
 
-pub fn committedPartyInactive(self: battle.State, actor: usize) bool {
+pub fn committedPartyInactive(self: *const battle.State, actor: usize) bool {
     return self.departed[actor] or (self.hp(actor) == 0 and !self.knockout_pending[actor] and self.revivals[actor] == null);
 }
 
@@ -31,7 +31,7 @@ pub fn markPartyKnockout(self: *battle.State, actor: usize) void {
     self.progress.party.at(actor).status = .unconscious;
 }
 
-pub fn hasPendingRevival(self: battle.State) bool {
+pub fn hasPendingRevival(self: *const battle.State) bool {
     for (0..self.partyCount()) |actor| if (!self.departed[actor] and
         (self.revivals[actor] != null or (self.knockout_pending[actor] and hasBuddha(self, actor)))) return true;
     return false;
@@ -40,7 +40,7 @@ pub fn hasPendingRevival(self: battle.State) bool {
 /// True commits an ordinary down state; false retains the Buddha recipient lock.
 pub fn commitPartyKnockout(self: *battle.State, actor: usize) bool {
     if (self.revivals[actor] != null) return false;
-    if (!self.departed[actor] and hasBuddha(self.*, actor)) {
+    if (!self.departed[actor] and hasBuddha(self, actor)) {
         const origin = battle.layout.worldPosition(self, actor);
         const generic_offset = self.uniteScreenOffset(actor);
         const screen_offset = if (self.content.world_art) |art| battle.world_art.actorSample(art, self, actor).sample.offset else [2]i16{ generic_offset[0], generic_offset[1] };
@@ -95,19 +95,19 @@ pub fn revivalAge(self: *const battle.State, actor: usize) ?u32 {
     return self.camera_ticks -% instance.started_at;
 }
 
-pub fn revivalAllowsWard(self: battle.State, actor: usize) bool {
-    const age = revivalAge(&self, actor) orelse return true;
+pub fn revivalAllowsWard(self: *const battle.State, actor: usize) bool {
+    const age = revivalAge(self, actor) orelse return true;
     return age >= self.rules.automatic_revival.?.release_delay and (self.hp(actor) > 0 or !hasBuddha(self, actor));
 }
 
-pub fn revivalLight(self: battle.State, actor: usize) u8 {
-    const age = revivalAge(&self, actor) orelse return 128;
+pub fn revivalLight(self: *const battle.State, actor: usize) u8 {
+    const age = revivalAge(self, actor) orelse return 128;
     const spec = self.rules.automatic_revival.?;
     return if (age >= spec.white_start and age < spec.white_end) @intCast(255 - 4 * (age - spec.white_start)) else 128;
 }
 
-pub fn revivalParticlePositions(self: battle.State, actor: usize) ?[4]battle.Position {
-    const age = revivalAge(&self, actor) orelse return null;
+pub fn revivalParticlePositions(self: *const battle.State, actor: usize) ?[4]battle.Position {
+    const age = revivalAge(self, actor) orelse return null;
     const spec = self.rules.automatic_revival.?;
     if (age < spec.clone_motion_start or age >= spec.clone_release) return null;
     const origin = self.revivals[actor].?.origin;

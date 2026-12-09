@@ -13,7 +13,7 @@ const MeleeWorld = struct {
     art: battle.world_art.ParsedData,
 
     fn load(region: h.WorldRegion) !MeleeWorld {
-        const data = try world_battle.load(allocator, if (region == .b) world_battle.zon else world_battle.zon_c);
+        const data = try h.loadWorldBattleRegion(region);
         errdefer data.deinit();
         return .{ .data = data, .art = try h.loadPartyArt(region) };
     }
@@ -281,7 +281,7 @@ test "Double-Beat source coordinator retains an unsuccessful latch through a let
 }
 
 test "Double-Beat source motion validation preserves legacy clocks and rejects unsafe geometry" {
-    const data = try world_battle.load(allocator, world_battle.zon);
+    const data = try h.loadWorldBattleRegion(.b);
     defer data.deinit();
     const valid = data.value.party_attacks[0];
     try valid.validate();
@@ -326,7 +326,7 @@ test "Dodge B C misses follow source signals and integer geometry without critic
             combat.characterMut(case.actor).rune = null;
             combat.roc_idle_at = 0;
             combat.roc_home_restored = case.restored;
-            try combat.attachSpellScenes(&packet.value);
+            try h.fixtures.attachCachedSpellScenes(&combat, &packet.value);
             const timing = combat.partyAttackTiming(case.actor).?;
             const target = combat.partyCount() + case.target;
             const before = members[case.actor].rune_charges;
@@ -375,7 +375,7 @@ test "Dodge Double-Beat mixtures keep miss ordinary and critical draws with inde
             var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
             world.startDoubleBeat(&combat, actor, target);
             combat.roc_idle_at = 0;
-            try combat.attachSpellScenes(&packet.value);
+            try h.fixtures.attachCachedSpellScenes(&combat, &packet.value);
             const timing = combat.partyAttackTiming(actor).?;
             const next = (target + 1) % combat.enemyCount();
             const outcomes = [_]usize{ combination % 3, combination / 3 };
@@ -504,7 +504,7 @@ test "Dodge complete queued party rounds return to the menu and can repeat with 
 }
 
 test "Dodge data rejects unsafe jumps and preserves omitted legacy fields" {
-    const data = try world_battle.load(allocator, world_battle.zon);
+    const data = try h.loadWorldBattleRegion(.b);
     defer data.deinit();
     const valid = for (data.value.enemies) |enemy| {
         if (std.mem.eql(u8, enemy.id, "roc")) break enemy;
@@ -560,7 +560,7 @@ test "Critical and ordinary B C hits retain source impact births damage and came
             combat.characterMut(case.actor).rune = null;
             combat.roc_idle_at = 0;
             combat.camera_ticks = 300;
-            try combat.attachSpellScenes(&packet.value);
+            try h.fixtures.attachCachedSpellScenes(&combat, &packet.value);
             const timing = combat.partyAttackTiming(case.actor).?;
             const damage = rules.physicalDamage(combat.stats(case.actor).attack, combat.stats(combat.partyCount() + case.target).defense, 51, false) * @as(u32, if (case.critical) 3 else 1);
             const values = [_]u15{ 51, if (case.critical) 0 else 51, 51 };
@@ -652,7 +652,7 @@ test "Critical Double-Beat combinations keep both damage draws and bind the seco
                 var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
                 world.startDoubleBeat(&combat, 0, 0);
                 combat.roc_idle_at = 0;
-                try combat.attachSpellScenes(&packet.value);
+                try h.fixtures.attachCachedSpellScenes(&combat, &packet.value);
                 const timing = combat.partyAttackTiming(0).?;
                 const first = mask & 1 != 0;
                 const second = mask & 2 != 0;
@@ -687,7 +687,7 @@ test "Critical Killer threshold and lethal Pahn impacts preserve KO locks and ro
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         world.startDoubleBeat(&combat, 0, 0);
         combat.characterMut(0).rune = if (killer) combat.content.systems.?.runeIndex("killer").? else null;
-        try combat.attachSpellScenes(&packet.value);
+        try h.fixtures.attachCachedSpellScenes(&combat, &packet.value);
         const values = [_]u15{ 51, 25 };
         var draws = rules.Draws{ .values = &values };
         try combat.tickReplay(.{}, &draws);
@@ -698,7 +698,7 @@ test "Critical Killer threshold and lethal Pahn impacts preserve KO locks and ro
     world.startDoubleBeat(&combat, 2, 0);
     combat.characterMut(2).rune = null;
     combat.enemy_hp[0] = 1;
-    try combat.attachSpellScenes(&packet.value);
+    try h.fixtures.attachCachedSpellScenes(&combat, &packet.value);
     const timing = combat.partyAttackTiming(2).?;
     const launch = [_]u15{ 51, 0 };
     var draws = rules.Draws{ .values = &launch };

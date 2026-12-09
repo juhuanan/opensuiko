@@ -191,7 +191,7 @@ pub const Packet = struct {
         }
     }
 
-    fn validateMeshes(program: types.Program, capacity: *usize) !void {
+    fn validateMeshes(program: types.Program, track_has_target_weight: *const [128]bool, capacity: *usize) !void {
         for (program.meshes) |mesh| {
             if (mesh.segment_gap != 0 and (mesh.kind != .column or mesh.segments < 3 or mesh.segment_gap >= 4096 / @as(u16, mesh.segments))) return error.InvalidSpellScenes;
             if (mesh.segment_gaps.len != 0) {
@@ -211,7 +211,7 @@ pub const Packet = struct {
                     for (edges) |pair| for (pair) |vertex| for (vertex) |v| if (@abs(@as(i32, v)) > 4096) return error.InvalidSpellScenes;
                 }
             } else if (mesh.strip_edges.len != 0) return error.InvalidSpellScenes;
-            if (mesh.kind != .strip and mesh.track < program.tracks.len) for (program.tracks[mesh.track]) |sample| for (sample.target_weight) |weight| if (weight != 0) return error.InvalidSpellScenes;
+            if (mesh.kind != .strip and mesh.track < program.tracks.len and track_has_target_weight[mesh.track]) return error.InvalidSpellScenes;
             for (mesh.angles) |angle| if (@abs(angle) > 1048576 or (angle != 0 and mesh.kind != .column and mesh.kind != .fan)) return error.InvalidSpellScenes;
             if (mesh.anchor == .screen or mesh.anchor == .each_target or mesh.anchor == .party_member or mesh.track >= program.tracks.len or mesh.start >= mesh.stop or mesh.stop > program.duration or mesh.segments < 3 or mesh.segments > 64 or (mesh.radius < 0 or (mesh.radius == 0 and (mesh.kind != .column or mesh.top_radius == null))) or mesh.radius > 1024 or program.tracks[mesh.track].len < mesh.stop or (mesh.kind == .column and mesh.shape_samples.len == 0 and mesh.heights.len < mesh.stop)) return error.InvalidSpellScenes;
             if (mesh.animated_angles and mesh.kind != .column) return error.InvalidSpellScenes;
@@ -402,10 +402,13 @@ pub const Packet = struct {
                 for (program.background_warps) |warp| {
                     if (warp.anchor != .world and warp.anchor != .target) return error.InvalidSpellScenes;
                     if (warp.depth < 1 or warp.depth > 509 or warp.samples.len == 0 or warp.samples.len > program.duration + 1 or warp.faces.len == 0 or warp.faces.len > 192) return error.InvalidSpellScenes;
-                    for (warp.faces) |face| if (face.count != 3 and face.count != 4) return error.InvalidSpellScenes;
+                    var max_face_index: usize = 0;
+                    for (warp.faces) |face| {
+                        if (face.count != 3 and face.count != 4) return error.InvalidSpellScenes;
+                        for (face.indices[0..face.count]) |index| max_face_index = @max(max_face_index, index);
+                    }
                     for (warp.samples) |sample| if (sample) |mesh| {
-                        if (mesh.source.len < 3 or mesh.source.len > 193 or mesh.source.len != mesh.destination.len) return error.InvalidSpellScenes;
-                        for (warp.faces) |face| for (face.indices[0..face.count]) |index| if (index >= mesh.source.len) return error.InvalidSpellScenes;
+                        if (mesh.source.len < 3 or mesh.source.len > 193 or mesh.source.len != mesh.destination.len or max_face_index >= mesh.source.len) return error.InvalidSpellScenes;
                     };
                 }
                 if (program.erosion) |erosion| {
@@ -444,6 +447,9 @@ pub const Packet = struct {
                     for (focus) |v| if (@abs(v) > 32767) return error.InvalidSpellScenes;
                 };
                 var maxima: [128]usize = @splat(0);
+                var track_has_target_weight: [128]bool = @splat(false);
+                var track_min_size: [128]i32 = @splat(std.math.maxInt(i32));
+                var track_max_size: [128]i32 = @splat(std.math.minInt(i32));
                 for (program.tracks, 0..) |track, t| {
                     if (track.len == 0 or track.len > program.duration + 1) return error.InvalidSpellScenes;
                     for (track) |sample| {
@@ -452,8 +458,13 @@ pub const Packet = struct {
                             if (piece >= self.pieces.len) return error.InvalidSpellScenes;
                             maxima[t] = @max(maxima[t], self.pieces[piece].len);
                         }
-                        for (sample.target_weight) |weight| if (@abs(weight) > 32768) return error.InvalidSpellScenes;
+                        for (sample.target_weight) |weight| {
+                            if (@abs(weight) > 32768) return error.InvalidSpellScenes;
+                            if (weight != 0) track_has_target_weight[t] = true;
+                        }
                         if (@abs(sample.size) > 65536) return error.InvalidSpellScenes;
+                        track_min_size[t] = @min(track_min_size[t], sample.size);
+                        track_max_size[t] = @max(track_max_size[t], sample.size);
                         for (sample.position) |v| if (@abs(v) > 134217728) return error.InvalidSpellScenes;
                         for (sample.scale) |v| if (@abs(v) > 65536 or (sample.noise_scale and @abs(v) + @as(u32, program.scale_noise.?.stop - program.scale_noise.?.start) * (@as(u32, program.scale_noise.?.modulus) + @abs(program.scale_noise.?.bias)) > 65536)) return error.InvalidSpellScenes;
                         for (sample.angles ++ sample.node_angles) |v| if (@abs(v) > 1048576) return error.InvalidSpellScenes;
@@ -504,7 +515,7 @@ pub const Packet = struct {
                     if (object.particle_part != .primary and (object.particle_index == null or (object_emitter.?.kind != .lightning_bolts and object_emitter.?.kind != .scheduled_pulses and object_emitter.?.kind != .falling_trails and object_emitter.?.kind != .bouncing_sprites and object_emitter.?.kind != .ballistic_sprites))) return error.InvalidSpellScenes;
                     if (object.particle_index != null and (object_emitter.?.kind == .falling_trails or object_emitter.?.kind == .bouncing_sprites or object_emitter.?.kind == .ballistic_sprites) and object.particle_part == .pulse) return error.InvalidSpellScenes;
                     if (object.piece_track) |track| if (object.particle_index == null or track >= program.tracks.len or program.tracks[object.track].len < program.duration or (object_emitter.?.kind != .lightning_bolts and object_emitter.?.kind != .spherical_sprites and object_emitter.?.kind != .seeded_spheres and object_emitter.?.kind != .cycling_sprites and object_emitter.?.kind != .ballistic_sprites)) return error.InvalidSpellScenes;
-                    for (program.tracks[object.track]) |sample| for (sample.target_weight) |weight| if (weight != 0) return error.InvalidSpellScenes;
+                    if (track_has_target_weight[object.track]) return error.InvalidSpellScenes;
                     capacity += maxima[object.piece_track orelse object.track] * @as(usize, if (object.anchor == .each_target) 6 else 1);
                     if (object.member_index >= 6 or (object.anchor == .party_member and program.initial_draws_per_party == 0)) return error.InvalidSpellScenes;
                     if (object.anchor == .each_target and !program.group) return error.InvalidSpellScenes;
@@ -517,7 +528,7 @@ pub const Packet = struct {
                     if (object.random_size) |v| {
                         const lo: i64 = @as(i64, v.bias) + @as(i64, @intCast(@min(@as(i64, 0), @as(i64, v.modulus - 1) * v.multiplier)));
                         const hi: i64 = @as(i64, v.bias) + @as(i64, @intCast(@max(@as(i64, 0), @as(i64, v.modulus - 1) * v.multiplier)));
-                        for (program.tracks[object.track]) |sample| if (@abs(sample.size + lo) > 65536 or @abs(sample.size + hi) > 65536) return error.InvalidSpellScenes;
+                        if (@abs(@as(i64, track_min_size[object.track]) + lo) > 65536 or @abs(@as(i64, track_max_size[object.track]) + hi) > 65536) return error.InvalidSpellScenes;
                     }
                 }
                 var previous: u16 = 0;
@@ -532,7 +543,7 @@ pub const Packet = struct {
                     if (screen.depth < 0 or screen.depth > 509 or screen.colors.len < program.duration or screen.colors.len > program.duration + 1) return error.InvalidSpellScenes;
                     capacity += 1;
                 }
-                try validateMeshes(program, &capacity);
+                try validateMeshes(program, &track_has_target_weight, &capacity);
                 try validateEmitters(version, program, &capacity);
                 if (program.screen_layers.len > 4) return error.InvalidSpellScenes;
                 for (program.screen_layers) |layer| {

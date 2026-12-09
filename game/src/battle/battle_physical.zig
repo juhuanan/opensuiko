@@ -71,26 +71,39 @@ pub const Packet = struct {
     pub fn library(self: Packet) host.Library {
         return .{ .programs = self.programs, .resources = self.animations };
     }
-    pub fn validateProgram(self: Packet, id: []const u8, resource: host.Resource) !void {
-        const program = self.programs.find(id) orelse return error.MissingPhysicalProgram;
+    fn validateResolvedProgram(program: vm.Program, resource: host.Resource) !void {
         for (program.instructions) |instruction| if (instruction == .command and instruction.command == .animation) {
             if (resource.find(instruction.command.animation) == null) return error.MissingActorAnimation;
         };
     }
+    pub fn validateProgram(self: Packet, id: []const u8, resource: host.Resource) !void {
+        const program = self.programs.find(id) orelse return error.MissingPhysicalProgram;
+        try validateResolvedProgram(program, resource);
+    }
     pub fn validate(self: Packet) !void {
         if (!std.mem.eql(u8, self.schema, "suikoden-physical-actors/2") or self.techniques.len != 6) return error.InvalidPhysicalBindings;
-        try self.programs.validate();
-        try self.animations.validate();
+        const programs_index = try self.programs.validateIndex();
+        const animations_index = try self.animations.validateIndex();
+        try self.validateWithIndex(&programs_index, &animations_index, true);
+    }
+    pub fn validateWithIndex(
+        self: Packet,
+        programs_index: *const vm.Packet.Index,
+        animations_index: *const host.Resources.Index,
+        check_children: bool,
+    ) !void {
+        if (!std.mem.eql(u8, self.schema, "suikoden-physical-actors/2") or self.techniques.len != 6) return error.InvalidPhysicalBindings;
         for (self.techniques, 0..) |binding, index| {
             for (self.techniques[0..index]) |prior| if (prior.id == binding.id) return error.InvalidPhysicalBindings;
             const expected = @import("battle_systems").techniques.physical.info(binding.id);
             if (binding.numerator != expected.numerator or binding.denominator != 10 or binding.members.len == 0 or binding.members.len > 78 or binding.recipient_dispatch_signal != 2 or binding.damage_signal != 2 or binding.ready_signal != 4 or binding.recovery_boundaries != (if (binding.id == .boar or binding.id == .clone) @as(u8, 2) else 0) or (binding.auxiliary != null) != (binding.id == .hate)) return error.InvalidPhysicalBindings;
-            if (self.programs.find(binding.recipient_program) == null) return error.MissingPhysicalProgram;
+            if (programs_index.find(self.programs, binding.recipient_program) == null) return error.MissingPhysicalProgram;
+            const owner_program = programs_index.find(self.programs, binding.owner_program);
             for (binding.members, 0..) |id, ordinal| {
                 for (binding.members[0..ordinal]) |prior| if (std.mem.eql(u8, prior, id)) return error.InvalidPhysicalBindings;
-                const resource = self.animations.find(id) orelse return error.MissingActorResource;
+                const resource = animations_index.find(self.animations, id) orelse return error.MissingActorResource;
                 if (resource.find(0) == null) return error.MissingActorAnimation;
-                try self.validateProgram(binding.owner_program, resource);
+                try validateResolvedProgram(owner_program orelse return error.MissingPhysicalProgram, resource);
             }
             if (binding.initial_camera) |request| {
                 if (request.updates == 0 or request.updates > 1000 or request.preserve_translation == (request.translation_q12 != null)) return error.InvalidPhysicalBindings;
@@ -98,19 +111,23 @@ pub const Packet = struct {
                 try request.target(controller, .{ 0, 0, 0 }).validate();
             }
             if (binding.auxiliary) |child| {
-                const resource = self.animations.find(child.resource) orelse return error.MissingActorResource;
+                const resource = animations_index.find(self.animations, child.resource) orelse return error.MissingActorResource;
                 if (resource.find(child.animation) == null or child.owner_value != 1) return error.InvalidPhysicalBindings;
-                try self.validateProgram(child.program, resource);
+                const child_program = programs_index.find(self.programs, child.program) orelse return error.MissingPhysicalProgram;
+                try validateResolvedProgram(child_program, resource);
                 for (child.position_offset_q12) |offset| if (@rem(offset, 4096) != 0 or @divTrunc(offset, 4096) < -32768 or @divTrunc(offset, 4096) > 32767) return error.InvalidPhysicalBindings;
             }
         }
-        for (self.programs.programs) |program| for (program.instructions) |instruction| if (instruction == .command and instruction.command == .child) {
-            const child = instruction.command.child;
-            const resource = self.animations.find(child.resource) orelse return error.MissingActorResource;
-            if (resource.find(child.animation) == null) return error.MissingActorAnimation;
-            try self.validateProgram(child.program, resource);
-        };
-        if (self.programs.find("common/decoy_response") == null) return error.MissingPhysicalProgram;
+        if (check_children) {
+            for (self.programs.programs) |program| for (program.instructions) |instruction| if (instruction == .command and instruction.command == .child) {
+                const child = instruction.command.child;
+                const resource = animations_index.find(self.animations, child.resource) orelse return error.MissingActorResource;
+                if (resource.find(child.animation) == null) return error.MissingActorAnimation;
+                const child_program = programs_index.find(self.programs, child.program) orelse return error.MissingPhysicalProgram;
+                try validateResolvedProgram(child_program, resource);
+            };
+        }
+        if (programs_index.find(self.programs, "common/decoy_response") == null) return error.MissingPhysicalProgram;
     }
 };
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Packet) {

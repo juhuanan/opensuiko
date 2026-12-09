@@ -10,7 +10,7 @@ const scenesWithOrdinaryDust = support.scenesWithOrdinaryDust;
 const Sounds = support.Sounds;
 
 test "BonBon source actor keeps the attack and return clocks" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
+    const parsed = try battle_fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     const binding = packet.meleeEnemy("bonbon").?;
@@ -35,7 +35,7 @@ test "BonBon source actor keeps the attack and return clocks" {
 }
 
 test "Melee hit, miss and Ant special callbacks complete against all 78 party resources" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
+    const parsed = try battle_fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     var ordinary_cases: usize = 0;
@@ -51,7 +51,7 @@ test "Melee hit, miss and Ant special callbacks complete against all 78 party re
 }
 
 test "Wild boar source attack dust spin camera and return complete for all party resources" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
+    const parsed = try battle_fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     var cases: usize = 0;
@@ -402,11 +402,11 @@ test "Crow journey source dive reaches every party row and retains contact rollb
 }
 
 test "Melee live source selection hit miss protected KO and Buddha preserve contact rollback" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/parry_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("parry_battle.zon", allocator);
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.zon"));
+    const bundle = try battle_fixtures.loadBundle("battle_parry_library.zon", allocator);
     defer bundle.deinit();
     const scenes = try battle_fixtures.loadParrySpellScenesAlloc(allocator);
     defer scenes.deinit();

@@ -32,7 +32,7 @@ test "Item status art retains poison phase and bursts only the highest balloon t
         for (1..if (id == .needle) @as(usize, 4) else 2) |balloons| {
             var members: [6]battle.Member = undefined;
             var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-            try combat.attachSpellScenes(&parsed.value);
+            try h.fixtures.attachCachedSpellScenes(&combat, &parsed.value);
             if (with_world) combat.content.world_art = art.value;
             for (combat.progress.party.items()) |member| {
                 member.status = .healthy;
@@ -117,7 +117,7 @@ test "Item status art leaves ineffective cures and interrupted symbols attached"
     for ([_]h.field.items.Id{ .antitoxin, .needle }) |id| for ([_]bool{ false, true }) |interrupted| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        try combat.attachSpellScenes(&parsed.value);
+        try h.fixtures.attachCachedSpellScenes(&combat, &parsed.value);
         if (interrupted) {
             if (id == .antitoxin) try std.testing.expect(combat.inflictStatus(1, .poison)) else try std.testing.expect(combat.inflictStatus(1, .balloon));
         }

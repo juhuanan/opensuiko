@@ -1,5 +1,6 @@
 const std = @import("std");
 const battle = @import("battle");
+const battle_fixtures = @import("battle_fixtures.zig");
 const field = @import("field");
 const demo = @import("demo_batch");
 const allocator = std.testing.allocator;
@@ -29,9 +30,9 @@ fn choose(state: *battle.State, command: @import("game").Command) !void {
 test "twelve demos finish through the shared resolver across twenty seeds" {
     const host = try battle.IntegrationHost.init(allocator);
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     for (0..20) |seed| {
         var members: [6]battle.Member = undefined;
@@ -104,9 +105,9 @@ test "twelve demos finish through the shared resolver across twenty seeds" {
 }
 
 test "formation, inventory and equipment preserve identity and reject invalid changes atomically" {
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -142,9 +143,9 @@ test "formation, inventory and equipment preserve identity and reject invalid ch
 test "runes select exact targets, group once, reject full health and revive without a queued turn" {
     const host = try battle.IntegrationHost.init(allocator);
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -191,9 +192,9 @@ test "runes select exact targets, group once, reject full health and revive with
 }
 
 test "unite reserves both actors, backs out cleanly and becomes unavailable after partner KO" {
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -220,9 +221,9 @@ test "unite reserves both actors, backs out cleanly and becomes unavailable afte
 test "Wind of Sleep skips actions and recovers on the source round roll" {
     const host = try battle.IntegrationHost.init(allocator);
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -251,9 +252,9 @@ test "Wind of Sleep skips actions and recovers on the source round roll" {
 }
 
 test "demo checkpoint round trips separately and rejects corrupt state before mutation" {
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -299,12 +300,12 @@ test "demo checkpoint round trips separately and rejects corrupt state before mu
 test "runes belong to their hero, native Magic thresholds control all four tiers, and casts commit at impact" {
     const host = try battle.IntegrationHost.init(allocator);
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
     const native = try @import("zon_load").document.parse([]const [4]u16, allocator, @embedFile("fixtures/magic_capacity.zon"), .{});
     defer native.deinit();
     for (native.value, 0..) |expected, magic| try std.testing.expectEqualDeep(expected, content.value.systems.?.magicCapacity(@intCast(magic)));
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -386,9 +387,9 @@ test "progression agrees with complete native level-up and EXP award routines" {
     const Vectors = struct { growth: []const Growth, awards: []const Award };
     const vectors = try @import("zon_load").document.parse(Vectors, allocator, @embedFile("fixtures/demo_progression.zon"), .{});
     defer vectors.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -412,9 +413,9 @@ test "progression agrees with complete native level-up and EXP award routines" {
 }
 
 test "six-member Gremio target remains BonBon three while Hero defends" {
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     for (0..20) |seed| {
         var members: [6]battle.Member = undefined;
@@ -445,7 +446,7 @@ test "six-member Gremio target remains BonBon three while Hero defends" {
 }
 
 test "generic valid content with missing scenario inputs is rejected before presets can index it" {
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
     var invalid = content.value;
     invalid.systems.?.spells = invalid.systems.?.spells[0..1];
@@ -479,9 +480,9 @@ test "weapon reach agrees with the complete original target builder across 108 c
 }
 
 test "Viktor's back-row short weapon disables Attack in manual and suggested commands" {
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -517,9 +518,9 @@ test "Viktor's back-row short weapon disables Attack in manual and suggested com
 }
 
 test "queued normal attacks keep a live target after the attacker's formation changes" {
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -547,9 +548,9 @@ test "queued normal attacks keep a live target after the attacker's formation ch
 }
 
 test "queued normal attacks retarget the first surviving rear enemy after the front target falls" {
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -580,9 +581,9 @@ test "queued normal attacks retarget the first surviving rear enemy after the fr
 }
 
 test "checkpoint restores attack availability from saved formation and first living member" {
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -609,9 +610,9 @@ test "battle menu Fight, Run and Let go agree with original decisions and backtr
     const Vector = struct { party_levels: []const u8, enemy_levels: []const u8, allowed: bool, roll: u15, let_go: bool, success: bool };
     const vectors = try @import("zon_load").document.parse([]const Vector, allocator, @embedFile("fixtures/battle_exit.zon"), .{});
     defer vectors.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -721,9 +722,9 @@ test "Bribe consumes retained decisions through the root menu without random dra
     const Vector = struct { raw_money: u32, cost: u32, money: u32, allowed: bool, success: bool, remaining_money: u32 };
     const vectors = try @import("zon_load").document.parse([]const Vector, allocator, @embedFile("fixtures/battle_bribe.zon"), .{});
     defer vectors.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -754,9 +755,9 @@ test "Bribe consumes retained decisions through the root menu without random dra
 }
 
 test "Talisman synchronizes both participants, commits once to its chosen enemy and uses both turns" {
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);
@@ -816,9 +817,9 @@ test "Talisman synchronizes both participants, commits once to its chosen enemy 
 }
 
 test "rewards credit every survivor once, record level changes and exclude KO members" {
-    const content = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var session = try demo.Session.init(content.value, rules.value, &members);

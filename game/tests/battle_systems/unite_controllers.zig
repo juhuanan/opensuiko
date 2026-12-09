@@ -53,9 +53,9 @@ test "Unite recipient signals publish once preserve other bits and synchronize V
 test "Martial arts battle host retains returned members until delayed group damage and cleanup" {
     const host = try hostFixture();
     defer host.deinit();
-    const parsed = try battle.load(allocator, @embedFile("../fixtures/journey_battle.zon"));
+    const parsed = try h.fixtures.loadBattle("journey_battle.zon", allocator);
     defer parsed.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     const timing = try @import("zon_load").parseFromSlice(battle.unite_queue.Timing, allocator, @embedFile("../fixtures/martial_queue_timing.zon"), .{});
     defer timing.deinit();
@@ -156,9 +156,9 @@ test "Martial arts battle host retains returned members until delayed group dama
 test "Martial arts source actors recipient handoff and delayed HP run as one battle action" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("../fixtures/martial_battle.zon"));
+    const content = try h.fixtures.loadBattle("martial_battle.zon", allocator);
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/martial_actor_library.zon"));
+    const actors = try h.fixtures.loadBundle("martial_actor_library.zon", allocator);
     defer actors.deinit();
     const journey_content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer journey_content.deinit();
@@ -176,7 +176,7 @@ test "Martial arts source actors recipient handoff and delayed HP run as one bat
     @memcpy(reactions[0..packet.unite_reactions.len], packet.unite_reactions);
     @memcpy(reactions[packet.unite_reactions.len..], recipients.value.programs);
     packet.unite_reactions = reactions;
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     var encounters = [_]battle.Encounter{content.value.encounters[0]};
     const enemy_ids = [_][]const u8{ "bonbon", "bonbon", "bonbon", "bonbon", "bonbon", "bonbon" };
@@ -295,7 +295,7 @@ test "Added Unite journey members keep ordinary hurt and Clone action graphics" 
     defer actors.deinit();
     const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     var view = content.value;
     view.initial_party = &.{ "eikei", "pahn", "morgan", "ronnie", "gremio", "viktor" };
@@ -344,9 +344,9 @@ test "Added Unite journey members keep ordinary hurt and Clone action graphics" 
 test "Beat battle host runs both recipient stages child and source damage through either owner" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("../fixtures/beat_battle.zon"));
+    const content = try h.fixtures.loadBattle("beat_battle.zon", allocator);
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/beat_actor_library.zon"));
+    const actors = try h.fixtures.loadBundle("beat_actor_library.zon", allocator);
     defer actors.deinit();
     const journey_content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer journey_content.deinit();
@@ -377,7 +377,7 @@ test "Beat battle host runs both recipient stages child and source damage throug
     @memcpy(reactions[count..], recipients.value.programs);
     packet.unite_reactions = reactions;
     try packet.validate(4096, 4096);
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     for (0..12) |case| {
         const scenario = case % 6;
@@ -474,9 +474,9 @@ test "Beat battle host runs both recipient stages child and source damage throug
 test "Trick battle host crosses each target once then returns both source actors" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("../fixtures/trick_battle.zon"));
+    const content = try h.fixtures.loadBattle("trick_battle.zon", allocator);
     defer content.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/trick_actor_library.zon"));
+    const library = try h.fixtures.loadBundle("trick_actor_library.zon", allocator);
     defer library.deinit();
     const journey_content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer journey_content.deinit();
@@ -484,7 +484,7 @@ test "Trick battle host crosses each target once then returns both source actors
     defer journey_library.deinit();
     const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     var encounters = [_]battle.Encounter{content.value.encounters[0]};
     encounters[0].enemies = &.{ "bonbon", "bonbon", "bonbon" };

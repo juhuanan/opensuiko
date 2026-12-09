@@ -12,7 +12,7 @@ fn editSlice(parsed: battle.spell_scene.ParsedPacket, field: anytype) ![]@TypeOf
 }
 
 test "Buddha generic clip flags and schema reject missing or unsafe art" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
     const profiles = try allocator.dupe(battle.Profile, content.party);

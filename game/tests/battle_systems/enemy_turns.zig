@@ -25,7 +25,7 @@ fn enemyTurn(fixture: *const Fixture, members: *[6]battle.Member, source: world_
 test "Legacy archer waits for pending front knockouts without target draws" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon_c);
+    const source = try h.loadWorldBattleRegion(.c);
     defer source.deinit();
     for ([_]bool{ false, true }) |active_effect| {
         var members: [6]battle.Member = undefined;
@@ -56,7 +56,7 @@ test "Legacy archer waits for pending front knockouts without target draws" {
 test "Rabbit live and shared decisions agree on source projectile target boundaries" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon);
+    const source = try h.loadWorldBattleRegion(.b);
     defer source.deinit();
     const effects = try battle_systems.enemy.load(allocator);
     defer effects.deinit();
@@ -88,7 +88,7 @@ test "Rabbit live and shared decisions agree on source projectile target boundar
 test "Rabbit checks locked projectile and ordinary targets before drawing" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon);
+    const source = try h.loadWorldBattleRegion(.b);
     defer source.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try enemyTurn(&fixture, &members, source.value, .rabbit);
@@ -107,7 +107,7 @@ test "Rabbit checks locked projectile and ordinary targets before drawing" {
 test "Rabbit retries locked and pending-knockout fronts without target draws" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon);
+    const source = try h.loadWorldBattleRegion(.b);
     defer source.deinit();
     for ([_]enum { locked, pending_knockout, inactive }{ .locked, .pending_knockout, .inactive }) |case| {
         var members: [6]battle.Member = undefined;
@@ -149,7 +149,7 @@ test "Rabbit retries locked and pending-knockout fronts without target draws" {
 test "Roc skips its turn when no living front target remains" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon);
+    const source = try h.loadWorldBattleRegion(.b);
     defer source.deinit();
     for ([_]bool{ false, true }) |party_defeated| {
         var members: [6]battle.Member = undefined;
@@ -177,7 +177,7 @@ test "Roc skips its turn when no living front target remains" {
 test "Roc retries a locked or RNG-rejected front target without another priority selection" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon);
+    const source = try h.loadWorldBattleRegion(.b);
     defer source.deinit();
     const Case = struct { locked: bool, rolls: []const u15, draws_before_retry: usize };
     for ([_]Case{
@@ -209,7 +209,7 @@ test "Roc retries a locked or RNG-rejected front target without another priority
 test "Roc waits while an active target reaction advances and then attacks" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon);
+    const source = try h.loadWorldBattleRegion(.b);
     defer source.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try enemyTurn(&fixture, &members, source.value, .roc);
@@ -236,7 +236,7 @@ test "Roc waits while an active target reaction advances and then attacks" {
 test "Roc waits for a front knockout to settle or revive before deciding its target" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon);
+    const source = try h.loadWorldBattleRegion(.b);
     defer source.deinit();
     for ([_]bool{ false, true }) |revives| {
         var members: [6]battle.Member = undefined;

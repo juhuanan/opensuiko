@@ -13,7 +13,7 @@ const sourceRoundBoundary = h.sourceRoundBoundary;
 test "Sleep source round continuation applies poison protection and balloons without a party wake draw" {
     var harness = try h.HostFixture.open(null);
     defer harness.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon_c);
+    const source = try h.loadWorldBattleRegion(.c);
     defer source.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 1);
@@ -135,7 +135,7 @@ test "Sleep acquired after selection cancels every queued party command without 
 test "Sleep source rounds skip sleeping actors before priority and roll back a later enemy wake" {
     var harness = try h.HostFixture.open(null);
     defer harness.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon_c);
+    const source = try h.loadWorldBattleRegion(.c);
     defer source.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 1);
@@ -184,7 +184,7 @@ test "Sleep source rounds skip sleeping actors before priority and roll back a l
 test "third-balloon departure of the last active members reaches defeat with HP retained" {
     var harness = try h.HostFixture.open(null);
     defer harness.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon_c);
+    const source = try h.loadWorldBattleRegion(.c);
     defer source.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(harness.fixture.view, harness.fixture.items.value, &members, 1);
@@ -236,9 +236,9 @@ test "integrated Phero uses source character types and agrees with all retained 
     defer allocator.free(bytes);
     const content = try battle.load(allocator, bytes);
     defer content.deinit();
-    const world_data = try world_battle.load(allocator, world_battle.zon);
+    const world_data = try h.loadWorldBattleRegion(.b);
     defer world_data.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     const Case = struct { target: usize, hp: u16, dead_mask: u8, phero: bool, ids: [6][]const u8, protector: ?usize };
     const cases = try @import("zon_load").parseFromSlice([]const Case, allocator, @embedFile("../fixtures/world_protection.zon"), .{});
@@ -282,9 +282,9 @@ test "Roc source contact accepts sleep and protection without curing a surviving
     defer fixture.deinit();
     const host = try hostFixture();
     defer host.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon);
+    const source = try h.loadWorldBattleRegion(.b);
     defer source.deinit();
-    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_roc_art.zon"));
+    const art = try h.fixtures.loadWorldArt("world_roc_art.zon", allocator);
     defer art.deinit();
     const Case = struct { sleeping: bool = true, protected: bool = false, poisoned: bool = false, lethal: bool = false };
     for ([_]bool{ false, true }) |with_art| for ([_]Case{

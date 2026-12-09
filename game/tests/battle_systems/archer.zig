@@ -4,9 +4,9 @@ const battle = h.battle;
 const allocator = h.allocator;
 
 test "battle camera keeps the Kobold archer's projectile at the same scale throughout flight" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.zon"));
+    const world = try h.loadWorldBattle("world_c_actor_library.zon");
     defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     var content = world.value.actor_content.?;
     content.encounters = world.value.encounters[0..1];
@@ -37,11 +37,11 @@ test "source archer shots overlap without losing target locks or damage" {
         if (row.party_hp[1] < 100) break row.tick;
     } else return error.MissingSourceSecondContact;
     const source_spacing = second_contact - source.value.impact_tick;
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.zon"));
+    const world = try h.loadWorldBattle("world_c_actor_library.zon");
     defer world.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.zon"));
+    const actors = try h.fixtures.loadBundle("cover_actor_library.zon", allocator);
     defer actors.deinit();
     const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
@@ -278,11 +278,11 @@ test "source and legacy archer rounds retain sleep and suppress protected HP los
     defer fixture.deinit();
     const host = try h.hostFixture();
     defer host.deinit();
-    const legacy = try h.world_battle.load(allocator, h.world_battle.zon_c);
+    const legacy = try h.loadWorldBattleRegion(.c);
     defer legacy.deinit();
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.zon"));
+    const world = try h.loadWorldBattle("world_c_actor_library.zon");
     defer world.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.zon"));
+    const actors = try h.fixtures.loadBundle("cover_actor_library.zon", allocator);
     defer actors.deinit();
     const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();

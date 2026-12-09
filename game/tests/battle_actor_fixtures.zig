@@ -24,8 +24,16 @@ const PhysicalFixture = struct {
 };
 
 pub fn physicalFixture() !@import("zon_load").Parsed(PhysicalFixture) {
-    const bytes = @embedFile("fixtures/physical_actor_library.zon");
-    return @import("zon_load").document.parse(PhysicalFixture, a, bytes, .{ .ignore_unknown_fields = true });
+    const State = struct {
+        var cached: ?@import("zon_load").Parsed(PhysicalFixture) = null;
+    };
+    if (State.cached == null) {
+        const bytes = @embedFile("fixtures/physical_actor_library.zon");
+        State.cached = try @import("zon_load").document.parse(PhysicalFixture, std.heap.page_allocator, bytes, .{ .ignore_unknown_fields = true });
+    }
+    const arena = try a.create(std.heap.ArenaAllocator);
+    arena.* = .init(a);
+    return .{ .arena = arena, .value = State.cached.?.value };
 }
 
 pub const Observer = struct {

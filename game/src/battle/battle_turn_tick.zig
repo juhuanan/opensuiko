@@ -551,15 +551,15 @@ pub fn tickCore(self: *State, input: Input) void {
     defer self.advanceEnemyIdle();
     self.unite_vm.beginSoundFrame(self.camera_ticks +% 1);
     for (0..self.partyCount() + self.enemyCount()) |member| if (self.unite_vm.ownsActor(member)) {
-        self.unite_vm.previous_points[member] = layout.actorLayout(self.*, member).point;
+        self.unite_vm.previous_points[member] = layout.actorLayoutPtr(self, member).point;
     };
     for (self.unite_vm.auxiliary, 0..) |maybe, index| if (maybe) |actor| {
-        self.unite_vm.previous_points[self.unite_vm.actors.len + index] = layout.auxiliaryPoint(self.*, actor);
+        self.unite_vm.previous_points[self.unite_vm.actors.len + index] = layout.auxiliaryPointPtr(self, actor);
     };
     var trail_previous: [6]presentation.ScreenPoint = @splat(.{ .x = 0, .y = 0, .depth = 1 });
     if (self.active != null and self.active.?.kind == .unite) for (0..self.partyCount()) |member| {
         if (self.uniteTrack(member)) |track| if (track.trail != null) {
-            trail_previous[member] = layout.actorLayout(self.*, member).point;
+            trail_previous[member] = layout.actorLayoutPtr(self, member).point;
         };
     };
     defer self.advanceUniteTrails(trail_previous);

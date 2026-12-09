@@ -14,14 +14,17 @@ const Catalogue = struct {
     // The test arena owns the parsed libraries, their patched scenes and the host.
     fn load(arena: *std.heap.ArenaAllocator) !Catalogue {
         const alloc = arena.allocator();
-        const effects = try h.fixtures.loadSpellScenesAlloc(alloc);
         return .{
             .content = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value,
-            .items = (try h.field.items.load(alloc, h.field.items.zon)).value,
+            .items = (try battle_fixtures.loadItems(alloc)).value,
             .actors = (try battle_fixtures.loadUnitesActorsAlloc(alloc)).value,
-            .scenes = try h.journeyScenes(alloc, effects.value),
-            .host = try h.host_mod.Host.init(alloc),
+            .scenes = try battle_fixtures.loadJourneyScenes(alloc),
+            .host = try h.hostFixture(),
         };
+    }
+
+    fn deinit(self: Catalogue) void {
+        self.host.deinit();
     }
 
     fn start(self: *const Catalogue, content: battle.Content, encounter_index: usize, members: *[6]battle.Member) !battle.State {
@@ -30,7 +33,7 @@ const Catalogue = struct {
         combat.startEncounter();
         combat.integration = .{ .host = self.host };
         try combat.attachUniteActors(&self.actors);
-        try combat.attachSpellScenes(&self.scenes);
+        try battle_fixtures.attachCachedSpellScenes(&combat, &self.scenes);
         return combat;
     }
 };
@@ -39,6 +42,7 @@ test "shared party melee and ranged normal critical protection knockout and dodg
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const catalogue = try Catalogue.load(&arena);
+    defer catalogue.deinit();
     const enemies = try arena.allocator().dupe(battle.Profile, catalogue.content.enemies);
     for (enemies) |*enemy| enemy.max_hp = 5000;
     var base_content = catalogue.content;
@@ -129,6 +133,7 @@ test "shared party melee C formations finish source rounds with magic and cooper
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const catalogue = try Catalogue.load(&arena);
+    defer catalogue.deinit();
     var cases: usize = 0;
     for (catalogue.content.encounters, 0..) |entry, index| {
         if (!std.mem.startsWith(u8, entry.id, "world_c_encounter_")) continue;
@@ -166,6 +171,7 @@ test "shared party melee catalogue completes full Free Will encounters" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const catalogue = try Catalogue.load(&arena);
+    defer catalogue.deinit();
     var content = catalogue.content;
     content.initial_party = &.{ "hero", "pahn", "kasumi", "cleo", "tengaar", "kirkis" };
     var cases: usize = 0;
@@ -233,6 +239,7 @@ test "shared party melee catalogue completes defended defeats and rear promotion
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const catalogue = try Catalogue.load(&arena);
+    defer catalogue.deinit();
     const enemies = try arena.allocator().dupe(battle.Profile, catalogue.content.enemies);
     for (enemies) |*enemy| {
         enemy.max_hp = 5000;

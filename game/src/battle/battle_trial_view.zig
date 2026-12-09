@@ -259,7 +259,7 @@ fn actor(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D, e
         }
     }
     if (response == null and state.revivalAge(index) != null) {
-        const excess = (battle.revival.revivalLight(state, index) -| 128) * 2;
+        const excess = (battle.revival.revivalLight(&state, index) -| 128) * 2;
         if (excess != 0) {
             rl.beginBlendMode(.additive);
             pose(atlas, sprite, point, scale, .{ .r = excess, .g = excess, .b = excess, .a = 255 }, false);

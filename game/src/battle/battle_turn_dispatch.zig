@@ -178,7 +178,7 @@ pub fn startUniteAction(self: *State, actor: usize, target_index: usize) ActionS
     if (self.integration) |integration| {
         const boundary = self.uniteBoundaryFor(actor) orelse return .wait;
         const record = integration.host.uniteCatalogue().recordAt(boundary.record_index) orelse return .rejected;
-        for (boundary.participantsSlice()) |participant| if (battle.revival.committedPartyInactive(self.*, participant)) return .rejected;
+        for (boundary.participantsSlice()) |participant| if (battle.revival.committedPartyInactive(self, participant)) return .rejected;
         var listed = false;
         var needs_reaction = false;
         var complete_tracks = true;

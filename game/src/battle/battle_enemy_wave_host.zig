@@ -6,7 +6,7 @@ const reactions = @import("battle_counter_host.zig");
 const art = @import("battle_physical_host.zig");
 const State = battle.State;
 
-pub fn hasSourceEnemyWave(self: State, owner: usize) bool {
+pub fn hasSourceEnemyWave(self: *const State, owner: usize) bool {
     if (owner < self.partyCount() or owner >= self.partyCount() + self.enemyCount() or self.enemy(owner - self.partyCount()).action_policy != .source_holly_fairy) return false;
     const binding = (self.unite_actors orelse return false).enemy_wave orelse return false;
     return std.mem.eql(u8, binding.id, self.enemy(owner - self.partyCount()).id);
@@ -17,7 +17,7 @@ pub fn beginSourceEnemyWave(self: *State, owner: usize) !void {
     if (self.active != null or !reactions.reactionAvailable(self, owner) or self.unite_vm.wave_actions[owner] != null) return error.ActorAlreadyOwned;
     const bundle = self.unite_actors.?;
     const binding = bundle.enemy_wave.?;
-    if (self.content.presentation_ready) try art.checkProgramArt(self.*, bundle, bundle.animations.find(binding.id).?, binding.owner_program, 0, 0, false);
+    if (self.content.presentation_ready) try art.checkProgramArt(self, bundle, bundle.animations.find(binding.id).?, binding.owner_program, 0, 0, false);
     self.unite_vm.auxiliary_capacity = @intCast(19 - self.partyCount() - self.enemyCount());
     self.unite_vm.wave_actions[owner] = .{ .owner = @intCast(owner), .start_at = self.camera_ticks +% 1 };
     self.active = .{ .actor = owner, .target = owner, .kind = .enemy_command };

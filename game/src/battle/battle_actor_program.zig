@@ -46,7 +46,28 @@ pub const Program = struct { id: []const u8, instructions: []const Instruction }
 pub const Packet = struct {
     schema: []const u8,
     programs: []const Program,
-    pub fn validate(self: Packet) !void {
+
+    pub const Index = struct {
+        const empty: u16 = 0xFFFF;
+        slots: [8192]u16 = @splat(empty),
+
+        fn hashKey(key: []const u8) usize {
+            var h: u64 = 14695981039346656037;
+            for (key) |b| h = (h ^ b) *% 1099511628211;
+            return @intCast(h & (8192 - 1));
+        }
+
+        pub fn find(self: *const Index, packet: Packet, id: []const u8) ?Program {
+            var pos = hashKey(id);
+            while (true) : (pos = (pos + 1) & (8192 - 1)) {
+                const slot = self.slots[pos];
+                if (slot == empty) return null;
+                if (std.mem.eql(u8, packet.programs[slot].id, id)) return packet.programs[slot];
+            }
+        }
+    };
+
+    pub fn validateIndex(self: Packet) !Index {
         const thirteenth = std.mem.eql(u8, self.schema, "suikoden-actor-programs/13");
         const twelfth = std.mem.eql(u8, self.schema, "suikoden-actor-programs/12") or thirteenth;
         const eleventh = twelfth or std.mem.eql(u8, self.schema, "suikoden-actor-programs/11");
@@ -54,11 +75,22 @@ pub const Packet = struct {
         const ninth = tenth or std.mem.eql(u8, self.schema, "suikoden-actor-programs/9");
         const eighth = ninth or std.mem.eql(u8, self.schema, "suikoden-actor-programs/8");
         if ((!eighth and !std.mem.eql(u8, self.schema, "suikoden-actor-programs/7")) or self.programs.len == 0 or self.programs.len > 4096) return error.InvalidActorPrograms;
+        var index: Index = .{};
         for (self.programs, 0..) |program, i| {
             if (program.id.len == 0 or program.id.len > 128 or program.instructions.len == 0 or program.instructions.len > 512 or program.instructions[program.instructions.len - 1] != .halt) return error.InvalidActorPrograms;
-            for (self.programs[0..i]) |other| if (std.mem.eql(u8, program.id, other.id)) return error.InvalidActorPrograms;
-            for (program.instructions, 0..) |instruction, index| switch (instruction) {
-                .halt => if (index + 1 != program.instructions.len) return error.InvalidActorPrograms,
+            var pos = Index.hashKey(program.id);
+            while (true) : (pos = (pos + 1) & (8192 - 1)) {
+                const slot = index.slots[pos];
+                if (slot == Index.empty) {
+                    index.slots[pos] = @intCast(i);
+                    break;
+                }
+                if (std.mem.eql(u8, self.programs[slot].id, program.id)) return error.InvalidActorPrograms;
+            }
+        }
+        for (self.programs) |program| {
+            for (program.instructions, 0..) |instruction, idx| switch (instruction) {
+                .halt => if (idx + 1 != program.instructions.len) return error.InvalidActorPrograms,
                 .delay => |updates| if (updates > 32767) return error.InvalidActorPrograms,
                 .wait => |condition| if (condition == .highlight_clear and (!eighth or condition.highlight_clear.bits > 255)) return error.InvalidActorPrograms,
                 .command => |command| switch (command) {
@@ -75,13 +107,18 @@ pub const Packet = struct {
                     },
                     .child => |child| {
                         if (child.resource.len == 0 or child.resource.len > 128) return error.InvalidActorPrograms;
-                        if (self.find(child.program) == null) return error.MissingActorChildProgram;
+                        if (index.find(self, child.program) == null) return error.MissingActorChildProgram;
                     },
                     .effect => |effect| if (effect.id.len == 0 or effect.id.len > 128) return error.InvalidActorPrograms,
                     else => {},
                 },
             };
         }
+        return index;
+    }
+
+    pub fn validate(self: Packet) !void {
+        _ = try self.validateIndex();
     }
     pub fn find(self: Packet, id: []const u8) ?Program {
         for (self.programs) |program| if (std.mem.eql(u8, program.id, id)) return program;

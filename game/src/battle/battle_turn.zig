@@ -103,15 +103,15 @@ fn advanceActiveEffectMilestones(state: anytype, effect_tick: u32) void {
         if (effect_tick == timing.owner_release_tick) state.active.?.owner_released = true;
     }
     if (state.active.?.protector != null) {
-        if (effect_tick == state.protectorReleaseTick(state.active.?)) {
+        if (effect_tick == state.protectorReleaseTick(&state.active.?)) {
             state.active.?.protector_released = true;
             const guard = state.active.?.protector.?;
             if (state.hp(guard) == 0) {
                 state.active.?.protector_down = state.commitPartyKnockout(guard);
             }
         }
-        if (effect_tick == state.wardReturnTick(state.active.?) and state.revivalAllowsWard(state.active.?.protector.?)) state.active.?.ward_returning = true;
-        if (effect_tick == state.wardReturnTick(state.active.?) + state.content.protection.?.ward_return_duration) state.active.?.ward_released = true;
+        if (effect_tick == state.wardReturnTick(&state.active.?) and state.revivalAllowsWard(state.active.?.protector.?)) state.active.?.ward_returning = true;
+        if (effect_tick == state.wardReturnTick(&state.active.?) + state.content.protection.?.ward_return_duration) state.active.?.ward_released = true;
     }
 }
 
@@ -201,7 +201,7 @@ fn finishActiveAction(state: anytype) void {
     if (state.active.?.kind == .unite and state.active.?.unite_boundary) {
         if (state.uniteHandoffTick() != null) state.handoffUnite() else state.finishUnite();
     } else if (state.active.?.kind == .unite) {
-        const effect = state.active.?;
+        const effect = &state.active.?;
         const recovery = state.uniteDefinition(effect.actor).?.recovery_rounds;
         if (recovery > 0) {
             if (!state.statusImmune(effect.actor)) state.unbalanced[effect.actor] = recovery + 1;
@@ -212,19 +212,21 @@ fn finishActiveAction(state: anytype) void {
         if (state.integration != null) _ = state.roll();
         state.unbalanced[state.active.?.actor] = state.active.?.recovery_rounds + 1;
     }
-    const previous = state.active.?;
-    if (state.followupTarget(previous)) |target| {
-        state.beginAttack(previous.actor, target, false, previous.target);
+    const prev_actor = state.active.?.actor;
+    const prev_target = state.active.?.target;
+    const prev_damage_at_impact = state.active.?.damage_at_impact;
+    if (state.followupTarget(&state.active.?)) |target| {
+        state.beginAttack(prev_actor, target, false, prev_target);
         if (state.coordinator) |clock| {
             if (state.active) |*effect| effect.started_at = clock.elapsed;
             state.action_ticks = clock.elapsed;
         } else state.action_ticks = 0;
         return;
     }
-    if (previous.damage_at_impact and state.enemy(previous.actor - state.partyCount()).action_policy == .roc) state.roc_idle_at = state.presentation_tick;
+    if (prev_damage_at_impact and state.enemy(prev_actor - state.partyCount()).action_policy == .roc) state.roc_idle_at = state.presentation_tick;
     state.active = null;
     if (state.coordinator) |*clock| {
-        if (clock.current_actor == previous.actor) clock.completed = true;
+        if (clock.current_actor == prev_actor) clock.completed = true;
         return;
     }
     _ = state.advanceBattleCompletion(.after_action);

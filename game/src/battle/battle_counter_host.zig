@@ -138,16 +138,16 @@ fn beginReaction(self: *State, attacker: usize, defender: usize, kind: battle.co
     const responder = if (kind.ordinary()) null else packet.defenderFor(defender_id, kind) orelse return error.MissingCounterProgram;
     for ([_][]const u8{ origin.attack_program, origin.return_program }) |program| {
         try packet.validateProgram(program, attacker_resource);
-        if (self.content.presentation_ready) try art.checkProgramArt(self.*, packet, attacker_resource, program, 0, 0, false);
+        if (self.content.presentation_ready) try art.checkProgramArt(self, packet, attacker_resource, program, 0, 0, false);
     }
     if (kind == .projectile) {
         const child = packet.meleeEnemy(attacker_id).?.projectile.?;
         try packet.validateProgram(child.child_program, attacker_resource);
-        if (self.content.presentation_ready) try art.checkProgramArt(self.*, packet, attacker_resource, child.child_program, child.animation, 0, true);
+        if (self.content.presentation_ready) try art.checkProgramArt(self, packet, attacker_resource, child.child_program, child.animation, 0, true);
     }
     if (packet.cooperation) |binding| if (std.mem.eql(u8, binding.id, attacker_id)) {
         try packet.validateProgram(binding.fallback_program, attacker_resource);
-        if (self.content.presentation_ready) try art.checkProgramArt(self.*, packet, attacker_resource, binding.fallback_program, 0, 0, false);
+        if (self.content.presentation_ready) try art.checkProgramArt(self, packet, attacker_resource, binding.fallback_program, 0, 0, false);
     };
     if (guard) |index| {
         const cover = packet.cover orelse return error.MissingCounterProgram;
@@ -155,21 +155,21 @@ fn beginReaction(self: *State, attacker: usize, defender: usize, kind: battle.co
         const melee = packet.meleeEnemy(attacker_id) orelse return error.MissingCounterProgram;
         for ([_][]const u8{ cover.guard_program, melee.hurt_program }) |program| {
             try packet.validateProgram(program, resource);
-            if (self.content.presentation_ready) try art.checkProgramArt(self.*, packet, resource, program, 0, 0, false);
+            if (self.content.presentation_ready) try art.checkProgramArt(self, packet, resource, program, 0, 0, false);
         }
         for ([_][]const u8{ cover.ward_program, cover.return_program }) |program| {
             try packet.validateProgram(program, defender_resource);
-            if (self.content.presentation_ready) try art.checkProgramArt(self.*, packet, defender_resource, program, 0, 0, false);
+            if (self.content.presentation_ready) try art.checkProgramArt(self, packet, defender_resource, program, 0, 0, false);
         }
     } else if (kind.party()) {
         const ranged = packet.partyAttacker(attacker_id, kind) orelse return error.MissingCounterProgram;
         const hurt = if (critical) ranged.critical_hurt_program orelse ranged.hurt_program else ranged.hurt_program;
         try packet.validateProgram(hurt, defender_resource);
-        if (self.content.presentation_ready) try art.checkProgramArt(self.*, packet, defender_resource, hurt, 0, 0, false);
+        if (self.content.presentation_ready) try art.checkProgramArt(self, packet, defender_resource, hurt, 0, 0, false);
         if (kind.miss()) {
             const reaction = packet.rangedDodge(defender_id) orelse return error.MissingCounterProgram;
             try packet.validateProgram(reaction.response_program, defender_resource);
-            if (self.content.presentation_ready) try art.checkProgramArt(self.*, packet, defender_resource, reaction.response_program, 0, 0, false);
+            if (self.content.presentation_ready) try art.checkProgramArt(self, packet, defender_resource, reaction.response_program, 0, 0, false);
         }
     } else if (kind.ordinary()) {
         const reaction = packet.partyReaction(defender_id) orelse return error.MissingCounterProgram;
@@ -177,14 +177,14 @@ fn beginReaction(self: *State, attacker: usize, defender: usize, kind: battle.co
         const hurt = if (kind == .special) (melee.special orelse return error.MissingCounterProgram).hurt_program else melee.hurt_program;
         for ([_][]const u8{ reaction.response_program, hurt }) |program| {
             try packet.validateProgram(program, defender_resource);
-            if (self.content.presentation_ready) try art.checkProgramArt(self.*, packet, defender_resource, program, 0, 0, false);
+            if (self.content.presentation_ready) try art.checkProgramArt(self, packet, defender_resource, program, 0, 0, false);
         }
     } else {
         try packet.validateProgram(responder.?.hurt_program, attacker_resource);
-        if (self.content.presentation_ready) try art.checkProgramArt(self.*, packet, attacker_resource, responder.?.hurt_program, 0, 0, false);
+        if (self.content.presentation_ready) try art.checkProgramArt(self, packet, attacker_resource, responder.?.hurt_program, 0, 0, false);
         for ([_][]const u8{ responder.?.response_program, responder.?.strike_program }) |program| {
             try packet.validateProgram(program, defender_resource);
-            if (self.content.presentation_ready) try art.checkProgramArt(self.*, packet, defender_resource, program, 0, 0, false);
+            if (self.content.presentation_ready) try art.checkProgramArt(self, packet, defender_resource, program, 0, 0, false);
         }
     }
     const victim = guard orelse if (kind.ordinary()) defender else attacker;
@@ -195,7 +195,7 @@ fn beginReaction(self: *State, attacker: usize, defender: usize, kind: battle.co
     const source_projectile = self.hasSourceRabbit(attacker) or (kind.ordinary() and attacker >= self.partyCount() and self.enemy(attacker - self.partyCount()).action_policy == .source_projectile);
     self.unite_vm.counter_actions[leader] = .{ .kind = kind, .attacker = @intCast(attacker), .defender = @intCast(defender), .guard = if (guard) |index| @intCast(index) else null, .critical = critical, .start_at = self.camera_ticks +% @intFromBool(!source_projectile) };
     // The actor playback runs independently of another owner's primary effect.
-    if (self.active) |effect| {
+    if (self.active) |*effect| {
         if (!effect.counter_attack and effect.actor != attacker) return;
     }
     self.active = .{ .actor = attacker, .target = defender, .kind = if (kind.miss() or !kind.ordinary()) .miss else .attack, .critical = critical, .enemy_special = kind == .special, .counter_attack = true };
@@ -280,7 +280,7 @@ pub fn advanceCoverActor(self: *State, actor: usize) void {
         if (current.highlights & 8 != 0) return;
         if (self.revivalAge(actor)) |age| {
             if (age < self.rules.automatic_revival.?.release_delay) current.highlights |= 1 else current.highlights &= ~@as(u8, 1);
-        } else if (self.hp(actor) == 0 and self.knockout_pending[actor] and battle.revival.hasBuddha(self.*, actor)) {
+        } else if (self.hp(actor) == 0 and self.knockout_pending[actor] and battle.revival.hasBuddha(self, actor)) {
             if (!self.commitPartyKnockout(actor)) current.highlights |= 1;
         }
         return;
@@ -299,10 +299,13 @@ pub fn beginStrongArmCooperation(self: *State, actor: usize) !void {
     return error.MissingCounterProgram;
 }
 pub fn advanceStrongArmActor(self: *State, actor: usize, runtime: *host.Runtime) !void {
-    const packet = self.unite_actors.?.counterPacket() orelse return;
-    const binding = packet.cooperation orelse return;
+    const bundle = self.unite_actors orelse return;
+    const bindings = bundle.counter orelse return;
+    if (bindings.cooperation == null) return;
     for (&self.unite_vm.counter_actions, 0..) |*maybe, leader| if (maybe.*) |*playback| {
         if (playback.attacker != actor or playback.action == null) continue;
+        const packet = bundle.counterPacket().?;
+        const binding = packet.cooperation.?;
         var candidate: ?u8 = null;
         if (playback.cooperation.active and runtime.actors[actor].shared_value == 0) {
             for (self.partyCount()..self.partyCount() + self.enemyCount()) |other| {
@@ -317,7 +320,7 @@ pub fn advanceStrongArmActor(self: *State, actor: usize, runtime: *host.Runtime)
                 inline for (.{ "approach_program", "lift_program", "launch_program" }) |name| {
                     const program = @field(binding, name);
                     try packet.validateProgram(program, resource);
-                    if (self.content.presentation_ready) try art.checkProgramArt(self.*, packet, resource, program, 0, 0, false);
+                    if (self.content.presentation_ready) try art.checkProgramArt(self, packet, resource, program, 0, 0, false);
                 }
                 const position = layout.worldPosition(self, other).toQ12Rounded();
                 const resource_index = for (self.unite_actors.?.animations.resources, 0..) |value, index| {
@@ -346,7 +349,7 @@ pub fn releaseProjectileTurn(self: *State, actor: usize, runtime: *host.Runtime)
         if (playback.kind != .projectile and self.enemy(actor - self.partyCount()).action_policy != .source_projectile) continue;
         if (playback.kind != .projectile and clock == null) return;
         if (clock) |value| value.completed = true;
-        if (self.active) |effect| if (effect.counter_attack and effect.actor == actor) {
+        if (self.active) |*effect| if (effect.counter_attack and effect.actor == actor) {
             self.active = null;
         };
         return;
@@ -356,7 +359,7 @@ pub fn finishCounterController(self: *State, leader: usize) void {
     const playback = &self.unite_vm.counter_actions[leader].?;
     if (playback.controller_done) return;
     playback.controller_done = true;
-    if (self.active) |effect| if (effect.counter_attack and effect.actor == playback.attacker) {
+    if (self.active) |*effect| if (effect.counter_attack and effect.actor == playback.attacker) {
         self.active = null;
     };
     if (self.coordinator) |*clock| if (clock.current_actor == playback.attacker) {
@@ -375,7 +378,7 @@ pub fn repeatCounter(self: *State, leader: usize, runtime: *host.Runtime) !bool 
     const playback = self.unite_vm.counter_actions[leader].?;
     if (playback.kind != .parry and !playback.kind.party()) return false;
     const target = self.nextDoubleBeatTarget(playback.attacker, playback.defender - self.partyCount()) orelse return false;
-    if (self.active) |effect| if (!effect.counter_attack and effect.actor != playback.attacker) return true;
+    if (self.active) |*effect| if (!effect.counter_attack and effect.actor != playback.attacker) return true;
     if (self.coordinatorLocked(target + self.partyCount()) or self.unite_vm.ownsActor(target + self.partyCount())) {
         // The common return callback retries the selected busy target before accuracy or latch changes.
         return true;

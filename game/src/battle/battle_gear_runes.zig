@@ -12,7 +12,7 @@ const Member = types_mod.Member;
 const Frame = types_mod.Frame;
 const Input = types_mod.Input;
 
-pub fn headEquipment(self: State) [6]?usize {
+pub fn headEquipment(self: *const State) [6]?usize {
     var result: [6]?usize = @splat(null);
     for (0..self.partyCount()) |i| result[i] = self.characterAt(i).loadout.head;
     return result;
@@ -45,7 +45,7 @@ pub fn rune(self: *const State, member: usize) ?systems.Rune {
     };
     return result;
 }
-pub fn checkRuneAttachment(self: State, member: usize, owner: usize, slot: usize) !usize {
+pub fn checkRuneAttachment(self: *const State, member: usize, owner: usize, slot: usize) !usize {
     if (member >= self.partyCount() or owner >= self.partyCount()) return error.InvalidRune;
     const rules = self.content.characterRules();
     try rules.checkRuneTarget(self.ownedMember(member));

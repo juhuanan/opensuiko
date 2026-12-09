@@ -50,6 +50,22 @@ fn cachedItems(allocator: std.mem.Allocator) !field.items.ParsedRules {
     return .{ .arena = arena, .value = State.cached.?.value };
 }
 
+pub fn loadItems(allocator: std.mem.Allocator) !field.items.ParsedRules {
+    return cachedItems(allocator);
+}
+
+pub fn loadBattle(comptime file: []const u8, allocator: std.mem.Allocator) !battle.ParsedContent {
+    return cachedLoad(battle.load, "fixtures/" ++ file, allocator);
+}
+
+pub fn loadCounter(comptime file: []const u8, allocator: std.mem.Allocator) !@typeInfo(@typeInfo(@TypeOf(battle.counter.load)).@"fn".return_type.?).error_union.payload {
+    return cachedLoad(battle.counter.load, "fixtures/" ++ file, allocator);
+}
+
+pub fn loadWorldArt(comptime file: []const u8, allocator: std.mem.Allocator) !battle.world_art.ParsedData {
+    return cachedLoad(battle.world_art.load, "fixtures/" ++ file, allocator);
+}
+
 pub fn loadSpellScenesAlloc(allocator: std.mem.Allocator) !battle.spell_scene.ParsedPacket {
     return cachedLoad(battle.spell_scene.load, "fixtures/spell_scene_library.zon", allocator);
 }
@@ -64,6 +80,36 @@ pub fn loadParrySpellScenesAlloc(allocator: std.mem.Allocator) !battle.spell_sce
 
 pub fn loadParrySpellScenes() !battle.spell_scene.ParsedPacket {
     return loadParrySpellScenesAlloc(std.testing.allocator);
+}
+
+/// Attach an already-validated cached spell-scene packet without re-running the
+/// 14 MB mesh validation pass on every iteration of a test loop.
+pub fn attachCachedSpellScenes(combat: *battle.State, packet: *const battle.spell_scene.Packet) !void {
+    const State = struct {
+        var validated_entries: [4]?[*]const battle.spell_scene.Entry = @splat(null);
+        var validated_spells: [4]?[*]const battle.spell_scene.Spell = @splat(null);
+        var validated_unites: [4]?[*]const battle.spell_scene.Spell = @splat(null);
+        var validated_len: usize = 0;
+    };
+    const known = for (0..State.validated_len) |i| {
+        if (State.validated_entries[i] == packet.entries.ptr and
+            State.validated_spells[i] == packet.spells.ptr and
+            State.validated_unites[i] == packet.unite_scenes.ptr) break true;
+    } else false;
+    if (!known) {
+        try combat.attachSpellScenes(packet);
+        if (State.validated_len < State.validated_entries.len) {
+            State.validated_entries[State.validated_len] = packet.entries.ptr;
+            State.validated_spells[State.validated_len] = packet.spells.ptr;
+            State.validated_unites[State.validated_len] = packet.unite_scenes.ptr;
+            State.validated_len += 1;
+        }
+        return;
+    }
+    if (combat.content.systems) |systems_data| for (packet.spells) |scene| if (scene.program) |program| {
+        for (systems_data.spells) |spell| if (std.mem.eql(u8, spell.id, scene.id) and spell.group != program.group) return error.InvalidSpellSceneBinding;
+    };
+    combat.spell_scenes = packet;
 }
 
 pub fn loadUnitesBattleAlloc(allocator: std.mem.Allocator) !battle.ParsedContent {
@@ -109,12 +155,32 @@ pub fn legacyEnemyBindings(arena: std.mem.Allocator, original: battle.actor_host
 }
 
 pub fn loadJourneyScenes(arena: std.mem.Allocator) !battle.spell_scene.Packet {
-    const base = try loadSpellScenesAlloc(arena);
-    return journeyScenes(arena, base.value);
+    _ = arena;
+    const State = struct {
+        var cached: ?battle.spell_scene.Packet = null;
+    };
+    if (State.cached == null) {
+        const base = try loadSpellScenesAlloc(std.heap.page_allocator);
+        State.cached = try journeyScenesUncached(std.heap.page_allocator, base.value);
+    }
+    return State.cached.?;
 }
 
 /// Source-exported journey changes over the shared spell fixture, without duplicating its cast programs.
 pub fn journeyScenes(alloc: std.mem.Allocator, base: battle.spell_scene.Packet) !battle.spell_scene.Packet {
+    const canonical = try loadSpellScenesAlloc(std.heap.page_allocator);
+    if (base.entries.ptr == canonical.value.entries.ptr and
+        base.pieces.ptr == canonical.value.pieces.ptr and
+        base.spells.ptr == canonical.value.spells.ptr and
+        base.hurt_poses.ptr == canonical.value.hurt_poses.ptr and
+        base.status_anchors.ptr == canonical.value.status_anchors.ptr)
+    {
+        return loadJourneyScenes(alloc);
+    }
+    return journeyScenesUncached(alloc, base);
+}
+
+fn journeyScenesUncached(alloc: std.mem.Allocator, base: battle.spell_scene.Packet) !battle.spell_scene.Packet {
     const Patch = struct {
         schema: []const u8,
         entries: @TypeOf(base.entries),
@@ -205,7 +271,7 @@ pub const EnemyFixtures = struct {
             .content = (try loadUnitesBattleAlloc(alloc)).value,
             .actors = try journeyActors(alloc),
             .scenes = try loadJourneyScenes(alloc),
-            .items = (try field.items.load(alloc, field.items.zon)).value,
+            .items = (try loadItems(alloc)).value,
         };
     }
 
@@ -218,7 +284,7 @@ pub const EnemyFixtures = struct {
         try startEncounter(state, id);
         if (art == .attached) {
             try state.attachUniteActors(&self.actors);
-            try state.attachSpellScenes(&self.scenes);
+            try attachCachedSpellScenes(state, &self.scenes);
         }
         return .{ .state = state, .members = members };
     }
@@ -326,7 +392,7 @@ pub const JourneyBattle = struct {
     pub fn start(self: *const JourneyBattle, content: battle.Content, members: *[6]battle.Member, seed: u64) !battle.State {
         var combat = try battle.State.init(content, self.items.value, members, seed);
         try combat.attachUniteActors(&self.actors.value);
-        try combat.attachSpellScenes(&self.scenes.value);
+        try attachCachedSpellScenes(&combat, &self.scenes.value);
         return combat;
     }
 
@@ -367,7 +433,9 @@ pub const ActorFixture = struct {
     }
 
     pub fn start(self: *const ActorFixture, content: battle.Content, members: *[6]battle.Member, seed: u64) !battle.State {
-        return self.startScenes(content, members, seed, &self.scenes.value);
+        var combat = try self.startActors(content, members, seed);
+        try attachCachedSpellScenes(&combat, &self.scenes.value);
+        return combat;
     }
 
     /// Start a battle with the actor library attached but no spell scenes.

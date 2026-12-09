@@ -117,17 +117,29 @@ pub const WorldProjection = union(enum) {
 };
 
 pub fn worldProjection(state: *const battle.State) WorldProjection {
-    if (state.content.world_art != null) return .{ .world = sceneArt(state.*).camera };
+    if (state.content.world_art != null) return .{ .world = sceneArtPtr(state).camera };
     return .{ .standard = selectCamera(state, true) };
 }
 
+pub fn worldPointPtr(state: *const battle.State, world: battle.Position) presentation.ScreenPoint {
+    return worldProjection(state).point(world);
+}
+
 pub fn worldPoint(state: battle.State, world: battle.Position) presentation.ScreenPoint {
-    return worldProjection(&state).point(world);
+    return worldPointPtr(&state, world);
+}
+
+pub fn positionPtr(state: *const battle.State, index: usize) presentation.ScreenPoint {
+    const world = worldPosition(state, index);
+    return worldPointPtr(state, world);
 }
 
 pub fn position(state: battle.State, index: usize) presentation.ScreenPoint {
-    const world = worldPosition(&state, index);
-    return worldPoint(state, world);
+    return positionPtr(&state, index);
+}
+
+pub fn currentCameraPtr(state: *const battle.State) camera.Block {
+    return selectCamera(state, true);
 }
 
 pub fn currentCamera(state: battle.State) camera.Block {
@@ -165,7 +177,7 @@ fn actionCamera(state: *const battle.State, include_pulse: bool) camera.Block {
             battle.spell_scene.cameraAt(program, update, instance.initial_camera);
     }
     const base = if (state.actor_camera) |controller| controller.sample() else state.source_camera_hold orelse camera.formation_view;
-    const effect = state.active orelse return base;
+    const effect = if (state.active) |*value| value else return base;
     // Older Unite scenes without camera scripts use their party close-up.
     if (effect.kind == .unite and state.content.world_art == null and state.actor_camera == null and !state.hasLiveUniteActors()) {
         return camera.mix(base, camera.attack_party, camera.actionEnvelope(state.effectTicks(), state.actionDuration(), 12, 12));
@@ -193,13 +205,17 @@ pub fn sceneCamera(state: *const battle.State) presentation.Camera {
 }
 
 // Share camera selection between native drawing, headless composition and overlays.
-pub fn sceneArt(state: battle.State) battle.world_art.Data {
+pub fn sceneArtPtr(state: *const battle.State) battle.world_art.Data {
     var data = state.content.world_art.?;
-    if (battlefield(&state)) |entry| data.scenery = entry.scenery;
-    const block = selectCamera(&state, true);
-    data.camera = sceneCamera(&state);
+    if (battlefield(state)) |entry| data.scenery = entry.scenery;
+    const block = selectCamera(state, true);
+    data.camera = sceneCamera(state);
     data.sprite_scale = camera.scaleBlock(block) * 2;
     return data;
+}
+
+pub fn sceneArt(state: battle.State) battle.world_art.Data {
+    return sceneArtPtr(&state);
 }
 
 pub const ItemAnimation = struct { clip: enum { idle, prepare, hold, recover }, elapsed: u32 };
@@ -231,13 +247,17 @@ pub fn itemFrame(state: *const battle.State, index: usize) ?battle.Frame {
 }
 
 pub fn actorLayout(state: battle.State, index: usize) battle.ActorLayout {
+    return actorLayoutPtr(&state, index);
+}
+
+pub fn actorLayoutPtr(state: *const battle.State, index: usize) battle.ActorLayout {
     if (state.content.world_art != null) {
-        const actor = battle.world_art.actorLayout(sceneArt(state), state, index);
+        const actor = battle.world_art.actorLayout(sceneArtPtr(state), state.*, index);
         return actor;
     }
     const profile = if (index < state.partyCount()) state.partyProfile(index) else state.enemy(index - state.partyCount());
-    var point = position(state, index);
-    const scale = std.math.clamp(camera.scaleBlock(selectCamera(&state, true)) * 2, 0.5, 8);
+    var point = positionPtr(state, index);
+    const scale = std.math.clamp(camera.scaleBlock(selectCamera(state, true)) * 2, 0.5, 8);
     var sprite = profile.sprite;
     const anchors = if (state.spell_scenes) |packet| packet.statusAnchors(profile.id) else null;
     var source_pose: ?u16 = if (anchors) |value| value.idle_pose else null;
@@ -250,7 +270,7 @@ pub fn actorLayout(state: battle.State, index: usize) battle.ActorLayout {
             animation_tick -= frame.ticks;
         }
     }
-    if (state.active) |effect| if (effect.actor == index and effect.kind == .cast and profile.cast.len > 0) {
+    if (state.active) |*effect| if (effect.actor == index and effect.kind == .cast and profile.cast.len > 0) {
         var total: u32 = 0;
         for (profile.cast) |frame| total += frame.ticks;
         const limit = if (state.hasSourceEffect() and state.effectTicks() < state.impactTick()) @min(total - 1, profile.cast_impact -| 1) else total - 1;
@@ -262,7 +282,7 @@ pub fn actorLayout(state: battle.State, index: usize) battle.ActorLayout {
             tick -= frame.ticks;
         }
     };
-    if (itemFrame(&state, index)) |frame| {
+    if (itemFrame(state, index)) |frame| {
         sprite = frame.pose;
         source_pose = frame.source_pose;
     }
@@ -274,10 +294,12 @@ pub fn actorLayout(state: battle.State, index: usize) battle.ActorLayout {
     const screen_offset = if (state.revivalAge(index) != null and profile.revival_art != null) [2]i8{ 0, 0 } else state.uniteScreenOffset(index);
     point.x += @as(f32, @floatFromInt(screen_offset[0])) * scale;
     point.y += @as(f32, @floatFromInt(screen_offset[1])) * scale;
-    applySpellReaction(state, index, &point, &sprite);
-    if (state.spellReaction(index)) |response| if (response.entry != null) {
-        source_pose = if (anchors) |value| (if (response.animation == 0) value.idle_pose else value.hurt_pose) else null;
-    };
+    if (state.spellReaction(index)) |reaction| {
+        applySpellReactionSample(state, reaction, &point, &sprite);
+        if (reaction.entry != null) {
+            source_pose = if (anchors) |value| (if (reaction.animation == 0) value.idle_pose else value.hurt_pose) else null;
+        }
+    }
     const enemy_magic_reaction = if (index < state.unite_vm.scripted_actors.len) if (state.unite_vm.scripted_actors[index]) |binding| binding.family == .enemy_magic and scripted_pose != null else false else false;
     if (index < state.partyCount() and state.hp(index) == 0 and !state.knockout_pending[index] and !enemy_magic_reaction) if (profile.revival_art) |art| {
         sprite = art.down.frames[0].pose;
@@ -331,20 +353,20 @@ pub fn itemParticles(state: *const battle.State, member: usize) ?ItemParticleFra
         @memcpy(offsets[0..count], &art.medicine_particles[age]);
     }
     if (count == 0) return null;
-    const scale = camera.scaleBlock(currentCamera(state.*)) * 2;
+    const scale = camera.scaleBlock(currentCameraPtr(state)) * 2;
     var result = ItemParticleFrame{ .count = count };
     for (offsets[0..count], result.quads[0..count]) |offset, *quad| {
         const world: battle.Position = .{ .x = origin.x + offset.x, .y = origin.y + offset.y, .z = origin.z + offset.z };
-        quad.* = .{ .position = world, .point = worldPoint(state.*, world), .sprite = sprite, .scale = scale, .light = tint };
+        quad.* = .{ .position = world, .point = worldPointPtr(state, world), .sprite = sprite, .scale = scale, .light = tint };
     }
     return result;
 }
 pub fn revivalParticles(state: battle.State, member: usize) ?[4]RevivalQuad {
-    const positions = battle.revival.revivalParticlePositions(state, member) orelse return null;
+    const positions = battle.revival.revivalParticlePositions(&state, member) orelse return null;
     const sprite = if (state.content.world_art) |art| art.actors[member].poses[art.actors[member].animations[3][0].pose] else (state.partyProfile(member).revival_art orelse return null).down.frames[0].pose;
     var quads: [4]RevivalQuad = undefined;
-    const scale = camera.scaleBlock(currentCamera(state)) * 2;
-    for (&quads, positions) |*quad, world| quad.* = .{ .position = world, .point = worldPoint(state, world), .sprite = sprite, .scale = scale, .light = state.rules.automatic_revival.?.particle_tint };
+    const scale = camera.scaleBlock(currentCameraPtr(&state)) * 2;
+    for (&quads, positions) |*quad, world| quad.* = .{ .position = world, .point = worldPointPtr(&state, world), .sprite = sprite, .scale = scale, .light = state.rules.automatic_revival.?.particle_tint };
     return quads;
 }
 pub fn uniteTrail(state: battle.State, member: usize) ?[8]TrailQuad {
@@ -359,12 +381,12 @@ pub fn uniteTrail(state: battle.State, member: usize) ?[8]TrailQuad {
         };
         const trail = actor.blue_trail orelse return null;
         if (!trail.visible or actor.retired) return null;
-        const poses = findTrail(state, actor.resource.?.id, trail.pose, actor.graphic_record) orelse return null;
+        const poses = findTrail(&state, actor.resource.?.id, trail.pose, actor.graphic_record) orelse return null;
         var result: [8]TrailQuad = undefined;
         for (&result, 0..) |*quad, ordinal| {
             const age: u3 = @intCast(7 - ordinal);
             const sample = trail.newest(age);
-            quad.* = .{ .point = .{ .x = sample.position[0], .y = sample.position[1], .depth = trail.depth }, .sprite = poses[age], .scale = camera.scaleBlock(currentCamera(state)) * 2 };
+            quad.* = .{ .point = .{ .x = sample.position[0], .y = sample.position[1], .depth = trail.depth }, .sprite = poses[age], .scale = camera.scaleBlock(currentCameraPtr(&state)) * 2 };
         }
         return result;
     }
@@ -378,7 +400,7 @@ pub fn uniteTrail(state: battle.State, member: usize) ?[8]TrailQuad {
         break :live ((state.uniteTrack(member) orelse return null).trail orelse return null).poses;
     } else ((state.uniteTrack(member) orelse return null).trail orelse return null).poses;
     const ring = state.unite_trails[member];
-    const scale = actorLayout(state, member).scale;
+    const scale = actorLayoutPtr(&state, member).scale;
     var result: [8]TrailQuad = undefined;
     for (&result, 0..) |*quad, index| {
         const age = 7 - index;
@@ -387,20 +409,24 @@ pub fn uniteTrail(state: battle.State, member: usize) ?[8]TrailQuad {
     }
     return result;
 }
-fn findTrail(state: battle.State, resource: []const u8, frozen_pose: u16, record: ?u8) ?[8]battle.Pose {
+fn findTrail(state: *const battle.State, resource: []const u8, frozen_pose: u16, record: ?u8) ?[8]battle.Pose {
     return (state.content.uniteGraphicPose(resource, frozen_pose, record) orelse return null).trail;
 }
 
-pub fn shadowLayout(state: battle.State, index: usize) presentation.Shadow {
-    const home = homePosition(&state, index);
-    const actor = worldPosition(&state, index);
+pub fn shadowLayoutPtr(state: *const battle.State, index: usize) presentation.Shadow {
+    const home = homePosition(state, index);
+    const actor = worldPosition(state, index);
     const ground = battle.Position{ .x = actor.x, .y = actor.y, .z = home.z };
-    const point = worldPoint(state, ground);
-    const home_point = worldPoint(state, home);
-    const base_scale = camera.scaleBlock(currentCamera(state)) * 2;
+    const point = worldPointPtr(state, ground);
+    const home_point = worldPointPtr(state, home);
+    const base_scale = camera.scaleBlock(currentCameraPtr(state)) * 2;
     const depth_ratio = if (point.depth > 1) std.math.clamp(home_point.depth / point.depth, 0.25, 4) else 1;
     const scale = base_scale * depth_ratio;
     return .{ .point = point, .radius_x = 12 * scale, .radius_y = 5 * scale };
+}
+
+pub fn shadowLayout(state: battle.State, index: usize) presentation.Shadow {
+    return shadowLayoutPtr(&state, index);
 }
 
 pub const Bounds = struct {
@@ -427,26 +453,26 @@ pub fn bounds(state: battle.State) Bounds {
         sample.action_ticks = @intCast(tick);
         for (0..sample.partyCount() + sample.enemyCount()) |index| {
             if (index < sample.partyCount() and sample.departed[index]) continue;
-            const actor = actorLayout(sample, index);
+            const actor = actorLayoutPtr(&sample, index);
             const x = actor.point.x;
             const y = actor.point.y;
             const left = x - @as(f32, @floatFromInt(actor.sprite.anchor_x)) * actor.scale;
             const top = y - @as(f32, @floatFromInt(actor.sprite.anchor_y)) * actor.scale;
             result.include(@min(left - 24, x - 42), @min(top - 46, y - 116), @max(left + @as(f32, @floatFromInt(actor.sprite.rect.w)) * actor.scale, x + 108), @max(top + @as(f32, @floatFromInt(actor.sprite.rect.h)) * actor.scale, y + 12));
             if (index < sample.partyCount()) {
-                const shadow = shadowLayout(sample, index);
+                const shadow = shadowLayoutPtr(&sample, index);
                 result.include(shadow.point.x - shadow.radius_x, shadow.point.y - shadow.radius_y, shadow.point.x + shadow.radius_x, shadow.point.y + shadow.radius_y);
             }
         }
     }
-    if (state.active) |effect| if (effect.kind == .cast) {
+    if (state.active) |*effect| if (effect.kind == .cast) {
         const spell = state.content.systems.?.spells[effect.spell];
-        const caster = position(state, effect.actor);
+        const caster = positionPtr(&state, effect.actor);
         result.include(caster.x - 40, caster.y - 100, caster.x + 40, caster.y + 16);
         const first = if (spell.group) (if (spell.allies) @as(usize, 0) else state.partyCount()) else effect.target;
         const end = if (spell.group) first + (if (spell.allies) state.partyCount() else state.enemyCount()) else first + 1;
         for (first..end) |target| {
-            const at = position(state, target);
+            const at = positionPtr(&state, target);
             // Includes the current authored travel trail and expanding impact ring.
             result.include(at.x - 60, at.y - 140, at.x + 64, at.y + 36);
         }
@@ -470,9 +496,8 @@ pub fn framing(state: battle.State) Framing {
     return .{};
 }
 
-pub fn applySpellReaction(state: battle.State, index: usize, point: *presentation.ScreenPoint, sprite: *battle.Pose) void {
-    const reaction = state.spellReaction(index) orelse return;
-    const block = currentCamera(state);
+fn applySpellReactionSample(state: *const battle.State, reaction: battle.spell_scene.ReactionSample, point: *presentation.ScreenPoint, sprite: *battle.Pose) void {
+    const block = currentCameraPtr(state);
     const dx = @divTrunc(@as(i32, reaction.offset[0]) * @divTrunc(block.scale[0] << 10, block.translation[2]), 4096);
     const dy = @divTrunc(@as(i32, reaction.offset[1]) * @divTrunc(block.scale[1] << 10, block.translation[2]), 4096);
     point.x += @as(f32, @floatFromInt(dx)) * 2;
@@ -484,18 +509,26 @@ pub fn applySpellReaction(state: battle.State, index: usize, point: *presentatio
     if (reaction.flip_y) sprite.anchor_y = @intCast(sprite.rect.h - sprite.anchor_y);
 }
 
+pub fn applySpellReaction(state: battle.State, index: usize, point: *presentation.ScreenPoint, sprite: *battle.Pose) void {
+    const reaction = state.spellReaction(index) orelse return;
+    applySpellReactionSample(&state, reaction, point, sprite);
+}
+
 pub const AuxiliaryQuad = struct { vertices: [4]presentation.ScreenPoint, sprite: battle.Pose, translucent: bool, depth: f32, effect: bool = false, color: [3]u8 = @splat(128), blend: battle.spell_scene.Blend = .@"opaque" };
 pub fn rotatedActorQuad(state: battle.State, index: usize, sprite: battle.Pose, point: presentation.ScreenPoint) ?AuxiliaryQuad {
     const angles = state.actor_node_angles[index];
     if (std.mem.eql(i16, &angles, &.{ 0, 0, 0 })) return null;
-    var block = currentCamera(state);
+    var block = currentCameraPtr(&state);
     for (&block.scale) |*value| value.* = @intCast(@divTrunc(@as(i64, value.*) * state.actor_sizes[index], 4096));
     return ordinaryRotatedNodeQuad(block, point, sprite, angles);
 }
 pub fn uniteAuxiliary(state: battle.State, index: usize) ?AuxiliaryQuad {
-    return uniteAuxiliaryPiece(state, index, 0);
+    return uniteAuxiliaryPiecePtr(&state, index, 0);
 }
 pub fn uniteAuxiliaryPiece(state: battle.State, index: usize, piece: usize) ?AuxiliaryQuad {
+    return uniteAuxiliaryPiecePtr(&state, index, piece);
+}
+pub fn uniteAuxiliaryPiecePtr(state: *const battle.State, index: usize, piece: usize) ?AuxiliaryQuad {
     if (piece != 0 and index >= state.unite_vm.auxiliary.len) return null;
     if (index >= mirage_copy_offset) return mirageCopy(state, index - mirage_copy_offset);
     if (index >= siren_note_offset) return sirenNote(state, index - siren_note_offset);
@@ -518,7 +551,7 @@ pub fn uniteAuxiliaryPiece(state: battle.State, index: usize, piece: usize) ?Aux
             const entry = packet.entries[clip.frames[actor.frame].entry];
             break :impact battle.Pose{ .rect = .{ .x = entry.x, .y = entry.y, .w = entry.w, .h = entry.h }, .anchor_x = @intCast(-entry.dx), .anchor_y = @intCast(-entry.dy) };
         } else (state.content.uniteGraphicPose(resource.id, actor.currentFrame().pose, actor.graphic_record) orelse return null).sprite;
-        var quad = ordinaryRotatedNodeQuad(currentCamera(state), auxiliaryPoint(state, actor), sprite, actor.draw_angles);
+        var quad = ordinaryRotatedNodeQuad(currentCameraPtr(state), auxiliaryPointPtr(state, actor), sprite, actor.draw_angles);
         quad.translucent = actor.translucent or resource.find(actor.animation).?.semitransparent;
         quad.effect = shared;
         quad.color = actor.color orelse @splat(128);
@@ -537,9 +570,9 @@ pub fn uniteAuxiliaryPiece(state: battle.State, index: usize, piece: usize) ?Aux
         };
         return null;
     };
-    const block = currentCamera(state);
+    const block = currentCameraPtr(state);
     const scale = camera.scaleBlock(block);
-    const anchor = auxiliaryPoint(state, actor);
+    const anchor = auxiliaryPointPtr(state, actor);
     const angles: [3]i32 = if (actor.record_flags & 4 != 0) .{ actor.draw_angles[0], actor.draw_angles[1], actor.draw_angles[2] } else .{ block.angles[0], block.angles[1], 360 };
     const qscale: i32 = @intFromFloat(@round(scale * 4096));
     const local = camera.Block{ .focus = .{ 0, 0, 0 }, .angles = angles, .translation = .{ 0, 0, 1024 }, .scale = @splat(qscale) };
@@ -552,12 +585,15 @@ pub fn uniteAuxiliaryPiece(state: battle.State, index: usize, piece: usize) ?Aux
     }
     return quad;
 }
-pub fn auxiliaryPoint(state: battle.State, actor: battle.actor_host.Actor) presentation.ScreenPoint {
-    var point = worldPoint(state, battle.Position.fromQ12Floor(actor.position_q12));
-    const scale = camera.scaleBlock(currentCamera(state)) * 2;
+pub fn auxiliaryPointPtr(state: *const battle.State, actor: battle.actor_host.Actor) presentation.ScreenPoint {
+    var point = worldPointPtr(state, battle.Position.fromQ12Floor(actor.position_q12));
+    const scale = camera.scaleBlock(currentCameraPtr(state)) * 2;
     point.x += @as(f32, @floatFromInt(actor.screen_offset[0])) * scale;
     point.y += @as(f32, @floatFromInt(actor.screen_offset[1])) * scale;
     return point;
+}
+pub fn auxiliaryPoint(state: battle.State, actor: battle.actor_host.Actor) presentation.ScreenPoint {
+    return auxiliaryPointPtr(&state, actor);
 }
 
 // Five controller-owned objects per member, outside the shared script actor pool.
@@ -567,7 +603,7 @@ pub const mirage_copy_offset = siren_note_offset + 6 * 16;
 pub const mirage_copy_capacity = 6 * battle.actor_host.MirageVisual.max_copies;
 pub const unite_graphic_capacity = mirage_copy_offset + mirage_copy_capacity;
 
-fn mirageCopy(state: battle.State, index: usize) ?AuxiliaryQuad {
+fn mirageCopy(state: *const battle.State, index: usize) ?AuxiliaryQuad {
     const stride = battle.actor_host.MirageVisual.max_copies;
     const enemy_index = index / stride;
     const copy_index = index % stride;
@@ -589,7 +625,7 @@ fn mirageCopy(state: battle.State, index: usize) ?AuxiliaryQuad {
     const spread_slot = @as(i32, @intCast(copy_index)) - @as(i32, visual.copies / 2);
     center[1] +%= spread_slot * visual.spread_step_q12 * worker.timer;
     const tint: u8 = @intCast(@as(u32, visual.modulation) * (worker.phase_updates - worker.timer) / worker.phase_updates);
-    const point = worldPoint(state, battle.Position.fromQ12Floor(center));
+    const point = worldPointPtr(state, battle.Position.fromQ12Floor(center));
     var sprite = (state.content.uniteGraphicPose(binding.id, visual.pose, null) orelse return null).sprite;
     const x, const y, const width, const height = visual.crop;
     sprite.rect.x += x;
@@ -598,7 +634,7 @@ fn mirageCopy(state: battle.State, index: usize) ?AuxiliaryQuad {
     sprite.rect.h = height;
     sprite.anchor_x -= x;
     sprite.anchor_y -= y;
-    const block = currentCamera(state);
+    const block = currentCameraPtr(state);
     const scale_x = @divTrunc(block.scale[0] << 10, block.translation[2]);
     const scale_y = @divTrunc(block.scale[1] << 10, block.translation[2]);
     const left = point.x + @as(f32, @floatFromInt(2 * @divTrunc(-@as(i32, sprite.anchor_x) * scale_x, 4096)));
@@ -619,7 +655,7 @@ fn mirageCopy(state: battle.State, index: usize) ?AuxiliaryQuad {
         },
     };
 }
-fn sirenNote(state: battle.State, index: usize) ?AuxiliaryQuad {
+fn sirenNote(state: *const battle.State, index: usize) ?AuxiliaryQuad {
     const enemy_index = index / 16;
     const note_index = index % 16;
     if (enemy_index >= state.enemyCount()) return null;
@@ -637,7 +673,7 @@ fn sirenNote(state: battle.State, index: usize) ?AuxiliaryQuad {
     const pose = waves.note_poses[note_index % 4];
     const sprite = (state.content.uniteGraphicPose("siren", pose, null) orelse return null).sprite;
     const world = battle.spell_scene.vectorTransform(waves.note_local, .{ 0, waves.angle_y, note.angle_z }, @splat(note.scale), .{ action.root[0], action.root[1], action.root[2] });
-    var block = currentCamera(state);
+    var block = currentCameraPtr(state);
     const projected = camera.projectScene(block, world, .{}) orelse return null;
     for (&block.scale) |*value| value.* = @intCast(@divTrunc(@as(i64, value.*) * waves.note_size, 4096));
     const point = presentation.ScreenPoint{ .x = projected.x * 2, .y = projected.y * 2, .depth = projected.depth };
@@ -645,7 +681,7 @@ fn sirenNote(state: battle.State, index: usize) ?AuxiliaryQuad {
     quad.translucent = true;
     return quad;
 }
-fn ivyPart(state: battle.State, index: usize) ?AuxiliaryQuad {
+fn ivyPart(state: *const battle.State, index: usize) ?AuxiliaryQuad {
     const actor_index = index / 18;
     const part_index = index % 18;
     if (actor_index >= state.unite_vm.actors.len) return null;
@@ -657,7 +693,7 @@ fn ivyPart(state: battle.State, index: usize) ?AuxiliaryQuad {
     const art = (packet.meleeEnemy(resource.id) orelse return null).vine_art orelse return null;
     const role = if (part_index < 12) art.strip else art.leaves[(part_index - 12) / 3];
     const sprite = (state.content.uniteGraphicPose(resource.id, role, actor.graphic_record) orelse return null).sprite;
-    const block = currentCamera(state);
+    const block = currentCameraPtr(state);
     var points: [13][3]i32 = undefined;
     for (vine.samples(), &points) |world, *point| {
         const projected = camera.projectScene(block, .{ world[0] >> 12, world[1] >> 12, world[2] >> 12 }, .{}) orelse return null;
@@ -669,7 +705,7 @@ fn ivyPart(state: battle.State, index: usize) ?AuxiliaryQuad {
     for (geometry.vertices, &result.vertices) |point, *vertex| vertex.* = .{ .x = @as(f32, @floatFromInt(point[0])) * 2, .y = @as(f32, @floatFromInt(point[1])) * 2, .depth = result.depth };
     return result;
 }
-fn uniteTrick(state: battle.State, index: usize) ?AuxiliaryQuad {
+fn uniteTrick(state: *const battle.State, index: usize) ?AuxiliaryQuad {
     const playback = state.trick_wave orelse return null;
     if (index >= 8 or playback.wave.enabled & (@as(u8, 1) << @as(u3, @intCast(index))) == 0 or (playback.wave.finished and playback.updated_at != state.camera_ticks)) return null;
     const bundle = state.unite_actors orelse return null;
@@ -686,7 +722,7 @@ fn uniteTrick(state: battle.State, index: usize) ?AuxiliaryQuad {
     const sprite = (state.content.uniteGraphicPose(resource.id, pose, 14) orelse return null).sprite;
     var world = playback.wave.translation;
     for (0..3) |axis| world[axis] += playback.wave.local_q12[index][axis] >> 12;
-    const block = currentCamera(state);
+    const block = currentCameraPtr(state);
     const projected = camera.projectScene(block, world, .{}) orelse return null;
     const point = presentation.ScreenPoint{ .x = projected.x * 2, .y = projected.y * 2, .depth = projected.depth };
     var quad = ordinaryRotatedNodeQuad(block, point, sprite, .{ 0, 0, 0 });
@@ -694,7 +730,7 @@ fn uniteTrick(state: battle.State, index: usize) ?AuxiliaryQuad {
     return quad;
 }
 
-fn uniteFan(state: battle.State, index: usize) ?AuxiliaryQuad {
+fn uniteFan(state: *const battle.State, index: usize) ?AuxiliaryQuad {
     const slot = index / 5;
     if (slot >= state.unite_vm.members.len) return null;
     const member = state.unite_vm.members[slot] orelse return null;
@@ -707,7 +743,7 @@ fn uniteFan(state: battle.State, index: usize) ?AuxiliaryQuad {
     } else return null;
     const sprite = (state.content.uniteGraphicPose(resource.id, resource.find(spec.animation).?.frames[0].pose, member.record) orelse return null).sprite;
     const world = uniteFanPosition(fan.local_x_q12, fan.anchor, spec.rolls[index % 5]);
-    const block = currentCamera(state);
+    const block = currentCameraPtr(state);
     const point = camera.projectScene(block, world, .{}).?;
     const anchor = presentation.ScreenPoint{ .x = point.x * 2, .y = point.y * 2, .depth = point.depth };
     return ordinaryRotatedNodeQuad(block, anchor, sprite, spec.node_angles);

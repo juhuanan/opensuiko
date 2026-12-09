@@ -36,9 +36,9 @@ test "Item actor schema31 validates source clips timing and legacy omission" {
 }
 
 test "Item actors retain self healing ineffective recovery and Incense hold through real ticks" {
-    const parsed = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.zon"));
+    const parsed = try h.fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer parsed.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     try std.testing.expectEqual(@as(usize, 44), parsed.value.party.len);
     for (parsed.value.party) |profile| for ([_]h.field.items.Id{ .medicine, .antitoxin, .dragon_seal_incense }) |id| {

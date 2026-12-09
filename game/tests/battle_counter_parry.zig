@@ -8,10 +8,10 @@ const field = @import("field");
 const Sounds = @import("battle_counter_fixtures.zig").Sounds;
 
 test "Parry bundles validate legacy counter packets and require the new role bindings" {
-    const old = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.zon"));
+    const old = try battle_fixtures.loadBundle("battle_counter_library.zon", allocator);
     defer old.deinit();
     try std.testing.expectEqualStrings("suikoden-counter-actors/1", old.value.counterPacket().?.schema);
-    const current = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.zon"));
+    const current = try battle_fixtures.loadBundle("battle_parry_library.zon", allocator);
     defer current.deinit();
     try std.testing.expectEqualStrings("suikoden-counter-actors/3", current.value.counterPacket().?.schema);
     var invalid = current.value;
@@ -76,7 +76,7 @@ test "Parry completes a queued party turn and Kobold counters through its own se
 }
 
 test "Parry source programs complete for all 58 melee attackers through the shared callback chain" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
+    const parsed = try battle_fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     const parries = packet.parries.?;

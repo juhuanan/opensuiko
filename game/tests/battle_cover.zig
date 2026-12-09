@@ -31,7 +31,7 @@ test "Cover lock wait reads owner highlight bits and keeps legacy programs stric
     var invalid = packet;
     invalid.schema = "suikoden-actor-programs/7";
     try std.testing.expectError(error.InvalidActorPrograms, invalid.validate());
-    const data = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
+    const data = try battle_fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer data.deinit();
     const resource = data.value.animations.find("hero").?;
     for ([_]u8{ 1, 8, 9 }) |bits| {
@@ -50,7 +50,7 @@ test "Cover lock wait reads owner highlight bits and keeps legacy programs stric
 }
 
 test "Cover source callbacks complete all 78 protectors in both party orders" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
+    const parsed = try battle_fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     var cases: usize = 0;
@@ -114,13 +114,13 @@ test "Cover source callbacks complete all 78 protectors in both party orders" {
 }
 
 test "Cover live queued hits retain ward HP through protection KO Buddha and reversed order" {
-    const base = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+    const base = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer base.deinit();
-    const donors = try battle.load(allocator, @embedFile("fixtures/parry_battle.zon"));
+    const donors = try battle_fixtures.loadBattle("parry_battle.zon", allocator);
     defer donors.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
-    const bundle = try host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.zon"));
+    const bundle = try battle_fixtures.loadBundle("cover_actor_library.zon", allocator);
     defer bundle.deinit();
     const rebound = try host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.zon"));
     defer rebound.deinit();
@@ -224,13 +224,13 @@ test "Cover live queued hits retain ward HP through protection KO Buddha and rev
 }
 
 test "Cover admission refuses missing scripts or body art before claiming actors" {
-    const data = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+    const data = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer data.deinit();
-    const donors = try battle.load(allocator, @embedFile("fixtures/parry_battle.zon"));
+    const donors = try battle_fixtures.loadBattle("parry_battle.zon", allocator);
     defer donors.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
-    const parsed = try host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.zon"));
+    const parsed = try battle_fixtures.loadBundle("cover_actor_library.zon", allocator);
     defer parsed.deinit();
     var invalid = parsed.value;
     invalid.counter.?.cover = null;

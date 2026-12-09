@@ -9,7 +9,7 @@ const State = battle.State;
 fn q12(point: battle.Position) [3]i32 {
     return .{ @intFromFloat(@round(point.x * 4096)), @intFromFloat(@round(point.y * 4096)), @intFromFloat(@round(point.z * 4096)) };
 }
-pub fn hasSourceCommander(self: State, owner: usize) bool {
+pub fn hasSourceCommander(self: *const State, owner: usize) bool {
     if (owner < self.partyCount() or owner >= self.partyCount() + self.enemyCount()) return false;
     const policy = self.enemy(owner - self.partyCount()).action_policy;
     if (policy != .commander and policy != .source_commander and policy != .source_whip_wolf) return false;
@@ -24,8 +24,8 @@ pub fn beginSourceCommander(self: *State, owner: usize, recipient: ?usize) !void
     const binding = bundle.commanderFor(self.enemy(owner - self.partyCount()).id).?;
     if (recipient != null and binding.solo_program == null) return error.InvalidActorBinding;
     if (self.content.presentation_ready) {
-        try art.checkProgramArt(self.*, bundle, bundle.animations.find(binding.id).?, if (recipient == null) binding.order_program else binding.solo_program.?, 0, 0, false);
-        if (recipient) |target| try art.checkProgramArt(self.*, bundle, bundle.animations.find(self.progress.party.at(target).id) orelse return error.MissingActorResource, binding.recipient_program.?, 0, 0, false);
+        try art.checkProgramArt(self, bundle, bundle.animations.find(binding.id).?, if (recipient == null) binding.order_program else binding.solo_program.?, 0, 0, false);
+        if (recipient) |target| try art.checkProgramArt(self, bundle, bundle.animations.find(self.progress.party.at(target).id) orelse return error.MissingActorResource, binding.recipient_program.?, 0, 0, false);
     }
     self.unite_vm.auxiliary_capacity = @intCast(19 - self.partyCount() - self.enemyCount());
     self.unite_vm.commander_actions[owner] = .{ .id = binding.id, .owner = @intCast(owner), .recipient = if (recipient) |target| @intCast(target) else null, .start_at = self.camera_ticks +% 1, .recipient_done = recipient == null };

@@ -33,7 +33,7 @@ pub fn beginEnemyMagic(self: *State, owner: usize, recipient: usize) !void {
     const retained = if (self.enemy_branch_selection) |selection| selection.owner == owner and selection.recipient == recipient else false;
     if (!self.participates(recipient) and (!retained or self.departed[recipient])) return error.InvalidActorBinding;
     if (self.active != null or self.unite_vm.ownsActor(owner) or self.unite_vm.enemy_magic_actions[owner] != null) return error.ActorAlreadyOwned;
-    for (0..self.partyCount()) |actor| if (!battle.revival.committedPartyInactive(self.*, actor) and
+    for (0..self.partyCount()) |actor| if (!battle.revival.committedPartyInactive(self, actor) and
         (self.knockout_pending[actor] or self.coordinatorLocked(actor))) return error.ActorAlreadyOwned;
     const resource = bundle.animations.find(enemy_id) orelse return error.MissingActorResource;
     const target_resource = bundle.animations.find(self.progress.party.at(recipient).id) orelse return error.MissingActorResource;
@@ -42,19 +42,19 @@ pub fn beginEnemyMagic(self: *State, owner: usize, recipient: usize) !void {
             const spell_art = (self.spell_scenes orelse return error.MissingEnemyMagicArt).enemy_magic_art orelse return error.MissingEnemyMagicArt;
             if (binding.kind().? == .sorcerer and spell_art.center(self.progress.party.at(recipient).id, target_resource.find(0).?.frames[0].pose) == null) return error.MissingEnemyMagicArt;
             if (binding.kind().? == .earth_golem and (!spell_art.hasClip(.golem_rock) or !spell_art.hasClip(.golem_impact))) return error.MissingEnemyMagicArt;
-            try physical_art.checkProgramArt(self.*, bundle, resource, binding.owner_program, 0, 0, false);
+            try physical_art.checkProgramArt(self, bundle, resource, binding.owner_program, 0, 0, false);
             if (!binding.group) {
-                try physical_art.checkProgramArt(self.*, bundle, target_resource, binding.recipient_program, 0, 0, false);
-            } else for (0..self.partyCount()) |slot| if (!battle.revival.committedPartyInactive(self.*, slot)) {
+                try physical_art.checkProgramArt(self, bundle, target_resource, binding.recipient_program, 0, 0, false);
+            } else for (0..self.partyCount()) |slot| if (!battle.revival.committedPartyInactive(self, slot)) {
                 const slot_res = bundle.animations.find(self.progress.party.at(slot).id) orelse return error.MissingActorResource;
                 if (binding.kind().? == .earth_golem and spell_art.center(self.progress.party.at(slot).id, slot_res.find(0).?.frames[0].pose) == null) return error.MissingEnemyMagicArt;
-                try physical_art.checkProgramArt(self.*, bundle, slot_res, binding.recipient_program, 0, 0, false);
-                if (binding.wave_recipient_program) |wave_program| try physical_art.checkProgramArt(self.*, bundle, slot_res, wave_program, 0, 0, false);
+                try physical_art.checkProgramArt(self, bundle, slot_res, binding.recipient_program, 0, 0, false);
+                if (binding.wave_recipient_program) |wave_program| try physical_art.checkProgramArt(self, bundle, slot_res, wave_program, 0, 0, false);
             };
         }
         if (!binding.group) {
             if (self.characterAt(recipient).rune != null and self.runeByteFor(recipient) == null) return error.MissingBattleRuneData;
-        } else for (0..self.partyCount()) |slot| if (!battle.revival.committedPartyInactive(self.*, slot)) {
+        } else for (0..self.partyCount()) |slot| if (!battle.revival.committedPartyInactive(self, slot)) {
             if (self.characterAt(slot).rune != null and self.runeByteFor(slot) == null) return error.MissingBattleRuneData;
         };
         self.unite_vm.auxiliary_capacity = @intCast(19 - self.partyCount() - self.enemyCount());
@@ -70,8 +70,8 @@ pub fn beginEnemyMagic(self: *State, owner: usize, recipient: usize) !void {
         if (self.content.presentation_ready) {
             const spell_art = (self.spell_scenes orelse return error.MissingEnemyMagicArt).enemy_magic_art orelse return error.MissingEnemyMagicArt;
             if (spell_art.center(self.progress.party.at(recipient).id, target_resource.find(0).?.frames[0].pose) == null) return error.MissingEnemyMagicArt;
-            try physical_art.checkProgramArt(self.*, bundle, resource, binding.owner_program, 0, 0, false);
-            try physical_art.checkProgramArt(self.*, bundle, target_resource, binding.recipient_program, 0, 0, false);
+            try physical_art.checkProgramArt(self, bundle, resource, binding.owner_program, 0, 0, false);
+            try physical_art.checkProgramArt(self, bundle, target_resource, binding.recipient_program, 0, 0, false);
         }
         if (self.characterAt(recipient).rune != null and self.runeByteFor(recipient) == null) return error.MissingBattleRuneData;
         self.unite_vm.auxiliary_capacity = @intCast(19 - self.partyCount() - self.enemyCount());
@@ -113,7 +113,7 @@ pub fn advanceEnemyMagicActor(self: *State, owner: usize, runtime: *host.Runtime
         var party_active: [6]bool = @splat(false);
         for (0..self.partyCount()) |slot| {
             party_q12[slot] = position(self, slot);
-            party_active[slot] = !battle.revival.committedPartyInactive(self.*, slot);
+            party_active[slot] = !battle.revival.committedPartyInactive(self, slot);
         }
         const RollCtx = struct {
             state: *State,
@@ -156,7 +156,7 @@ pub fn advanceEnemyMagicActor(self: *State, owner: usize, runtime: *host.Runtime
         if (event.damage) {
             if (!binding.group) {
                 const recipient = playback.recipient;
-                const inactive = battle.revival.committedPartyInactive(self.*, recipient);
+                const inactive = battle.revival.committedPartyInactive(self, recipient);
                 if (playback.amount != null) return error.DuplicateEnemyMagicDamage;
                 const rune = if (self.characterAt(recipient).rune == null) 0 else self.runeByteFor(recipient) orelse return error.MissingBattleRuneData;
                 const draw = try roll_ctx.next();
@@ -214,7 +214,7 @@ pub fn advanceEnemyMagicActor(self: *State, owner: usize, runtime: *host.Runtime
         playback.recipient_started = true;
     }
     if (event.damage) {
-        const inactive = battle.revival.committedPartyInactive(self.*, recipient);
+        const inactive = battle.revival.committedPartyInactive(self, recipient);
         if (playback.amount != null) return error.DuplicateEnemyMagicDamage;
         const rune = if (self.characterAt(recipient).rune == null) 0 else self.runeByteFor(recipient) orelse return error.MissingBattleRuneData;
         const draw = self.roll();

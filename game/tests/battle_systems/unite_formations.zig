@@ -13,7 +13,7 @@ test "all normal journey Unite rosters finish every owner mixed rounds and rejec
     defer actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     const host = try hostFixture();
     defer host.deinit();
@@ -77,7 +77,7 @@ test "all normal journey Unite rosters finish every owner mixed rounds and rejec
         combat.startEncounter();
         combat.integration = .{ .host = host };
         try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&packet);
+        try h.fixtures.attachCachedSpellScenes(&combat, &packet);
         for (combat.progress.party.items()) |member| {
             member.max_hp = 5000;
             member.hp = 5000;
@@ -217,9 +217,9 @@ test "all normal journey Unite rosters finish every owner mixed rounds and rejec
 }
 
 test "current Region C catalogue binds all formations and batch Unite rosters" {
-    const region = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_unites_actor_library.zon"));
+    const region = try h.loadWorldBattle("world_c_unites_actor_library.zon");
     defer region.deinit();
-    const travel = try @import("world").load(allocator, @import("world").zon_c);
+    const travel = try h.loadWorldRegion(.c);
     defer travel.deinit();
     const normal = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer normal.deinit();
@@ -227,7 +227,7 @@ test "current Region C catalogue binds all formations and batch Unite rosters" {
     defer actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     const host = try hostFixture();
     defer host.deinit();
@@ -271,7 +271,7 @@ test "current Region C catalogue binds all formations and batch Unite rosters" {
         combat.startEncounter();
         combat.integration = .{ .host = host };
         try combat.attachUniteActors(&actors.value);
-        try combat.attachSpellScenes(&packet);
+        try h.fixtures.attachCachedSpellScenes(&combat, &packet);
         for (combat.progress.party.items()) |member| {
             member.max_hp = 5000;
             member.hp = 5000;

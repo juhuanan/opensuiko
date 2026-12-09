@@ -53,15 +53,15 @@ pub fn resolveCommanderOrder(self: *State) void {
         }
     }
 }
-pub fn protectorReleaseTick(self: *const State, effect: Effect) u16 {
+pub fn protectorReleaseTick(self: *const State, effect: *const Effect) u16 {
     const profile = self.enemy(effect.actor - self.partyCount());
     const timing = profile.ordinary_timing.?;
     return timing.impact_tick + if (profile.action_policy == .roc) timing.target_release_delay.? else self.content.protection.?.hurt_duration - 1;
 }
-pub fn wardReturnTick(self: *const State, effect: Effect) u16 {
+pub fn wardReturnTick(self: *const State, effect: *const Effect) u16 {
     return self.protectorReleaseTick(effect) + effect.protector_revival_delay + @intFromBool(effect.protector.? > effect.target);
 }
-pub fn coverDuration(self: *const State, effect: Effect) u16 {
+pub fn coverDuration(self: *const State, effect: *const Effect) u16 {
     const ordinary = self.enemy(effect.actor - self.partyCount()).ordinary_timing.?.duration;
     return if (effect.protector != null) @max(ordinary, self.wardReturnTick(effect) + self.content.protection.?.ward_return_duration) else ordinary;
 }
@@ -142,7 +142,7 @@ fn sourceTargetStillActive(self: *const State, target: usize) bool {
 fn startSelectedEnemyBranch(self: *State, actor: usize, recipient: usize) void {
     self.enemy_branch_selection = .{ .owner = @intCast(actor), .recipient = @intCast(recipient) };
     var waiting = self.active != null;
-    for (0..self.partyCount()) |member| if (!battle.revival.committedPartyInactive(self.*, member) and
+    for (0..self.partyCount()) |member| if (!battle.revival.committedPartyInactive(self, member) and
         (self.knockout_pending[member] or self.coordinatorLocked(member)))
     {
         waiting = true;
@@ -585,7 +585,7 @@ pub fn nextDoubleBeatTarget(self: *const State, actor: usize, current: usize) ?u
     }
     return null;
 }
-pub fn followupTarget(self: *const State, effect: Effect) ?usize {
+pub fn followupTarget(self: *const State, effect: *const Effect) ?usize {
     if ((effect.kind != .attack and effect.kind != .miss) or effect.rune_attack or effect.actor >= self.partyCount() or effect.target < self.partyCount()) return null;
     return self.nextDoubleBeatTarget(effect.actor, effect.target - self.partyCount());
 }
@@ -752,7 +752,7 @@ pub fn castFieldSpell(self: *State, actor: usize, spell: usize, target: usize) !
     self.applySpell(&effect);
     if (effect.kind == .unavailable) return error.InvalidTarget;
 }
-pub fn gearIndex(self: State, id: field.items.Id) ?usize {
+pub fn gearIndex(self: *const State, id: field.items.Id) ?usize {
     const rules = self.content.systems orelse return null;
     for (rules.equipment, 0..) |gear, i| if (std.mem.eql(u8, gear.id, @tagName(id))) return i;
     return null;
@@ -762,10 +762,10 @@ pub fn depositToStorage(self: *State, store: *field.game_state.storage.Storage, 
     if (self.itemEquipped(owner, slot)) return error.EquippedItem;
     try store.deposit(&self.progress.party.at(owner).inventory, slot);
 }
-pub fn gearCount(self: State, member: usize, item: usize) usize {
+pub fn gearCount(self: *const State, member: usize, item: usize) usize {
     return self.content.characterRules().gearCount(self.ownedMember(member), item);
 }
-pub fn itemEquipped(self: State, member: usize, slot: usize) bool {
+pub fn itemEquipped(self: *const State, member: usize, slot: usize) bool {
     return self.content.characterRules().itemEquipped(self.ownedMember(member), slot);
 }
 pub fn equipOwned(self: *State, member: usize, item: ?usize) !void {
@@ -775,7 +775,7 @@ pub fn equipSlotOwned(self: *State, member: usize, slot: systems.EquipmentSlot, 
     try self.checkEquipment(member, slot, item);
     try self.equipSlot(member, slot, item);
 }
-pub fn checkEquipment(self: State, member: usize, slot: systems.EquipmentSlot, item: ?usize) !void {
+pub fn checkEquipment(self: *const State, member: usize, slot: systems.EquipmentSlot, item: ?usize) !void {
     if (member >= self.partyCount()) return error.InvalidEquipment;
     try self.content.characterRules().checkEquipment(self.ownedMember(member), slot, item);
 }

@@ -118,7 +118,7 @@ test "Buddha protected failure retries the next whole slot and zero half HP comm
 test "Buddha waits for lethal Roc hurt and holds the ward through protector revival" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon);
+    const source = try h.loadWorldBattleRegion(.b);
     defer source.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -138,7 +138,7 @@ test "Buddha waits for lethal Roc hurt and holds the ward through protector revi
     combat.progress.party.at(1).inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };
     combat.actions[1] = .defend;
     const ward_hp = combat.hp(0);
-    const release = combat.protectorReleaseTick(combat.active.?);
+    const release = combat.protectorReleaseTick(&combat.active.?);
     var draws = rules.Draws{ .values = &.{100} };
     try combat.tickReplay(.{}, &draws);
     try std.testing.expectEqual(@as(u16, 0), combat.hp(1));
@@ -151,7 +151,7 @@ test "Buddha waits for lethal Roc hurt and holds the ward through protector revi
     try std.testing.expectEqual(@as(usize, 0), combat.progress.party.at(1).inventory.count());
     try std.testing.expect(!combat.active.?.protector_down);
     const ward_start = release + 123 + 1;
-    try std.testing.expectEqual(ward_start, combat.wardReturnTick(combat.active.?));
+    try std.testing.expectEqual(ward_start, combat.wardReturnTick(&combat.active.?));
     while (combat.effectTicks() < ward_start) {
         try std.testing.expect(!combat.active.?.ward_returning);
         try combat.tickReplay(.{}, &draws);
@@ -220,7 +220,7 @@ test "Buddha holds ordinary defeat and round boundary poison is applied only onc
     defer fixture.deinit();
     const host = try hostFixture();
     defer host.deinit();
-    const source = try world_battle.load(allocator, world_battle.zon_c);
+    const source = try h.loadWorldBattleRegion(.c);
     defer source.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
@@ -326,7 +326,7 @@ test "Buddha generic atlas clips and clones share source clocks independent of b
                 }
             }
             const light: u8 = if (age >= 78 and age < 109) @intCast(255 - 4 * (age - 78)) else 128;
-            try std.testing.expectEqual(light, battle.revival.revivalLight(combat, actor));
+            try std.testing.expectEqual(light, battle.revival.revivalLight(&combat, actor));
         }
         if (age < 123) try std.testing.expectEqualDeep(origin, battle.layout.worldPosition(&combat, 0));
         try std.testing.expectEqual(@as(usize, if (age >= 18 and age < 110) 24 else 0), clones);
@@ -337,9 +337,7 @@ test "Buddha generic atlas clips and clones share source clocks independent of b
 test "Buddha generic art admits every exported actor without a Unite script owner" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.zon", allocator, .limited(1024 * 1024));
-    defer allocator.free(bytes);
-    const parsed = try battle.load(allocator, bytes);
+    const parsed = try h.fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer parsed.deinit();
     try std.testing.expectEqual(@as(usize, 44), parsed.value.party.len);
     for (parsed.value.party) |profile| {

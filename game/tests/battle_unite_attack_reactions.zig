@@ -13,9 +13,9 @@ const Tape = h.Tape;
 test "Warriors owners play the orbit reaction and source damage clock" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/warriors_battle.zon"));
+    const content = try h.fixtures.loadBattle("warriors_battle.zon", allocator);
     defer content.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/warriors_actor_library.zon"));
+    const library = try h.fixtures.loadBundle("warriors_actor_library.zon", allocator);
     defer library.deinit();
     const journey_content = try battle_fixtures.loadUnitesBattleAlloc(allocator);
     defer journey_content.deinit();
@@ -26,7 +26,7 @@ test "Warriors owners play the orbit reaction and source damage clock" {
     const SceneFixture = struct { scene: battle.spell_scene.Spell, reaction: battle.spell_scene.UniteReaction };
     const fixture = try @import("zon_load").document.parse(SceneFixture, allocator, @embedFile("fixtures/unite_warriors_scene.zon"), .{});
     defer fixture.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     const packet = try scene_fixtures.withArt(effects, .{ .spell = fixture.value.scene, .reaction = fixture.value.reaction });
     try library.value.validate();
@@ -157,13 +157,13 @@ test "Warriors owners play the orbit reaction and source damage clock" {
 test "Couple owners play the source handoff palette cycle and target impact" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/couple_battle.zon"));
+    const content = try h.fixtures.loadBattle("couple_battle.zon", allocator);
     defer content.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/couple_actor_library.zon"));
+    const library = try h.fixtures.loadBundle("couple_actor_library.zon", allocator);
     defer library.deinit();
     const effects = try loadSpellScenes();
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     const packet = try scene_fixtures.withArt(effects, .{ .schema = "suikoden-spell-scenes/48", .impact = scene_fixtures.couple_impact });
     for (0..2) |owner| {
@@ -249,13 +249,13 @@ test "Couple owners play the source handoff palette cycle and target impact" {
 test "Lepant Family normal owners run three recipient reactions before signalled damage" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/lepant_family_battle.zon"));
+    const content = try h.fixtures.loadBattle("lepant_family_battle.zon", allocator);
     defer content.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.zon"));
+    const library = try h.fixtures.loadBundle("battle_actor_library.zon", allocator);
     defer library.deinit();
     const effects = try loadSpellScenes();
     defer effects.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     for (0..6) |case| {
         const owner = case % 3;

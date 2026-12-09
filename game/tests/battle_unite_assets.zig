@@ -10,7 +10,7 @@ test "enemy actor admission rejects missing body, trail and projectile art befor
     const alloc = arena.allocator();
     const actors = try battle_fixtures.journeyActors(alloc);
     const base = (try battle_fixtures.loadUnitesBattleAlloc(alloc)).value;
-    const items = try field.items.load(alloc, field.items.zon);
+    const items = try battle_fixtures.loadItems(alloc);
     const Case = struct { enemy: []const u8, missing: enum { body, trail, pieces }, encounter: ?[]const u8 = null };
     for ([_]Case{
         .{ .enemy = "dagon", .missing = .body },
@@ -47,13 +47,13 @@ test "enemy actor admission rejects missing body, trail and projectile art befor
 }
 
 test "Unite child art validates source pose keys and preserves legacy serialization" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
     try std.testing.expectEqual(@as(usize, 42), content.unite_graphics.len);
-    const programs = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.zon"));
+    const programs = try battle_fixtures.loadBundle("battle_actor_library.zon", allocator);
     defer programs.deinit();
-    const items = try field.items.load(allocator, field.items.zon);
+    const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(content, items.value, &members, 17);
@@ -85,7 +85,7 @@ test "Unite child art validates source pose keys and preserves legacy serializat
 }
 
 test "VM Unite trail art validates version and actual atlas bounds" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
     content.schema = "suikoden-battle-trial/24";
@@ -124,7 +124,7 @@ test "Wild Arrow ordinary rotated nodes match independent raw descriptor project
 }
 
 test "primary Unite white art requires schema and matching geometry and atlas bounds" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
     const graphics = try allocator.dupe(battle.UniteGraphic, content.unite_graphics);
@@ -276,7 +276,7 @@ test "Unite recipient retained locks require schema40 and preserve the final pos
 }
 
 test "Unite record graphics preserve ordinary bodies and select scoped sprites and trails" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
     const original = for (content.unite_graphics) |graphic| {

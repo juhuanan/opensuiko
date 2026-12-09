@@ -296,7 +296,7 @@ pub fn uniteBoundaryFor(self: *const State, actor: usize) ?*const unite_systems.
 }
 
 pub fn activeUniteBoundary(self: *const State) ?*const unite_systems.Boundary {
-    const effect = self.active orelse return null;
+    const effect = if (self.active) |*value| value else return null;
     if (effect.kind != .unite) return null;
     return self.uniteBoundaryFor(effect.actor);
 }
@@ -630,7 +630,7 @@ pub fn resolveUniteImpact(self: *State) void {
 
 pub fn finishUnite(self: *State) void {
     if (self.integrationHost() == null) return;
-    const actor = if (self.active) |effect| effect.actor else return;
+    const actor = if (self.active) |*effect| effect.actor else return;
     if (actor >= self.unite_boundaries.len) return;
     const boundary = if (self.unite_boundaries[actor]) |*value| value else return;
     var party_slots: [6]unite_systems.Slot = undefined;

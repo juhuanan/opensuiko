@@ -55,7 +55,7 @@ test "Status art all48 symbols follow independent source duration counters witho
     defer fixture.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    try combat.attachSpellScenes(&parsed.value);
+    try h.fixtures.attachCachedSpellScenes(&combat, &parsed.value);
     combat.phase = .command;
     allStatuses(&combat);
     const before = members;
@@ -109,7 +109,7 @@ test "Status art keeps independent acquisition phases and removes cured or depar
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
     combat.integration = .{ .host = host };
-    try combat.attachSpellScenes(&parsed.value);
+    try h.fixtures.attachCachedSpellScenes(&combat, &parsed.value);
     combat.phase = .command;
     var draws = h.rules.Draws{ .values = &.{} };
     try std.testing.expect(combat.inflictStatus(1, .poison));
@@ -152,7 +152,7 @@ test "Balloon departure uses source motion and keeps symbols attached in both vi
     for ([_]bool{ false, true }) |world_view| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        try combat.attachSpellScenes(&parsed.value);
+        try h.fixtures.attachCachedSpellScenes(&combat, &parsed.value);
         if (world_view) combat.content.world_art = world.value;
         combat.phase = .command;
         for (0..3) |_| try std.testing.expect(combat.inflictStatus(0, .balloon));
@@ -262,7 +262,7 @@ test "Status art attaches to the current source body pose and scale in both worl
     for ([_]battle.world_art.Data{ b.value, c.value }) |art| for ([_]i32{ 2048, 4096, 8192 }) |size| {
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-        try combat.attachSpellScenes(&parsed.value);
+        try h.fixtures.attachCachedSpellScenes(&combat, &parsed.value);
         combat.content.world_art = art;
         combat.phase = .command;
         for (0..6) |actor| {
@@ -291,9 +291,9 @@ test "Status art attaches to the current source body pose and scale in both worl
 test "Status art follows idle attack and cast source poses for every exported party profile" {
     const parsed = try load();
     defer parsed.deinit();
-    const content = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.zon"));
+    const content = try h.fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer content.deinit();
-    const items = try h.field.items.load(allocator, h.field.items.zon);
+    const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     try std.testing.expectEqual(@as(usize, 44), content.value.party.len);
     for (content.value.party) |profile| {
@@ -303,7 +303,7 @@ test "Status art follows idle attack and cast source poses for every exported pa
         view.party_positions = view.party_positions[0..1];
         var members: [1]battle.Member = undefined;
         var combat = try battle.State.init(view, items.value, &members, 17);
-        try combat.attachSpellScenes(&parsed.value);
+        try h.fixtures.attachCachedSpellScenes(&combat, &parsed.value);
         try std.testing.expect(combat.inflictStatus(0, .poison));
         const anchors = parsed.value.statusAnchors(profile.id).?;
         try std.testing.expectEqual(@as(?u16, anchors.idle_pose), battle.layout.actorLayout(combat, 0).source_pose);
@@ -342,7 +342,7 @@ test "Status art keeps idle attachments throughout Shining Wind support reaction
         var members: [6]battle.Member = undefined;
         var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
         combat.integration = .{ .host = host };
-        try combat.attachSpellScenes(&parsed.value);
+        try h.fixtures.attachCachedSpellScenes(&combat, &parsed.value);
         if (with_world) combat.content.world_art = world.value;
         combat.characterMut(0).rune = found: {
             for (combat.content.systems.?.runes, 0..) |rune, index| for (rune.spells) |slot| {

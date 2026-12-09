@@ -22,9 +22,9 @@ test "battle feedback rows separate overlapping notices within the scissor" {
 }
 
 test "battle layout uses the source camera framing and finite actor projections" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const parsed = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, rules.value, &members, 17);
@@ -41,9 +41,9 @@ test "battle layout uses the source camera framing and finite actor projections"
 }
 
 test "ordinary hits and misses keep the round camera while the shadow follows the attacker" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const parsed = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer parsed.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(parsed.value, rules.value, &members, 17);
@@ -75,7 +75,7 @@ test "ordinary hits and misses keep the round camera while the shadow follows th
 }
 
 test "battle content rejects unknown enemies, bad rectangles and unsupported level gains" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_trial.zon"));
+    const parsed = try battle_fixtures.loadBattle("battle_trial.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
     try content.validateAtlas(2048, 4096);
@@ -114,7 +114,7 @@ test "contact shadows stay at the feet and scale with ground depth rather than j
 }
 
 test "optional enemy attack poses must also fit the actual atlas" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_trial.zon"));
+    const parsed = try battle_fixtures.loadBattle("battle_trial.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
     var enemies: [2]battle.Profile = undefined;
@@ -150,10 +150,10 @@ test "projected leaps follow original party and enemy acceleration and fade cann
 }
 
 test "battle compatibility keeps explicit accepted versions and rejects schema gaps" {
-    const legacy = try battle.load(allocator, @embedFile("fixtures/battle_trial.zon"));
+    const legacy = try battle_fixtures.loadBattle("battle_trial.zon", allocator);
     defer legacy.deinit();
     try legacy.value.validate();
-    const modern = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const modern = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer modern.deinit();
     var content = modern.value;
     content.initial_party = &.{ "hero", "gremio", "pahn", "viktor", "camille", "tai_ho" };
@@ -172,7 +172,7 @@ test "battle compatibility keeps explicit accepted versions and rejects schema g
 }
 
 test "battle schema compatibility retains legacy systems and initial party requirements" {
-    const modern = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const modern = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer modern.deinit();
     var content = modern.value;
     content.schema = "suikoden-battle-trial/2";
@@ -188,7 +188,7 @@ test "battle schema compatibility retains legacy systems and initial party requi
 }
 
 test "battle schemas retain version thirteen attack ready validation" {
-    const modern = try battle.load(allocator, @embedFile("fixtures/demo_batch.zon"));
+    const modern = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer modern.deinit();
     var content = modern.value;
     const profiles = try allocator.dupe(battle.Profile, content.party);
@@ -253,7 +253,7 @@ test "battlefields select ground atlas regions and scenery per encounter" {
     defer allocator.free(bytes);
     const imported = try battle.load(allocator, bytes);
     defer imported.deinit();
-    const rules = try field.items.load(allocator, field.items.zon);
+    const rules = try battle_fixtures.loadItems(allocator);
     defer rules.deinit();
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(imported.value, rules.value, &members, 17);
@@ -272,7 +272,7 @@ test "battlefields select ground atlas regions and scenery per encounter" {
 }
 
 test "battle fixtures carry the source 2x3 party table" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.zon"));
+    const content = try battle_fixtures.loadBattle("battle_trial.zon", allocator);
     defer content.deinit();
     const source = [_][3]f32{
         .{ 120, 50, 0 }, .{ 112, 0, 0 },  .{ 120, -50, 0 },
@@ -327,7 +327,7 @@ test "first command menu holds the centered formation camera through idle input 
 }
 
 test "source enemy table occupies the leading roster slots" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.zon"));
+    const content = try battle_fixtures.loadBattle("battle_trial.zon", allocator);
     defer content.deinit();
     const encounter = content.value.encounters[1];
     const expected = [_][3]f32{ .{ -128, 0, 0 }, .{ -128, -50, 0 }, .{ -128, 50, 0 } };
@@ -386,7 +386,7 @@ test "world drawing and overlays share the action camera at early and late dispa
 test "Roc battle camera keeps Hero's sprite scale during his approach" {
     const fixture = try TrialBattle.load(.canonical);
     defer fixture.deinit();
-    const art = try battle.world_art.load(allocator, @embedFile("fixtures/world_roc_art.zon"));
+    const art = try battle_fixtures.loadWorldArt("world_roc_art.zon", allocator);
     defer art.deinit();
     var members: [6]battle.Member = undefined;
     var state = try fixture.start(&members, 17);
@@ -401,7 +401,7 @@ test "Roc battle camera keeps Hero's sprite scale during his approach" {
 }
 
 test "Kobold accepts seven target-relative hops including its post-hit hop and bounds retreat" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.zon"));
+    const parsed = try battle_fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
     const profiles = try allocator.dupe(battle.Profile, content.party);

@@ -82,7 +82,7 @@ pub fn coordinatorLocked(self: *const State, actor: usize) bool {
     for (self.front_projectiles) |maybe| if (maybe) |shot| if ((shot.actor == actor and !shot.owner_released) or (shot.target == actor and !shot.target_released)) return true;
     if (self.medicine_action) |item| if ((item.actor == actor and !item.owner_released) or (item.affects(actor) and !item.interrupted(actor) and item.ticks >= item.timing.target_start and !item.target_released)) return true;
     for (self.party_strikes) |maybe| if (maybe) |strike| if ((strike.actor == actor and !strike.owner_released) or (strike.target == actor and !strike.target_released)) return true;
-    const effect = self.active orelse return false;
+    const effect = if (self.active) |*value| value else return false;
     if (effect.ordered) |child| {
         return (actor == effect.actor and !effect.owner_released) or (actor == child.actor and child.started) or (actor == effect.target and child.started and !child.target_released);
     }
@@ -98,11 +98,11 @@ pub fn coordinatorActed(self: *const State, actor: usize) bool {
     if (self.acted[actor]) return true;
     if (actor < self.partyCount() and self.knockout_pending[actor]) return false;
     // HP-zero targets keep their pending turn/lock until the reaction commits their down state.
-    if (self.active) |effect| if (effect.damage_at_impact and self.enemy(effect.actor - self.partyCount()).action_policy == .roc) {
+    if (self.active) |*effect| if (effect.damage_at_impact and self.enemy(effect.actor - self.partyCount()).action_policy == .roc) {
         if (effect.protector == actor and !effect.protector_released) return false;
         if (effect.target == actor and !effect.target_released) return false;
     };
-    if (self.active) |effect| if (effect.ordered) |child| if (effect.target == actor and child.started and !child.target_released) return false;
+    if (self.active) |*effect| if (effect.ordered) |child| if (effect.target == actor and child.started and !child.target_released) return false;
     return !self.participates(actor);
 }
 pub fn primaryEffectBusy(self: *const State, actor: usize) bool {
@@ -255,7 +255,7 @@ fn dispatchPartySpecialAction(self: *State, clock: *Coordinator, actor: usize) b
 fn dispatchCoordinatorActor(self: *State, clock: *Coordinator) void {
     const actor = clock.current_actor;
     const party_actor = actor < self.partyCount();
-    const party_inactive = party_actor and battle.revival.committedPartyInactive(self.*, actor);
+    const party_inactive = party_actor and battle.revival.committedPartyInactive(self, actor);
     const enemy_inactive = !party_actor and (self.hp(actor) == 0 or self.asleep[actor] > 0);
     if (party_actor and !party_inactive and (!self.participates(actor) or self.revivals[actor] != null)) return;
     const action_interrupted = party_actor and switch (self.actions[actor] orelse .defend) {
