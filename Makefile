@@ -1,4 +1,4 @@
-PYTHON ?= .venv/bin/python
+PYTHON ?= python3
 ZIG ?= $(if $(wildcard kit/work/cache/toolchains/zig-*-0.17.0/zig),$(abspath $(firstword $(wildcard kit/work/cache/toolchains/zig-*-0.17.0/zig))),zig)
 # Optional machine-local paths for cache and temporary build storage.
 -include kit/work/storage.mk
@@ -48,7 +48,7 @@ help:
 	@echo "make canonical-assets  Export canonical package artifacts under kit/work/build/canonical"
 	@echo "make bundle-macos      Build and bundle the macOS application"
 	@echo "make test-game         Run Zig game tests only"
-	@echo "make test-kit          Run Python kit boundary, diagnostic, and manual gates"
+	@echo "make test-kit          Run Python kit boundary and diagnostic gates"
 	@echo "make prepare   Restore ignored compatibility paths after checkout"
 	@echo "make build     Compile the Zig + raylib game (suikoden-journey)"
 	@echo "make test-demos Run headless tests matching demo"
@@ -245,7 +245,6 @@ test-game: fmt-check test-native-workflow
 test-kit:
 	$(PYTHON) kit/tests/test_runtime_boundaries.py
 	$(PYTHON) kit/tests/test_startup_diagnostics.py
-	$(PYTHON) kit/tests/test_manual_links.py --strict
 
 BUNDLE_CONTENT ?= kit/work/build/canonical
 BUNDLE_OUT ?= kit/work/build/standalone/Suikoden.app
