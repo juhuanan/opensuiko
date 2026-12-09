@@ -42,6 +42,7 @@ pub const logical_payload_bytes: u64 = 2048;
 
 /// The canonical raw geometry returned by `resolveRaw`.
 pub const raw_sector_bytes: u64 = 2352;
+pub const mode1_payload_offset: u64 = 16;
 pub const raw_payload_offset: u64 = 24;
 
 pub const Extent = struct { lba: u64, size: u64 };
@@ -91,8 +92,19 @@ pub const Geometry = struct {
     sector_bytes: u64,
     payload_offset: u64,
 
+    /// Raw MODE2/2352 (PS1 XA/STR subheaders and Form 2 user field).
     pub fn isRaw(self: Geometry) bool {
         return self.sector_bytes == raw_sector_bytes and self.payload_offset == raw_payload_offset;
+    }
+
+    /// Raw MODE1/2352 (Sega Saturn Track 01 data sectors).
+    pub fn isMode1Raw(self: Geometry) bool {
+        return self.sector_bytes == raw_sector_bytes and self.payload_offset == mode1_payload_offset;
+    }
+
+    /// Any 2352-byte raw sector image (MODE1, MODE2, or CD-DA audio tracks).
+    pub fn isRaw2352(self: Geometry) bool {
+        return self.sector_bytes == raw_sector_bytes;
     }
 };
 
@@ -170,6 +182,22 @@ pub const Image = struct {
         }
         return out;
     }
+
+    /// Read `sector_count` full 2352-byte raw sectors starting at `start_lba`
+    /// (for CD-DA audio tracks or raw sector inspection).
+    pub fn extractRawSectors(self: *Image, io: std.Io, allocator: std.mem.Allocator, start_lba: u64, sector_count: u64) ![]u8 {
+        if (!self.geometry.isRaw2352()) return error.RawImageRequired;
+        const total_u64 = std.math.mul(u64, sector_count, raw_sector_bytes) catch return error.ShortRead;
+        const start_pos = std.math.mul(u64, start_lba, raw_sector_bytes) catch return error.ShortRead;
+        const end_pos = std.math.add(u64, start_pos, total_u64) catch return error.ShortRead;
+        if (end_pos > self.size) return error.ShortRead;
+        const total: usize = @intCast(total_u64);
+        const out = try allocator.alloc(u8, total);
+        errdefer allocator.free(out);
+        const read = self.file.readPositionalAll(io, out, start_pos) catch return error.ShortRead;
+        if (read != total) return error.ShortRead;
+        return out;
+    }
 };
 
 const Override = struct {
@@ -198,8 +226,11 @@ fn extensionOf(path: []const u8) []const u8 {
     return basename[dot..];
 }
 
-fn knownExtension(ext: []const u8) bool {
-    return std.ascii.eqlIgnoreCase(ext, ".bin") or std.ascii.eqlIgnoreCase(ext, ".iso");
+fn rawPayloadOffset(head: []const u8) u64 {
+    if (head.len >= 16 and std.mem.eql(u8, head[0..mode2_sync.len], &mode2_sync) and head[15] == 1) {
+        return mode1_payload_offset;
+    }
+    return raw_payload_offset;
 }
 
 /// Geometry by extension, validated against the actual size; unknown
@@ -207,17 +238,17 @@ fn knownExtension(ext: []const u8) bool {
 /// very different size-mismatch cases (mixup vs truncated dump).
 pub fn geometryFrom(ext: []const u8, size: u64, head: []const u8) !Geometry {
     if (size == 0) return error.GeometryError; // empty image refused
-    if (std.ascii.eqlIgnoreCase(ext, ".bin")) return validateNamed(.{ .sector_bytes = 2352, .payload_offset = 24 }, size);
+    if (std.ascii.eqlIgnoreCase(ext, ".bin")) return validateNamed(.{ .sector_bytes = 2352, .payload_offset = rawPayloadOffset(head) }, size);
     if (std.ascii.eqlIgnoreCase(ext, ".iso")) return validateNamed(.{ .sector_bytes = 2048, .payload_offset = 0 }, size);
     // Unknown extension: sniff the bytes, never guess.
     if (head.len >= mode2_sync.len and std.mem.eql(u8, head[0..mode2_sync.len], &mode2_sync) and size >= raw_sector_bytes) {
-        // Positive MODE2 signature: trust the bytes over the size, so a
+        // Positive sync signature: trust the bytes over the size, so a
         // truncated raw dump is still addressable sector by sector.
-        return .{ .sector_bytes = 2352, .payload_offset = 24 };
+        return .{ .sector_bytes = 2352, .payload_offset = rawPayloadOffset(head) };
     }
-    if (size % 2352 == 0 and size % 2048 != 0) return .{ .sector_bytes = 2352, .payload_offset = 24 };
+    if (size % 2352 == 0 and size % 2048 != 0) return .{ .sector_bytes = 2352, .payload_offset = rawPayloadOffset(head) };
     if (size % 2048 == 0) return .{ .sector_bytes = 2048, .payload_offset = 0 };
-    if (size % 2352 == 0) return .{ .sector_bytes = 2352, .payload_offset = 24 };
+    if (size % 2352 == 0) return .{ .sector_bytes = 2352, .payload_offset = rawPayloadOffset(head) };
     return error.DiscNotFound;
 }
 
@@ -245,9 +276,8 @@ fn openValidated(ctx: Context, path: []const u8, source: []const u8) !Image {
 
 fn validateOpened(ctx: Context, path: []const u8, file: std.Io.File) !Image {
     const size = try file.length(ctx.io);
-    var head_buffer: [mode2_sync.len]u8 = undefined;
+    var head_buffer: [16]u8 = undefined;
     const head: []const u8 = blk: {
-        if (knownExtension(extensionOf(path))) break :blk &[_]u8{};
         const read = try file.readPositionalAll(ctx.io, &head_buffer, 0);
         break :blk head_buffer[0..read];
     };
@@ -391,4 +421,23 @@ test "ISO directory records bound each identifier to its record and sector" {
     bytes[32] = name.len;
     bytes[2] = 1;
     try std.testing.expectError(error.InvalidIsoDirectory, sector.next());
+}
+
+test "geometry: MODE1/2352 vs MODE2/2352 sector header mode byte" {
+    var mode1_head: [16]u8 = @splat(0);
+    @memcpy(mode1_head[0..12], &mode2_sync);
+    mode1_head[15] = 1;
+    const saturn = try geometryFrom(".bin", 2 * 2352, &mode1_head);
+    try std.testing.expect(saturn.isMode1Raw());
+    try std.testing.expect(saturn.isRaw2352());
+    try std.testing.expect(!saturn.isRaw());
+    try std.testing.expectEqual(@as(u64, 16), saturn.payload_offset);
+
+    var mode2_head = mode1_head;
+    mode2_head[15] = 2;
+    const ps1 = try geometryFrom(".bin", 2 * 2352, &mode2_head);
+    try std.testing.expect(ps1.isRaw());
+    try std.testing.expect(ps1.isRaw2352());
+    try std.testing.expect(!ps1.isMode1Raw());
+    try std.testing.expectEqual(@as(u64, 24), ps1.payload_offset);
 }

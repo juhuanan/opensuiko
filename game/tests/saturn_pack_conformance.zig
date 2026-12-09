@@ -1,0 +1,149 @@
+//! Runtime conformance tests for Saturn-extracted vendor-neutral engine packs.
+//! Validates real generated `audio/dice.zon`, `duel/presentation.zon`,
+//! `characters/characters.zon`, and `pack.zon` against the engine's own
+//! `audio_route` and `zon_load` parsers when a private candidate pack is
+//! present under `kit/work/build/saturn_pack`.
+const std = @import("std");
+const audio_route = @import("audio_route");
+const zon_load = @import("zon_load");
+
+const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
+const DuelFrame = struct {
+    rect: Rect,
+    ticks: u16,
+    x: i32,
+    y: i32,
+    mirror: bool = false,
+    flash: bool = false,
+    visible: bool = true,
+};
+const DuelExchange = struct { id: []const u8, clips: [2][]const DuelFrame };
+const DuelScene = struct {
+    id: []const u8,
+    backdrop: ?Rect = null,
+    gauges: ?[2]Rect = null,
+    idle: [2][]const DuelFrame,
+    defeat: [2][]const DuelFrame,
+    exchanges: []const DuelExchange,
+};
+const DuelPacket = struct {
+    schema: []const u8,
+    atlas_sha256: []const u8,
+    scenes: []const DuelScene,
+    art_origin: ?[]const u8 = null,
+};
+
+fn fits(rect: Rect, w: i32, h: i32) bool {
+    return rect.x >= 0 and rect.y >= 0 and rect.w > 0 and rect.h > 0 and
+        rect.w <= w and rect.h <= h and rect.x <= w - rect.w and rect.y <= h - rect.h;
+}
+
+test "Saturn-extracted audio/dice.zon validates via audio_route.loadDice and matches WAV SHA-256s" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const audio_dir = "../kit/work/build/saturn_pack/audio";
+
+    const dice_bytes = cwd.readFileAlloc(io, audio_dir ++ "/dice.zon", allocator, .limited(4096)) catch |err| switch (err) {
+        error.FileNotFound => return, // skip gracefully on disc-free checkouts
+        else => return err,
+    };
+    defer allocator.free(dice_bytes);
+
+    const dice = try audio_route.loadDice(allocator, dice_bytes);
+    defer dice.deinit();
+    for (dice.value.tracks) |track| {
+        const rel = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ audio_dir, track.path });
+        defer allocator.free(rel);
+        const wav = try cwd.readFileAlloc(io, rel, allocator, .limited(@as(usize, track.frames) * 4 + 1024));
+        defer allocator.free(wav);
+        try std.testing.expect(track.matches(wav));
+    }
+}
+
+test "Saturn-extracted duel/presentation.zon parses, validates atlas bounds, and matches atlas SHA-256" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const pack_dir = "../kit/work/build/saturn_pack";
+
+    const pres_bytes = cwd.readFileAlloc(io, pack_dir ++ "/duel/presentation.zon", allocator, .limited(2 * 1024 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => return, // skip gracefully on disc-free checkouts
+        else => return err,
+    };
+    defer allocator.free(pres_bytes);
+
+    const parsed = try zon_load.parseWire(DuelPacket, allocator, pres_bytes, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("suikoden-duel-presentation/1", parsed.value.schema);
+    try std.testing.expectEqualStrings("saturn-extracted-duel-art/1", parsed.value.art_origin.?);
+    try std.testing.expectEqual(@as(usize, 3), parsed.value.scenes.len);
+
+    const atlas_png = try cwd.readFileAlloc(io, pack_dir ++ "/duel/atlas.png", allocator, .limited(16 * 1024 * 1024));
+    defer allocator.free(atlas_png);
+    try std.testing.expect(atlas_png.len >= 24);
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(atlas_png, &digest, .{});
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    try std.testing.expectEqualStrings(&hex, parsed.value.atlas_sha256);
+
+    const atlas_w: i32 = @intCast(std.mem.readInt(u32, atlas_png[16..20], .big));
+    const atlas_h: i32 = @intCast(std.mem.readInt(u32, atlas_png[20..24], .big));
+    for (parsed.value.scenes) |scene| {
+        const bg = scene.backdrop orelse return error.MissingBackdrop;
+        try std.testing.expect(fits(bg, atlas_w, atlas_h));
+        try std.testing.expectEqual(@as(usize, 9), scene.exchanges.len);
+        for (scene.idle ++ scene.defeat) |clip| {
+            try std.testing.expect(clip.len > 0);
+            for (clip) |f| {
+                try std.testing.expect(f.ticks > 0);
+                try std.testing.expect(fits(f.rect, atlas_w, atlas_h));
+                try std.testing.expect(fits(.{ .x = f.x, .y = f.y, .w = f.rect.w, .h = f.rect.h }, 616, 154));
+            }
+        }
+        for (scene.exchanges) |ex| for (ex.clips) |clip| {
+            try std.testing.expect(clip.len > 0);
+            for (clip) |f| {
+                try std.testing.expect(f.ticks > 0);
+                try std.testing.expect(fits(f.rect, atlas_w, atlas_h));
+            }
+        };
+    }
+}
+
+test "Saturn-extracted characters/characters.zon maps all 78 playable characters with portraits and sprites" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const path = "../kit/work/build/saturn_pack/characters/characters.zon";
+
+    const bytes = cwd.readFileAlloc(io, path, allocator, .limited(2 * 1024 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    defer allocator.free(bytes);
+
+    const Row = struct {
+        id: []const u8,
+        source_character_id: u8,
+        ments_index: u16,
+        portrait_file: ?[]const u8 = null,
+        portrait_sha256: ?[]const u8 = null,
+        battle_sprite_file: []const u8,
+        field_sprite_file: []const u8,
+    };
+    const Manifest = struct {
+        schema: []const u8,
+        release: []const u8,
+        boot_sha256: []const u8,
+        characters: []const Row,
+    };
+    const parsed = try zon_load.parseWire(Manifest, allocator, bytes, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("suikoden-saturn-characters/1", parsed.value.schema);
+    try std.testing.expectEqual(@as(usize, 78), parsed.value.characters.len);
+    for (parsed.value.characters) |row| {
+        try std.testing.expect(row.portrait_file != null);
+        try std.testing.expect(row.portrait_sha256 != null);
+    }
+}

@@ -6,8 +6,16 @@ const duel = @import("journey").duel;
 pub const path = "duel/presentation.zon";
 pub const atlas_path = "duel/atlas.png";
 pub const extracted_origin = "disc-extracted-duel-art/1";
+pub const pc_extracted_origin = "pc-extracted-duel-art/1";
+pub const saturn_extracted_origin = "saturn-extracted-duel-art/1";
 pub const width = 616;
 pub const height = 154;
+
+pub fn isExtractedOrigin(origin: []const u8) bool {
+    return std.mem.eql(u8, origin, extracted_origin) or
+        std.mem.eql(u8, origin, pc_extracted_origin) or
+        std.mem.eql(u8, origin, saturn_extracted_origin);
+}
 
 pub const Frame = struct {
     rect: field.Rect,
@@ -67,7 +75,7 @@ pub const Packet = struct {
     pub fn validate(self: Packet, rules: duel.Content) !void {
         const origin = self.art_origin orelse return error.UnverifiedDuelArt;
         if (std.mem.eql(u8, origin, "authored-duel-art/1")) return error.AuthoredDuelPreview;
-        if (!std.mem.eql(u8, origin, extracted_origin)) return error.UnverifiedDuelArt;
+        if (!isExtractedOrigin(origin)) return error.UnverifiedDuelArt;
         if (!std.mem.eql(u8, self.schema, "suikoden-duel-presentation/1") or self.scenes.len != rules.duels.len)
             return error.InvalidDuelPresentation;
         if (self.atlas_sha256.len != 64) return error.InvalidDuelPresentation;

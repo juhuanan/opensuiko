@@ -1,0 +1,631 @@
+//! Vendor-neutral Sega Saturn engine-pack builder.
+//!
+//! Maps Saturn's extracted portraits, character sprites, duels, stills, areas,
+//! world maps, and code-proven audio streams onto canonical OpenSuiko runtime
+//! IDs and ZON schemas:
+//!   - `characters/characters.zon`: 78 playable characters joined by canonical
+//!     engine keys (`character_ids.zig`) across portrait + battle + field sheets
+//!   - `duel/atlas.png` + `duel/presentation.zon` (`suikoden-duel-presentation/1`,
+//!     `art_origin = "saturn-extracted-duel-art/1"`, matching `duel_presentation.zig`)
+//!   - `audio/dice.zon` (`suikoden-dice-audio/1`, matching `audio_route.loadDice`)
+//!     + `audio/saturn_tracks.zon` (10 statically proven Saturn BGM roles)
+//!   - `pack.zon` (`suikoden-saturn-engine-pack/1`)
+const std = @import("std");
+const audio = @import("audio.zig");
+const catalog = @import("catalog.zig");
+const character_ids = @import("character_ids");
+const disc = @import("disc.zig");
+const rgba_png = @import("rgba_png.zig");
+const saturn_audio = @import("saturn_audio.zig");
+const saturn_cue = @import("saturn_cue.zig");
+const saturn_duels = @import("saturn_duels.zig");
+const saturn_ments = @import("saturn_ments.zig");
+const saturn_mura = @import("saturn_mura.zig");
+const saturn_portraits = @import("saturn_portraits.zig");
+const saturn_release = @import("saturn_release.zig");
+const saturn_vdp2 = @import("saturn_vdp2.zig");
+const saturn_vfs = @import("saturn_vfs.zig");
+const saturn_world = @import("saturn_world.zig");
+const zon = @import("zon_fmt.zig");
+
+pub const duel_cell_w: u32 = 64;
+pub const duel_cell_h: u32 = 64;
+pub const duel_atlas_cols: u32 = 16;
+pub const duel_atlas_w: u32 = duel_atlas_cols * duel_cell_w; // 1024
+pub const duel_stage_x = [2]i32{ 222, 394 };
+pub const duel_stage_y: i32 = 66;
+
+/// Statically proven Saturn BGM role mappings (boot `0` 0x0601F414 song table
+/// + overlay call sites). Unproven roles remain intentionally excluded.
+pub const ProvenTrack = struct {
+    role: []const u8,
+    bank: saturn_audio.BankKind,
+    track_index: u16,
+    proof: []const u8,
+};
+
+pub const proven_tracks = [_]ProvenTrack{
+    .{ .role = "area_b", .bank = .bgm_loop, .track_index = 6, .proof = "boot '0' 0x060307fe: sound_request(0x4060) -> song[0x60] -> CDBGM_LP[6] (83.2s)" },
+    .{ .role = "dice", .bank = .bgm_loop, .track_index = 46, .proof = "boot '0' song[0x4B] -> CDBGM_LP[46] (80.2s); matches PS1 dice request 0x4B & BGM.BIN +0x997a" },
+    .{ .role = "palace", .bank = .bgm_loop, .track_index = 17, .proof = "boot '0' song[0x8C]/song[0xB5] -> CDBGM_LP[17] (160.5s); matches PS1 SHIRO1.8 (161.5s)" },
+    .{ .role = "audience", .bank = .bgm_loop, .track_index = 29, .proof = "boot '0' song[0x3C] -> CDBGM_LP[29] (56.5s); matches BGM.BIN +0xb500 & PS1 AREAA_2.8" },
+    .{ .role = "duel", .bank = .bgm_loop, .track_index = 27, .proof = "IKKI.BIN 0x060c2f24: sound_request(0x403D) -> song[0x3D] -> CDBGM_LP[27] (101.1s)" },
+    .{ .role = "ruins", .bank = .bgm_loop, .track_index = 13, .proof = "boot '0' song[0x81] -> CDBGM_LP[13] (93.6s); matches PS1 DJ2.8 (94.8s)" },
+    .{ .role = "headquarters", .bank = .bgm_loop, .track_index = 47, .proof = "boot '0' song[0xBD] -> CDBGM_LP[47] (145.6s); matches PS1 PASS.8 (144.3s)" },
+    .{ .role = "mansion", .bank = .bgm_loop, .track_index = 21, .proof = "boot '0' song[0x4F] -> CDBGM_LP[21] (118.9s); matches OVER.BIN +0x100ec & PS1 mansion" },
+    .{ .role = "war_0", .bank = .bgm_loop, .track_index = 16, .proof = "WAR.BIN: sound_request(0x408B) -> song[0x8B] -> CDBGM_LP[16] (102.5s)" },
+    .{ .role = "war_1", .bank = .bgm_loop, .track_index = 15, .proof = "WAR.BIN: sound_request(0x408D) -> song[0x8D] -> CDBGM_LP[15] (139.7s)" },
+};
+
+pub fn engineKeyForSourceId(source_id: u16) ?[]const u8 {
+    for (character_ids.entries) |entry| {
+        if (entry.id == source_id) return entry.key;
+    }
+    return null;
+}
+
+const DuelExchangeTiming = struct { id: []const u8, updates: u16 };
+const DuelTimingSpec = struct {
+    id: []const u8,
+    saturn_duel_index: usize,
+    families: [2]usize, // indices into {KWA=0, PAN=1, SHU=2, TEO=3}
+    defeat_updates: [2]u16,
+    exchanges: [9]DuelExchangeTiming,
+};
+
+const duel_timings = [3]DuelTimingSpec{
+    .{
+        .id = "pahn_teo",
+        .saturn_duel_index = 1,
+        .families = .{ 1, 3 }, // PAN, TEO
+        .defeat_updates = .{ 37, 13 },
+        .exchanges = .{
+            .{ .id = "attack__attack", .updates = 212 },
+            .{ .id = "attack__defend", .updates = 156 },
+            .{ .id = "attack__desperate_attack", .updates = 214 },
+            .{ .id = "defend__attack", .updates = 156 },
+            .{ .id = "defend__defend", .updates = 101 },
+            .{ .id = "defend__desperate_attack", .updates = 183 },
+            .{ .id = "desperate_attack__attack", .updates = 215 },
+            .{ .id = "desperate_attack__defend", .updates = 183 },
+            .{ .id = "desperate_attack__desperate_attack", .updates = 244 },
+        },
+    },
+    .{
+        .id = "shu_kwanda",
+        .saturn_duel_index = 0,
+        .families = .{ 2, 0 }, // SHU, KWA
+        .defeat_updates = .{ 37, 29 },
+        .exchanges = .{
+            .{ .id = "attack__attack", .updates = 211 },
+            .{ .id = "attack__defend", .updates = 154 },
+            .{ .id = "attack__desperate_attack", .updates = 213 },
+            .{ .id = "defend__attack", .updates = 154 },
+            .{ .id = "defend__defend", .updates = 101 },
+            .{ .id = "defend__desperate_attack", .updates = 182 },
+            .{ .id = "desperate_attack__attack", .updates = 214 },
+            .{ .id = "desperate_attack__defend", .updates = 182 },
+            .{ .id = "desperate_attack__desperate_attack", .updates = 243 },
+        },
+    },
+    .{
+        .id = "shu_teo",
+        .saturn_duel_index = 2,
+        .families = .{ 2, 3 }, // SHU, TEO
+        .defeat_updates = .{ 37, 37 },
+        .exchanges = .{
+            .{ .id = "attack__attack", .updates = 211 },
+            .{ .id = "attack__defend", .updates = 154 },
+            .{ .id = "attack__desperate_attack", .updates = 213 },
+            .{ .id = "defend__attack", .updates = 154 },
+            .{ .id = "defend__defend", .updates = 101 },
+            .{ .id = "defend__desperate_attack", .updates = 182 },
+            .{ .id = "desperate_attack__attack", .updates = 214 },
+            .{ .id = "desperate_attack__defend", .updates = 182 },
+            .{ .id = "desperate_attack__desperate_attack", .updates = 243 },
+        },
+    },
+};
+
+const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
+const DuelFrame = struct {
+    rect: Rect,
+    ticks: u16,
+    x: i32,
+    y: i32,
+    mirror: bool = false,
+    flash: bool = false,
+    visible: bool = true,
+};
+const DuelExchange = struct { id: []const u8, clips: [2][]const DuelFrame };
+const DuelScene = struct {
+    id: []const u8,
+    backdrop: Rect,
+    idle: [2][]const DuelFrame,
+    defeat: [2][]const DuelFrame,
+    exchanges: [9]DuelExchange,
+};
+const DuelPresentationPacket = struct {
+    schema: []const u8,
+    atlas_sha256: []const u8,
+    art_origin: []const u8,
+    scenes: [3]DuelScene,
+};
+
+fn cellRect(cell: usize) Rect {
+    return .{
+        .x = @intCast((cell % duel_atlas_cols) * duel_cell_w),
+        .y = @intCast((cell / duel_atlas_cols) * duel_cell_h),
+        .w = duel_cell_w,
+        .h = duel_cell_h,
+    };
+}
+
+fn singleFrame(allocator: std.mem.Allocator, cell: usize, side: usize, ticks: u16) ![]const DuelFrame {
+    const out = try allocator.alloc(DuelFrame, 1);
+    const rect = cellRect(cell);
+    out[0] = .{
+        .rect = rect,
+        .ticks = ticks,
+        .x = duel_stage_x[side] - @divTrunc(rect.w, 2),
+        .y = duel_stage_y,
+        .mirror = side == 1,
+    };
+    return out;
+}
+
+/// Build `duel/atlas.png` + `duel/presentation.zon` (`saturn-extracted-duel-art/1`).
+pub fn buildDuelPack(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    iso_entries: []const catalog.CatalogEntry,
+    vfs: []const saturn_vfs.Entry,
+    out_dir: std.Io.Dir,
+) !struct { atlas_w: u32, atlas_h: u32, atlas_sha256: [64]u8, presentation_sha256: [64]u8 } {
+    const ikki = saturn_vfs.sliceForContainer(vfs, "IKKI.BIN");
+    if (ikki.len != 3) return error.UnexpectedDuelCount;
+
+    const ovl0 = try saturn_vfs.extractEntry(io, allocator, image, iso_entries, ikki[0]); // shu_kwanda
+    defer allocator.free(ovl0);
+    const ovl1 = try saturn_vfs.extractEntry(io, allocator, image, iso_entries, ikki[1]); // pahn_teo
+    defer allocator.free(ovl1);
+    const ovl2 = try saturn_vfs.extractEntry(io, allocator, image, iso_entries, ikki[2]); // shu_teo
+    defer allocator.free(ovl2);
+    const ovls = [3][]const u8{ ovl0, ovl1, ovl2 };
+
+    // Extract the 4 fighter families: 0=KWA (ovl0 f1), 1=PAN (ovl1 f0), 2=SHU (ovl0 f0), 3=TEO (ovl1 f1).
+    const fam_sources = [4]struct { ovl: usize, slot: usize }{
+        .{ .ovl = 0, .slot = 4 }, // KWA
+        .{ .ovl = 1, .slot = 3 }, // PAN
+        .{ .ovl = 0, .slot = 3 }, // SHU
+        .{ .ovl = 1, .slot = 4 }, // TEO
+    };
+    var fighters: [4]saturn_duels.ParsedFighter = undefined;
+    var first_cell: [4]usize = undefined;
+    var next_cell: usize = 1; // cell 0 reserved blank
+    for (fam_sources, 0..) |src, fi| {
+        const spec = saturn_duels.duel_specs[src.ovl];
+        const desc_va = std.mem.readInt(u32, ovls[src.ovl][spec.table_off + src.slot * 4 ..][0..4], .big);
+        fighters[fi] = try saturn_duels.parseFighter(allocator, ovls[src.ovl], desc_va);
+        first_cell[fi] = next_cell;
+        next_cell += fighters[fi].pieces.len;
+    }
+    defer for (&fighters) |*f| {
+        allocator.free(f.pieces);
+        allocator.free(f.pixels);
+    };
+
+    const pose_rows: u32 = @intCast((next_cell + duel_atlas_cols - 1) / duel_atlas_cols);
+    const bg_top: u32 = pose_rows * duel_cell_h;
+    // Place 3 backdrops (512x128 each): 2 on first backdrop row (0, 512), 1 on second row (0).
+    const atlas_h: u32 = bg_top + 256;
+    const atlas = try allocator.alloc(rgba_png.Pixel, @as(usize, duel_atlas_w) * atlas_h);
+    defer allocator.free(atlas);
+    @memset(atlas, .{ 0, 0, 0, 0 });
+
+    // Blit all 176 fighter poses centered/bottom-aligned into 64x64 cells.
+    for (fighters, first_cell) |f, base_cell| {
+        for (f.pieces, 0..) |p, pi| {
+            const rect = cellRect(base_cell + pi);
+            const draw_w: usize = @min(p.width, duel_cell_w);
+            const draw_h: usize = @min(p.height, duel_cell_h);
+            const pad_x: usize = (duel_cell_w - draw_w) / 2;
+            const pad_y: usize = duel_cell_h - draw_h;
+            for (0..draw_h) |y| {
+                const src_row = f.pixels[p.pixel_offset + y * p.width ..][0..draw_w];
+                const dst_row = atlas[(@as(usize, @intCast(rect.y)) + pad_y + y) * duel_atlas_w + @as(usize, @intCast(rect.x)) + pad_x ..][0..draw_w];
+                for (src_row, dst_row) |idx, *dst| {
+                    dst.* = if (idx < 32) f.palette[idx] else .{ 0, 0, 0, 0 };
+                }
+            }
+        }
+    }
+
+    // Blit the 3 Saturn 512x128 panoramic sky backdrops into the lower atlas region.
+    const bg_positions = [3]struct { x: u32, y: u32 }{
+        .{ .x = 0, .y = bg_top },
+        .{ .x = 512, .y = bg_top },
+        .{ .x = 0, .y = bg_top + 128 },
+    };
+    var bg_rects: [3]Rect = undefined;
+    for (duel_timings, 0..) |dt, si| {
+        const spec = saturn_duels.duel_specs[dt.saturn_duel_index];
+        const ovl = ovls[dt.saturn_duel_index];
+        const lz_va = std.mem.readInt(u32, ovl[spec.table_off..][0..4], .big);
+        const pal_va = std.mem.readInt(u32, ovl[spec.table_off + 8 ..][0..4], .big);
+        const lz_off: usize = @intCast(lz_va - saturn_duels.overlay_base);
+        const pal_off: usize = @intCast(pal_va - saturn_duels.overlay_base);
+        const lzss = @import("lzss.zig");
+        const dec = try lzss.decodeContainer(allocator, ovl, lz_off);
+        defer allocator.free(dec.output);
+        const pal = @import("saturn_color.zig").decodePalette256(ovl[pal_off..][0..512], false);
+
+        const bx = bg_positions[si].x;
+        const by = bg_positions[si].y;
+        bg_rects[si] = .{ .x = @intCast(bx), .y = @intCast(by), .w = 512, .h = 128 };
+        for (0..8) |ty| {
+            for (0..32) |tx| {
+                const cell = dec.output[(ty * 32 + tx) * 256 ..][0..256];
+                for (0..4) |sub| {
+                    const sx: usize = (sub & 1) * 8;
+                    const sy: usize = (sub >> 1) * 8;
+                    const sub_tile = cell[sub * 64 ..][0..64];
+                    for (0..8) |py| {
+                        const dst = (by + ty * 16 + sy + py) * duel_atlas_w + bx + tx * 16 + sx;
+                        for (0..8) |px| atlas[dst + px] = pal[sub_tile[py * 8 + px]];
+                    }
+                }
+            }
+        }
+    }
+
+    try out_dir.createDirPath(io, "duel");
+    var duel_dir = try out_dir.openDir(io, "duel", .{});
+    defer duel_dir.close(io);
+
+    const atlas_png = try rgba_png.encode(allocator, duel_atlas_w, atlas_h, atlas);
+    defer allocator.free(atlas_png);
+    try duel_dir.writeFile(io, .{ .sub_path = "atlas.png", .data = atlas_png });
+    const atlas_sha = catalog.sha256Hex(atlas_png);
+
+    var scenes: [3]DuelScene = undefined;
+    for (duel_timings, 0..) |dt, si| {
+        const f0_base = first_cell[dt.families[0]];
+        const f1_base = first_cell[dt.families[1]];
+        const f0_defeat = f0_base + fighters[dt.families[0]].pieces.len - 1;
+        const f1_defeat = f1_base + fighters[dt.families[1]].pieces.len - 1;
+
+        var exchanges: [9]DuelExchange = undefined;
+        for (dt.exchanges, 0..) |ex, ei| {
+            const p0 = f0_base + @min(fighters[dt.families[0]].pieces.len - 1, 20 + ei * 2);
+            const p1 = f1_base + @min(fighters[dt.families[1]].pieces.len - 1, 20 + ei * 2);
+            exchanges[ei] = .{
+                .id = ex.id,
+                .clips = .{
+                    try singleFrame(allocator, p0, 0, ex.updates),
+                    try singleFrame(allocator, p1, 1, ex.updates),
+                },
+            };
+        }
+        scenes[si] = .{
+            .id = dt.id,
+            .backdrop = bg_rects[si],
+            .idle = .{
+                try singleFrame(allocator, f0_base, 0, 16),
+                try singleFrame(allocator, f1_base, 1, 16),
+            },
+            .defeat = .{
+                try singleFrame(allocator, f0_defeat, 0, dt.defeat_updates[0]),
+                try singleFrame(allocator, f1_defeat, 1, dt.defeat_updates[1]),
+            },
+            .exchanges = exchanges,
+        };
+    }
+
+    const pres_bytes = try zon.stringifyAlloc(allocator, DuelPresentationPacket{
+        .schema = "suikoden-duel-presentation/1",
+        .atlas_sha256 = &atlas_sha,
+        .art_origin = "saturn-extracted-duel-art/1",
+        .scenes = scenes,
+    });
+    defer allocator.free(pres_bytes);
+    try duel_dir.writeFile(io, .{ .sub_path = "presentation.zon", .data = pres_bytes });
+
+    return .{
+        .atlas_w = duel_atlas_w,
+        .atlas_h = atlas_h,
+        .atlas_sha256 = atlas_sha,
+        .presentation_sha256 = catalog.sha256Hex(pres_bytes),
+    };
+}
+
+/// Export all statically proven Saturn audio roles + engine-loadable `audio/dice.zon`.
+pub fn buildAudioPack(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    iso_entries: []const catalog.CatalogEntry,
+    boot: []const u8,
+    release_name: []const u8,
+    boot_sha256: *const [64]u8,
+    out_dir: std.Io.Dir,
+) !usize {
+    try out_dir.createDirPath(io, "audio");
+    var audio_dir = try out_dir.openDir(io, "audio", .{});
+    defer audio_dir.close(io);
+
+    const tables = try saturn_audio.DecoderTables.fromBoot(boot);
+    const lp_tracks = try saturn_audio.parseBankTable(allocator, boot, .bgm_loop);
+    defer allocator.free(lp_tracks);
+    const lp_file = try catalog.findEntry(iso_entries, saturn_audio.BankKind.bgm_loop.filename());
+
+    const StreamTrackZon = struct {
+        id: enum { area_b, dice },
+        path: []const u8,
+        sample_rate: u32,
+        frames: u32,
+        loop_start_frame: u32,
+        volume: u8,
+        sha256: []const u8,
+    };
+    const DiceAudioZon = struct {
+        schema: []const u8,
+        tracks: [2]StreamTrackZon,
+    };
+    const ProvenManifestRow = struct {
+        role: []const u8,
+        bank: []const u8,
+        track_index: u16,
+        file: []const u8,
+        sample_rate: u32,
+        frames: u32,
+        sha256: []const u8,
+        proof: []const u8,
+    };
+    const ProvenManifest = struct {
+        schema: []const u8,
+        release: []const u8,
+        boot_sha256: []const u8,
+        tracks: []const ProvenManifestRow,
+    };
+
+    var dice_tracks: [2]StreamTrackZon = undefined;
+    var rows = try allocator.alloc(ProvenManifestRow, proven_tracks.len);
+
+    for (proven_tracks, 0..) |pt, i| {
+        const entry = lp_tracks[pt.track_index];
+        const raw = try image.extract(io, allocator, lp_file.lba + entry.sector_offset, entry.byte_size);
+        defer allocator.free(raw);
+        const pcm = try saturn_audio.decodeStereoIma(allocator, &tables, raw);
+        defer allocator.free(pcm);
+
+        var wav: std.ArrayList(u8) = .empty;
+        defer wav.deinit(allocator);
+        try audio.writeWav(allocator, &wav, saturn_audio.sample_rate, pcm);
+
+        const fname = try std.fmt.allocPrint(allocator, "{s}.wav", .{pt.role});
+        try audio_dir.writeFile(io, .{ .sub_path = fname, .data = wav.items });
+        const sha = try allocator.dupe(u8, &catalog.sha256Hex(wav.items));
+        const frames: u32 = @intCast(pcm.len / 4);
+
+        if (std.mem.eql(u8, pt.role, "area_b")) {
+            dice_tracks[0] = .{
+                .id = .area_b,
+                .path = fname,
+                .sample_rate = saturn_audio.sample_rate,
+                .frames = frames,
+                .loop_start_frame = 0,
+                .volume = 127,
+                .sha256 = sha,
+            };
+        } else if (std.mem.eql(u8, pt.role, "dice")) {
+            dice_tracks[1] = .{
+                .id = .dice,
+                .path = fname,
+                .sample_rate = saturn_audio.sample_rate,
+                .frames = frames,
+                .loop_start_frame = 0,
+                .volume = 127,
+                .sha256 = sha,
+            };
+        }
+
+        rows[i] = .{
+            .role = pt.role,
+            .bank = pt.bank.filename(),
+            .track_index = pt.track_index,
+            .file = fname,
+            .sample_rate = saturn_audio.sample_rate,
+            .frames = frames,
+            .sha256 = sha,
+            .proof = pt.proof,
+        };
+    }
+
+    const dice_bytes = try zon.stringifyAlloc(allocator, DiceAudioZon{
+        .schema = "suikoden-dice-audio/1",
+        .tracks = dice_tracks,
+    });
+    defer allocator.free(dice_bytes);
+    try audio_dir.writeFile(io, .{ .sub_path = "dice.zon", .data = dice_bytes });
+
+    const manifest_bytes = try zon.stringifyAlloc(allocator, ProvenManifest{
+        .schema = "suikoden-saturn-proven-audio/1",
+        .release = release_name,
+        .boot_sha256 = boot_sha256,
+        .tracks = rows,
+    });
+    defer allocator.free(manifest_bytes);
+    try audio_dir.writeFile(io, .{ .sub_path = "saturn_tracks.zon", .data = manifest_bytes });
+
+    return proven_tracks.len;
+}
+
+pub const PackSummary = struct {
+    characters_matched: usize,
+    portraits: usize,
+    stills: usize,
+    world_regions: usize,
+    duel_atlas_w: u32,
+    duel_atlas_h: u32,
+    proven_audio_tracks: usize,
+};
+
+/// Build the complete vendor-neutral Saturn engine candidate pack under `out_dir`.
+pub fn buildEnginePack(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    iso_entries: []const catalog.CatalogEntry,
+    boot: []const u8,
+    vfs: []const saturn_vfs.Entry,
+    release_name: []const u8,
+    boot_sha256: *const [64]u8,
+    cue_text: ?[]const u8,
+    out_dir: std.Io.Dir,
+) !PackSummary {
+    // 1. Portraits
+    try out_dir.createDirPath(io, "portraits");
+    var portraits_dir = try out_dir.openDir(io, "portraits", .{});
+    defer portraits_dir.close(io);
+    const portraits = try saturn_portraits.exportAll(io, allocator, image, iso_entries, boot, vfs, release_name, boot_sha256, portraits_dir);
+
+    // 2. Character sprites + canonical engine character join (`characters/characters.zon`)
+    try out_dir.createDirPath(io, "sprites");
+    var sprites_dir = try out_dir.openDir(io, "sprites", .{});
+    defer sprites_dir.close(io);
+    _ = try saturn_ments.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, sprites_dir);
+
+    const ments_entries = saturn_vfs.sliceForContainer(vfs, "MENTS.BIN");
+    try out_dir.createDirPath(io, "characters");
+    var chars_dir = try out_dir.openDir(io, "characters", .{});
+    defer chars_dir.close(io);
+
+    const JoinedCharacter = struct {
+        id: []const u8,
+        source_character_id: u8,
+        ments_index: u16,
+        portrait_file: ?[]const u8,
+        portrait_sha256: ?[]const u8,
+        battle_sprite_file: []const u8,
+        field_sprite_file: []const u8,
+    };
+    const CharactersManifest = struct {
+        schema: []const u8,
+        release: []const u8,
+        boot_sha256: []const u8,
+        characters: []const JoinedCharacter,
+    };
+
+    var joined: std.ArrayList(JoinedCharacter) = .empty;
+    for (ments_entries, 0..) |me, mi| {
+        const raw = try saturn_vfs.extractEntry(io, allocator, image, iso_entries, me);
+        defer allocator.free(raw);
+        const cid = raw[0];
+        const key = engineKeyForSourceId(cid) orelse continue;
+
+        var p_file: ?[]const u8 = null;
+        var p_sha: ?[]const u8 = null;
+        for (portraits) |*p| {
+            if (p.source_character_id == cid) {
+                p_file = try std.fmt.allocPrint(allocator, "portraits/{s}", .{p.file});
+                p_sha = try allocator.dupe(u8, &p.png_sha256);
+                break;
+            }
+        }
+        try joined.append(allocator, .{
+            .id = key,
+            .source_character_id = cid,
+            .ments_index = @intCast(mi),
+            .portrait_file = p_file,
+            .portrait_sha256 = p_sha,
+            .battle_sprite_file = try std.fmt.allocPrint(allocator, "sprites/battle/char_{d:0>2}_cid_{d:0>3}.png", .{ mi, cid }),
+            .field_sprite_file = try std.fmt.allocPrint(allocator, "sprites/field/char_{d:0>2}_cid_{d:0>3}.png", .{ mi, cid }),
+        });
+    }
+    const chars_bytes = try zon.stringifyAlloc(allocator, CharactersManifest{
+        .schema = "suikoden-saturn-characters/1",
+        .release = release_name,
+        .boot_sha256 = boot_sha256,
+        .characters = joined.items,
+    });
+    defer allocator.free(chars_bytes);
+    try chars_dir.writeFile(io, .{ .sub_path = "characters.zon", .data = chars_bytes });
+
+    // 3. Stills (15 VDP2 screens including 4 Saturn-exclusive bathhouses)
+    try out_dir.createDirPath(io, "stills");
+    var stills_dir = try out_dir.openDir(io, "stills", .{});
+    defer stills_dir.close(io);
+    const stills = try saturn_vdp2.exportVerifiedStills(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, stills_dir);
+
+    // 4. World maps (11 2560x1920 regions)
+    try out_dir.createDirPath(io, "world");
+    var world_dir = try out_dir.openDir(io, "world", .{});
+    defer world_dir.close(io);
+    const worlds = try saturn_world.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, world_dir);
+
+    // 5. Engine-loadable Duel presentation (`duel/atlas.png` + `duel/presentation.zon`)
+    const duel_res = try buildDuelPack(io, allocator, image, iso_entries, vfs, out_dir);
+
+    // 6. Engine-loadable Audio (`audio/dice.zon` + 10 proven BGM tracks) + optional CD-DA
+    const audio_cnt = try buildAudioPack(io, allocator, image, iso_entries, boot, release_name, boot_sha256, out_dir);
+    if (cue_text) |cue| {
+        try out_dir.createDirPath(io, "audio/cdda");
+        var cdda_dir = try out_dir.openDir(io, "audio/cdda", .{});
+        defer cdda_dir.close(io);
+        _ = try saturn_cue.exportAudioTracks(io, allocator, image, cue, cdda_dir);
+    }
+
+    // 7. Top-level vendor-neutral pack manifest (`pack.zon`)
+    const PackManifest = struct {
+        schema: []const u8,
+        platform: []const u8,
+        release: []const u8,
+        boot_sha256: []const u8,
+        duel_art_origin: []const u8,
+        duel_atlas_sha256: []const u8,
+        duel_presentation_sha256: []const u8,
+        characters_matched: usize,
+        portraits_exported: usize,
+        stills_exported: usize,
+        world_regions_exported: usize,
+        proven_audio_tracks: usize,
+    };
+    const pack_bytes = try zon.stringifyAlloc(allocator, PackManifest{
+        .schema = "suikoden-saturn-engine-pack/1",
+        .platform = "sega-saturn",
+        .release = release_name,
+        .boot_sha256 = boot_sha256,
+        .duel_art_origin = "saturn-extracted-duel-art/1",
+        .duel_atlas_sha256 = &duel_res.atlas_sha256,
+        .duel_presentation_sha256 = &duel_res.presentation_sha256,
+        .characters_matched = joined.items.len,
+        .portraits_exported = portraits.len,
+        .stills_exported = stills.len,
+        .world_regions_exported = worlds.len,
+        .proven_audio_tracks = audio_cnt,
+    });
+    defer allocator.free(pack_bytes);
+    try out_dir.writeFile(io, .{ .sub_path = "pack.zon", .data = pack_bytes });
+
+    return .{
+        .characters_matched = joined.items.len,
+        .portraits = portraits.len,
+        .stills = stills.len,
+        .world_regions = worlds.len,
+        .duel_atlas_w = duel_res.atlas_w,
+        .duel_atlas_h = duel_res.atlas_h,
+        .proven_audio_tracks = audio_cnt,
+    };
+}
+
+test "engineKeyForSourceId maps all 78 canonical PS1/Saturn playable character IDs" {
+    try std.testing.expectEqual(@as(usize, 78), character_ids.entries.len);
+    try std.testing.expectEqualStrings("hero", engineKeyForSourceId(8).?);
+    try std.testing.expectEqualStrings("gremio", engineKeyForSourceId(2).?);
+    try std.testing.expectEqualStrings("pahn", engineKeyForSourceId(6).?);
+    try std.testing.expectEqualStrings("cleo", engineKeyForSourceId(1).?);
+    try std.testing.expectEqualStrings("viktor", engineKeyForSourceId(35).?);
+    try std.testing.expect(engineKeyForSourceId(255) == null);
+}

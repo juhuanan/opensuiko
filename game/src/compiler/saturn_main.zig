@@ -1,0 +1,589 @@
+//! Standalone pure-Zig Sega Saturn Genso Suikoden asset extractor CLI.
+const std = @import("std");
+const catalog = @import("catalog.zig");
+const disc = @import("disc.zig");
+const saturn_audio = @import("saturn_audio.zig");
+const saturn_cue = @import("saturn_cue.zig");
+const saturn_duels = @import("saturn_duels.zig");
+const saturn_engine_pack = @import("saturn_engine_pack.zig");
+const saturn_ments = @import("saturn_ments.zig");
+const saturn_mura = @import("saturn_mura.zig");
+const saturn_portraits = @import("saturn_portraits.zig");
+const saturn_release = @import("saturn_release.zig");
+const saturn_vdp2 = @import("saturn_vdp2.zig");
+const saturn_vfs = @import("saturn_vfs.zig");
+const saturn_world = @import("saturn_world.zig");
+const zon = @import("zon_fmt.zig");
+
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    if (args.len < 2) return usage();
+
+    if (std.mem.eql(u8, args[1], "inspect")) {
+        if (args.len < 3) return usage();
+        return cmdInspect(init, arena, args[2]);
+    }
+    if (std.mem.eql(u8, args[1], "dump-vfs")) {
+        if (args.len < 3) return usage();
+        return cmdDumpVfs(init, arena, args[2]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-portraits")) {
+        if (args.len < 4) return usage();
+        return cmdExtractPortraits(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-stills")) {
+        if (args.len < 4) return usage();
+        return cmdExtractStills(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-cdda")) {
+        if (args.len < 5) return usage();
+        return cmdExtractCdda(init, arena, args[2], args[3], args[4]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-sprites")) {
+        if (args.len < 4) return usage();
+        return cmdExtractSprites(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-audio")) {
+        if (args.len < 4) return usage();
+        const bank_arg: ?[]const u8 = if (args.len >= 5) args[4] else null;
+        return cmdExtractAudio(init, arena, args[2], args[3], bank_arg);
+    }
+    if (std.mem.eql(u8, args[1], "extract-areas")) {
+        if (args.len < 4) return usage();
+        const area_arg: ?[]const u8 = if (args.len >= 5) args[4] else null;
+        return cmdExtractAreas(init, arena, args[2], args[3], area_arg);
+    }
+    if (std.mem.eql(u8, args[1], "extract-world")) {
+        if (args.len < 4) return usage();
+        return cmdExtractWorld(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-duels")) {
+        if (args.len < 4) return usage();
+        return cmdExtractDuels(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "build-engine-pack")) {
+        if (args.len < 4) return usage();
+        const cue_opt: ?[]const u8 = if (args.len >= 5) args[4] else null;
+        return cmdBuildEnginePack(init, arena, args[2], args[3], cue_opt);
+    }
+    if (std.mem.eql(u8, args[1], "extract-all")) {
+        if (args.len < 5) return usage();
+        return cmdExtractAll(init, arena, args[2], args[3], args[4]);
+    }
+    return usage();
+}
+
+fn usage() error{InvalidArguments} {
+    std.log.err("usage: suikoden-saturn-compiler <inspect|dump-vfs|extract-portraits|extract-stills|extract-sprites|extract-audio|extract-areas|extract-world|extract-duels|extract-cdda|extract-all|build-engine-pack> ...", .{});
+    return error.InvalidArguments;
+}
+
+fn openDisc(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8) !disc.Image {
+    const ctx: disc.Context = .{ .io = init.io, .allocator = arena, .environ = init.environ_map };
+    return disc.resolve(ctx, disc_path);
+}
+
+fn cmdInspect(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("release: {t}\n", .{info.id});
+    try w.print("geometry: {d} B/sector, payload offset {d}, {d} sectors\n", .{
+        image.geometry.sector_bytes,
+        image.geometry.payload_offset,
+        image.size / image.geometry.sector_bytes,
+    });
+    try w.print("title: {s}\n", .{info.ip.trimmedTitle()});
+    try w.print("product: {s}\n", .{info.ip.trimmedProduct()});
+    try w.print("first_read_addr: 0x{x:0>8}\n", .{info.ip.first_read_addr});
+    try w.print("boot_0: lba={d} size={d} sha256={s}\n", .{ info.boot_lba, info.boot_size, &info.boot_sha256 });
+    try w.print("iso_files: {d}\n", .{info.file_count});
+    try w.print("vfs_entries: {d}\n", .{vfs.len});
+    try w.flush();
+}
+
+fn cmdDumpVfs(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    _ = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    var stdout_buf: [8192]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+
+    var cur_name: []const u8 = "";
+    var group_start: usize = 0;
+    var group_cnt: usize = 0;
+    for (vfs, 0..) |entry, i| {
+        if (!std.mem.eql(u8, entry.container, cur_name)) {
+            if (group_cnt > 0) {
+                try w.print("[{d:3}..{d:3}] {s:14} count={d:3}\n", .{ group_start, i - 1, cur_name, group_cnt });
+            }
+            cur_name = entry.container;
+            group_start = i;
+            group_cnt = 1;
+        } else {
+            group_cnt += 1;
+        }
+    }
+    if (group_cnt > 0) {
+        try w.print("[{d:3}..{d:3}] {s:14} count={d:3}\n", .{ group_start, vfs.len - 1, cur_name, group_cnt });
+    }
+    try w.flush();
+}
+
+fn cmdExtractPortraits(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const exported = try saturn_portraits.exportAll(
+        init.io,
+        arena,
+        &image,
+        entries,
+        boot,
+        vfs,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported {d} Saturn portraits (56x64) + contact sheet + portraits.zon to {s}\n", .{ exported.len, out_dir_path });
+    try w.flush();
+}
+
+fn cmdExtractStills(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const exported = try saturn_vdp2.exportVerifiedStills(
+        init.io,
+        arena,
+        &image,
+        entries,
+        vfs,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported {d} Saturn VDP2 still screens to {s}\n", .{ exported.len, out_dir_path });
+    for (exported) |s| {
+        try w.print("  {s:20} {d}x{d} ({s} + {s}) sha256={s}\n", .{ s.file, s.width, s.height, s.source_file, s.palette_source, &s.png_sha256 });
+    }
+    try w.flush();
+}
+
+fn cmdExtractCdda(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    cue_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+
+    const cue_text = try std.Io.Dir.cwd().readFileAlloc(init.io, cue_path, arena, .limited(1024 * 1024));
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const exported = try saturn_cue.exportAudioTracks(init.io, arena, &image, cue_text, out_dir);
+
+    const CddaManifestTrack = struct {
+        track_number: u8,
+        start_lba: u64,
+        sector_count: u64,
+        duration_ms: u64,
+        file: []const u8,
+        wav_sha256: []const u8,
+    };
+    const CddaManifest = struct {
+        schema: []const u8,
+        release: []const u8,
+        boot_sha256: []const u8,
+        tracks: []const CddaManifestTrack,
+    };
+    const manifest_tracks = try arena.alloc(CddaManifestTrack, exported.len);
+    for (exported, manifest_tracks) |*t, *mt| {
+        mt.* = .{
+            .track_number = t.track_number,
+            .start_lba = t.start_lba,
+            .sector_count = t.sector_count,
+            .duration_ms = t.duration_ms,
+            .file = t.file_name,
+            .wav_sha256 = &t.wav_sha256,
+        };
+    }
+    const manifest_bytes = try zon.stringifyAlloc(arena, CddaManifest{
+        .schema = "suikoden-saturn-cdda/1",
+        .release = info.ip.trimmedProduct(),
+        .boot_sha256 = &info.boot_sha256,
+        .tracks = manifest_tracks,
+    });
+    try out_dir.writeFile(init.io, .{ .sub_path = "cdda.zon", .data = manifest_bytes });
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported {d} CD-DA tracks to {s}\n", .{ exported.len, out_dir_path });
+    for (exported) |t| {
+        try w.print("  {s}: LBA {d} ({d} sectors, {d}.{d:0>3}s) sha256={s}\n", .{
+            t.file_name,
+            t.start_lba,
+            t.sector_count,
+            t.duration_ms / 1000,
+            t.duration_ms % 1000,
+            &t.wav_sha256,
+        });
+    }
+    try w.flush();
+}
+
+fn cmdExtractSprites(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const summary = try saturn_ments.exportAll(
+        init.io,
+        arena,
+        &image,
+        entries,
+        vfs,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported {d} Saturn characters ({d} battle pieces, {d} field frames) + sprites.zon to {s}\n", .{
+        summary.character_count,
+        summary.total_battle_pieces,
+        summary.total_field_frames,
+        out_dir_path,
+    });
+    try w.flush();
+}
+
+fn cmdExtractAudio(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+    bank_arg: ?[]const u8,
+) !void {
+    const all_banks = [_]saturn_audio.BankKind{ .bgm_oneshot, .bgm_loop, .se_loop };
+    const one_shot = [_]saturn_audio.BankKind{.bgm_oneshot};
+    const bgm_lp = [_]saturn_audio.BankKind{.bgm_loop};
+    const se_lp = [_]saturn_audio.BankKind{.se_loop};
+    const banks: []const saturn_audio.BankKind = if (bank_arg) |arg| blk: {
+        if (std.mem.eql(u8, arg, "bgm_1s")) break :blk &one_shot;
+        if (std.mem.eql(u8, arg, "bgm_lp")) break :blk &bgm_lp;
+        if (std.mem.eql(u8, arg, "se_lp")) break :blk &se_lp;
+        if (std.mem.eql(u8, arg, "all")) break :blk &all_banks;
+        return error.InvalidArguments;
+    } else &all_banks;
+
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const exported = try saturn_audio.exportBanks(
+        init.io,
+        arena,
+        &image,
+        entries,
+        boot,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        banks,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported {d} Saturn streamed IMA ADPCM tracks (22050 Hz stereo) to {s}\n", .{ exported.len, out_dir_path });
+    for (exported) |t| {
+        if (exported.len <= 20 or t.index < 5 or t.index >= exported.len - 2) {
+            try w.print("  {s:14} ({s}[{d:2}]) {d:3}.{d:0>3}s peak={d:5} sha256={s}\n", .{
+                t.file,
+                t.bank,
+                t.index,
+                t.duration_ms / 1000,
+                t.duration_ms % 1000,
+                t.peak_abs,
+                &t.wav_sha256,
+            });
+        }
+    }
+    try w.flush();
+}
+
+fn cmdExtractAreas(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+    area_arg: ?[]const u8,
+) !void {
+    const all_areas = [_]usize{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+    var single: [1]usize = .{0};
+    const selected: []const usize = if (area_arg) |arg| blk: {
+        if (std.mem.eql(u8, arg, "all")) break :blk &all_areas;
+        for (saturn_mura.area_labels, 0..) |lbl, idx| {
+            if (std.ascii.eqlIgnoreCase(lbl, arg)) {
+                single[0] = idx;
+                break :blk &single;
+            }
+        }
+        return error.InvalidArguments;
+    } else &all_areas;
+
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const summary = try saturn_mura.exportAreas(
+        init.io,
+        arena,
+        &image,
+        entries,
+        boot,
+        vfs,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        selected,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported {d} Saturn area rooms across {d} sub-areas + areas.zon to {s}\n", .{
+        summary.rooms_exported,
+        summary.sub_areas,
+        out_dir_path,
+    });
+    try w.flush();
+}
+
+fn cmdExtractWorld(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const exported = try saturn_world.exportAll(
+        init.io,
+        arena,
+        &image,
+        entries,
+        vfs,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported {d} Saturn world map regions + world.zon to {s}\n", .{ exported.len, out_dir_path });
+    for (exported) |r| {
+        try w.print("  {s:14} {d}x{d} (soto vfs[{d}], puni vfs[{d}]) sha256={s}\n", .{
+            r.file, r.width, r.height, r.soto_vfs_id, r.puni_vfs_id, &r.png_sha256,
+        });
+    }
+    try w.flush();
+}
+
+fn cmdExtractDuels(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const exported = try saturn_duels.exportAll(
+        init.io,
+        arena,
+        &image,
+        entries,
+        vfs,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported {d} Saturn duels + duels.zon to {s}\n", .{ exported.len, out_dir_path });
+    for (exported) |d| {
+        try w.print("  {s:12} f0={d:2} pieces, f1={d:2} pieces, backdrop={d}x{d} (decoded {d} B)\n", .{
+            d.id, d.fighter0_pieces, d.fighter1_pieces, d.backdrop_width, d.backdrop_height, d.backdrop_decoded_bytes,
+        });
+    }
+    try w.flush();
+}
+
+fn cmdBuildEnginePack(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+    cue_path: ?[]const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    const cue_text: ?[]const u8 = if (cue_path) |cp|
+        try std.Io.Dir.cwd().readFileAlloc(init.io, cp, arena, .limited(1024 * 1024))
+    else
+        null;
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const summary = try saturn_engine_pack.buildEnginePack(
+        init.io,
+        arena,
+        &image,
+        entries,
+        boot,
+        vfs,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        cue_text,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Built vendor-neutral Saturn engine pack at {s}:\n", .{out_dir_path});
+    try w.print("  characters_matched: {d}/78\n", .{summary.characters_matched});
+    try w.print("  portraits:          {d}\n", .{summary.portraits});
+    try w.print("  stills:             {d}\n", .{summary.stills});
+    try w.print("  world_regions:      {d}\n", .{summary.world_regions});
+    try w.print("  duel_atlas:         {d}x{d} (saturn-extracted-duel-art/1)\n", .{ summary.duel_atlas_w, summary.duel_atlas_h });
+    try w.print("  proven_audio:       {d} tracks + audio/dice.zon\n", .{summary.proven_audio_tracks});
+    try w.flush();
+}
+
+fn cmdExtractAll(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    cue_path: []const u8,
+    out_root: []const u8,
+) !void {
+    try cmdExtractPortraits(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "portraits" }));
+    try cmdExtractStills(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "stills" }));
+    try cmdExtractSprites(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "sprites" }));
+    try cmdExtractAreas(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "areas" }), "all");
+    try cmdExtractWorld(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "world" }));
+    try cmdExtractDuels(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "duels" }));
+    try cmdExtractAudio(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "audio", "streams" }), "all");
+    try cmdExtractCdda(init, arena, disc_path, cue_path, try std.fs.path.join(arena, &.{ out_root, "audio", "cdda" }));
+}
