@@ -115,7 +115,7 @@ test "actor VM propagates unsupported host operations without skipping them" {
 }
 
 test "actor VM movement restart requires schema nine and preserves signed operands" {
-    const packet = try vm.load(std.testing.allocator, "{\"schema\":\"suikoden-actor-programs/9\",\"programs\":[{\"id\":\"restart\",\"instructions\":[{\"command\":{\"resume_motion\":-32768}},{\"halt\":{}}]}]}");
+    const packet = try vm.load(std.testing.allocator, ".{ .schema = \"suikoden-actor-programs/9\", .programs = .{ .{ .id = \"restart\", .instructions = .{ .{ .command = .{ .resume_motion = -32768 } }, .halt } } } }");
     defer packet.deinit();
     try std.testing.expectEqual(@as(i16, -32768), packet.value.programs[0].instructions[0].command.resume_motion);
     var legacy = packet.value;
@@ -126,7 +126,7 @@ test "actor VM movement restart requires schema nine and preserves signed operan
 }
 
 test "actor VM packet parser rejects missing children duplicate ids and unterminated code" {
-    const valid = try vm.load(std.testing.allocator, "{\"schema\":\"suikoden-actor-programs/7\",\"programs\":[{\"id\":\"one\",\"instructions\":[{\"delay\":0},{\"halt\":{}}]}]}");
+    const valid = try vm.load(std.testing.allocator, ".{ .schema = \"suikoden-actor-programs/7\", .programs = .{ .{ .id = \"one\", .instructions = .{ .{ .delay = 0 }, .halt } } } }");
     defer valid.deinit();
     var legacy = valid.value;
     for ([_][]const u8{ "suikoden-actor-programs/1", "suikoden-actor-programs/2", "suikoden-actor-programs/3", "suikoden-actor-programs/4", "suikoden-actor-programs/5", "suikoden-actor-programs/6" }) |schema| {

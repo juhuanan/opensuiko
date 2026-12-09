@@ -12,11 +12,11 @@ pub const Fixtures = struct {
     items: field.items.ParsedRules,
     inn: field.inn.Rules,
     pub fn init() !Fixtures {
-        const package = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
+        const package = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
         errdefer package.deinit();
-        const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+        const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
         errdefer content.deinit();
-        const data = try journey.load(allocator, @embedFile("fixtures/journey.json"), package.value, content.value);
+        const data = try journey.load(allocator, @embedFile("fixtures/journey.zon"), package.value, content.value);
         errdefer data.deinit();
         const items = try field.items.load(allocator, field.items.zon);
         errdefer items.deinit();

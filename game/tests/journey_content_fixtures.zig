@@ -8,21 +8,23 @@ const runtime = @import("event_runtime");
 const compact_room_width = 304;
 const compact_room_height = 224;
 
-pub const field_events_path = "battle/field_events.json";
+pub const field_events_path = "battle/field_events.zon";
 
 pub const opening_rooms = [_][]const u8{ "test_route_start", "test_route_dungeon", "test_route_palace", "vb6_inn" };
 
 pub fn fixtures(io: std.Io, directory: std.Io.Dir) !void {
     try directory.createDir(io, "battle", .default_dir);
-    try directory.writeFile(io, .{ .sub_path = "room.json", .data = @embedFile("fixtures/journey_room.json") });
-    try directory.writeFile(io, .{ .sub_path = "battle/trial.json", .data = @embedFile("fixtures/journey_battle.json") });
-    try directory.writeFile(io, .{ .sub_path = "journey.json", .data = @embedFile("fixtures/journey.json") });
+    try directory.writeFile(io, .{ .sub_path = "room.zon", .data = @embedFile("fixtures/journey_room.zon") });
+    try directory.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = @embedFile("fixtures/journey_battle.zon") });
+    const journey_text = try std.mem.replaceOwned(u8, std.testing.allocator, @embedFile("fixtures/journey.zon"), "\"battle/trial.json\"", "\"battle/trial.zon\"");
+    defer std.testing.allocator.free(journey_text);
+    try directory.writeFile(io, .{ .sub_path = "journey.zon", .data = journey_text });
 }
 
 pub fn writeWindowSound(io: std.Io, directory: std.Io.Dir) !void {
     try directory.createDirPath(io, "audio/sfx");
-    try directory.writeFile(io, .{ .sub_path = "audio/sfx/battle_sfx.json", .data =
-        \\{"schema":"suikoden-battle-sfx/1","sample_rate":44100,"cues":[{"id":1281,"path":"0501.wav","frames":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","bank":0,"program":0,"note":60,"retrigger":false}]}
+    try directory.writeFile(io, .{ .sub_path = "audio/sfx/battle_sfx.zon", .data =
+        \\.{ .schema = "suikoden-battle-sfx/1", .sample_rate = 44100, .cues = .{ .{ .id = 1281, .path = "0501.wav", .frames = 1, .sha256 = "0000000000000000000000000000000000000000000000000000000000000000", .bank = 0, .program = 0, .note = 60, .retrigger = false } } }
     });
 }
 
@@ -458,7 +460,7 @@ pub fn writeFieldBattle(io: std.Io, directory: std.Io.Dir, encounter: []const u8
         };
         packet.opening_world_exits = &.{ .{ .room = "vb6_inn", .program = secondary_exit }, .{ .room = "vb6_inn", .program = "test_guard" } };
     }
-    const bytes = try std.json.Stringify.valueAlloc(std.testing.allocator, packet, .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(std.testing.allocator, packet);
     defer std.testing.allocator.free(bytes);
     try directory.writeFile(io, .{ .sub_path = field_events_path, .data = bytes });
 }

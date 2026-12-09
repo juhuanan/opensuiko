@@ -172,7 +172,7 @@ fn buildCandidates(buffer: []encounter.Candidate, rows: []const VectorCandidate)
 }
 
 test "domain packet exposes two complete movement domains and eight blocked data domains" {
-    const packet = try @import("zon_load").document.parse(Packet, allocator, data.domains_zon, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const packet = try @import("zon_load").document.parse(Packet, allocator, data.domains_zon, .{ .ignore_unknown_fields = true });
     defer packet.deinit();
     try std.testing.expectEqualStrings("suikoden-encounter-domains/1", packet.value.schema);
     try std.testing.expectEqual(@as(usize, 10), packet.value.domains.len);
@@ -207,7 +207,7 @@ test "domain packet exposes two complete movement domains and eight blocked data
 }
 
 test "eligibility is decided before any draw" {
-    const vectors = try @import("zon_load").document.parse(Vectors, allocator, data.vectors_zon, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const vectors = try @import("zon_load").document.parse(Vectors, allocator, data.vectors_zon, .{ .ignore_unknown_fields = true });
     defer vectors.deinit();
     var buffer: [64]encounter.Candidate = undefined;
     var values = [_]u15{ 0, 0 };
@@ -229,7 +229,7 @@ test "eligibility is decided before any draw" {
 }
 
 test "rate helper, picker and rune vectors" {
-    const vectors = try @import("zon_load").document.parse(Vectors, allocator, data.vectors_zon, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const vectors = try @import("zon_load").document.parse(Vectors, allocator, data.vectors_zon, .{ .ignore_unknown_fields = true });
     defer vectors.deinit();
     for (vectors.value.rate) |case| {
         try std.testing.expectEqual(case.roll, encounter.rateRoll(case.draw));
@@ -247,7 +247,7 @@ test "rate helper, picker and rune vectors" {
 }
 
 test "walk vectors select the expected candidate and cursor" {
-    const vectors = try @import("zon_load").document.parse(Vectors, allocator, data.vectors_zon, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const vectors = try @import("zon_load").document.parse(Vectors, allocator, data.vectors_zon, .{ .ignore_unknown_fields = true });
     defer vectors.deinit();
     var buffer: [64]encounter.Candidate = undefined;
     for (vectors.value.walks) |case| {
@@ -261,7 +261,7 @@ test "walk vectors select the expected candidate and cursor" {
 }
 
 test "a failed admission leaves the caller's RNG and pending choice unchanged" {
-    const vectors = try @import("zon_load").document.parse(Vectors, allocator, data.vectors_zon, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const vectors = try @import("zon_load").document.parse(Vectors, allocator, data.vectors_zon, .{ .ignore_unknown_fields = true });
     defer vectors.deinit();
     var buffer: [64]encounter.Candidate = undefined;
     const case = vectors.value.walks[0];
@@ -292,12 +292,12 @@ test "an RNG error leaves the caller's value untouched" {
 }
 
 test "fresh-process continuation decodes the same request and selects the same candidate" {
-    const vectors = try @import("zon_load").document.parse(Vectors, allocator, data.vectors_zon, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+    const vectors = try @import("zon_load").document.parse(Vectors, allocator, data.vectors_zon, .{ .ignore_unknown_fields = true });
     defer vectors.deinit();
     for (vectors.value.continuation) |case| {
-        const bytes = try std.json.Stringify.valueAlloc(allocator, case.request, .{});
+        const bytes = try @import("zon_load").stringifyExactAlloc(allocator, case.request);
         defer allocator.free(bytes);
-        const decoded = try std.json.parseFromSlice(Request, allocator, bytes, .{ .allocate = .alloc_always });
+        const decoded = try @import("zon_load").parseFromSlice(Request, allocator, bytes, .{});
         defer decoded.deinit();
         var buffer: [encounter.max_candidates]encounter.Candidate = undefined;
         const candidates = buildCandidates(&buffer, decoded.value.candidates);

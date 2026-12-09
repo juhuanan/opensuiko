@@ -175,7 +175,7 @@ test "Rabbit live source packet versions and full auxiliary pool refuse without 
     const bindings = legacy_melee.items;
     for (bindings) |*binding| if (binding.projectile != null) {
         binding.projectile.?.camera = null;
-        const bytes = try std.json.Stringify.valueAlloc(alloc, binding.projectile.?, .{});
+        const bytes = try @import("zon_load").stringifyExactAlloc(alloc, binding.projectile.?);
         try std.testing.expect(std.mem.indexOf(u8, bytes, "camera") == null);
     };
     legacy.counter.?.melee.?.enemies = bindings;
@@ -303,8 +303,8 @@ test "Rabbit live contact rolls back and checkpoints restore projectile and hurt
             try std.testing.expectEqualDeep(before_members, original.state.progress.party.values());
         }
         var checkpoint = try original.capture(draws);
-        const bytes = try std.json.Stringify.valueAlloc(alloc, checkpoint.state.unite_vm, .{});
-        checkpoint.state.unite_vm = (try std.json.parseFromSlice(battle.unite_playback.State, alloc, bytes, .{})).value;
+        const bytes = try @import("zon_load").stringifyExactAlloc(alloc, checkpoint.state.unite_vm);
+        checkpoint.state.unite_vm = (try @import("zon_load").parseFromSlice(battle.unite_playback.State, alloc, bytes, .{})).value;
         var other_source = source;
         other_source.unite_actors = &other_library;
         var other_scratch: [6]battle.Member = undefined;

@@ -44,8 +44,8 @@ test "journey bundle keeps borrowed content and retained allocator valid after m
     const io = std.testing.io;
     try fixtures(io, temp.dir);
     var diagnostic: content.Diagnostic = .{};
-    try temp.dir.writeFile(io, .{ .sub_path = "battle/spells.json", .data = @embedFile("fixtures/spell_scene_library.json") });
-    try temp.dir.writeFile(io, .{ .sub_path = "battle/unites.json", .data = @embedFile("fixtures/journey_unites_actor_library.json") });
+    try temp.dir.writeFile(io, .{ .sub_path = "battle/spells.zon", .data = @embedFile("fixtures/spell_scene_library.zon") });
+    try temp.dir.writeFile(io, .{ .sub_path = "battle/unites.zon", .data = @embedFile("fixtures/journey_unites_actor_library.zon") });
     var first = try content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic);
     const allocator = first.allocator();
     var moved = first;
@@ -110,19 +110,19 @@ test "journey bundle preserves filename and original read and parse errors" {
     const io = std.testing.io;
     var diagnostic: content.Diagnostic = .{};
     try std.testing.expectError(error.FileNotFound, content.Bundle.load(std.testing.allocator, io, missing.dir, &diagnostic));
-    try std.testing.expectEqualStrings("room.json", diagnostic.path);
+    try std.testing.expectEqualStrings("room.zon", diagnostic.path);
     try std.testing.expectEqual(error.FileNotFound, diagnostic.cause.?);
-    try missing.dir.writeFile(io, .{ .sub_path = "room.json", .data = @embedFile("fixtures/journey_room.json") });
+    try missing.dir.writeFile(io, .{ .sub_path = "room.zon", .data = @embedFile("fixtures/journey_room.zon") });
     try missing.dir.createDir(io, "battle", .default_dir);
     try std.testing.expectError(error.FileNotFound, content.Bundle.load(std.testing.allocator, io, missing.dir, &diagnostic));
-    try std.testing.expectEqualStrings("battle/trial.json", diagnostic.path);
-    try missing.dir.writeFile(io, .{ .sub_path = "battle/trial.json", .data = @embedFile("fixtures/journey_battle.json") });
+    try std.testing.expectEqualStrings("battle/trial.zon", diagnostic.path);
+    try missing.dir.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = @embedFile("fixtures/journey_battle.zon") });
     try std.testing.expectError(error.FileNotFound, content.Bundle.load(std.testing.allocator, io, missing.dir, &diagnostic));
-    try std.testing.expectEqualStrings("journey.json", diagnostic.path);
-    try missing.dir.writeFile(io, .{ .sub_path = "journey.json", .data = "{}" });
-    try std.testing.expectError(error.MissingField, content.Bundle.load(std.testing.allocator, io, missing.dir, &diagnostic));
-    try std.testing.expectEqualStrings("journey.json", diagnostic.path);
-    try std.testing.expectEqual(error.MissingField, diagnostic.cause.?);
+    try std.testing.expectEqualStrings("journey.zon", diagnostic.path);
+    try missing.dir.writeFile(io, .{ .sub_path = "journey.zon", .data = ".{}" });
+    try std.testing.expectError(error.ParseZon, content.Bundle.load(std.testing.allocator, io, missing.dir, &diagnostic));
+    try std.testing.expectEqualStrings("journey.zon", diagnostic.path);
+    try std.testing.expectEqual(error.ParseZon, diagnostic.cause.?);
 }
 
 test "native journey loader neither falls back to JSON nor accepts JSON named ZON" {
@@ -131,7 +131,7 @@ test "native journey loader neither falls back to JSON nor accepts JSON named ZO
     var dir = std.testing.tmpDir(.{});
     defer dir.cleanup();
     var diagnostic: content.Diagnostic = .{};
-    const json = @embedFile("fixtures/journey_room.json");
+    const json = "{\"schema\":\"suikoden-room/7\"}";
     try dir.dir.writeFile(io, .{ .sub_path = "room.json", .data = json });
     try std.testing.expectError(error.FileNotFound, content.Bundle.loadNative(a, io, dir.dir, &diagnostic));
     try std.testing.expectEqualStrings("room.zon", diagnostic.path);
@@ -148,14 +148,9 @@ test "native journey checks the battle reference and reports the packaged filena
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
     try temp.dir.createDir(io, "battle", .default_dir);
-    inline for (.{
-        .{ field.Package, "room.zon", @embedFile("fixtures/journey_room.json") },
-        .{ battle.Content, "battle/trial.zon", @embedFile("fixtures/journey_battle.json") },
-    }) |fixture| {
-        const value = try std.json.parseFromSliceLeaky(fixture[0], a, fixture[2], .{});
-        try temp.dir.writeFile(io, .{ .sub_path = fixture[1], .data = try zon.stringifyAlloc(a, value) });
-    }
-    var data = try std.json.parseFromSliceLeaky(journey.Data, a, @embedFile("fixtures/journey.json"), .{});
+    try temp.dir.writeFile(io, .{ .sub_path = "room.zon", .data = @embedFile("fixtures/journey_room.zon") });
+    try temp.dir.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = @embedFile("fixtures/journey_battle.zon") });
+    var data = try zon.parseFromSliceLeaky(journey.Data, a, @embedFile("fixtures/journey.zon"), .{});
     try temp.dir.writeFile(io, .{ .sub_path = "journey.zon", .data = try zon.stringifyAlloc(a, data) });
     var diagnostic: content.Diagnostic = .{};
     try std.testing.expectError(error.InvalidJourney, content.Bundle.loadNative(a, io, temp.dir, &diagnostic));
@@ -208,30 +203,33 @@ test "journey bundle preserves per-file limits and original validation errors" {
     const io = std.testing.io;
     try fixtures(io, temp.dir);
     var diagnostic: content.Diagnostic = .{};
+    const journey_valid = try std.mem.replaceOwned(u8, std.testing.allocator, @embedFile("fixtures/journey.zon"), "\"battle/trial.json\"", "\"battle/trial.zon\"");
+    defer std.testing.allocator.free(journey_valid);
     const cases = .{
-        .{ "room.json", field.Package.max_file_size, @embedFile("fixtures/journey_room.json"), error.UnsupportedSchema },
-        .{ "battle/trial.json", battle.Content.max_file_size, @embedFile("fixtures/journey_battle.json"), error.UnsupportedBattleSchema },
-        .{ "journey.json", journey.Data.max_file_size, @embedFile("fixtures/journey.json"), error.InvalidJourney },
+        .{ field.Package, "room.zon", field.Package.max_file_size, @as([]const u8, @embedFile("fixtures/journey_room.zon")), error.UnsupportedSchema },
+        .{ battle.Content, "battle/trial.zon", battle.Content.max_file_size, @as([]const u8, @embedFile("fixtures/journey_battle.zon")), error.UnsupportedBattleSchema },
+        .{ journey.Data, "journey.zon", journey.Data.max_file_size, journey_valid, error.InvalidJourney },
     };
     inline for (cases) |case| {
         {
-            const file = try temp.dir.createFile(io, case[0], .{});
+            const file = try temp.dir.createFile(io, case[1], .{});
             defer file.close(io);
-            try file.setLength(io, case[1] + 1);
+            try file.setLength(io, case[2] + 1);
         }
         try std.testing.expectError(error.StreamTooLong, content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
-        try std.testing.expectEqualStrings(case[0], diagnostic.path);
+        try std.testing.expectEqualStrings(case[1], diagnostic.path);
         try std.testing.expectEqual(error.StreamTooLong, diagnostic.cause.?);
-        const document = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, case[2], .{});
+        const document = try zon.parseFromSlice(case[0], std.testing.allocator, case[3], .{});
         defer document.deinit();
-        document.value.object.getPtr("schema").?.* = .{ .string = "unsupported" };
-        const invalid = try std.json.Stringify.valueAlloc(std.testing.allocator, document.value, .{});
+        var broken = document.value;
+        broken.schema = "unsupported";
+        const invalid = try zon.stringifyExactAlloc(std.testing.allocator, broken);
         defer std.testing.allocator.free(invalid);
-        try temp.dir.writeFile(io, .{ .sub_path = case[0], .data = invalid });
-        try std.testing.expectError(case[3], content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
-        try std.testing.expectEqualStrings(case[0], diagnostic.path);
-        try std.testing.expectEqual(case[3], diagnostic.cause.?);
-        try temp.dir.writeFile(io, .{ .sub_path = case[0], .data = case[2] });
+        try temp.dir.writeFile(io, .{ .sub_path = case[1], .data = invalid });
+        try std.testing.expectError(case[4], content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
+        try std.testing.expectEqualStrings(case[1], diagnostic.path);
+        try std.testing.expectEqual(case[4], diagnostic.cause.?);
+        try temp.dir.writeFile(io, .{ .sub_path = case[1], .data = case[3] });
     }
     const item_bytes: [256 * 1024 + 1]u8 = @splat(' ');
     try std.testing.expectError(error.ItemDataTooLarge, @import("field").items.load(std.testing.allocator, &item_bytes));
@@ -243,16 +241,16 @@ test "canonical Journey format requires spells, actors and field events" {
     const io = std.testing.io;
     try fixtures(io, temp.dir);
     try temp.dir.writeFile(io, .{
-        .sub_path = "journey.json",
+        .sub_path = "journey.zon",
         .data =
-        \\{"schema":"suikoden-journey/3","title":"Test",
-        \\ "battle":"battle/trial.json","encounters":[],"treasures":[]}
+        \\.{ .schema = "suikoden-journey/3", .title = "Test",
+        \\   .battle = "battle/trial.zon", .encounters = .{}, .treasures = .{} }
         ,
     });
     var diagnostic: content.Diagnostic = .{};
     const resources = .{
-        .{ "battle/spells.json", @embedFile("fixtures/spell_scene_library.json") },
-        .{ "battle/unites.json", @embedFile("fixtures/journey_unites_actor_library.json") },
+        .{ "battle/spells.zon", @embedFile("fixtures/spell_scene_library.zon") },
+        .{ "battle/unites.zon", @embedFile("fixtures/journey_unites_actor_library.zon") },
         .{ field_events_path, "" },
     };
     inline for (resources) |resource| {
@@ -262,14 +260,14 @@ test "canonical Journey format requires spells, actors and field events" {
         if (resource[1].len != 0) try temp.dir.writeFile(io, .{ .sub_path = resource[0], .data = resource[1] });
     }
 
-    const scenes = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, resources[0][1], .{});
-    defer scenes.deinit();
-    _ = scenes.value.object.getPtr("spells").?.array.orderedRemove(0);
-    const bytes = try std.json.Stringify.valueAlloc(std.testing.allocator, scenes.value, .{});
+    const spells_at = std.mem.indexOf(u8, resources[0][1], ".spells=.{") orelse return error.MissingSpellProgram;
+    const id_at = std.mem.indexOfPos(u8, resources[0][1], spells_at, ".id=\"") orelse return error.MissingSpellProgram;
+    const id_end = std.mem.indexOfScalarPos(u8, resources[0][1], id_at + 5, '"') orelse return error.MissingSpellProgram;
+    const bytes = try std.mem.concat(std.testing.allocator, u8, &.{ resources[0][1][0 .. id_at + 5], "missing_spell_program", resources[0][1][id_end..] });
     defer std.testing.allocator.free(bytes);
-    try temp.dir.writeFile(io, .{ .sub_path = "battle/spells.json", .data = bytes });
+    try temp.dir.writeFile(io, .{ .sub_path = "battle/spells.zon", .data = bytes });
     try std.testing.expectError(error.MissingSpellProgram, content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
-    try std.testing.expectEqualStrings("battle/spells.json", diagnostic.path);
+    try std.testing.expectEqualStrings("battle/spells.zon", diagnostic.path);
 }
 
 test "canonical package loads through the runtime bundle loader" {
@@ -330,10 +328,10 @@ test "malformed optional spell library fails with its filename" {
     defer temp.cleanup();
     const io = std.testing.io;
     try fixtures(io, temp.dir);
-    try temp.dir.writeFile(io, .{ .sub_path = "battle/spells.json", .data = "{}" });
+    try temp.dir.writeFile(io, .{ .sub_path = "battle/spells.zon", .data = ".{}" });
     var diagnostic: content.Diagnostic = .{};
-    try std.testing.expectError(error.MissingField, content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
-    try std.testing.expectEqualStrings("battle/spells.json", diagnostic.path);
+    try std.testing.expectError(error.ParseZon, content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
+    try std.testing.expectEqualStrings("battle/spells.zon", diagnostic.path);
 }
 
 test "journey bundle reports malformed Unite content at its source filename" {
@@ -341,8 +339,8 @@ test "journey bundle reports malformed Unite content at its source filename" {
     defer temp.cleanup();
     const io = std.testing.io;
     try fixtures(io, temp.dir);
-    try temp.dir.writeFile(io, .{ .sub_path = "battle/unites.json", .data = "{}" });
+    try temp.dir.writeFile(io, .{ .sub_path = "battle/unites.zon", .data = ".{}" });
     var diagnostic: content.Diagnostic = .{};
-    try std.testing.expectError(error.MissingField, content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
-    try std.testing.expectEqualStrings("battle/unites.json", diagnostic.path);
+    try std.testing.expectError(error.ParseZon, content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
+    try std.testing.expectEqualStrings("battle/unites.zon", diagnostic.path);
 }

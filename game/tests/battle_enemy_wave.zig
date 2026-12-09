@@ -5,7 +5,7 @@ const host = battle.actor_host;
 
 fn library(alloc: std.mem.Allocator) !host.Library {
     const Packet = struct { programs: battle.actor_program.Packet, animations: host.Resources };
-    const parsed = try std.json.parseFromSlice(Packet, alloc, @embedFile("fixtures/enemy_holly_fairy_source.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(Packet, alloc, @embedFile("fixtures/enemy_holly_fairy_source.zon"), .{ .ignore_unknown_fields = true });
     try parsed.value.programs.validate();
     try parsed.value.animations.validate();
     return .{ .programs = parsed.value.programs, .resources = parsed.value.animations };
@@ -214,13 +214,13 @@ test "Holly Fairy wave actor checkpoints resume across mailbox and final animati
             _ = try action.advance(&runtime, &context);
             try runtime.stepActor(5);
         }
-        const actor_json = try std.json.Stringify.valueAlloc(alloc, actors[5], .{});
-        const action_json = try std.json.Stringify.valueAlloc(alloc, action, .{});
+        const actor_json = try @import("zon_load").stringifyExactAlloc(alloc, actors[5]);
+        const action_json = try @import("zon_load").stringifyExactAlloc(alloc, action);
         var restored_actors = try actorsFor(replacement);
-        restored_actors[5] = (try std.json.parseFromSlice(host.Actor, alloc, actor_json, .{})).value;
+        restored_actors[5] = (try @import("zon_load").parseFromSlice(host.Actor, alloc, actor_json, .{})).value;
         restored_actors[5].resource = replacement.resources.find("holly_fairy");
         restored_actors[5].machine.?.instructions = replacement.programs.find("melee/holly_fairy/wave_owner").?.instructions;
-        var restored_action = (try std.json.parseFromSlice(wave.Action, alloc, action_json, .{})).value;
+        var restored_action = (try @import("zon_load").parseFromSlice(wave.Action, alloc, action_json, .{})).value;
         var restored_context = context;
         var restored_runtime = host.Runtime{ .actors = &restored_actors, .library = replacement };
         for (checkpoint..181) |_| {

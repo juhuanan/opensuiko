@@ -17,7 +17,7 @@ fn expectInvalidBindings(bundle: *const host.Bundle, target: anytype, variants: 
 }
 
 test "group Unite bindings validate source damage member and preserve older defaults" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     var bundle = parsed.value;
     const unites = try a.dupe(host.UniteBinding, bundle.unites);
@@ -80,7 +80,7 @@ test "group Unite bindings validate source damage member and preserve older defa
 }
 
 test "unite actor bundle resolves all32 records and preserves explicit multi-program choices" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     const bundle = &parsed.value;
     try std.testing.expectEqual(@as(usize, 84), bundle.programs.programs.len);
@@ -101,7 +101,7 @@ test "unite actor bundle resolves all32 records and preserves explicit multi-pro
 }
 
 test "unite actor bundle rejects broken record member resource program and animation bindings" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     var bad = parsed.value;
     bad.schema = "suikoden-unite-actors/0";
@@ -143,7 +143,7 @@ test "unite actor bundle rejects broken record member resource program and anima
 }
 
 test "Unite schedules validate phases and preserve legacy content identity" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     var unites: [32]host.UniteBinding = undefined;
     var bundle = copyUniteBindings(parsed.value, &unites);
@@ -198,7 +198,7 @@ test "Unite schedules validate phases and preserve legacy content identity" {
 }
 
 test "Unite phase bindings validate entry choices signals and deferred prefixes" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     var unites: [32]host.UniteBinding = undefined;
     var bundle = copyUniteBindings(parsed.value, &unites);
@@ -239,7 +239,7 @@ test "Unite phase bindings validate entry choices signals and deferred prefixes"
 }
 
 test "controller fan bindings require dedicated schema signal and single initial pose" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     var unites: [32]host.UniteBinding = undefined;
     var bundle = copyUniteBindings(parsed.value, &unites);
@@ -257,7 +257,7 @@ test "controller fan bindings require dedicated schema signal and single initial
 }
 
 test "secondary Unite damage controls reject conflicting masks and preserve defaults" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     var unites: [32]host.UniteBinding = undefined;
     var bundle = copyUniteBindings(parsed.value, &unites);
@@ -269,7 +269,7 @@ test "secondary Unite damage controls reject conflicting masks and preserve defa
 }
 
 test "deferred Unite entry requires schema and a reachable initialized trigger" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     var unites: [32]host.UniteBinding = undefined;
     var bundle = copyUniteBindings(parsed.value, &unites);
@@ -291,7 +291,7 @@ test "deferred Unite entry requires schema and a reachable initialized trigger" 
 }
 
 test "scene controller bindings require schema9 ordered phases and exclusive event ownership" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     var unites: [32]host.UniteBinding = undefined;
     var bundle = copyUniteBindings(parsed.value, &unites);
@@ -310,7 +310,7 @@ test "scene controller bindings require schema9 ordered phases and exclusive eve
 }
 
 test "Martial arts queue bundle validates source members and rejects ambiguous dispatch" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/martial_actor_library.json"));
+    const parsed = try host.loadBundle(a, @embedFile("fixtures/martial_actor_library.zon"));
     defer parsed.deinit();
     const bindings = try a.dupe(host.UniteBinding, parsed.value.unites);
     defer a.free(bindings);
@@ -333,7 +333,7 @@ test "Martial arts queue bundle validates source members and rejects ambiguous d
 }
 
 test "Beat bindings reject missing children and mismatched resource or callback fields" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/beat_actor_library.json"));
+    const parsed = try host.loadBundle(a, @embedFile("fixtures/beat_actor_library.zon"));
     defer parsed.deinit();
     var bundle = parsed.value;
     const bindings = try a.dupe(host.UniteBinding, bundle.unites);

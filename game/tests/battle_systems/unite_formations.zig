@@ -217,7 +217,7 @@ test "all normal journey Unite rosters finish every owner mixed rounds and rejec
 }
 
 test "current Region C catalogue binds all formations and batch Unite rosters" {
-    const region = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_unites_actor_library.json"));
+    const region = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_unites_actor_library.zon"));
     defer region.deinit();
     const travel = try @import("world").load(allocator, @import("world").zon_c);
     defer travel.deinit();

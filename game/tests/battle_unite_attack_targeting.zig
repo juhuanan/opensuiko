@@ -12,9 +12,9 @@ const Tape = h.Tape;
 test "Master pupil source programs claim targets and repeat independently" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/master_pupil_battle.json"));
+    const content = try battle.load(allocator, @embedFile("fixtures/master_pupil_battle.zon"));
     defer content.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/master_pupil_actor_library.json"));
+    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/master_pupil_actor_library.zon"));
     defer library.deinit();
     const effects = try loadSpellScenes();
     defer effects.deinit();
@@ -179,9 +179,9 @@ test "Master pupil source programs claim targets and repeat independently" {
 test "Flash normal owners run single-target damage and delayed source returns" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/flash_battle.json"));
+    const content = try battle.load(allocator, @embedFile("fixtures/flash_battle.zon"));
     defer content.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/flash_actor_library.json"));
+    const library = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/flash_actor_library.zon"));
     defer library.deinit();
     const effects = try loadSpellScenes();
     defer effects.deinit();

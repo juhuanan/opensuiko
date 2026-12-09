@@ -4,7 +4,7 @@ const battle = h.battle;
 const allocator = h.allocator;
 
 test "battle camera keeps the Kobold archer's projectile at the same scale throughout flight" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
+    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.zon"));
     defer world.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
@@ -31,17 +31,17 @@ test "battle camera keeps the Kobold archer's projectile at the same scale throu
 
 test "source archer shots overlap without losing target locks or damage" {
     const Source = struct { impact_tick: u32, rows: []const struct { tick: u32, party_hp: []const u16 } };
-    const source = try std.json.parseFromSlice(Source, allocator, @embedFile("../fixtures/world_c_archer_pair.json"), .{ .ignore_unknown_fields = true });
+    const source = try @import("zon_load").parseFromSlice(Source, allocator, @embedFile("../fixtures/world_c_archer_pair.zon"), .{ .ignore_unknown_fields = true });
     defer source.deinit();
     const second_contact = for (source.value.rows) |row| {
         if (row.party_hp[1] < 100) break row.tick;
     } else return error.MissingSourceSecondContact;
     const source_spacing = second_contact - source.value.impact_tick;
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
+    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.zon"));
     defer world.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
+    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.zon"));
     defer actors.deinit();
     const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
@@ -178,7 +178,7 @@ test "source archer knockout and Buddha retain reaction ownership through the ne
     const Visual = struct { position: battle.Position, offset: [2]i8 };
     const Row = struct { party_visuals: []const Visual };
     const Witness = struct { launch: Row, second: []const Row };
-    const source = try std.json.parseFromSlice(Witness, allocator, @embedFile("../fixtures/world_c_archer_gremio_knockout.json"), .{ .ignore_unknown_fields = true });
+    const source = try @import("zon_load").parseFromSlice(Witness, allocator, @embedFile("../fixtures/world_c_archer_gremio_knockout.zon"), .{ .ignore_unknown_fields = true });
     defer source.deinit();
     const packets = try h.WorldCBattle.load();
     defer packets.deinit();
@@ -280,9 +280,9 @@ test "source and legacy archer rounds retain sleep and suppress protected HP los
     defer host.deinit();
     const legacy = try h.world_battle.load(allocator, h.world_battle.zon_c);
     defer legacy.deinit();
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
+    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.zon"));
     defer world.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
+    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.zon"));
     defer actors.deinit();
     const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();

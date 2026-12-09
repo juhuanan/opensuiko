@@ -11,8 +11,8 @@ test "Soul Eater initialized-state diagnostics compose through the shared player
         packet: battle.spell_scene.Packet,
         cases: []const struct { update: u16, draw_count: usize, commands: []const Command },
     };
-    for ([_][]const u8{ @embedFile("fixtures/shadow_scene_diagnostic.json"), @embedFile("fixtures/hell_scene_diagnostic.json") }) |bytes| {
-        const parsed = try std.json.parseFromSlice(Fixture, allocator, bytes, .{});
+    for ([_][]const u8{ @embedFile("fixtures/shadow_scene_diagnostic.zon"), @embedFile("fixtures/hell_scene_diagnostic.zon") }) |bytes| {
+        const parsed = try @import("zon_load").document.parse(Fixture, allocator, bytes, .{});
         defer parsed.deinit();
         const fixture = parsed.value;
         try std.testing.expectEqualStrings("diagnostic_not_qualified", fixture.status);
@@ -159,7 +159,7 @@ test "warp capture accepts scene commands at its depth and excludes background s
 test "shared background warp matches independent screen sampling and bounds imported geometry" {
     const Case = struct { update: u16, block: @import("battle_camera").Block, commands: []const struct { kind: []const u8, vertices: []const [2]f32, background_uv: []const [2]f32, blend: []const u8, intensity: [3]u8, depth: i32 } };
     const Fixture = struct { warp: battle.spell_scene.BackgroundWarp, cases: []const Case };
-    const fixture = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/spell_warp_geometry.json"), .{});
+    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/spell_warp_geometry.zon"), .{});
     defer fixture.deinit();
     for (fixture.value.cases) |case| {
         var frame = battle.spell_scene.Frame{ .wash = @splat(0), .wash_blend = .additive };

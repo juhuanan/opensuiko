@@ -105,7 +105,7 @@ test "Double-Beat source coordinator repeats five melee actors before home and r
     const Reference = struct {
         cases: []const struct { region: []const u8, actor: usize, current: usize, target: usize, origin: battle.Position, positions: []const battle.Position },
     };
-    const reference = try std.json.parseFromSlice(Reference, allocator, @embedFile("../fixtures/double_beat_motion.json"), .{ .ignore_unknown_fields = true });
+    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/double_beat_motion.zon"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
     for ([_]h.WorldRegion{ .b, .c }) |region| {
@@ -299,7 +299,7 @@ test "Double-Beat source motion validation preserves legacy clocks and rejects u
     var legacy = valid;
     legacy.motion = null;
     try legacy.validate();
-    const bytes = try std.json.Stringify.valueAlloc(allocator, legacy, .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(allocator, legacy);
     defer allocator.free(bytes);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "motion") == null);
 }
@@ -312,7 +312,7 @@ test "Dodge B C misses follow source signals and integer geometry without critic
     const Reference = struct {
         cases: []const struct { region: []const u8, actor: usize, target: usize, restored: bool, start: u16, retreat_start: u16, release: u16, samples: []const struct { position: battle.Position, pose: u16 } },
     };
-    const reference = try std.json.parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_dodge_vectors.json"), .{ .ignore_unknown_fields = true });
+    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_dodge_vectors.zon"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
     for ([_]h.WorldRegion{ .b, .c }) |region| {
@@ -527,12 +527,12 @@ test "Dodge data rejects unsafe jumps and preserves omitted legacy fields" {
     try std.testing.expectError(error.InvalidPartyAttackTiming, timing.validate());
     timing.dodge_start_tick = null;
     try timing.validate();
-    const old_clock = try std.json.Stringify.valueAlloc(allocator, timing, .{});
+    const old_clock = try @import("zon_load").stringifyExactAlloc(allocator, timing);
     defer allocator.free(old_clock);
     try std.testing.expect(std.mem.indexOf(u8, old_clock, "dodge_start_tick") == null);
     var profile = valid;
     profile.dodge = null;
-    const old_profile = try std.json.Stringify.valueAlloc(allocator, profile, .{});
+    const old_profile = try @import("zon_load").stringifyExactAlloc(allocator, profile);
     defer allocator.free(old_profile);
     try std.testing.expect(std.mem.indexOf(u8, old_profile, "\"dodge\":") == null);
 }
@@ -546,7 +546,7 @@ test "Critical and ordinary B C hits retain source impact births damage and came
         camera: struct { updates: u16, target: struct { position: [3]i32, angles: [3]i32, c: [3]i32, d: [3]i32 } },
         cases: []const struct { region: []const u8, actor: usize, target: usize, critical: bool, spawns: []const struct { at: u16, animation: u8, position_q12: [3]i32, center: [2]i8 } },
     };
-    const reference = try std.json.parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_impact_vectors.json"), .{ .ignore_unknown_fields = true });
+    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_impact_vectors.zon"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
     for ([_]h.WorldRegion{ .b, .c }) |region| {
@@ -638,7 +638,7 @@ test "Critical Double-Beat combinations keep both damage draws and bind the seco
     const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     const Reference = struct { cases: []const struct { region: []const u8, actor: usize, target: usize, critical: bool, repeat_target: usize, repeat_focus_q12: [3]i32 } };
-    const reference = try std.json.parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_impact_vectors.json"), .{ .ignore_unknown_fields = true });
+    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_impact_vectors.zon"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
     for ([_]h.WorldRegion{ .b, .c }) |region| {

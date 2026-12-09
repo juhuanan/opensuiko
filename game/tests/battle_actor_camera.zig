@@ -111,7 +111,7 @@ test "actor camera refuses missing controllers and invalid requests before camer
 
 test "exported Fisherman and Wild Arrow camera requests retain their dispatch and remainder frames" {
     const Fixture = struct { programs: vm.Packet, animations: host.Resources };
-    const parsed = try std.json.parseFromSlice(Fixture, a, @embedFile("fixtures/unite_actor_vm.json"), .{});
+    const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
     defer parsed.deinit();
     for ([_]struct { member: []const u8, program: []const u8, at: usize }{ .{ .member = "tai_ho", .program = "tai_ho/unite_9", .at = 62 }, .{ .member = "kirkis", .program = "kirkis/unite_10", .at = 2 } }) |case| {
         var controller = try camera.ActorController.init(camera.intro_wide);

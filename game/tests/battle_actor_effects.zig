@@ -15,9 +15,9 @@ test "actor RGB checkpoint preserves an active color" {
     var runtime = host.Runtime{ .actors = &actors };
     try runtime.dispatch(0, null, .{ .id = "rgb", .instructions = &code });
     try runtime.stepActor(0);
-    const bytes = try std.json.Stringify.valueAlloc(a, actors[0], .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(a, actors[0]);
     defer a.free(bytes);
-    const restored = try std.json.parseFromSlice(host.Actor, a, bytes, .{});
+    const restored = try @import("zon_load").parseFromSlice(host.Actor, a, bytes, .{});
     defer restored.deinit();
     var resumed = [_]host.Actor{restored.value};
     var other = host.Runtime{ .actors = &resumed };

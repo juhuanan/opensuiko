@@ -192,45 +192,45 @@ test "combination: instruction-derived four cases" {
 }
 
 const bad_schema =
-    \\{"schema":"suikoden-field-ground-geometry/2",
-    \\"units":{"cell":{"pixels":8},"tile":{"cells":2,"pixels":16},
-    \\"footprint":{"cells":[2,2],"pixels":[16,16]},"level":{"proven":[0,1]}},
-    \\"rooms":[]}
+    \\.{ .schema = "suikoden-field-ground-geometry/2",
+    \\   .units = .{ .cell = .{ .pixels = 8 }, .tile = .{ .cells = 2, .pixels = 16 },
+    \\   .footprint = .{ .cells = .{ 2, 2 }, .pixels = .{ 16, 16 } }, .level = .{ .proven = .{ 0, 1 } } },
+    \\   .rooms = .{} }
 ;
 
 const bad_hex =
-    \\{"schema":"suikoden-field-ground-geometry/1",
-    \\"units":{"cell":{"pixels":8},"tile":{"cells":2,"pixels":16},
-    \\"footprint":{"cells":[2,2],"pixels":[16,16]},"level":{"proven":[0,1]}},
-    \\"rooms":[{"id":"bad","room":0,"section":0,"width_tiles":1,"height_tiles":1,
-    \\"width_cells":2,"height_cells":2,"tile_codes_hex":"000","tile_codes_sha256":"00",
-    \\"collision_hex":"00","collision_sha256":"00","masks_sha256":"00","planes":[1],
-    \\"objects":[],"probes":[]}]}
+    \\.{ .schema = "suikoden-field-ground-geometry/1",
+    \\   .units = .{ .cell = .{ .pixels = 8 }, .tile = .{ .cells = 2, .pixels = 16 },
+    \\   .footprint = .{ .cells = .{ 2, 2 }, .pixels = .{ 16, 16 } }, .level = .{ .proven = .{ 0, 1 } } },
+    \\   .rooms = .{ .{ .id = "bad", .room = 0, .section = 0, .width_tiles = 1, .height_tiles = 1,
+    \\   .width_cells = 2, .height_cells = 2, .tile_codes_hex = "000", .tile_codes_sha256 = "00",
+    \\   .collision_hex = "00", .collision_sha256 = "00", .masks_sha256 = "00", .planes = .{ 1 },
+    \\   .objects = .{}, .probes = .{} } } }
 ;
 
 const bad_mask =
-    \\{"schema":"suikoden-field-ground-geometry/1",
-    \\"units":{"cell":{"pixels":8},"tile":{"cells":2,"pixels":16},
-    \\"footprint":{"cells":[2,2],"pixels":[16,16]},"level":{"proven":[0,1]}},
-    \\"rooms":[{"id":"bad","room":0,"section":0,"width_tiles":1,"height_tiles":1,
-    \\"width_cells":2,"height_cells":2,"tile_codes_hex":"0000",
-    \\"tile_codes_sha256":"96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7",
-    \\"collision_hex":"00",
-    \\"collision_sha256":"6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
-    \\"masks_sha256":"00","planes":[1],
-    \\"objects":[{"index":0,"x_cell":0,"y_cell":0,"kind":1,"order":200,"level":1,
-    \\"width_cells":1,"height_cells":1,"mask_hex":"04","mask_sha256":"00"}],
-    \\"probes":[]}]}
+    \\.{ .schema = "suikoden-field-ground-geometry/1",
+    \\   .units = .{ .cell = .{ .pixels = 8 }, .tile = .{ .cells = 2, .pixels = 16 },
+    \\   .footprint = .{ .cells = .{ 2, 2 }, .pixels = .{ 16, 16 } }, .level = .{ .proven = .{ 0, 1 } } },
+    \\   .rooms = .{ .{ .id = "bad", .room = 0, .section = 0, .width_tiles = 1, .height_tiles = 1,
+    \\   .width_cells = 2, .height_cells = 2, .tile_codes_hex = "0000",
+    \\   .tile_codes_sha256 = "96a296d224f285c67bee93c30f8a309157f0daa35dc5b87e410b78630a09cfc7",
+    \\   .collision_hex = "00",
+    \\   .collision_sha256 = "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+    \\   .masks_sha256 = "00", .planes = .{ 1 },
+    \\   .objects = .{ .{ .index = 0, .x_cell = 0, .y_cell = 0, .kind = 1, .order = 200, .level = 1,
+    \\   .width_cells = 1, .height_cells = 1, .mask_hex = "04", .mask_sha256 = "00" } },
+    \\   .probes = .{} } } }
 ;
 
 const bad_tile_hash =
-    \\{"schema":"suikoden-field-ground-geometry/1",
-    \\"units":{"cell":{"pixels":8},"tile":{"cells":2,"pixels":16},
-    \\"footprint":{"cells":[2,2],"pixels":[16,16]},"level":{"proven":[0,1]}},
-    \\"rooms":[{"id":"bad","room":0,"section":0,"width_tiles":1,"height_tiles":1,
-    \\"width_cells":2,"height_cells":2,"tile_codes_hex":"0000","tile_codes_sha256":"00",
-    \\"collision_hex":"00","collision_sha256":"00","masks_sha256":"00","planes":[1],
-    \\"objects":[],"probes":[]}]}
+    \\.{ .schema = "suikoden-field-ground-geometry/1",
+    \\   .units = .{ .cell = .{ .pixels = 8 }, .tile = .{ .cells = 2, .pixels = 16 },
+    \\   .footprint = .{ .cells = .{ 2, 2 }, .pixels = .{ 16, 16 } }, .level = .{ .proven = .{ 0, 1 } } },
+    \\   .rooms = .{ .{ .id = "bad", .room = 0, .section = 0, .width_tiles = 1, .height_tiles = 1,
+    \\   .width_cells = 2, .height_cells = 2, .tile_codes_hex = "0000", .tile_codes_sha256 = "00",
+    \\   .collision_hex = "00", .collision_sha256 = "00", .masks_sha256 = "00", .planes = .{ 1 },
+    \\   .objects = .{}, .probes = .{} } } }
 ;
 
 test "malformed and unproven assets are rejected" {

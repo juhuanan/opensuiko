@@ -337,7 +337,7 @@ test "Buddha generic atlas clips and clones share source clocks independent of b
 test "Buddha generic art admits every exported actor without a Unite script owner" {
     var fixture = try Fixture.open(null);
     defer fixture.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.json", allocator, .limited(1024 * 1024));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.zon", allocator, .limited(1024 * 1024));
     defer allocator.free(bytes);
     const parsed = try battle.load(allocator, bytes);
     defer parsed.deinit();

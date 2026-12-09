@@ -27,15 +27,11 @@ test "scripted crossing resumes at the same tick from ZON and legacy JSON checkp
     const zon = try checkpoint.encode(allocator, controller);
     defer allocator.free(zon);
     try std.testing.expect(std.mem.startsWith(u8, zon, ".{"));
-    const legacy = try std.json.Stringify.valueAlloc(allocator, checkpoint.Data.capture(controller), .{});
-    defer allocator.free(legacy);
-    for ([_][]const u8{ zon, legacy }) |bytes| {
-        var loaded = try checkpoint.decode(allocator, bytes, packet.value);
-        defer loaded.deinit();
-        var expected = controller;
-        try std.testing.expectEqual(try expected.tickRoute(), try loaded.controller.tickRoute());
-        try std.testing.expectEqualDeep(expected.state, loaded.controller.state);
-    }
+    var loaded = try checkpoint.decode(allocator, zon, packet.value);
+    defer loaded.deinit();
+    var expected = controller;
+    try std.testing.expectEqual(try expected.tickRoute(), try loaded.controller.tickRoute());
+    try std.testing.expectEqualDeep(expected.state, loaded.controller.state);
 }
 
 test "source world-B data validates named enemies, original holes and village spawn" {
@@ -60,7 +56,7 @@ test "source world-B data validates named enemies, original holes and village sp
 
 test "world heading resolution matches256 original resolver cases and requested-axis guards" {
     const Case = struct { mask: u4, heading: u2, requested: u2, accepted: bool, facing: u2 };
-    const cases = try std.json.parseFromSlice([]const Case, allocator, @embedFile("fixtures/world_resolvers.json"), .{});
+    const cases = try @import("zon_load").parseFromSlice([]const Case, allocator, @embedFile("fixtures/world_resolvers.zon"), .{});
     defer cases.deinit();
     for (cases.value) |case| {
         var passable: [4]bool = undefined;
@@ -82,7 +78,7 @@ test "world eligibility, biased partition, rune suppression and draw consumption
     const data = try content();
     defer data.deinit();
     const Case = struct { chance: u15, pick: u15, counter: u16, party: u16, rune: bool, enabled: bool, scripted: bool, boat: bool, ready: bool, pending: bool, table: bool, accepted: bool, draws: usize, next_pending: bool, selected: ?u8 };
-    const cases = try std.json.parseFromSlice([]const Case, allocator, @embedFile("fixtures/world_encounters.json"), .{});
+    const cases = try @import("zon_load").parseFromSlice([]const Case, allocator, @embedFile("fixtures/world_encounters.zon"), .{});
     defer cases.deinit();
     for (cases.value) |case| {
         var state: world.State = .{ .camera = .{ .x = 86, .y = 90 }, .heading = .south, .remaining = if (case.ready) 0 else 1, .encounters_enabled = case.enabled, .scripted = case.scripted, .boat = case.boat, .encounter_pending = case.pending, .travel_counter = case.counter };
@@ -209,11 +205,11 @@ test "world component checkpoints restore stable references and external draw cu
         _ = try state.tick(data.value, .{}, &draws, .{ .level_sum = 30 });
         try std.testing.expect(draws.cursor > initial.cursor);
         const checkpoint = try world.Checkpoint.capture(state, data.value, draws);
-        const bytes = try std.json.Stringify.valueAlloc(allocator, checkpoint, .{});
+        const bytes = try @import("zon_load").stringifyExactAlloc(allocator, checkpoint);
         defer allocator.free(bytes);
         var restored: world.State = .{ .camera = .{ .x = 0, .y = 0 }, .heading = .north };
         var restored_draws = initial;
-        const parsed = try std.json.parseFromSlice(world.Checkpoint, allocator, bytes, .{ .allocate = .alloc_always });
+        const parsed = try @import("zon_load").parseFromSlice(world.Checkpoint, allocator, bytes, .{});
         defer parsed.deinit();
         try parsed.value.apply(data.value, &restored, &restored_draws);
         try std.testing.expectEqualDeep(state, restored);
@@ -279,7 +275,7 @@ fn hero() @import("field").game_state.Member {
 test "real village field controller links world entry, walking and source return without the old warning" {
     const data = try content();
     defer data.deinit();
-    const package = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
+    const package = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
     const initial = field.State.init(package.value, .{ .money = 1500, .party = .init(&members) });
@@ -311,7 +307,7 @@ test "real village field controller links world entry, walking and source return
 test "field-to-world party and draw continuity survive a supplied battle result without healing or reseeding" {
     const data = try content();
     defer data.deinit();
-    const package = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
+    const package = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
     const initial = field.State.init(package.value, .{ .money = 1500, .party = .init(&members) });

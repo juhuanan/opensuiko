@@ -96,12 +96,12 @@ const ConstructionFact = struct {
     phase: dispatch.ConstructionPhase,
     population: dispatch.Identity,
     bundle: dispatch.Identity,
-    story: std.json.Value,
+    story: @import("zon_load").document.Value,
 };
 const Fact = struct {
     scene_id: []const u8,
     phase: dispatch.CallerPhase,
-    story: std.json.Value,
+    story: @import("zon_load").document.Value,
     construction: ConstructionFact,
     initialization_cursor: u8,
     owner: ?OwnerFact,
@@ -142,14 +142,15 @@ fn loadContents(scene_id: []const u8) !scene_fixtures.Contents {
     return scene_fixtures.loadContents(allocator, scene_id, false);
 }
 
-fn loadFixture() !std.json.Parsed(Fixture) {
-    const bytes = try read("game/tests/fixtures/scene_dispatch.json");
+fn loadFixture() !@import("zon_load").Parsed(Fixture) {
+    const bytes = try read("game/tests/fixtures/scene_dispatch.zon");
     defer allocator.free(bytes);
-    return std.json.parseFromSlice(Fixture, allocator, bytes, .{ .allocate = .alloc_always });
+    return @import("zon_load").document.parse(Fixture, allocator, bytes, .{ .allocate = .alloc_always });
 }
 
-fn storyFrom(value: std.json.Value) !event_runtime.StoryState {
+fn storyFrom(value: @import("zon_load").document.Value) !event_runtime.StoryState {
     var story: event_runtime.StoryState = .{};
+    if (value == .array and value.array.items.len == 0) return story;
     if (value != .object) return error.InvalidFixtureStory;
     var iterator = value.object.iterator();
     while (iterator.next()) |entry| {

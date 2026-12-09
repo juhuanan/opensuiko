@@ -40,8 +40,8 @@ const Vectors = struct {
     rounds: []const RoundVector,
 };
 
-fn vectors() !std.json.Parsed(Vectors) {
-    return std.json.parseFromSlice(Vectors, allocator, @embedFile("fixtures/duel_vectors.json"), .{});
+fn vectors() !@import("zon_load").Parsed(Vectors) {
+    return @import("zon_load").document.parse(Vectors, allocator, @embedFile("fixtures/duel_vectors.zon"), .{});
 }
 
 fn load() !duel.ParsedContent {

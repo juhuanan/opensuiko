@@ -4,7 +4,7 @@ const zon_load = @import("zon_load");
 const camera = @import("battle_camera");
 const Text = @import("field_dialogue").Text;
 
-pub const path = "dice/presentation.json";
+pub const path = "dice/presentation.zon";
 pub const texture_path = "dice/faces.png";
 pub const portrait_texture_path = "dice/portraits.png";
 pub const Rectangle = struct { x: i32, y: i32, width: i32, height: i32 };

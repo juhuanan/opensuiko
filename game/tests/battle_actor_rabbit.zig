@@ -27,7 +27,7 @@ const RabbitSource = struct {
 test "Rabbit source projectile scripts publish source clocks and spin without shared aiming" {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
-    const data = try std.json.parseFromSlice(RabbitSource, arena.allocator(), @embedFile("fixtures/enemy_rabbit_source.json"), .{ .ignore_unknown_fields = true });
+    const data = try @import("zon_load").document.parse(RabbitSource, arena.allocator(), @embedFile("fixtures/enemy_rabbit_source.zon"), .{ .ignore_unknown_fields = true });
     const source = data.value;
     const packet = try rabbitOrdinaryPacket(arena.allocator(), source);
     var actors = [_]host.Actor{
@@ -86,7 +86,7 @@ test "Rabbit source projectile scripts publish source clocks and spin without sh
     try std.testing.expectEqual(@as(?u16, 117), finished);
     try std.testing.expect(children[0] == null and actors[1].machine.?.halted);
     const Retained = struct { impact_tick: ?u16 = null, release_tick: ?u16 = null, duration: ?u16 = null };
-    const retained = try std.json.parseFromSlice([]const Retained, arena.allocator(), @embedFile("fixtures/world_rabbit_projectile.json"), .{ .ignore_unknown_fields = true });
+    const retained = try @import("zon_load").document.parse([]const Retained, arena.allocator(), @embedFile("fixtures/world_rabbit_projectile.zon"), .{ .ignore_unknown_fields = true });
     var matched: usize = 0;
     for (retained.value) |row| if (row.impact_tick != null) {
         try std.testing.expectEqual(row.impact_tick.?, contact.? + 1);
@@ -104,9 +104,9 @@ test "Rabbit source projectile spin restores and refuses an overlapping callback
     try runtime.dispatch(0, null, .{ .id = "spin", .instructions = &install });
     actors[0].draw_angles = .{ 12, -34, 32512 };
     try runtime.stepActor(0);
-    const bytes = try std.json.Stringify.valueAlloc(a, actors[0], .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(a, actors[0]);
     defer a.free(bytes);
-    const restored = try std.json.parseFromSlice(host.Actor, a, bytes, .{});
+    const restored = try @import("zon_load").document.parse(host.Actor, a, bytes, .{});
     defer restored.deinit();
     var copies = [_]host.Actor{restored.value};
     var replay = host.Runtime{ .actors = &copies, .camera_angles = .{ -111, -222, -333 } };
@@ -122,7 +122,7 @@ test "Rabbit source projectile spin restores and refuses an overlapping callback
 }
 
 test "Rabbit source return follows every independent hop sample and preserves division residues" {
-    const parsed = try std.json.parseFromSlice(RabbitSource, a, @embedFile("fixtures/enemy_rabbit_source.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(RabbitSource, a, @embedFile("fixtures/enemy_rabbit_source.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const data = parsed.value;
     const install = [_]vm.Instruction{ .{ .command = .{ .effect = .{ .id = "rabbit_return", .binding = .self } } }, .{ .halt = {} } };
@@ -159,7 +159,7 @@ test "Rabbit source return follows every independent hop sample and preserves di
 }
 
 test "Rabbit source return persists through JSON and keeps absent callback serialization unchanged" {
-    const parsed = try std.json.parseFromSlice(RabbitSource, a, @embedFile("fixtures/enemy_rabbit_source.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(RabbitSource, a, @embedFile("fixtures/enemy_rabbit_source.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const data = parsed.value;
     const row = data.return_cases[1];
@@ -181,9 +181,9 @@ test "Rabbit source return persists through JSON and keeps absent callback seria
     actors[0].shared_value = 3;
     try runtime.stepActor(0);
     for (0..5) |_| try runtime.stepActor(0);
-    const bytes = try std.json.Stringify.valueAlloc(a, actors[0], .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(a, actors[0]);
     defer a.free(bytes);
-    const restored = try std.json.parseFromSlice(host.Actor, a, bytes, .{});
+    const restored = try @import("zon_load").document.parse(host.Actor, a, bytes, .{});
     defer restored.deinit();
     var copies = [_]host.Actor{restored.value};
     var replay = host.Runtime{ .actors = &copies };
@@ -208,7 +208,7 @@ test "Rabbit source projectile allocation restores failed startup and captures s
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const data = try std.json.parseFromSlice(RabbitSource, alloc, @embedFile("fixtures/enemy_rabbit_source.json"), .{ .ignore_unknown_fields = true });
+    const data = try @import("zon_load").document.parse(RabbitSource, alloc, @embedFile("fixtures/enemy_rabbit_source.zon"), .{ .ignore_unknown_fields = true });
     const Counter = @import("battle").counter;
     const packet = try rabbitOrdinaryPacket(alloc, data.value);
     var actors = [_]host.Actor{
@@ -254,7 +254,7 @@ test "Rabbit source projectile allocation restores failed startup and captures s
 test "Rabbit source ordinary action records contact return and complete actor release" {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
-    const data = try std.json.parseFromSlice(RabbitSource, arena.allocator(), @embedFile("fixtures/enemy_rabbit_source.json"), .{ .ignore_unknown_fields = true });
+    const data = try @import("zon_load").document.parse(RabbitSource, arena.allocator(), @embedFile("fixtures/enemy_rabbit_source.zon"), .{ .ignore_unknown_fields = true });
     const Counter = @import("battle").counter;
     const packet = try rabbitOrdinaryPacket(arena.allocator(), data.value);
     var actors = [_]host.Actor{
@@ -292,7 +292,7 @@ test "Rabbit source ordinary action records contact return and complete actor re
     try std.testing.expectEqual(@as(?u16, 99), returning);
     try std.testing.expectEqual(@as(?u16, 134), unlocked);
     const Retained = struct { impact_tick: ?u16 = null, return_tick: ?u16 = null, duration: ?u16 = null };
-    const retained = try std.json.parseFromSlice([]const Retained, arena.allocator(), @embedFile("fixtures/world_rabbit_ordinary.json"), .{ .ignore_unknown_fields = true });
+    const retained = try @import("zon_load").document.parse([]const Retained, arena.allocator(), @embedFile("fixtures/world_rabbit_ordinary.zon"), .{ .ignore_unknown_fields = true });
     var matched: usize = 0;
     for (retained.value) |row| if (row.return_tick != null and row.return_tick.? == 99) {
         try std.testing.expectEqual(row.impact_tick, contact);

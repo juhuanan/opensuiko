@@ -5,14 +5,14 @@ const field = @import("field");
 const allocator = std.testing.allocator;
 
 test "Martial arts reaction sounds reach battle queue once in source order" {
-    const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+    const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
     defer content.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const library = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer library.deinit();
     const Fixture = struct { programs: []const battle.spell_scene.UniteReaction };
-    const fixture = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/martial_recipients.json"), .{ .ignore_unknown_fields = true });
+    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/martial_recipients.zon"), .{ .ignore_unknown_fields = true });
     defer fixture.deinit();
     var packet = library.value;
     packet.unite_reactions = fixture.value.programs;
@@ -60,9 +60,9 @@ test "Martial arts reaction sounds reach battle queue once in source order" {
 test "Martial arts controller drives source actors through target queue and delayed finish" {
     const controller = battle.unite_martial;
     const Fixture = struct { programs: battle.actor_program.Packet, animations: battle.actor_host.Resources, bindings: [3]controller.Binding };
-    const parsed = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/martial_actors.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/martial_actors.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
-    const timing = try std.json.parseFromSlice(battle.unite_queue.Timing, allocator, @embedFile("fixtures/martial_queue_timing.json"), .{});
+    const timing = try @import("zon_load").document.parse(battle.unite_queue.Timing, allocator, @embedFile("fixtures/martial_queue_timing.zon"), .{});
     defer timing.deinit();
     const Observer = struct {
         fn command(_: *anyopaque, _: u16, request: battle.actor_program.Command, _: bool) !bool {
@@ -134,7 +134,7 @@ test "Martial arts controller drives source actors through target queue and dela
 test "Martial arts shared strike runs against all three member resources" {
     const Binding = struct { id: []const u8, setup: []const u8, strike: []const u8, @"return": []const u8 };
     const Fixture = struct { programs: battle.actor_program.Packet, animations: battle.actor_host.Resources, bindings: []const Binding };
-    const parsed = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/martial_actors.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/martial_actors.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     try parsed.value.programs.validate();
     try parsed.value.animations.validate();
@@ -175,7 +175,7 @@ test "Martial arts shared strike runs against all three member resources" {
 
 test "Martial arts target claims precede reactions and finish clock follows return dispatch" {
     const queue = battle.unite_queue;
-    const parsed = try std.json.parseFromSlice(queue.Timing, allocator, @embedFile("fixtures/martial_queue_timing.json"), .{});
+    const parsed = try @import("zon_load").document.parse(queue.Timing, allocator, @embedFile("fixtures/martial_queue_timing.zon"), .{});
     defer parsed.deinit();
     var state = try queue.State.init(parsed.value, .{ true, false, true, true, false, true });
     var events = state.advance(.{ 16, 16, 16 });
@@ -212,7 +212,7 @@ test "Martial arts recipient launch and return retain source fixed point motion"
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const Fixture = struct { programs: []const battle.spell_scene.UniteReaction };
-    const fixture = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/martial_recipients.json"), .{ .ignore_unknown_fields = true });
+    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/martial_recipients.zon"), .{ .ignore_unknown_fields = true });
     defer fixture.deinit();
     var packet = parsed.value;
     packet.unite_reactions = fixture.value.programs;
@@ -269,7 +269,7 @@ test "Martial arts recipient launch and return retain source fixed point motion"
 
 test "Warriors source scene and recipient use the shared players" {
     const Fixture = struct { scene: battle.spell_scene.Spell, reaction: battle.spell_scene.UniteReaction };
-    const fixture = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/unite_warriors_scene.json"), .{});
+    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/unite_warriors_scene.zon"), .{});
     defer fixture.deinit();
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
@@ -346,7 +346,7 @@ test "Beauty shared scene matches independent particle camera and packet witness
     const Command = struct { index: usize, texture: ?u16, vertices: [4][2]f32, depth: i32, tint: [3]u8, blend: battle.spell_scene.Blend };
     const Case = struct { seed: u32, update: u16, draw_count: usize, camera: [12]i32, count: usize, particles: []const Particle, commands: []const Command };
     const Fixture = struct { schema: []const u8, scope: []const u8, cases: []const Case };
-    const vectors = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/unite_beauty_vfx_vectors.json"), .{});
+    const vectors = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/unite_beauty_vfx_vectors.zon"), .{});
     defer vectors.deinit();
     try std.testing.expectEqualStrings("suikoden-beauty-vfx-vectors/1", vectors.value.schema);
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
@@ -388,7 +388,7 @@ test "Beat em up source actors follow callback order and keep the child after co
     const beat = battle.unite_beat;
     const Expected = struct { first_reaction: u16, transition: u16, child: u16, damage: u16, cleanup: u16, child_hidden: u16, child_retired: u16, pahn_complete: u16 };
     const Fixture = struct { programs: battle.actor_program.Packet, animations: battle.actor_host.Resources, members: [2]beat.Binding, child: battle.actor_program.Child, expected: Expected };
-    const parsed = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/beat_actors.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/beat_actors.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     try parsed.value.programs.validate();
     try parsed.value.animations.validate();
@@ -495,7 +495,7 @@ test "Beat em up source actors follow callback order and keep the child after co
 
 test "Beat em up recipient prefix retains the target until the damage stage replaces it" {
     const Fixture = struct { programs: []const battle.spell_scene.UniteReaction };
-    const parsed = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/beat_recipients.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/beat_recipients.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const library = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer library.deinit();

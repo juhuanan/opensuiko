@@ -12,7 +12,7 @@ test "native New Game seed cannot be attached to an unrelated field package" {
     try new_game.verifyCanonical(bytes);
     try std.testing.expectError(error.CanonicalSeedMismatch, new_game.verifyCanonical(bytes[0 .. bytes.len - 1]));
     const allocator = std.testing.allocator;
-    const fixture = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
+    const fixture = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
     defer fixture.deinit();
     try std.testing.expectError(error.NewGameEntryMismatch, new_game.load(allocator, bytes, fixture.value));
 }

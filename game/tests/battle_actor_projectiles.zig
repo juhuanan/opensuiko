@@ -52,7 +52,7 @@ test "actor projectile callbacks acquire target pose wait for result retain miss
 
 test "all seven exported Unite projectile children execute their actual callbacks and teardown" {
     const Fixture = struct { programs: vm.Packet, animations: host.Resources };
-    const parsed = try std.json.parseFromSlice(Fixture, a, @embedFile("fixtures/unite_actor_vm.json"), .{});
+    const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
     defer parsed.deinit();
     for ([_]struct { member: []const u8, parent: []const u8, end: u16, miss_end: u16 }{
         .{ .member = "kirkis", .parent = "kirkis/unite_11", .end = 18, .miss_end = 48 },
@@ -98,7 +98,7 @@ test "all seven exported Unite projectile children execute their actual callback
 
 test "Cleo and Ted ranged scripts spawn their source projectile and signal contact" {
     const Fixture = struct { programs: vm.Packet, animations: host.Resources };
-    const parsed = try std.json.parseFromSlice(Fixture, a, @embedFile("fixtures/party_ranged_actor_library.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/party_ranged_actor_library.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     try parsed.value.programs.validate();
     try parsed.value.animations.validate();

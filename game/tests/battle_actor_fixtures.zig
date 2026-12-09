@@ -23,9 +23,9 @@ const PhysicalFixture = struct {
     techniques: []const struct { id: []const u8, members: []const []const u8, owner_program: []const u8, recipient_program: []const u8 },
 };
 
-pub fn physicalFixture() !std.json.Parsed(PhysicalFixture) {
-    const bytes = @embedFile("fixtures/physical_actor_library.json");
-    return std.json.parseFromSlice(PhysicalFixture, a, bytes, .{ .ignore_unknown_fields = true, .allocate = .alloc_always });
+pub fn physicalFixture() !@import("zon_load").Parsed(PhysicalFixture) {
+    const bytes = @embedFile("fixtures/physical_actor_library.zon");
+    return @import("zon_load").document.parse(PhysicalFixture, a, bytes, .{ .ignore_unknown_fields = true });
 }
 
 pub const Observer = struct {

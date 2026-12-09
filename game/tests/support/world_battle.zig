@@ -31,8 +31,6 @@ pub const Data = struct {
             std.mem.eql(u8, self.schema, "suikoden-world-battle/31");
     }
 
-    pub const jsonStringify = zon_load.JsonObject(@This(), .{ .omit_default = &.{"actor_content"} }).write;
-
     pub fn view(self: Data, travel: world.Content, base: battle.Content) !battle.Content {
         const cooperation_actors = std.mem.eql(u8, self.schema, "suikoden-world-battle/30") or std.mem.eql(u8, self.schema, "suikoden-world-battle/31");
         const magic_actors = cooperation_actors or std.mem.eql(u8, self.schema, "suikoden-world-battle/29");

@@ -9,7 +9,7 @@ const TrialBattle = @import("battle_fixtures.zig").TrialBattle;
 test "Flash source columns and screen wash render on their source clocks" {
     const library = try fixtures.loadSpellScenes();
     defer library.deinit();
-    const source = try std.json.parseFromSlice(battle.spell_scene.Program, allocator, @embedFile("fixtures/flash_scene_program.json"), .{});
+    const source = try @import("zon_load").document.parse(battle.spell_scene.Program, allocator, @embedFile("fixtures/flash_scene_program.zon"), .{});
     defer source.deinit();
     var packet = fixtures.spellOnlyFixture(library.value);
     packet.schema = "suikoden-spell-scenes/47";
@@ -47,7 +47,7 @@ test "Flash source columns and screen wash render on their source clocks" {
 test "shared scene offsets match source Scolding quad projection vectors" {
     const Case = struct { camera: @TypeOf(battle.drops.initial_camera), world: [3]i32, offsets: [4][3]i16, vertices: [4][2]f32, depth: i32 };
     const Fixture = struct { schema: []const u8, cases: []const Case };
-    const fixture = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/scolding_projection.json"), .{});
+    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/scolding_projection.zon"), .{});
     defer fixture.deinit();
     try std.testing.expectEqualStrings("suikoden-scolding-projection-vectors/1", fixture.value.schema);
     try std.testing.expect(fixture.value.cases.len > 1000);
@@ -88,7 +88,7 @@ test "Hell pulse geometry preserves the source scale handoff across its complete
         scale_inputs: []const i32,
         cases: []const struct { update: u16, commands: []const struct { vertices: [4][2]f32, colors: [4][3]u8, depth: i32 } },
     };
-    const parsed = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/hell_pulse_geometry.json"), .{});
+    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/hell_pulse_geometry.zon"), .{});
     defer parsed.deinit();
     const fixture = parsed.value;
     try fixture.packet.validate(4096, 4096);
@@ -114,7 +114,7 @@ test "native Drops geometry agrees with independently exported source vectors" {
     const Command = struct { index: usize, texture: ?u8, vertices: []const battle.drops.Point, depth: i32, intensity: u8 };
     const Case = struct { update: u16, camera: [12]i32, command_count: usize, commands: []const Command, wash: [3]u8 };
     const Vectors = struct { draws: [18]u15, caster: [3]i32, target: [3]i32, cases: []const Case };
-    const vectors = try std.json.parseFromSlice(Vectors, allocator, @embedFile("fixtures/drops_geometry.json"), .{});
+    const vectors = try @import("zon_load").document.parse(Vectors, allocator, @embedFile("fixtures/drops_geometry.zon"), .{});
     defer vectors.deinit();
     const art = drops_art_fixture;
     try art.validate(128, 64);
@@ -150,7 +150,7 @@ test "native Drops geometry agrees with independently exported source vectors" {
 test "shared world compositor emits the decoded four eight and one item clone sets" {
     const fixture = try TrialBattle.load(.canonical);
     defer fixture.deinit();
-    const art = try std.json.parseFromSlice(battle.world_art.Data, allocator, @embedFile("fixtures/world_roc_art.json"), .{});
+    const art = try @import("zon_load").document.parse(battle.world_art.Data, allocator, @embedFile("fixtures/world_roc_art.zon"), .{});
     defer art.deinit();
     for ([_]field.items.Id{ .medicine, .mega_medicine, .antitoxin, .needle }, [_]usize{ 4, 8, 1, 0 }) |id, expected| {
         var members: [6]battle.Member = undefined;
@@ -208,7 +208,7 @@ test "imported Voice actor transforms retain fractional jump inputs, home and si
 test "sampled source columns match every Hell collapse boundary and reject invalid shapes" {
     const Case = struct { update: u16, commands: []const struct { vertices: [4][2]f32, colors: [4][3]u8, depth: i32 } };
     const Fixture = struct { packet: battle.spell_scene.Packet, cases: []const Case };
-    const fixture = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/soul_column_geometry.json"), .{});
+    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/soul_column_geometry.zon"), .{});
     defer fixture.deinit();
     var packet = fixture.value.packet;
     try packet.validate(4096, 4096);

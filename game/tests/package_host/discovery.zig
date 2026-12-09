@@ -14,15 +14,15 @@ const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
 const notice_text =
     "Private candidate content. Original game content belongs to Konami. " ++
     "Extraction provenance is recorded in provenance.json.\n";
-const room_text = "{\"schema\":\"suikoden-room/7\"}";
-const journey_text = "{\"schema\":\"suikoden-journey/2\"}";
-const trial_text = "{\"schema\":\"suikoden-battle-trial/15\"}";
+const room_text = ".{ .schema = \"suikoden-room/7\" }";
+const journey_text = ".{ .schema = \"suikoden-journey/2\" }";
+const trial_text = ".{ .schema = \"suikoden-battle-trial/15\" }";
 const room_provenance =
-    "{\"schema\":\"suikoden-room-provenance/1\",\"decoder\":\"lzss.py v2.0.0 strict\"," ++
-    "\"sources\":[{\"file\":\"DATA/02_AREA.B/VB6.BIN\",\"lba\":62561,\"sha256\":\"" ++ "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ++ "\"}]}";
+    ".{ .schema = \"suikoden-room-provenance/1\", .decoder = \"lzss.py v2.0.0 strict\"," ++
+    " .sources = .{ .{ .file = \"DATA/02_AREA.B/VB6.BIN\", .lba = 62561, .sha256 = \"" ++ "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ++ "\" } } }";
 const battle_provenance =
-    "{\"schema\":\"suikoden-journey-battle-provenance/1\",\"exporter\":\"export_journey.py\"," ++
-    "\"sources\":[{\"file\":\"DATA/04_PLAY/SHU.BIN\",\"lba\":87156,\"sha256\":\"" ++ "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ++ "\"}]}";
+    ".{ .schema = \"suikoden-journey-battle-provenance/1\", .exporter = \"export_journey.py\"," ++
+    " .sources = .{ .{ .file = \"DATA/04_PLAY/SHU.BIN\", .lba = 87156, .sha256 = \"" ++ "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ++ "\" } } }";
 
 const Fixture = struct { path: []const u8, id: []const u8, bytes: []const u8 };
 
@@ -87,7 +87,7 @@ fn manifestJson(variant: Variant, entries: []const discovery_mod.package.Resourc
         .status = variant.status,
         .resources = entries,
     };
-    return std.json.Stringify.valueAlloc(allocator, manifest, .{});
+    return @import("zon_load").stringifyExactAlloc(allocator, manifest);
 }
 
 /// Install `files` plus a manifest built from their exact bytes.
@@ -116,7 +116,7 @@ fn tempRoot(temp: *std.testing.TmpDir) ![]u8 {
 test "valid package opens, verifies every declared byte and reads a resource" {
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
-    const event_text = "{\"schema\":\"suikoden-battle-field-events/5\",\"rooms\":[]}";
+    const event_text = ".{ .schema = \"suikoden-battle-field-events/5\", .rooms = .{} }";
     const files = required ++ [_]Fixture{.{ .path = "battle/field_events.json", .id = "battle_field_events", .bytes = event_text }};
     try install(temp.dir, &files, .{});
     const root = try tempRoot(&temp);
@@ -153,7 +153,7 @@ test "an id outside the compiled runtime table is rejected" {
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
     try install(temp.dir, &required, .{});
-    const extra = Fixture{ .path = "extra.json", .id = "extra", .bytes = "{}" };
+    const extra = Fixture{ .path = "extra.json", .id = "extra", .bytes = ".{}" };
     try writeFile(temp.dir, extra.path, extra.bytes);
     var files = std.ArrayList(Fixture).empty;
     try files.appendSlice(allocator, &required);
@@ -234,14 +234,14 @@ test "same-size tampering is caught by the SHA-256 check" {
 }
 
 test "JSON resources reject missing schemas and non-object roots with the resource-specific code" {
-    const optional = Fixture{ .path = "opening/provenance.json", .id = "opening_provenance", .bytes = "{}" };
+    const optional = Fixture{ .path = "opening/provenance.json", .id = "opening_provenance", .bytes = ".{ .schema = \"ok\" }" };
     const Case = struct { id: []const u8, bytes: []const u8, code: discovery_mod.Code };
     for ([_]Case{
-        .{ .id = "room", .bytes = "{\"schema\":\"suikoden-room/1\"}", .code = .resource_schema_mismatch },
-        .{ .id = "room", .bytes = "{}", .code = .resource_schema_mismatch },
-        .{ .id = "room", .bytes = "[]", .code = .resource_format_invalid },
-        .{ .id = "provenance", .bytes = "[]", .code = .provenance_invalid },
-        .{ .id = "opening_provenance", .bytes = "[]", .code = .resource_format_invalid },
+        .{ .id = "room", .bytes = ".{ .schema = \"suikoden-room/1\" }", .code = .resource_schema_mismatch },
+        .{ .id = "room", .bytes = ".{ .other = 1 }", .code = .resource_schema_mismatch },
+        .{ .id = "room", .bytes = ".{ 1 }", .code = .resource_format_invalid },
+        .{ .id = "provenance", .bytes = ".{ 1 }", .code = .provenance_invalid },
+        .{ .id = "opening_provenance", .bytes = ".{ 1 }", .code = .resource_format_invalid },
     }) |case| {
         var temp = std.testing.tmpDir(.{});
         defer temp.cleanup();
@@ -302,7 +302,7 @@ test "a manifest with an unknown field is rejected" {
         resources: []const discovery_mod.package.Resource,
         surprise: bool,
     };
-    const bytes = try std.json.Stringify.valueAlloc(allocator, Unexpected{
+    const bytes = try @import("zon_load").stringifyExactAlloc(allocator, Unexpected{
         .schema = discovery_mod.package.schema,
         .format_version = discovery_mod.package.format_version,
         .content_schema = discovery_mod.package.content_schema,
@@ -310,7 +310,7 @@ test "a manifest with an unknown field is rejected" {
         .status = "candidate",
         .resources = entries,
         .surprise = true,
-    }, .{});
+    });
     defer allocator.free(bytes);
     for (required) |file| try writeFile(temp.dir, file.path, file.bytes);
     try writeFile(temp.dir, "manifest.json", bytes);
@@ -337,7 +337,7 @@ test "provenance without sources is rejected" {
     defer temp.cleanup();
     var files = try allocator.dupe(Fixture, required[0..]);
     defer allocator.free(files);
-    files[7].bytes = "{\"schema\":\"suikoden-journey-battle-provenance/1\",\"exporter\":\"x\",\"sources\":[]}";
+    files[7].bytes = ".{ .schema = \"suikoden-journey-battle-provenance/1\", .exporter = \"x\", .sources = .{} }";
     try install(temp.dir, files, .{});
     const root = try tempRoot(&temp);
     defer allocator.free(root);

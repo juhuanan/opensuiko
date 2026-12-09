@@ -23,7 +23,7 @@ test "empty availability is rejected and an unavailable prior choice falls back"
 }
 
 test "picker agrees with independently evaluated MAIN instructions" {
-    const parsed = try std.json.parseFromSlice([]const [5]u8, std.testing.allocator, @embedFile("fixtures/battle_picker.json"), .{});
+    const parsed = try @import("zon_load").parseFromSlice([]const [5]u8, std.testing.allocator, @embedFile("fixtures/battle_picker.zon"), .{});
     defer parsed.deinit();
     try std.testing.expectEqual(@as(usize, 1280), parsed.value.len);
     for (parsed.value) |row| {

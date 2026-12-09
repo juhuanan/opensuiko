@@ -121,7 +121,7 @@ test "queued Unite retargets presentation and damage after a knockout reaction r
 test "four-member Unite skips each remaining participant when enemies are gone" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.json"));
+    const content = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.zon"));
     defer content.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();

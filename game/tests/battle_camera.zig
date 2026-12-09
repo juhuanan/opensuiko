@@ -279,11 +279,7 @@ test "Critical camera Q12 transition keeps fractional target focus and rejects u
 test "dice source model preserves integer projection and face depth keys" {
     const dice = @import("dice_presentation");
     const allocator = std.testing.allocator;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(std.testing.io, "kit/data/reports/dice_presentation.json", allocator, .limited(128 * 1024)) catch |err| switch (err) {
-        error.FileNotFound => try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "../kit/data/reports/dice_presentation.json", allocator, .limited(128 * 1024)),
-        else => return err,
-    };
-    defer allocator.free(bytes);
+    const bytes = @embedFile("fixtures/dice_presentation.zon");
     const parsed = try dice.load(allocator, bytes);
     defer parsed.deinit();
     var hud_buffer: [32]u8 = undefined;
@@ -309,7 +305,7 @@ test "dice source model preserves integer projection and face depth keys" {
     try std.testing.expectEqualDeep([6]i16{ 191, 191, 191, 191, 191, 209 }, mesh.depth_keys);
     try std.testing.expectEqualDeep([4]u3{ 4, 0, 6, 2 }, parsed.value.faces[1].vertices);
     const draw_list = parsed.value.drawList(parsed.value.initial_poses);
-    const reference = try std.json.parseFromSlice(struct { draw_evidence: struct { initial_order: [18][2]u8 } }, allocator, bytes, .{ .ignore_unknown_fields = true });
+    const reference = try @import("zon_load").parseFromSlice(struct { draw_evidence: struct { initial_order: [18][2]u8 } }, allocator, bytes, .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     for (draw_list, reference.value.draw_evidence.initial_order) |quad, expected| {
         try std.testing.expectEqual(@as(u8, quad.die), expected[0]);

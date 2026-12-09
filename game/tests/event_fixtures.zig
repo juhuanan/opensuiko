@@ -2,17 +2,17 @@ const std = @import("std");
 const runtime = @import("event_runtime");
 const allocator = std.testing.allocator;
 
-pub fn load(comptime T: type, path: []const u8) !if (T == runtime.Content) runtime.Content.ParsedContent else std.json.Parsed(T) {
+pub fn load(comptime T: type, path: []const u8) !if (T == runtime.Content) runtime.Content.ParsedContent else @import("zon_load").Parsed(T) {
     const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, allocator, .limited(1024 * 1024));
     defer allocator.free(bytes);
     if (T == runtime.Content) return runtime.Content.loadWire(allocator, bytes, .{});
-    return std.json.parseFromSlice(T, allocator, bytes, .{ .allocate = .alloc_always });
+    return @import("zon_load").parseFromSlice(T, allocator, bytes, .{});
 }
 
-pub fn roundTrip(comptime T: type, value: T) !std.json.Parsed(T) {
-    const bytes = try std.json.Stringify.valueAlloc(allocator, value, .{});
+pub fn roundTrip(comptime T: type, value: T) !@import("zon_load").Parsed(T) {
+    const bytes = try @import("zon_load").stringifyExactAlloc(allocator, value);
     defer allocator.free(bytes);
-    return std.json.parseFromSlice(T, allocator, bytes, .{ .allocate = .alloc_always });
+    return @import("zon_load").parseFromSlice(T, allocator, bytes, .{});
 }
 
 pub const CoreSnapshot = struct { instance: runtime.Instance, story: runtime.StoryState };

@@ -7,14 +7,14 @@
 
 const std = @import("std");
 const content_graph_mod = @import("campaign_policies").content_graph;
-const graph_bytes = @import("reference_fixtures").policy_graph;
+const graph_bytes = @embedFile("../fixtures/policy_graph.zon");
 
 fn open(allocator: std.mem.Allocator) !*content_graph_mod.Content {
     return content_graph_mod.open(allocator, graph_bytes);
 }
 
-fn parseCopy(allocator: std.mem.Allocator) !std.json.Parsed(content_graph_mod.Graph) {
-    return std.json.parseFromSlice(content_graph_mod.Graph, allocator, graph_bytes, .{ .allocate = .alloc_always });
+fn parseCopy(allocator: std.mem.Allocator) !@import("zon_load").Parsed(content_graph_mod.Graph) {
+    return @import("zon_load").parseFromSlice(content_graph_mod.Graph, allocator, graph_bytes, .{});
 }
 
 fn findCharacter(copy: *content_graph_mod.Graph, id: []const u8) *const content_graph_mod.Character {
@@ -211,20 +211,20 @@ test "tampered and malformed packets are refused" {
 
     // A page digest that no longer matches its action binding is refused by the
     // identity join before the digest layer even runs.
-    const pages_at = std.mem.indexOf(u8, graph_bytes, "\"pages\": [").?;
-    const sha_at = std.mem.indexOfPos(u8, graph_bytes, pages_at, "\"sha256\": \"").? + "\"sha256\": \"".len;
+    const pages_at = std.mem.indexOf(u8, graph_bytes, ".pages = .{").?;
+    const sha_at = std.mem.indexOfPos(u8, graph_bytes, pages_at, ".sha256 = \"").? + ".sha256 = \"".len;
     const tampered_page = try flip(allocator, graph_bytes, sha_at);
     defer allocator.free(tampered_page);
     try std.testing.expectError(error.PageIdentityMismatch, content_graph_mod.open(allocator, tampered_page));
 
     // A tampered section digest is refused by the digest recomputation.
-    const digest_at = std.mem.indexOf(u8, graph_bytes, "\"poses\": \"").? + "\"poses\": \"".len;
+    const digest_at = std.mem.indexOf(u8, graph_bytes, ".poses = \"").? + ".poses = \"".len;
     const tampered_digest = try flip(allocator, graph_bytes, digest_at);
     defer allocator.free(tampered_digest);
     try std.testing.expectError(error.ContentDigestMismatch, content_graph_mod.open(allocator, tampered_digest));
 
-    // A duplicated character id is refused even when the JSON is well formed.
-    const duplicate = try replace(allocator, graph_bytes, "\"id\": \"kasumi\"", "\"id\": \"varkas\"");
+    // A duplicated character id is refused even when the ZON is well formed.
+    const duplicate = try replace(allocator, graph_bytes, ".id = \"kasumi\"", ".id = \"varkas\"");
     defer allocator.free(duplicate);
     try std.testing.expectError(error.DuplicateId, content_graph_mod.open(allocator, duplicate));
 

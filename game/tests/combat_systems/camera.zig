@@ -125,8 +125,8 @@ const TrackCase = struct {
     large_target_wide_preset: RectVec,
 };
 
-fn loadVectors() !std.json.Parsed(Vectors) {
-    return std.json.parseFromSlice(Vectors, allocator, root.vectors_json, .{ .ignore_unknown_fields = true });
+fn loadVectors() !@import("zon_load").Parsed(Vectors) {
+    return @import("zon_load").document.parse(Vectors, allocator, @embedFile("../fixtures/camera_vectors.zon"), .{ .ignore_unknown_fields = true });
 }
 
 fn ownerName(owner: root.Owner) []const u8 {

@@ -291,7 +291,7 @@ test "Status art attaches to the current source body pose and scale in both worl
 test "Status art follows idle attack and cast source poses for every exported party profile" {
     const parsed = try load();
     defer parsed.deinit();
-    const content = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.json"));
+    const content = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.zon"));
     defer content.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();

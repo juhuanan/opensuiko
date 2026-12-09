@@ -35,20 +35,20 @@ test "package field battle stages movement, shared camera, portraits, and visibl
     var diagnostic: content.Diagnostic = .{};
     try writeFieldBattle(io, temp.dir, "area_a_1", .dialogue);
     try std.testing.expectError(error.MissingUiFont, content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
-    try std.testing.expectEqualStrings("ui.json", diagnostic.path);
+    try std.testing.expectEqualStrings("ui.zon", diagnostic.path);
     var window: [9]ui_font.WindowPiece = undefined;
     const font = dialogueFont(&window);
     var incomplete = font;
     incomplete.glyphs = font.glyphs[0..1];
-    const missing_bytes = try std.json.Stringify.valueAlloc(std.testing.allocator, incomplete, .{});
+    const missing_bytes = try @import("zon_load").stringifyExactAlloc(std.testing.allocator, incomplete);
     defer std.testing.allocator.free(missing_bytes);
-    try temp.dir.writeFile(io, .{ .sub_path = "ui.json", .data = missing_bytes });
+    try temp.dir.writeFile(io, .{ .sub_path = "ui.zon", .data = missing_bytes });
     try std.testing.expectError(error.MissingOpeningGlyph, content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
-    try std.testing.expectEqualStrings("ui.json", diagnostic.path);
+    try std.testing.expectEqualStrings("ui.zon", diagnostic.path);
     try writeFieldBattle(io, temp.dir, "area_a_1", .motion);
-    const bytes = try std.json.Stringify.valueAlloc(std.testing.allocator, font, .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(std.testing.allocator, font);
     defer std.testing.allocator.free(bytes);
-    try temp.dir.writeFile(io, .{ .sub_path = "ui.json", .data = bytes });
+    try temp.dir.writeFile(io, .{ .sub_path = "ui.zon", .data = bytes });
     {
         var motion_bundle = try content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic);
         defer motion_bundle.deinit();
@@ -156,9 +156,9 @@ test "package field battle choices wait for confirmation and select battle or fi
     try fixtures(io, temp.dir);
     var window: [9]ui_font.WindowPiece = undefined;
     const font = dialogueFont(&window);
-    const bytes = try std.json.Stringify.valueAlloc(std.testing.allocator, font, .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(std.testing.allocator, font);
     defer std.testing.allocator.free(bytes);
-    try temp.dir.writeFile(io, .{ .sub_path = "ui.json", .data = bytes });
+    try temp.dir.writeFile(io, .{ .sub_path = "ui.zon", .data = bytes });
     const list = try std.testing.allocator.create(journey.field_dialogue_view.presentation.List);
     defer std.testing.allocator.destroy(list);
     const Outcome = enum { battle, alternate, scene, join };
@@ -166,7 +166,7 @@ test "package field battle choices wait for confirmation and select battle or fi
         const alternate = outcome == .alternate;
         if (outcome == .battle) {
             const allocator = std.testing.allocator;
-            const trial = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+            const trial = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
             defer trial.deinit();
             const encounters = try allocator.dupe(battle.Encounter, trial.value.encounters);
             defer allocator.free(encounters);
@@ -180,13 +180,13 @@ test "package field battle choices wait for confirmation and select battle or fi
             configured.schema = "suikoden-battle-trial/46";
             configured.encounters = encounters;
             configured.enemies = enemies;
-            const encoded = try std.json.Stringify.valueAlloc(allocator, configured, .{});
+            const encoded = try @import("zon_load").stringifyExactAlloc(allocator, configured);
             defer allocator.free(encoded);
-            try temp.dir.writeFile(io, .{ .sub_path = "battle/trial.json", .data = encoded });
+            try temp.dir.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = encoded });
         }
         if (outcome == .join) {
             const allocator = std.testing.allocator;
-            const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
+            const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
             defer parsed.deinit();
             const entry_count = opening_rooms.len - 1;
             const rooms = try allocator.alloc(field.Room, entry_count + parsed.value.rooms.len);
@@ -222,22 +222,23 @@ test "package field battle choices wait for confirmation and select battle or fi
             package.schema = field.Package.room_conditions_schema;
             package.rooms = rooms;
             package.start_room = opening_rooms[0];
-            const encoded = try std.json.Stringify.valueAlloc(allocator, package, .{});
+            const encoded = try @import("zon_load").stringifyExactAlloc(allocator, package);
             defer allocator.free(encoded);
-            try temp.dir.writeFile(io, .{ .sub_path = "room.json", .data = encoded });
+            try temp.dir.writeFile(io, .{ .sub_path = "room.zon", .data = encoded });
 
-            const parsed_journey = try std.json.parseFromSlice(journey.Data, allocator, @embedFile("fixtures/journey.json"), .{});
+            const parsed_journey = try @import("zon_load").parseFromSlice(journey.Data, allocator, @embedFile("fixtures/journey.zon"), .{});
             defer parsed_journey.deinit();
             var configured = parsed_journey.value;
+            configured.battle = "battle/trial.zon";
             configured.field_encounters = .{
                 .schema = "suikoden-field-movement-encounters/3",
                 .rooms = &.{.{ .room = "vb6_village", .rate = 2, .counter_threshold = 60, .candidates = &.{.{ .id = "area_a_1", .enemy_level_sum = 5 }} }},
                 .suppress_when = .{ .kind = .story_mask_set, .flag = .{ .id = "scenario_0001", .mask = 4 } },
                 .clear_suppression_on_world_entry = true,
             };
-            const journey_bytes = try std.json.Stringify.valueAlloc(allocator, configured, .{});
+            const journey_bytes = try @import("zon_load").stringifyExactAlloc(allocator, configured);
             defer allocator.free(journey_bytes);
-            try temp.dir.writeFile(io, .{ .sub_path = "journey.json", .data = journey_bytes });
+            try temp.dir.writeFile(io, .{ .sub_path = "journey.zon", .data = journey_bytes });
         }
         try writeFieldBattle(io, temp.dir, "area_a_1", switch (outcome) {
             .scene => .scene,
@@ -248,7 +249,7 @@ test "package field battle choices wait for confirmation and select battle or fi
         var diagnostic: content.Diagnostic = .{};
         if (outcome == .scene) {
             const allocator = std.testing.allocator;
-            const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
+            const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
             defer parsed.deinit();
             var package = parsed.value;
             const rooms = try allocator.dupe(field.Room, package.rooms);
@@ -263,20 +264,20 @@ test "package field battle choices wait for confirmation and select battle or fi
             package.schema = field.Package.room_conditions_schema;
             try std.testing.expectError(error.InvalidSceneryConditions, package.validate());
             package.schema = field.Package.scenery_conditions_schema;
-            const encoded = try std.json.Stringify.valueAlloc(allocator, package, .{});
+            const encoded = try @import("zon_load").stringifyExactAlloc(allocator, package);
             defer allocator.free(encoded);
-            try temp.dir.writeFile(io, .{ .sub_path = "room.json", .data = encoded });
+            try temp.dir.writeFile(io, .{ .sub_path = "room.zon", .data = encoded });
 
-            const sound_path = "audio/sfx/battle_sfx.json";
+            const sound_path = "audio/sfx/battle_sfx.zon";
             try temp.dir.createDirPath(io, "audio/sfx");
-            try temp.dir.writeFile(io, .{ .sub_path = sound_path, .data = "{\"schema\":\"suikoden-battle-sfx/1\",\"sample_rate\":44100,\"cues\":[]}" });
+            try temp.dir.writeFile(io, .{ .sub_path = sound_path, .data = ".{ .schema = \"suikoden-battle-sfx/1\", .sample_rate = 44100, .cues = .{} }" });
             try std.testing.expectError(error.MissingFieldSoundCue, content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
             try std.testing.expectEqualStrings("audio/sfx/battle_sfx.zon", diagnostic.path);
             try writeWindowSound(io, temp.dir);
         }
         var loaded = try content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic);
         defer loaded.deinit();
-        if (outcome == .battle) try temp.dir.writeFile(io, .{ .sub_path = "battle/trial.json", .data = @embedFile("fixtures/journey_battle.json") });
+        if (outcome == .battle) try temp.dir.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = @embedFile("fixtures/journey_battle.zon") });
         var members: [battle.Party.roster_capacity]battle.Member = undefined;
         const boot = try std.testing.allocator.create(@import("journey_boot").Boot);
         defer std.testing.allocator.destroy(boot);
@@ -294,7 +295,7 @@ test "package field battle choices wait for confirmation and select battle or fi
             const roster_data = @import("party_data").zon;
             var party_dir = try temp.dir.createDirPathOpen(io, "party", .{});
             defer party_dir.close(io);
-            try party_content.emit(std.testing.allocator, io, party_dir, roster_data, @embedFile("party_session/ownership_bindings.json"));
+            try party_content.emit(std.testing.allocator, io, party_dir, roster_data, @embedFile("fixtures/party_session_ownership_bindings.zon"));
             var party_diagnostic: party_content.Diagnostic = .{};
             boot.party = try party_content.load(std.testing.allocator, io, temp.dir, true, &party_diagnostic);
         }

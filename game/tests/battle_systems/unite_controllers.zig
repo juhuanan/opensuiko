@@ -53,11 +53,11 @@ test "Unite recipient signals publish once preserve other bits and synchronize V
 test "Martial arts battle host retains returned members until delayed group damage and cleanup" {
     const host = try hostFixture();
     defer host.deinit();
-    const parsed = try battle.load(allocator, @embedFile("../fixtures/journey_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("../fixtures/journey_battle.zon"));
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const timing = try std.json.parseFromSlice(battle.unite_queue.Timing, allocator, @embedFile("../fixtures/martial_queue_timing.json"), .{});
+    const timing = try @import("zon_load").parseFromSlice(battle.unite_queue.Timing, allocator, @embedFile("../fixtures/martial_queue_timing.zon"), .{});
     defer timing.deinit();
     // Synthetic stats isolate the real battle HP/lifecycle host from actor-art admission.
     const profiles = try allocator.alloc(battle.Profile, parsed.value.party.len + 2);
@@ -156,9 +156,9 @@ test "Martial arts battle host retains returned members until delayed group dama
 test "Martial arts source actors recipient handoff and delayed HP run as one battle action" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("../fixtures/martial_battle.json"));
+    const content = try battle.load(allocator, @embedFile("../fixtures/martial_battle.zon"));
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/martial_actor_library.json"));
+    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/martial_actor_library.zon"));
     defer actors.deinit();
     const journey_content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer journey_content.deinit();
@@ -167,7 +167,7 @@ test "Martial arts source actors recipient handoff and delayed HP run as one bat
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     const Recipients = struct { programs: []const battle.spell_scene.UniteReaction };
-    const recipients = try std.json.parseFromSlice(Recipients, allocator, @embedFile("../fixtures/martial_recipients.json"), .{ .ignore_unknown_fields = true });
+    const recipients = try @import("zon_load").parseFromSlice(Recipients, allocator, @embedFile("../fixtures/martial_recipients.zon"), .{ .ignore_unknown_fields = true });
     defer recipients.deinit();
     var packet = effects.value;
     packet.schema = "suikoden-spell-scenes/49";
@@ -344,9 +344,9 @@ test "Added Unite journey members keep ordinary hurt and Clone action graphics" 
 test "Beat battle host runs both recipient stages child and source damage through either owner" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("../fixtures/beat_battle.json"));
+    const content = try battle.load(allocator, @embedFile("../fixtures/beat_battle.zon"));
     defer content.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/beat_actor_library.json"));
+    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/beat_actor_library.zon"));
     defer actors.deinit();
     const journey_content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer journey_content.deinit();
@@ -355,9 +355,9 @@ test "Beat battle host runs both recipient stages child and source damage throug
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
     const Recipients = struct { programs: []const battle.spell_scene.UniteReaction };
-    const recipients = try std.json.parseFromSlice(Recipients, allocator, @embedFile("../fixtures/beat_recipients.json"), .{ .ignore_unknown_fields = true });
+    const recipients = try @import("zon_load").parseFromSlice(Recipients, allocator, @embedFile("../fixtures/beat_recipients.zon"), .{ .ignore_unknown_fields = true });
     defer recipients.deinit();
-    const attachments = try std.json.parseFromSlice([]const struct { id: []const u8, offset: [2]i16 }, allocator, @embedFile("../fixtures/beat_attachments.json"), .{});
+    const attachments = try @import("zon_load").parseFromSlice([]const struct { id: []const u8, offset: [2]i16 }, allocator, @embedFile("../fixtures/beat_attachments.zon"), .{});
     defer attachments.deinit();
     var packet = effects.value;
     packet.schema = "suikoden-spell-scenes/50";
@@ -474,9 +474,9 @@ test "Beat battle host runs both recipient stages child and source damage throug
 test "Trick battle host crosses each target once then returns both source actors" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("../fixtures/trick_battle.json"));
+    const content = try battle.load(allocator, @embedFile("../fixtures/trick_battle.zon"));
     defer content.deinit();
-    const library = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/trick_actor_library.json"));
+    const library = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/trick_actor_library.zon"));
     defer library.deinit();
     const journey_content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer journey_content.deinit();

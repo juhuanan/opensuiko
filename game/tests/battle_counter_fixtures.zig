@@ -4,7 +4,7 @@ const vm = battle.actor_program;
 
 pub fn scenesWithOrdinaryDust(alloc: std.mem.Allocator, base: battle.spell_scene.Packet) !battle.spell_scene.Packet {
     const Dust = struct { entries: @TypeOf(base.entries), frames: @TypeOf(base.unite_impacts[0].frames) };
-    const dust = try std.json.parseFromSlice(Dust, alloc, @embedFile("fixtures/ordinary_dust.json"), .{ .ignore_unknown_fields = true });
+    const dust = try @import("zon_load").parseFromSlice(Dust, alloc, @embedFile("fixtures/ordinary_dust.zon"), .{ .ignore_unknown_fields = true });
     defer dust.deinit();
     var packet = base;
     const entries = try alloc.alloc(@TypeOf(base.entries[0]), base.entries.len + dust.value.entries.len);

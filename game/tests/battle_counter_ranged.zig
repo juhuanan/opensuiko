@@ -10,7 +10,7 @@ const Sounds = @import("battle_counter_fixtures.zig").Sounds;
 
 test "ranged source programs deliver hits and begin dodges before contact" {
     const Fixture = struct { programs: vm.Packet, animations: host.Resources, bindings: []const counter.RangedAttacker, dodges: []const counter.PartyReaction, critical_camera: counter.RangedCamera };
-    const parsed = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/party_ranged_actor_library.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/party_ranged_actor_library.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const data = parsed.value;
     const packet = counter.Packet{ .schema = "suikoden-counter-actors/7", .programs = data.programs, .animations = data.animations, .defenders = &.{}, .enemies = &.{}, .ranged = .{ .attackers = data.bindings, .dodges = data.dodges, .critical_camera = data.critical_camera } };
@@ -77,9 +77,9 @@ test "ranged source programs deliver hits and begin dodges before contact" {
 
 test "ranged attacks use the live battle scheduler for hit miss protection and knockout" {
     const Fixture = struct { programs: vm.Packet, animations: host.Resources, bindings: []const counter.RangedAttacker, dodges: []const counter.PartyReaction, critical_camera: counter.RangedCamera };
-    const ranged = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/party_ranged_actor_library.json"), .{ .ignore_unknown_fields = true });
+    const ranged = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/party_ranged_actor_library.zon"), .{ .ignore_unknown_fields = true });
     defer ranged.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/parry_battle.json"));
+    const content = try battle.load(allocator, @embedFile("fixtures/parry_battle.zon"));
     defer content.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -286,17 +286,17 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
 
 test "C archer shared actor timeline agrees with retained source boundaries" {
     const Source = struct { impact_tick: usize, target_release_tick: usize, owner_release_tick: usize };
-    const source = try std.json.parseFromSlice(Source, allocator, @embedFile("fixtures/world_c_archer.json"), .{ .ignore_unknown_fields = true });
+    const source = try @import("zon_load").document.parse(Source, allocator, @embedFile("fixtures/world_c_archer.zon"), .{ .ignore_unknown_fields = true });
     defer source.deinit();
     const Miss = struct { target_release_ticks: []const usize, owner_release_tick: usize };
-    const miss = try std.json.parseFromSlice(Miss, allocator, @embedFile("fixtures/world_c_archer_misses_defend.json"), .{ .ignore_unknown_fields = true });
+    const miss = try @import("zon_load").document.parse(Miss, allocator, @embedFile("fixtures/world_c_archer_misses_defend.zon"), .{ .ignore_unknown_fields = true });
     defer miss.deinit();
     const Visual = struct { position: battle.Position, pose: u16, offset: [2]i8, visible: bool };
     const Projectile = struct { owner: u8, position: battle.Position, pose: u16, offset: [2]i8, visible: bool };
     const Rows = struct { rows: []const struct { visuals: []const Visual, projectiles: []const Projectile } };
-    const visuals = try std.json.parseFromSlice(Rows, allocator, @embedFile("fixtures/world_c_archer_two_round_visual.json"), .{ .ignore_unknown_fields = true });
+    const visuals = try @import("zon_load").document.parse(Rows, allocator, @embedFile("fixtures/world_c_archer_two_round_visual.zon"), .{ .ignore_unknown_fields = true });
     defer visuals.deinit();
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.json"));
+    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
     defer parsed.deinit();
     const packet = parsed.value;
     for ([_]struct { id: []const u8, kind: counter.Kind, release: usize }{

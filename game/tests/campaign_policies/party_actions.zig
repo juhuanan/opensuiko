@@ -347,14 +347,14 @@ test "forged packet flags, clocks and coverage are rejected" {
 
 test "strict parser rejects unknown fields, missing fields and unknown kinds" {
     const allocator = std.testing.allocator;
-    const unknown_field = "{\"tick\":1,\"track\":\"attack\",\"kind\":\"timer\",\"consumer\":\"actor\",\"ticks\":1,\"bogus\":2}";
-    try std.testing.expectError(error.UnknownField, std.json.parseFromSlice(packet.Event, allocator, unknown_field, .{}));
-    const missing_field = "{\"tick\":1,\"track\":\"attack\",\"kind\":\"timer\"}";
-    try std.testing.expectError(error.MissingField, std.json.parseFromSlice(packet.Event, allocator, missing_field, .{}));
-    const unknown_kind = "{\"tick\":1,\"track\":\"attack\",\"kind\":\"teleport\",\"consumer\":\"actor\"}";
-    try std.testing.expectError(error.InvalidEnumTag, std.json.parseFromSlice(packet.Event, allocator, unknown_kind, .{}));
-    const ok = "{\"tick\":1,\"track\":\"attack\",\"kind\":\"timer\",\"consumer\":\"actor\",\"ticks\":2}";
-    var parsed = try std.json.parseFromSlice(packet.Event, allocator, ok, .{});
+    const unknown_field = ".{ .tick = 1, .track = .attack, .kind = .timer, .consumer = .actor, .ticks = 1, .bogus = 2 }";
+    try std.testing.expectError(error.ParseZon, @import("zon_load").parseFromSlice(packet.Event, allocator, unknown_field, .{}));
+    const missing_field = ".{ .tick = 1, .track = .attack, .kind = .timer }";
+    try std.testing.expectError(error.ParseZon, @import("zon_load").parseFromSlice(packet.Event, allocator, missing_field, .{}));
+    const unknown_kind = ".{ .tick = 1, .track = .attack, .kind = .teleport, .consumer = .actor }";
+    try std.testing.expectError(error.ParseZon, @import("zon_load").parseFromSlice(packet.Event, allocator, unknown_kind, .{}));
+    const ok = ".{ .tick = 1, .track = .attack, .kind = .timer, .consumer = .actor, .ticks = 2 }";
+    var parsed = try @import("zon_load").parseFromSlice(packet.Event, allocator, ok, .{});
     defer parsed.deinit();
     try packet.validateEvent(parsed.value);
 }

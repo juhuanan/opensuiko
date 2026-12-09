@@ -4,13 +4,13 @@ const battle = h.battle;
 const allocator = h.allocator;
 
 test "Cover integrated source formation resolves relationship and Phero interceptors" {
-    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
+    const world = try h.world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.zon"));
     defer world.deinit();
-    const review = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.json"));
+    const review = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.zon"));
     defer review.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();
-    const bundle = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
+    const bundle = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.zon"));
     defer bundle.deinit();
     const scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();

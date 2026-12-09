@@ -655,10 +655,11 @@ test "target reaction waits cover the selected source scripts and reject invalid
     defer cat.deinit(std.testing.allocator);
     const expected = [_]?u16{ 38, 22, 21, 21, 36, 22, 38, 22, 73, null, 37, 22, 22, 22, 34, null, 35, null, 54, 21, 21, 22, 22, 22, 22, null, 32, 110, 73, null, null, 37 };
     for (cat.records, expected) |record, updates| try std.testing.expectEqual(updates, record.target_reaction_updates);
-    const needle = "\"target_reaction_updates\": 38";
-    const offset = std.mem.indexOf(u8, @import("reference_fixtures").unite_catalogue, needle).?;
+    const source_zon = @import("battle_systems_data").unite.unite_catalogue_zon;
+    const needle = ".target_reaction_updates = 38";
+    const offset = std.mem.indexOf(u8, source_zon, needle).?;
     for ([_]u16{ 0, 1001 }) |updates| {
-        const invalid = try std.fmt.allocPrint(std.testing.allocator, "{s}\"target_reaction_updates\": {d}{s}", .{ @import("reference_fixtures").unite_catalogue[0..offset], updates, @import("reference_fixtures").unite_catalogue[offset + needle.len ..] });
+        const invalid = try std.fmt.allocPrint(std.testing.allocator, "{s}.target_reaction_updates = {d}{s}", .{ source_zon[0..offset], updates, source_zon[offset + needle.len ..] });
         defer std.testing.allocator.free(invalid);
         try std.testing.expectError(error.InvalidCatalogueEffect, unite_mod.Catalogue.init(std.testing.allocator, invalid));
     }
@@ -736,15 +737,16 @@ test "Unite hit gates select the command owner or the source member ordinal" {
 }
 
 test "Unite catalogue rejects missing or malformed hit actor bindings" {
-    const needle = "\"hit_actor\": {\n    \"kind\": \"command_owner\",\n    \"member\": null\n   }";
-    const offset = std.mem.indexOf(u8, @import("reference_fixtures").unite_catalogue, needle).?;
+    const source_zon = @import("battle_systems_data").unite.unite_catalogue_zon;
+    const needle = ".hit_actor = .{ .kind = .command_owner, .member = null }";
+    const offset = std.mem.indexOf(u8, source_zon, needle).?;
     for ([_][]const u8{
-        "\"hit_actor\": null",
-        "\"hit_actor\": {\"kind\": \"member\", \"member\": null}",
-        "\"hit_actor\": {\"kind\": \"member\", \"member\": 2}",
-        "\"hit_actor\": {\"kind\": \"command_owner\", \"member\": 0}",
+        ".hit_actor = null",
+        ".hit_actor = .{ .kind = .member, .member = null }",
+        ".hit_actor = .{ .kind = .member, .member = 2 }",
+        ".hit_actor = .{ .kind = .command_owner, .member = 0 }",
     }) |replacement| {
-        const invalid = try std.fmt.allocPrint(std.testing.allocator, "{s}{s}{s}", .{ @import("reference_fixtures").unite_catalogue[0..offset], replacement, @import("reference_fixtures").unite_catalogue[offset + needle.len ..] });
+        const invalid = try std.fmt.allocPrint(std.testing.allocator, "{s}{s}{s}", .{ source_zon[0..offset], replacement, source_zon[offset + needle.len ..] });
         defer std.testing.allocator.free(invalid);
         try std.testing.expectError(error.InvalidCatalogueEffect, unite_mod.Catalogue.init(std.testing.allocator, invalid));
     }

@@ -16,8 +16,8 @@ const state = bundle.state;
 const io = std.testing.io;
 const allocator = std.testing.allocator;
 
-const fixture_manifest = @embedFile("../fixtures/package_host/manifest_fixture.json");
-const fixture_signature = @embedFile("../fixtures/package_host/signature_fixture.json");
+const fixture_manifest = @embedFile("../fixtures/package_host/manifest_fixture.zon");
+const fixture_signature = @embedFile("../fixtures/package_host/signature_fixture.zon");
 const fixture_vectors = @embedFile("../fixtures/package_host/port_vectors.zon");
 
 const VectorFile = struct {
@@ -223,10 +223,10 @@ test "signing receipt binds the signed executable and the exact manifest" {
     };
     const manifest_hex = manifest.sha256Hex(fixture_manifest);
     const executable_hex = manifest.sha256Hex("signed-exe\n");
-    const receipt = try std.json.Stringify.valueAlloc(allocator, Receipt{
+    const receipt = try @import("zon_load").stringifyExactAlloc(allocator, Receipt{
         .manifest_sha256 = &manifest_hex,
         .executable_sha256 = &executable_hex,
-    }, .{});
+    });
     defer allocator.free(receipt);
     try tmp.dir.writeFile(io, .{ .sub_path = "candidate.signing.json", .data = receipt });
     try bundle.verifySigningReceipt(io, allocator, tmp.dir, "candidate.signing.json", &parsed.value, fixture_manifest, "signed-exe\n");

@@ -6,7 +6,7 @@ test "source camera pushes retain byte wrapping repeat clock and pre-settlement 
     const Checkpoint = struct { update: u16, frame: [9]i32 };
     const Sample = struct { request: field.camera_push.Request, start: field.Point, updates: u16, checkpoints: []const Checkpoint };
     const Fixture = struct { samples: []const Sample };
-    const fixture = try std.json.parseFromSlice(Fixture, std.testing.allocator, @embedFile("fixtures/field_camera_push.json"), .{ .ignore_unknown_fields = true });
+    const fixture = try @import("zon_load").parseFromSlice(Fixture, std.testing.allocator, @embedFile("fixtures/field_camera_push.zon"), .{ .ignore_unknown_fields = true });
     defer fixture.deinit();
     for (fixture.value.samples) |sample| {
         var hero: @import("field_motion").ActorMotion = .{ .x = sample.start.x, .y = sample.start.y, .speed = 1 };
@@ -43,7 +43,7 @@ test "source camera pushes retain byte wrapping repeat clock and pre-settlement 
 test "source scenery instances preserve ordering staging collision and stored state" {
     const Sample = struct { staged: []const u16, appended: []const u16, ground: []const u8, upper: []const u8 };
     const Fixture = struct { model: field.scenery.Model, samples: []const Sample };
-    const parsed = try std.json.parseFromSlice(Fixture, std.testing.allocator, @embedFile("fixtures/field_scenery.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").parseFromSlice(Fixture, std.testing.allocator, @embedFile("fixtures/field_scenery.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const model = parsed.value.model;
     try model.validate();
@@ -163,7 +163,7 @@ test "item receive appends source use counts and preserves a full or invalid bag
 }
 
 fn package() !field.ParsedPackage {
-    return field.load(std.testing.allocator, @embedFile("fixtures/room.json"));
+    return field.load(std.testing.allocator, @embedFile("fixtures/room.zon"));
 }
 
 fn step(state: *field.State, content: field.Package, direction: field.Direction) void {
@@ -212,7 +212,8 @@ test "content validates IDs, occupancy, spawns, clips and atlas references" {
     exits[0].room = "village";
     exits[0].spawn_x = 0;
     try std.testing.expectError(error.InvalidSpawn, bad.validate());
-    try std.testing.expectError(error.UnexpectedEndOfInput, field.load(std.testing.allocator, "{"));
+    try std.testing.expectError(error.InvalidWireDocumentPrefix, field.load(std.testing.allocator, "{"));
+    try std.testing.expectError(error.ParseZon, field.load(std.testing.allocator, ".{"));
     rooms = content.rooms[0..2].*;
     rooms[0].scenery_atlas = "field/inn.png";
     try std.testing.expectError(error.InvalidSceneryAtlas, bad.validate());
@@ -328,7 +329,7 @@ test "doorway changes scene and spawn once, then supports the return route" {
     };
     try std.testing.expectError(error.InvalidExitRoomConditions, content.validate());
     content.schema = field.Package.room_conditions_schema;
-    const encoded = try std.json.Stringify.valueAlloc(std.testing.allocator, content, .{});
+    const encoded = try @import("zon_load").stringifyExactAlloc(std.testing.allocator, content);
     defer std.testing.allocator.free(encoded);
     const loaded = try field.load(std.testing.allocator, encoded);
     defer loaded.deinit();
@@ -482,9 +483,9 @@ test "wheel ownership resets on room entry instead of event completion" {
 test "wheel Robot Soldier clip preserves nonrepeating flags across roundtrip" {
     var robot_clip: field.Clip = .{ .direction = .down, .idle_frame = 0, .frames = &.{} };
     robot_clip.flags = 1;
-    const encoded = try std.json.Stringify.valueAlloc(std.testing.allocator, robot_clip, .{});
+    const encoded = try @import("zon_load").stringifyExactAlloc(std.testing.allocator, robot_clip);
     defer std.testing.allocator.free(encoded);
-    const parsed = try std.json.parseFromSlice(field.Clip, std.testing.allocator, encoded, .{});
+    const parsed = try @import("zon_load").parseFromSlice(field.Clip, std.testing.allocator, encoded, .{});
     defer parsed.deinit();
     try std.testing.expectEqual(@as(u2, 1), parsed.value.flags);
 }

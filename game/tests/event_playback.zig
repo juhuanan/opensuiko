@@ -259,7 +259,7 @@ test "inline room transition waits, commits once and exits without a second term
     try std.testing.expectError(error.NoPendingEventBatch, runtime.acknowledge(content, &pending.value.instance, &pending.value.story, transition.id));
     try std.testing.expectEqual(@as(u8, 0x68), pending.value.story.scenario[15]);
 
-    const compact = try std.json.Stringify.valueAlloc(allocator, runtime.Command{ .kind = .end_stream }, .{ .emit_null_optional_fields = false });
+    const compact = try @import("zon_load").stringifyAllocOptions(allocator, runtime.Command{ .kind = .end_stream }, .{ .emit_default_optional_fields = false });
     defer allocator.free(compact);
     try std.testing.expect(std.mem.indexOf(u8, compact, "actor") == null);
 

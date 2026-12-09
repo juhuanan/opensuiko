@@ -73,7 +73,6 @@ pub const Id = struct {
         return self.len == 0;
     }
 
-    /// Legacy envelopes represent the identity as a JSON string.
     pub fn wireParse(allocator: std.mem.Allocator, source: zon_load.document.Value, options: zon_load.document.ParseOptions) !Id {
         const text = try zon_load.document.fromValue([]const u8, allocator, source, options);
         return init(text) catch return error.UnexpectedToken;

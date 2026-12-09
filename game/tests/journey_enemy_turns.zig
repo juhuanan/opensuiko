@@ -161,7 +161,7 @@ test "Spark ordinary attack drains remaining allies in party order after priorit
 test "Double-beat preserves native target scan, latch, impact and continuous follow-up motion" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
-    const vectors = try std.json.parseFromSlice([]const struct { usize, u6, usize, ?usize }, allocator, @embedFile("fixtures/double_beat_targets.json"), .{});
+    const vectors = try @import("zon_load").parseFromSlice([]const struct { usize, u6, usize, ?usize }, allocator, @embedFile("fixtures/double_beat_targets.zon"), .{});
     defer vectors.deinit();
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try fixtures.session(&members);
@@ -284,7 +284,7 @@ test "ordinary attacks consume hit then eligible party critical then impact roll
 test "Crow can target surviving rear members and Ant special hits once with source roll boundaries" {
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
-    const vectors = try std.json.parseFromSlice([]const struct { u15, bool }, allocator, @embedFile("fixtures/ant_special.json"), .{});
+    const vectors = try @import("zon_load").parseFromSlice([]const struct { u15, bool }, allocator, @embedFile("fixtures/ant_special.zon"), .{});
     defer vectors.deinit();
     for (vectors.value) |row| try equal(row[1], battle.antSpecial(row[0]));
     var members: [battle.Party.roster_capacity]battle.Member = undefined;

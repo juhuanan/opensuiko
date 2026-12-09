@@ -13,7 +13,7 @@ test "all source appraisal goods preserve names prices hidden state and inventor
     for (parsed.value.goods) |good| try std.testing.expectEqualStrings(good.id.name(), good.name);
     try parsed.value.validate();
     const Proof = struct { appraisal_items: []const struct { id: field.items.Id, unidentified_name: []const u8 } };
-    const proof = try std.json.parseFromSlice(Proof, allocator, @embedFile("fixtures/appraisal_names.json"), .{ .ignore_unknown_fields = true });
+    const proof = try @import("zon_load").document.parse(Proof, allocator, @embedFile("fixtures/appraisal_names.zon"), .{ .ignore_unknown_fields = true });
     defer proof.deinit();
     try std.testing.expectEqual(@as(usize, 22), parsed.value.appraisals.len);
     try std.testing.expectEqual(parsed.value.appraisals.len, proof.value.appraisal_items.len);
@@ -28,9 +28,9 @@ test "all source appraisal goods preserve names prices hidden state and inventor
         var party = [_]field.game_state.Member{member};
         var progress = field.game_state.Progress{ .party = .init(&party), .money = 500 };
         try progress.validate();
-        const encoded = try std.json.Stringify.valueAlloc(allocator, member.inventory, .{});
+        const encoded = try @import("zon_load").stringifyExactAlloc(allocator, member.inventory);
         defer allocator.free(encoded);
-        const restored = try std.json.parseFromSlice(field.items.Inventory, allocator, encoded, .{});
+        const restored = try @import("zon_load").parseFromSlice(field.items.Inventory, allocator, encoded, .{});
         defer restored.deinit();
         try std.testing.expectEqual(id, restored.value.slots[0].?.id);
         try std.testing.expect(!restored.value.slots[0].?.identified);
@@ -45,7 +45,7 @@ test "all source appraisal goods preserve names prices hidden state and inventor
 
 test "legacy stored counts default newly represented rune pieces to zero" {
     const Storage = field.game_state.storage.Storage;
-    const parsed = try std.json.parseFromSlice(Storage, allocator, "{\"counts\":{\"medicine\":2}}", .{});
+    const parsed = try @import("zon_load").parseFromSlice(Storage, allocator, ".{ .counts = .{ .medicine = 2 } }", .{});
     defer parsed.deinit();
     try parsed.value.validate();
     try std.testing.expectEqual(@as(u16, 2), parsed.value.quantity(.medicine));
@@ -58,7 +58,7 @@ test "healing and cure items agree with independent native vectors" {
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const Vector = struct { id: field.items.Id, hp_before: u16, max_hp: u16, status_before: field.game_state.Status, balloons_before: u8, uses_before: u16, hp_after: u16, status_after: field.game_state.Status, balloons_after: u8, uses_after: u16, changed: bool };
-    const vectors = try std.json.parseFromSlice([]Vector, allocator, @embedFile("fixtures/consumables.json"), .{});
+    const vectors = try @import("zon_load").document.parse([]Vector, allocator, @embedFile("fixtures/consumables.zon"), .{});
     defer vectors.deinit();
     try std.testing.expectEqual(@as(usize, 128), vectors.value.len);
     for (vectors.value) |row| {
@@ -181,7 +181,7 @@ test "Medicine agrees with original effect and consumption instructions" {
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const Vector = struct { hp_before: u16, max_hp: u16, uses_before: u16, hp_after: u16, uses_after: u16, slots_after: usize };
-    const vectors = try std.json.parseFromSlice([]Vector, allocator, @embedFile("fixtures/medicine.json"), .{});
+    const vectors = try @import("zon_load").document.parse([]Vector, allocator, @embedFile("fixtures/medicine.zon"), .{});
     defer vectors.deinit();
     try std.testing.expectEqual(@as(usize, 24), vectors.value.len);
     for (vectors.value) |row| {
@@ -231,7 +231,7 @@ test "purchase is atomic for funds and capacity and item removal compacts slots"
 test "item menu and shop confirm, cancel, freeze and consume once" {
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
-    const parsed = try field.load(allocator, @embedFile("fixtures/room.json"));
+    const parsed = try field.load(allocator, @embedFile("fixtures/room.zon"));
     defer parsed.deinit();
     var members = [_]field.game_state.Member{hero()};
     var game = field.State.init(parsed.value, .{ .money = 350, .party = .init(&members) });
@@ -276,7 +276,7 @@ test "item menu and shop confirm, cancel, freeze and consume once" {
 }
 
 test "inventory save validates uses, gaps, version and restores independently" {
-    const parsed = try field.load(allocator, @embedFile("fixtures/room.json"));
+    const parsed = try field.load(allocator, @embedFile("fixtures/room.zon"));
     defer parsed.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -309,7 +309,7 @@ test "inventory save validates uses, gaps, version and restores independently" {
 }
 
 test "version-three missing inventory slots cannot silently discard items" {
-    const package = try field.load(allocator, @embedFile("fixtures/room.json"));
+    const package = try field.load(allocator, @embedFile("fixtures/room.zon"));
     defer package.deinit();
     try std.testing.expectError(error.MissingInventory, saves.decode(allocator,
         \\.{ .schema = "suikoden-save/3", .room = "inn", .x = 8, .y = 16, .facing = .up, .money = 173, .story = .{ .village_south_exit_reached = true }, .party = .{.{ .id = "hero", .inventory = .{} }} }
@@ -317,7 +317,7 @@ test "version-three missing inventory slots cannot silently discard items" {
 }
 
 test "version-two typed checkpoints retain empty inventories and story" {
-    const package = try field.load(allocator, @embedFile("fixtures/room.json"));
+    const package = try field.load(allocator, @embedFile("fixtures/room.zon"));
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
     const checkpoint: saves.Snapshot = .{
@@ -434,7 +434,7 @@ test "Buddha is an automatic whole-slot item with a checked source profile" {
 test "Incense field menus show the battle-only notice without target selection or consumption" {
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
-    const room = try field.load(allocator, @embedFile("fixtures/room.json"));
+    const room = try field.load(allocator, @embedFile("fixtures/room.zon"));
     defer room.deinit();
     var members = [_]field.game_state.Member{hero()};
     members[0].inventory.slots[0] = .{ .id = .dragon_seal_incense, .uses = 0 };
@@ -453,7 +453,7 @@ test "Incense field menus show the battle-only notice without target selection o
 test "Buddha menus explain automatic revival without queuing manual use" {
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
-    const room = try field.load(allocator, @embedFile("fixtures/room.json"));
+    const room = try field.load(allocator, @embedFile("fixtures/room.zon"));
     defer room.deinit();
     var members = [_]field.game_state.Member{hero()};
     members[0].inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };

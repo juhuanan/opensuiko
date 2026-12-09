@@ -8,7 +8,7 @@ const field = @import("field");
 const Sounds = @import("battle_counter_fixtures.zig").Sounds;
 
 test "Counter batch rejects invalid capability pairs and missing cross-resource hurt animations" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.json"));
+    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
     defer parsed.deinit();
     var packet = parsed.value;
     const enemies = try allocator.dupe(counter.Enemy, packet.enemies);
@@ -27,7 +27,7 @@ test "Counter batch rejects invalid capability pairs and missing cross-resource 
 }
 
 test "Counter batch runs all 58 eligible defenders against both enemy resources through real signals" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.json"));
+    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
     defer parsed.deinit();
     const packet = parsed.value;
     var cases: usize = 0;
@@ -82,7 +82,7 @@ test "Counter batch runs all 58 eligible defenders against both enemy resources 
 }
 
 test "Counter contact stays pending until HP commits and refuses early acknowledgement or return" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.json"));
+    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
     defer parsed.deinit();
     const packet = parsed.value;
     var actors = [_]host.Actor{ try host.Actor.init(packet.animations.find("hero").?, .{ 0, 0, 0 }), try host.Actor.init(packet.animations.find("red_soldier_ant").?, .{ -400000, 0, 0 }) };
@@ -110,7 +110,7 @@ test "Counter contact stays pending until HP commits and refuses early acknowled
 test "Counter live ordinary miss commits one protected or lethal enemy result and preserves the defender queued turn" {
     const fixture = try battle_fixtures.JourneyBattle.loadCounter(allocator, .counter);
     defer fixture.deinit();
-    const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
+    const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.zon"));
     defer rebound.deinit();
     var content = fixture.content.value;
     const encounters = [_]battle.Encounter{battle_fixtures.frontPair(content.encounters[0], &.{ "bonbon", "red_soldier_ant" })};
@@ -207,11 +207,11 @@ test "Counter live ordinary miss commits one protected or lethal enemy result an
 }
 
 test "Counter live eligibility preserves source slot weapon Defend rune and random draw ordering" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
+    const actors = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.zon"));
     defer actors.deinit();
     var content = parsed.value;
     var enemy_ids = [_][]const u8{ "red_soldier_ant", "red_soldier_ant" };

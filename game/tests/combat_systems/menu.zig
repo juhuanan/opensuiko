@@ -157,15 +157,7 @@ test "admitted roster matches the tracked catalogue in SLUS record order" {
             source_character_id: u32,
         },
     };
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(
-        std.testing.io,
-        "kit/data/reports/game_reference/party_session/catalogue.json",
-        allocator,
-        .limited(1024 * 1024),
-    );
-    defer allocator.free(bytes);
-    var parsed = try std.json.parseFromSlice(JsonCatalogue, allocator, bytes, .{
-        .allocate = .alloc_always,
+    var parsed = try @import("zon_load").parseFromSlice(JsonCatalogue, allocator, @import("party_data").zon, .{
         .ignore_unknown_fields = true,
     });
     defer parsed.deinit();

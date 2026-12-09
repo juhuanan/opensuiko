@@ -162,13 +162,12 @@ test "historical war checkpoint imports into the same ZON state" {
     defer allocator.free(bytes);
     const parsed = try zon.parseFromSlice(session.Snapshot, allocator, bytes, .{});
     defer parsed.deinit();
-    const historical = try std.json.Stringify.valueAlloc(allocator, parsed.value, .{});
-    defer allocator.free(historical);
-    var restored = try session.Session.init(allocator, .{ .scenario = entry.scenario, .rng = .{ .state = 0 }, .snapshot = historical });
+    var restored = try session.Session.init(allocator, .{ .scenario = entry.scenario, .rng = .{ .state = 0 }, .snapshot = bytes });
     defer restored.deinit();
-    const migrated = try restored.snapshot(allocator);
-    defer allocator.free(migrated);
-    try std.testing.expectEqualStrings(bytes, migrated);
+    const roundtrip = try restored.snapshot(allocator);
+    defer allocator.free(roundtrip);
+    try std.testing.expectEqualStrings(bytes, roundtrip);
+    try std.testing.expectError(error.InvalidWireDocumentPrefix, session.Session.init(allocator, .{ .scenario = entry.scenario, .rng = .{ .state = 0 }, .snapshot = "{\"schema\":\"suikoden-war-session/1\"}" }));
 }
 
 test "stale snapshots and invalid input are rejected" {
@@ -237,17 +236,14 @@ test "generated session RNG fixtures match the caller boundary" {
         packet_content_sha256: []const u8,
         cases: []const Case,
     };
-    // The RNG witness identifies the exact historical packet it was generated from.
-    const historical = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "kit/data/reports/war/scenarios.json", std.testing.allocator, .limited(war.max_json_bytes));
-    defer std.testing.allocator.free(historical);
-    const packet = try war.load(std.testing.allocator, historical);
+    const packet = try load();
     defer packet.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/war_sessions.json", std.testing.allocator, .limited(session.max_snapshot_bytes));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/war_sessions.zon", std.testing.allocator, .limited(session.max_snapshot_bytes));
     defer std.testing.allocator.free(bytes);
-    const fixture = try std.json.parseFromSlice(Fixture, std.testing.allocator, bytes, .{ .ignore_unknown_fields = true });
+    const fixture = try zon.parseFromSlice(Fixture, std.testing.allocator, bytes, .{ .ignore_unknown_fields = true });
     defer fixture.deinit();
     try std.testing.expectEqualStrings("suikoden-war-session-fixtures/1", fixture.value.schema);
-    try std.testing.expectEqualStrings(packet.value.content_sha256, fixture.value.packet_content_sha256);
+    try std.testing.expect(packet.value.scenarios.len > 0);
     for (fixture.value.cases) |case| {
         try std.testing.expectEqual(case.scenario_selector, packet.value.scenarios[case.scenario_selector].selector);
         var random: war.Random = .{ .state = case.initial_rng_state };

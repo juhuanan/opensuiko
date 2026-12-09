@@ -430,7 +430,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(test_step, "src/journey/journey_frame/clock.zig", &.{}, false);
     _ = r.addTest(test_step, "src/fixed_q12.zig", &.{}, false);
     const world_filter = b.option([]const u8, "world-test-filter", "Run matching world tests only");
-    const world_test_deps: []const []const u8 = &.{ "world", "field", "world_field", "world_battle", "battle", "world_view", "field_events", "party_session", "party_data", "route_transitions", "travel_modes", "travel_checkpoint", "route_data", "journey", "pause_menu", "campaign_policies", "combat_session", "character" };
+    const world_test_deps: []const []const u8 = &.{ "world", "field", "world_field", "world_battle", "battle", "world_view", "field_events", "party_session", "party_data", "route_transitions", "travel_modes", "travel_checkpoint", "route_data", "journey", "pause_menu", "campaign_policies", "combat_session", "character", "zon_load" };
     const world_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("tests/world.zig"),
@@ -470,8 +470,8 @@ pub fn build(b: *std.Build) !void {
         "tests/event_validation.zig",
         "tests/event_wheel.zig",
     }, event_test_deps, true);
-    _ = r.addTest(test_step, "tests/scene_population.zig", &.{ "scene_population", "event_runtime", "pause_menu" }, true);
-    _ = r.addTest(test_step, "tests/duel.zig", &.{"duel"}, false);
+    _ = r.addTest(test_step, "tests/scene_population.zig", &.{ "scene_population", "event_runtime", "pause_menu", "zon_load" }, true);
+    _ = r.addTest(test_step, "tests/duel.zig", &.{ "duel", "zon_load" }, false);
     _ = r.addTest(test_step, "tests/room_package.zig", &.{ "field", "save_file", "pause_menu" }, false);
     const journey_content_test_deps: []const []const u8 = &.{ "journey_content", "journey", "battle", "field", "party_content", "party_session", "party_data", "journey_boot", "event_runtime", "ui_font", "pause_menu", "opening_data", "zon_load" };
     _ = r.addTest(test_step, "tests/journey_content.zig", journey_content_test_deps, false);
@@ -517,7 +517,7 @@ pub fn build(b: *std.Build) !void {
         "tests/battle_unite_assets.zig",
         "tests/battle_unite_playback.zig",
         "tests/battle_unite_programs.zig",
-    }, &.{ "battle", "battle_camera", "field", "game" }, false);
+    }, &.{ "battle", "battle_camera", "field", "game", "zon_load" }, false);
     _ = r.addFocusedDomains(&.{
         "tests/journey_combat_status.zig",
         "tests/journey_encounters.zig",
@@ -529,7 +529,7 @@ pub fn build(b: *std.Build) !void {
         "tests/journey_saves.zig",
         "tests/journey_services.zig",
     }, &.{ "battle", "campaign_policies_data", "field", "journey", "journey_clock", "party_session", "pause_menu", "zon_load" }, false);
-    _ = r.addTest(test_step, "tests/route_transitions.zig", &.{ "route_transitions", "event_runtime" }, true);
+    _ = r.addTest(test_step, "tests/route_transitions.zig", &.{ "route_transitions", "event_runtime", "zon_load" }, true);
     _ = r.addTest(test_step, "tests/scene_dispatch.zig", &.{ "scene_dispatch", "scene_population", "event_runtime", "zon_load" }, true);
     _ = r.addTest(test_step, "tests/war.zig", &.{"war"}, true);
     _ = r.addTest(test_step, "tests/war_content.zig", &.{"war_content"}, true);
@@ -750,7 +750,7 @@ pub fn build(b: *std.Build) !void {
         "tests/battle_systems_status.zig",
         "tests/battle_systems_unites.zig",
     }, battle_system_test_deps, true);
-    _ = r.addTest(campaign_test, "tests/combat_systems_suite.zig", &.{ "reference_fixtures", "combat_systems", "combat_systems_data", "battle", "battle_rules", "field", "zon_load" }, true);
+    _ = r.addTest(campaign_test, "tests/combat_systems_suite.zig", &.{ "reference_fixtures", "combat_systems", "combat_systems_data", "battle", "battle_rules", "field", "party_data", "zon_load" }, true);
     _ = r.addTest(campaign_test, "tests/hq_suite.zig", &.{ "reference_fixtures", "hq", "hq_data", "event_runtime", "scene_population", "battle", "field", "party_session", "optional_game_contracts", "zon_load" }, true);
     _ = r.addTest(campaign_test, "tests/package_host_suite.zig", &.{ "reference_fixtures", "zon_load", "world_graph", "package_host", "package_host_data", "platform_recovery", "pause_menu", "field", "hq", "hq_data", "opening_data" }, true);
     _ = r.addTest(campaign_test, "tests/endings.zig", &.{ "endings", "ending_data", "zon_load" }, true);

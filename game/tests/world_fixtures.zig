@@ -21,9 +21,9 @@ pub const CombatFixture = struct {
         errdefer map.deinit();
         const overlay = try world_battle.load(allocator, world_battle.zon);
         errdefer overlay.deinit();
-        const base = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+        const base = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
         errdefer base.deinit();
-        const rooms = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
+        const rooms = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
         errdefer rooms.deinit();
         const items = try field.items.load(allocator, field.items.zon);
         return .{ .map = map, .overlay = overlay, .base = base, .rooms = rooms, .items = items };

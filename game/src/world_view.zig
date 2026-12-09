@@ -5,7 +5,7 @@ const field = @import("field");
 pub const zon = @import("world_art_data").zon;
 pub const zon_c = @import("world_art_data").zon_c;
 pub const Frame = struct { pose: u8, ticks: u16 };
-pub const crossing_path = "travel/crossing.json";
+pub const crossing_path = "travel/crossing.zon";
 pub const Data = struct {
     schema: []const u8,
     region: []const u8,

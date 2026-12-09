@@ -232,7 +232,7 @@ test "Turtle skips only its own Unite recovery and its status RNG draw" {
 test "integrated Phero uses source character types and agrees with all retained protection witnesses" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.json", allocator, .limited(1024 * 1024));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.zon", allocator, .limited(1024 * 1024));
     defer allocator.free(bytes);
     const content = try battle.load(allocator, bytes);
     defer content.deinit();
@@ -241,7 +241,7 @@ test "integrated Phero uses source character types and agrees with all retained 
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const Case = struct { target: usize, hp: u16, dead_mask: u8, phero: bool, ids: [6][]const u8, protector: ?usize };
-    const cases = try std.json.parseFromSlice([]const Case, allocator, @embedFile("../fixtures/world_protection.json"), .{});
+    const cases = try @import("zon_load").parseFromSlice([]const Case, allocator, @embedFile("../fixtures/world_protection.zon"), .{});
     defer cases.deinit();
     for (cases.value) |row| {
         var view = content.value;
@@ -284,7 +284,7 @@ test "Roc source contact accepts sleep and protection without curing a surviving
     defer host.deinit();
     const source = try world_battle.load(allocator, world_battle.zon);
     defer source.deinit();
-    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_roc_art.json"));
+    const art = try battle.world_art.load(allocator, @embedFile("../fixtures/world_roc_art.zon"));
     defer art.deinit();
     const Case = struct { sleeping: bool = true, protected: bool = false, poisoned: bool = false, lethal: bool = false };
     for ([_]bool{ false, true }) |with_art| for ([_]Case{

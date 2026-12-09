@@ -337,15 +337,7 @@ test "save tampering and invalid packets are refused" {
     try std.testing.expectError(error.ParseZon, roster.Roster.restore(arena.allocator(), p, bytes[0 .. bytes.len / 2]));
     try std.testing.expectError(error.InvalidWireDocumentPrefix, roster.Roster.restore(arena.allocator(), p, "invalid"));
 
-    const legacy = .{
-        .schema = @as([]const u8, roster.save_schema),
-        .source_digest = std.fmt.bytesToHex(value.source_digest, .lower),
-        .revision = value.revision,
-        .snapshot = value.snapshot,
-        .states = value.states,
-        .noncombatants = value.noncombatants,
-    };
-    const saved = try std.json.Stringify.valueAlloc(arena.allocator(), legacy, .{});
+    const saved = try value.save(arena.allocator());
     const restored = try roster.Roster.restore(arena.allocator(), p, saved);
     try std.testing.expectEqualDeep(value, restored);
 

@@ -10,7 +10,7 @@ fn hero() field.game_state.Member {
 }
 
 fn content() !field.ParsedPackage {
-    return field.load(allocator, @embedFile("fixtures/room.json"));
+    return field.load(allocator, @embedFile("fixtures/room.zon"));
 }
 
 test "save and restart restore semantic party state, scene, facing and usable exits" {

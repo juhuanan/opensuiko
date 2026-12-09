@@ -12,7 +12,7 @@ fn editSlice(parsed: battle.spell_scene.ParsedPacket, field: anytype) ![]@TypeOf
 }
 
 test "Buddha generic clip flags and schema reject missing or unsafe art" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.zon"));
     defer parsed.deinit();
     var content = parsed.value;
     const profiles = try allocator.dupe(battle.Profile, content.party);
@@ -147,7 +147,7 @@ test "portable scene programs match independent Python geometry and BIOS draws" 
     const C = struct { index: usize, texture: ?u16, vertices: []const [2]f32, depth: i32 };
     const Case = struct { target_height: u16 = 0, target_center: [2]i32 = .{ 0, 0 }, target_idle_center: [2]i32 = .{ 0, 0 }, party: []const struct { position: [3]i32 } = &.{}, spell: []const u8, update: u16, caster: [3]i32, target: [3]i32, targets: []const struct { formation_slot: ?u8 = null, position: [3]i32, center: [2]i32 }, draw_count: usize, camera: [12]i32, wash: [3]u8, count: usize, commands: []const C };
     const Vectors = struct { seed: u32, cases: []const Case };
-    const vectors = try std.json.parseFromSlice(Vectors, allocator, @embedFile("fixtures/spell_scene_geometry.json"), .{});
+    const vectors = try @import("zon_load").parseFromSlice(Vectors, allocator, @embedFile("fixtures/spell_scene_geometry.zon"), .{});
     defer vectors.deinit();
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();

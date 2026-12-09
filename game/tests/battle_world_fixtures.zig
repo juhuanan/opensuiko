@@ -12,7 +12,7 @@ const world_battle = @import("world_battle");
 /// The shared source battle viewed through the overlay for the current region.
 /// The caller owns the arena that holds the three loaded packets.
 pub fn journeyView(allocator: std.mem.Allocator) !battle.Content {
-    const base = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+    const base = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
     const map = try world.load(allocator, world.zon);
     const data = try world_battle.load(allocator, world_battle.zon);
     return data.value.view(map.value, base.value);

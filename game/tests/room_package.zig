@@ -66,9 +66,7 @@ fn walkTo(state: *field.State, package: field.Package, target_x: i32, target_y: 
 
 test "real package: walk, talk, close, exit and return" {
     const allocator = std.testing.allocator;
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "../kit/work/build/first_room/room.json", allocator, .limited(4 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const parsed = try field.load(allocator, bytes);
+    const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
     defer parsed.deinit();
     const package = parsed.value;
     var members = [_]field.game_state.Member{.{ .id = "hero", .name = "Hero", .hp = 35, .max_hp = 100, .status = .poisoned, .rune_charges = .{ 0, 0, 0, 0 }, .max_rune_charges = .{ 0, 0, 0, 0 } }};
@@ -171,9 +169,7 @@ test "real package: walk, talk, close, exit and return" {
 test "three-room shopping loop: buy, use, save, reload and leave the shop" {
     const pause = @import("pause_menu");
     const allocator = std.testing.allocator;
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "../kit/work/build/first_room/room.json", allocator, .limited(4 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const parsed = try field.load(allocator, bytes);
+    const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
     defer parsed.deinit();
     const package = parsed.value;
     const rules = try field.items.load(allocator, field.items.zon);
@@ -241,7 +237,7 @@ test "field camera follows world coordinates, clamps map edges and retains small
     try std.testing.expectEqualDeep(field.CameraOffset{ .x = -512, .y = -360 }, field.cameraOffset(1024, 768, 1024, 768));
     try std.testing.expectEqualDeep(field.CameraOffset{ .x = 128, .y = -168 }, field.cameraOffset(256, 768, 128, 384));
     const allocator = std.testing.allocator;
-    const parsed = try field.load(allocator, @embedFile("fixtures/room.json"));
+    const parsed = try field.load(allocator, @embedFile("fixtures/room.zon"));
     defer parsed.deinit();
     const grid = try allocator.alloc(u8, 128 * 96);
     defer allocator.free(grid);

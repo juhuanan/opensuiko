@@ -215,7 +215,7 @@ test "source point particles preserve explicit slot scales RNG births movement a
     const Particle = struct { active: bool, life: u16, head: [3]i32, velocity: [3]i32, scale: i32 };
     const Case = struct { update: u16, draw_count: usize, particles: []const Particle, commands: []const struct { vertices: [4][2]f32, colors: [4][3]u8, depth: i32 } };
     const Fixture = struct { packet: battle.spell_scene.Packet, runs: []const struct { seed: u32, cases: []const Case } };
-    const fixture = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/soul_point_geometry.json"), .{});
+    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/soul_point_geometry.zon"), .{});
     defer fixture.deinit();
     var packet = fixture.value.packet;
     try packet.validate(4096, 4096);

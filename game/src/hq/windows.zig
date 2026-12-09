@@ -45,17 +45,6 @@ pub const ItemKind = enum { in_party, equipped };
 pub const RequirementValue = union(enum) {
     string: []const u8,
     integer: u32,
-
-    // Compatibility for the frozen source witness, whose field was untagged.
-    pub fn wireParse(allocator: std.mem.Allocator, source: zon_load.document.Value, options: zon_load.document.ParseOptions) !RequirementValue {
-        _ = allocator;
-        _ = options;
-        return switch (source) {
-            .string => |text| .{ .string = text },
-            .integer => |number| .{ .integer = std.math.cast(u32, number) orelse return error.Overflow },
-            else => error.UnexpectedToken,
-        };
-    }
 };
 
 pub const Term = struct {

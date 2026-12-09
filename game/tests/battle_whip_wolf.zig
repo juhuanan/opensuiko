@@ -339,8 +339,8 @@ test "Whip Wolf actor binding versions and independent-library checkpoint retain
         const values: [128]u15 = @splat(0);
         var draws = battle.systems.Draws{ .values = &values };
         for (0..at) |_| try state.tickReplay(.{}, &draws);
-        const bytes = try std.json.Stringify.valueAlloc(alloc, state.unite_vm, .{});
-        var decoded = try std.json.parseFromSlice(battle.unite_playback.State, alloc, bytes, .{});
+        const bytes = try @import("zon_load").stringifyExactAlloc(alloc, state.unite_vm);
+        var decoded = try @import("zon_load").parseFromSlice(battle.unite_playback.State, alloc, bytes, .{});
         try decoded.value.rebind(&other);
         state.unite_vm = decoded.value;
         state.unite_actors = &other;

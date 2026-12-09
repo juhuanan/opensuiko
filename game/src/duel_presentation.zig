@@ -3,7 +3,7 @@ const std = @import("std");
 const field = @import("field");
 const duel = @import("journey").duel;
 
-pub const path = "duel/presentation.json";
+pub const path = "duel/presentation.zon";
 pub const atlas_path = "duel/atlas.png";
 pub const extracted_origin = "disc-extracted-duel-art/1";
 pub const width = 616;

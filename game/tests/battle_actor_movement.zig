@@ -17,7 +17,7 @@ test "Ivy geometry agrees with independent root calibration and packet vertices"
             parts: []const struct { index: usize, anchor: [2]i16, extent: [2]u16, expected: ?host.ivy.Quad },
         },
     };
-    const parsed = try std.json.parseFromSlice(Witness, a, @embedFile("fixtures/ivy_geometry.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").parseFromSlice(Witness, a, @embedFile("fixtures/ivy_geometry.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     for (parsed.value.roots) |case| try std.testing.expectEqual(case.expected, host.ivy.rootQ12(case.input));
     for (parsed.value.bases) |case| try std.testing.expectEqualDeep(case.expected, host.ivy.segmentBasis(case.delta));
@@ -30,7 +30,7 @@ test "Ivy vine matches independent world curve and clock witnesses without movin
         home: [3]i32,
         frames: []const struct { stage: i16, visible: bool, remaining: u8, end: [3]i32, points: [13][3]i32 },
     } };
-    const fixture = try std.json.parseFromSlice(Witness, a, @embedFile("fixtures/ivy_vine.json"), .{ .ignore_unknown_fields = true });
+    const fixture = try @import("zon_load").parseFromSlice(Witness, a, @embedFile("fixtures/ivy_vine.zon"), .{ .ignore_unknown_fields = true });
     defer fixture.deinit();
     const code = [_]vm.Instruction{ .{ .command = .{ .effect = .{ .binding = .self, .id = "ivy_vine" } } }, .{ .halt = {} } };
     for (fixture.value.cases) |case| {
@@ -118,7 +118,7 @@ test "Ivy clock support cannot admit an uncomposed live packet" {
 
 test "Crow dive agrees with independent signed word source vectors and keeps its sampled target" {
     const Fixture = struct { cases: []const struct { start: [3]i32, target: [3]i32, positions: []const [3]i32 } };
-    const fixture = try std.json.parseFromSlice(Fixture, a, @embedFile("fixtures/crow_dive.json"), .{ .ignore_unknown_fields = true });
+    const fixture = try @import("zon_load").parseFromSlice(Fixture, a, @embedFile("fixtures/crow_dive.zon"), .{ .ignore_unknown_fields = true });
     defer fixture.deinit();
     const code = [_]vm.Instruction{ .{ .command = .{ .effect = .{ .binding = .self, .id = "crow_dive" } } }, .{ .halt = {} } };
     for (fixture.value.cases) |case| {

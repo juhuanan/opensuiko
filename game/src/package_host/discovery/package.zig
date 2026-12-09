@@ -116,8 +116,8 @@ pub fn findResource(manifest: Manifest, id: []const u8) ?Resource {
 }
 
 fn parseManifest(arena: std.mem.Allocator, bytes: []const u8, table: Table, diag: *Diagnostic) !Manifest {
-    const root = switch (wire.parseJsonValue(arena, bytes) catch |err|
-        return diag.fail(.manifest_malformed, manifest_name, "not valid JSON ({s})", .{@errorName(err)}, manifest_hint)) {
+    const root = switch (wire.parseValue(arena, arena, bytes) catch |err|
+        return diag.fail(.manifest_malformed, manifest_name, "not valid ZON ({s})", .{@errorName(err)}, manifest_hint)) {
         .object => |object| object,
         else => return diag.fail(.manifest_malformed, manifest_name, "top-level value must be an object", .{}, manifest_hint),
     };
@@ -404,8 +404,8 @@ fn checkResource(
             const code: Code = if (spec.check == .provenance) .provenance_invalid else .resource_format_invalid;
             var scratch = std.heap.ArenaAllocator.init(backing);
             defer scratch.deinit();
-            const document = wire.parseJsonValue(scratch.allocator(), bytes) catch |err|
-                return diag.fail(code, resource.path, "not valid JSON ({s})", .{@errorName(err)}, resource_hint);
+            const document = wire.parseValue(scratch.allocator(), backing, bytes) catch |err|
+                return diag.fail(code, resource.path, "not valid ZON ({s})", .{@errorName(err)}, resource_hint);
             if (document != .object) {
                 const description: []const u8 = switch (spec.check) {
                     .json_schema => "content document",

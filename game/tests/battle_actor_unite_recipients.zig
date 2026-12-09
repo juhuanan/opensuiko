@@ -11,7 +11,7 @@ const Observer = support.Observer;
 
 test "Couple recipient palette and screen offsets match the shared actor interpreter" {
     const battle = @import("battle");
-    const parsed = try vm.load(a, @embedFile("fixtures/couple_recipient_program.json"));
+    const parsed = try vm.load(a, @embedFile("fixtures/couple_recipient_program.zon"));
     defer parsed.deinit();
     const effects = try battle_fixtures.loadSpellScenesAlloc(a);
     defer effects.deinit();
@@ -73,9 +73,9 @@ test "Beat Lepant Family and Pirate recipient tracks match their actor programs 
     const Recipient = enum(u8) { pirate = 4, beat = 27, family = 30 };
     const Case = struct { record: Recipient, programs: []const u8, names: []const []const u8, first_variant: u8 = 0 };
     const cases = [_]Case{
-        .{ .record = .beat, .programs = @embedFile("fixtures/beat_em_up_recipient_program.json"), .names = &.{"beat_recipient"} },
-        .{ .record = .family, .programs = @embedFile("fixtures/lepant_family_recipient_programs.json"), .names = &.{ "family/recipient1", "family/recipient2", "family/recipient3" }, .first_variant = 1 },
-        .{ .record = .pirate, .programs = @embedFile("fixtures/pirate_recipient_program.json"), .names = &.{"pirate/recipient"} },
+        .{ .record = .beat, .programs = @embedFile("fixtures/beat_em_up_recipient_program.zon"), .names = &.{"beat_recipient"} },
+        .{ .record = .family, .programs = @embedFile("fixtures/lepant_family_recipient_programs.zon"), .names = &.{ "family/recipient1", "family/recipient2", "family/recipient3" }, .first_variant = 1 },
+        .{ .record = .pirate, .programs = @embedFile("fixtures/pirate_recipient_program.zon"), .names = &.{"pirate/recipient"} },
     };
     for (cases) |case| {
         const source = try vm.load(a, case.programs);

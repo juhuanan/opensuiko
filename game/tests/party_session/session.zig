@@ -169,16 +169,16 @@ const Sink = struct {
 
 test "journal replay validates selection, storage, restart and stale baseline" {
     const allocator = std.testing.allocator;
-    const content = try battle.load(allocator, @embedFile("demo_batch.json"));
+    const content = try battle.load(allocator, @embedFile("../fixtures/demo_batch.zon"));
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const facts = try party.catalogue.decode(allocator, @import("party_data").zon);
     defer facts.deinit();
-    const bindings = try party.catalogue.decodeBindings(allocator, @embedFile("ownership_bindings.json"), @import("party_data").zon);
+    const bindings = try party.catalogue.decodeBindings(allocator, @embedFile("../fixtures/party_session_ownership_bindings.zon"), @import("party_data").zon);
     defer bindings.deinit();
     try std.testing.expectEqualStrings("masked_rune_32", bindings.value.ted.rune_id);
-    var tampered = try allocator.dupe(u8, @embedFile("ownership_bindings.json"));
+    var tampered = try allocator.dupe(u8, @embedFile("../fixtures/party_session_ownership_bindings.zon"));
     defer allocator.free(tampered);
     tampered[0] ^= 1;
     try std.testing.expectError(error.InvalidBindings, party.catalogue.decodeBindings(allocator, tampered, @import("party_data").zon));
@@ -297,7 +297,7 @@ test "journal replay validates selection, storage, restart and stale baseline" {
     view.draw(s, Sink{ .count = &lines });
     try std.testing.expect(lines > 0);
     const transaction = s.result();
-    const bytes = try std.json.Stringify.valueAlloc(allocator, transaction, .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(allocator, transaction);
     defer allocator.free(bytes);
     const saved = try party.decodeResult(allocator, bytes);
     defer saved.deinit();
@@ -313,7 +313,7 @@ test "journal replay validates selection, storage, restart and stale baseline" {
         for (count..6) |i| baseline.active[i] = null;
         var small = try party.Session.init(combat.content.characterRules(), baseline, sources);
         try small.execute(.{ .select = baseline.active });
-        const encoded = try std.json.Stringify.valueAlloc(allocator, small.result(), .{});
+        const encoded = try @import("zon_load").stringifyExactAlloc(allocator, small.result());
         defer allocator.free(encoded);
         const document = try party.decodeResult(allocator, encoded);
         defer document.deinit();
@@ -397,13 +397,13 @@ test "journal replay validates selection, storage, restart and stale baseline" {
 
 test "canonical Cleo and Ted profiles materialize with selector details and source rune binding" {
     const allocator = std.testing.allocator;
-    const content = try battle.load(allocator, @embedFile("../fixtures/opening_trial.json"));
+    const content = try battle.load(allocator, @embedFile("../fixtures/opening_trial.zon"));
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const facts = try party.catalogue.decode(allocator, @import("party_data").zon);
     defer facts.deinit();
-    const bindings = try party.catalogue.decodeBindings(allocator, @embedFile("ownership_bindings.json"), @import("party_data").zon);
+    const bindings = try party.catalogue.decodeBindings(allocator, @embedFile("../fixtures/party_session_ownership_bindings.zon"), @import("party_data").zon);
     defer bindings.deinit();
     var members: [6]battle.Member = undefined;
     const combat = try battle.State.init(content.value, rules.value, &members, 17);

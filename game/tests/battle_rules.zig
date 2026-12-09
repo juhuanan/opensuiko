@@ -4,7 +4,7 @@ const field = @import("field");
 const allocator = std.testing.allocator;
 
 test "scene experience keeps ten-point floor wrap cap and party growth draw order" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.zon"));
     defer parsed.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -31,14 +31,14 @@ test "scene experience keeps ten-point floor wrap cap and party growth draw orde
 
 test "Hazy and Killer agree with static source probability vectors" {
     const Vectors = struct { hits: []const [5]u16, critical: []const [5]u16 };
-    const vectors = try std.json.parseFromSlice(Vectors, allocator, @embedFile("fixtures/passive_offense.json"), .{});
+    const vectors = try @import("zon_load").parseFromSlice(Vectors, allocator, @embedFile("fixtures/passive_offense.zon"), .{});
     defer vectors.deinit();
     for (vectors.value.hits) |row| try std.testing.expectEqual(row[4] != 0, battle.hitsWithAccuracyPenalty(row[0], row[1], @intCast(row[3]), row[2] != 0));
     for (vectors.value.critical) |row| try std.testing.expectEqual(row[4] != 0, battle.critical(row[0], row[1], row[2] != 0, @intCast(row[3])));
 }
 
 test "three source encounters load and trial state starts independently" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.json"));
+    const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.zon"));
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -57,7 +57,7 @@ test "combat arithmetic agrees with original damage, hit and priority instructio
     const Accuracy = struct { skill: u16, target_skill: u16, roll: u15, hit: bool };
     const Speed = struct { speeds: [3]u16, rolls: [3]u15, chosen: usize };
     const Vectors = struct { damage: []Damage, accuracy: []Accuracy, speed: []Speed };
-    const vectors = try std.json.parseFromSlice(Vectors, allocator, @embedFile("fixtures/battle_math.json"), .{});
+    const vectors = try @import("zon_load").parseFromSlice(Vectors, allocator, @embedFile("fixtures/battle_math.zon"), .{});
     defer vectors.deinit();
     for (vectors.value.damage) |row| try std.testing.expectEqual(row.damage, battle.physicalDamage(row.attack, row.defense, row.roll, row.defending));
     for (vectors.value.accuracy) |row| try std.testing.expectEqual(row.hit, battle.hits(row.skill, row.target_skill, row.roll));
@@ -76,7 +76,7 @@ test "combat arithmetic agrees with original damage, hit and priority instructio
 }
 
 test "physical weapon weakness and rune pieces apply before critical damage" {
-    const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+    const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();

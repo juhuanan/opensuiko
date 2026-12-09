@@ -214,7 +214,7 @@ test "decision vectors replay the independent reference planner" {
     const parsed_packet = try adapter.load(allocator);
     defer parsed_packet.deinit();
     const catalogue = &parsed_packet.value;
-    const parsed_vectors = try @import("zon_load").document.parse(Vectors, allocator, vectors_zon, .{ .allocate = .alloc_always });
+    const parsed_vectors = try @import("zon_load").document.parse(Vectors, allocator, vectors_zon, .{});
     defer parsed_vectors.deinit();
     const vectors = parsed_vectors.value;
     try std.testing.expectEqualStrings("suikoden-enemy-policy-conformance-vectors/1", vectors.schema);
@@ -295,7 +295,7 @@ test "settlement vectors replay the independent reference planner" {
     const parsed_packet = try adapter.load(allocator);
     defer parsed_packet.deinit();
     const catalogue = &parsed_packet.value;
-    const parsed_vectors = try @import("zon_load").document.parse(Vectors, allocator, vectors_zon, .{ .allocate = .alloc_always });
+    const parsed_vectors = try @import("zon_load").document.parse(Vectors, allocator, vectors_zon, .{});
     defer parsed_vectors.deinit();
 
     for (parsed_vectors.value.settlements, 0..) |case, index| {

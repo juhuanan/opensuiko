@@ -510,11 +510,6 @@ test "a fresh process restores pending and settled state exactly once" {
 
     try std.testing.expect(std.mem.startsWith(u8, pending_checkpoint, ".{"));
     var checkpoint = boat_mod.Checkpoint{ .ledger = ledger, .session = session };
-    const legacy = try std.json.Stringify.valueAlloc(allocator, checkpoint, .{});
-    defer allocator.free(legacy);
-    var migrated = try boat_mod.loadFresh(allocator, legacy, packet);
-    defer migrated.deinit();
-    try std.testing.expectEqualDeep(session, migrated.session);
     checkpoint.session.entry_id.len = 255;
     const corrupt = try @import("zon_load").stringifyAlloc(allocator, checkpoint);
     defer allocator.free(corrupt);

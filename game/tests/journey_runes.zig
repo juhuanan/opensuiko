@@ -207,7 +207,7 @@ test "connected spells match static source semantic vectors and preserve rune ow
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
     const Vectors = struct { damage: []const struct { power: u16, magic: u16, affinity: battle.systems.Affinity, damage: u32 }, status: []const struct { roll: u15, sleep: bool, recover: bool } };
-    const vectors = try std.json.parseFromSlice(Vectors, allocator, @embedFile("fixtures/journey_rules.json"), .{});
+    const vectors = try @import("zon_load").document.parse(Vectors, allocator, @embedFile("fixtures/journey_rules.zon"), .{});
     defer vectors.deinit();
     for (vectors.value.damage) |row| try equal(row.damage, battle.systems.elementalDamage(row.power, row.magic, row.affinity));
     for (vectors.value.status) |row| {

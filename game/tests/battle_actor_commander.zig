@@ -35,7 +35,7 @@ const CommanderObserver = struct {
 };
 
 test "Commander source solo action uses the shared child signal and complete recipient lifecycle" {
-    const parsed = try std.json.parseFromSlice(CommanderSource, a, @embedFile("fixtures/enemy_order_source.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(CommanderSource, a, @embedFile("fixtures/enemy_order_source.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const data = parsed.value;
     try data.programs.validate();
@@ -83,7 +83,7 @@ test "Commander source solo action uses the shared child signal and complete rec
 }
 
 test "Commander source order emits one launch before owner release and validates its bindings" {
-    const parsed = try std.json.parseFromSlice(CommanderSource, a, @embedFile("fixtures/enemy_order_source.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(CommanderSource, a, @embedFile("fixtures/enemy_order_source.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const data = parsed.value;
     var actors = [_]host.Actor{ try host.Actor.init(data.animations.find("hero").?, .{ 128 * 4096, 0, 0 }), try host.Actor.init(data.animations.find("beast_commander").?, .{ -128 * 4096, 0, 0 }) };
@@ -118,7 +118,7 @@ test "Commander source order emits one launch before owner release and validates
 }
 
 test "Commander source zero through three ally orders share ordinary actors without the acknowledgement flag" {
-    const parsed = try std.json.parseFromSlice(CommanderSource, a, @embedFile("fixtures/enemy_order_source.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(CommanderSource, a, @embedFile("fixtures/enemy_order_source.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const data = parsed.value;
     const Counter = @import("battle").counter;
@@ -228,7 +228,7 @@ const ColorObserver = struct {
 
 test "actor RGB executes the source Commander recipient with retained motion and status clocks" {
     const Source = struct { programs: vm.Packet, animations: host.Resources, clocks: struct { red: u16, restore: u16, status: u16, halt: u16 } };
-    const source = try std.json.parseFromSlice(Source, a, @embedFile("fixtures/actor_color_source.json"), .{ .ignore_unknown_fields = true });
+    const source = try @import("zon_load").document.parse(Source, a, @embedFile("fixtures/actor_color_source.zon"), .{ .ignore_unknown_fields = true });
     defer source.deinit();
     try source.value.programs.validate();
     var actors = [_]host.Actor{ try host.Actor.init(source.value.animations.resources[0], .{ 0, 0, 0 }), try host.Actor.init(source.value.animations.resources[0], .{ -128 * 4096, 0, 0 }) };

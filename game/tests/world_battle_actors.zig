@@ -18,7 +18,7 @@ test "C region accepts every supported actor overlay schema" {
     defer map.deinit();
     const art = try world_view.load(allocator, world_view.zon_c);
     defer art.deinit();
-    const source = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.json"));
+    const source = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
     defer source.deinit();
     try std.testing.expectEqualStrings(map.value.id, art.value.region);
     try source.value.actor_content.?.validate();
@@ -37,14 +37,14 @@ test "C region accepts every supported actor overlay schema" {
 test "C actor world binding preserves legacy identities and rejects missing or mismatched art" {
     const fixture = try CombatFixture.open();
     defer fixture.deinit();
-    const legacy = try std.json.Stringify.valueAlloc(allocator, fixture.overlay.value, .{});
+    const legacy = try @import("zon_load").stringifyExactAlloc(allocator, fixture.overlay.value);
     defer allocator.free(legacy);
     try std.testing.expect(std.mem.indexOf(u8, legacy, "\"actor_content\"") == null);
     const map = try world.load(allocator, world.zon_c);
     defer map.deinit();
     const data = try world_battle.load(allocator, world_battle.zon_c);
     defer data.deinit();
-    const complete = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.json"));
+    const complete = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
     defer complete.deinit();
     const source = complete.value.actor_content.?;
     var overlay = data.value;
@@ -89,9 +89,9 @@ test "C actor world transactions run source melee cover Parry and counters throu
     defer fixture.deinit();
     const map = try world.load(allocator, world.zon_c);
     defer map.deinit();
-    const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.json"));
+    const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
     defer data.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.json"));
+    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.zon"));
     defer actors.deinit();
     const spells = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
@@ -240,9 +240,9 @@ test "C archer knockout and Buddha survive the world battle transaction" {
     defer fixture.deinit();
     const map = try world.load(allocator, world.zon_c);
     defer map.deinit();
-    const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.json"));
+    const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
     defer data.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.json"));
+    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.zon"));
     defer actors.deinit();
     const spells = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
@@ -311,11 +311,11 @@ test "C actor world transactions retain source archers mages and Strong Arm thro
     defer fixture.deinit();
     const map = try world.load(allocator, world.zon_c);
     defer map.deinit();
-    const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.json"));
+    const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
     defer data.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.json"));
+    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.zon"));
     defer actors.deinit();
-    const legacy = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/enemy_magic_actor_library.json"));
+    const legacy = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/enemy_magic_actor_library.zon"));
     defer legacy.deinit();
     const spells = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();

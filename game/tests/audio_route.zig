@@ -108,7 +108,7 @@ test "mode music handoff switches above zero and recovers to full gain" {
 }
 
 test "battle audio manifest validates rates loop offsets identities and hashes" {
-    const parsed = try route.loadBattle(std.testing.allocator, @embedFile("fixtures/battle_audio.json"));
+    const parsed = try route.loadBattle(std.testing.allocator, @embedFile("fixtures/battle_audio.zon"));
     defer parsed.deinit();
     const battle = parsed.value.get(.battle).?;
     try std.testing.expectEqual(@as(u32, 43953), battle.sample_rate);
@@ -128,11 +128,11 @@ test "battle audio manifest validates rates loop offsets identities and hashes" 
 }
 
 test "battle sound manifest checks paths identities and PCM content" {
-    const json =
-        \\{"schema":"suikoden-battle-sfx/1","sample_rate":44100,"status":"candidate",
-        \\"cues":[{"id":1316,"path":"0524.wav","frames":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","bank":0,"program":2,"note":28,"retrigger":true,"reverb":true}],"unsupported":[]}
+    const zon_text =
+        \\.{ .schema = "suikoden-battle-sfx/1", .sample_rate = 44100, .status = "candidate",
+        \\   .cues = .{ .{ .id = 1316, .path = "0524.wav", .frames = 1, .sha256 = "0000000000000000000000000000000000000000000000000000000000000000", .bank = 0, .program = 2, .note = 28, .retrigger = true, .reverb = true } }, .unsupported = .{} }
     ;
-    const parsed = try route.loadSounds(std.testing.allocator, json);
+    const parsed = try route.loadSounds(std.testing.allocator, zon_text);
     defer parsed.deinit();
     var packet = parsed.value;
     var cues = [_]route.SoundCue{packet.cues[0]};
@@ -207,7 +207,7 @@ test "defeat music uses its own optional stream and plays without looping" {
     try std.testing.expectEqual(route.Track.defeat, route.Scene.defeat.track("world_a", true, true));
     try std.testing.expectEqual(route.Track.defeat, route.Scene.defeat.track("world_a", false, true));
     try std.testing.expectEqual(route.Track.audience, route.Scene.defeat.track("world_a", true, false));
-    const parsed = try route.loadDefeat(std.testing.allocator, @embedFile("fixtures/defeat_audio.json"));
+    const parsed = try route.loadDefeat(std.testing.allocator, @embedFile("fixtures/defeat_audio.zon"));
     defer parsed.deinit();
     const content = parsed.value;
     try std.testing.expectEqual(@as(u32, 477792), content.frames);
@@ -216,7 +216,7 @@ test "defeat music uses its own optional stream and plays without looping" {
     try std.testing.expect(!content.track().loops());
     try std.testing.expectEqual(@as(u32, 0), content.track().loop_start_frame);
     try std.testing.expect(!content.track().matches("changed PCM"));
-    const legacy = try route.loadBattle(std.testing.allocator, @embedFile("fixtures/battle_audio.json"));
+    const legacy = try route.loadBattle(std.testing.allocator, @embedFile("fixtures/battle_audio.zon"));
     defer legacy.deinit();
     for (legacy.value.tracks) |track| try std.testing.expect(track.loops());
     var invalid = content;
@@ -254,10 +254,10 @@ test "timed sound voices use the first free of three slots and retain silent sou
 }
 
 test "timed sound metadata keeps ordinary manifests compatible and rejects uncontrolled lifetimes" {
-    const json =
-        \\{"schema":"suikoden-battle-sfx/2","sample_rate":44100,"cues":[{"id":2073,"path":"0819.wav","frames":8085,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","bank":0,"program":1,"tone_index":15,"note":60,"retrigger":false,"occupied_updates":11}]}
+    const zon_text =
+        \\.{ .schema = "suikoden-battle-sfx/2", .sample_rate = 44100, .cues = .{ .{ .id = 2073, .path = "0819.wav", .frames = 8085, .sha256 = "0000000000000000000000000000000000000000000000000000000000000000", .bank = 0, .program = 1, .tone_index = 15, .note = 60, .retrigger = false, .occupied_updates = 11 } } }
     ;
-    const parsed = try route.loadSounds(std.testing.allocator, json);
+    const parsed = try route.loadSounds(std.testing.allocator, zon_text);
     defer parsed.deinit();
     var content = parsed.value;
     var cues = [_]route.SoundCue{content.cues[0]};
@@ -278,7 +278,7 @@ test "timed sound metadata keeps ordinary manifests compatible and rejects uncon
 }
 
 test "dice audio validates both stream roles and excludes them from battle manifests" {
-    const parsed = try route.loadBattle(std.testing.allocator, @embedFile("fixtures/battle_audio.json"));
+    const parsed = try route.loadBattle(std.testing.allocator, @embedFile("fixtures/battle_audio.zon"));
     defer parsed.deinit();
     var region = parsed.value.tracks[0];
     region.id = .area_b;

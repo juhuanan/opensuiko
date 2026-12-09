@@ -105,8 +105,8 @@ test "Dodge world schema requires owner signals and defender motion while legacy
 test "B battle overlay preserves source holes, stats and unsupported policies and cannot render with A assets" {
     const fixture = try CombatFixture.open();
     defer fixture.deinit();
-    try std.testing.expectError(error.UnsupportedWorldBattleSchema, world_battle.load(allocator, "{\"schema\":\"suikoden-world-battle/6\"}"));
-    try std.testing.expectError(error.UnsupportedWorldBattleSchema, world_battle.load(allocator, "{\"schema\":\"suikoden-world-battle/100\",\"enemies\":[{\"action_policy\":\"future\"}]}"));
+    try std.testing.expectError(error.UnsupportedWorldBattleSchema, world_battle.load(allocator, ".{ .schema = \"suikoden-world-battle/6\" }"));
+    try std.testing.expectError(error.UnsupportedWorldBattleSchema, world_battle.load(allocator, ".{ .schema = \"suikoden-world-battle/100\", .enemies = .{ .{ .action_policy = \"future\" } } }"));
     const view = try fixture.overlay.value.view(fixture.map.value, fixture.base.value);
     try std.testing.expectEqual(@as(usize, 4), view.enemies.len);
     const squirrel = view.enemies[view.enemyIndex("flying_squirrel").?];

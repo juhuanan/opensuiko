@@ -311,7 +311,7 @@ test "room movement encounters charge actual movement and use ordered draws thro
             },
         }},
     };
-    const bytes = try std.json.Stringify.valueAlloc(allocator, data, .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(allocator, data);
     defer allocator.free(bytes);
     const admitted = try journey.load(allocator, bytes, package, fixtures.content.value);
     defer admitted.deinit();

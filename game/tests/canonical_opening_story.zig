@@ -1030,13 +1030,13 @@ test "canonical Soul Eater spell slots persist without changing charges or the c
             try std.testing.expect(rules.runes[index].spells[tier] != null);
         }
         try std.testing.expectEqual(charges, state.combat.progress.party.at(0).rune_charges);
-        const bytes = try std.json.Stringify.valueAlloc(allocator, state.combat.progress.story.scenario.?, .{});
+        const bytes = try @import("zon_load").stringifyExactAlloc(allocator, state.combat.progress.story.scenario.?);
         defer allocator.free(bytes);
-        const restored = try std.json.parseFromSlice(event_runtime.StoryState, allocator, bytes, .{});
+        const restored = try @import("zon_load").parseFromSlice(event_runtime.StoryState, allocator, bytes, .{});
         defer restored.deinit();
         try std.testing.expectEqual(slots, restored.value.soul_eater_spell_slots);
     }
-    const legacy = try std.json.parseFromSlice(event_runtime.StoryState, allocator, "{}", .{});
+    const legacy = try @import("zon_load").parseFromSlice(event_runtime.StoryState, allocator, "{}", .{});
     defer legacy.deinit();
     try std.testing.expectEqual(@as(u8, 1), legacy.value.soul_eater_spell_slots);
     state.combat.progress.story.scenario.?.soul_eater_spell_slots = 0;

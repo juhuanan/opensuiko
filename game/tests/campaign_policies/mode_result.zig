@@ -7,15 +7,17 @@ const zon_load = @import("zon_load");
 const mode_results = @import("campaign_policies").mode_result_host;
 const asset = @import("campaign_policies_data").mode_result_host;
 
-test "mode-result durable identities parse from the nested world-session value form" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const value = try zon_load.document.parseJsonValue(arena.allocator(), "{\"id\":\"hero\",\"sha\":\"106e9b6f4e57a0cbec2b3a1772d5d270db416fefdb22e69c5d5e1687c4f477dd\"}");
-    const member_id = try zon_load.document.fromValue(mode_result_mod.Id, arena.allocator(), value.object.get("id").?, .{});
-    try std.testing.expectEqualStrings("hero", member_id.slice());
-    const content_sha = try zon_load.document.fromValue(mode_result_mod.Sha, arena.allocator(), value.object.get("sha").?, .{});
-    try std.testing.expectEqualStrings("106e9b6f4e57a0cbec2b3a1772d5d270db416fefdb22e69c5d5e1687c4f477dd", &content_sha.hex());
-    try std.testing.expectError(error.UnexpectedToken, zon_load.document.fromValue(mode_result_mod.Id, arena.allocator(), .{ .integer = 1 }, .{}));
+test "mode-result durable identities roundtrip cleanly as ZON" {
+    const allocator = std.testing.allocator;
+    const member_id = try mode_result_mod.Id.init("hero");
+    const content_sha = try mode_result_mod.Sha.initHex("106e9b6f4e57a0cbec2b3a1772d5d270db416fefdb22e69c5d5e1687c4f477dd");
+    const Pair = struct { id: mode_result_mod.Id, sha: mode_result_mod.Sha };
+    const encoded = try zon_load.stringifyExactAlloc(allocator, Pair{ .id = member_id, .sha = content_sha });
+    defer allocator.free(encoded);
+    const decoded = try zon_load.parseFromSlice(Pair, allocator, encoded, .{});
+    defer decoded.deinit();
+    try std.testing.expectEqualStrings("hero", decoded.value.id.slice());
+    try std.testing.expectEqualStrings("106e9b6f4e57a0cbec2b3a1772d5d270db416fefdb22e69c5d5e1687c4f477dd", &decoded.value.sha.hex());
 }
 
 const Op = enum { begin, commit, retry, abandon, save_load, load_bytes };
@@ -239,7 +241,12 @@ test "conformance vectors execute" {
                     },
                     .load_bytes => {
                         const bound = if (step.content_sha256) |hex| mode_result_mod.Sha.initHex(hex) catch |err| break :blk err else content;
-                        host = mode_results.Host.load(arena, step.snapshot.?, bound) catch |err| break :blk err;
+                        const raw = step.snapshot.?;
+                        if (raw.len > 0 and raw[0] == '{') {
+                            try std.testing.expectError(error.InvalidSnapshot, mode_results.Host.load(arena, raw, bound));
+                            continue;
+                        }
+                        host = mode_results.Host.load(arena, raw, bound) catch |err| break :blk err;
                     },
                 }
                 break :blk {};

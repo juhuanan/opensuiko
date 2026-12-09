@@ -1,6 +1,7 @@
 const std = @import("std");
 const routes = @import("route_transitions");
 const event_runtime = @import("event_runtime");
+const zon_load = @import("zon_load");
 
 const allocator = std.testing.allocator;
 
@@ -13,7 +14,7 @@ const FixtureRequest = struct {
     route_id: []const u8,
     origin_id: []const u8,
     trigger: FixtureTrigger,
-    story: std.json.Value,
+    story: zon_load.document.Value,
     event_flags_low2: u2,
 };
 const Expected = struct {
@@ -48,10 +49,10 @@ fn loadPacket(path: []const u8) !routes.ParsedPacket {
     return routes.load(allocator, bytes);
 }
 
-fn loadFixture() !std.json.Parsed(Fixture) {
-    const bytes = try read("game/tests/fixtures/route_transitions.json");
+fn loadFixture() !zon_load.Parsed(Fixture) {
+    const bytes = try read("game/tests/fixtures/route_transitions.zon");
     defer allocator.free(bytes);
-    return std.json.parseFromSlice(Fixture, allocator, bytes, .{ .allocate = .alloc_always });
+    return zon_load.document.parse(Fixture, allocator, bytes, .{ .allocate = .alloc_always });
 }
 
 fn request(input: FixtureRequest) routes.Request {
@@ -64,8 +65,9 @@ fn request(input: FixtureRequest) routes.Request {
     return .{ .route_id = input.route_id, .origin_id = input.origin_id, .trigger = trigger, .event_flags_low2 = input.event_flags_low2 };
 }
 
-fn storyFrom(value: std.json.Value) !event_runtime.StoryState {
+fn storyFrom(value: zon_load.document.Value) !event_runtime.StoryState {
     var story: event_runtime.StoryState = .{};
+    if (value == .array and value.array.items.len == 0) return story;
     if (value != .object) return error.InvalidFixtureStory;
     var iterator = value.object.iterator();
     while (iterator.next()) |entry| {

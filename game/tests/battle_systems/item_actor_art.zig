@@ -18,7 +18,7 @@ test "Item actor schema31 validates source clips timing and legacy omission" {
     try std.testing.expectError(error.UnsupportedBattleSchema, view.validate());
     for (profiles) |*profile| profile.item_art = null;
     try view.validate();
-    const bytes = try std.json.Stringify.valueAlloc(allocator, profiles[0], .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(allocator, profiles[0]);
     defer allocator.free(bytes);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "item_art") == null);
     @memcpy(profiles, fixture.view.party);
@@ -36,7 +36,7 @@ test "Item actor schema31 validates source clips timing and legacy omission" {
 }
 
 test "Item actors retain self healing ineffective recovery and Incense hold through real ticks" {
-    const parsed = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.zon"));
     defer parsed.deinit();
     const items = try h.field.items.load(allocator, h.field.items.zon);
     defer items.deinit();

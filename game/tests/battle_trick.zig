@@ -6,8 +6,8 @@ const Fixture = struct {
     phases: [3]struct { updates: u16, heights: ?trick.Heights = null },
     objects: struct { delays: [8]u16, initial_y_q12: [8]i32, initial_z_q12: i32 },
 };
-fn fixture() !std.json.Parsed(Fixture) {
-    return std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/trick_controller.json"), .{ .ignore_unknown_fields = true });
+fn fixture() !@import("zon_load").Parsed(Fixture) {
+    return @import("zon_load").parseFromSlice(Fixture, allocator, @embedFile("fixtures/trick_controller.zon"), .{ .ignore_unknown_fields = true });
 }
 
 test "Trick wave gates all phases and uses strict once-only target crossings" {

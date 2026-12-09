@@ -97,18 +97,9 @@ pub fn readNativeManifest(dir: std.Io.Dir, io: std.Io, allocator: std.mem.Alloca
     return bytes;
 }
 
-/// Canonical packages use ZON names. Keep historical packages and reference
-/// fixtures readable, but never fall back after an invalid native artifact.
+/// Reads a native ZON manifest without legacy `.json` fallback.
 pub fn readManifest(dir: std.Io.Dir, io: std.Io, allocator: std.mem.Allocator, path: []const u8, limit: usize) ![]u8 {
-    return dir.readFileAlloc(io, path, allocator, .limited(limit)) catch |err| switch (err) {
-        error.FileNotFound => blk: {
-            std.debug.assert(std.mem.endsWith(u8, path, ".zon"));
-            const legacy = try std.fmt.allocPrint(allocator, "{s}.json", .{path[0 .. path.len - ".zon".len]});
-            defer allocator.free(legacy);
-            break :blk try dir.readFileAlloc(io, legacy, allocator, .limited(limit));
-        },
-        else => return err,
-    };
+    return readNativeManifest(dir, io, allocator, path, limit);
 }
 
 pub const DiceContent = struct {

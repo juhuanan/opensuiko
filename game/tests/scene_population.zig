@@ -25,7 +25,7 @@ fn expectSelectFailure(packet: population.Packet, story: *const event_runtime.St
 }
 
 test "VAA validates and selects source-ordered population across audience states" {
-    const fixture = try load("game/tests/fixtures/scene_population/vaa_room2.json");
+    const fixture = try load("game/tests/fixtures/scene_population/vaa_room2.zon");
     defer fixture.deinit();
     const production = try load("game/assets/scenes/population/vaa_room2.zon");
     defer production.deinit();
@@ -58,7 +58,7 @@ test "VAA validates and selects source-ordered population across audience states
 }
 
 test "VB6 preserves staged records and adds exactly three placed records after story mask" {
-    const fixture = try load("game/tests/fixtures/scene_population/vb6_room6.json");
+    const fixture = try load("game/tests/fixtures/scene_population/vb6_room6.zon");
     defer fixture.deinit();
     try std.testing.expectEqual(@as(usize, 36), fixture.value.entities.len);
     var story: event_runtime.StoryState = .{};
@@ -91,8 +91,8 @@ test "VB6 preserves staged records and adds exactly three placed records after s
 
 test "logical party counts do not alter either room classification" {
     inline for (.{
-        "game/tests/fixtures/scene_population/vaa_room2.json",
-        "game/tests/fixtures/scene_population/vb6_room6.json",
+        "game/tests/fixtures/scene_population/vaa_room2.zon",
+        "game/tests/fixtures/scene_population/vb6_room6.zon",
     }) |path| {
         const fixture = try load(path);
         defer fixture.deinit();
@@ -110,32 +110,32 @@ test "logical party counts do not alter either room classification" {
 
 test "invalid source bounds and malformed JSON fail without a population" {
     var story: event_runtime.StoryState = .{};
-    try expectLoadFailure("game/tests/fixtures/scene_population/bounds_invalid.json");
-    const invalid = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/scene_population/bounds_invalid.json", allocator, .limited(population.max_json_bytes));
+    try expectLoadFailure("game/tests/fixtures/scene_population/bounds_invalid.zon");
+    const invalid = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/scene_population/bounds_invalid.zon", allocator, .limited(population.max_json_bytes));
     defer allocator.free(invalid);
-    const parsed = try std.json.parseFromSlice(population.Packet, allocator, invalid, .{ .allocate = .alloc_always });
+    const parsed = try @import("zon_load").parseFromSlice(population.Packet, allocator, invalid, .{});
     defer parsed.deinit();
     try expectSelectFailure(parsed.value, &story, error.InvalidPopulationSourceCoordinate);
 
     try expectLoadFailure("{");
-    const version = try load("game/tests/fixtures/scene_population/vaa_room2.json");
+    const version = try load("game/tests/fixtures/scene_population/vaa_room2.zon");
     defer version.deinit();
     var changed = version.value;
     changed.schema = "suikoden-scene-population/99";
     try expectSelectFailure(changed, &story, error.UnsupportedPopulationSchema);
     try expectLoadFailure("{\"schema\":\"suikoden-scene-population/1\"}");
-    const valid = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/scene_population/vaa_room2.json", allocator, .limited(population.max_json_bytes));
+    const valid = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/scene_population/vaa_room2.zon", allocator, .limited(population.max_json_bytes));
     defer allocator.free(valid);
     const wrong_type = try allocator.dupe(u8, valid);
     defer allocator.free(wrong_type);
-    const needle = "\"room\": 2";
+    const needle = ".room=2";
     const at = std.mem.indexOf(u8, wrong_type, needle) orelse return error.MissingFixtureNeedle;
     wrong_type[at + needle.len - 1] = '"';
     try expectLoadFailure(wrong_type);
 }
 
 test "identity bounds duplicate and reference validation are atomic" {
-    const fixture = try load("game/tests/fixtures/scene_population/vaa_room2.json");
+    const fixture = try load("game/tests/fixtures/scene_population/vaa_room2.zon");
     defer fixture.deinit();
     var story: event_runtime.StoryState = .{};
     var changed = fixture.value;
@@ -176,7 +176,7 @@ test "identity bounds duplicate and reference validation are atomic" {
 }
 
 test "coordinate conversion placement and output bounds reject before writes" {
-    const fixture = try load("game/tests/fixtures/scene_population/vb6_room6.json");
+    const fixture = try load("game/tests/fixtures/scene_population/vb6_room6.zon");
     defer fixture.deinit();
     var story: event_runtime.StoryState = .{};
     var changed = fixture.value;
@@ -202,7 +202,7 @@ test "coordinate conversion placement and output bounds reject before writes" {
 }
 
 test "unsupported classification is explicit and event predicates stay separate" {
-    const fixture = try load("game/tests/fixtures/scene_population/vaa_room2.json");
+    const fixture = try load("game/tests/fixtures/scene_population/vaa_room2.zon");
     defer fixture.deinit();
     var story: event_runtime.StoryState = .{};
     var changed = fixture.value;
@@ -221,7 +221,7 @@ test "unsupported classification is explicit and event predicates stay separate"
 }
 
 test "placed props interact without entering the drawable population" {
-    const fixture = try load("game/tests/fixtures/scene_population/vaa_room2.json");
+    const fixture = try load("game/tests/fixtures/scene_population/vaa_room2.zon");
     defer fixture.deinit();
     var packet = fixture.value;
     const entities = try allocator.dupe(population.Entity, packet.entities);

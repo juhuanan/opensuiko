@@ -24,8 +24,8 @@ const PhysicalCallbackReference = struct {
     trick: struct { animation20: u16, callback: u16, contact: u16, retired: u16, response_complete: u16 },
 };
 
-fn physicalCallbackReference() !std.json.Parsed(PhysicalCallbackReference) {
-    return std.json.parseFromSlice(PhysicalCallbackReference, a, @embedFile("fixtures/physical_callback_vectors.json"), .{ .ignore_unknown_fields = true });
+fn physicalCallbackReference() !@import("zon_load").Parsed(PhysicalCallbackReference) {
+    return @import("zon_load").parseFromSlice(PhysicalCallbackReference, a, @embedFile("fixtures/physical_callback_vectors.zon"), .{ .ignore_unknown_fields = true });
 }
 
 const DecoyObserver = struct {

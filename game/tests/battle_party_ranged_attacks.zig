@@ -32,7 +32,7 @@ test "journey Trick members use source ranged art and projectiles on ordinary at
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
     const Impact = struct { clip: battle.spell_scene.UniteImpact, entries: []const battle.spell_scene.Entry };
-    const impact = try std.json.parseFromSlice(Impact, allocator, @embedFile("fixtures/trick_ranged_impact.json"), .{});
+    const impact = try @import("zon_load").parseFromSlice(Impact, allocator, @embedFile("fixtures/trick_ranged_impact.zon"), .{});
     defer impact.deinit();
     const arena = effects.arena.allocator();
     const frames = try arena.dupe(@TypeOf(impact.value.clip.frames[0]), impact.value.clip.frames);

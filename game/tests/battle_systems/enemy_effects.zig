@@ -301,7 +301,6 @@ test "decision vectors replay through the existing enemy path" {
     defer base_parsed.deinit();
 
     const vectors = try @import("zon_load").document.parse(Vectors, allocator, root.vectors_zon, .{
-        .allocate = .alloc_always,
         .ignore_unknown_fields = true,
     });
     defer vectors.deinit();
@@ -365,7 +364,6 @@ test "effect vectors apply the resolved multiplier, latch and target script" {
     const catalogue = &parsed.value;
 
     const vectors = try @import("zon_load").document.parse(Vectors, allocator, root.vectors_zon, .{
-        .allocate = .alloc_always,
         .ignore_unknown_fields = true,
     });
     defer vectors.deinit();

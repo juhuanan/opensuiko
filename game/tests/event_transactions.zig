@@ -49,7 +49,7 @@ fn visiblePlaced(content: runtime.Content, story: *const runtime.StoryState) u8 
 }
 
 test "VB6 arrival and conditional population use the same core and preserve area party order" {
-    const fixture = try load(Vb6Fixture, "game/tests/fixtures/events/vb6_room6_arrival.json");
+    const fixture = try load(Vb6Fixture, "game/tests/fixtures/events/vb6_room6_arrival.zon");
     defer fixture.deinit();
     const content = try load(runtime.Content, "game/assets/events/vb6_room6_arrival.zon");
     defer content.deinit();
@@ -132,7 +132,7 @@ const TransactionFixture = struct {
 };
 
 test "VB6 snapshots before apply after apply before ack and after ack are exactly once" {
-    const fixture = try load(TransactionFixture, "game/tests/fixtures/events/vb6_room6_arrival_1.json");
+    const fixture = try load(TransactionFixture, "game/tests/fixtures/events/vb6_room6_arrival_1.zon");
     defer fixture.deinit();
     try std.testing.expectEqual(@as(usize, 4), fixture.value.required_atomic_snapshot.len);
     const content = try load(runtime.Content, "game/assets/events/vb6_room6_arrival.zon");

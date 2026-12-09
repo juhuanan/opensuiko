@@ -24,8 +24,8 @@ pub const WorldRegion = enum { b, c };
 
 pub fn loadPartyArt(region: WorldRegion) !battle.world_art.ParsedData {
     const bytes: []const u8 = switch (region) {
-        .b => @embedFile("../fixtures/world_b_party_art.json"),
-        .c => @embedFile("../fixtures/world_c_party_art.json"),
+        .b => @embedFile("../fixtures/world_b_party_art.zon"),
+        .c => @embedFile("../fixtures/world_c_party_art.zon"),
     };
     return battle.world_art.load(allocator, bytes);
 }
@@ -37,11 +37,11 @@ pub const WorldCBattle = struct {
     scenes: battle.spell_scene.ParsedPacket,
 
     pub fn load() !WorldCBattle {
-        const world = try world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.json"));
+        const world = try world_battle.load(allocator, @embedFile("../fixtures/world_c_actor_library.zon"));
         errdefer world.deinit();
         const items = try field.items.load(allocator, field.items.zon);
         errdefer items.deinit();
-        const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.json"));
+        const actors = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.zon"));
         errdefer actors.deinit();
         return .{ .world = world, .items = items, .actors = actors, .scenes = try fixtures.loadSpellScenesAlloc(allocator) };
     }
@@ -148,7 +148,7 @@ pub const Fixture = struct {
     view: battle.Content = undefined,
 
     pub fn open(raise: ?Raise) !Fixture {
-        const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/journey_battle.json", allocator, .limited(1024 * 1024));
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/journey_battle.zon", allocator, .limited(1024 * 1024));
         defer allocator.free(bytes);
         var result = Fixture{
             .content = try battle.load(allocator, bytes),

@@ -47,7 +47,7 @@ test "duel atlas clips bind to the loaded exchange clock and reject the authored
     try std.testing.expectError(error.AuthoredDuelPreview, preview.validate(rules.value));
     preview.art_origin = null;
     try std.testing.expectError(error.UnverifiedDuelArt, preview.validate(rules.value));
-    const bytes = try std.json.Stringify.valueAlloc(allocator, packet, .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(allocator, packet);
     defer allocator.free(bytes);
     try temp.dir.writeFile(io, .{ .sub_path = presentation.path, .data = bytes });
     try temp.dir.writeFile(io, .{ .sub_path = presentation.atlas_path, .data = "changed bytes" });

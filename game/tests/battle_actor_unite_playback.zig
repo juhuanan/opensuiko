@@ -8,7 +8,7 @@ const Observer = support.Observer;
 
 test "nine exported Unite child bindings spawn with their original animation owner and home" {
     const Fixture = struct { programs: vm.Packet, animations: host.Resources };
-    const parsed = try std.json.parseFromSlice(Fixture, a, @embedFile("fixtures/unite_actor_vm.json"), .{});
+    const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
     defer parsed.deinit();
     try parsed.value.programs.validate();
     try parsed.value.animations.validate();
@@ -59,7 +59,7 @@ test "nine exported Unite child bindings spawn with their original animation own
 
 test "exported Lepant palette cycle follows four-update phases and restores on mailbox stop" {
     const Fixture = struct { programs: vm.Packet, animations: host.Resources };
-    const parsed = try std.json.parseFromSlice(Fixture, a, @embedFile("fixtures/unite_actor_vm.json"), .{});
+    const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
     defer parsed.deinit();
     try parsed.value.programs.validate();
     try parsed.value.animations.validate();
@@ -91,7 +91,7 @@ test "exported Lepant palette cycle follows four-update phases and restores on m
 
 test "Bumpy and Fatal actor signals preserve delayed entry, damage and return timing for either owner" {
     const battle = @import("battle");
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.json"));
+    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.zon"));
     defer parsed.deinit();
     const bundle = parsed.value;
     const Scene = struct {
@@ -200,7 +200,7 @@ test "Bumpy and Fatal actor signals preserve delayed entry, damage and return ti
 
 test "Beat callback child survives normal playback rebind and preserves its dispatch sound" {
     const battle = @import("battle");
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/beat_actor_library.json"));
+    const parsed = try host.loadBundle(a, @embedFile("fixtures/beat_actor_library.zon"));
     defer parsed.deinit();
     const bundle = parsed.value;
     const Scene = struct {

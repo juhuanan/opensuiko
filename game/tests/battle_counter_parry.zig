@@ -8,10 +8,10 @@ const field = @import("field");
 const Sounds = @import("battle_counter_fixtures.zig").Sounds;
 
 test "Parry bundles validate legacy counter packets and require the new role bindings" {
-    const old = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.json"));
+    const old = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.zon"));
     defer old.deinit();
     try std.testing.expectEqualStrings("suikoden-counter-actors/1", old.value.counterPacket().?.schema);
-    const current = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
+    const current = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.zon"));
     defer current.deinit();
     try std.testing.expectEqualStrings("suikoden-counter-actors/3", current.value.counterPacket().?.schema);
     var invalid = current.value;
@@ -76,7 +76,7 @@ test "Parry completes a queued party turn and Kobold counters through its own se
 }
 
 test "Parry source programs complete for all 58 melee attackers through the shared callback chain" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.json"));
+    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
     defer parsed.deinit();
     const packet = parsed.value;
     const parries = packet.parries.?;
@@ -131,7 +131,7 @@ test "Parry source programs complete for all 58 melee attackers through the shar
 test "Parry live party hurt protection KO Buddha and Double-Beat preserve source ownership and rollback" {
     const fixture = try battle_fixtures.JourneyBattle.loadCounter(allocator, .parry);
     defer fixture.deinit();
-    const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.json"));
+    const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.zon"));
     defer rebound.deinit();
     for (0..6) |scenario| {
         var members: [6]battle.Member = undefined;

@@ -14,12 +14,7 @@ test "Commander source admission validates art and plays normal solo and formati
     const parsed = try battle_fixtures.loadUnitesBattleAlloc(alloc);
     const library = try battle_fixtures.journeyActors(alloc);
     const items = try field.items.load(alloc, field.items.zon);
-    var scenes = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/spell_scene_library.json"), .{});
-    const patch = try std.json.parseFromSlice(std.json.Value, alloc, @embedFile("fixtures/journey_unite_scenes_patch.json"), .{});
-    var fields = patch.value.object.iterator();
-    while (fields.next()) |entry| try scenes.value.object.put(alloc, entry.key_ptr.*, entry.value_ptr.*);
-    const scene_bytes = try std.json.Stringify.valueAlloc(alloc, scenes.value, .{});
-    const effects = try battle.spell_scene.load(alloc, scene_bytes);
+    const effects = try battle_fixtures.loadJourneyScenes(alloc);
     var content = parsed.value;
     const encounter = for (content.encounters, 0..) |entry, index| {
         if (std.mem.eql(u8, entry.id, "area_b_1")) break index;
@@ -29,7 +24,7 @@ test "Commander source admission validates art and plays normal solo and formati
         var members: [6]battle.Member = undefined;
         var state = try battle.State.init(content, items.value, &members, 1234);
         try state.attachUniteActors(&library);
-        try state.attachSpellScenes(&effects.value);
+        try state.attachSpellScenes(&effects);
         state.phase = .battle_menu;
         state.acted = @splat(true);
         for (&members) |*member| {
@@ -227,9 +222,8 @@ test "Commander live bridge validates bundle versions and omits absent checkpoin
     invalid.commander.?.recipient_program = "missing";
     try std.testing.expectError(error.InvalidEnemyOrderBinding, invalid.validate());
     const empty: battle.unite_playback.State = .{};
-    const bytes = try std.json.Stringify.valueAlloc(alloc, empty, .{});
-    try std.testing.expect(std.mem.indexOf(u8, bytes, "commander_actions") == null);
-    const parsed = try std.json.parseFromSlice(battle.unite_playback.State, alloc, bytes, .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(alloc, empty);
+    const parsed = try @import("zon_load").parseFromSlice(battle.unite_playback.State, alloc, bytes, .{});
     try std.testing.expect(!parsed.value.hasCommander());
     var bad_playback: battle.unite_playback.State = .{};
     bad_playback.commander_actions[9] = .{ .owner = 10, .recipient = 0, .start_at = 0 };
@@ -243,7 +237,7 @@ test "Commander live bridge checkpoints rebind active child and ordered return a
     const content = try battle_world_fixtures.journeyView(alloc);
     const items = try field.items.load(alloc, field.items.zon);
     const first_library = try battle_fixtures.journeyActors(alloc);
-    const other_library = try battle_fixtures.journeyActors(alloc);
+    const other_library = (try battle.actor_host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.zon"))).value;
     const session = @import("combat_session");
     for ([_]bool{ false, true }) |group| for ([_]u32{ 24, 84, 100, 120, 150 }) |at| {
         if (!group and at == 150) continue;
@@ -265,8 +259,8 @@ test "Commander live bridge checkpoints rebind active child and ordered return a
         try original.state.beginSourceCommander(owner, if (group) null else 0);
         for (0..at) |_| try original.tick(.{}, &draws);
         var checkpoint = try original.capture(draws);
-        const bytes = try std.json.Stringify.valueAlloc(alloc, checkpoint.state.unite_vm, .{});
-        const decoded = try std.json.parseFromSlice(battle.unite_playback.State, alloc, bytes, .{});
+        const bytes = try @import("zon_load").stringifyExactAlloc(alloc, checkpoint.state.unite_vm);
+        const decoded = try @import("zon_load").parseFromSlice(battle.unite_playback.State, alloc, bytes, .{});
         checkpoint.state.unite_vm = decoded.value;
         var other_source = source;
         other_source.unite_actors = &other_library;

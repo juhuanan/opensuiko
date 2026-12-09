@@ -9,7 +9,7 @@ const Fixture = struct {
     actors: []const struct { id: []const u8, special: struct { first_callback_update: u16 } },
 };
 fn fixture(alloc: std.mem.Allocator) !Fixture {
-    const parsed = try std.json.parseFromSlice(Fixture, alloc, @embedFile("fixtures/enemy_area_magic_source.json"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(Fixture, alloc, @embedFile("fixtures/enemy_area_magic_source.zon"), .{ .ignore_unknown_fields = true });
     try parsed.value.programs.validate();
     try parsed.value.animations.validate();
     return parsed.value;
@@ -794,8 +794,8 @@ test "area magic covers group protection Sleep Sacrificial Buddha revival RNG ro
         for (0..450) |_| {
             try s.state.tickReplay(.{}, &draws);
             if (!checkpointed) if (s.state.unite_vm.enemy_magic_actions[owner]) |action| if (action.phase == .running and action.update == spec.pause_u) {
-                const bytes = try std.json.Stringify.valueAlloc(alloc, s.state.unite_vm, .{});
-                var decoded = try std.json.parseFromSlice(battle.unite_playback.State, alloc, bytes, .{});
+                const bytes = try @import("zon_load").stringifyExactAlloc(alloc, s.state.unite_vm);
+                var decoded = try @import("zon_load").parseFromSlice(battle.unite_playback.State, alloc, bytes, .{});
                 try decoded.value.rebind(&other_actors);
                 s.state.unite_vm = decoded.value;
                 s.state.unite_actors = &other_actors;

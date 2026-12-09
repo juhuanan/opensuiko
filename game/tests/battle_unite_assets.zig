@@ -47,11 +47,11 @@ test "enemy actor admission rejects missing body, trail and projectile art befor
 }
 
 test "Unite child art validates source pose keys and preserves legacy serialization" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.zon"));
     defer parsed.deinit();
     var content = parsed.value;
     try std.testing.expectEqual(@as(usize, 42), content.unite_graphics.len);
-    const programs = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
+    const programs = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.zon"));
     defer programs.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -85,7 +85,7 @@ test "Unite child art validates source pose keys and preserves legacy serializat
 }
 
 test "VM Unite trail art validates version and actual atlas bounds" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.zon"));
     defer parsed.deinit();
     var content = parsed.value;
     content.schema = "suikoden-battle-trial/24";
@@ -109,7 +109,7 @@ test "Wild Arrow ordinary rotated nodes match independent raw descriptor project
     const Case = struct { camera: Camera, anchor: battle.presentation.ScreenPoint, sprite: battle.Pose, angles: [3]i16, vertices: [4][2]f32, depth: f32 };
     const Position = struct { local_x_q12: i32, anchor: [3]i32, roll: i16, world: [3]i32 };
     const Fixture = struct { schema: []const u8, cases: []const Case, positions: []const Position };
-    const fixture = try std.json.parseFromSlice(Fixture, allocator, @embedFile("fixtures/wild_arrow_projection.json"), .{});
+    const fixture = try @import("zon_load").parseFromSlice(Fixture, allocator, @embedFile("fixtures/wild_arrow_projection.zon"), .{});
     defer fixture.deinit();
     try std.testing.expectEqualStrings("suikoden-wild-arrow-projection/1", fixture.value.schema);
     for (fixture.value.positions) |case| try std.testing.expectEqualDeep(case.world, battle.layout.uniteFanPosition(case.local_x_q12, case.anchor, case.roll));
@@ -124,7 +124,7 @@ test "Wild Arrow ordinary rotated nodes match independent raw descriptor project
 }
 
 test "primary Unite white art requires schema and matching geometry and atlas bounds" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.zon"));
     defer parsed.deinit();
     var content = parsed.value;
     const graphics = try allocator.dupe(battle.UniteGraphic, content.unite_graphics);
@@ -276,7 +276,7 @@ test "Unite recipient retained locks require schema40 and preserve the final pos
 }
 
 test "Unite record graphics preserve ordinary bodies and select scoped sprites and trails" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
     defer parsed.deinit();
     var content = parsed.value;
     const original = for (content.unite_graphics) |graphic| {

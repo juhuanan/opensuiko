@@ -406,11 +406,6 @@ pub const CompiledProgram = struct {
     instructions: []const native.Instruction,
     tracks_branches: bool,
     checks_actor_side: bool = false,
-
-    /// Compiled instructions are runtime-derived and never appear in content.
-    pub fn wireParse(_: std.mem.Allocator, _: zon_load.document.Value, _: zon_load.document.ParseOptions) !CompiledProgram {
-        return error.UnexpectedToken;
-    }
 };
 
 pub const Program = struct {

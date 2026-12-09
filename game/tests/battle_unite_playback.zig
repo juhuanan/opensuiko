@@ -6,7 +6,7 @@ const allocator = std.testing.allocator;
 const TrialBattle = battle_fixtures.TrialBattle;
 
 test "battle schema seventeen requires Unite return clocks and source pose identities" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
     defer parsed.deinit();
     try parsed.value.validate();
     var content = parsed.value;
@@ -150,7 +150,7 @@ test "Unite recipient recoil preserves Q12 residue fixed-white poses and home re
 }
 
 test "Ninja recipient keeps absolute movement flip uncentered impact and focus pulse timing" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -320,7 +320,7 @@ test "Unite scene parser rejects unsafe motion events and missing impact art" {
 }
 
 test "Unite record selection retains its own track after controller handoff" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -362,7 +362,7 @@ test "Unite record selection retains its own track after controller handoff" {
 }
 
 test "Unite delayed starts preserve idle phase locks camera offsets and local return clocks" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -392,18 +392,18 @@ test "Unite delayed starts preserve idle phase locks camera offsets and local re
     try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
     content.schema = "suikoden-battle-trial/21";
     try content.validate();
-    const reaction_json = try std.json.Stringify.valueAlloc(allocator, scenes[0].track, .{});
+    const reaction_json = try @import("zon_load").stringifyExactAlloc(allocator, scenes[0].track);
     defer allocator.free(reaction_json);
-    const reaction_roundtrip = try std.json.parseFromSlice(battle.UniteTrack, allocator, reaction_json, .{});
+    const reaction_roundtrip = try @import("zon_load").parseFromSlice(battle.UniteTrack, allocator, reaction_json, .{});
     defer reaction_roundtrip.deinit();
     try std.testing.expect(reaction_roundtrip.value.reaction_on_hit);
     scenes[0].track.reaction_on_hit = false;
     scenes[0].track.start_after = 1000;
     try std.testing.expectError(error.InvalidUniteSceneBinding, content.validate());
     scenes[0].track.start_after = 45;
-    const json = try std.json.Stringify.valueAlloc(allocator, scenes[0].track, .{});
+    const json = try @import("zon_load").stringifyExactAlloc(allocator, scenes[0].track);
     defer allocator.free(json);
-    const roundtrip = try std.json.parseFromSlice(battle.UniteTrack, allocator, json, .{});
+    const roundtrip = try @import("zon_load").parseFromSlice(battle.UniteTrack, allocator, json, .{});
     defer roundtrip.deinit();
     try std.testing.expectEqual(@as(u16, 45), roundtrip.value.start_after);
     var members: [6]battle.Member = undefined;
@@ -416,7 +416,7 @@ test "Unite delayed starts preserve idle phase locks camera offsets and local re
     try std.testing.expect(combat.uniteMemberWaiting(5));
     try std.testing.expectEqual(@as(u16, 0), combat.animationTick(5));
     try std.testing.expectEqualDeep(profiles[5].sprite, battle.layout.actorLayout(combat, 5).sprite);
-    const art = try battle.world_art.load(allocator, @embedFile("fixtures/world_b_party_art.json"));
+    const art = try battle.world_art.load(allocator, @embedFile("fixtures/world_b_party_art.zon"));
     defer art.deinit();
     combat.content.world_art = art.value;
     var idle = combat;
@@ -454,7 +454,7 @@ test "Unite delayed starts preserve idle phase locks camera offsets and local re
 }
 
 test "Unite trail schema bounds serialization and retained screen ring" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
     defer parsed.deinit();
     var content = parsed.value;
     content.unite_graphics = &.{};
@@ -470,9 +470,9 @@ test "Unite trail schema bounds serialization and retained screen ring" {
     try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
     content.schema = "suikoden-battle-trial/22";
     try content.validate();
-    const json = try std.json.Stringify.valueAlloc(allocator, scene[0].track, .{});
+    const json = try @import("zon_load").stringifyExactAlloc(allocator, scene[0].track);
     defer allocator.free(json);
-    const decoded = try std.json.parseFromSlice(battle.UniteTrack, allocator, json, .{});
+    const decoded = try @import("zon_load").parseFromSlice(battle.UniteTrack, allocator, json, .{});
     defer decoded.deinit();
     try std.testing.expectEqualDeep(scene[0].track.trail.?, decoded.value.trail.?);
     scene[0].track.trail.?.start = 0;
@@ -519,7 +519,7 @@ test "Unite trail schema bounds serialization and retained screen ring" {
 }
 
 test "Unite screen offsets use signed interpolation target anchors and return restoration" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.json"));
+    const parsed = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
     defer parsed.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -550,9 +550,9 @@ test "Unite screen offsets use signed interpolation target anchors and return re
     enemies[1].effect_offset = .{ -10, 10 };
     content.schema = "suikoden-battle-trial/23";
     try content.validate();
-    const json = try std.json.Stringify.valueAlloc(allocator, scenes[0].track, .{});
+    const json = try @import("zon_load").stringifyExactAlloc(allocator, scenes[0].track);
     defer allocator.free(json);
-    const decoded = try std.json.parseFromSlice(battle.UniteTrack, allocator, json, .{});
+    const decoded = try @import("zon_load").parseFromSlice(battle.UniteTrack, allocator, json, .{});
     defer decoded.deinit();
     try std.testing.expectEqualDeep(offsets[0], decoded.value.screen_offsets[0]);
     var members: [6]battle.Member = undefined;
@@ -575,7 +575,7 @@ test "Unite screen offsets use signed interpolation target anchors and return re
         try std.testing.expectApproxEqAbs(original.point.x + @as(f32, @floatFromInt(case.x)) * original.scale, shifted.point.x, 0.001);
         try std.testing.expectApproxEqAbs(original.point.y - @as(f32, @floatFromInt(case.x)) * original.scale, shifted.point.y, 0.001);
     }
-    const art = try battle.world_art.load(allocator, @embedFile("fixtures/world_b_party_art.json"));
+    const art = try battle.world_art.load(allocator, @embedFile("fixtures/world_b_party_art.zon"));
     defer art.deinit();
     combat.content.world_art = art.value;
     combat.action_ticks = 42;

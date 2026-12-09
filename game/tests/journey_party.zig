@@ -20,7 +20,7 @@ test "Maas join growth matches original event consumer including raw STR and lev
         draws: []const u15,
         expected: struct { level: u8, experience: u32, hp: u16, max_hp: u16, stats: [6]u16, charges: [4]u16 },
     };
-    const vectors = try std.json.parseFromSlice([]const Vector, allocator, @embedFile("fixtures/maas_recruitment.json"), .{});
+    const vectors = try @import("zon_load").parseFromSlice([]const Vector, allocator, @embedFile("fixtures/maas_recruitment.zon"), .{});
     defer vectors.deinit();
     for (vectors.value) |vector| {
         var definition = state.data.recruitment.?;

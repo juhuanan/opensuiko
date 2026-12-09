@@ -139,7 +139,6 @@ const Trace = struct { schema: []const u8, id: []const u8, inputs: ?Inputs = nul
 
 const TraceOutput = struct {
     writer: *std.Io.Writer,
-    historical: ?std.json.Stringify = null,
     expected: ?Trace = null,
     index: usize = 0,
 
@@ -147,18 +146,6 @@ const TraceOutput = struct {
         if (self.expected) |expected| {
             if (!std.mem.eql(u8, schema, expected.schema) or !std.mem.eql(u8, id, expected.id)) return error.TraceIdentityMismatch;
             try std.testing.expectEqualDeep(expected.inputs, inputs);
-        } else if (self.historical) |*json| {
-            try json.beginObject();
-            try json.objectField("schema");
-            try json.write(schema);
-            try json.objectField("id");
-            try json.write(id);
-            if (inputs) |value| {
-                try json.objectField("inputs");
-                try json.write(value);
-            }
-            try json.objectField("checkpoints");
-            try json.beginArray();
         } else {
             try self.writer.writeAll(".{ .schema = ");
             try writeZon(self.writer, schema);
@@ -173,6 +160,7 @@ const TraceOutput = struct {
     }
 
     fn point(self: *TraceOutput, value: Point, dense: bool) !void {
+        _ = dense;
         if (self.expected) |expected| {
             if (self.index >= expected.checkpoints.len) return error.UnexpectedCheckpoint;
             const original = expected.checkpoints[self.index];
@@ -182,15 +170,6 @@ const TraceOutput = struct {
                     return error.ReplayDivergence;
                 };
             }
-        } else if (self.historical) |*json| {
-            try json.beginObject();
-            inline for (comptime std.meta.fieldNames(Point)) |key| {
-                if (dense or comptime !isDiagnostic(key)) {
-                    try json.objectField(key);
-                    try json.write(@field(value, key));
-                }
-            }
-            try json.endObject();
         } else {
             try writeZon(self.writer, value);
             try self.writer.writeAll(",\n");
@@ -201,10 +180,6 @@ const TraceOutput = struct {
     fn finish(self: *TraceOutput) !void {
         if (self.expected) |expected| {
             if (self.index != expected.checkpoints.len) return error.MissingCheckpoint;
-        } else if (self.historical) |*json| {
-            try json.endArray();
-            try json.endObject();
-            try self.writer.writeByte('\n');
         } else try self.writer.writeAll("} }\n");
         try self.writer.flush();
     }
@@ -221,8 +196,7 @@ fn writeZon(writer: *std.Io.Writer, value: anytype) !void {
     try std.zon.stringify.serializeArbitraryDepth(value, .{ .whitespace = false }, writer);
 }
 
-fn load(comptime T: type, arena: std.mem.Allocator, path: []const u8, bytes: []const u8) !T {
-    if (std.mem.endsWith(u8, path, ".json")) return std.json.parseFromSliceLeaky(T, arena, bytes, .{});
+fn load(comptime T: type, arena: std.mem.Allocator, bytes: []const u8) !T {
     return zon.parseFromSliceLeaky(T, arena, bytes, .{});
 }
 
@@ -242,13 +216,12 @@ pub fn main(init: std.process.Init) !void {
     const replay_bytes = try dir.readFileAlloc(init.io, replay_path, arena, .limited(2 * 1024 * 1024));
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writerStreaming(init.io, &buffer);
-    const expected = if (verify) try load(Trace, arena, args[4], try dir.readFileAlloc(init.io, args[4], arena, .limited(64 * 1024 * 1024))) else null;
+    const expected = if (verify) try load(Trace, arena, try dir.readFileAlloc(init.io, args[4], arena, .limited(64 * 1024 * 1024))) else null;
     const dense = if (expected) |trace| std.mem.eql(u8, trace.schema, diagnostic_schema) else every_tick;
-    const world = try load(World, arena, world_path, world_bytes);
-    const replay = try load(Replay, arena, replay_path, replay_bytes);
+    const world = try load(World, arena, world_bytes);
+    const replay = try load(Replay, arena, replay_bytes);
     try replay.validate(arena, dense);
     var output: TraceOutput = .{ .writer = &stdout.interface, .expected = expected };
-    if (!verify and std.mem.endsWith(u8, replay_path, ".json")) output.historical = .{ .writer = &stdout.interface, .options = .{ .whitespace = .indent_2 } };
     try run(arena, world, replay, world_bytes, replay_bytes, dense, &output);
     if (expected) |trace| std.debug.print("PASS {s}: {d} checkpoints\n", .{ trace.id, trace.checkpoints.len });
 }

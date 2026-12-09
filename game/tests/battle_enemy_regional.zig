@@ -36,7 +36,7 @@ test "regional enemy source admission verifies stats flags drops all 15 formatio
     try std.testing.expectEqual(field.items.Id.rose_brooch, shadow.drops.?[1].item.?);
     var legacy_shadow = f.actors.regionalFor("shadow_man").?.*;
     legacy_shadow.shadow_column = null;
-    const legacy_bytes = try std.json.Stringify.valueAlloc(alloc, legacy_shadow, .{});
+    const legacy_bytes = try @import("zon_load").stringifyExactAlloc(alloc, legacy_shadow);
     try std.testing.expect(std.mem.indexOf(u8, legacy_bytes, "shadow_column") == null);
 
     const expected_encounters = [_][]const u8{

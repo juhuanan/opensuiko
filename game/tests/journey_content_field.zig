@@ -18,7 +18,7 @@ fn expectHeroTrackResume(compact: bool) !void {
     defer temp.cleanup();
     try fixtures(io, temp.dir);
     if (compact) {
-        const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
+        const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
         defer parsed.deinit();
         var package = parsed.value;
         const rooms = try allocator.dupe(field.Room, package.rooms);
@@ -30,9 +30,9 @@ fn expectHeroTrackResume(compact: bool) !void {
         start.draws = &.{};
         start.exits = &.{};
         package.rooms = rooms;
-        const package_json = try std.json.Stringify.valueAlloc(allocator, package, .{});
-        defer allocator.free(package_json);
-        try temp.dir.writeFile(io, .{ .sub_path = "room.json", .data = package_json });
+        const package_zon = try @import("zon_load").stringifyExactAlloc(allocator, package);
+        defer allocator.free(package_zon);
+        try temp.dir.writeFile(io, .{ .sub_path = "room.zon", .data = package_zon });
     }
     try writeFieldBattle(io, temp.dir, "", if (compact) .compact_hero_track else .hero_track);
     var diagnostic: content.Diagnostic = .{};
@@ -95,7 +95,7 @@ test "room scenery interaction and constructor guards share room entry state" {
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
     try fixtures(io, temp.dir);
-    const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.json"));
+    const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
     defer parsed.deinit();
     var package = parsed.value;
     package.schema = field.Package.scenery_draw_schema;
@@ -119,9 +119,9 @@ test "room scenery interaction and constructor guards share room entry state" {
     draws[0].scenery_object = 0;
     draws[1].scenery_object = 1;
     room.draws = &draws;
-    const encoded = try std.json.Stringify.valueAlloc(allocator, package, .{});
+    const encoded = try @import("zon_load").stringifyExactAlloc(allocator, package);
     defer allocator.free(encoded);
-    try temp.dir.writeFile(io, .{ .sub_path = "room.json", .data = encoded });
+    try temp.dir.writeFile(io, .{ .sub_path = "room.zon", .data = encoded });
     try writeFieldBattle(io, temp.dir, "", .scenery);
 
     var diagnostics: content.Diagnostic = .{};
@@ -287,9 +287,9 @@ test "native field event packet uses the shared party queue unless a room overri
     try writeFieldBattle(io, temp.dir, "area_a_1", .silent);
     const bytes = try temp.dir.readFileAlloc(io, field_events_path, a, .limited(65536));
     defer a.free(bytes);
-    const fixture = try std.json.parseFromSlice(content.BattleRooms.Packet, a, bytes, .{});
+    const fixture = try @import("zon_load").parseFromSlice(content.BattleRooms.Packet, a, bytes, .{});
     defer fixture.deinit();
-    const package = try field.load(a, @embedFile("fixtures/journey_room.json"));
+    const package = try field.load(a, @embedFile("fixtures/journey_room.zon"));
     defer package.deinit();
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();

@@ -291,59 +291,59 @@ const FixtureBuilder = struct {
 fn buildFixture(buffer: []u8, options: FixtureOptions) []const u8 {
     const zeros = "0000000000000000000000000000000000000000000000000000000000000000";
     var writer = FixtureBuilder{ .buffer = buffer };
-    writer.write("{\"schema\":\"");
+    writer.write(".{ .schema = \"");
     writer.write(options.schema_text);
-    writer.write("\",\"generated_by\":\"test fixture\",\"content_sha256\":\"");
+    writer.write("\", .generated_by = \"test fixture\", .content_sha256 = \"");
     writer.write(zeros);
-    writer.write("\",\"actors\":[{\"id\":\"fixture\",\"side\":\"party\",\"resource\":\"fixture\",\"resource_sha256\":\"");
+    writer.write("\", .actors = .{ .{ .id = \"fixture\", .side = .party, .resource = \"fixture\", .resource_sha256 = \"");
     writer.write(zeros);
-    writer.write("\",\"resource_status\":\"supported\",\"pages\":[{\"index\":0,\"slot\":0,\"sha256\":\"");
+    writer.write("\", .resource_status = \"supported\", .pages = .{ .{ .index = 0, .slot = 0, .sha256 = \"");
     writer.write(zeros);
-    writer.write("\"}],\"palettes\":[{\"index\":0,\"words\":32,\"sha256\":\"");
+    writer.write("\" } }, .palettes = .{ .{ .index = 0, .words = 32, .sha256 = \"");
     writer.write(zeros);
-    writer.write("\"}],\"poses\":[{\"index\":0,\"width\":16,\"height\":16,\"anchor_x\":");
+    writer.write("\" } }, .poses = .{ .{ .index = 0, .width = 16, .height = 16, .anchor_x = ");
     writer.number(options.anchor_x);
-    writer.write(",\"anchor_y\":8,\"pieces\":[");
+    writer.write(", .anchor_y = 8, .pieces = .{");
     if (options.pieces) {
-        writer.write("{\"x\":0,\"y\":0,\"page\":");
+        writer.write(".{ .x = 0, .y = 0, .page = ");
         writer.number(options.page);
-        writer.write(",\"u\":0,\"v\":0,\"width\":16,\"height\":16,\"palette\":");
+        writer.write(", .u = 0, .v = 0, .width = 16, .height = 16, .palette = ");
         writer.number(options.palette);
-        writer.write(",\"flip_x\":false,\"flip_y\":false,\"outside_samples\":");
+        writer.write(", .flip_x = false, .flip_y = false, .outside_samples = ");
         writer.number(options.outside);
-        writer.write("}");
+        writer.write(" }");
     }
-    writer.write("]}],\"animations\":[{\"index\":0,\"frames\":[");
+    writer.write("} } }, .animations = .{ .{ .index = 0, .frames = .{");
     if (options.frames) {
         var frame: u16 = 0;
         while (frame < options.frame_count) : (frame += 1) {
-            if (frame != 0) writer.write(",");
-            writer.write("{\"pose\":");
+            if (frame != 0) writer.write(", ");
+            writer.write(".{ .pose = ");
             writer.number(options.frame_pose);
-            writer.write(",\"ticks\":");
+            writer.write(", .ticks = ");
             writer.number(options.ticks);
-            writer.write("}");
+            writer.write(" }");
         }
     }
-    writer.write("],\"resolved\":");
+    writer.write("}, .resolved = ");
     writer.write(if (options.resolved) "true" else "false");
-    writer.write("}],\"bindings\":[");
+    writer.write(" } }, .bindings = .{");
     var first = true;
     if (options.include_idle) {
-        writer.write("{\"family\":\"idle\",\"state\":\"supported\",\"static_pose\":false,\"animations\":[");
+        writer.write(".{ .family = .idle, .state = .supported, .static_pose = false, .animations = .{ ");
         writer.number(options.binding_animation);
-        writer.write("],\"auxiliary\":[],\"reaction_delay_ticks\":null,\"camera_gate\":false,\"reason\":null,\"detail\":null}");
+        writer.write(" }, .auxiliary = .{}, .reaction_delay_ticks = null, .camera_gate = false, .reason = null, .detail = null }");
         first = false;
     }
     const blocked = [_][]const u8{ "attack", "hurt", "miss", "down", "status_low_hp", "critical", "victory" };
     for (blocked) |name| {
-        if (!first) writer.write(",");
+        if (!first) writer.write(", ");
         first = false;
-        writer.write("{\"family\":\"");
+        writer.write(".{ .family = .");
         writer.write(name);
-        writer.write("\",\"state\":\"blocked\",\"static_pose\":false,\"animations\":[],\"auxiliary\":[],\"reaction_delay_ticks\":null,\"camera_gate\":false,\"reason\":\"fixture_blocked\",\"detail\":null}");
+        writer.write(", .state = .blocked, .static_pose = false, .animations = .{}, .auxiliary = .{}, .reaction_delay_ticks = null, .camera_gate = false, .reason = \"fixture_blocked\", .detail = null }");
     }
-    writer.write("]}]}\n");
+    writer.write("} } } }\n");
     return writer.slice();
 }
 

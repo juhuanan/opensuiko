@@ -38,7 +38,7 @@ pub const OwnershipBindings = struct {
     roster_content_sha256: []const u8,
     ted: struct { character_id: []const u8, source_character_id: u32, source_rune_id: u8, rune_id: []const u8, display_name: []const u8, locked: bool },
 };
-const binding_digest = "f969285b96ba396adb3f1cc9b0f2a2c2001662c5433b7b3c441db8847fbb7eb2";
+const binding_digest = "f525902fcf7df09b536a2f4737bc23e74fbb3068e527f7d6e6e9f80e8fd7e0cf";
 const source_roster_digest = "32c43243829886c69de039789bb76cf3be1a630cfdb50fed5c19967bebeb948a";
 
 pub fn validateBindings(value: OwnershipBindings) !void {
@@ -59,7 +59,7 @@ pub fn decodeBindings(allocator: std.mem.Allocator, bytes: []const u8, roster_by
     if (!std.mem.eql(u8, &validation.sha256Hex(bytes), binding_digest)) return error.InvalidBindings;
     const parsed = try zon_load.parseWire(OwnershipBindings, allocator, bytes, .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
-    const expected_roster = if (try zon_load.wireFormat(roster_bytes) == .zon) "89459d8adf438d2750f80ff01cfaaf9b66b93167515b92180ebcbbcf46780e9d" else parsed.value.roster_content_sha256;
+    const expected_roster = "89459d8adf438d2750f80ff01cfaaf9b66b93167515b92180ebcbbcf46780e9d";
     if (!std.mem.eql(u8, &validation.sha256Hex(roster_bytes), expected_roster)) return error.InvalidBindings;
     try validateBindings(parsed.value);
     return parsed;

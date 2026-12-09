@@ -560,7 +560,7 @@ test "ordinary inputs never mutate the host snapshot, roster or settings" {
 
 test "the canonical settings store is not the prototype settings object" {
     const prototype =
-        \\{"schema":"suikoden-settings/1","music":8,"effects":8,"fullscreen":false,"vsync":true}
+        \\.{ .schema = "suikoden-settings/1", .music = 8, .effects = 8, .fullscreen = false, .vsync = true }
     ;
     try std.testing.expectError(error.PrototypeSettingsNotCanonical, setup.decode(allocator, prototype));
 

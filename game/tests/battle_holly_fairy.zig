@@ -54,8 +54,8 @@ test "Holly Fairy actor source rewards collect and serialize its named unapprais
     try std.testing.expect(f.items.value.good(.nameless_urn) == null);
     const owner = state.loot_recipient.?;
     try state.progress.party.at(owner).inventory.validate();
-    const bytes = try std.json.Stringify.valueAlloc(alloc, state.progress.party.at(owner).inventory, .{});
-    const decoded = try std.json.parseFromSlice(field.items.Inventory, alloc, bytes, .{});
+    const bytes = try @import("zon_load").stringifyExactAlloc(alloc, state.progress.party.at(owner).inventory);
+    const decoded = try @import("zon_load").parseFromSlice(field.items.Inventory, alloc, bytes, .{});
     try decoded.value.validate();
     try std.testing.expectEqualDeep(state.progress.party.at(owner).inventory, decoded.value);
 }
@@ -278,8 +278,8 @@ test "Holly Fairy live actor wave checkpoints rebind independently owned librari
         const values: [256]u15 = @splat(51);
         var draws = battle.systems.Draws{ .values = &values };
         for (0..at) |_| try state.tickReplay(.{}, &draws);
-        const bytes = try std.json.Stringify.valueAlloc(alloc, state.unite_vm, .{});
-        var decoded = (try std.json.parseFromSlice(battle.unite_playback.State, alloc, bytes, .{})).value;
+        const bytes = try @import("zon_load").stringifyExactAlloc(alloc, state.unite_vm);
+        var decoded = (try @import("zon_load").parseFromSlice(battle.unite_playback.State, alloc, bytes, .{})).value;
         try decoded.rebind(&other);
         state.unite_vm = decoded;
         state.unite_actors = &other;
@@ -398,8 +398,8 @@ test "Holly Fairy live idle checkpoints resume through signed residue and restar
         var restored = state;
         var restored_members = members;
         restored.progress.party = .init(&restored_members);
-        const bytes = try std.json.Stringify.valueAlloc(alloc, state.unite_vm, .{});
-        restored.unite_vm = (try std.json.parseFromSlice(battle.unite_playback.State, alloc, bytes, .{})).value;
+        const bytes = try @import("zon_load").stringifyExactAlloc(alloc, state.unite_vm);
+        restored.unite_vm = (try @import("zon_load").parseFromSlice(battle.unite_playback.State, alloc, bytes, .{})).value;
         try restored.unite_vm.rebind(&replacement);
         restored.unite_actors = &replacement;
         for (0..125) |_| {

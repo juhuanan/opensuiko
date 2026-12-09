@@ -18,7 +18,7 @@ pub fn Parsed(comptime T: type) type {
 
 pub const ParseOptions = struct {
     ignore_unknown_fields: bool = false,
-    log_errors: bool = true,
+    log_errors: bool = false,
 };
 
 pub fn parseFromSlice(comptime T: type, allocator: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !Parsed(T) {
@@ -99,6 +99,93 @@ pub fn stringifyAllocOptions(allocator: std.mem.Allocator, value: anytype, optio
     return aw.toOwnedSlice();
 }
 
+/// Serializes any ZON-compatible value, including fixed byte arrays like `[3]u8`
+/// that `std.zon.stringify` misclassifies as strings.
+pub fn stringifyExactAlloc(allocator: std.mem.Allocator, value: anytype) ![]u8 {
+    @setEvalBranchQuota(1_000_000);
+    var aw: std.Io.Writer.Allocating = .init(allocator);
+    errdefer aw.deinit();
+    try writeZon(&aw.writer, value);
+    try aw.writer.writeByte('\n');
+    return aw.toOwnedSlice();
+}
+
+pub fn writeZon(out: *std.Io.Writer, value: anytype) std.Io.Writer.Error!void {
+    const T = @TypeOf(value);
+    switch (@typeInfo(T)) {
+        .optional => if (value) |payload| try writeZon(out, payload) else try out.writeAll("null"),
+        .pointer => |p| switch (p.size) {
+            .one => try writeZon(out, value.*),
+            .many => {
+                if (p.sentinel() == null) @compileError("unsupported ZON pointer " ++ @typeName(T));
+                try writeZon(out, std.mem.span(value));
+            },
+            .slice => {
+                if (p.child == u8) {
+                    try out.print("\"{f}\"", .{std.zig.fmtString(value)});
+                    return;
+                }
+                try out.writeAll(".{");
+                for (value, 0..) |item, i| {
+                    if (i > 0) try out.writeByte(',');
+                    try writeZon(out, item);
+                }
+                try out.writeByte('}');
+            },
+            else => @compileError("unsupported ZON pointer " ++ @typeName(T)),
+        },
+        .array => {
+            try out.writeAll(".{");
+            for (value, 0..) |item, i| {
+                if (i > 0) try out.writeByte(',');
+                try writeZon(out, item);
+            }
+            try out.writeByte('}');
+        },
+        .vector => |info| {
+            const array: [info.len]info.child = value;
+            try writeZon(out, array);
+        },
+        .@"struct" => |st| {
+            try out.writeAll(".{");
+            var first = true;
+            inline for (st.field_names, st.field_types, st.field_attrs) |name, Field, attrs| {
+                if (Field == void) continue;
+                const field_value = @field(value, name);
+                const skip = comptime (@typeInfo(Field) == .optional and blk: {
+                    if (attrs.defaultValue(Field)) |default| break :blk default == null;
+                    break :blk false;
+                });
+                if (!skip or field_value != null) {
+                    if (!first) try out.writeByte(',');
+                    first = false;
+                    if (!st.is_tuple) try out.print(".{f}=", .{std.zig.fmtId(name)});
+                    try writeZon(out, field_value);
+                }
+            }
+            try out.writeByte('}');
+        },
+        .@"union" => switch (value) {
+            inline else => |payload, tag| {
+                if (@TypeOf(payload) == void) {
+                    try out.print(".{f}", .{std.zig.fmtId(@tagName(tag))});
+                } else {
+                    try out.print(".{{.{f}=", .{std.zig.fmtId(@tagName(tag))});
+                    try writeZon(out, payload);
+                    try out.writeByte('}');
+                }
+            },
+        },
+        .enum_literal => try out.print(".{f}", .{std.zig.fmtId(@tagName(value))}),
+        .@"enum" => try out.print(".{f}", .{std.zig.fmtId(@tagName(value))}),
+        .int, .comptime_int => try out.print("{d}", .{value}),
+        .float, .comptime_float => try out.print("{}", .{@as(f64, @floatCast(value))}),
+        .bool => try out.writeAll(if (value) "true" else "false"),
+        .null => try out.writeAll("null"),
+        else => @compileError("unsupported ZON value " ++ @typeName(T)),
+    }
+}
+
 pub fn sha256HexAlloc(allocator: std.mem.Allocator, data: []const u8) ![]const u8 {
     var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(data, &digest, .{});
@@ -106,24 +193,21 @@ pub fn sha256HexAlloc(allocator: std.mem.Allocator, data: []const u8) ![]const u
     return allocator.dupe(u8, &hex);
 }
 
-pub const WireFormat = enum { zon, json };
+pub const WireFormat = enum { zon };
 
-/// Detects the document format from its first non-whitespace byte. ZON
-/// documents start with `.`; JSON objects/arrays start with `{`/`[`.
+/// Detects that a document begins with a ZON literal (`.`). Non-ZON payloads
+/// (including legacy JSON starting with `{` or `[`) are rejected.
 pub fn wireFormat(bytes: []const u8) !WireFormat {
     const trimmed = std.mem.trimStart(u8, bytes, " \t\r\n");
     if (trimmed.len == 0) return error.EmptyWireDocument;
     return switch (trimmed[0]) {
         '.' => .zon,
-        '{', '[' => .json,
         else => error.InvalidWireDocumentPrefix,
     };
 }
 
-/// The player accepts native content only. Tool and fixture roots also read
-/// historical JSON documents using the same typed validators.
 pub fn contentFormat(bytes: []const u8) !WireFormat {
-    if (@hasDecl(root, "native_content_only") and root.native_content_only) return .zon;
+    _ = root;
     return wireFormat(bytes);
 }
 
@@ -132,64 +216,45 @@ pub fn parseWire(comptime T: type, allocator: std.mem.Allocator, bytes: []const 
 }
 
 pub fn parseWireWithScratch(comptime T: type, allocator: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !Parsed(T) {
-    return parseWithFormat(T, allocator, scratch, bytes, options, try contentFormat(bytes));
-}
-
-/// Parses a typed runtime wire document (snapshot, settings, or envelope) in
-/// either ZON or JSON regardless of `root.native_content_only`.
-pub fn parseAnyWire(comptime T: type, allocator: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !Parsed(T) {
-    return parseWithFormat(T, allocator, allocator, bytes, options, try wireFormat(bytes));
-}
-
-pub fn parseWireLeaky(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !T {
-    return parseLeakyWithFormat(T, gpa, arena, bytes, options, try contentFormat(bytes));
-}
-
-pub fn parseAnyWireLeaky(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !T {
-    return parseLeakyWithFormat(T, gpa, arena, bytes, options, try wireFormat(bytes));
-}
-
-fn parseWithFormat(comptime T: type, allocator: std.mem.Allocator, scratch: std.mem.Allocator, bytes: []const u8, options: ParseOptions, format: WireFormat) !Parsed(T) {
+    _ = try wireFormat(bytes);
     const arena = try allocator.create(std.heap.ArenaAllocator);
     arena.* = .init(allocator);
     errdefer {
         arena.deinit();
         allocator.destroy(arena);
     }
-    const value = try parseLeakyWithFormat(T, scratch, arena.allocator(), bytes, options, format);
+    const value = try parseFromSliceLeakyWithGpa(T, scratch, arena.allocator(), bytes, options);
     return .{ .arena = arena, .value = value };
 }
 
-fn parseLeakyWithFormat(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions, format: WireFormat) !T {
-    return switch (format) {
-        .zon => parseFromSliceLeakyWithGpa(T, gpa, arena, bytes, options),
-        .json => document.fromValue(T, arena, try document.parseJsonValue(arena, bytes), .{
-            .ignore_unknown_fields = options.ignore_unknown_fields,
-        }),
-    };
+pub fn parseAnyWire(comptime T: type, allocator: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !Parsed(T) {
+    return parseWire(T, allocator, bytes, options);
 }
 
-test "parseWire accepts ZON and JSON into the same typed document" {
-    const Doc = struct { schema: []const u8, values: []const u32 };
+pub fn parseWireLeaky(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !T {
+    _ = try wireFormat(bytes);
+    return parseFromSliceLeakyWithGpa(T, gpa, arena, bytes, options);
+}
+
+pub fn parseAnyWireLeaky(comptime T: type, gpa: std.mem.Allocator, arena: std.mem.Allocator, bytes: []const u8, options: ParseOptions) !T {
+    return parseWireLeaky(T, gpa, arena, bytes, options);
+}
+
+test "parseWire accepts ZON and rejects JSON or malformed prefixes" {
+    const Doc = struct { schema: []const u8, values: []const u32, rgb: [3]u8 = .{ 1, 2, 3 } };
     const allocator = std.testing.allocator;
     const zon_doc = try parseWire(Doc, allocator, ".{ .schema = \"test/1\", .values = .{ 1, 2 } }", .{});
     defer zon_doc.deinit();
     try std.testing.expectEqualStrings("test/1", zon_doc.value.schema);
     try std.testing.expectEqualSlices(u32, &.{ 1, 2 }, zon_doc.value.values);
 
-    const json_doc = try parseWire(Doc, allocator, "{\"schema\":\"test/1\",\"values\":[3,4]}", .{});
-    defer json_doc.deinit();
-    try std.testing.expectEqualSlices(u32, &.{ 3, 4 }, json_doc.value.values);
+    const encoded = try stringifyExactAlloc(allocator, zon_doc.value);
+    defer allocator.free(encoded);
+    const roundtrip = try parseFromSlice(Doc, allocator, encoded, .{});
+    defer roundtrip.deinit();
+    try std.testing.expectEqualDeep(zon_doc.value, roundtrip.value);
 
+    try std.testing.expectError(error.InvalidWireDocumentPrefix, parseWire(Doc, allocator, "{\"schema\":\"test/1\",\"values\":[3,4]}", .{}));
     try std.testing.expectError(error.EmptyWireDocument, parseWire(Doc, allocator, "  \n", .{}));
     try std.testing.expectError(error.InvalidWireDocumentPrefix, parseWire(Doc, allocator, "schema", .{}));
-
-    var arena: std.heap.ArenaAllocator = .init(allocator);
-    defer arena.deinit();
-    const any_json = try parseAnyWire(Doc, allocator, "{\"schema\":\"json\",\"values\":[9]}", .{});
-    defer any_json.deinit();
-    try std.testing.expectEqualSlices(u32, &.{9}, any_json.value.values);
-    const any_zon = try parseAnyWireLeaky(Doc, allocator, arena.allocator(), ".{ .schema = \"zon\", .values = .{ 11 } }", .{});
-    try std.testing.expectEqualStrings("zon", any_zon.schema);
-    try std.testing.expectEqualSlices(u32, &.{11}, any_zon.values);
 }

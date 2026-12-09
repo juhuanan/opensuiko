@@ -20,7 +20,7 @@ test "Battle sound events drain once in source order" {
 }
 
 test "Physical rune ordinary auxiliary sprites impacts and frozen trails share native geometry" {
-    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.json", "battle_actor_library.json", "spell_scene_library.json");
+    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.zon", "battle_actor_library.zon", "spell_scene_library.zon");
     defer f.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try f.start(f.content.value, &members, 17);
@@ -107,10 +107,10 @@ test "Physical rune ordinary auxiliary sprites impacts and frozen trails share n
 }
 
 test "Physical rune combined actor bundle hashes physical bindings deterministically" {
-    const legacy = try host.loadBundle(allocator, @embedFile("fixtures/unite_actor_library.json"));
+    const legacy = try host.loadBundle(allocator, @embedFile("fixtures/unite_actor_library.zon"));
     defer legacy.deinit();
     try std.testing.expectEqualDeep(try legacy.value.digest(), try legacy.value.digest());
-    const combined = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
+    const combined = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.zon"));
     defer combined.deinit();
     try std.testing.expectEqual(@as(usize, 105), combined.value.programs.programs.len);
     try std.testing.expectEqual(@as(usize, 92), combined.value.animations.resources.len);
@@ -126,7 +126,7 @@ test "Physical rune combined actor bundle hashes physical bindings deterministic
 }
 
 test "Physical rune missing presentation art refuses before actor or camera ownership changes" {
-    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.json", "battle_actor_library.json", "spell_scene_library.json");
+    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.zon", "battle_actor_library.zon", "spell_scene_library.zon");
     defer f.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(f.content.value, f.items.value, &members, 17);
@@ -144,7 +144,7 @@ test "Physical rune missing presentation art refuses before actor or camera owne
 }
 
 test "Physical rune source controller retargets and does not start without enemies" {
-    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.json", "battle_actor_library.json", "spell_scene_library.json");
+    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.zon", "battle_actor_library.zon", "spell_scene_library.zon");
     defer f.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(f.content.value, f.items.value, &members, 17);
@@ -176,7 +176,7 @@ test "Physical rune source controller retargets and does not start without enemi
 }
 
 test "Physical rune camera handoff keeps a one-frame focus pulse out of its transition" {
-    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.json", "battle_actor_library.json", "spell_scene_library.json");
+    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.zon", "battle_actor_library.zon", "spell_scene_library.zon");
     defer f.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(f.content.value, f.items.value, &members, 17);
@@ -206,7 +206,7 @@ test "Physical rune camera handoff keeps a one-frame focus pulse out of its tran
 }
 
 test "Physical rune overlapping source controllers share the current damage numerator" {
-    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.json", "battle_actor_library.json", "spell_scene_library.json");
+    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.zon", "battle_actor_library.zon", "spell_scene_library.zon");
     defer f.deinit();
     var content = f.content.value;
     const profiles = try allocator.alloc(battle.Profile, content.party.len + 1);
@@ -260,7 +260,7 @@ test "Physical rune overlapping source controllers share the current damage nume
 }
 
 test "Physical rune live contact exhaustion restores the complete pending hit for retry" {
-    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.json", "battle_actor_library.json", "spell_scene_library.json");
+    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.zon", "battle_actor_library.zon", "spell_scene_library.zon");
     defer f.deinit();
     var content = f.content.value;
     content.presentation_ready = false;
@@ -296,7 +296,7 @@ test "Physical rune live contact exhaustion restores the complete pending hit fo
 }
 
 test "Physical rune source coordinator dispatches and closes a complete queued round" {
-    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.json", "battle_actor_library.json", "spell_scene_library.json");
+    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.zon", "battle_actor_library.zon", "spell_scene_library.zon");
     defer f.deinit();
     var content = f.content.value;
     content.presentation_ready = false;
@@ -349,9 +349,9 @@ test "Physical rune source coordinator dispatches and closes a complete queued r
 }
 
 test "Queued Unite waits for physical rune locks before source dispatch and both actions finish" {
-    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.json", "battle_actor_library.json", "spell_scene_library.json");
+    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.zon", "battle_actor_library.zon", "spell_scene_library.zon");
     defer f.deinit();
-    const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.json"));
+    const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.zon"));
     defer rebound.deinit();
     const integration = try battle.IntegrationHost.init(allocator);
     defer integration.deinit();
@@ -456,7 +456,7 @@ test "Queued Unite waits for physical rune locks before source dispatch and both
 }
 
 test "Physical rune live battle uses source owner and recipient clocks without ordinary attack damage" {
-    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.json", "battle_actor_library.json", "spell_scene_library.json");
+    var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.zon", "battle_actor_library.zon", "spell_scene_library.zon");
     defer f.deinit();
     for ([_]struct { technique: []const u8, owner: []const u8, member: usize, numerator: u16, impact: u32, recipient_release: u32, release: u32, recovery: u8, decoy_at: ?u32 = null }{
         .{ .technique = "boar", .owner = "pahn", .member = 2, .numerator = 20, .impact = 323, .recipient_release = 323, .release = 345, .recovery = 2 },
@@ -592,7 +592,7 @@ const Context = struct {
 };
 
 test "Physical rune packet validates all references and rejects changed rule and camera bindings" {
-    const parsed = try physical.load(allocator, @embedFile("fixtures/physical_actor_library.json"));
+    const parsed = try physical.load(allocator, @embedFile("fixtures/physical_actor_library.zon"));
     defer parsed.deinit();
     var packet = parsed.value;
     const bindings = try allocator.dupe(physical.Binding, packet.techniques);
@@ -612,7 +612,7 @@ test "Physical rune packet validates all references and rejects changed rule and
 }
 
 test "Physical rune Hate retries a full child pool and preserves independent damage acknowledgement" {
-    const parsed = try physical.load(allocator, @embedFile("fixtures/physical_actor_library.json"));
+    const parsed = try physical.load(allocator, @embedFile("fixtures/physical_actor_library.zon"));
     defer parsed.deinit();
     const packet = parsed.value;
     var actors = [_]host.Actor{ try host.Actor.init(packet.animations.find("ronnie").?, .{ 100, 200, 300 }), try host.Actor.init(packet.animations.find("bonbon").?, .{ 500, 600, 700 }) };
@@ -661,7 +661,7 @@ test "Physical rune Hate retries a full child pool and preserves independent dam
 }
 
 test "Physical rune controller matches source clocks for all owner choices and twelve actual enemy resources" {
-    const parsed = try physical.load(allocator, @embedFile("fixtures/physical_actor_library.json"));
+    const parsed = try physical.load(allocator, @embedFile("fixtures/physical_actor_library.zon"));
     defer parsed.deinit();
     const packet = parsed.value;
     const Reference = struct { cases: []const struct {
@@ -676,7 +676,7 @@ test "Physical rune controller matches source clocks for all owner choices and t
         blocked_animation: ?u16 = null,
         blocked_at: ?u16 = null,
     } };
-    const reference = try std.json.parseFromSlice(Reference, allocator, @embedFile("fixtures/physical_controller_vectors.json"), .{ .ignore_unknown_fields = true });
+    const reference = try @import("zon_load").document.parse(Reference, allocator, @embedFile("fixtures/physical_controller_vectors.zon"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     for (packet.techniques) |binding| for (binding.members) |owner_id| for ([_][]const u8{ "bonbon", "crow", "wild_boar", "red_soldier_ant", "killer_rabbit", "flying_squirrel", "beast_commander", "roc", "kobold_type_1", "kobold_type_2", "kobold_type_3", "strong_arm" }) |enemy_id| {
         const expected = for (reference.value.cases) |case| {

@@ -122,7 +122,7 @@ pub const Bundle = struct {
     region_bgm: ?audio_route.RegionBgmContent = null,
 
     pub fn load(backing: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic) !Bundle {
-        return loadWithFormat(backing, io, directory, diagnostic, .legacy_allowed);
+        return loadWithFormat(backing, io, directory, diagnostic, .native_only);
     }
 
     pub fn loadNative(backing: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *Diagnostic) !Bundle {
@@ -137,10 +137,8 @@ pub const Bundle = struct {
         path: []const u8,
         max_bytes: usize,
     ) ![]u8 {
-        return switch (format) {
-            .native_only => audio_route.readNativeManifest(directory, io, allocator_in, path, max_bytes),
-            .legacy_allowed => audio_route.readManifest(directory, io, allocator_in, path, max_bytes),
-        };
+        _ = format;
+        return audio_route.readNativeManifest(directory, io, allocator_in, path, max_bytes);
     }
 
     fn validateRequiredBattleSounds(
@@ -540,15 +538,13 @@ const Artifact = struct { path: []const u8, bytes: []u8 };
 
 const ArtifactFormat = enum {
     native_only,
-    legacy_allowed,
 
-    fn missingPath(comptime self: ArtifactFormat, comptime stem: []const u8) []const u8 {
-        return if (self == .native_only) stem ++ ".zon" else stem ++ ".json";
+    fn missingPath(comptime _: ArtifactFormat, comptime stem: []const u8) []const u8 {
+        return stem ++ ".zon";
     }
 };
 
-/// Reads a compiler-owned artifact by stem, preferring the native `.zon`
-/// document and falling back to the legacy `.json` name.
+/// Reads a compiler-owned `.zon` artifact by stem.
 fn readOptionalArtifact(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, comptime stem: []const u8, limit: usize, diagnostic: *Diagnostic, comptime format: ArtifactFormat) !?Artifact {
     return readArtifact(allocator, io, directory, stem, limit, diagnostic, format) catch |err| switch (err) {
         error.FileNotFound => {
@@ -560,18 +556,11 @@ fn readOptionalArtifact(allocator: std.mem.Allocator, io: std.Io, directory: std
 }
 
 fn readArtifact(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, comptime stem: []const u8, limit: usize, diagnostic: *Diagnostic, comptime format: ArtifactFormat) !Artifact {
+    _ = format;
     const zon_path = stem ++ ".zon";
-    if (format == .native_only) {
-        const bytes = try read(allocator, io, directory, zon_path, limit, diagnostic);
-        errdefer allocator.free(bytes);
-        if ((zon_load.wireFormat(bytes) catch return diagnostic.record(zon_path, error.ParseZon)) != .zon)
-            return diagnostic.record(zon_path, error.ParseZon);
-        return .{ .path = zon_path, .bytes = bytes };
-    }
-    const json_path = stem ++ ".json";
-    const bytes = readRaw(allocator, io, directory, zon_path, limit) catch |err| switch (err) {
-        error.FileNotFound => return .{ .path = json_path, .bytes = try read(allocator, io, directory, json_path, limit, diagnostic) },
-        else => return diagnostic.record(zon_path, err),
-    };
+    const bytes = try read(allocator, io, directory, zon_path, limit, diagnostic);
+    errdefer allocator.free(bytes);
+    if ((zon_load.wireFormat(bytes) catch return diagnostic.record(zon_path, error.ParseZon)) != .zon)
+        return diagnostic.record(zon_path, error.ParseZon);
     return .{ .path = zon_path, .bytes = bytes };
 }
