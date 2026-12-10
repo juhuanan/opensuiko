@@ -10,6 +10,7 @@ const saturn_engine_pack = @import("saturn_engine_pack.zig");
 const saturn_field = @import("saturn_field.zig");
 const saturn_gameplay = @import("saturn_gameplay.zig");
 const saturn_ments = @import("saturn_ments.zig");
+const saturn_monsters = @import("saturn_monsters.zig");
 const saturn_mura = @import("saturn_mura.zig");
 const saturn_portraits = @import("saturn_portraits.zig");
 const saturn_release = @import("saturn_release.zig");
@@ -101,6 +102,10 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, args[1], "extract-services")) {
         if (args.len < 4) return usage();
         return cmdExtractServices(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-monsters")) {
+        if (args.len < 4) return usage();
+        return cmdExtractMonsters(init, arena, args[2], args[3]);
     }
     if (std.mem.eql(u8, args[1], "build-engine-pack")) {
         if (args.len < 4) return usage();
@@ -805,6 +810,33 @@ fn cmdExtractServices(
     const w = &stdout.interface;
     try w.print("Exported standalone Saturn field services to {s}: {d} calls (inns={d}, shops={d}, blacksmiths={d}, rune_masters={d}, appraisers={d}, warehouses={d})\n", .{
         out_dir_path, s.total_calls, s.inns, s.shops, s.blacksmiths, s.rune_masters, s.appraisers, s.warehouses,
+    });
+    try w.flush();
+}
+
+fn cmdExtractMonsters(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const s = try saturn_monsters.exportAll(init.io, arena, &image, entries, vfs, info.ip.trimmedProduct(), &info.boot_sha256, out_dir);
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported standalone Saturn bestiary & sprites to {s}: {d} total monsters across {d} packages (world={d}, coliseum={d}, dungeon/boss={d})\n", .{
+        out_dir_path, s.total_monsters, s.packages, s.world_monsters, s.coliseum_monsters, s.dungeon_monsters,
     });
     try w.flush();
 }

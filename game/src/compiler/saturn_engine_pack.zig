@@ -23,6 +23,7 @@ const saturn_duels = @import("saturn_duels.zig");
 const saturn_field = @import("saturn_field.zig");
 const saturn_gameplay = @import("saturn_gameplay.zig");
 const saturn_ments = @import("saturn_ments.zig");
+const saturn_monsters = @import("saturn_monsters.zig");
 const saturn_mura = @import("saturn_mura.zig");
 const saturn_portraits = @import("saturn_portraits.zig");
 const saturn_release = @import("saturn_release.zig");
@@ -775,7 +776,13 @@ pub fn buildEnginePack(
     defer field_dir.close(io);
     _ = try saturn_field.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, field_dir);
 
-    // 10. Top-level vendor-neutral pack manifest (`pack.zon`)
+    // 10. Standalone Saturn Bestiary & Monster Sprites (`monsters/monsters.zon` + all world/dungeon/boss/coliseum PNG strips)
+    try out_dir.createDirPath(io, "monsters");
+    var monsters_dir = try out_dir.openDir(io, "monsters", .{});
+    defer monsters_dir.close(io);
+    _ = try saturn_monsters.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, monsters_dir);
+
+    // 11. Top-level vendor-neutral pack manifest (`pack.zon`)
     const PackManifest = struct {
         schema: []const u8,
         platform: []const u8,

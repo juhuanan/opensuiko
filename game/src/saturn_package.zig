@@ -201,6 +201,7 @@ pub const Package = struct {
     world_monster_count: usize,
     world_formation_count: usize,
     service_call_count: usize,
+    bestiary_monster_count: usize,
     field_index: FieldIndex,
     dice_audio: audio_route.DiceContent,
     defeat_audio: audio_route.DefeatContent,
@@ -395,6 +396,11 @@ pub const Package = struct {
         const svc_doc = (zon_load.parseWire(SvcDoc, a, svc_bytes, .{ .ignore_unknown_fields = true }) catch |e| return diag.record("gameplay/services.zon", e)).value;
         if (svc_doc.summary.total_calls == 0) return diag.record("gameplay/services.zon", error.UnexpectedSaturnServices);
 
+        const mon_bytes = try readBounded(dir, io, a, "monsters/monsters.zon", 2 * 1024 * 1024, diag);
+        const MonDoc = struct { schema: []const u8, total_monsters: usize };
+        const mon_doc = (zon_load.parseWire(MonDoc, a, mon_bytes, .{ .ignore_unknown_fields = true }) catch |e| return diag.record("monsters/monsters.zon", e)).value;
+        if (mon_doc.total_monsters < 150) return diag.record("monsters/monsters.zon", error.UnexpectedSaturnBestiary);
+
         // 7. Field Index + Sub-area presence check (all 89 sub-areas, 1,148 rooms)
         const fld_bytes = try readBounded(dir, io, a, "field/field_index.zon", 256 * 1024, diag);
         const field_index = (zon_load.parseWire(FieldIndex, a, fld_bytes, .{ .ignore_unknown_fields = true }) catch |e| return diag.record("field/field_index.zon", e)).value;
@@ -479,6 +485,7 @@ pub const Package = struct {
             .world_monster_count = wd_doc.total_monsters,
             .world_formation_count = wd_doc.total_formations,
             .service_call_count = svc_doc.summary.total_calls,
+            .bestiary_monster_count = mon_doc.total_monsters,
             .field_index = field_index,
             .dice_audio = dice_audio,
             .defeat_audio = defeat_audio,
