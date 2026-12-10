@@ -562,8 +562,8 @@ fn cmdExtractWar(
     const w = &stdout.interface;
     try w.print("Exported {d} Saturn War Battle scenes (fg + sky + composite) + war.zon to {s}\n", .{ exported.len, out_dir_path });
     for (exported) |sc| {
-        try w.print("  war_{d:0>2} (sec {d:3}): fg={d}x{d} sky={d}x{d} sha256={s}\n", .{
-            sc.index, sc.sector_offset, sc.fg_width, sc.fg_height, sc.sky_width, sc.sky_height, &sc.composite_sha256,
+        try w.print("  {s:22} (sec {d:3}): {d}x{d} (sky tile {d}x{d}) sha256={s}\n", .{
+            sc.id, sc.sector_offset, sc.width, sc.height, sc.sky_tile_width, sc.sky_tile_height, &sc.composite_sha256,
         });
     }
     try w.flush();

@@ -106,13 +106,13 @@ test "Saturn-extracted audio/battle.zon validates via audio_route.loadBattle and
     }
 }
 
-test "Saturn-extracted war/war.zon exports all 9 dual-layer War Battle scenes" {
+test "Saturn-extracted war/war.zon exports all 9 canonical War scenarios matching WarRenderer paths" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     const cwd = std.Io.Dir.cwd();
-    const path = "../kit/work/build/saturn_pack/war/war.zon";
+    const war_dir = "../kit/work/build/saturn_pack/war";
 
-    const bytes = cwd.readFileAlloc(io, path, allocator, .limited(64 * 1024)) catch |err| switch (err) {
+    const bytes = cwd.readFileAlloc(io, war_dir ++ "/war.zon", allocator, .limited(64 * 1024)) catch |err| switch (err) {
         error.FileNotFound => return,
         else => return err,
     };
@@ -120,14 +120,18 @@ test "Saturn-extracted war/war.zon exports all 9 dual-layer War Battle scenes" {
 
     const Row = struct {
         index: u8,
+        id: []const u8,
         sector_offset: u32,
-        fg_width: u32,
-        fg_height: u32,
-        sky_width: u32,
-        sky_height: u32,
-        fg_file: []const u8,
+        width: u32,
+        height: u32,
+        sky_tile_width: u32,
+        sky_tile_height: u32,
+        battlefield_file: []const u8,
         sky_file: []const u8,
+        sky_tile_file: []const u8,
         composite_file: []const u8,
+        battlefield_sha256: []const u8,
+        sky_sha256: []const u8,
         composite_sha256: []const u8,
     };
     const Manifest = struct {
@@ -135,17 +139,26 @@ test "Saturn-extracted war/war.zon exports all 9 dual-layer War Battle scenes" {
         release: []const u8,
         boot_sha256: []const u8,
         source_file: []const u8,
-        scenes: []const Row,
+        scenarios: []const Row,
     };
     const parsed = try zon_load.parseWire(Manifest, allocator, bytes, .{});
     defer parsed.deinit();
     try std.testing.expectEqualStrings("suikoden-saturn-war/1", parsed.value.schema);
-    try std.testing.expectEqual(@as(usize, 9), parsed.value.scenes.len);
-    for (parsed.value.scenes) |sc| {
-        try std.testing.expectEqual(@as(u32, 320), sc.fg_width);
-        try std.testing.expectEqual(@as(u32, 240), sc.fg_height);
-        try std.testing.expectEqual(@as(u32, 256), sc.sky_width);
-        try std.testing.expectEqual(@as(u32, 192), sc.sky_height);
+    try std.testing.expectEqual(@as(usize, 9), parsed.value.scenarios.len);
+    for (parsed.value.scenarios) |sc| {
+        try std.testing.expectEqual(@as(u32, 320), sc.width);
+        try std.testing.expectEqual(@as(u32, 240), sc.height);
+        try std.testing.expectEqual(@as(u32, 256), sc.sky_tile_width);
+        try std.testing.expectEqual(@as(u32, 192), sc.sky_tile_height);
+        // Verify the drop-in WarRenderer scenario files exist on disk.
+        const bf_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ war_dir, sc.battlefield_file });
+        defer allocator.free(bf_path);
+        const sky_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ war_dir, sc.sky_file });
+        defer allocator.free(sky_path);
+        const bf_f = try cwd.openFile(io, bf_path, .{ .mode = .read_only });
+        bf_f.close(io);
+        const sky_f = try cwd.openFile(io, sky_path, .{ .mode = .read_only });
+        sky_f.close(io);
     }
 }
 
