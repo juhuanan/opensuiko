@@ -401,7 +401,7 @@ pub const Bundle = struct {
         const journey_file = try readArtifact(content_allocator, io, directory, "journey", journey.Data.max_file_size, diagnostic, format);
         const data = journey.load(content_allocator, journey_file.bytes, package.value, combat.value) catch |err| return diagnostic.record(journey_file.path, err);
         if (format == .native_only and !std.mem.eql(u8, data.value.battle, combat_file.path)) return diagnostic.record(journey_file.path, error.InvalidJourney);
-        const canonical = std.mem.eql(u8, data.value.schema, journey.Data.canonical_schema);
+        const full_campaign = data.value.encounters.len == 0;
         const region_path = audio_route.RegionBgmContent.manifest_path;
         const region_bytes = readAudioManifest(format, directory, io, content_allocator, region_path, audio_route.RegionBgmContent.max_bytes) catch |err| switch (err) {
             error.FileNotFound => null,
@@ -417,14 +417,14 @@ pub const Bundle = struct {
         const ui_path = if (ui_file) |file| file.path else format.missingPath("ui");
         var field_locale: ?localization.Locale = null;
         var ui = if (ui_file) |file| (ui_font.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err)).value else null;
-        const scene_file: ?Artifact = if (canonical)
+        const scene_file: ?Artifact = if (full_campaign)
             try readArtifact(content_allocator, io, directory, "battle/spells", battle.spell_scene.max_file_size, diagnostic, format)
         else
             try readOptionalArtifact(content_allocator, io, directory, "battle/spells", battle.spell_scene.max_file_size, diagnostic, format);
         var spell_scenes: ?*battle.spell_scene.Packet = null;
         if (scene_file) |file| {
             const parsed = battle.spell_scene.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err);
-            if (canonical) {
+            if (full_campaign) {
                 const rules = combat.value.systems orelse return diagnostic.record(combat_file.path, error.InvalidSystems);
                 for (rules.spells) |spell| {
                     if (parsed.value.indexOf(spell.id) == null) return diagnostic.record(file.path, error.MissingSpellProgram);
@@ -433,7 +433,7 @@ pub const Bundle = struct {
             spell_scenes = try content_allocator.create(battle.spell_scene.Packet);
             spell_scenes.?.* = parsed.value;
         }
-        const unite_file: ?Artifact = if (canonical)
+        const unite_file: ?Artifact = if (full_campaign)
             try readArtifact(content_allocator, io, directory, "battle/unites", 16 * 1024 * 1024, diagnostic, format)
         else
             try readOptionalArtifact(content_allocator, io, directory, "battle/unites", 16 * 1024 * 1024, diagnostic, format);
@@ -444,7 +444,7 @@ pub const Bundle = struct {
             unite_actors.?.* = parsed.value;
         }
         try validateRequiredBattleSounds(backing, content_allocator, io, directory, combat.value, diagnostic, format);
-        const event_file: ?Artifact = if (canonical)
+        const event_file: ?Artifact = if (full_campaign)
             try readArtifact(backing, io, directory, "battle/field_events", BattleRooms.max_bytes, diagnostic, format)
         else
             try readOptionalArtifact(backing, io, directory, "battle/field_events", BattleRooms.max_bytes, diagnostic, format);

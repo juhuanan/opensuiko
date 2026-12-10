@@ -234,7 +234,6 @@ pub const Snapshot = struct {
         if (self.field_music == .fade) return error.InvalidSave;
         if (self.suppressed_trigger_id) |id| if (id.len == 0) return error.InvalidSave;
         if (self.shown_props) |shown| {
-            if (!state.package.supportsProps()) return error.InvalidSave;
             var known: u64 = 0;
             const room = state.package.rooms[state.package.roomIndex(self.room) orelse return error.InvalidSave];
             for (room.draws) |draw| if (draw.prop) |id| {

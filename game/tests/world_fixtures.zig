@@ -5,6 +5,7 @@ const battle = @import("battle");
 const world_battle = @import("world_battle");
 const field = @import("field");
 const world_field = @import("world_field");
+const canonical = @import("canonical_fixtures.zig");
 
 pub fn content() !world.ParsedContent {
     return world.load(allocator, world.zon);
@@ -23,7 +24,7 @@ pub const CombatFixture = struct {
         errdefer overlay.deinit();
         const base = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
         errdefer base.deinit();
-        const rooms = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
+        const rooms = try field.load(allocator, try canonical.episodeRoom());
         errdefer rooms.deinit();
         const items = try field.items.load(allocator, field.items.zon);
         return .{ .map = map, .overlay = overlay, .base = base, .rooms = rooms, .items = items };

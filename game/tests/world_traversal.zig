@@ -1,4 +1,5 @@
 const std = @import("std");
+const canonical = @import("canonical_fixtures.zig");
 const world = @import("world");
 const allocator = std.testing.allocator;
 const field = @import("field");
@@ -275,7 +276,7 @@ fn hero() @import("field").game_state.Member {
 test "real village field controller links world entry, walking and source return without the old warning" {
     const data = try content();
     defer data.deinit();
-    const package = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
+    const package = try field.load(allocator, try canonical.episodeRoom());
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
     const initial = field.State.init(package.value, .{ .money = 1500, .party = .init(&members) });
@@ -307,7 +308,7 @@ test "real village field controller links world entry, walking and source return
 test "field-to-world party and draw continuity survive a supplied battle result without healing or reseeding" {
     const data = try content();
     defer data.deinit();
-    const package = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
+    const package = try field.load(allocator, try canonical.episodeRoom());
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
     const initial = field.State.init(package.value, .{ .money = 1500, .party = .init(&members) });

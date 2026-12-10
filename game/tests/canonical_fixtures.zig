@@ -41,3 +41,31 @@ pub fn read(subpath: []const u8) ![]const u8 {
     );
     return error.CanonicalPackageNotBuilt;
 }
+
+/// Replace a single-version schema string in a legacy test fixture buffer (cached).
+pub fn withSchema(comptime raw: []const u8, comptime old: []const u8, comptime new: []const u8) ![]const u8 {
+    const State = struct {
+        var cached: ?[]const u8 = null;
+    };
+    if (State.cached == null) {
+        State.cached = try std.mem.replaceOwned(u8, std.heap.page_allocator, raw, old, new);
+    }
+    return State.cached.?;
+}
+
+pub fn episodeRoom() ![]const u8 {
+    return withSchema(@embedFile("fixtures/journey_room.zon"), "\"suikoden-room/7\"", "\"suikoden-room/18\"");
+}
+
+pub fn episodeJourney() ![]const u8 {
+    const State = struct {
+        var cached: ?[]const u8 = null;
+    };
+    if (State.cached == null) {
+        const a = std.heap.page_allocator;
+        const step1 = try std.mem.replaceOwned(u8, a, @embedFile("fixtures/journey.zon"), "\"suikoden-journey/2\"", "\"suikoden-journey/3\"");
+        defer a.free(step1);
+        State.cached = try std.mem.replaceOwned(u8, a, step1, "\"battle/trial.json\"", "\"battle/trial.zon\"");
+    }
+    return State.cached.?;
+}

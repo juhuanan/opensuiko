@@ -1,6 +1,7 @@
 const std = @import("std");
 const field = @import("field");
 const saves = @import("save_file");
+const canonical = @import("canonical_fixtures.zig");
 
 // Exercise the real exported package without a window, disc or Python runtime.
 fn walkTo(state: *field.State, package: field.Package, target_x: i32, target_y: i32) !void {
@@ -66,7 +67,7 @@ fn walkTo(state: *field.State, package: field.Package, target_x: i32, target_y: 
 
 test "real package: walk, talk, close, exit and return" {
     const allocator = std.testing.allocator;
-    const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
+    const parsed = try field.load(allocator, try canonical.episodeRoom());
     defer parsed.deinit();
     const package = parsed.value;
     var members = [_]field.game_state.Member{.{ .id = "hero", .name = "Hero", .hp = 35, .max_hp = 100, .status = .poisoned, .rune_charges = .{ 0, 0, 0, 0 }, .max_rune_charges = .{ 0, 0, 0, 0 } }};
@@ -169,7 +170,7 @@ test "real package: walk, talk, close, exit and return" {
 test "three-room shopping loop: buy, use, save, reload and leave the shop" {
     const pause = @import("pause_menu");
     const allocator = std.testing.allocator;
-    const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
+    const parsed = try field.load(allocator, try canonical.episodeRoom());
     defer parsed.deinit();
     const package = parsed.value;
     const rules = try field.items.load(allocator, field.items.zon);

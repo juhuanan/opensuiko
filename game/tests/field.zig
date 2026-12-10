@@ -215,9 +215,6 @@ test "content validates IDs, occupancy, spawns, clips and atlas references" {
     try std.testing.expectError(error.InvalidWireDocumentPrefix, field.load(std.testing.allocator, "{"));
     try std.testing.expectError(error.ParseZon, field.load(std.testing.allocator, ".{"));
     rooms = content.rooms[0..2].*;
-    rooms[0].scenery_atlas = "field/inn.png";
-    try std.testing.expectError(error.InvalidSceneryAtlas, bad.validate());
-    bad.schema = field.Package.scenery_atlas_schema;
     rooms[0].scenery_atlas = "field/../inn.png";
     try std.testing.expectError(error.InvalidSceneryAtlas, bad.validate());
     rooms[0].scenery_atlas = "field/inn.png";
@@ -227,8 +224,6 @@ test "content validates IDs, occupancy, spawns, clips and atlas references" {
     try std.testing.expectError(error.InvalidRectangle, rooms[0].validateSceneryAtlas(8, 1));
     try rooms[0].validateSceneryAtlas(9, 1);
     rooms[0].draws = &.{.{ .rect = .{ .x = 0, .y = 0, .w = 1, .h = 1 }, .x = 0, .y = 0, .depth = 0, .prop = 63 }};
-    try std.testing.expectError(error.InvalidSceneryProp, bad.validate());
-    bad.schema = field.Package.prop_schema;
     try bad.validate();
     var state = field.State.init(bad, .{ .money = 0, .party = .init(&.{}) });
     try std.testing.expect(rooms[0].draws[0].sampleVisible(&state) == null);
@@ -321,14 +316,10 @@ test "doorway changes scene and spawn once, then supports the return route" {
     exits[0].conditions = &.{.{ .kind = .story_mask_set, .flag = .{ .id = "scenario_0001", .mask = 4 } }};
     rooms[0].exits = &exits;
     content.rooms = &rooms;
-    try std.testing.expectError(error.InvalidExitConditions, content.validate());
-    content.schema = field.Package.story_exits_schema;
     exits[0].room_conditions = &.{
         .{ .kind = .room_mask_set, .index = 0, .mask = 2 },
         .{ .kind = .room_mask_clear, .index = 0, .mask = 4 },
     };
-    try std.testing.expectError(error.InvalidExitRoomConditions, content.validate());
-    content.schema = field.Package.room_conditions_schema;
     const encoded = try @import("zon_load").stringifyExactAlloc(std.testing.allocator, content);
     defer std.testing.allocator.free(encoded);
     const loaded = try field.load(std.testing.allocator, encoded);
@@ -497,14 +488,9 @@ test "wheel map requires versioned stationary map data and source camera bounds"
     var walkable: [44 * 64]u8 = @splat('1');
     var draws = [_]field.Draw{.{ .rect = .{ .x = 0, .y = 0, .w = 384, .h = 512 }, .x = 0, .y = 0, .depth = -1000 }};
     var rooms = [_]field.Room{.{ .id = "wheel", .title = "Wheel", .width = 352, .height = 512, .walkable = &walkable, .draws = &draws, .wheel_map = 0, .scenery_atlas = "field/wheel.png", .npcs = &.{}, .exits = &.{} }};
-    content.schema = field.Package.wheel_map_schema;
     content.start_room = "wheel";
     content.rooms = &rooms;
     try content.validate();
-    try std.testing.expect(content.supportsProps());
-    content.schema = field.Package.prop_schema;
-    try std.testing.expectError(error.InvalidWheelMap, content.validate());
-    content.schema = field.Package.wheel_map_schema;
     rooms[0].wheel_map = 1;
     try std.testing.expectError(error.InvalidWheelMap, content.validate());
     rooms[0].wheel_map = 0;

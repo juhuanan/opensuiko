@@ -2,6 +2,7 @@ const std = @import("std");
 const field = @import("field");
 const battle = @import("battle");
 const journey = @import("journey");
+const canonical = @import("canonical_fixtures.zig");
 const allocator = std.testing.allocator;
 const equal = std.testing.expectEqual;
 
@@ -12,11 +13,11 @@ pub const Fixtures = struct {
     items: field.items.ParsedRules,
     inn: field.inn.Rules,
     pub fn init() !Fixtures {
-        const package = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
+        const package = try field.load(allocator, try canonical.episodeRoom());
         errdefer package.deinit();
         const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
         errdefer content.deinit();
-        const data = try journey.load(allocator, @embedFile("fixtures/journey.zon"), package.value, content.value);
+        const data = try journey.load(allocator, try canonical.episodeJourney(), package.value, content.value);
         errdefer data.deinit();
         const items = try field.items.load(allocator, field.items.zon);
         errdefer items.deinit();

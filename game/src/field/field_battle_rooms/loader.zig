@@ -66,7 +66,6 @@ pub fn fromPacket(allocator: std.mem.Allocator, packet_allocator: std.mem.Alloca
         room_index.value_ptr.* = index;
         try population.validate(room.population);
         const prepared = try room.content.prepare(packet_allocator);
-        if (room.content.needsWorldContext() and !package.supportsWorldEntries()) return error.UnsupportedBattleFieldCommand;
         for (room.content.programs) |program| for (program.commands) |command| if (command.kind == .show_prop) {
             const found = for (field_room.draws) |draw| {
                 if (draw.prop == command.prop) break true;
@@ -471,10 +470,7 @@ fn validateProgram(content: runtime.Content, program: runtime.Program, dialogue:
         if (program.entry == .initialization) {
             if (command.wait != null or command.requires != null) return error.UnsupportedBattleFieldCommand;
             switch (command.kind) {
-                .show_prop => {
-                    if (!package.supportsProps()) return error.UnsupportedBattleFieldCommand;
-                    continue;
-                },
+                .show_prop => continue,
                 .field_music => {
                     if (command.music != .headquarters) return error.UnsupportedBattleFieldCommand;
                     continue;
@@ -535,9 +531,7 @@ fn validateProgram(content: runtime.Content, program: runtime.Program, dialogue:
                 };
                 try camera.validate();
             },
-            .show_prop => {
-                if (!package.supportsProps()) return error.UnsupportedBattleFieldCommand;
-            },
+            .show_prop => {},
             .set_camera, .fade_in, .spawn_actor, .place_actor, .release_actor => {},
             .actor_transition => {
                 if (runtime.partyActorIndex(command.actor.?) != null and (!with_party_queue or dialogue == null or !std.mem.eql(u8, dialogue.?.schema, events.DialogueData.party_schema))) return error.UnsupportedBattleFieldCommand;

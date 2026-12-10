@@ -47,11 +47,9 @@ pub const Data = struct {
     field_encounters: ?battle_flow.FieldEncounters = null,
 
     pub fn validate(self: Data, package: field.Package, content: battle.Content) !void {
-        const canonical = std.mem.eql(u8, self.schema, canonical_schema);
-        if (!std.mem.eql(u8, self.schema, "suikoden-journey/1") and !std.mem.eql(u8, self.schema, "suikoden-journey/2") and !canonical) return error.InvalidJourney;
-        if (!std.mem.eql(u8, self.battle, "battle/trial.zon") and !std.mem.eql(u8, self.battle, "battle/trial.json")) return error.InvalidJourney;
-        if (std.mem.eql(u8, self.schema, "suikoden-journey/2") and self.recruitment == null) return error.MissingRecruitmentData;
-        if (self.title.len == 0 or self.title.len > 80 or (!canonical and self.encounters.len == 0 and self.field_encounters == null) or self.encounters.len > 32 or self.treasures.len > 32) return error.InvalidJourney;
+        if (!std.mem.eql(u8, self.schema, canonical_schema)) return error.InvalidJourney;
+        if (!std.mem.eql(u8, self.battle, "battle/trial.zon")) return error.InvalidJourney;
+        if (self.title.len == 0 or self.title.len > 80 or self.encounters.len > 32 or self.treasures.len > 32) return error.InvalidJourney;
         if (self.field_encounters) |configured| try configured.validate(package, content);
         for (self.encounters, 0..) |trigger, i| {
             const room = package.rooms[package.roomIndex(trigger.room) orelse return error.UnknownRoom];
@@ -327,7 +325,7 @@ pub const State = struct {
     }
 
     pub fn seedFieldStoryDefaults(self: *State) void {
-        if (!self.package.supportsStoryExits() or self.combat.progress.story.scenario != null) return;
+        if (self.combat.progress.story.scenario != null) return;
         const rooms = self.room_battles orelse return;
         self.combat.progress.story.scenario = rooms.initial_story;
         self.field_state.progress.story.scenario = rooms.initial_story;

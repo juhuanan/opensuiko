@@ -38,10 +38,10 @@ test "source scenery models and draw bindings require versioned room data" {
     try std.testing.expectEqualDeep(fixture.value.model.objects[0..model.initial_count], model.objects[0..model.initial_count]);
     try std.testing.expectEqual(@as(usize, 42), model.objects.len);
     var legacy = state.package;
-    legacy.schema = field.Package.world_entry_schema;
-    try std.testing.expectError(error.InvalidFieldScenery, legacy.validate());
-    legacy.schema = field.Package.scenery_model_schema;
-    try std.testing.expectError(error.InvalidFieldSceneryDraw, legacy.validate());
+    legacy.schema = "suikoden-room/16";
+    try std.testing.expectError(error.UnsupportedSchema, legacy.validate());
+    legacy.schema = "suikoden-room/17";
+    try std.testing.expectError(error.UnsupportedSchema, legacy.validate());
     const rooms = try allocator.dupe(field.Room, state.package.rooms);
     defer allocator.free(rooms);
     const room_index = state.package.roomIndex("va1_room_2").?;

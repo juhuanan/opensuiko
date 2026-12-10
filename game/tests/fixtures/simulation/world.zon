@@ -1,6 +1,6 @@
 .{
     .room = .{
-        .schema = "suikoden-room/10",
+        .schema = "suikoden-room/18",
         .atlas = "atlas.png",
         .cell_size = 8,
         .start_room = "yard",
@@ -390,7 +390,7 @@
     .journey = .{
         .schema = "suikoden-journey/3",
         .title = "Synthetic replay",
-        .battle = "battle/trial.json",
+        .battle = "battle/trial.zon",
         .encounters = .{.{
             .id = "arena_marker",
             .room = "arena",

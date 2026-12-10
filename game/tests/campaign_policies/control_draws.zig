@@ -194,7 +194,9 @@ test "field composition matches the independent Python digest" {
     defer packets.vectors.deinit();
     const fixture_bytes = try readTracked("game/tests/fixtures/journey_room.zon");
     defer std.testing.allocator.free(fixture_bytes);
-    const parsed = try field.load(std.testing.allocator, fixture_bytes);
+    const upgraded = try std.mem.replaceOwned(u8, std.testing.allocator, fixture_bytes, "\"suikoden-room/7\"", "\"suikoden-room/18\"");
+    defer std.testing.allocator.free(upgraded);
+    const parsed = try field.load(std.testing.allocator, upgraded);
     defer parsed.deinit();
     const package = parsed.value;
     const room_index = package.roomIndex("vb6_village").?;
@@ -320,7 +322,9 @@ test "a field plan captured before reload recomposes identically afterwards" {
     defer packets.vectors.deinit();
     const fixture_bytes = try readTracked("game/tests/fixtures/journey_room.zon");
     defer std.testing.allocator.free(fixture_bytes);
-    const parsed = try field.load(std.testing.allocator, fixture_bytes);
+    const upgraded = try std.mem.replaceOwned(u8, std.testing.allocator, fixture_bytes, "\"suikoden-room/7\"", "\"suikoden-room/18\"");
+    defer std.testing.allocator.free(upgraded);
+    const parsed = try field.load(std.testing.allocator, upgraded);
     defer parsed.deinit();
     const package = parsed.value;
     const room = package.rooms[package.roomIndex("vb6_village").?];

@@ -1,4 +1,5 @@
 const std = @import("std");
+const canonical = @import("canonical_fixtures.zig");
 const content = @import("journey_content");
 const journey = @import("journey");
 const battle = @import("battle");
@@ -18,7 +19,7 @@ fn expectHeroTrackResume(compact: bool) !void {
     defer temp.cleanup();
     try fixtures(io, temp.dir);
     if (compact) {
-        const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
+        const parsed = try field.load(allocator, try canonical.episodeRoom());
         defer parsed.deinit();
         var package = parsed.value;
         const rooms = try allocator.dupe(field.Room, package.rooms);
@@ -95,10 +96,9 @@ test "room scenery interaction and constructor guards share room entry state" {
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
     try fixtures(io, temp.dir);
-    const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
+    const parsed = try field.load(allocator, try canonical.episodeRoom());
     defer parsed.deinit();
     var package = parsed.value;
-    package.schema = field.Package.scenery_draw_schema;
     const rooms = try allocator.dupe(field.Room, package.rooms);
     defer allocator.free(rooms);
     package.rooms = rooms;
@@ -289,7 +289,7 @@ test "native field event packet uses the shared party queue unless a room overri
     defer a.free(bytes);
     const fixture = try @import("zon_load").parseFromSlice(content.BattleRooms.Packet, a, bytes, .{});
     defer fixture.deinit();
-    const package = try field.load(a, @embedFile("fixtures/journey_room.zon"));
+    const package = try field.load(a, try canonical.episodeRoom());
     defer package.deinit();
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();

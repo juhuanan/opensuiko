@@ -408,13 +408,8 @@ fn applyEntrances(arena: Allocator, package: *Package, dirs: points.Directories,
     const entries = try arena.alloc(WorldEntry, projected.entries.len);
     for (projected.entries, entries) |source, *row| row.* = entryRow(source);
     package.world_entries = entries;
-    var schema: u8 = 16;
     for (rooms, 0..) |_, index| {
         const row = &rooms[index];
-        if (row.scenery_model != null) schema = @max(schema, 17);
-        for (row.draws) |draw| {
-            if (draw.scenery_object != null) schema = 18;
-        }
         if (points.sourceArea(dirs, row.id)) |area| row.source_area = area;
         for (projected.entries) |entry| {
             if (!std.mem.eql(u8, row.id, entry.world_room)) continue;
@@ -426,12 +421,7 @@ fn applyEntrances(arena: Allocator, package: *Package, dirs: points.Directories,
             break;
         }
     }
-    package.schema = switch (schema) {
-        16 => "suikoden-room/16",
-        17 => "suikoden-room/17",
-        18 => "suikoden-room/18",
-        else => unreachable,
-    };
+    package.schema = "suikoden-room/18";
 }
 
 fn paste(atlas: Atlas, tile: terrain.Image, origin: struct { x: u32, y: u32 }) !void {

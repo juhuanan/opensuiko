@@ -276,7 +276,6 @@ fn withEvent(base: field.Package, rooms: *[2]field.Room) field.Package {
     rooms.* = base.rooms[0..2].*;
     rooms[0].events = &.{.{ .id = "south_exit", .name = "South exit", .x = 8, .y = 24, .w = 8, .h = 8, .flag = .village_south_exit_reached, .pages = &.{ "Exit reached.", "Travel is not available." } }};
     var package = base;
-    package.schema = "suikoden-room/4";
     package.rooms = rooms;
     return package;
 }
@@ -335,8 +334,8 @@ test "event contracts reject bad regions, duplicate effects and invalid text" {
     var events = [_]field.Event{ rooms[0].events[0], rooms[0].events[0] };
     rooms[0].events = events[0..1];
     package.schema = "suikoden-room/2";
-    try std.testing.expectError(error.InvalidEvent, package.validate());
-    package.schema = "suikoden-room/4";
+    try std.testing.expectError(error.UnsupportedSchema, package.validate());
+    package.schema = field.Package.current_schema;
     events[0].x = 7;
     try std.testing.expectError(error.InvalidEvent, package.validate());
     events[0].x = 0;

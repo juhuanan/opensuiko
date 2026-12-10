@@ -87,7 +87,6 @@ test "pause storage confirmations, worn protection and saves preserve ownership"
         const prop_rooms = try allocator.dupe(field.Room, state.package.rooms);
         defer allocator.free(prop_rooms);
         prop_rooms[state.field_state.room].draws = &.{.{ .rect = .{ .x = 0, .y = 0, .w = 1, .h = 1 }, .x = 0, .y = 0, .depth = 0, .prop = 0 }};
-        state.package.schema = field.Package.prop_schema;
         state.package.rooms = prop_rooms;
         state.field_state.shown_props = 1;
         const prop_saved = try journey.Snapshot.capture(state);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const canonical = @import("canonical_fixtures.zig");
 const content = @import("journey_content");
 const journey = @import("journey");
 const battle = @import("battle");
@@ -186,7 +187,7 @@ test "package field battle choices wait for confirmation and select battle or fi
         }
         if (outcome == .join) {
             const allocator = std.testing.allocator;
-            const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
+            const parsed = try field.load(allocator, try canonical.episodeRoom());
             defer parsed.deinit();
             const entry_count = opening_rooms.len - 1;
             const rooms = try allocator.alloc(field.Room, entry_count + parsed.value.rooms.len);
@@ -219,17 +220,15 @@ test "package field battle choices wait for confirmation and select battle or fi
                 .world_exit = true,
             }};
             var package = parsed.value;
-            package.schema = field.Package.room_conditions_schema;
             package.rooms = rooms;
             package.start_room = opening_rooms[0];
             const encoded = try @import("zon_load").stringifyExactAlloc(allocator, package);
             defer allocator.free(encoded);
             try temp.dir.writeFile(io, .{ .sub_path = "room.zon", .data = encoded });
 
-            const parsed_journey = try @import("zon_load").parseFromSlice(journey.Data, allocator, @embedFile("fixtures/journey.zon"), .{});
+            const parsed_journey = try @import("zon_load").parseFromSlice(journey.Data, allocator, try canonical.episodeJourney(), .{});
             defer parsed_journey.deinit();
             var configured = parsed_journey.value;
-            configured.battle = "battle/trial.zon";
             configured.field_encounters = .{
                 .schema = "suikoden-field-movement-encounters/3",
                 .rooms = &.{.{ .room = "vb6_village", .rate = 2, .counter_threshold = 60, .candidates = &.{.{ .id = "area_a_1", .enemy_level_sum = 5 }} }},
@@ -249,7 +248,7 @@ test "package field battle choices wait for confirmation and select battle or fi
         var diagnostic: content.Diagnostic = .{};
         if (outcome == .scene) {
             const allocator = std.testing.allocator;
-            const parsed = try field.load(allocator, @embedFile("fixtures/journey_room.zon"));
+            const parsed = try field.load(allocator, try canonical.episodeRoom());
             defer parsed.deinit();
             var package = parsed.value;
             const rooms = try allocator.dupe(field.Room, package.rooms);
@@ -261,9 +260,6 @@ test "package field battle choices wait for confirmation and select battle or fi
             draws[1].x += 8;
             room.draws = &draws;
             package.rooms = rooms;
-            package.schema = field.Package.room_conditions_schema;
-            try std.testing.expectError(error.InvalidSceneryConditions, package.validate());
-            package.schema = field.Package.scenery_conditions_schema;
             const encoded = try @import("zon_load").stringifyExactAlloc(allocator, package);
             defer allocator.free(encoded);
             try temp.dir.writeFile(io, .{ .sub_path = "room.zon", .data = encoded });

@@ -297,17 +297,7 @@ fn canStand(room: Room, visit: ?*const scenery.State, x: i32, y: i32, ground: ?G
 pub const Package = struct {
     pub const max_rooms = 2048;
     pub const max_file_size = 64 * 1024 * 1024;
-    pub const story_exits_schema = "suikoden-room/8";
-    pub const world_exits_schema = "suikoden-room/9";
-    pub const arrival_facing_schema = "suikoden-room/10";
-    pub const scenery_atlas_schema = "suikoden-room/11";
-    pub const room_conditions_schema = "suikoden-room/12";
-    pub const scenery_conditions_schema = "suikoden-room/13";
-    pub const prop_schema = "suikoden-room/14";
-    pub const wheel_map_schema = "suikoden-room/15";
-    pub const world_entry_schema = "suikoden-room/16";
-    pub const scenery_model_schema = "suikoden-room/17";
-    pub const scenery_draw_schema = "suikoden-room/18";
+    pub const current_schema = "suikoden-room/18";
 
     schema: []const u8,
     atlas: []const u8,
@@ -340,51 +330,16 @@ pub const Package = struct {
         return false;
     }
 
-    pub fn supportsStoryExits(self: Package) bool {
-        return std.mem.eql(u8, self.schema, story_exits_schema) or self.supportsWorldExits();
-    }
-
-    fn supportsWorldExits(self: Package) bool {
-        return std.mem.eql(u8, self.schema, world_exits_schema) or self.supportsArrivalFacing();
-    }
-
-    fn supportsArrivalFacing(self: Package) bool {
-        return std.mem.eql(u8, self.schema, arrival_facing_schema) or self.supportsSceneryAtlases();
-    }
-
-    fn supportsSceneryAtlases(self: Package) bool {
-        return std.mem.eql(u8, self.schema, scenery_atlas_schema) or self.supportsRoomConditions();
-    }
-
-    fn supportsRoomConditions(self: Package) bool {
-        return std.mem.eql(u8, self.schema, room_conditions_schema) or std.mem.eql(u8, self.schema, scenery_conditions_schema) or self.supportsProps();
-    }
-
-    pub fn supportsProps(self: Package) bool {
-        return std.mem.eql(u8, self.schema, prop_schema) or std.mem.eql(u8, self.schema, wheel_map_schema) or self.supportsWorldEntries();
-    }
-
-    pub fn supportsWorldEntries(self: Package) bool {
-        return std.mem.eql(u8, self.schema, world_entry_schema) or self.supportsSceneryModels();
-    }
-
-    pub fn supportsSceneryModels(self: Package) bool {
-        return std.mem.eql(u8, self.schema, scenery_model_schema) or std.mem.eql(u8, self.schema, scenery_draw_schema);
-    }
-
     pub fn hasWorldExit(self: Package) bool {
-        if (!self.supportsWorldExits()) return false;
         for (self.rooms) |room| if (room.hasWorldExit()) return true;
         return false;
     }
 
     pub fn validate(self: Package) !void {
-        const legacy = std.mem.eql(u8, self.schema, "suikoden-room/2");
-        if (!legacy and !std.mem.eql(u8, self.schema, "suikoden-room/4") and !std.mem.eql(u8, self.schema, "suikoden-room/5") and !std.mem.eql(u8, self.schema, "suikoden-room/6") and !std.mem.eql(u8, self.schema, "suikoden-room/7") and !self.supportsStoryExits()) return error.UnsupportedSchema;
+        if (!std.mem.eql(u8, self.schema, current_schema)) return error.UnsupportedSchema;
         if (!std.mem.eql(u8, self.atlas, "atlas.png") or self.cell_size != coordinates.half_cell_pixels or self.step_ticks == 0 or self.step_ticks > 60) return error.InvalidPackage;
         if (self.rooms.len == 0 or self.rooms.len > max_rooms or self.player_clips.len != 4) return error.InvalidPackage;
-        const with_world_entries = self.supportsWorldEntries();
-        if ((!with_world_entries and (self.world_entries.len != 0 or self.initial_world_entry != null)) or self.world_entries.len > max_rooms) return error.InvalidWorldEntry;
+        if (self.world_entries.len > max_rooms) return error.InvalidWorldEntry;
         for (self.world_entries, 0..) |entry, index| {
             try validText(entry.id, 96);
             try validText(entry.area, 64);
@@ -405,17 +360,15 @@ pub const Package = struct {
         for (self.rooms, 0..) |room, i| {
             try validText(room.id, 64);
             if (room.source_area) |area| {
-                if (!with_world_entries) return error.InvalidWorldEntry;
                 try validText(area, 64);
             }
             try validText(room.title, 120);
             if (room.scenery_atlas) |path| {
-                if (!self.supportsSceneryAtlases() or !validSceneryPath(path)) return error.InvalidSceneryAtlas;
+                if (!validSceneryPath(path)) return error.InvalidSceneryAtlas;
             }
             if (room.width < 16 or room.height < 16 or room.width > 2048 or room.height > 2048 or
                 @mod(room.width, coordinates.half_cell_pixels) != 0 or @mod(room.height, coordinates.half_cell_pixels) != 0) return error.InvalidRoom;
             if (room.scenery_model) |model| {
-                if (!self.supportsSceneryModels()) return error.InvalidFieldScenery;
                 try model.validate();
                 if (halfCellsToPixels(model.columns) != room.width or halfCellsToPixels(model.rows) != room.height) return error.InvalidFieldScenery;
             }
@@ -434,7 +387,7 @@ pub const Package = struct {
             }
             if (validation.containsId(Room, self.rooms[0..i], room.id)) return error.DuplicateId;
             if (room.wheel_map) |index| {
-                if ((!std.mem.eql(u8, self.schema, wheel_map_schema) and !self.supportsWorldEntries()) or index >= room.draws.len or
+                if (index >= room.draws.len or
                     room.width < 320 or room.height < 240 or room.scenery_atlas == null) return error.InvalidWheelMap;
                 const map = room.draws[index];
                 if (map.x != 0 or map.y != 0 or map.frames.len != 0 or map.prop != null or map.hidden_by != null or map.room_conditions != null)
@@ -444,12 +397,11 @@ pub const Package = struct {
             for (room.draws) |draw| {
                 if (draw.scenery_object) |object| {
                     const model = room.scenery_model orelse return error.InvalidFieldSceneryDraw;
-                    if (!std.mem.eql(u8, self.schema, scenery_draw_schema) or object >= model.objects.len or draw.prop != null) return error.InvalidFieldSceneryDraw;
+                    if (object >= model.objects.len or draw.prop != null) return error.InvalidFieldSceneryDraw;
                 }
-                if (draw.prop != null and !self.supportsProps()) return error.InvalidSceneryProp;
                 try validRect(draw.rect, 4096, 4096);
                 if (draw.room_conditions) |conditions| {
-                    if ((!std.mem.eql(u8, self.schema, scenery_conditions_schema) and !self.supportsProps()) or conditions.len > 16) return error.InvalidSceneryConditions;
+                    if (conditions.len > 16) return error.InvalidSceneryConditions;
                     for (conditions) |condition| if (!condition.valid()) return error.InvalidSceneryConditions;
                 }
                 if (draw.frames.len > 16) return error.InvalidClip;
@@ -476,7 +428,7 @@ pub const Package = struct {
                 for (npc.pages) |page| try validText(page, 4096);
                 if (validation.containsId(Npc, room.npcs[0..j], npc.id)) return error.DuplicateId;
             }
-            if (room.events.len > 32 or (legacy and room.events.len != 0)) return error.InvalidEvent;
+            if (room.events.len > 32) return error.InvalidEvent;
             for (room.events, 0..) |event, j| {
                 try validText(event.id, 64);
                 try validText(event.name, 64);
@@ -501,22 +453,17 @@ pub const Package = struct {
         for (self.rooms) |room| for (room.exits) |exit| {
             try validRect(.{ .x = exit.x, .y = exit.y, .w = exit.w, .h = exit.h }, room.width, room.height);
             const target = self.roomIndex(exit.room) orelse return error.UnknownRoom;
-            if (exit.world_exit and (!self.supportsWorldExits() or std.mem.eql(u8, room.id, exit.room))) return error.InvalidWorldExit;
-            if (exit.arrival_facing != null and !self.supportsArrivalFacing()) return error.InvalidExitArrivalFacing;
+            if (exit.world_exit and std.mem.eql(u8, room.id, exit.room)) return error.InvalidWorldExit;
             if (!self.rooms[target].contains(exit.spawn_x, exit.spawn_y) or
                 (!self.rooms[target].canStand(exit.spawn_x, exit.spawn_y) and !exit.source_arrival)) return error.InvalidSpawn;
-            if (exit.source_arrival and !with_world_entries) return error.InvalidSpawn;
             if (exit.world_entry) |id| {
-                if (!with_world_entries) return error.InvalidWorldEntry;
                 const entry = self.world_entries[self.worldEntryIndex(id) orelse return error.InvalidWorldEntry];
                 if (!std.mem.eql(u8, entry.world_room, room.id) or !std.mem.eql(u8, entry.area, self.rooms[target].source_area orelse "")) return error.InvalidWorldEntry;
             }
             if (exit.conditions) |conditions| {
-                if (!self.supportsStoryExits()) return error.InvalidExitConditions;
                 for (conditions) |condition| if (condition.flag.scenarioIndex() == null) return error.InvalidExitConditions;
             }
             if (exit.room_conditions) |conditions| {
-                if (!self.supportsRoomConditions()) return error.InvalidExitRoomConditions;
                 for (conditions) |condition| if (!condition.valid()) return error.InvalidExitRoomConditions;
             }
         };

@@ -113,7 +113,7 @@ test "journey bundle preserves filename and original read and parse errors" {
     try std.testing.expectError(error.FileNotFound, content.Bundle.load(std.testing.allocator, io, missing.dir, &diagnostic));
     try std.testing.expectEqualStrings("room.zon", diagnostic.path);
     try std.testing.expectEqual(error.FileNotFound, diagnostic.cause.?);
-    try missing.dir.writeFile(io, .{ .sub_path = "room.zon", .data = @embedFile("fixtures/journey_room.zon") });
+    try missing.dir.writeFile(io, .{ .sub_path = "room.zon", .data = try canonical.episodeRoom() });
     try missing.dir.createDir(io, "battle", .default_dir);
     try std.testing.expectError(error.FileNotFound, content.Bundle.load(std.testing.allocator, io, missing.dir, &diagnostic));
     try std.testing.expectEqualStrings("battle/trial.zon", diagnostic.path);
@@ -149,9 +149,10 @@ test "native journey checks the battle reference and reports the packaged filena
     var temp = std.testing.tmpDir(.{});
     defer temp.cleanup();
     try temp.dir.createDir(io, "battle", .default_dir);
-    try temp.dir.writeFile(io, .{ .sub_path = "room.zon", .data = @embedFile("fixtures/journey_room.zon") });
+    try temp.dir.writeFile(io, .{ .sub_path = "room.zon", .data = try canonical.episodeRoom() });
     try temp.dir.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = @embedFile("fixtures/journey_battle.zon") });
-    var data = try zon.parseFromSliceLeaky(journey.Data, a, @embedFile("fixtures/journey.zon"), .{});
+    var data = try zon.parseFromSliceLeaky(journey.Data, a, try canonical.episodeJourney(), .{});
+    data.battle = "battle/trial.json";
     try temp.dir.writeFile(io, .{ .sub_path = "journey.zon", .data = try zon.stringifyAlloc(a, data) });
     var diagnostic: content.Diagnostic = .{};
     try std.testing.expectError(error.InvalidJourney, content.Bundle.loadNative(a, io, temp.dir, &diagnostic));
@@ -204,10 +205,9 @@ test "journey bundle preserves per-file limits and original validation errors" {
     const io = std.testing.io;
     try fixtures(io, temp.dir);
     var diagnostic: content.Diagnostic = .{};
-    const journey_valid = try std.mem.replaceOwned(u8, std.testing.allocator, @embedFile("fixtures/journey.zon"), "\"battle/trial.json\"", "\"battle/trial.zon\"");
-    defer std.testing.allocator.free(journey_valid);
+    const journey_valid = try canonical.episodeJourney();
     const cases = .{
-        .{ field.Package, "room.zon", field.Package.max_file_size, @as([]const u8, @embedFile("fixtures/journey_room.zon")), error.UnsupportedSchema },
+        .{ field.Package, "room.zon", field.Package.max_file_size, try canonical.episodeRoom(), error.UnsupportedSchema },
         .{ battle.Content, "battle/trial.zon", battle.Content.max_file_size, @as([]const u8, @embedFile("fixtures/journey_battle.zon")), error.UnsupportedBattleSchema },
         .{ journey.Data, "journey.zon", journey.Data.max_file_size, journey_valid, error.InvalidJourney },
     };
@@ -250,7 +250,7 @@ test "canonical Journey format requires spells, actors and field events" {
     });
     var diagnostic: content.Diagnostic = .{};
     const resources = .{
-        .{ "battle/spells.zon", @embedFile("fixtures/spell_scene_library.zon") },
+        .{ "battle/spells.zon", try canonical.read("battle/spells.zon") },
         .{ "battle/unites.zon", try canonical.read("battle/unites.zon") },
         .{ field_events_path, "" },
     };

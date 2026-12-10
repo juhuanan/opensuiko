@@ -2,7 +2,7 @@
     .schema = "suikoden-simulation-trace/2",
     .id = "script",
     .inputs = .{
-        .world_sha256 = "f4f2147d111b39732735509a86fc322effec4d8710d13d05273459c770fbeac5",
+        .world_sha256 = "c582d8f7d06e30f309f3f57a584b1931a3c52b9a80d391f597aa4acedf15d802",
         .replay_sha256 = "629139e3b537b3527c48570bcd6e2c6018755923511f66f1d6af745f25bced33",
         .seed = 1398098251,
     },
