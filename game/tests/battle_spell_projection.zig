@@ -113,7 +113,7 @@ test "native Drops geometry agrees with independently exported source vectors" {
     const Command = struct { index: usize, texture: ?u8, vertices: []const battle.drops.Point, depth: i32, intensity: u8 };
     const Case = struct { update: u16, camera: [12]i32, command_count: usize, commands: []const Command, wash: [3]u8 };
     const Vectors = struct { draws: [18]u15, caster: [3]i32, target: [3]i32, cases: []const Case };
-    const vectors = try @import("zon_load").document.parse(Vectors, allocator, @embedFile("fixtures/drops_geometry.zon"), .{});
+    const vectors = try @import("zon_load").document.parse(Vectors, allocator, @embedFile("fixtures/synthetic/drops_geometry.zon"), .{});
     defer vectors.deinit();
     const art = drops_art_fixture;
     try art.validate(128, 64);

@@ -546,7 +546,7 @@ test "Critical and ordinary B C hits retain source impact births damage and came
         camera: struct { updates: u16, target: struct { position: [3]i32, angles: [3]i32, c: [3]i32, d: [3]i32 } },
         cases: []const struct { region: []const u8, actor: usize, target: usize, critical: bool, spawns: []const struct { at: u16, animation: u8, position_q12: [3]i32, center: [2]i8 } },
     };
-    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_impact_vectors.zon"), .{ .ignore_unknown_fields = true });
+    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/synthetic/physical_impact_vectors.zon"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
     for ([_]h.WorldRegion{ .b, .c }) |region| {
@@ -638,7 +638,7 @@ test "Critical Double-Beat combinations keep both damage draws and bind the seco
     const packet = try h.fixtures.loadSpellScenes();
     defer packet.deinit();
     const Reference = struct { cases: []const struct { region: []const u8, actor: usize, target: usize, critical: bool, repeat_target: usize, repeat_focus_q12: [3]i32 } };
-    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_impact_vectors.zon"), .{ .ignore_unknown_fields = true });
+    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/synthetic/physical_impact_vectors.zon"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
     for ([_]h.WorldRegion{ .b, .c }) |region| {

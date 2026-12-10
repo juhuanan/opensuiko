@@ -126,7 +126,7 @@ const TrackCase = struct {
 };
 
 fn loadVectors() !@import("zon_load").Parsed(Vectors) {
-    return @import("zon_load").document.parse(Vectors, allocator, @embedFile("../fixtures/camera_vectors.zon"), .{ .ignore_unknown_fields = true });
+    return @import("zon_load").document.parse(Vectors, allocator, @embedFile("../fixtures/synthetic/camera_vectors.zon"), .{ .ignore_unknown_fields = true });
 }
 
 fn ownerName(owner: root.Owner) []const u8 {

@@ -651,7 +651,7 @@ test "Physical rune controller matches source clocks for all owner choices and t
         blocked_animation: ?u16 = null,
         blocked_at: ?u16 = null,
     } };
-    const reference = try @import("zon_load").document.parse(Reference, allocator, @embedFile("fixtures/physical_controller_vectors.zon"), .{ .ignore_unknown_fields = true });
+    const reference = try @import("zon_load").document.parse(Reference, allocator, @embedFile("fixtures/synthetic/physical_controller_vectors.zon"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     for (packet.techniques) |binding| for (binding.members) |owner_id| for ([_][]const u8{ "bonbon", "crow", "wild_boar", "red_soldier_ant", "killer_rabbit", "flying_squirrel", "beast_commander", "roc", "kobold_type_1", "kobold_type_2", "kobold_type_3", "strong_arm" }) |enemy_id| {
         const expected = for (reference.value.cases) |case| {

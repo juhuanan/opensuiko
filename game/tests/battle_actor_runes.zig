@@ -25,7 +25,7 @@ const PhysicalCallbackReference = struct {
 };
 
 fn physicalCallbackReference() !@import("zon_load").Parsed(PhysicalCallbackReference) {
-    return @import("zon_load").parseFromSlice(PhysicalCallbackReference, a, @embedFile("fixtures/physical_callback_vectors.zon"), .{ .ignore_unknown_fields = true });
+    return @import("zon_load").parseFromSlice(PhysicalCallbackReference, a, @embedFile("fixtures/synthetic/physical_callback_vectors.zon"), .{ .ignore_unknown_fields = true });
 }
 
 const DecoyObserver = struct {

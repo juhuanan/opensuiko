@@ -130,7 +130,7 @@ test "optional enemy attack poses must also fit the actual atlas" {
 test "projected leaps follow original party and enemy acceleration and fade cannot overflow" {
     const presentation = battle.presentation;
     const Row = struct { character: []const u8, source_offset: u32, start: presentation.Vec3, destination: presentation.Vec3, motion: presentation.Leap, samples: []const presentation.Vec3 };
-    const parsed = try @import("zon_load").parseFromSlice([]const Row, allocator, @embedFile("fixtures/battle_motion.zon"), .{});
+    const parsed = try @import("zon_load").parseFromSlice([]const Row, allocator, @embedFile("fixtures/synthetic/battle_motion.zon"), .{});
     defer parsed.deinit();
     for (parsed.value) |row| {
         for (row.samples, 0..) |sample, tick| {

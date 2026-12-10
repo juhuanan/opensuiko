@@ -110,7 +110,7 @@ test "Wild Arrow ordinary rotated nodes match independent raw descriptor project
     const Case = struct { camera: Camera, anchor: battle.presentation.ScreenPoint, sprite: battle.Pose, angles: [3]i16, vertices: [4][2]f32, depth: f32 };
     const Position = struct { local_x_q12: i32, anchor: [3]i32, roll: i16, world: [3]i32 };
     const Fixture = struct { schema: []const u8, cases: []const Case, positions: []const Position };
-    const fixture = try @import("zon_load").parseFromSlice(Fixture, allocator, @embedFile("fixtures/wild_arrow_projection.zon"), .{});
+    const fixture = try @import("zon_load").parseFromSlice(Fixture, allocator, @embedFile("fixtures/synthetic/wild_arrow_projection.zon"), .{});
     defer fixture.deinit();
     try std.testing.expectEqualStrings("suikoden-wild-arrow-projection/1", fixture.value.schema);
     for (fixture.value.positions) |case| try std.testing.expectEqualDeep(case.world, battle.layout.uniteFanPosition(case.local_x_q12, case.anchor, case.roll));
