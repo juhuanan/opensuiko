@@ -72,7 +72,7 @@ test "Warriors owners play the orbit reaction and source damage clock" {
         if (case == 0) {
             var refused = combat;
             var missing = packet;
-            missing.unite_reactions = effects.value.unite_reactions;
+            missing.unite_reactions = &.{};
             refused.spell_scenes = &missing;
             var refused_draws = draws;
             try std.testing.expectError(error.UnsupportedCoordinatorAction, refused.tickReplay(.{}, &refused_draws));
@@ -197,7 +197,7 @@ test "Couple owners play the source handoff palette cycle and target impact" {
             try std.testing.expectEqualDeep(combat.unite_vm, refused.unite_vm);
             try std.testing.expectEqual(draws.cursor, refused_draws.cursor);
             var missing_packet = packet;
-            missing_packet.unite_impacts = effects.value.unite_impacts;
+            missing_packet.unite_impacts = &.{};
             refused = combat;
             refused.spell_scenes = &missing_packet;
             refused_draws = draws;

@@ -66,7 +66,28 @@ pub fn loadBattle(comptime file: []const u8, allocator: std.mem.Allocator) !batt
 }
 
 pub fn loadCounter(comptime file: []const u8, allocator: std.mem.Allocator) !@typeInfo(@typeInfo(@TypeOf(battle.counter.load)).@"fn".return_type.?).error_union.payload {
-    return cachedLoad(battle.counter.load, "fixtures/" ++ file, allocator);
+    const Loader = struct {
+        fn load(a: std.mem.Allocator, raw: []const u8) !@typeInfo(@typeInfo(@TypeOf(battle.counter.load)).@"fn".return_type.?).error_union.payload {
+            const normalized = try canonical.normalizeSchemaPrefix(raw, "suikoden-actor-programs/", "13");
+            return battle.counter.load(a, normalized);
+        }
+    };
+    return cachedLoad(Loader.load, "fixtures/" ++ file, allocator);
+}
+
+pub fn loadPhysical(comptime file: []const u8, allocator: std.mem.Allocator) !@typeInfo(@typeInfo(@TypeOf(battle.physical.load)).@"fn".return_type.?).error_union.payload {
+    const Loader = struct {
+        fn load(a: std.mem.Allocator, raw: []const u8) !@typeInfo(@typeInfo(@TypeOf(battle.physical.load)).@"fn".return_type.?).error_union.payload {
+            const normalized = try canonical.normalizeSchemaPrefix(raw, "suikoden-actor-programs/", "13");
+            return battle.physical.load(a, normalized);
+        }
+    };
+    return cachedLoad(Loader.load, "fixtures/" ++ file, allocator);
+}
+
+pub fn loadPrograms(allocator: std.mem.Allocator, raw: []const u8) !@typeInfo(@typeInfo(@TypeOf(battle.actor_program.load)).@"fn".return_type.?).error_union.payload {
+    const normalized = try canonical.normalizeSchemaPrefix(raw, "suikoden-actor-programs/", "13");
+    return battle.actor_program.load(allocator, normalized);
 }
 
 pub fn loadWorldArt(comptime file: []const u8, allocator: std.mem.Allocator) !battle.world_art.ParsedData {
@@ -98,7 +119,7 @@ fn cachedCanonical(
 }
 
 pub fn loadSpellScenesAlloc(allocator: std.mem.Allocator) !battle.spell_scene.ParsedPacket {
-    return cachedLoad(battle.spell_scene.load, "fixtures/spell_scene_library.zon", allocator);
+    return cachedCanonical(battle.spell_scene.load, "battle/spells.zon", allocator);
 }
 
 pub fn loadSpellScenes() !battle.spell_scene.ParsedPacket {
@@ -156,16 +177,18 @@ const ParsedActors = @typeInfo(@typeInfo(@TypeOf(battle.actor_host.loadBundle)).
 pub fn loadBundle(comptime file: []const u8, allocator: std.mem.Allocator) !ParsedActors {
     const Loader = struct {
         fn load(a: std.mem.Allocator, raw: []const u8) !ParsedActors {
-            const normalized = try canonical.normalizeSchemaPrefix(raw, "suikoden-unite-actors/", "40");
-            return battle.actor_host.loadBundle(a, normalized);
+            const step1 = try canonical.normalizeSchemaPrefix(raw, "suikoden-unite-actors/", "40");
+            const step2 = try canonical.normalizeSchemaPrefix(step1, "suikoden-actor-programs/", "13");
+            return battle.actor_host.loadBundle(a, step2);
         }
     };
     return cachedLoad(Loader.load, "fixtures/" ++ file, allocator);
 }
 
 pub fn loadBundleFresh(comptime file: []const u8, allocator: std.mem.Allocator) !ParsedActors {
-    const normalized = try canonical.normalizeSchemaPrefix(@embedFile("fixtures/" ++ file), "suikoden-unite-actors/", "40");
-    return battle.actor_host.loadBundle(allocator, normalized);
+    const step1 = try canonical.normalizeSchemaPrefix(@embedFile("fixtures/" ++ file), "suikoden-unite-actors/", "40");
+    const step2 = try canonical.normalizeSchemaPrefix(step1, "suikoden-actor-programs/", "13");
+    return battle.actor_host.loadBundle(allocator, step2);
 }
 
 pub fn loadUnitesActorsAlloc(allocator: std.mem.Allocator) !ParsedActors {
@@ -399,13 +422,14 @@ pub const JourneyBattle = struct {
     }
 
     fn loadPackets(allocator: std.mem.Allocator, comptime content_file: []const u8, comptime actor_file: []const u8, comptime scene_file: []const u8) !JourneyBattle {
+        _ = scene_file;
         const content = try loadBattle(content_file, allocator);
         errdefer content.deinit();
         const items = try cachedItems(allocator);
         errdefer items.deinit();
         const actors = try loadBundle(actor_file, allocator);
         errdefer actors.deinit();
-        return .{ .content = content, .items = items, .actors = actors, .scenes = try cachedLoad(battle.spell_scene.load, "fixtures/" ++ scene_file, allocator) };
+        return .{ .content = content, .items = items, .actors = actors, .scenes = try loadSpellScenesAlloc(allocator) };
     }
 
     pub fn start(self: *const JourneyBattle, content: battle.Content, members: *[6]battle.Member, seed: u64) !battle.State {
@@ -448,13 +472,14 @@ pub const ActorFixture = struct {
         comptime actor_file: []const u8,
         comptime scene_file: []const u8,
     ) !ActorFixture {
+        _ = scene_file;
         const content = try loadBattle(content_file, allocator);
         errdefer content.deinit();
         const items = try cachedItems(allocator);
         errdefer items.deinit();
         const actors = try loadBundle(actor_file, allocator);
         errdefer actors.deinit();
-        return .{ .content = content, .items = items, .actors = actors, .scenes = try cachedLoad(battle.spell_scene.load, "fixtures/" ++ scene_file, allocator) };
+        return .{ .content = content, .items = items, .actors = actors, .scenes = try loadSpellScenesAlloc(allocator) };
     }
 
     pub fn start(self: *const ActorFixture, content: battle.Content, members: *[6]battle.Member, seed: u64) !battle.State {

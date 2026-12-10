@@ -33,7 +33,9 @@ test "exported actor recovery programs use party Turtle gates draws and retained
     const Fixture = struct { programs: vm.Packet, animations: host.Resources };
     const scripts = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
     defer scripts.deinit();
-    try scripts.value.programs.validate();
+    var status_programs = scripts.value.programs;
+    status_programs.schema = vm.Packet.current_schema;
+    try status_programs.validate();
     const content = try @import("battle_fixtures.zig").loadBattle("journey_battle.zon", a);
     defer content.deinit();
     const items = try Field.items.load(a, Field.items.zon);

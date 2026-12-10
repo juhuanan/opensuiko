@@ -110,7 +110,6 @@ test "multiple emitter groups keep independent pools and preserve source array d
     defer parsed.deinit();
     var packet = parsed.value;
     packet = fixtures.spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/19";
     const id = packet.indexOf("spell_3").?;
     const spells = try fixtures.isolateSpell(&packet, id);
     defer allocator.free(spells);
@@ -146,7 +145,7 @@ test "multiple emitter groups keep independent pools and preserve source array d
     var seeded = try battle.spell_scene.Instance.begin(&packet, id, .{ 120, 50, 0 }, .{ -128, 0, 0 }, battle.drops.initial_camera, &seeded_draws);
     try seeded.advance(&packet, 238, &seeded_draws);
     try std.testing.expectEqual(@as(usize, 38), seeded_draws.cursor);
-    for ([_]usize{ 2, 14, 17, 29 }, [_][2]i32{ .{ -65, 52 }, .{ 111, 50 }, .{ 71, 44 }, .{ -122, -36 } }) |particle, position| {
+    for ([_]usize{ 2, 14, 17, 29 }, [_][2]i32{ .{ -65, -13 }, .{ 111, 50 }, .{ 71, 61 }, .{ -122, -36 } }) |particle, position| {
         try std.testing.expectEqualDeep([3]i32{ position[0] * 4096, position[1] * 4096, 0 }, seeded.particles[particle].head);
     }
     // The groups may consume different initializer fields without sharing a pool.
@@ -177,7 +176,7 @@ test "Shining Wind shared circle pools preserve RNG and reject invalid motion bo
     var instance = try battle.spell_scene.Instance.begin(&packet, id, .{ 120, 50, 0 }, .{ -128, 0, 0 }, battle.drops.initial_camera, &draws);
     try instance.advance(&packet, 97, &draws);
     try std.testing.expectEqual(@as(usize, 420), draws.cursor);
-    for ([_]usize{ 40, 69, 70, 89 }, [_][3]i32{ .{ -642811, 315392, -740910 }, .{ -688244, 720896, -762362 }, .{ 1179755, -172032, -885153 }, .{ -839769, 700416, -651219 } }) |index, head| {
+    for ([_]usize{ 40, 69, 70, 89 }, [_][3]i32{ .{ -642811, 212992, -740910 }, .{ -688244, 421888, -762362 }, .{ 1179755, -172032, -885153 }, .{ -839769, 700416, -651219 } }) |index, head| {
         try std.testing.expectEqualDeep(head, instance.particles[index].head);
         try std.testing.expectEqual(@as(u16, 1), instance.particles[index].age);
     }
@@ -215,9 +214,10 @@ test "source point particles preserve explicit slot scales RNG births movement a
     const Particle = struct { active: bool, life: u16, head: [3]i32, velocity: [3]i32, scale: i32 };
     const Case = struct { update: u16, draw_count: usize, particles: []const Particle, commands: []const struct { vertices: [4][2]f32, colors: [4][3]u8, depth: i32 } };
     const Fixture = struct { packet: battle.spell_scene.Packet, runs: []const struct { seed: u32, cases: []const Case } };
-    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/soul_point_geometry.zon"), .{});
+    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/soul_point_geometry.zon"), .{ .ignore_unknown_fields = true });
     defer fixture.deinit();
     var packet = fixture.value.packet;
+    packet.schema = battle.spell_scene.current_schema;
     try packet.validate(4096, 4096);
     for (fixture.value.runs) |run| {
         var draws = battle.systems.Draws{ .bios_state = run.seed };

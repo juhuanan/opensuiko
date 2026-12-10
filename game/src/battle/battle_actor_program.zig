@@ -67,14 +67,10 @@ pub const Packet = struct {
         }
     };
 
+    pub const current_schema = "suikoden-actor-programs/13";
+
     pub fn validateIndex(self: Packet) !Index {
-        const thirteenth = std.mem.eql(u8, self.schema, "suikoden-actor-programs/13");
-        const twelfth = std.mem.eql(u8, self.schema, "suikoden-actor-programs/12") or thirteenth;
-        const eleventh = twelfth or std.mem.eql(u8, self.schema, "suikoden-actor-programs/11");
-        const tenth = eleventh or std.mem.eql(u8, self.schema, "suikoden-actor-programs/10");
-        const ninth = tenth or std.mem.eql(u8, self.schema, "suikoden-actor-programs/9");
-        const eighth = ninth or std.mem.eql(u8, self.schema, "suikoden-actor-programs/8");
-        if ((!eighth and !std.mem.eql(u8, self.schema, "suikoden-actor-programs/7")) or self.programs.len == 0 or self.programs.len > 4096) return error.InvalidActorPrograms;
+        if (!std.mem.eql(u8, self.schema, current_schema) or self.programs.len == 0 or self.programs.len > 4096) return error.InvalidActorPrograms;
         var index: Index = .{};
         for (self.programs, 0..) |program, i| {
             if (program.id.len == 0 or program.id.len > 128 or program.instructions.len == 0 or program.instructions.len > 512 or program.instructions[program.instructions.len - 1] != .halt) return error.InvalidActorPrograms;
@@ -92,12 +88,10 @@ pub const Packet = struct {
             for (program.instructions, 0..) |instruction, idx| switch (instruction) {
                 .halt => if (idx + 1 != program.instructions.len) return error.InvalidActorPrograms,
                 .delay => |updates| if (updates > 32767) return error.InvalidActorPrograms,
-                .wait => |condition| if (condition == .highlight_clear and (!eighth or condition.highlight_clear.bits > 255)) return error.InvalidActorPrograms,
+                .wait => |condition| if (condition == .highlight_clear and condition.highlight_clear.bits > 255) return error.InvalidActorPrograms,
                 .command => |command| switch (command) {
-                    .color => if (!twelfth) return error.InvalidActorPrograms,
-                    .hold_coordinator_dispatch, .tail_return => if (!thirteenth) return error.InvalidActorPrograms,
-                    .status => |attempt| if (!tenth or attempt.threshold_percent > 100 or (!eleventh and (attempt.kind == .balloon or attempt.kind == .sleep))) return error.InvalidActorPrograms,
-                    .resume_motion => if (!ninth) return error.InvalidActorPrograms,
+                    .color, .hold_coordinator_dispatch, .tail_return, .resume_motion => {},
+                    .status => |attempt| if (attempt.threshold_percent > 100) return error.InvalidActorPrograms,
                     .motion => |motion| if (motion.updates < (if (motion.kind != .jump) @as(u16, 1) else 2) or motion.updates > 1000 or (motion.kind == .snap and motion.updates != 1)) return error.InvalidActorPrograms,
                     .camera => |camera| if (camera.updates == 0 or camera.updates > 1000) return error.InvalidActorPrograms,
                     .recovery => |boundaries| if (boundaries == 0) return error.InvalidActorPrograms,

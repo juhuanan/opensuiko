@@ -289,7 +289,7 @@ test "C archer shared actor timeline agrees with retained source boundaries" {
     const Rows = struct { rows: []const struct { visuals: []const Visual, projectiles: []const Projectile } };
     const visuals = try @import("zon_load").document.parse(Rows, allocator, @embedFile("fixtures/world_c_archer_two_round_visual.zon"), .{ .ignore_unknown_fields = true });
     defer visuals.deinit();
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
+    const parsed = try battle_fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     for ([_]struct { id: []const u8, kind: counter.Kind, release: usize }{

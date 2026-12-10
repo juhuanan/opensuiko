@@ -105,7 +105,7 @@ test "Unite recipient recoil preserves Q12 residue fixed-white poses and home re
     defer parsed.deinit();
     const packet = parsed.value;
     try packet.validate(4096, 4096);
-    try std.testing.expectEqual(@as(usize, 38), packet.unite_reactions.len);
+    try std.testing.expectEqual(@as(usize, 42), packet.unite_reactions.len);
     var blocked: usize = 0;
     for (packet.unite_reactions) |reaction| if (reaction.blocker != null) {
         blocked += 1;
@@ -283,6 +283,8 @@ test "Ninja recipient schema validates absolute motion flip pulses and legacy se
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
     reactions[0] = parsed.value.unite_reactions[0];
     packet.schema = "suikoden-spell-scenes/33";
+    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+    packet.schema = parsed.value.schema;
     try packet.validate(4096, 4096);
 }
 

@@ -173,7 +173,7 @@ test "actor child slots retry once free dispatch immediately and release after t
         .{ .command = .{ .child = .{ .program = "child", .resource = "actor", .animation = 1, .owner = .owner, .home = .parent_owner, .draw_record = true, .offset = .{ -2, 3, -4 } } } },
         .{ .halt = {} },
     };
-    const library = host.Library{ .programs = .{ .schema = "suikoden-actor-programs/7", .programs = &.{ .{ .id = "parent", .instructions = &parent_code }, .{ .id = "child", .instructions = &child_code } } }, .resources = .{ .schema = "suikoden-actor-animations/1", .resources = &.{resource} } };
+    const library = host.Library{ .programs = .{ .schema = vm.Packet.current_schema, .programs = &.{ .{ .id = "parent", .instructions = &parent_code }, .{ .id = "child", .instructions = &child_code } } }, .resources = .{ .schema = "suikoden-actor-animations/1", .resources = &.{resource} } };
     try library.programs.validate();
     var actors = [_]host.Actor{ try host.Actor.init(resource, .{ 10 * 4096, 20 * 4096, 30 * 4096 }), try host.Actor.init(resource, .{ 100 * 4096, 200 * 4096, 300 * 4096 }) };
     var pool = [_]?host.Actor{ try host.Actor.init(resource, .{ 0, 0, 0 }), try host.Actor.init(resource, .{ 0, 0, 0 }) };

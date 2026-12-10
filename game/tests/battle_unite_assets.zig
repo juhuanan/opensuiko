@@ -198,6 +198,8 @@ test "Beauty recipient colors and terminal sleep require schema36 and preserve o
     reaction.colors = &.{};
     reaction.status_attempts = &.{};
     packet.schema = "suikoden-spell-scenes/35";
+    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+    packet.schema = parsed.value.schema;
     packet.unite_scenes = &.{};
     try packet.validate(4096, 4096);
 }
@@ -253,6 +255,8 @@ test "Unite recipient signals require schema38 and validate terminal ordered eve
     reaction.blocker = null;
     reaction.signals = &.{};
     packet.schema = "suikoden-spell-scenes/37";
+    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+    packet.schema = parsed.value.schema;
     try packet.validate(4096, 4096);
 }
 

@@ -638,23 +638,9 @@ pub fn animationResource(
 
 /// Port of `export_unite_programs.program_schema`.
 pub fn programSchema(allocator: std.mem.Allocator, programs: []const Program, legacy: u32) ![]const u8 {
-    var version = legacy;
-    for (programs) |prog| {
-        for (prog.instructions) |ins| {
-            if (ins != .command) continue;
-            switch (ins.command) {
-                .hold_coordinator_dispatch, .tail_return => version = @max(version, 13),
-                .color => version = @max(version, 12),
-                .resume_motion => version = @max(version, 9),
-                .status => |st| {
-                    const req: u32 = if (st.kind == .balloon or st.kind == .sleep) 11 else 10;
-                    version = @max(version, req);
-                },
-                else => {},
-            }
-        }
-    }
-    return std.fmt.allocPrint(allocator, "suikoden-actor-programs/{d}", .{version});
+    _ = programs;
+    _ = legacy;
+    return allocator.dupe(u8, "suikoden-actor-programs/13");
 }
 
 pub const ActorLibrary = struct {

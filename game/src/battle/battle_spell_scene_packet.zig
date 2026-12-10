@@ -10,18 +10,7 @@ const UniteImpact = types.UniteImpact;
 const UniteReaction = types.UniteReaction;
 const Spell = types.Spell;
 
-pub const schema_prefix = "suikoden-spell-scenes/";
-pub const current_schema_version: u8 = 53;
-
-pub fn parseSchemaVersion(schema: []const u8) ?u8 {
-    if (!std.mem.startsWith(u8, schema, schema_prefix)) return null;
-    const digits = schema[schema_prefix.len..];
-    if (digits.len == 0 or digits.len > 2 or digits[0] == '0') return null;
-    for (digits) |byte| if (!std.ascii.isDigit(byte)) return null;
-    const version = std.fmt.parseInt(u8, digits, 10) catch return null;
-    if (version == 0 or version > current_schema_version) return null;
-    return version;
-}
+pub const current_schema = "suikoden-spell-scenes/53";
 
 pub const Packet = struct {
     schema: []const u8,
@@ -226,7 +215,7 @@ pub const Packet = struct {
         }
     }
 
-    fn validateEmitters(version: u8, program: types.Program, capacity: *usize) !void {
+    fn validateEmitters(program: types.Program, capacity: *usize) !void {
         for (0..program.emitterCount()) |emitter_index| {
             const emitter = program.emitterAt(emitter_index).*;
             if (emitter.kind == .inward_points) {
@@ -278,8 +267,7 @@ pub const Packet = struct {
                 else => 128,
             };
             if (emitter.start >= emitter.stop or emitter.stop >= program.duration or emitter.count > max_count or radius < 2 or radius > max_radius) return error.InvalidSpellScenes;
-            const root_count = if (version < 53) radius * radius + 1 else 0;
-            if (emitter.roots.len != root_count) return error.InvalidSpellScenes;
+            if (emitter.roots.len != 0 and emitter.roots.len != radius * radius + 1) return error.InvalidSpellScenes;
             for (emitter.roots, 0..) |r, n| if (@as(usize, r) * r > n or (n > 0 and r == 0)) return error.InvalidSpellScenes;
 
             if (emitter.kind == .bouncing_sprites) {
@@ -349,7 +337,7 @@ pub const Packet = struct {
     }
 
     pub fn validate(self: Packet, width: i32, height: i32) !void {
-        const version = parseSchemaVersion(self.schema) orelse return error.InvalidSpellScenes;
+        if (!std.mem.eql(u8, self.schema, current_schema)) return error.InvalidSpellScenes;
         if (!std.mem.eql(u8, self.atlas, "spell_effects.png")) return error.InvalidSpellScenes;
         if (self.entries.len == 0 or self.entries.len > 4096 or self.pieces.len == 0 or self.pieces.len > 4096 or self.spells.len == 0 or self.spells.len > 33 or width <= 0 or height <= 0) return error.InvalidSpellScenes;
 
@@ -544,7 +532,7 @@ pub const Packet = struct {
                     capacity += 1;
                 }
                 try validateMeshes(program, &track_has_target_weight, &capacity);
-                try validateEmitters(version, program, &capacity);
+                try validateEmitters(program, &capacity);
                 if (program.screen_layers.len > 4) return error.InvalidSpellScenes;
                 for (program.screen_layers) |layer| {
                     if (layer.entries.len == 0 or layer.entries.len > 128 or layer.copies == 0 or layer.copies > 2 or layer.samples.len > program.duration + 1) return error.InvalidSpellScenes;

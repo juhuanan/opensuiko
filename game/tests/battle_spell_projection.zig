@@ -12,7 +12,6 @@ test "Flash source columns and screen wash render on their source clocks" {
     const source = try @import("zon_load").document.parse(battle.spell_scene.Program, allocator, @embedFile("fixtures/flash_scene_program.zon"), .{});
     defer source.deinit();
     var packet = fixtures.spellOnlyFixture(library.value);
-    packet.schema = "suikoden-spell-scenes/47";
     const meshes = try allocator.dupe(battle.spell_scene.Mesh, source.value.meshes);
     defer allocator.free(meshes);
     var program = source.value;
@@ -88,9 +87,10 @@ test "Hell pulse geometry preserves the source scale handoff across its complete
         scale_inputs: []const i32,
         cases: []const struct { update: u16, commands: []const struct { vertices: [4][2]f32, colors: [4][3]u8, depth: i32 } },
     };
-    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/hell_pulse_geometry.zon"), .{});
+    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/hell_pulse_geometry.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
-    const fixture = parsed.value;
+    var fixture = parsed.value;
+    fixture.packet.schema = battle.spell_scene.current_schema;
     try fixture.packet.validate(4096, 4096);
     try std.testing.expectEqual(@as(usize, 91), fixture.scale_inputs.len);
     var draws = battle.systems.Draws{ .values = &.{} };
@@ -208,9 +208,10 @@ test "imported Voice actor transforms retain fractional jump inputs, home and si
 test "sampled source columns match every Hell collapse boundary and reject invalid shapes" {
     const Case = struct { update: u16, commands: []const struct { vertices: [4][2]f32, colors: [4][3]u8, depth: i32 } };
     const Fixture = struct { packet: battle.spell_scene.Packet, cases: []const Case };
-    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/soul_column_geometry.zon"), .{});
+    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/soul_column_geometry.zon"), .{ .ignore_unknown_fields = true });
     defer fixture.deinit();
     var packet = fixture.value.packet;
+    packet.schema = battle.spell_scene.current_schema;
     try packet.validate(4096, 4096);
     var draws = battle.systems.Draws{ .values = &.{} };
     const instance = try battle.spell_scene.Instance.begin(&packet, 0, @splat(0), @splat(0), battle.drops.initial_camera, &draws);

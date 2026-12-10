@@ -166,16 +166,7 @@ test "Martial arts source actors recipient handoff and delayed HP run as one bat
     defer journey_actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
-    const Recipients = struct { programs: []const battle.spell_scene.UniteReaction };
-    const recipients = try @import("zon_load").parseFromSlice(Recipients, allocator, @embedFile("../fixtures/martial_recipients.zon"), .{ .ignore_unknown_fields = true });
-    defer recipients.deinit();
-    var packet = effects.value;
-    packet.schema = "suikoden-spell-scenes/49";
-    const reactions = try allocator.alloc(battle.spell_scene.UniteReaction, packet.unite_reactions.len + 2);
-    defer allocator.free(reactions);
-    @memcpy(reactions[0..packet.unite_reactions.len], packet.unite_reactions);
-    @memcpy(reactions[packet.unite_reactions.len..], recipients.value.programs);
-    packet.unite_reactions = reactions;
+    const packet = effects.value;
     const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     var encounters = [_]battle.Encounter{content.value.encounters[0]};
@@ -212,7 +203,10 @@ test "Martial arts source actors recipient handoff and delayed HP run as one bat
         if (scenario == 0) {
             var refused = combat;
             var missing = packet;
-            missing.unite_reactions = reactions[0 .. reactions.len - 1];
+            var filtered: std.ArrayList(battle.spell_scene.UniteReaction) = .empty;
+            defer filtered.deinit(allocator);
+            for (packet.unite_reactions) |r| if (r.record != 29) try filtered.append(allocator, r);
+            missing.unite_reactions = filtered.items;
             refused.spell_scenes = &missing;
             var refused_draws = draws;
             try std.testing.expectError(error.UnsupportedCoordinatorAction, refused.tickReplay(.{}, &refused_draws));
@@ -354,28 +348,7 @@ test "Beat battle host runs both recipient stages child and source damage throug
     defer journey_actors.deinit();
     const effects = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer effects.deinit();
-    const Recipients = struct { programs: []const battle.spell_scene.UniteReaction };
-    const recipients = try @import("zon_load").parseFromSlice(Recipients, allocator, @embedFile("../fixtures/beat_recipients.zon"), .{ .ignore_unknown_fields = true });
-    defer recipients.deinit();
-    const attachments = try @import("zon_load").parseFromSlice([]const struct { id: []const u8, offset: [2]i16 }, allocator, @embedFile("../fixtures/beat_attachments.zon"), .{});
-    defer attachments.deinit();
-    var packet = effects.value;
-    packet.schema = "suikoden-spell-scenes/50";
-    const poses = try allocator.dupe(battle.spell_scene.HurtPose, packet.hurt_poses);
-    defer allocator.free(poses);
-    for (poses) |*pose| for (attachments.value) |source| if (std.mem.eql(u8, pose.id, source.id)) {
-        pose.source_attachment = source.offset;
-    };
-    packet.hurt_poses = poses;
-    const reactions = try allocator.alloc(battle.spell_scene.UniteReaction, packet.unite_reactions.len + 1);
-    defer allocator.free(reactions);
-    var count: usize = 0;
-    for (packet.unite_reactions) |r| if (r.record != 27) {
-        reactions[count] = r;
-        count += 1;
-    };
-    @memcpy(reactions[count..], recipients.value.programs);
-    packet.unite_reactions = reactions;
+    const packet = effects.value;
     try packet.validate(4096, 4096);
     const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
@@ -406,12 +379,17 @@ test "Beat battle host runs both recipient stages child and source damage throug
         if (scenario == 0) for (0..2) |missing_field| {
             var refused = combat;
             var missing = packet;
-            const absent_poses = try allocator.dupe(battle.spell_scene.HurtPose, poses);
+            const absent_poses = try allocator.dupe(battle.spell_scene.HurtPose, packet.hurt_poses);
             defer allocator.free(absent_poses);
+            var filtered: std.ArrayList(battle.spell_scene.UniteReaction) = .empty;
+            defer filtered.deinit(allocator);
             if (missing_field == 0) {
                 for (absent_poses) |*pose| pose.source_attachment = null;
                 missing.hurt_poses = absent_poses;
-            } else missing.unite_reactions = reactions[0..count];
+            } else {
+                for (packet.unite_reactions) |r| if (r.record != 27) try filtered.append(allocator, r);
+                missing.unite_reactions = filtered.items;
+            }
             refused.spell_scenes = &missing;
             var refused_draws = draws;
             try std.testing.expectError(error.UnsupportedCoordinatorAction, refused.tickReplay(.{}, &refused_draws));

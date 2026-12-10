@@ -37,7 +37,7 @@ test "actor RGB is local to each newly allocated child node" {
     const resources = [_]host.Resource{resource};
     var actors = [_]host.Actor{try host.Actor.init(resource, .{ 0, 0, 0 })};
     var children: [1]?host.Actor = @splat(null);
-    var runtime = host.Runtime{ .actors = &actors, .auxiliary = &children, .library = .{ .programs = .{ .schema = "suikoden-actor-programs/12", .programs = &programs }, .resources = .{ .schema = "suikoden-actor-animations/1", .resources = &resources } } };
+    var runtime = host.Runtime{ .actors = &actors, .auxiliary = &children, .library = .{ .programs = .{ .schema = vm.Packet.current_schema, .programs = &programs }, .resources = .{ .schema = "suikoden-actor-animations/1", .resources = &resources } } };
     const code = [_]vm.Instruction{ .{ .command = .{ .color = .{ 255, 64, 64 } } }, .{ .command = .{ .child = .{ .program = "child", .resource = "actor", .animation = 0, .offset = .{ 0, 0, 0 } } } }, .{ .halt = {} } };
     try runtime.dispatch(0, null, .{ .id = "parent", .instructions = &code });
     try std.testing.expect(children[0].?.color == null);
@@ -103,7 +103,7 @@ test "actor palette cycle survives script halt and rejects missing or invalid co
     try std.testing.expectError(error.MissingPaletteCycleConfig, runtime.dispatch(0, null, .{ .id = "missing", .instructions = &missing }));
     const invalid = [_]vm.Instruction{ .{ .command = .{ .palette_cycle = .{ .variants = .{ 1, 2, 7 }, .updates = 1 } } }, .{ .halt = {} } };
     try std.testing.expectError(error.InvalidPaletteCycleConfig, runtime.dispatch(0, null, .{ .id = "invalid", .instructions = &invalid }));
-    try std.testing.expectError(error.InvalidActorPrograms, (vm.Packet{ .schema = "suikoden-actor-programs/7", .programs = &.{.{ .id = "invalid", .instructions = &invalid }} }).validate());
+    try std.testing.expectError(error.InvalidActorPrograms, (vm.Packet{ .schema = vm.Packet.current_schema, .programs = &.{.{ .id = "invalid", .instructions = &invalid }} }).validate());
     const code = [_]vm.Instruction{ .{ .command = .{ .palette_cycle = .{ .variants = .{ 1, 2, 3 }, .updates = 1 } } }, .{ .command = .{ .effect = .{ .id = "palette_cycle", .binding = .shared } } }, .{ .halt = {} } };
     try runtime.dispatch(0, null, .{ .id = "cycle", .instructions = &code });
     try std.testing.expect(actors[0].machine.?.halted);

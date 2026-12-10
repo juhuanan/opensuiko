@@ -12,9 +12,10 @@ test "Soul Eater initialized-state diagnostics compose through the shared player
         cases: []const struct { update: u16, draw_count: usize, commands: []const Command },
     };
     for ([_][]const u8{ @embedFile("fixtures/shadow_scene_diagnostic.zon"), @embedFile("fixtures/hell_scene_diagnostic.zon") }) |bytes| {
-        const parsed = try @import("zon_load").document.parse(Fixture, allocator, bytes, .{});
+        const parsed = try @import("zon_load").document.parse(Fixture, allocator, bytes, .{ .ignore_unknown_fields = true });
         defer parsed.deinit();
-        const fixture = parsed.value;
+        var fixture = parsed.value;
+        fixture.packet.schema = battle.spell_scene.current_schema;
         try std.testing.expectEqualStrings("diagnostic_not_qualified", fixture.status);
         try fixture.packet.validate(4096, 4096);
         var draws = battle.systems.Draws{ .bios_state = 17 };
@@ -194,7 +195,6 @@ test "shared background warp matches independent screen sampling and bounds impo
     spells[21].blocker = null;
     spells[21].program = .{ .group = true, .impact = 320, .duration = 322, .initial_draws = 0, .tracks = &.{&.{.{}}}, .objects = &.{}, .cameras = &.{}, .meshes = &.{}, .wash = &wash, .wash_blend = .subtractive, .background_warps = warps };
     packet = fixtures.spellOnlyFixture(packet);
-    packet.schema = "suikoden-spell-scenes/26";
     try packet.validate(4096, 4096);
     var draws = battle.systems.Draws{ .values = &.{} };
     const instance = try battle.spell_scene.Instance.begin(&packet, 21, .{ 120, 50, 0 }, .{ -128, 0, 0 }, battle.drops.initial_camera, &draws);

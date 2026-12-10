@@ -112,7 +112,6 @@ pub const Emitter = struct {
     stop: u16,
     count: u8,
     radius: u16,
-    /// Recorded particle extents for spell scene versions through 52.
     roots: []const u16 = &.{},
     color: [3]u8,
     pub fn particleExtent(self: *const Emitter, squared: i32) i32 {

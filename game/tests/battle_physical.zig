@@ -590,7 +590,7 @@ const Context = struct {
 };
 
 test "Physical rune packet validates all references and rejects changed rule and camera bindings" {
-    const parsed = try physical.load(allocator, @embedFile("fixtures/physical_actor_library.zon"));
+    const parsed = try battle_fixtures.loadPhysical("physical_actor_library.zon", allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     const bindings = try allocator.dupe(physical.Binding, packet.techniques);
@@ -610,7 +610,7 @@ test "Physical rune packet validates all references and rejects changed rule and
 }
 
 test "Physical rune Hate retries a full child pool and preserves independent damage acknowledgement" {
-    const parsed = try physical.load(allocator, @embedFile("fixtures/physical_actor_library.zon"));
+    const parsed = try battle_fixtures.loadPhysical("physical_actor_library.zon", allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     var actors = [_]host.Actor{ try host.Actor.init(packet.animations.find("ronnie").?, .{ 100, 200, 300 }), try host.Actor.init(packet.animations.find("bonbon").?, .{ 500, 600, 700 }) };
@@ -659,7 +659,7 @@ test "Physical rune Hate retries a full child pool and preserves independent dam
 }
 
 test "Physical rune controller matches source clocks for all owner choices and twelve actual enemy resources" {
-    const parsed = try physical.load(allocator, @embedFile("fixtures/physical_actor_library.zon"));
+    const parsed = try battle_fixtures.loadPhysical("physical_actor_library.zon", allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     const Reference = struct { cases: []const struct {

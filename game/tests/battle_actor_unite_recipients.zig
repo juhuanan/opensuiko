@@ -11,7 +11,7 @@ const Observer = support.Observer;
 
 test "Couple recipient palette and screen offsets match the shared actor interpreter" {
     const battle = @import("battle");
-    const parsed = try vm.load(a, @embedFile("fixtures/couple_recipient_program.zon"));
+    const parsed = try battle_fixtures.loadPrograms(a, @embedFile("fixtures/couple_recipient_program.zon"));
     defer parsed.deinit();
     const effects = try battle_fixtures.loadSpellScenesAlloc(a);
     defer effects.deinit();
@@ -78,7 +78,7 @@ test "Beat Lepant Family and Pirate recipient tracks match their actor programs 
         .{ .record = .pirate, .programs = @embedFile("fixtures/pirate_recipient_program.zon"), .names = &.{"pirate/recipient"} },
     };
     for (cases) |case| {
-        const source = try vm.load(a, case.programs);
+        const source = try battle_fixtures.loadPrograms(a, case.programs);
         defer source.deinit();
         for (case.names, case.first_variant..) |name, variant| {
             errdefer std.debug.print("recipient program {s}, variant {d}\n", .{ name, variant });

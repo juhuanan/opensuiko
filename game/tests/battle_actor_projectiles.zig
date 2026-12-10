@@ -100,7 +100,9 @@ test "Cleo and Ted ranged scripts spawn their source projectile and signal conta
     const Fixture = struct { programs: vm.Packet, animations: host.Resources };
     const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/party_ranged_actor_library.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
-    try parsed.value.programs.validate();
+    var ranged_programs = parsed.value.programs;
+    ranged_programs.schema = vm.Packet.current_schema;
+    try ranged_programs.validate();
     try parsed.value.animations.validate();
     for ([_]struct { name: []const u8, attack: []const u8, back: []const u8, born: usize, contact: usize, retired: usize, ready: usize }{
         .{ .name = "cleo", .attack = "ranged/cleo/attack", .back = "ranged/cleo/return", .born = 26, .contact = 40, .retired = 43, .ready = 92 },

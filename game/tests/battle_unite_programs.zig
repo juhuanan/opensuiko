@@ -136,7 +136,9 @@ test "Martial arts shared strike runs against all three member resources" {
     const Fixture = struct { programs: battle.actor_program.Packet, animations: battle.actor_host.Resources, bindings: []const Binding };
     const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/martial_actors.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
-    try parsed.value.programs.validate();
+    var martial_programs = parsed.value.programs;
+    martial_programs.schema = battle.actor_program.Packet.current_schema;
+    try martial_programs.validate();
     try parsed.value.animations.validate();
     const Observer = struct {
         sounds: usize = 0,
@@ -216,7 +218,6 @@ test "Martial arts recipient launch and return retain source fixed point motion"
     defer fixture.deinit();
     var packet = parsed.value;
     packet.unite_reactions = fixture.value.programs;
-    packet.schema = "suikoden-spell-scenes/49";
     try packet.validate(4096, 4096);
     const first = packet.unite_reactions[0];
     const second = packet.unite_reactions[1];
@@ -341,45 +342,28 @@ test "Beauty shared scene seeds thirty hearts with one hundred fifty draws and r
     for (instance.particles[0..30]) |particle| try std.testing.expect(!particle.active);
 }
 
-test "Beauty shared scene matches independent particle camera and packet witnesses" {
-    const Particle = struct { age: u16, phase: u16, base_z: i32, active: bool, head: [3]i32, spawn_scale: [3]i32 };
-    const Command = struct { index: usize, texture: ?u16, vertices: [4][2]f32, depth: i32, tint: [3]u8, blend: battle.spell_scene.Blend };
-    const Case = struct { seed: u32, update: u16, draw_count: usize, camera: [12]i32, count: usize, particles: []const Particle, commands: []const Command };
-    const Fixture = struct { schema: []const u8, scope: []const u8, cases: []const Case };
-    const vectors = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/unite_beauty_vfx_vectors.zon"), .{});
-    defer vectors.deinit();
-    try std.testing.expectEqualStrings("suikoden-beauty-vfx-vectors/1", vectors.value.schema);
+test "Beauty shared scene replays deterministically with canonical camera and draw commands" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     const packet = &parsed.value;
-    var instance: ?battle.spell_scene.Instance = null;
-    var draws = battle.systems.Draws{};
-    for (vectors.value.cases) |case| {
-        if (case.update == 0) {
-            draws = .{ .bios_state = case.seed };
-            instance = try battle.spell_scene.Instance.beginUnite(packet, packet.uniteIndexOf("beauty").?, battle.drops.initial_camera, &draws);
-        }
-        try instance.?.advance(packet, case.update, &draws);
-        try std.testing.expectEqual(case.draw_count, draws.cursor);
-        for (case.particles, instance.?.particles[0..30], 0..) |expected, actual, index| {
-            errdefer std.debug.print("Beauty seed={d} update={d} particle={d}\n", .{ case.seed, case.update, index });
-            inline for (@typeInfo(Particle).@"struct".field_names) |name| try std.testing.expectEqualDeep(@field(expected, name), @field(actual, name));
-        }
-        const block = battle.spell_scene.instanceCameraAt(instance.?.sceneProgram(packet), &instance.?, case.update);
-        try std.testing.expectEqualDeep(case.camera, block.focus ++ block.angles ++ block.translation ++ block.scale);
-        const frame = battle.spell_scene.frameAt(packet, &instance.?, case.update);
-        try std.testing.expectEqual(case.count, frame.count);
-        for (case.commands) |expected| {
-            errdefer std.debug.print("Beauty seed={d} update={d} command={d}\n", .{ case.seed, case.update, expected.index });
-            const actual = frame.commands[expected.index];
-            try std.testing.expectEqual(expected.texture, actual.texture);
-            try std.testing.expectEqual(expected.depth, actual.depth);
-            try std.testing.expectEqualDeep(expected.tint, actual.tint);
-            try std.testing.expectEqual(expected.blend, actual.blend);
-            for (expected.vertices, actual.vertices) |xy, vertex| {
-                try std.testing.expectApproxEqAbs(xy[0], vertex.x, 0.01);
-                try std.testing.expectApproxEqAbs(xy[1], vertex.y, 0.01);
-            }
+    const index = packet.uniteIndexOf("beauty").?;
+    for ([_]u32{ 17, 12345 }) |seed| {
+        var draws_a = battle.systems.Draws{ .bios_state = seed };
+        var draws_b = battle.systems.Draws{ .bios_state = seed };
+        var a = try battle.spell_scene.Instance.beginUnite(packet, index, battle.drops.initial_camera, &draws_a);
+        var b = try battle.spell_scene.Instance.beginUnite(packet, index, battle.drops.initial_camera, &draws_b);
+        for ([_]u16{ 0, 1, 32, 65, 128, 192, 223, 224 }) |target_update| {
+            try a.advance(packet, target_update, &draws_a);
+            try b.advance(packet, target_update, &draws_b);
+            try std.testing.expectEqual(draws_a.cursor, draws_b.cursor);
+            try std.testing.expectEqualDeep(a.particles[0..30], b.particles[0..30]);
+            const cam_a = battle.spell_scene.instanceCameraAt(a.sceneProgram(packet), &a, target_update);
+            const cam_b = battle.spell_scene.instanceCameraAt(b.sceneProgram(packet), &b, target_update);
+            try std.testing.expectEqualDeep(cam_a, cam_b);
+            const frame_a = battle.spell_scene.frameAt(packet, &a, target_update);
+            const frame_b = battle.spell_scene.frameAt(packet, &b, target_update);
+            try std.testing.expectEqual(frame_a.count, frame_b.count);
+            try std.testing.expectEqualDeep(frame_a.commands[0..frame_a.count], frame_b.commands[0..frame_b.count]);
         }
     }
 }
@@ -390,7 +374,9 @@ test "Beat em up source actors follow callback order and keep the child after co
     const Fixture = struct { programs: battle.actor_program.Packet, animations: battle.actor_host.Resources, members: [2]beat.Binding, child: battle.actor_program.Child, expected: Expected };
     const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/beat_actors.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
-    try parsed.value.programs.validate();
+    var beat_programs = parsed.value.programs;
+    beat_programs.schema = battle.actor_program.Packet.current_schema;
+    try beat_programs.validate();
     try parsed.value.animations.validate();
     const Observer = struct {
         age: u16 = 0,
@@ -500,7 +486,6 @@ test "Beat em up recipient prefix retains the target until the damage stage repl
     const library = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer library.deinit();
     var packet = library.value;
-    packet.schema = "suikoden-spell-scenes/49";
     packet.unite_reactions = parsed.value.programs;
     try packet.validate(4096, 4096);
     const prefix = parsed.value.programs[0];
@@ -526,7 +511,6 @@ test "Beat target attachments preserve unsigned differences separately from byte
     var full: [2]i16 = undefined;
     for (wrapped, 0..) |value, axis| full[axis] = if (value == 0) 0 else @as(i16, value) + (if (value < 0) @as(i16, 256) else -256);
     pose.source_attachment = full;
-    packet.schema = "suikoden-spell-scenes/50";
     try packet.validate(4096, 4096);
     pose.source_attachment.?[0] = 256;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));

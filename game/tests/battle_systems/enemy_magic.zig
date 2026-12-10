@@ -20,8 +20,9 @@ const Fixture = struct {
     }
 };
 fn fixture() !@import("zon_load").Parsed(Fixture) {
-    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("../fixtures/kobold_magic_scene.zon"), .{ .ignore_unknown_fields = true });
+    var parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("../fixtures/kobold_magic_scene.zon"), .{ .ignore_unknown_fields = true });
     errdefer parsed.deinit();
+    parsed.value.programs.schema = vm.Packet.current_schema;
     try parsed.value.programs.validate();
     try parsed.value.resource.validate();
     try parsed.value.binding().validate();

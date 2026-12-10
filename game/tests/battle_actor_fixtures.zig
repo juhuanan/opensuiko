@@ -29,7 +29,9 @@ pub fn physicalFixture() !@import("zon_load").Parsed(PhysicalFixture) {
     };
     if (State.cached == null) {
         const bytes = @embedFile("fixtures/physical_actor_library.zon");
-        State.cached = try @import("zon_load").document.parse(PhysicalFixture, std.heap.page_allocator, bytes, .{ .ignore_unknown_fields = true });
+        var parsed = try @import("zon_load").document.parse(PhysicalFixture, std.heap.page_allocator, bytes, .{ .ignore_unknown_fields = true });
+        parsed.value.programs.schema = vm.Packet.current_schema;
+        State.cached = parsed;
     }
     const arena = try a.create(std.heap.ArenaAllocator);
     arena.* = .init(a);

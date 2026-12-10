@@ -10,7 +10,9 @@ test "nine exported Unite child bindings spawn with their original animation own
     const Fixture = struct { programs: vm.Packet, animations: host.Resources };
     const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
     defer parsed.deinit();
-    try parsed.value.programs.validate();
+    var unite_programs = parsed.value.programs;
+    unite_programs.schema = vm.Packet.current_schema;
+    try unite_programs.validate();
     try parsed.value.animations.validate();
     var checked: usize = 0;
     for (parsed.value.programs.programs) |program| for (program.instructions) |instruction| {
@@ -61,7 +63,9 @@ test "exported Lepant palette cycle follows four-update phases and restores on m
     const Fixture = struct { programs: vm.Packet, animations: host.Resources };
     const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
     defer parsed.deinit();
-    try parsed.value.programs.validate();
+    var unite_programs = parsed.value.programs;
+    unite_programs.schema = vm.Packet.current_schema;
+    try unite_programs.validate();
     try parsed.value.animations.validate();
     const actor_resource = parsed.value.animations.find("lepant").?;
     var actors = [_]host.Actor{ try host.Actor.init(actor_resource, .{ 0, 0, 0 }), try host.Actor.init(actor_resource, .{ 100 * 4096, 20 * 4096, -30 * 4096 }) };

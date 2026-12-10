@@ -1,6 +1,5 @@
 const std = @import("std");
 const h = @import("battle_systems/helpers.zig");
-const scene_fixtures = @import("battle_systems/unite_scene_fixtures.zig");
 const battle_fixtures = @import("battle_fixtures.zig");
 const loadSpellScenes = battle_fixtures.loadSpellScenes;
 const allocator = h.allocator;
@@ -31,18 +30,10 @@ test "journey Trick members use source ranged art and projectiles on ordinary at
     defer effects.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const Impact = struct { clip: battle.spell_scene.UniteImpact, entries: []const battle.spell_scene.Entry };
-    const impact = try @import("zon_load").parseFromSlice(Impact, allocator, @embedFile("fixtures/trick_ranged_impact.zon"), .{});
-    defer impact.deinit();
-    const arena = effects.arena.allocator();
-    const frames = try arena.dupe(@TypeOf(impact.value.clip.frames[0]), impact.value.clip.frames);
-    for (frames) |*frame| frame.entry += @intCast(effects.value.entries.len);
-    var packet = try scene_fixtures.withArt(effects, .{ .schema = "suikoden-spell-scenes/48", .impact = .{ .id = 3, .frames = frames } });
-    packet.entries = try std.mem.concat(arena, battle.spell_scene.Entry, &.{ effects.value.entries, impact.value.entries });
     for ([_][]const u8{ "meg", "juppo" }) |identifier| {
         var view = content.value;
         view.initial_party = &.{ identifier, "hero", "gremio", "pahn", "viktor", "tai_ho" };
-        try expectRangedAttack(view, items.value, &library.value, &packet, battle.Content.uniteGraphic);
+        try expectRangedAttack(view, items.value, &library.value, &effects.value, battle.Content.uniteGraphic);
     }
 }
 

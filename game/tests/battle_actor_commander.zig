@@ -37,7 +37,8 @@ const CommanderObserver = struct {
 test "Commander source solo action uses the shared child signal and complete recipient lifecycle" {
     const parsed = try @import("zon_load").document.parse(CommanderSource, a, @embedFile("fixtures/enemy_order_source.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
-    const data = parsed.value;
+    var data = parsed.value;
+    data.programs.schema = vm.Packet.current_schema;
     try data.programs.validate();
     try data.animations.validate();
     var actors = [_]host.Actor{ try host.Actor.init(data.animations.find("hero").?, .{ 128 * 4096, 0, 0 }), try host.Actor.init(data.animations.find("beast_commander").?, .{ -128 * 4096, 0, 0 }) };
@@ -120,7 +121,8 @@ test "Commander source order emits one launch before owner release and validates
 test "Commander source zero through three ally orders share ordinary actors without the acknowledgement flag" {
     const parsed = try @import("zon_load").document.parse(CommanderSource, a, @embedFile("fixtures/enemy_order_source.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
-    const data = parsed.value;
+    var data = parsed.value;
+    data.programs.schema = vm.Packet.current_schema;
     const Counter = @import("battle").counter;
     const packet = Counter.Packet{ .schema = "suikoden-counter-actors/3", .programs = data.programs, .animations = data.animations, .defenders = data.ordered_ally.defenders, .enemies = data.ordered_ally.enemies, .parries = data.ordered_ally.parries, .melee = data.ordered_ally.melee };
     try packet.validate();
@@ -230,7 +232,9 @@ test "actor RGB executes the source Commander recipient with retained motion and
     const Source = struct { programs: vm.Packet, animations: host.Resources, clocks: struct { red: u16, restore: u16, status: u16, halt: u16 } };
     const source = try @import("zon_load").document.parse(Source, a, @embedFile("fixtures/actor_color_source.zon"), .{ .ignore_unknown_fields = true });
     defer source.deinit();
-    try source.value.programs.validate();
+    var color_programs = source.value.programs;
+    color_programs.schema = vm.Packet.current_schema;
+    try color_programs.validate();
     var actors = [_]host.Actor{ try host.Actor.init(source.value.animations.resources[0], .{ 0, 0, 0 }), try host.Actor.init(source.value.animations.resources[0], .{ -128 * 4096, 0, 0 }) };
     var observer: ColorObserver = .{};
     var runtime = host.Runtime{ .actors = &actors, .external = .{ .context = &observer, .command = ColorObserver.command } };

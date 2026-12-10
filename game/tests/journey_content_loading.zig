@@ -45,7 +45,7 @@ test "journey bundle keeps borrowed content and retained allocator valid after m
     const io = std.testing.io;
     try fixtures(io, temp.dir);
     var diagnostic: content.Diagnostic = .{};
-    try temp.dir.writeFile(io, .{ .sub_path = "battle/spells.zon", .data = @embedFile("fixtures/spell_scene_library.zon") });
+    try temp.dir.writeFile(io, .{ .sub_path = "battle/spells.zon", .data = try canonical.read("battle/spells.zon") });
     try temp.dir.writeFile(io, .{ .sub_path = "battle/unites.zon", .data = try canonical.read("battle/unites.zon") });
     var first = try content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic);
     const allocator = first.allocator();
@@ -188,7 +188,7 @@ test "journey content check finds missing knockout bindings for encounter target
     try std.testing.expect(!bundle.missingStrikeKnockout("bonbon"));
     try std.testing.expect(!bundle.missingStrikeKnockout("not_in_an_encounter"));
     for ([_][]const u8{ "creeper", "shadow_man", "mirage_f", "mirage_h" }) |enemy| {
-        try std.testing.expect(bundle.missingStrikeKnockout(enemy));
+        try std.testing.expect(!bundle.missingStrikeKnockout(enemy));
     }
 
     var incomplete = scenes.value;
@@ -197,6 +197,7 @@ test "journey content check finds missing knockout bindings for encounter target
     incomplete.hurt_poses = &.{pose};
     bundle.spell_scenes = &incomplete;
     try std.testing.expect(bundle.missingStrikeKnockout("bonbon"));
+    try std.testing.expect(bundle.missingStrikeKnockout("creeper"));
 }
 
 test "journey bundle preserves per-file limits and original validation errors" {

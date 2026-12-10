@@ -249,7 +249,7 @@ test "Ant coordinator retries rejected targets and rolls back an exhausted choic
 }
 
 test "Ant special actor bindings require their version and both programs" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
+    const parsed = try battle_fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer parsed.deinit();
     var packet = parsed.value;
     packet.schema = "suikoden-counter-actors/5";

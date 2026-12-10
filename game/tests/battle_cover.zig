@@ -26,7 +26,7 @@ const Sounds = struct {
 test "Cover lock wait reads owner highlight bits and keeps legacy programs strict" {
     const code = [_]vm.Instruction{ .{ .wait = .{ .highlight_clear = .{ .target = .owner, .bits = 9 } } }, .{ .halt = {} } };
     const program = vm.Program{ .id = "wait", .instructions = &code };
-    const packet = vm.Packet{ .schema = "suikoden-actor-programs/8", .programs = &.{program} };
+    const packet = vm.Packet{ .schema = vm.Packet.current_schema, .programs = &.{program} };
     try packet.validate();
     var invalid = packet;
     invalid.schema = "suikoden-actor-programs/7";

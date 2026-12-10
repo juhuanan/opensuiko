@@ -29,7 +29,7 @@ const Context = struct {
 };
 
 test "Strong Arm source solo and cooperative branches complete for all 78 targets and both ally orders" {
-    const parsed = try counter.load(allocator, @embedFile("fixtures/counter_actor_library.zon"));
+    const parsed = try @import("battle_fixtures.zig").loadCounter("counter_actor_library.zon", allocator);
     defer parsed.deinit();
     const packet = parsed.value;
     const binding = packet.cooperation.?;

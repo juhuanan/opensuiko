@@ -76,14 +76,12 @@ test "spell scene validator admits known ranged impact ids and rejects unknown o
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = parsed.value;
-    const impacts = try allocator.alloc(@TypeOf(packet.unite_impacts[0]), packet.unite_impacts.len + 1);
-    defer allocator.free(impacts);
-    @memcpy(impacts[0..packet.unite_impacts.len], packet.unite_impacts);
-    impacts[impacts.len - 1] = impacts[0];
-    impacts[impacts.len - 1].id = 3;
-    packet.unite_impacts = impacts;
+    packet.unite_reactions = &.{};
+    var impacts = [_]@TypeOf(packet.unite_impacts[0]){packet.unite_impacts[0]};
+    impacts[0].id = 3;
+    packet.unite_impacts = &impacts;
     try packet.validate(4096, 4096);
-    impacts[impacts.len - 1].id = 4;
+    impacts[0].id = 4;
     try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
 }
 
@@ -151,7 +149,23 @@ test "portable scene programs match independent Python geometry and BIOS draws" 
     defer vectors.deinit();
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
-    const packet = &parsed.value;
+    var psx_arena = std.heap.ArenaAllocator.init(allocator);
+    defer psx_arena.deinit();
+    const psx_alloc = psx_arena.allocator();
+    const psx_roots = try psx_alloc.alloc(u16, 300 * 300 + 1);
+    for (psx_roots, 0..) |*slot, n| slot.* = @intCast(battle.actor_host.ivy.rootQ12(@intCast(n)) >> 6);
+    var packet_copy = parsed.value;
+    const psx_spells = try psx_alloc.dupe(battle.spell_scene.Spell, packet_copy.spells);
+    for (psx_spells) |*spell| if (spell.program) |*program| {
+        if (program.emitter) |*emitter| emitter.roots = psx_roots[0 .. @as(usize, emitter.radius) * emitter.radius + 1];
+        if (program.emitters.len != 0) {
+            const copy = try psx_alloc.dupe(battle.spell_scene.Emitter, program.emitters);
+            for (copy) |*emitter| emitter.roots = psx_roots[0 .. @as(usize, emitter.radius) * emitter.radius + 1];
+            program.emitters = copy;
+        }
+    };
+    packet_copy.spells = psx_spells;
+    const packet = &packet_copy;
     var draws = battle.systems.Draws{ .bios_state = vectors.value.seed };
     var instance: ?battle.spell_scene.Instance = null;
     for (vectors.value.cases) |case| {
@@ -486,17 +500,14 @@ test "falling trail parser rejects out of range history pulse roles and unsafe f
     try packet.validate(4096, 4096);
 }
 
-test "spell schema 53 computes particle extents while older packets replay their tables" {
+test "spell schema 53 computes particle extents and rejects older or newer versions" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
     var packet = spellOnlyFixture(parsed.value);
     var spell = packet.spells[packet.indexOf("spell_1").?];
     packet.spells = (&spell)[0..1];
     const emitter = &spell.program.?.emitter.?;
-    try std.testing.expectEqual(@as(i32, 16), emitter.particleExtent(289));
-    packet.schema = "suikoden-spell-scenes/53";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-    emitter.roots = &.{};
+    try std.testing.expectEqualStrings(battle.spell_scene.current_schema, packet.schema);
     try packet.validate(4096, 4096);
     try std.testing.expectEqual(@as(i32, 0), emitter.particleExtent(0));
     try std.testing.expectEqual(@as(i32, 16), emitter.particleExtent(288));
@@ -507,17 +518,8 @@ test "spell schema 53 computes particle extents while older packets replay their
     try particle.circle(17, emitter, &draws);
     try std.testing.expectEqual([3]i32{ 0, -17 * 4096, 0 }, particle.head);
     try std.testing.expectEqual(@as(usize, 2), draws.cursor);
-    packet.schema = "suikoden-spell-scenes/52";
-    try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
-}
-
-test "battle.spell_scene.parseSchemaVersion parses v1..v53 and rejects invalid schemas" {
-    try std.testing.expectEqual(@as(?u8, 1), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/1"));
-    try std.testing.expectEqual(@as(?u8, 25), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/25"));
-    try std.testing.expectEqual(@as(?u8, 52), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/52"));
-    try std.testing.expectEqual(@as(?u8, 53), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/53"));
-    try std.testing.expectEqual(@as(?u8, null), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/0"));
-    try std.testing.expectEqual(@as(?u8, null), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/01"));
-    try std.testing.expectEqual(@as(?u8, null), battle.spell_scene.parseSchemaVersion("suikoden-spell-scenes/54"));
-    try std.testing.expectEqual(@as(?u8, null), battle.spell_scene.parseSchemaVersion("bad"));
+    for ([_][]const u8{ "suikoden-spell-scenes/1", "suikoden-spell-scenes/52", "suikoden-spell-scenes/54", "bad" }) |schema| {
+        packet.schema = schema;
+        try std.testing.expectError(error.InvalidSpellScenes, packet.validate(4096, 4096));
+    }
 }

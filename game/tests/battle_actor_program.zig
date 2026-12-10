@@ -1,17 +1,17 @@
 const std = @import("std");
 const vm = @import("battle").actor_program;
 
-test "actor RGB command requires version12 and rejects invalid serialized channels" {
+test "actor RGB command validates current schema and rejects invalid serialized channels" {
     const instructions = [_]vm.Instruction{ .{ .command = .{ .color = .{ 255, 64, 64 } } }, .{ .halt = {} } };
     const programs = [_]vm.Program{.{ .id = "rgb", .instructions = &instructions }};
-    var packet = vm.Packet{ .schema = "suikoden-actor-programs/12", .programs = &programs };
+    var packet = vm.Packet{ .schema = vm.Packet.current_schema, .programs = &programs };
     try packet.validate();
-    for ([_][]const u8{ "suikoden-actor-programs/7", "suikoden-actor-programs/8", "suikoden-actor-programs/9", "suikoden-actor-programs/10", "suikoden-actor-programs/11" }) |schema| {
+    for ([_][]const u8{ "suikoden-actor-programs/7", "suikoden-actor-programs/8", "suikoden-actor-programs/9", "suikoden-actor-programs/10", "suikoden-actor-programs/11", "suikoden-actor-programs/12" }) |schema| {
         packet.schema = schema;
         try std.testing.expectError(error.InvalidActorPrograms, packet.validate());
     }
     for ([_][]const u8{ "[256,0,0]", "[-1,0,0]", "[0,0]", "[0,0,0,0]" }) |channels| {
-        const bytes = try std.fmt.allocPrint(std.testing.allocator, "{{\"schema\":\"suikoden-actor-programs/12\",\"programs\":[{{\"id\":\"rgb\",\"instructions\":[{{\"command\":{{\"color\":{s}}}}},{{\"halt\":{{}}}}]}}]}}", .{channels});
+        const bytes = try std.fmt.allocPrint(std.testing.allocator, ".{{ .schema = \"{s}\", .programs = .{{ .{{ .id = \"rgb\", .instructions = .{{ .{{ .command = .{{ .color = {s} }} }}, .halt }} }} }} }}", .{ vm.Packet.current_schema, channels });
         defer std.testing.allocator.free(bytes);
         if (vm.load(std.testing.allocator, bytes)) |parsed| {
             parsed.deinit();
@@ -114,22 +114,22 @@ test "actor VM propagates unsupported host operations without skipping them" {
     try std.testing.expect(!machine.halted);
 }
 
-test "actor VM movement restart requires schema nine and preserves signed operands" {
-    const packet = try vm.load(std.testing.allocator, ".{ .schema = \"suikoden-actor-programs/9\", .programs = .{ .{ .id = \"restart\", .instructions = .{ .{ .command = .{ .resume_motion = -32768 } }, .halt } } } }");
+test "actor VM movement restart preserves signed operands and rejects older schemas" {
+    const packet = try vm.load(std.testing.allocator, ".{ .schema = \"suikoden-actor-programs/13\", .programs = .{ .{ .id = \"restart\", .instructions = .{ .{ .command = .{ .resume_motion = -32768 } }, .halt } } } }");
     defer packet.deinit();
     try std.testing.expectEqual(@as(i16, -32768), packet.value.programs[0].instructions[0].command.resume_motion);
     var legacy = packet.value;
-    for ([_][]const u8{ "suikoden-actor-programs/7", "suikoden-actor-programs/8" }) |schema| {
+    for ([_][]const u8{ "suikoden-actor-programs/7", "suikoden-actor-programs/8", "suikoden-actor-programs/9" }) |schema| {
         legacy.schema = schema;
         try std.testing.expectError(error.InvalidActorPrograms, legacy.validate());
     }
 }
 
 test "actor VM packet parser rejects missing children duplicate ids and unterminated code" {
-    const valid = try vm.load(std.testing.allocator, ".{ .schema = \"suikoden-actor-programs/7\", .programs = .{ .{ .id = \"one\", .instructions = .{ .{ .delay = 0 }, .halt } } } }");
+    const valid = try vm.load(std.testing.allocator, ".{ .schema = \"suikoden-actor-programs/13\", .programs = .{ .{ .id = \"one\", .instructions = .{ .{ .delay = 0 }, .halt } } } }");
     defer valid.deinit();
     var legacy = valid.value;
-    for ([_][]const u8{ "suikoden-actor-programs/1", "suikoden-actor-programs/2", "suikoden-actor-programs/3", "suikoden-actor-programs/4", "suikoden-actor-programs/5", "suikoden-actor-programs/6" }) |schema| {
+    for ([_][]const u8{ "suikoden-actor-programs/1", "suikoden-actor-programs/2", "suikoden-actor-programs/3", "suikoden-actor-programs/4", "suikoden-actor-programs/5", "suikoden-actor-programs/6", "suikoden-actor-programs/7" }) |schema| {
         legacy.schema = schema;
         try std.testing.expectError(error.InvalidActorPrograms, legacy.validate());
     }
@@ -141,39 +141,24 @@ test "actor VM packet parser rejects missing children duplicate ids and untermin
     try machine.update(host.host());
     try std.testing.expect(machine.halted);
     const code = [_]vm.Instruction{.{ .command = .{ .animation = 1 } }};
-    try std.testing.expectError(error.InvalidActorPrograms, (vm.Packet{ .schema = "suikoden-actor-programs/7", .programs = &.{.{ .id = "bad", .instructions = &code }} }).validate());
+    try std.testing.expectError(error.InvalidActorPrograms, (vm.Packet{ .schema = vm.Packet.current_schema, .programs = &.{.{ .id = "bad", .instructions = &code }} }).validate());
     const end = [_]vm.Instruction{.{ .halt = {} }};
-    try std.testing.expectError(error.InvalidActorPrograms, (vm.Packet{ .schema = "suikoden-actor-programs/7", .programs = &.{ .{ .id = "duplicate", .instructions = &end }, .{ .id = "duplicate", .instructions = &end } } }).validate());
+    try std.testing.expectError(error.InvalidActorPrograms, (vm.Packet{ .schema = vm.Packet.current_schema, .programs = &.{ .{ .id = "duplicate", .instructions = &end }, .{ .id = "duplicate", .instructions = &end } } }).validate());
     const child = [_]vm.Instruction{ .{ .command = .{ .child = .{ .program = "missing", .resource = "actor", .animation = 0, .offset = .{ 0, 0, 0 } } } }, .{ .halt = {} } };
-    try std.testing.expectError(error.MissingActorChildProgram, (vm.Packet{ .schema = "suikoden-actor-programs/7", .programs = &.{.{ .id = "parent", .instructions = &child }} }).validate());
+    try std.testing.expectError(error.MissingActorChildProgram, (vm.Packet{ .schema = vm.Packet.current_schema, .programs = &.{.{ .id = "parent", .instructions = &child }} }).validate());
 }
 
-test "actor status commands require schema ten and bounded thresholds" {
+test "actor status commands validate all kinds and bounded thresholds" {
     var code = [_]vm.Instruction{ .{ .command = .{ .status = .{ .kind = .poison, .threshold_percent = 20 } } }, .{ .halt = {} } };
     const programs = [_]vm.Program{.{ .id = "status", .instructions = &code }};
-    var packet = vm.Packet{ .schema = "suikoden-actor-programs/10", .programs = &programs };
-    try packet.validate();
-    for ([_][]const u8{ "suikoden-actor-programs/7", "suikoden-actor-programs/8", "suikoden-actor-programs/9" }) |schema| {
-        packet.schema = schema;
-        try std.testing.expectError(error.InvalidActorPrograms, packet.validate());
-    }
-    packet.schema = "suikoden-actor-programs/10";
-    code[0].command.status.threshold_percent = 101;
-    try std.testing.expectError(error.InvalidActorPrograms, packet.validate());
-}
-
-test "actor balloon and sleep require schema eleven while earlier status kinds retain schema ten" {
-    var code = [_]vm.Instruction{ .{ .command = .{ .status = .{ .kind = .balloon, .threshold_percent = 30 } } }, .{ .halt = {} } };
-    const programs = [_]vm.Program{.{ .id = "status", .instructions = &code }};
-    var packet = vm.Packet{ .schema = "suikoden-actor-programs/11", .programs = &programs };
-    for ([_]@FieldType(vm.Status, "kind"){ .balloon, .sleep }) |kind| {
+    var packet = vm.Packet{ .schema = vm.Packet.current_schema, .programs = &programs };
+    for ([_]@FieldType(vm.Status, "kind"){ .poison, .balloon, .sleep }) |kind| {
         code[0].command.status.kind = kind;
         try packet.validate();
-        packet.schema = "suikoden-actor-programs/10";
-        try std.testing.expectError(error.InvalidActorPrograms, packet.validate());
-        packet.schema = "suikoden-actor-programs/11";
     }
     packet.schema = "suikoden-actor-programs/10";
-    code[0].command.status.kind = .poison;
-    try packet.validate();
+    try std.testing.expectError(error.InvalidActorPrograms, packet.validate());
+    packet.schema = vm.Packet.current_schema;
+    code[0].command.status.threshold_percent = 101;
+    try std.testing.expectError(error.InvalidActorPrograms, packet.validate());
 }
