@@ -28,6 +28,7 @@ const saturn_mura = @import("saturn_mura.zig");
 const saturn_portraits = @import("saturn_portraits.zig");
 const saturn_release = @import("saturn_release.zig");
 const saturn_services = @import("saturn_services.zig");
+const saturn_sfx = @import("saturn_sfx.zig");
 const saturn_vdp2 = @import("saturn_vdp2.zig");
 const saturn_vfs = @import("saturn_vfs.zig");
 const saturn_war = @import("saturn_war.zig");
@@ -758,8 +759,12 @@ pub fn buildEnginePack(
     // 6. Engine-loadable Duel presentation (`duel/atlas.png` + `duel/presentation.zon`)
     const duel_res = try buildDuelPack(io, allocator, image, iso_entries, vfs, out_dir);
 
-    // 7. Engine-loadable Audio (`audio/dice.zon`, `audio/defeat.zon`, `audio/battle.zon` + proven BGM)
+    // 7. Engine-loadable Audio (`audio/dice.zon`, `audio/defeat.zon`, `audio/battle.zon` + proven BGM + SCSP SFX)
     const audio_cnt = try buildAudioPack(io, allocator, image, iso_entries, boot, release_name, boot_sha256, cue_text, out_dir);
+    try out_dir.createDirPath(io, "audio/sfx");
+    var sfx_dir = try out_dir.openDir(io, "audio/sfx", .{});
+    defer sfx_dir.close(io);
+    _ = try saturn_sfx.exportAll(io, allocator, image, iso_entries, boot, release_name, boot_sha256, sfx_dir);
 
     // 8. Standalone Saturn RPG Gameplay Data (`gameplay/{growth,exp_award,roster_templates,items,magic,weapons,names_jp,duels,war_rules,unites,encounters}.zon`)
     try out_dir.createDirPath(io, "gameplay");

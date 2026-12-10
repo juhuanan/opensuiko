@@ -35,6 +35,7 @@ test "standalone Sega Saturn package loads, validates every domain, and boots a 
     try std.testing.expect(pkg.world_formation_count >= 80);
     try std.testing.expect(pkg.service_call_count > 50);
     try std.testing.expect(pkg.bestiary_monster_count >= 150);
+    try std.testing.expect(pkg.sfx_waveform_count >= 240);
     try std.testing.expectEqual(@as(usize, 89), pkg.field_index.sub_areas.len);
     try std.testing.expectEqual(@as(usize, 1148), pkg.field_index.total_rooms);
     try std.testing.expect(pkg.battle_audio != null);
