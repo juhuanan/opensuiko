@@ -2,6 +2,7 @@
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const items = @import("items.zig");
+const ps1 = @import("ps1_release.zig");
 
 pub const base: u32 = 0x80010000;
 pub const selector_count = 9;
@@ -88,15 +89,29 @@ pub fn callTarget(raw: []const u8, at: usize) !u32 {
     return ((pc + 4) & 0xF0000000) | ((instruction & 0x03FFFFFF) << 2);
 }
 
+pub const MainImage = struct {
+    body: []const u8,
+    layout: ps1.MainLayout,
+};
+
+pub fn mainForLayout(io: std.Io, allocator: std.mem.Allocator, image: anytype) !MainImage {
+    const entries = try catalog.readCatalog(io, allocator, image);
+    const exe = try ps1.executables(io, allocator, image, entries);
+    const layout = try ps1.MainLayout.forRelease(exe.profile.id);
+    return .{ .body = exe.main.body, .layout = layout };
+}
+
 pub fn mainBody(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![]const u8 {
-    return (try catalog.readReferenceMain(io, allocator, image)).body;
+    return (try mainForLayout(io, allocator, image)).body;
 }
 
 pub fn load(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![selector_count]Overlay {
-    const main = try mainBody(io, allocator, image);
+    const main_info = try mainForLayout(io, allocator, image);
+    const main = main_info.body;
+    const table_va = main_info.layout.data(selector_table);
     var overlays: [selector_count]Overlay = undefined;
     for (pins, &overlays, 0..) |contract, *overlay, selector| {
-        const row = try read(u32, main, selector_table - items.main_base + selector * 4);
+        const row = try read(u32, main, table_va - items.main_base + selector * 4);
         const descriptor = try offsetOf(main, row, items.main_base);
         const size = try read(u32, main, descriptor);
         const lba = try read(u32, main, descriptor + 4);

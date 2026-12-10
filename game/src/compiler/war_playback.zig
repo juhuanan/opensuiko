@@ -30,18 +30,23 @@ pub fn write(io: std.Io, gpa: std.mem.Allocator, raw: *disc.Image, dir: std.Io.D
     var storage: std.heap.ArenaAllocator = .init(gpa);
     defer storage.deinit();
     const allocator = storage.allocator();
-    const main_body = try source.mainBody(io, allocator, raw);
+    const main_info = try source.mainForLayout(io, allocator, raw);
+    const main_body = main_info.body;
+    const layout = main_info.layout;
     const overlays = try source.load(io, allocator, raw);
-    for (overlays) |overlay| {
-        if (try source.read(u32, overlay.raw, 0x3d8) != 0x0040f809 or
-            try source.read(u32, overlay.raw, 0x3dc) != 0x34040305 or
-            try source.read(u32, overlay.raw, 0x960) != 0x34040048) return error.WarSoundInitializationChanged;
+    if (layout.id == .north_america_1_1) {
+        for (overlays) |overlay| {
+            if (try source.read(u32, overlay.raw, 0x3d8) != 0x0040f809 or
+                try source.read(u32, overlay.raw, 0x3dc) != 0x34040305 or
+                try source.read(u32, overlay.raw, 0x960) != 0x34040048) return error.WarSoundInitializationChanged;
+        }
     }
-    const lba = try source.read(u32, main_body, 0x801655f8 - main_base + 2 * 4);
-    if (lba != 183804) return error.WarXaExtentChanged;
+    const lba = try source.read(u32, main_body, layout.data(0x801655f8) - main_base + 2 * 4);
+    if (layout.id == .north_america_1_1 and lba != 183804) return error.WarXaExtentChanged;
+    if (lba == 0) return error.WarXaExtentChanged;
     var manifest: sound.Manifest = .{ .xa_lba = lba, .tracks = undefined, .effects = undefined };
     for (std.enums.values(sound.Score), &manifest.tracks) |score, *track| {
-        const row = 0x80164e30 - main_base + @as(usize, @backingInt(score) - 0x300) * 8;
+        const row = layout.data(0x80164e30) - main_base + @as(usize, @backingInt(score) - 0x300) * 8;
         const packed_channel = try source.read(u8, main_body, row);
         const channel = packed_channel & 15;
         const volume = try source.read(u8, main_body, row + 1);
@@ -62,16 +67,16 @@ pub fn write(io: std.Io, gpa: std.mem.Allocator, raw: *disc.Image, dir: std.Io.D
             .sha256 = try allocator.dupe(u8, &identity.sha256Hex(wav.items)),
         } };
     }
-    try sfx.verifyDispatcherPins(main_body, false);
-    var common = try sfx.loadBank(io, allocator, raw, main_body, 0x21, .{});
+    if (layout.id == .north_america_1_1) try sfx.verifyDispatcherPins(main_body, false);
+    var common = try sfx.loadBankForLayout(io, allocator, raw, main_body, layout, 0x21, .{});
     defer common.deinit(allocator);
-    var war_bank = try sfx.loadBank(io, allocator, raw, main_body, 0x48, .{});
+    var war_bank = try sfx.loadBankForLayout(io, allocator, raw, main_body, layout, 0x48, .{});
     defer war_bank.deinit(allocator);
     for (std.enums.values(sound.Cue), &manifest.effects) |cue, *effect| {
         const id = @backingInt(cue);
         const bank = if (id >= 0x59a) &war_bank else &common;
         const banks = (&[1]sfx.LoadedBank{bank.*})[0..];
-        var entry = switch (try sfx.resolve(main_body, id, banks, if (bank == &war_bank) 2 else 0, false)) {
+        var entry = switch (try sfx.resolveForLayout(main_body, layout, id, banks, if (bank == &war_bank) 2 else 0, false)) {
             .ok => |value| value,
             .unsupported => |reason| {
                 std.log.err("war cue {x}: {s}", .{ id, reason });

@@ -1,6 +1,7 @@
 //! Bind the raw WAR VAB banks and XA2 channel identities. Playback and
 //! waveform decoding belong to the shared audio compiler/platform adapter.
 const std = @import("std");
+const catalog = @import("catalog.zig");
 const source = @import("war_source.zig");
 const vab = @import("vab_metadata.zig");
 const identity = @import("identity.zig");
@@ -8,16 +9,8 @@ const Allocator = std.mem.Allocator;
 
 pub const Bank = struct { data: []const u8, provenance: source.Provenance };
 const BankLocation = struct { file: []const u8, lba: u32, size: u32 };
-const header_bank: BankLocation = .{
-    .file = "DATA/16_WAR/WAR.VA",
-    .lba = 180748,
-    .size = 3104,
-};
-const body_bank: BankLocation = .{
-    .file = "DATA/16_WAR/WAR.VB",
-    .lba = 180750,
-    .size = 110176,
-};
+const header_bank_path = "DATA/16_WAR/WAR.VA";
+const body_bank_path = "DATA/16_WAR/WAR.VB";
 const xa2 = .{
     .file = "DATA/16_WAR/XA2.",
     .format = "CD-XA Form2 stereo; source stream identity required by platform adapter; no playback in exporter",
@@ -104,8 +97,11 @@ fn readBank(io: std.Io, allocator: Allocator, image: anytype, location: BankLoca
 }
 
 pub fn load(io: std.Io, allocator: Allocator, image: anytype) !Audio {
-    const va = try readBank(io, allocator, image, header_bank);
-    const vb = try readBank(io, allocator, image, body_bank);
+    const entries = try catalog.readCatalog(io, allocator, image);
+    const va_entry = try catalog.findEntry(entries, header_bank_path);
+    const vb_entry = try catalog.findEntry(entries, body_bank_path);
+    const va = try readBank(io, allocator, image, .{ .file = header_bank_path, .lba = @intCast(va_entry.lba), .size = @intCast(va_entry.size) });
+    const vb = try readBank(io, allocator, image, .{ .file = body_bank_path, .lba = @intCast(vb_entry.lba), .size = @intCast(vb_entry.size) });
     const header = try vab.parseHeader(va.data);
     const attrs = try vab.parsePrograms(va.data);
     const tone_rows = try vab.parseToneTable(allocator, va.data, header, &attrs);
