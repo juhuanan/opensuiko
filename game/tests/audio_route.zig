@@ -329,3 +329,18 @@ test "PC-extracted field audio profile allows PC WAV rates while PS1 schemas sta
     packet.schema = "suikoden-field-audio/6";
     try std.testing.expectError(error.InvalidFieldAudio, packet.validate());
 }
+
+test "S2 music resolves source ID, never a convenient ordinal or room fallback" {
+    const bgm = route.RegionBgmContent{
+        .schema = "suikoden-region-bgm/1",
+        .tracks = &.{
+            .{ .id = "s2_bgm_2", .path = "bgm/b.wav", .sample_rate = 8000, .frames = 8000, .loop_start_frame = 0, .volume = 90 },
+            .{ .id = "s2_bgm_52", .path = "bgm/52.wav", .sample_rate = 8000, .frames = 8000, .loop_start_frame = 0, .volume = 90 },
+        },
+        .rooms = &.{.{ .room = "test_room", .track = "s2_bgm_2" }},
+    };
+    try std.testing.expectEqualStrings("s2_bgm_2", bgm.trackForRoom("test_room").?.id);
+    try std.testing.expectEqualStrings("bgm/52.wav", bgm.trackForS2Id(52).?.path);
+    try std.testing.expect(bgm.trackForS2Id(1) == null);
+    try std.testing.expect(bgm.trackForS2Id(0) == null);
+}

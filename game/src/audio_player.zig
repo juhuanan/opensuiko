@@ -283,16 +283,7 @@ pub const Player = struct {
         const use_region = scene.usesRegionTrack(wanted, self.field_music);
         const want_region = if (use_region and self.region_bgm != null) blk: {
             const bgm = self.region_bgm.?;
-            if (self.s2_bgm_override) |bgm_id| {
-                if (bgm_id > 0 and bgm.tracks.len > 0) {
-                    var id_buf: [32]u8 = undefined;
-                    const wanted_id = std.fmt.bufPrint(&id_buf, "s2_bgm_{d}", .{bgm_id}) catch "";
-                    for (bgm.tracks) |t| {
-                        if (std.mem.eql(u8, t.id, wanted_id)) break :blk t;
-                    }
-                    break :blk bgm.tracks[@as(usize, bgm_id - 1) % bgm.tracks.len];
-                }
-            }
+            if (self.s2_bgm_override) |bgm_id| break :blk bgm.trackForS2Id(bgm_id);
             break :blk bgm.trackForRoom(room_id);
         } else null;
         const same_region = if (self.region_track) |current| if (want_region) |next| std.mem.eql(u8, current.id, next.id) else false else false;

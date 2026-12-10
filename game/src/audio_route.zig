@@ -464,6 +464,15 @@ pub const RegionBgmContent = struct {
         return null;
     }
 
+    /// An explicit native ID does not select an unrelated room or ordinal track.
+    /// Missing source streams remain silent until that exact asset is bound.
+    pub fn trackForS2Id(self: RegionBgmContent, native_id: u16) ?RegionBgmTrack {
+        if (native_id == 0) return null;
+        var id_buf: [32]u8 = undefined;
+        const id = std.fmt.bufPrint(&id_buf, "s2_bgm_{d}", .{native_id}) catch return null;
+        return self.trackById(id);
+    }
+
     pub fn trackForRoom(self: RegionBgmContent, room_id: []const u8) ?RegionBgmTrack {
         for (self.rooms) |entry| {
             if (std.mem.eql(u8, entry.room, room_id)) return self.trackById(entry.track);
