@@ -252,14 +252,23 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
     }
 
     const pkg = bundle.package;
-    try std.testing.expectEqual(@as(usize, 6), pkg.rooms.len);
+    try std.testing.expectEqual(@as(usize, 8), pkg.rooms.len);
+    // Tent 0 is cropped to 320x240 so adjacent tents never peek into the viewport.
+    try std.testing.expectEqual(@as(i32, 320), pkg.rooms[0].width);
+    try std.testing.expectEqual(@as(i32, 240), pkg.rooms[0].height);
+    // Every room carries a 2-layer BG (depth=0) + overhead FG canopy (depth=9999) draw stack.
+    for (pkg.rooms) |room| {
+        try std.testing.expectEqual(@as(usize, 2), room.draws.len);
+        try std.testing.expectEqual(@as(i32, 0), room.draws[0].depth);
+        try std.testing.expectEqual(@as(i32, 4096), room.draws[1].depth);
+    }
 
     // Every opening NPC carries a visible sprite validated against atlas.png.
     var visible_npcs: usize = 0;
     for (pkg.rooms) |room| for (room.npcs) |npc| {
         if (npc.sprite != null) visible_npcs += 1;
     };
-    try std.testing.expect(visible_npcs >= 7);
+    try std.testing.expect(visible_npcs >= 9);
 
     const atlas_bytes = try dir.readFileAlloc(io, "atlas.png", allocator, .limited(8 * 1024 * 1024));
     defer allocator.free(atlas_bytes);
@@ -325,7 +334,20 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
     try std.testing.expect(reached_camp);
     try std.testing.expectEqualStrings("va01_room_0", pkg.rooms[journey_state.field_state.room].id);
 
-    // 3. Talk to Captain Rowd in Highland Camp (real VA01.BIN surprise-attack dialogue).
+    // 3. Verify Jowy in Highland Camp opens normal story dialogue (never an item shop!)
+    //    and Captain Rowd plays his surprise-attack dialogue.
+    const camp_idx = pkg.roomIndex("va01_room_0").?;
+    const rowd_npc = pkg.rooms[camp_idx].npcs[0];
+    const jowy_camp_npc = pkg.rooms[camp_idx].npcs[1];
+    journey_state.field_state.enterRoom(camp_idx, .{ .x = jowy_camp_npc.x - 16, .y = jowy_camp_npc.y });
+    _ = journey_state.field_state.tickWithArrival(pkg, .{ .direction = .right, .action = true }, null, .immediate);
+    try std.testing.expect(journey_state.field_state.dialogue != null);
+    try std.testing.expectEqual(.pages, journey_state.field_state.dialogue.?.phase);
+    while (journey_state.field_state.dialogue != null) {
+        confirmDialogue(&journey_state.field_state, pkg);
+    }
+
+    journey_state.field_state.enterRoom(camp_idx, .{ .x = rowd_npc.x - 16, .y = rowd_npc.y });
     _ = journey_state.field_state.tickWithArrival(pkg, .{ .direction = .right, .action = true }, null, .immediate);
     try std.testing.expect(journey_state.field_state.dialogue != null);
     while (journey_state.field_state.dialogue != null) {

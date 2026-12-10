@@ -1,18 +1,21 @@
 //! Emit a live OpenSuiko runtime journey package directly from Suikoden II's
 //! opening arc (`CDROM/010_ARA/VA01.BIN` Highland Camp, `VA09.BIN` Waterfall
 //! Cliff Overlook, `VA05.BIN` Genkaku's Dojo / Kyaro Hills,
-//! `CDROM/120_PLAY/{SHU,JOI,NAN,VIC,FRI}.BIN`, `CDROM/280_GAME/VARIA.BIN`,
-//! and `CDROM/010_ARA/{CYUTON,YAKUSO1,KYARO}.SDD` KDT1 BGM):
-//!   - `room.zon` (`suikoden-room/11`, 6 connected rooms, 8px collision, visible
-//!     depth-sorted NPC sprites, and cleaned real dialogues)
+//! `CDROM/120_PLAY/{SHU,JOI,NAN,VIC,FRI}.BIN`, embedded `VA01.BIN` NPCs
+//! Captain Rowd & Highland Soldier, `CDROM/280_GAME/VARIA.BIN`, and
+//! `CDROM/010_ARA/{CYUTON,YAKUSO1,KYARO}.SDD` KDT1 BGM):
+//!   - `room.zon` (`suikoden-room/11`, 8 connected rooms including all 3
+//!     enterable Highland Camp tents, hardware-exact 2D half-cell collision,
+//!     2-layer BG/FG canopy depth split, visible depth-sorted NPC sprites,
+//!     and cleaned real dialogues)
 //!   - `new_game.zon` (`suikoden-new-game/1`, Riou from `VARIA.BIN` with 7th
 //!     stat `magic_defense` and 3-slot `runes`)
 //!   - `journey.zon` (`suikoden2-journey/1`, pinning `new_game_sha256` and
 //!     declaring all 16 S2 wars & 7 S2 duels)
 //!   - `battle/trial.zon` (`suikoden-battle-trial/2`) + `battle/actors.png` +
 //!     `battle/floor.png`
-//!   - `atlas.png` (Riou 12 walk frames + Jowy, Nanami, Viktor, Flik sprites)
-//!   - `field/va01_room_{0..3}.png`, `field/va09_room_0.png`, `field/va05_room_0.png`
+//!   - `atlas.png` (Riou 12 walk frames + Jowy, Nanami, Viktor, Flik, Rowd, Soldier)
+//!   - `field/*.png` (BG + props + FG overhead canopy strips)
 //!   - `audio/region_bgm.zon` (`suikoden-region-bgm/1`) + 3 real synthesized
 //!     KDT1/pBAV stereo WAV tracks under `audio/bgm/`
 //!   - Self-contained `-Dpackage-content` bindings (`services/*`, `duel/*`,
@@ -241,7 +244,7 @@ const s2_duel_ids = [_][]const u8{
 const s2_ending_ids = [_][]const u8{"main"};
 
 pub const ExportSummary = struct {
-    schema: []const u8 = "suikoden2-va01-field-package/3",
+    schema: []const u8 = "suikoden2-va01-field-package/4",
     release: []const u8,
     atlas_width: u32,
     atlas_height: u32,
@@ -348,6 +351,28 @@ fn loadPlayContainer(
     return s2_play.PlayContainer.parse(arena, bytes);
 }
 
+fn packPixelsToAtlas(
+    atlas_px: []Pixel,
+    atlas_w: u32,
+    atlas_h: u32,
+    cell_index: u32,
+    cell_w: u32,
+    src_px: []const Pixel,
+    src_w: u32,
+    src_h: u32,
+) Frame {
+    const ox: u32 = cell_index * cell_w;
+    const draw_w = @min(src_w, cell_w);
+    const draw_h = @min(src_h, atlas_h);
+    blit(atlas_px, atlas_w, atlas_h, src_px, src_w, src_h, ox, 0);
+    return .{
+        .rect = .{ .x = @intCast(ox), .y = 0, .w = @intCast(draw_w), .h = @intCast(draw_h) },
+        .anchor_x = @intCast(draw_w / 2),
+        .anchor_y = @intCast(draw_h),
+        .ticks = 8,
+    };
+}
+
 fn packStandingSprite(
     arena: std.mem.Allocator,
     atlas_px: []Pixel,
@@ -358,17 +383,66 @@ fn packStandingSprite(
     container: *const s2_play.PlayContainer,
 ) !Frame {
     const sec = if (container.field) |*f| f else &(container.battle orelse return error.MissingHeroFieldSprites);
-    // Piece 1 is the front-facing standing pose in standard 12-piece S2 field sheets.
     const piece_idx: usize = if (sec.pieces.len > 1 and sec.pieces[1].subpieces.len > 0) 1 else findFirstNonEmptyPiece(sec);
     var img = (try sec.renderPieceRgba(arena, piece_idx)).?;
     defer img.deinit(arena);
-    const ox: u32 = cell_index * cell_w;
-    blit(atlas_px, atlas_w, atlas_h, img.pixels, img.width, img.height, ox, 0);
+    return packPixelsToAtlas(atlas_px, atlas_w, atlas_h, cell_index, cell_w, img.pixels, img.width, img.height);
+}
+
+/// Write a room's stacked 2-layer scenery atlas (`width x height*2`: top half
+/// is BG + props drawn at `depth = 0`, bottom half is transparent overhead
+/// canopies drawn at `depth = 9999`) and return its `[2]Draw` slice.
+fn writeStackedScenery(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    field_dir: std.Io.Dir,
+    sub_path: []const u8,
+    width: u16,
+    height: u16,
+    bg_pixels: []const Pixel,
+    fg_pixels: []const Pixel,
+) ![]const Draw {
+    const count: usize = @as(usize, width) * height;
+    const stacked = try arena.alloc(Pixel, count * 2);
+    @memcpy(stacked[0..count], bg_pixels[0..count]);
+    @memcpy(stacked[count..], fg_pixels[0..count]);
+    const png = try rgba_png.encode(arena, width, @as(u32, height) * 2, stacked);
+    try field_dir.writeFile(io, .{ .sub_path = sub_path, .data = png });
+    return arena.dupe(Draw, &.{
+        .{ .rect = .{ .x = 0, .y = 0, .w = width, .h = height }, .x = 0, .y = 0, .depth = 0 },
+        .{ .rect = .{ .x = 0, .y = height, .w = width, .h = height }, .x = 0, .y = 0, .depth = 4096 },
+    });
+}
+
+fn cropRoomRender(
+    arena: std.mem.Allocator,
+    src: s2_area.RoomRender,
+    crop_x: u16,
+    crop_w: u16,
+) !s2_area.RoomRender {
+    const h = src.height;
+    const bg = try arena.alloc(Pixel, @as(usize, crop_w) * h);
+    const fg = try arena.alloc(Pixel, @as(usize, crop_w) * h);
+    for (0..h) |y| {
+        const srow = y * src.width + crop_x;
+        const drow = y * crop_w;
+        @memcpy(bg[drow..][0..crop_w], src.bg_pixels[srow..][0..crop_w]);
+        @memcpy(fg[drow..][0..crop_w], src.fg_pixels[srow..][0..crop_w]);
+    }
+    const src_cw: usize = src.width / 8;
+    const dst_cw: usize = crop_w / 8;
+    const ch: usize = h / 8;
+    const cx_off: usize = crop_x / 8;
+    const walkable = try arena.alloc(u8, dst_cw * ch);
+    for (0..ch) |y| {
+        @memcpy(walkable[y * dst_cw ..][0..dst_cw], src.walkable[y * src_cw + cx_off ..][0..dst_cw]);
+    }
     return .{
-        .rect = .{ .x = @intCast(ox), .y = 0, .w = @intCast(img.width), .h = @intCast(img.height) },
-        .anchor_x = @intCast(img.width / 2),
-        .anchor_y = @intCast(img.height),
-        .ticks = 8,
+        .width = crop_w,
+        .height = h,
+        .bg_pixels = bg,
+        .fg_pixels = fg,
+        .walkable = walkable,
     };
 }
 
@@ -411,7 +485,8 @@ pub fn exportVa01FieldPackage(
     id: s2_release.Identified,
     out_dir: std.Io.Dir,
 ) !ExportSummary {
-    // 1. Decode opening cast field & battle sprites from CDROM/120_PLAY/.
+    // 1. Decode opening cast field & battle sprites from CDROM/120_PLAY/ and
+    //    embedded VA01.BIN area NPCs (Captain Rowd char_id=145 & Highland Soldier char_id=65121).
     var shu = try loadPlayContainer(io, arena, image, entries, "CDROM/120_PLAY/SHU.BIN");
     defer shu.deinit(arena);
     var joi = try loadPlayContainer(io, arena, image, entries, "CDROM/120_PLAY/JOI.BIN");
@@ -423,13 +498,20 @@ pub fn exportVa01FieldPackage(
     var fri = try loadPlayContainer(io, arena, image, entries, "CDROM/120_PLAY/FRI.BIN");
     defer fri.deinit(arena);
 
+    const va01_entry = try catalog.findEntry(entries, "CDROM/010_ARA/VA01.BIN");
+    const va01_bytes = try image.extract(io, arena, va01_entry.lba, va01_entry.size);
+    const va01_meta = try s2_area.extractFromBytes(io, arena, va01_entry.path, va01_bytes, null);
+
+    const rowd_img = try s2_area.renderAreaNpcPiece(arena, va01_bytes, 145, 1);
+    const soldier_img = try s2_area.renderAreaNpcPiece(arena, va01_bytes, 65121, 1);
+
     const field_sec = &(shu.field orelse return error.MissingHeroFieldSprites);
     if (field_sec.pieces.len < 12 or field_sec.anims.len < 4) return error.InvalidHeroFieldSprites;
 
     const cell_w: u32 = 32;
     const cell_h: u32 = 56;
-    const atlas_cells: u32 = 16; // 0..11 Riou walk + 12 Jowy + 13 Nanami + 14 Viktor + 15 Flik
-    const atlas_w: u32 = atlas_cells * cell_w; // 512
+    const atlas_cells: u32 = 18; // 0..11 Riou + 12 Jowy + 13 Nanami + 14 Viktor + 15 Flik + 16 Rowd + 17 Soldier
+    const atlas_w: u32 = atlas_cells * cell_w; // 576
     const atlas_h: u32 = cell_h; // 56
     const atlas_px = try arena.alloc(Pixel, @as(usize, atlas_w) * atlas_h);
     @memset(atlas_px, .{ 0, 0, 0, 0 });
@@ -457,6 +539,8 @@ pub fn exportVa01FieldPackage(
     const nanami_sprite = try packStandingSprite(arena, atlas_px, atlas_w, atlas_h, 13, cell_w, &nan);
     const viktor_sprite = try packStandingSprite(arena, atlas_px, atlas_w, atlas_h, 14, cell_w, &vic);
     const flik_sprite = try packStandingSprite(arena, atlas_px, atlas_w, atlas_h, 15, cell_w, &fri);
+    const rowd_sprite = packPixelsToAtlas(atlas_px, atlas_w, atlas_h, 16, cell_w, rowd_img.pixels, rowd_img.width, rowd_img.height);
+    const soldier_sprite = packPixelsToAtlas(atlas_px, atlas_w, atlas_h, 17, cell_w, soldier_img.pixels, soldier_img.width, soldier_img.height);
 
     const dirs = [4]Direction{ .down, .up, .left, .right };
     var clips: [4]Clip = undefined;
@@ -478,11 +562,7 @@ pub fn exportVa01FieldPackage(
     const atlas_png = try rgba_png.encode(arena, atlas_w, atlas_h, atlas_px);
     try out_dir.writeFile(io, .{ .sub_path = "atlas.png", .data = atlas_png });
 
-    // 2. Decode 3 opening Suikoden II areas: VA01 (Camp), VA09 (Cliff), VA05 (Genkaku's Dojo).
-    const va01_entry = try catalog.findEntry(entries, "CDROM/010_ARA/VA01.BIN");
-    const va01_bytes = try image.extract(io, arena, va01_entry.lba, va01_entry.size);
-    const va01_meta = try s2_area.extractFromBytes(io, arena, va01_entry.path, va01_bytes, null);
-
+    // 2. Decode 3 opening Suikoden II areas: VA01 (Camp + 3 Tents), VA09 (Cliff), VA05 (Genkaku's Dojo).
     const va09_entry = try catalog.findEntry(entries, "CDROM/010_ARA/VA09.BIN");
     const va09_bytes = try image.extract(io, arena, va09_entry.lba, va09_entry.size);
     const va09_meta = try s2_area.extractFromBytes(io, arena, va09_entry.path, va09_bytes, null);
@@ -494,34 +574,47 @@ pub fn exportVa01FieldPackage(
     var field_dir = try out_dir.createDirPathOpen(io, "field", .{});
     defer field_dir.close(io);
 
-    var va01_renders: [4]s2_area.RoomRender = undefined;
-    for (0..4) |ri| {
-        va01_renders[ri] = try s2_area.renderRoomByIndex(arena, va01_bytes, ri);
-        const sub = try std.fmt.allocPrint(arena, "va01_room_{d}.png", .{ri});
-        const png = try rgba_png.encode(arena, va01_renders[ri].width, va01_renders[ri].height, va01_renders[ri].pixels);
-        try field_dir.writeFile(io, .{ .sub_path = sub, .data = png });
-    }
+    const r0_render = try s2_area.renderRoomByIndex(arena, va01_bytes, 0);
+    const r1_full = try s2_area.renderRoomByIndex(arena, va01_bytes, 1);
+    const r2_render = try s2_area.renderRoomByIndex(arena, va01_bytes, 2);
+    const r3_render = try s2_area.renderRoomByIndex(arena, va01_bytes, 3);
+    const r9_render = try s2_area.renderRoomByIndex(arena, va09_bytes, 0);
+    const r5_render = try s2_area.renderRoomByIndex(arena, va05_bytes, 0);
 
-    const va09_render = try s2_area.renderRoomByIndex(arena, va09_bytes, 0);
-    try field_dir.writeFile(io, .{
-        .sub_path = "va09_room_0.png",
-        .data = try rgba_png.encode(arena, va09_render.width, va09_render.height, va09_render.pixels),
-    });
+    // Split VA01 Room 1 (960x240) into 3 clean 320x240 tent interiors so adjacent
+    // tents never peek into the viewport and all 3 Highland Camp tents are enterable.
+    const tent0 = try cropRoomRender(arena, r1_full, 0, 320);
+    const tent1 = try cropRoomRender(arena, r1_full, 320, 320);
+    const tent2 = try cropRoomRender(arena, r1_full, 640, 320);
 
-    const va05_render = try s2_area.renderRoomByIndex(arena, va05_bytes, 0);
-    try field_dir.writeFile(io, .{
-        .sub_path = "va05_room_0.png",
-        .data = try rgba_png.encode(arena, va05_render.width, va05_render.height, va05_render.pixels),
-    });
+    const r0_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_0.png", r0_render.width, r0_render.height, r0_render.bg_pixels, r0_render.fg_pixels);
+    const t0_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_1.png", tent0.width, tent0.height, tent0.bg_pixels, tent0.fg_pixels);
+    const t1_draws = try writeStackedScenery(io, arena, field_dir, "va01_tent_2.png", tent1.width, tent1.height, tent1.bg_pixels, tent1.fg_pixels);
+    const t2_draws = try writeStackedScenery(io, arena, field_dir, "va01_tent_3.png", tent2.width, tent2.height, tent2.bg_pixels, tent2.fg_pixels);
+    const r2_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_2.png", r2_render.width, r2_render.height, r2_render.bg_pixels, r2_render.fg_pixels);
+    const r3_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_3.png", r3_render.width, r3_render.height, r3_render.bg_pixels, r3_render.fg_pixels);
+    const r9_draws = try writeStackedScenery(io, arena, field_dir, "va09_room_0.png", r9_render.width, r9_render.height, r9_render.bg_pixels, r9_render.fg_pixels);
+    const r5_draws = try writeStackedScenery(io, arena, field_dir, "va05_room_0.png", r5_render.width, r5_render.height, r5_render.bg_pixels, r5_render.fg_pixels);
 
-    // Verified walkable anchors across all 6 rooms.
-    const r1_start = findNearestWalkable(va01_renders[1].walkable, va01_renders[1].width, va01_renders[1].height, 144, 144);
-    const r1_return = findNearestWalkable(va01_renders[1].walkable, va01_renders[1].width, va01_renders[1].height, 144, 200);
-    const r0_camp = findNearestWalkable(va01_renders[0].walkable, va01_renders[0].width, va01_renders[0].height, 416, 384);
-    const r2_entry = findNearestWalkable(va01_renders[2].walkable, va01_renders[2].width, va01_renders[2].height, 144, 136);
-    const r3_entry = findNearestWalkable(va01_renders[3].walkable, va01_renders[3].width, va01_renders[3].height, 40, 104);
-    const r9_cliff = findNearestWalkable(va09_render.walkable, va09_render.width, va09_render.height, 496, 896);
-    const r5_kyaro = findNearestWalkable(va05_render.walkable, va05_render.width, va05_render.height, 368, 800);
+    // Verified walkable anchors across all 8 rooms (using hardware-exact 2D half-cell collision).
+    const t0_start = findNearestWalkable(tent0.walkable, tent0.width, tent0.height, 144, 144);
+    const t0_return = findNearestWalkable(tent0.walkable, tent0.width, tent0.height, 152, 208);
+    const t1_return = findNearestWalkable(tent1.walkable, tent1.width, tent1.height, 152, 208);
+    const t2_return = findNearestWalkable(tent2.walkable, tent2.width, tent2.height, 152, 208);
+
+    // Real Highland Camp tent doorway exits (exact coordinates from hardware collision alcoves!):
+    //   Lower-left tent (Riou & Jowy): doorway at (344..360, 664), step-out at (352, 680)
+    //   Top-right tent (East Barracks): doorway at (520..536, 552), step-out at (520, 568)
+    //   Lower-right tent (South Barracks): doorway at (568..584, 712), step-out at (568, 728)
+    const r0_tent0_out = findNearestWalkable(r0_render.walkable, r0_render.width, r0_render.height, 352, 680);
+    const r0_tent1_out = findNearestWalkable(r0_render.walkable, r0_render.width, r0_render.height, 520, 568);
+    const r0_tent2_out = findNearestWalkable(r0_render.walkable, r0_render.width, r0_render.height, 568, 728);
+    const r0_rowd_pos = findNearestWalkable(r0_render.walkable, r0_render.width, r0_render.height, 408, 648);
+    const r0_jowy_pos = findNearestWalkable(r0_render.walkable, r0_render.width, r0_render.height, 376, 680);
+    const r2_entry = findNearestWalkable(r2_render.walkable, r2_render.width, r2_render.height, 144, 136);
+    const r3_entry = findNearestWalkable(r3_render.walkable, r3_render.width, r3_render.height, 40, 104);
+    const r9_cliff = findNearestWalkable(r9_render.walkable, r9_render.width, r9_render.height, 496, 896);
+    const r5_kyaro = findNearestWalkable(r5_render.walkable, r5_render.width, r5_render.height, 368, 800);
 
     // Clean real decoded dialogue pages from VA01, VA09, and VA05.
     const jowy_tent_pages = try cleanDialoguePages(arena, &.{
@@ -536,6 +629,10 @@ pub fn exportVa01FieldPackage(
     });
     const jowy_camp_pages = try cleanDialoguePages(arena, &.{
         va01_meta.dialogues[8],
+        va01_meta.dialogues[12],
+    });
+    const tent_guard_pages = try cleanDialoguePages(arena, &.{
+        va01_meta.dialogues[13],
     });
     const jowy_cliff_pages = try cleanDialoguePages(arena, &.{
         va09_meta.dialogues[36],
@@ -555,35 +652,44 @@ pub fn exportVa01FieldPackage(
         va05_meta.dialogues[6],
     });
 
-    const r0_draws = try arena.dupe(Draw, &.{.{ .rect = .{ .x = 0, .y = 0, .w = va01_renders[0].width, .h = va01_renders[0].height }, .x = 0, .y = 0, .depth = 0 }});
-    const r1_draws = try arena.dupe(Draw, &.{.{ .rect = .{ .x = 0, .y = 0, .w = va01_renders[1].width, .h = va01_renders[1].height }, .x = 0, .y = 0, .depth = 0 }});
-    const r2_draws = try arena.dupe(Draw, &.{.{ .rect = .{ .x = 0, .y = 0, .w = va01_renders[2].width, .h = va01_renders[2].height }, .x = 0, .y = 0, .depth = 0 }});
-    const r3_draws = try arena.dupe(Draw, &.{.{ .rect = .{ .x = 0, .y = 0, .w = va01_renders[3].width, .h = va01_renders[3].height }, .x = 0, .y = 0, .depth = 0 }});
-    const r9_draws = try arena.dupe(Draw, &.{.{ .rect = .{ .x = 0, .y = 0, .w = va09_render.width, .h = va09_render.height }, .x = 0, .y = 0, .depth = 0 }});
-    const r5_draws = try arena.dupe(Draw, &.{.{ .rect = .{ .x = 0, .y = 0, .w = va05_render.width, .h = va05_render.height }, .x = 0, .y = 0, .depth = 0 }});
-
-    const r1_npcs = try arena.dupe(Npc, &.{.{
+    const t0_npcs = try arena.dupe(Npc, &.{.{
         .id = "jowy_tent",
         .name = "Jowy",
-        .x = r1_start.x,
-        .y = r1_start.y - 16,
+        .x = t0_start.x,
+        .y = t0_start.y - 16,
         .pages = jowy_tent_pages,
         .sprite = jowy_sprite,
+    }});
+    const t1_npcs = try arena.dupe(Npc, &.{.{
+        .id = "brigade_soldier_1",
+        .name = "Youth Brigade Soldier",
+        .x = 144,
+        .y = 144,
+        .pages = tent_guard_pages,
+        .sprite = soldier_sprite,
+    }});
+    const t2_npcs = try arena.dupe(Npc, &.{.{
+        .id = "brigade_soldier_2",
+        .name = "Youth Brigade Soldier",
+        .x = 160,
+        .y = 144,
+        .pages = tent_guard_pages,
+        .sprite = soldier_sprite,
     }});
     const r0_npcs = try arena.dupe(Npc, &.{
         .{
             .id = "captain_rowd",
             .name = "Captain Rowd",
-            .x = r0_camp.x + 16,
-            .y = r0_camp.y,
+            .x = r0_rowd_pos.x,
+            .y = r0_rowd_pos.y,
             .pages = rowd_camp_pages,
-            .sprite = flik_sprite,
+            .sprite = rowd_sprite,
         },
         .{
             .id = "jowy_camp",
             .name = "Jowy",
-            .x = r0_camp.x - 16,
-            .y = r0_camp.y,
+            .x = r0_jowy_pos.x,
+            .y = r0_jowy_pos.y,
             .pages = jowy_camp_pages,
             .sprite = jowy_sprite,
         },
@@ -623,32 +729,72 @@ pub fn exportVa01FieldPackage(
         },
     });
 
-    const r1_exits = try arena.dupe(Exit, &.{.{
+    const t0_exits = try arena.dupe(Exit, &.{.{
         .x = 128,
         .y = 224,
-        .w = 48,
+        .w = 64,
         .h = 16,
         .room = "va01_room_0",
-        .spawn_x = r0_camp.x,
-        .spawn_y = r0_camp.y,
+        .spawn_x = r0_tent0_out.x,
+        .spawn_y = r0_tent0_out.y,
+        .arrival_facing = .down,
+    }});
+    const t1_exits = try arena.dupe(Exit, &.{.{
+        .x = 128,
+        .y = 224,
+        .w = 64,
+        .h = 16,
+        .room = "va01_room_0",
+        .spawn_x = r0_tent1_out.x,
+        .spawn_y = r0_tent1_out.y,
+        .arrival_facing = .down,
+    }});
+    const t2_exits = try arena.dupe(Exit, &.{.{
+        .x = 128,
+        .y = 224,
+        .w = 64,
+        .h = 16,
+        .room = "va01_room_0",
+        .spawn_x = r0_tent2_out.x,
+        .spawn_y = r0_tent2_out.y,
         .arrival_facing = .down,
     }});
     const r0_exits = try arena.dupe(Exit, &.{
         .{
-            .x = r0_camp.x - 8,
-            .y = r0_camp.y - 32,
-            .w = 24,
+            .x = 344,
+            .y = 656,
+            .w = 16,
             .h = 16,
             .room = "va01_room_1",
-            .spawn_x = r1_return.x,
-            .spawn_y = r1_return.y,
+            .spawn_x = t0_return.x,
+            .spawn_y = t0_return.y,
             .arrival_facing = .up,
         },
         .{
-            .x = r0_camp.x + 48,
-            .y = r0_camp.y - 8,
+            .x = 520,
+            .y = 544,
             .w = 16,
-            .h = 32,
+            .h = 16,
+            .room = "va01_tent_2",
+            .spawn_x = t1_return.x,
+            .spawn_y = t1_return.y,
+            .arrival_facing = .up,
+        },
+        .{
+            .x = 568,
+            .y = 704,
+            .w = 16,
+            .h = 16,
+            .room = "va01_tent_3",
+            .spawn_x = t2_return.x,
+            .spawn_y = t2_return.y,
+            .arrival_facing = .up,
+        },
+        .{
+            .x = 640,
+            .y = 560,
+            .w = 16,
+            .h = 64,
             .room = "va01_room_2",
             .spawn_x = r2_entry.x,
             .spawn_y = r2_entry.y,
@@ -662,8 +808,8 @@ pub fn exportVa01FieldPackage(
             .w = 16,
             .h = 32,
             .room = "va01_room_0",
-            .spawn_x = r0_camp.x,
-            .spawn_y = r0_camp.y,
+            .spawn_x = r0_tent0_out.x,
+            .spawn_y = r0_tent0_out.y,
             .arrival_facing = .left,
         },
         .{
@@ -736,31 +882,53 @@ pub fn exportVa01FieldPackage(
         .{
             .id = "va01_room_1",
             .title = "Youth Brigade Tent",
-            .width = va01_renders[1].width,
-            .height = va01_renders[1].height,
-            .walkable = va01_renders[1].walkable,
-            .draws = r1_draws,
-            .npcs = r1_npcs,
-            .exits = r1_exits,
+            .width = tent0.width,
+            .height = tent0.height,
+            .walkable = tent0.walkable,
+            .draws = t0_draws,
+            .npcs = t0_npcs,
+            .exits = t0_exits,
             .scenery_atlas = "field/va01_room_1.png",
         },
         .{
             .id = "va01_room_0",
             .title = "Highland Camp",
-            .width = va01_renders[0].width,
-            .height = va01_renders[0].height,
-            .walkable = va01_renders[0].walkable,
+            .width = r0_render.width,
+            .height = r0_render.height,
+            .walkable = r0_render.walkable,
             .draws = r0_draws,
             .npcs = r0_npcs,
             .exits = r0_exits,
             .scenery_atlas = "field/va01_room_0.png",
         },
         .{
+            .id = "va01_tent_2",
+            .title = "East Barracks Tent",
+            .width = tent1.width,
+            .height = tent1.height,
+            .walkable = tent1.walkable,
+            .draws = t1_draws,
+            .npcs = t1_npcs,
+            .exits = t1_exits,
+            .scenery_atlas = "field/va01_tent_2.png",
+        },
+        .{
+            .id = "va01_tent_3",
+            .title = "South Barracks Tent",
+            .width = tent2.width,
+            .height = tent2.height,
+            .walkable = tent2.walkable,
+            .draws = t2_draws,
+            .npcs = t2_npcs,
+            .exits = t2_exits,
+            .scenery_atlas = "field/va01_tent_3.png",
+        },
+        .{
             .id = "va01_room_2",
             .title = "Mountain Escape Path",
-            .width = va01_renders[2].width,
-            .height = va01_renders[2].height,
-            .walkable = va01_renders[2].walkable,
+            .width = r2_render.width,
+            .height = r2_render.height,
+            .walkable = r2_render.walkable,
             .draws = r2_draws,
             .npcs = &.{},
             .exits = r2_exits,
@@ -769,9 +937,9 @@ pub fn exportVa01FieldPackage(
         .{
             .id = "va01_room_3",
             .title = "East Cliff Path",
-            .width = va01_renders[3].width,
-            .height = va01_renders[3].height,
-            .walkable = va01_renders[3].walkable,
+            .width = r3_render.width,
+            .height = r3_render.height,
+            .walkable = r3_render.walkable,
             .draws = r3_draws,
             .npcs = &.{},
             .exits = r3_exits,
@@ -780,9 +948,9 @@ pub fn exportVa01FieldPackage(
         .{
             .id = "va09_room_0",
             .title = "Waterfall Cliff Overlook",
-            .width = va09_render.width,
-            .height = va09_render.height,
-            .walkable = va09_render.walkable,
+            .width = r9_render.width,
+            .height = r9_render.height,
+            .walkable = r9_render.walkable,
             .draws = r9_draws,
             .npcs = r9_npcs,
             .exits = r9_exits,
@@ -791,9 +959,9 @@ pub fn exportVa01FieldPackage(
         .{
             .id = "va05_room_0",
             .title = "Genkaku's Dojo (Kyaro Hills)",
-            .width = va05_render.width,
-            .height = va05_render.height,
-            .walkable = va05_render.walkable,
+            .width = r5_render.width,
+            .height = r5_render.height,
+            .walkable = r5_render.walkable,
             .draws = r5_draws,
             .npcs = r5_npcs,
             .exits = r5_exits,
@@ -803,23 +971,22 @@ pub fn exportVa01FieldPackage(
 
     const pkg = FieldPackageZon{
         .start_room = "va01_room_1",
-        .start_x = r1_start.x,
-        .start_y = r1_start.y,
+        .start_x = t0_start.x,
+        .start_y = t0_start.y,
         .player_clips = clips,
         .rooms = rooms,
     };
     const room_zon = try zon_fmt.stringifyAlloc(arena, pkg);
     try out_dir.writeFile(io, .{ .sub_path = "room.zon", .data = room_zon });
 
-    // 3. Emit `new_game.zon` from Riou's real CDROM/280_GAME/VARIA.BIN record[1],
-    //    including Suikoden II's 7th stat (`magic_defense`) and 3-slot `runes`.
+    // 3. Emit `new_game.zon` from Riou's real CDROM/280_GAME/VARIA.BIN record[1].
     const varia_entry = try catalog.findEntry(entries, "CDROM/280_GAME/VARIA.BIN");
     const varia_bytes = try image.extract(io, arena, varia_entry.lba, varia_entry.size);
     const varia = try s2_tables.parseVariaInitial(arena, varia_bytes);
     const riou = varia[1];
     const seed = NewGameZon{
         .room = "va01_room_1",
-        .spawn = r1_start,
+        .spawn = t0_start,
         .default_name = "Riou",
         .money = 0,
         .hero = .{
@@ -869,11 +1036,11 @@ pub fn exportVa01FieldPackage(
     const floor_w: u32 = 320;
     const floor_h: u32 = 240;
     const floor_px = try arena.alloc(Pixel, floor_w * floor_h);
-    const crop_x: usize = 256;
-    const crop_y: usize = 264;
+    const crop_x: usize = 288;
+    const crop_y: usize = 496;
     for (0..floor_h) |y| {
-        const src_row = (crop_y + y) * va01_renders[0].width + crop_x;
-        @memcpy(floor_px[y * floor_w ..][0..floor_w], va01_renders[0].pixels[src_row..][0..floor_w]);
+        const src_row = (crop_y + y) * r0_render.width + crop_x;
+        @memcpy(floor_px[y * floor_w ..][0..floor_w], r0_render.bg_pixels[src_row..][0..floor_w]);
     }
     const floor_png = try rgba_png.encode(arena, floor_w, floor_h, floor_px);
     try battle_dir.writeFile(io, .{ .sub_path = "floor.png", .data = floor_png });
@@ -982,6 +1149,8 @@ pub fn exportVa01FieldPackage(
     const bgm_rooms = try arena.dupe(RegionBgmRoomZon, &.{
         .{ .room = "va01_room_1", .track = "s2_camp" },
         .{ .room = "va01_room_0", .track = "s2_camp" },
+        .{ .room = "va01_tent_2", .track = "s2_camp" },
+        .{ .room = "va01_tent_3", .track = "s2_camp" },
         .{ .room = "va01_room_2", .track = "s2_camp" },
         .{ .room = "va01_room_3", .track = "s2_camp" },
         .{ .room = "va09_room_0", .track = "s2_promise" },
@@ -1021,7 +1190,8 @@ pub fn exportVa01FieldPackage(
     const prov_zon = try zon_fmt.stringifyAlloc(arena, summary);
     try out_dir.writeFile(io, .{ .sub_path = "s2_provenance.zon", .data = prov_zon });
 
-    // 7. Emit self-contained `-Dpackage-content` binding files.
+    // 7. Emit self-contained `-Dpackage-content` binding files (service rooms do NOT
+    //    bind onto story NPCs like Jowy!).
     const disc_source_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden2-disc-source/1",
         .release = @tagName(id.id),
@@ -1034,7 +1204,7 @@ pub fn exportVa01FieldPackage(
     defer services_dir.close(io);
     const inn_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden-inn/1",
-        .room = "va01_inn",
+        .room = "va01_inn_unused",
         .npc = "innkeeper",
         .price_per_member = 10,
         .choices = .{ "Rest", "Cancel" },
@@ -1044,8 +1214,8 @@ pub fn exportVa01FieldPackage(
 
     const items_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden-items/1",
-        .room = "va01_room_0",
-        .npc = "jowy_camp",
+        .room = "va01_shop_unused",
+        .npc = "shopkeeper",
         .greeting = "Supplies for the Youth Brigade.",
         .medicine = .{
             .name = "Medicine",

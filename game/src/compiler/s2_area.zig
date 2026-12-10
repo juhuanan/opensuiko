@@ -366,24 +366,27 @@ pub fn extractFromBytes(
                 for (0..draw_tw) |tx| {
                     const tid = layer.tiles[ty * layer.tw + tx];
                     if (tid == 0) continue;
-                    const page_idx: usize = tid >> 6;
-                    const tile_in_page: usize = tid & 0x3F;
+                    const is_coll_only = (tid & 0xF000) != 0;
+                    const page_idx: usize = if (is_coll_only) npages else (tid >> 6);
+                    const tile_in_page: usize = if (is_coll_only) ((tid & 0x0FFF) % 64) else (tid & 0x3F);
 
                     if (page_idx < coll_sels.items.len) {
-                        const cbyte = coll_sels.items[page_idx][tile_in_page];
-                        if (cbyte != 0) {
-                            const q0 = (cbyte >> 0) & 3;
-                            const q1 = (cbyte >> 2) & 3;
-                            const q2 = (cbyte >> 4) & 3;
-                            const q3 = (cbyte >> 6) & 3;
-                            if (q0 != 0) coll_grid[(ty * 2 + 0) * cw + (tx * 2 + 0)] = q0;
-                            if (q1 != 0) coll_grid[(ty * 2 + 0) * cw + (tx * 2 + 1)] = q1;
-                            if (q2 != 0) coll_grid[(ty * 2 + 1) * cw + (tx * 2 + 0)] = q2;
-                            if (q3 != 0) coll_grid[(ty * 2 + 1) * cw + (tx * 2 + 1)] = q3;
+                        const cpage = coll_sels.items[page_idx];
+                        const tcol = tile_in_page & 7;
+                        const trow = (tile_in_page >> 3) & 7;
+                        for (0..2) |qy| {
+                            for (0..2) |qx| {
+                                const hx = tcol * 2 + qx;
+                                const hy = trow * 2 + qy;
+                                const cbyte = cpage[hy * 4 + (hx >> 2)];
+                                const shift: u3 = @intCast(6 - (hx & 3) * 2);
+                                const v: u8 = (cbyte >> shift) & 0x03;
+                                if (v != 0) coll_grid[(ty * 2 + qy) * cw + (tx * 2 + qx)] |= v;
+                            }
                         }
                     }
 
-                    if (page_idx >= npages) continue;
+                    if (is_coll_only or page_idx >= npages) continue;
                     const page = pages[page_idx];
                     const abr = abrs[page_idx];
                     const clut_idx = clut_sels[page_idx][tile_in_page];
@@ -597,13 +600,145 @@ pub fn sweepAllAreas(
 pub const RoomRender = struct {
     width: u16,
     height: u16,
-    pixels: []Pixel,
+    /// Opaque ground + prop layers (`depth = 0`).
+    bg_pixels: []Pixel,
+    /// Transparent RGBA overhead canopy layers (`depth = 9999`, e.g. tree tops & tent roofs).
+    fg_pixels: []Pixel,
     /// `(width / 8) * (height / 8)` ASCII `'1'` (walkable) / `'0'` (blocked).
     walkable: []u8,
 };
 
-/// Decode and render one room from a `V*.BIN` overlay, returning both its
-/// RGBA8 scenery pixels and its `'1'`/`'0'` 8px half-cell walkability grid.
+pub const AreaNpcSprite = struct {
+    width: u32,
+    height: u32,
+    pixels: []Pixel,
+};
+
+/// Decode one piece from an area overlay's embedded NPC sprite table (`hdr+0x14`),
+/// e.g. Captain Rowd (`char_id = 145`), Prince Luca (`140`), or Highland Soldier
+/// (`65121`) inside `VA01.BIN`.
+pub fn renderAreaNpcPiece(
+    arena: std.mem.Allocator,
+    data: []const u8,
+    char_id: u32,
+    piece_index: usize,
+) !AreaNpcSprite {
+    const base = try detectLoadBase(data);
+    const hdr_ram = std.mem.readInt(u32, data[0..4], .little);
+    const npc_count: usize = try readU32Ram(data, base, hdr_ram + 16);
+    const npc_tbl_ram = try readU32Ram(data, base, hdr_ram + 20);
+    var sprite_ram: u32 = 0;
+    for (0..npc_count) |i| {
+        const entry_ram = npc_tbl_ram + @as(u32, @intCast(i * 16));
+        const cid = try readU32Ram(data, base, entry_ram + 0);
+        if (cid == char_id) {
+            sprite_ram = try readU32Ram(data, base, entry_ram + 4);
+            break;
+        }
+    }
+    if (sprite_ram == 0) return error.InvalidAreaHeader;
+
+    const sec_off = try ramToOffset(data, base, sprite_ram);
+    const e_cnt: usize = try readU16Ram(data, base, sprite_ram + 0);
+    const c_cnt: usize = data[sec_off + 4];
+    const d_flags: u8 = data[sec_off + 5];
+    const is_4bpp = (d_flags & 0x20) != 0;
+    const d_cnt: usize = d_flags & 0x1F;
+    const c_tab = try readU32Ram(data, base, sprite_ram + 16);
+    const d_tab = try readU32Ram(data, base, sprite_ram + 20);
+    const e_tab = try readU32Ram(data, base, sprite_ram + 24);
+    if (piece_index >= e_cnt or c_cnt == 0 or d_cnt == 0) return error.InvalidAreaHeader;
+
+    const pages = try arena.alloc([]const u8, c_cnt);
+    for (0..c_cnt) |pi| {
+        const p_ram = try readU32Ram(data, base, c_tab + @as(u32, @intCast(pi * 4)));
+        const dec = try s2_lzss.decodeContainer(arena, data, try ramToOffset(data, base, p_ram));
+        pages[pi] = dec.output;
+    }
+
+    const cluts = try arena.alloc([16]u16, d_cnt);
+    for (0..d_cnt) |ci| {
+        const cl_ram = try readU32Ram(data, base, d_tab + @as(u32, @intCast(ci * 4)));
+        const cl_off = try ramToOffset(data, base, cl_ram);
+        for (0..16) |k| cluts[ci][k] = std.mem.readInt(u16, data[cl_off + k * 2 ..][0..2], .little);
+    }
+
+    const e_ram = e_tab + @as(u32, @intCast(piece_index * 20));
+    const sp_cnt: usize = try readU16Ram(data, base, e_ram + 0);
+    const sp_ptr = try readU32Ram(data, base, e_ram + 8);
+    if (sp_cnt == 0 or sp_ptr == 0) return error.InvalidAreaHeader;
+
+    var min_x: i32 = std.math.maxInt(i32);
+    var min_y: i32 = std.math.maxInt(i32);
+    var max_x: i32 = std.math.minInt(i32);
+    var max_y: i32 = std.math.minInt(i32);
+    for (0..sp_cnt) |si| {
+        const so = try ramToOffset(data, base, sp_ptr + @as(u32, @intCast(si * 12)));
+        const dx: i32 = std.mem.readInt(i16, data[so + 0 ..][0..2], .little);
+        const dy: i32 = std.mem.readInt(i16, data[so + 2 ..][0..2], .little);
+        const sw: i32 = @as(i32, data[so + 6]) + 1;
+        const sh: i32 = @as(i32, data[so + 7]) + 1;
+        min_x = @min(min_x, dx);
+        min_y = @min(min_y, dy);
+        max_x = @max(max_x, dx + sw);
+        max_y = @max(max_y, dy + sh);
+    }
+    const out_w: u32 = @intCast(max_x - min_x);
+    const out_h: u32 = @intCast(max_y - min_y);
+    const pixels = try arena.alloc(Pixel, @as(usize, out_w) * out_h);
+    @memset(pixels, .{ 0, 0, 0, 0 });
+
+    for (0..sp_cnt) |si| {
+        const so = try ramToOffset(data, base, sp_ptr + @as(u32, @intCast(si * 12)));
+        const dx: i32 = std.mem.readInt(i16, data[so + 0 ..][0..2], .little);
+        const dy: i32 = std.mem.readInt(i16, data[so + 2 ..][0..2], .little);
+        const u: usize = data[so + 4];
+        const v: usize = data[so + 5];
+        const sw: usize = @as(usize, data[so + 6]) + 1;
+        const sh: usize = @as(usize, data[so + 7]) + 1;
+        const pg_idx: usize = data[so + 8];
+        const cl_idx: usize = data[so + 9];
+        const flg: u8 = data[so + 10];
+        if (pg_idx >= c_cnt or cl_idx >= d_cnt) continue;
+        const page = pages[pg_idx];
+        const clut = &cluts[cl_idx];
+        const hflip = (flg & 0x02) != 0;
+        const vflip = (flg & 0x01) != 0;
+        for (0..sh) |sy| {
+            const ry = if (vflip) sh - 1 - sy else sy;
+            const dst_y: usize = @intCast(dy - min_y + @as(i32, @intCast(sy)));
+            for (0..sw) |sx| {
+                const rx = if (hflip) sw - 1 - sx else sx;
+                const dst_x: usize = @intCast(dx - min_x + @as(i32, @intCast(sx)));
+                const idx: usize = if (is_4bpp) blk: {
+                    const byte_off = (v + ry) * 64 + ((u + rx) >> 1);
+                    if (byte_off >= page.len) break :blk 0;
+                    const byte = page[byte_off];
+                    break :blk if (((u + rx) & 1) != 0) (byte >> 4) else (byte & 0x0F);
+                } else blk: {
+                    const byte_off = (v + ry) * 128 + (u + rx);
+                    if (byte_off >= page.len) break :blk 0;
+                    break :blk page[byte_off];
+                };
+                if (idx == 0 or idx >= 16) continue;
+                const word = clut[idx];
+                if (word == 0) continue;
+                pixels[dst_y * out_w + dst_x] = .{
+                    @intCast((word & 31) * 255 / 31),
+                    @intCast(((word >> 5) & 31) * 255 / 31),
+                    @intCast(((word >> 10) & 31) * 255 / 31),
+                    255,
+                };
+            }
+        }
+    }
+    return .{ .width = out_w, .height = out_h, .pixels = pixels };
+}
+
+/// Decode and render one room from a `V*.BIN` overlay with hardware-exact
+/// `SLUS_009.58` layer ordering (`L(n-1)..L0`), background/foreground split
+/// (`room+5`), embedded room props (`+0x34`/`+0x38`/`+0x3C`), and 2D 16x16
+/// half-cell collision bitmap (`0x80099858..0x80099B64`).
 pub fn renderRoomByIndex(
     arena: std.mem.Allocator,
     data: []const u8,
@@ -623,6 +758,7 @@ pub fn renderRoomByIndex(
 
     const room_off = try ramToOffset(data, base, room_ram);
     const nlayers: u8 = data[room_off + 4];
+    const bg_split: u8 = data[room_off + 5];
     const layer_hdrs_ram = try readU32Ram(data, base, room_ram + 8);
     const npages: usize = try readU32Ram(data, base, room_ram + 12);
     const abr_ram = try readU32Ram(data, base, room_ram + 16);
@@ -632,6 +768,9 @@ pub fn renderRoomByIndex(
     const cluts_ram = try readU32Ram(data, base, room_ram + 32);
     const clut_sel_ram = try readU32Ram(data, base, room_ram + 36);
     const coll_sel_ram = try readU32Ram(data, base, room_ram + 40);
+    const prop_sec_ram = try readU32Ram(data, base, room_ram + 52);
+    const prop_count: usize = try readU32Ram(data, base, room_ram + 56);
+    const prop_list_ram = try readU32Ram(data, base, room_ram + 60);
 
     const abr_off = try ramToOffset(data, base, abr_ram);
     const abrs = data[abr_off .. abr_off + npages];
@@ -667,49 +806,78 @@ pub fn renderRoomByIndex(
         for (0..256) |k| cluts[ci][k] = std.mem.readInt(u16, data[c_off + k * 2 ..][0..2], .little);
     }
 
-    const layer_orders = try arena.alloc(LayerOrder, nlayers);
+    const LayerDecoded = struct {
+        idx: u8,
+        mode: u8,
+        tw: usize,
+        th: usize,
+        tiles: []u16,
+    };
+    const decoded_layers = try arena.alloc(LayerDecoded, nlayers);
     for (0..nlayers) |li| {
         const lh_ram = try readU32Ram(data, base, layer_hdrs_ram + @as(u32, @intCast(li * 4)));
+        const lh_off = try ramToOffset(data, base, lh_ram);
         const ld_ram = try readU32Ram(data, base, layer_data_ram + @as(u32, @intCast(li * 4)));
         const lw = try readU16Ram(data, base, lh_ram + 4);
         const lh_px = try readU16Ram(data, base, lh_ram + 6);
         const ltw: usize = if (lw > 0 and (lw % 16) == 0) lw / 16 else tw;
         const lth: usize = if (lh_px > 0 and (lh_px % 16) == 0) lh_px / 16 else th;
-        const z = try readU16Ram(data, base, lh_ram + 10);
+        const mode: u8 = data[lh_off + 9];
         const dec = try s2_lzss.decodeContainer(arena, data, try ramToOffset(data, base, ld_ram));
         if (dec.output.len != ltw * lth * 2) return error.UnexpectedLayerMapSize;
         const tiles = try arena.alloc(u16, ltw * lth);
         for (0..ltw * lth) |ti| tiles[ti] = std.mem.readInt(u16, dec.output[ti * 2 ..][0..2], .little);
-        layer_orders[li] = .{ .z = z, .idx = @intCast(li), .tw = ltw, .th = lth, .tiles = tiles };
+        decoded_layers[li] = .{ .idx = @intCast(li), .mode = mode, .tw = ltw, .th = lth, .tiles = tiles };
     }
-    std.mem.sort(LayerOrder, layer_orders, {}, layerBackToFront);
 
-    const pixels = try arena.alloc(Pixel, @as(usize, width) * height);
-    @memset(pixels, .{ 0, 0, 0, 255 });
+    const bg_pixels = try arena.alloc(Pixel, @as(usize, width) * height);
+    @memset(bg_pixels, .{ 0, 0, 0, 255 });
+    const fg_pixels = try arena.alloc(Pixel, @as(usize, width) * height);
+    @memset(fg_pixels, .{ 0, 0, 0, 0 });
     const cw: usize = tw * 2;
     const ch: usize = th * 2;
     const walkable = try arena.alloc(u8, cw * ch);
     @memset(walkable, '1');
 
-    for (layer_orders) |layer| {
+    // First accumulate hardware-exact 2D half-cell collision across all layers
+    // (`SLUS_009.58 @ 0x80099858..0x80099B64`), then draw back-to-front (`L(n-1)..L0`):
+    //   - `li + 1 < bg_split` (and `mode == 0`) -> overhead foreground (`fg_pixels`)
+    //   - `li + 1 >= bg_split` (and `mode == 0`) -> ground background (`bg_pixels`)
+    //   - `mode != 0` (parallax sky backdrop) -> skipped from foreground/ground
+    var rev: usize = nlayers;
+    while (rev > 0) {
+        rev -= 1;
+        const layer = decoded_layers[rev];
+        const is_foreground = layer.mode == 0 and (@as(u16, layer.idx) + 1 < bg_split);
         const draw_th = @min(th, layer.th);
         const draw_tw = @min(tw, layer.tw);
         for (0..draw_th) |ty| {
             for (0..draw_tw) |tx| {
                 const tid = layer.tiles[ty * layer.tw + tx];
                 if (tid == 0) continue;
-                const page_idx: usize = tid >> 6;
-                const tile_in_page: usize = tid & 0x3F;
-                if (page_idx < coll_sels.items.len) {
-                    const cbyte = coll_sels.items[page_idx][tile_in_page];
-                    if (cbyte != 0) {
-                        if ((cbyte & 0x03) != 0) walkable[(ty * 2 + 0) * cw + (tx * 2 + 0)] = '0';
-                        if ((cbyte & 0x0C) != 0) walkable[(ty * 2 + 0) * cw + (tx * 2 + 1)] = '0';
-                        if ((cbyte & 0x30) != 0) walkable[(ty * 2 + 1) * cw + (tx * 2 + 0)] = '0';
-                        if ((cbyte & 0xC0) != 0) walkable[(ty * 2 + 1) * cw + (tx * 2 + 1)] = '0';
+                const is_coll_only = (tid & 0xF000) != 0;
+                const page_idx: usize = if (is_coll_only) npages else (tid >> 6);
+                const tile_in_page: usize = if (is_coll_only) ((tid & 0x0FFF) % 64) else (tid & 0x3F);
+
+                if (layer.mode == 0 and page_idx < coll_sels.items.len) {
+                    const cpage = coll_sels.items[page_idx];
+                    const tcol = tile_in_page & 7;
+                    const trow = (tile_in_page >> 3) & 7;
+                    for (0..2) |qy| {
+                        for (0..2) |qx| {
+                            const hx = tcol * 2 + qx;
+                            const hy = trow * 2 + qy;
+                            const cbyte = cpage[hy * 4 + (hx >> 2)];
+                            const shift: u3 = @intCast(6 - (hx & 3) * 2);
+                            // Bit 0 (value 1) = solid wall; bit 1 (value 2) = shadow/behind (walkable).
+                            if (((cbyte >> shift) & 0x01) != 0) {
+                                walkable[(ty * 2 + qy) * cw + (tx * 2 + qx)] = '0';
+                            }
+                        }
                     }
                 }
-                if (page_idx >= npages) continue;
+
+                if (is_coll_only or layer.mode != 0 or page_idx >= npages) continue;
                 const page = pages[page_idx];
                 const abr = abrs[page_idx];
                 const clut_idx = clut_sels[page_idx][tile_in_page];
@@ -717,6 +885,7 @@ pub fn renderRoomByIndex(
                 const clut = &cluts[clut_idx];
                 const tex_u: usize = (tile_in_page & 7) * 16;
                 const tex_v: usize = ((tile_in_page >> 3) & 7) * 16;
+                const target = if (is_foreground) fg_pixels else bg_pixels;
                 for (0..16) |py| {
                     const src_row = (tex_v + py) * 128 + tex_u;
                     const dst_row = (ty * 16 + py) * width + tx * 16;
@@ -728,9 +897,88 @@ pub fn renderRoomByIndex(
                         const sr: u8 = @intCast((word & 31) * 255 / 31);
                         const sg: u8 = @intCast(((word >> 5) & 31) * 255 / 31);
                         const sb: u8 = @intCast(((word >> 10) & 31) * 255 / 31);
-                        const dst = &pixels[dst_row + px];
+                        const dst = &target[dst_row + px];
                         if (abr < 4 and (word & 0x8000) != 0) {
-                            const b = blendPsxAbr(.{ dst[0], dst[1], dst[2] }, .{ sr, sg, sb }, abr);
+                            if (is_foreground) {
+                                // Semi-transparent overhead pixels blend against ground when drawn on BG.
+                                const bg = &bg_pixels[dst_row + px];
+                                const b = blendPsxAbr(.{ bg[0], bg[1], bg[2] }, .{ sr, sg, sb }, abr);
+                                bg.* = .{ b[0], b[1], b[2], 255 };
+                            } else {
+                                const b = blendPsxAbr(.{ dst[0], dst[1], dst[2] }, .{ sr, sg, sb }, abr);
+                                dst.* = .{ b[0], b[1], b[2], 255 };
+                            }
+                        } else {
+                            dst.* = .{ sr, sg, sb, 255 };
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Composite embedded room props (`+0x34` sprite bank, `+0x38` count, `+0x3C` 10-byte placements)
+    // onto `bg_pixels` so crates, firewood, cauldrons, torches, banners, and tent flaps sit
+    // directly on their cast shadows underneath the foreground tree/roof canopy layer.
+    if (prop_sec_ram >= base and prop_list_ram >= base and prop_count > 0) {
+        const e_cnt: usize = try readU16Ram(data, base, prop_sec_ram + 0);
+        const f_cnt: usize = try readU16Ram(data, base, prop_sec_ram + 2);
+        const e_tab = try readU32Ram(data, base, prop_sec_ram + 24);
+        const f_tab = try readU32Ram(data, base, prop_sec_ram + 28);
+        for (0..prop_count) |oi| {
+            const oo = try ramToOffset(data, base, prop_list_ram + @as(u32, @intCast(oi * 10)));
+            if (oo + 10 > data.len) break;
+            const ox: i32 = @as(i32, std.mem.readInt(u16, data[oo + 0 ..][0..2], .little)) * 8;
+            const oy: i32 = @as(i32, std.mem.readInt(u16, data[oo + 2 ..][0..2], .little)) * 8;
+            const anim_id: usize = data[oo + 4];
+            const prop_abr: u8 = data[oo + 6];
+            if (anim_id >= f_cnt) continue;
+            const f_ram = f_tab + @as(u32, @intCast(anim_id * 8));
+            const frame_cnt = try readU16Ram(data, base, f_ram + 0);
+            const fptr = try readU32Ram(data, base, f_ram + 4);
+            if (frame_cnt == 0 or fptr < base) continue;
+            const pidx: usize = data[try ramToOffset(data, base, fptr)];
+            if (pidx >= e_cnt) continue;
+            const e_ram = e_tab + @as(u32, @intCast(pidx * 20));
+            const sp_cnt: usize = try readU16Ram(data, base, e_ram + 0);
+            const sp_ptr = try readU32Ram(data, base, e_ram + 8);
+            if (sp_cnt == 0 or sp_ptr < base) continue;
+            for (0..sp_cnt) |si| {
+                const so = try ramToOffset(data, base, sp_ptr + @as(u32, @intCast(si * 12)));
+                const dx: i32 = std.mem.readInt(i16, data[so + 0 ..][0..2], .little);
+                const dy: i32 = std.mem.readInt(i16, data[so + 2 ..][0..2], .little);
+                const u: usize = data[so + 4];
+                const v: usize = data[so + 5];
+                const sw: usize = @as(usize, data[so + 6]) + 1;
+                const sh: usize = @as(usize, data[so + 7]) + 1;
+                const pg_idx: usize = data[so + 8];
+                const cl_idx: usize = data[so + 9];
+                const flg: u8 = data[so + 10];
+                if (pg_idx >= npages or cl_idx >= ncluts) continue;
+                const page = pages[pg_idx];
+                const clut = &cluts[cl_idx];
+                const hflip = (flg & 0x02) != 0;
+                const vflip = (flg & 0x01) != 0;
+                const eff_abr: u8 = if (prop_abr < 4) prop_abr else abrs[pg_idx];
+                for (0..sh) |sy| {
+                    const ry = if (vflip) sh - 1 - sy else sy;
+                    const yy = oy + dy + @as(i32, @intCast(sy));
+                    if (yy < 0 or yy >= height) continue;
+                    const row_off = @as(usize, @intCast(yy)) * width;
+                    for (0..sw) |sx| {
+                        const rx = if (hflip) sw - 1 - sx else sx;
+                        const xx = ox + dx + @as(i32, @intCast(sx));
+                        if (xx < 0 or xx >= width) continue;
+                        const pidx_byte = page[(v + ry) * 128 + (u + rx)];
+                        if (pidx_byte == 0) continue;
+                        const word = clut[pidx_byte];
+                        if (word == 0) continue;
+                        const sr: u8 = @intCast((word & 31) * 255 / 31);
+                        const sg: u8 = @intCast(((word >> 5) & 31) * 255 / 31);
+                        const sb: u8 = @intCast(((word >> 10) & 31) * 255 / 31);
+                        const dst = &bg_pixels[row_off + @as(usize, @intCast(xx))];
+                        if (eff_abr < 4 and (word & 0x8000) != 0) {
+                            const b = blendPsxAbr(.{ dst[0], dst[1], dst[2] }, .{ sr, sg, sb }, eff_abr);
                             dst.* = .{ b[0], b[1], b[2], 255 };
                         } else {
                             dst.* = .{ sr, sg, sb, 255 };
@@ -740,7 +988,14 @@ pub fn renderRoomByIndex(
             }
         }
     }
-    return .{ .width = width, .height = height, .pixels = pixels, .walkable = walkable };
+
+    return .{
+        .width = width,
+        .height = height,
+        .bg_pixels = bg_pixels,
+        .fg_pixels = fg_pixels,
+        .walkable = walkable,
+    };
 }
 
 test "blendPsxAbr implements all four PS1 GPU semi-transparency modes" {
