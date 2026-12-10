@@ -4,11 +4,8 @@ const wave = battle.enemy_wave;
 const host = battle.actor_host;
 
 fn library(alloc: std.mem.Allocator) !host.Library {
-    const Packet = struct { programs: battle.actor_program.Packet, animations: host.Resources };
-    const parsed = try @import("zon_load").document.parse(Packet, alloc, @embedFile("fixtures/enemy_holly_fairy_source.zon"), .{ .ignore_unknown_fields = true });
-    try parsed.value.programs.validate();
-    try parsed.value.animations.validate();
-    return .{ .programs = parsed.value.programs, .resources = parsed.value.animations };
+    const bundle = try @import("battle_fixtures.zig").loadUnitesActorsAlloc(alloc);
+    return bundle.value.library();
 }
 
 const Context = struct {

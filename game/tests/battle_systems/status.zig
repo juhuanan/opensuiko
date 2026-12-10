@@ -437,7 +437,7 @@ test "snapshot restart replays only the remaining lifetime" {
 test "Phero selector agrees with the retained 144 source protection witnesses" {
     // Existing oracle metadata is a measuring instrument; no original instructions run here.
     const Case = struct { target: usize, hp: u16, dead_mask: u8, phero: bool, ids: [6][]const u8, protector: ?usize };
-    const parsed = try @import("zon_load").parseFromSlice([]const Case, std.testing.allocator, @embedFile("../fixtures/world_protection.zon"), .{});
+    const parsed = try @import("zon_load").parseFromSlice([]const Case, std.testing.allocator, @embedFile("../fixtures/synthetic/world_protection.zon"), .{});
     defer parsed.deinit();
     const ids = std.StaticStringMap(u8).initComptime(.{ .{ "hero", 8 }, .{ "gremio", 2 }, .{ "pahn", 6 }, .{ "cleo", 1 }, .{ "viktor", 35 }, .{ "yam_koo", 38 }, .{ "tai_ho", 32 } });
     try std.testing.expectEqual(@as(usize, 144), parsed.value.len);

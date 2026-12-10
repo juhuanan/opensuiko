@@ -3,12 +3,7 @@ const a = std.testing.allocator;
 const vm = @import("battle").actor_program;
 const host = @import("battle").actor_host;
 
-const CommanderSource = struct {
-    binding: @import("battle").commander.Binding,
-    programs: vm.Packet,
-    animations: host.Resources,
-    ordered_ally: @import("battle").counter.Bindings,
-};
+const battle_fixtures = @import("battle_fixtures.zig");
 
 const CommanderObserver = struct {
     update: u16 = 0,
@@ -35,17 +30,17 @@ const CommanderObserver = struct {
 };
 
 test "Commander source solo action uses the shared child signal and complete recipient lifecycle" {
-    const parsed = try @import("zon_load").document.parse(CommanderSource, a, @embedFile("fixtures/enemy_order_source.zon"), .{ .ignore_unknown_fields = true });
+    const parsed = try battle_fixtures.loadUnitesActorsAlloc(a);
     defer parsed.deinit();
-    var data = parsed.value;
-    data.programs.schema = vm.Packet.current_schema;
-    try data.programs.validate();
-    try data.animations.validate();
-    var actors = [_]host.Actor{ try host.Actor.init(data.animations.find("hero").?, .{ 128 * 4096, 0, 0 }), try host.Actor.init(data.animations.find("beast_commander").?, .{ -128 * 4096, 0, 0 }) };
+    const bundle = parsed.value;
+    const binding = bundle.commander.?;
+    try bundle.programs.validate();
+    try bundle.animations.validate();
+    var actors = [_]host.Actor{ try host.Actor.init(bundle.animations.find("hero").?, .{ 128 * 4096, 0, 0 }), try host.Actor.init(bundle.animations.find("beast_commander").?, .{ -128 * 4096, 0, 0 }) };
     var children: [1]?host.Actor = @splat(null);
     var observer: CommanderObserver = .{};
-    var runtime = host.Runtime{ .actors = &actors, .auxiliary = &children, .library = .{ .programs = data.programs, .resources = data.animations }, .external = .{ .context = &observer, .command = CommanderObserver.command } };
-    var action = try @import("battle").commander.Action.begin(data.binding, &runtime, 1, 0);
+    var runtime = host.Runtime{ .actors = &actors, .auxiliary = &children, .library = bundle.library(), .external = .{ .context = &observer, .command = CommanderObserver.command } };
+    var action = try @import("battle").commander.Action.begin(binding, &runtime, 1, 0);
     var born: ?u16 = null;
     var released: ?u16 = null;
     var target_done: ?u16 = null;
@@ -53,7 +48,7 @@ test "Commander source solo action uses the shared child signal and complete rec
     var reaction: ?u16 = null;
     for (1..144) |update| {
         observer.update = @intCast(update);
-        const event = try action.advance(data.binding, &runtime);
+        const event = try action.advance(binding, &runtime);
         if (event != .none) {
             try std.testing.expectEqual(.recipient, event);
             try std.testing.expect(reaction == null);
@@ -84,26 +79,27 @@ test "Commander source solo action uses the shared child signal and complete rec
 }
 
 test "Commander source order emits one launch before owner release and validates its bindings" {
-    const parsed = try @import("zon_load").document.parse(CommanderSource, a, @embedFile("fixtures/enemy_order_source.zon"), .{ .ignore_unknown_fields = true });
+    const parsed = try battle_fixtures.loadUnitesActorsAlloc(a);
     defer parsed.deinit();
-    const data = parsed.value;
-    var actors = [_]host.Actor{ try host.Actor.init(data.animations.find("hero").?, .{ 128 * 4096, 0, 0 }), try host.Actor.init(data.animations.find("beast_commander").?, .{ -128 * 4096, 0, 0 }) };
-    var runtime = host.Runtime{ .actors = &actors, .library = .{ .programs = data.programs, .resources = data.animations } };
+    const bundle = parsed.value;
+    const binding = bundle.commander.?;
+    var actors = [_]host.Actor{ try host.Actor.init(bundle.animations.find("hero").?, .{ 128 * 4096, 0, 0 }), try host.Actor.init(bundle.animations.find("beast_commander").?, .{ -128 * 4096, 0, 0 }) };
+    var runtime = host.Runtime{ .actors = &actors, .library = bundle.library() };
     const Commander = @import("battle").commander;
-    var invalid = data.binding;
+    var invalid = binding;
     invalid.order_program = "missing";
     try std.testing.expectError(error.InvalidEnemyOrderBinding, Commander.Action.begin(invalid, &runtime, 1, null));
-    invalid = data.binding;
+    invalid = binding;
     invalid.selection_delay = 59;
     try std.testing.expectError(error.InvalidEnemyOrderBinding, Commander.Action.begin(invalid, &runtime, 1, null));
-    try std.testing.expectError(error.InvalidActorBinding, Commander.Action.begin(data.binding, &runtime, 0, null));
-    try std.testing.expectError(error.InvalidActorBinding, Commander.Action.begin(data.binding, &runtime, 1, 1));
+    try std.testing.expectError(error.InvalidActorBinding, Commander.Action.begin(binding, &runtime, 0, null));
+    try std.testing.expectError(error.InvalidActorBinding, Commander.Action.begin(binding, &runtime, 1, 1));
     try std.testing.expect(actors[1].machine == null);
-    var action = try Commander.Action.begin(data.binding, &runtime, 1, null);
+    var action = try Commander.Action.begin(binding, &runtime, 1, null);
     var launched: ?u16 = null;
     var released: ?u16 = null;
     for (1..150) |update| {
-        const event = try action.advance(data.binding, &runtime);
+        const event = try action.advance(binding, &runtime);
         if (event != .none) {
             try std.testing.expectEqual(.orders, event);
             try std.testing.expect(launched == null);
@@ -119,12 +115,12 @@ test "Commander source order emits one launch before owner release and validates
 }
 
 test "Commander source zero through three ally orders share ordinary actors without the acknowledgement flag" {
-    const parsed = try @import("zon_load").document.parse(CommanderSource, a, @embedFile("fixtures/enemy_order_source.zon"), .{ .ignore_unknown_fields = true });
+    const parsed = try battle_fixtures.loadUnitesActorsAlloc(a);
     defer parsed.deinit();
-    var data = parsed.value;
-    data.programs.schema = vm.Packet.current_schema;
+    const bundle = parsed.value;
+    const binding = bundle.commander.?;
     const Counter = @import("battle").counter;
-    const packet = Counter.Packet{ .schema = Counter.Packet.current_schema, .programs = data.programs, .animations = data.animations, .defenders = data.ordered_ally.defenders, .enemies = data.ordered_ally.enemies, .parries = data.ordered_ally.parries, .melee = data.ordered_ally.melee };
+    const packet = bundle.counterPacket().?;
     try packet.validate();
     const OrderObserver = struct {
         update: u16 = 0,
@@ -150,10 +146,10 @@ test "Commander source zero through three ally orders share ordinary actors with
     for (0..4) |ordered_count| {
         var observer: OrderObserver = .{};
         var actors: [7]host.Actor = undefined;
-        for (&actors, 0..) |*actor, index| actor.* = try host.Actor.init(data.animations.find(if (index < 3) "hero" else if (index < 6) "flying_squirrel" else "beast_commander").?, .{ (if (index < 3) @as(i32, 128) else -128) * 4096, @as(i32, @intCast(index % 3)) * 32 * 4096, 0 });
+        for (&actors, 0..) |*actor, index| actor.* = try host.Actor.init(bundle.animations.find(if (index < 3) "hero" else if (index < 6) "flying_squirrel" else "beast_commander").?, .{ (if (index < 3) @as(i32, 128) else -128) * 4096, @as(i32, @intCast(index % 3)) * 32 * 4096, 0 });
         var children: [12]?host.Actor = @splat(null);
         var runtime = host.Runtime{ .actors = &actors, .auxiliary = &children, .library = packet.library(), .external = .{ .context = &observer, .command = OrderObserver.command } };
-        var commander = try @import("battle").commander.Action.begin(data.binding, &runtime, 6, null);
+        var commander = try @import("battle").commander.Action.begin(binding, &runtime, 6, null);
         var allies: [3]?Counter.Action = @splat(null);
         var contact: [3]?u16 = @splat(null);
         var returning: [3]?u16 = @splat(null);
@@ -162,7 +158,7 @@ test "Commander source zero through three ally orders share ordinary actors with
         var owner_release: ?u16 = null;
         for (1..211) |update| {
             observer.update = @intCast(update);
-            if (try commander.advance(data.binding, &runtime) == .orders) {
+            if (try commander.advance(binding, &runtime) == .orders) {
                 try std.testing.expectEqual(@as(usize, 12), update);
                 for (allies[0..ordered_count], 0..) |*ally, index| ally.* = try Counter.Action.beginFor(packet, &runtime, @intCast(index + 3), @intCast(index), .ordered);
             }
@@ -229,26 +225,26 @@ const ColorObserver = struct {
 };
 
 test "actor RGB executes the source Commander recipient with retained motion and status clocks" {
-    const Source = struct { programs: vm.Packet, animations: host.Resources, clocks: struct { red: u16, restore: u16, status: u16, halt: u16 } };
-    const source = try @import("zon_load").document.parse(Source, a, @embedFile("fixtures/actor_color_source.zon"), .{ .ignore_unknown_fields = true });
-    defer source.deinit();
-    var color_programs = source.value.programs;
-    color_programs.schema = vm.Packet.current_schema;
-    try color_programs.validate();
-    var actors = [_]host.Actor{ try host.Actor.init(source.value.animations.resources[0], .{ 0, 0, 0 }), try host.Actor.init(source.value.animations.resources[0], .{ -128 * 4096, 0, 0 }) };
+    const parsed = try battle_fixtures.loadUnitesActorsAlloc(a);
+    defer parsed.deinit();
+    const bundle = parsed.value;
+    try bundle.programs.validate();
+    const clocks = .{ .red = @as(u16, 3), .restore = @as(u16, 21), .status = @as(u16, 36), .halt = @as(u16, 46) };
+    const hero_resource = bundle.animations.find("hero").?;
+    var actors = [_]host.Actor{ try host.Actor.init(hero_resource, .{ 0, 0, 0 }), try host.Actor.init(hero_resource, .{ -128 * 4096, 0, 0 }) };
     var observer: ColorObserver = .{};
     var runtime = host.Runtime{ .actors = &actors, .external = .{ .context = &observer, .command = ColorObserver.command } };
-    try runtime.dispatch(0, 1, source.value.programs.programs[0]);
+    try runtime.dispatch(0, 1, bundle.programs.find("commander/beast_commander/recipient").?);
     try std.testing.expect(actors[0].color == null);
-    for (1..source.value.clocks.halt + 1) |update| {
+    for (1..clocks.halt + 1) |update| {
         observer.update = @intCast(update);
         try runtime.stepActor(0);
-        if (update < source.value.clocks.red) try std.testing.expect(actors[0].color == null) else try std.testing.expectEqualDeep(@as(?[3]u8, if (update < source.value.clocks.restore) .{ 255, 64, 64 } else @splat(128)), actors[0].color);
+        if (update < clocks.red) try std.testing.expect(actors[0].color == null) else try std.testing.expectEqualDeep(@as(?[3]u8, if (update < clocks.restore) .{ 255, 64, 64 } else @splat(128)), actors[0].color);
         try std.testing.expect(actors[1].color == null);
-        try std.testing.expectEqual(update == source.value.clocks.halt, actors[0].machine.?.halted);
+        try std.testing.expectEqual(update == clocks.halt, actors[0].machine.?.halted);
     }
     try std.testing.expectEqual(@as(usize, 1), observer.sounds);
-    try std.testing.expectEqual(@as(?u16, source.value.clocks.status), observer.status_at);
+    try std.testing.expectEqual(@as(?u16, clocks.status), observer.status_at);
     try std.testing.expectEqual(@as(u8, 0), actors[0].highlights);
     try std.testing.expect(actors[0].movement == null);
 }

@@ -239,7 +239,7 @@ test "integrated Phero uses source character types and agrees with all retained 
     const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
     const Case = struct { target: usize, hp: u16, dead_mask: u8, phero: bool, ids: [6][]const u8, protector: ?usize };
-    const cases = try @import("zon_load").parseFromSlice([]const Case, allocator, @embedFile("../fixtures/world_protection.zon"), .{});
+    const cases = try @import("zon_load").parseFromSlice([]const Case, allocator, @embedFile("../fixtures/synthetic/world_protection.zon"), .{});
     defer cases.deinit();
     for (cases.value) |row| {
         var view = content.value;

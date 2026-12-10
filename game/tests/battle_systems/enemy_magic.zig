@@ -9,24 +9,39 @@ const h = @import("helpers.zig");
 const Fixture = struct {
     programs: vm.Packet,
     resource: host.Resource,
-    id: []const u8,
-    selection_delay: u16,
-    effect: magic.Parameters,
-    damage: struct { element: u8, target_rune_elements: [31]u8, fallback_element: u8 },
-    clips: []const struct { id: magic.ClipKind, frames: []const struct { pose: u16, updates: u16 } },
-    impact_anchors: @FieldType(magic.Art, "anchors"),
+    enemy_magic: magic.Binding,
+    art: magic.Art,
+    parsed_bundle: @typeInfo(@typeInfo(@TypeOf(h.fixtures.loadUnitesActorsAlloc)).@"fn".return_type.?).error_union.payload,
+    parsed_scenes: battle.spell_scene.ParsedPacket,
     fn binding(self: Fixture) magic.Binding {
-        return .{ .id = self.id, .selection_delay = self.selection_delay, .effect = self.effect, .element = self.damage.element, .target_rune_elements = self.damage.target_rune_elements, .fallback_element = self.damage.fallback_element, .owner_program = self.programs.programs[0].id, .recipient_program = self.programs.programs[1].id };
+        return self.enemy_magic;
+    }
+    fn deinit(self: Fixture) void {
+        self.parsed_scenes.deinit();
+        self.parsed_bundle.deinit();
     }
 };
-fn fixture() !@import("zon_load").Parsed(Fixture) {
-    var parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("../fixtures/kobold_magic_scene.zon"), .{ .ignore_unknown_fields = true });
-    errdefer parsed.deinit();
-    parsed.value.programs.schema = vm.Packet.current_schema;
-    try parsed.value.programs.validate();
-    try parsed.value.resource.validate();
-    try parsed.value.binding().validate();
-    return parsed;
+const LoadedFixture = struct {
+    value: Fixture,
+    fn deinit(self: LoadedFixture) void {
+        self.value.deinit();
+    }
+};
+fn fixture() !LoadedFixture {
+    const parsed_bundle = try h.fixtures.loadUnitesActorsAlloc(allocator);
+    errdefer parsed_bundle.deinit();
+    const parsed_scenes = try h.fixtures.loadSpellScenesAlloc(allocator);
+    errdefer parsed_scenes.deinit();
+    const em = parsed_bundle.value.enemy_magic.?;
+    try em.validate();
+    return .{ .value = .{
+        .programs = parsed_bundle.value.programs,
+        .resource = parsed_bundle.value.animations.find("kobold_type_3").?,
+        .enemy_magic = em,
+        .art = parsed_scenes.value.enemy_magic_art.?,
+        .parsed_bundle = parsed_bundle,
+        .parsed_scenes = parsed_scenes,
+    } };
 }
 
 const EffectRequest = struct {
@@ -152,14 +167,8 @@ test "Enemy magic callback drives source body waits graphics and one late varian
     const data = parsed.value;
     const counters = try h.fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer counters.deinit();
-    var frames: [3][32]magic.Frame = undefined;
-    var clips: [3]magic.Clip = undefined;
-    for (data.clips, 0..) |clip, i| {
-        for (clip.frames, 0..) |frame, j| frames[i][j] = .{ .entry = frame.pose, .updates = frame.updates };
-        clips[i] = .{ .id = clip.id, .frames = frames[i][0..clip.frames.len] };
-    }
-    const art = magic.Art{ .clips = &clips, .anchors = data.impact_anchors };
-    try art.validate(64);
+    const art = data.art;
+    try art.validate(data.parsed_scenes.value.entries.len);
     const positions = [_][2][3]i32{
         .{ .{ -200003, 35005, -120001 }, .{ 12285, -8195, 4097 } },
         .{ .{ 100000000, -100000000, 80000000 }, .{ 0, 0, 0 } },

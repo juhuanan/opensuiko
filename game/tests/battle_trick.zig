@@ -2,19 +2,19 @@ const std = @import("std");
 const battle_fixtures = @import("battle_fixtures.zig");
 const trick = @import("battle").unite_trick;
 const allocator = std.testing.allocator;
-const Fixture = struct {
-    phases: [3]struct { updates: u16, heights: ?trick.Heights = null },
-    objects: struct { delays: [8]u16, initial_y_q12: [8]i32, initial_z_q12: i32 },
-};
-fn fixture() !@import("zon_load").Parsed(Fixture) {
-    return @import("zon_load").parseFromSlice(Fixture, allocator, @embedFile("fixtures/trick_controller.zon"), .{ .ignore_unknown_fields = true });
+const trick_delays = [8]u16{ 0, 2, 4, 6, 8, 10, 12, 14 };
+const trick_initial_y_q12 = [8]i32{ 409600, 292572, 175543, 58515, -58514, -175542, -292571, -409600 };
+const trick_initial_z_q12: i32 = -1228800;
+
+fn trickHeights() !trick.Heights {
+    const library = try battle_fixtures.loadUnitesActorsAlloc(allocator);
+    defer library.deinit();
+    return library.value.find(14).?.wave_heights.?;
 }
 
 test "Trick wave gates all phases and uses strict once-only target crossings" {
-    const parsed = try fixture();
-    defer parsed.deinit();
-    const source = parsed.value;
-    var state = try trick.State.init(source.phases[1].heights.?);
+    const heights = try trickHeights();
+    var state = try trick.State.init(heights);
     const targets = [6]?i32{ 0, -8 * 4096, -16 * 4096, -399 * 4096, -400 * 4096, null };
     const expected_hits = [_]u16{ 65, 66, 67, 114 };
     var sounds: usize = 0;
@@ -39,11 +39,11 @@ test "Trick wave gates all phases and uses strict once-only target crossings" {
         try std.testing.expectEqual(update == 178, event.returns);
         try std.testing.expectEqual(event.returns, event.cleanup);
         try std.testing.expectEqual(event.returns, event.clear_trigger);
-        for (source.objects.delays, 0..) |delay, slot| {
-            try std.testing.expectEqual(source.objects.initial_y_q12[slot], state.local_q12[slot][1]);
+        for (trick_delays, 0..) |delay, slot| {
+            try std.testing.expectEqual(trick_initial_y_q12[slot], state.local_q12[slot][1]);
             const age = update -| delay;
             try std.testing.expectEqual(@as(u16, @intCast(age)), state.animation_updates[slot]);
-            try std.testing.expectEqual(@min(@as(i32, 0), source.objects.initial_z_q12 + @as(i32, @intCast(age)) * 76800), state.local_q12[slot][2]);
+            try std.testing.expectEqual(@min(@as(i32, 0), trick_initial_z_q12 + @as(i32, @intCast(age)) * 76800), state.local_q12[slot][2]);
             const bit = @as(u8, 1) << @as(u3, @intCast(slot));
             try std.testing.expectEqual(age > 0, state.enabled & bit != 0);
             try std.testing.expectEqual(age > 16, state.settled & bit != 0);
@@ -51,7 +51,7 @@ test "Trick wave gates all phases and uses strict once-only target crossings" {
         if (update == 64) try std.testing.expectEqualDeep([3]i32{ 0, 0, 0 }, state.translation);
         if (update >= 65 and update <= 114) {
             try std.testing.expectEqual(-8 * @as(i32, @intCast(update - 64)), state.translation[0]);
-            try std.testing.expectEqual(source.phases[1].heights.?[update - 65], state.translation[2]);
+            try std.testing.expectEqual(heights[update - 65], state.translation[2]);
         }
     }
     try std.testing.expectEqual(@as(usize, 5), sounds);
@@ -63,9 +63,7 @@ test "Trick wave gates all phases and uses strict once-only target crossings" {
 }
 
 test "Trick crossing samples current fractional X and never retries a marked slot" {
-    const parsed = try fixture();
-    defer parsed.deinit();
-    var state = try trick.State.init(parsed.value.phases[1].heights.?);
+    var state = try trick.State.init(try trickHeights());
     var targets: [6]?i32 = @splat(null);
     for (0..64) |_| _ = state.advance(true, targets);
     targets[0] = -8 * 4096 + 1;
@@ -82,9 +80,7 @@ test "Trick crossing samples current fractional X and never retries a marked slo
 }
 
 test "Trick wave rejects invalid exported height bounds" {
-    const parsed = try fixture();
-    defer parsed.deinit();
-    var heights = parsed.value.phases[1].heights.?;
+    var heights = try trickHeights();
     heights[0] = 1;
     try std.testing.expectError(error.InvalidTrickHeights, trick.State.init(heights));
     heights[0] = -31;
@@ -93,10 +89,9 @@ test "Trick wave rejects invalid exported height bounds" {
 
 test "Trick member programs gate the wave and continue returning after controller cleanup" {
     const battle = @import("battle");
-    const parsed = try fixture();
-    defer parsed.deinit();
     const library = try battle_fixtures.loadUnitesActorsAlloc(allocator);
     defer library.deinit();
+    const heights = library.value.find(14).?.wave_heights.?;
     const Observer = struct {
         fn command(_: *anyopaque, _: u16, request: battle.actor_program.Command, _: bool) !bool {
             if (request != .sound) return error.UnexpectedTrickCommand;
@@ -113,7 +108,7 @@ test "Trick member programs gate the wave and continue returning after controlle
         for (binding.members, members, 0..) |member, index, ordinal| actors[index] = try battle.actor_host.Actor.init(library.value.animations.find(member.id).?, .{ 0, @as(i32, @intCast(ordinal)) * 40 * 4096, 0 });
         var runtime = battle.actor_host.Runtime{ .actors = &actors, .auxiliary = &.{}, .library = library.value.library(), .external = .{ .context = &observer, .command = Observer.command, .previous_screen_position = Observer.previous } };
         for (binding.members, members) |member, index| try runtime.dispatch(index, null, library.value.programs.find(member.programs[0]).?);
-        var state = try trick.State.init(parsed.value.phases[1].heights.?);
+        var state = try trick.State.init(heights);
         var began = false;
         var returned = false;
         for (0..450) |age| {
