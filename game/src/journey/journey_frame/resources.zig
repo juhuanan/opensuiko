@@ -23,21 +23,39 @@ const dialogue_presentation = journey.field_dialogue_view.presentation;
 
 pub const WarRenderer = struct {
     canvas: rl.RenderTexture2D,
+    content_root: []const u8,
     platform: ?war_view_platform.Platform = null,
     manifest: ?war_content.ParsedManifest = null,
     view_model: ?war_view.View = null,
+    external_backdrop: war_view_platform.ExternalBackdrop = .{},
     cached_scenario: [64]u8 = @splat(0),
     cached_len: usize = 0,
 
-    pub fn init() !WarRenderer {
-        return .{ .canvas = try raylib_app.loadPointCanvas(war_view.width, war_view.height) };
+    pub fn init(content_root: []const u8) !WarRenderer {
+        return .{
+            .canvas = try raylib_app.loadPointCanvas(war_view.width, war_view.height),
+            .content_root = content_root,
+        };
     }
 
     pub fn deinit(self: *WarRenderer) void {
+        self.external_backdrop.deinit();
         if (self.platform) |*platform| platform.deinit();
         if (self.manifest) |manifest| manifest.deinit();
         rl.unloadRenderTexture(self.canvas);
         self.* = undefined;
+    }
+
+    fn loadExternalBackdrop(self: *WarRenderer, allocator: std.mem.Allocator, scenario_id: []const u8) void {
+        self.external_backdrop.deinit();
+        if (self.content_root.len == 0) return;
+        const bf_rel = std.fmt.allocPrint(allocator, "war/scenarios/{s}_battlefield.png", .{scenario_id}) catch return;
+        defer allocator.free(bf_rel);
+        const bf = raylib_app.loadPointTexture(allocator, self.content_root, bf_rel) catch return;
+        self.external_backdrop.battlefield = bf;
+        const sky_rel = std.fmt.allocPrint(allocator, "war/scenarios/{s}_sky.png", .{scenario_id}) catch return;
+        defer allocator.free(sky_rel);
+        self.external_backdrop.sky = raylib_app.loadPointTexture(allocator, self.content_root, sky_rel) catch null;
     }
 
     pub fn prepare(self: *WarRenderer, allocator: std.mem.Allocator, engine: anytype, command_index: u8, context: *const ui.Context) !void {
@@ -46,6 +64,7 @@ pub const WarRenderer = struct {
         const scenario_id = engine.scenario.id;
         if (self.view_model == null or !std.mem.eql(u8, self.cached_scenario[0..self.cached_len], scenario_id)) {
             self.view_model = try war_view.View.init(self.manifest.?.value, scenario_id);
+            self.loadExternalBackdrop(allocator, scenario_id);
             const copy_len = @min(scenario_id.len, self.cached_scenario.len);
             @memcpy(self.cached_scenario[0..copy_len], scenario_id[0..copy_len]);
             self.cached_len = copy_len;
@@ -53,7 +72,7 @@ pub const WarRenderer = struct {
         rl.beginTextureMode(self.canvas);
         defer rl.endTextureMode();
         rl.clearBackground(.black);
-        try self.platform.?.draw(&self.view_model.?, engine, command_index, "Confirm to continue", context);
+        try self.platform.?.drawWithBackdrop(&self.view_model.?, engine, command_index, "Confirm to continue", context, self.external_backdrop);
     }
 };
 
@@ -188,7 +207,7 @@ pub const Resources = struct {
         const field_canvas = try raylib_app.loadPointCanvas(512, 432);
         errdefer rl.unloadRenderTexture(field_canvas);
 
-        const war_renderer = try WarRenderer.init();
+        const war_renderer = try WarRenderer.init(path);
 
         return .{
             .allocator = allocator,

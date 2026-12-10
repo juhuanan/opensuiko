@@ -22,7 +22,7 @@ fn paletteColor(entry: @TypeOf(@import("war_data").entries[0]), index: u8) Color
 fn put(frame: *Frame, x: i32, y: i32, color: Color) void {
     if (color.a == 0 or x < 0 or y < 0 or x >= width or y >= height) return;
     const destination = &frame.pixels[@intCast(y * width + x)];
-    if (color.a == 255) {
+    if (color.a == 255 or destination.a == 0) {
         destination.* = color;
     } else {
         const alpha = @as(u32, color.a);
@@ -96,6 +96,17 @@ pub const View = struct {
         @memset(&frame.pixels, .{ .r = 0, .g = 0, .b = 0, .a = 255 });
         try composeMap(frame, try content.map(self.scenario, .sky), @divTrunc(self.camera_x, 2), @divTrunc(self.camera_y, 2));
         try composeMap(frame, try content.map(self.scenario, .battlefield), self.camera_x, self.camera_y);
+        try self.drawForeground(engine, frame);
+    }
+
+    /// Render only units, selection cursor, portrait, and HUD onto a transparent
+    /// frame so an external PNG battlefield/sky pack (PC/Saturn) can be drawn behind it.
+    pub fn renderForeground(self: *const View, engine: *const war.Engine, frame: *Frame) !void {
+        @memset(&frame.pixels, .{ .r = 0, .g = 0, .b = 0, .a = 0 });
+        try self.drawForeground(engine, frame);
+    }
+
+    fn drawForeground(self: *const View, engine: *const war.Engine, frame: *Frame) !void {
         for (engine.sides, 0..) |side, side_index| {
             const descriptor = self.scenario.atlases[side_index];
             const atlas = try content.resource(descriptor.resource);

@@ -4,6 +4,17 @@ const ui = @import("ui");
 const war = @import("war");
 const view = @import("war_view");
 
+pub const ExternalBackdrop = struct {
+    battlefield: ?rl.Texture2D = null,
+    sky: ?rl.Texture2D = null,
+
+    pub fn deinit(self: *ExternalBackdrop) void {
+        if (self.battlefield) |tex| rl.unloadTexture(tex);
+        if (self.sky) |tex| rl.unloadTexture(tex);
+        self.* = .{};
+    }
+};
+
 pub const Platform = struct {
     texture: rl.Texture2D,
     frame: view.Frame,
@@ -27,7 +38,28 @@ pub const Platform = struct {
     }
 
     pub fn draw(self: *Platform, model: *const view.View, engine: *const war.Engine, command_index: u8, result_hint: []const u8, context: *const ui.Context) !void {
-        try model.render(engine, &self.frame);
+        return self.drawWithBackdrop(model, engine, command_index, result_hint, context, .{});
+    }
+
+    pub fn drawWithBackdrop(
+        self: *Platform,
+        model: *const view.View,
+        engine: *const war.Engine,
+        command_index: u8,
+        result_hint: []const u8,
+        context: *const ui.Context,
+        backdrop: ExternalBackdrop,
+    ) !void {
+        if (backdrop.battlefield) |bf| {
+            const dst: rl.Rectangle = .{ .x = 0, .y = 0, .width = @floatFromInt(view.width), .height = @floatFromInt(view.height) };
+            rl.drawTexturePro(bf, .{ .x = 0, .y = 0, .width = @floatFromInt(bf.width), .height = @floatFromInt(bf.height) }, dst, .{ .x = 0, .y = 0 }, 0, .white);
+            if (backdrop.sky) |sky| {
+                rl.drawTexturePro(sky, .{ .x = 0, .y = 0, .width = @floatFromInt(sky.width), .height = @floatFromInt(sky.height) }, dst, .{ .x = 0, .y = 0 }, 0, .white);
+            }
+            try model.renderForeground(engine, &self.frame);
+        } else {
+            try model.render(engine, &self.frame);
+        }
         rl.updateTexture(self.texture, &self.frame.pixels);
         rl.drawTexture(self.texture, 0, 0, .white);
         context.panel(0, 0, view.width, 23);

@@ -70,78 +70,116 @@ fn fukuSlice(fuku: []const u8, va: u32, len: usize) ![]const u8 {
     return fuku[off..][0..len];
 }
 
-/// Decode a Saturn 16-bit big-endian name field (up to `max_words` u16 BE units,
-/// where each unit is a `.compact` glyph byte or bank prefix 0x0001..0x0003,
-/// terminated by 0x000F or 0x0000) via `japanese_text.decode(..., .compact)`.
-/// Falls back to a hex-escaped placeholder if an unmapped Saturn-only glyph appears.
-pub fn decodeSaturnWideName(allocator: std.mem.Allocator, raw: []const u8) ![]const u8 {
-    var compact: [64]u8 = undefined;
-    var n: usize = 0;
-    var i: usize = 0;
-    while (i + 1 < raw.len and n + 2 < compact.len) : (i += 2) {
-        const w = std.mem.readInt(u16, raw[i..][0..2], .big);
-        if (w == 0x000F or w == 0x0000) break;
-        if (w <= 0x00FF) {
-            compact[n] = @intCast(w);
-            n += 1;
-        } else {
-            // Unexpected high-byte word: emit bank + low byte if in 1..3.
-            const hi: u8 = @intCast(w >> 8);
-            const lo: u8 = @intCast(w & 0xFF);
-            if (hi >= 1 and hi <= 3 and n + 3 < compact.len) {
-                compact[n] = hi;
-                compact[n + 1] = lo;
-                n += 2;
-            }
+/// Extra Saturn glyph overrides for cells marked unverified (`_`) in PS1
+/// `japanese_text.zig` or Saturn-only extended codes (`0x00F0` = "＋",
+/// `0x0317`/`0x0318` Saturn-exclusive rune/armor kanji).
+fn saturnExtraGlyph(id: u16) ?[]const u8 {
+    return switch (id) {
+        0x00F0 => "＋",
+        0x0288 => "人",
+        0x0289 => "主",
+        0x028A => "公",
+        0x02B7 => "弓",
+        0x02F5 => "矢",
+        0x02FF => "節",
+        0x0300 => "棍",
+        0x0301 => "極",
+        0x0302 => "楽",
+        0x0303 => "斬",
+        0x0304 => "鞭",
+        0x0305 => "封",
+        0x0306 => "球",
+        0x0307 => "音",
+        0x0308 => "片",
+        0x030D => "烈",
+        0x030E => "旋",
+        0x030F => "鳴",
+        0x0311 => "壺",
+        0x0313 => "晶",
+        0x0317 => "覇",
+        0x0318 => "狼",
+        else => null,
+    };
+}
+
+fn appendSaturnGlyph(allocator: std.mem.Allocator, out: *std.ArrayList(u8), id: u16) !void {
+    if (id < japanese_text.glyphs.len) {
+        if (japanese_text.glyphs[id]) |ch| {
+            try out.appendSlice(allocator, ch);
+            return;
         }
     }
-    compact[n] = 0;
-    return japanese_text.decode(allocator, compact[0 .. n + 1], .compact) catch
-        try std.fmt.allocPrint(allocator, "saturn_text_{x}", .{compact[0..@min(n, 8)]});
+    if (saturnExtraGlyph(id)) |ch| {
+        try out.appendSlice(allocator, ch);
+        return;
+    }
+    try out.append(allocator, '?');
+}
+
+/// Decode a Saturn 16-bit big-endian name field (up to `max_words` u16 BE units,
+/// where each unit is a `.compact` glyph byte or bank prefix 0x0001..0x0003,
+/// terminated by 0x000F or 0x0000) via `japanese_text.glyphs` + Saturn extra glyphs.
+pub fn decodeSaturnWideName(allocator: std.mem.Allocator, raw: []const u8) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var i: usize = 0;
+    while (i + 1 < raw.len) : (i += 2) {
+        const w = std.mem.readInt(u16, raw[i..][0..2], .big);
+        if (w == 0x000F or w == 0x0000) break;
+        if (w >= 1 and w <= 3) {
+            if (i + 3 >= raw.len) break;
+            const trail = std.mem.readInt(u16, raw[i + 2 ..][0..2], .big);
+            i += 2;
+            const id: u16 = 0xF8 + ((w - 1) << 8) + (trail & 0xFF);
+            try appendSaturnGlyph(allocator, &out, id);
+        } else if (w <= 0x00FF) {
+            if (w == 0x0E) {
+                try out.append(allocator, '\n');
+            } else {
+                try appendSaturnGlyph(allocator, &out, w);
+            }
+        } else {
+            try appendSaturnGlyph(allocator, &out, w);
+        }
+    }
+    return out.toOwnedSlice(allocator);
 }
 
 /// Decode a Saturn big-endian direct u16 glyph string (used by `WAR.BIN`
 /// commander names, where each u16 BE is a direct glyph cell index, terminated
-/// by 0x000F or 0x0000) by byte-swapping into `japanese_text`'s `.little_endian_u16`.
+/// by 0x000F or 0x0000).
 pub fn decodeSaturnDirectU16Name(allocator: std.mem.Allocator, raw: []const u8) ![]const u8 {
-    var le: [64]u8 = undefined;
-    var n: usize = 0;
+    var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
-    while (i + 1 < raw.len and n + 4 <= le.len) : (i += 2) {
+    while (i + 1 < raw.len) : (i += 2) {
         const w = std.mem.readInt(u16, raw[i..][0..2], .big);
         if (w == 0x000F or w == 0x0000) break;
-        std.mem.writeInt(u16, le[n..][0..2], w, .little);
-        n += 2;
+        try appendSaturnGlyph(allocator, &out, w);
     }
-    le[n] = 0;
-    le[n + 1] = 0;
-    return japanese_text.decode(allocator, le[0 .. n + 2], .little_endian_u16) catch
-        try std.fmt.allocPrint(allocator, "saturn_u16_{x}", .{raw[0..@min(raw.len, 8)]});
+    return out.toOwnedSlice(allocator);
 }
 
 /// Decode a Saturn compact byte string terminated by `0x0F` or `0x00`.
 pub fn decodeSaturnCompactName(allocator: std.mem.Allocator, raw: []const u8) ![]const u8 {
-    var buf: [64]u8 = undefined;
-    var n: usize = 0;
+    var out: std.ArrayList(u8) = .empty;
     var i: usize = 0;
-    while (i < raw.len and n + 2 < buf.len) {
+    while (i < raw.len) {
         const b = raw[i];
         if (b == 0x0F or b == 0x00) break;
         if (b >= 1 and b <= 3) {
             if (i + 1 >= raw.len) break;
-            buf[n] = b;
-            buf[n + 1] = raw[i + 1];
-            n += 2;
+            const id: u16 = 0xF8 + ((@as(u16, b) - 1) << 8) + raw[i + 1];
+            try appendSaturnGlyph(allocator, &out, id);
             i += 2;
         } else {
-            buf[n] = b;
-            n += 1;
+            if (b == 0x0E) {
+                try out.append(allocator, '\n');
+            } else {
+                try appendSaturnGlyph(allocator, &out, b);
+            }
             i += 1;
         }
     }
-    buf[n] = 0;
-    return japanese_text.decode(allocator, buf[0 .. n + 1], .compact) catch
-        try std.fmt.allocPrint(allocator, "saturn_name_{x}", .{buf[0..@min(n, 8)]});
+    return out.toOwnedSlice(allocator);
 }
 
 /// Extract engine-native `growth_content.GrowthTables` directly from Saturn
