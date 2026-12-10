@@ -252,23 +252,33 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
     }
 
     const pkg = bundle.package;
+    try std.testing.expectEqualStrings("Potch", pkg.currency_label);
     try std.testing.expectEqual(@as(usize, 8), pkg.rooms.len);
     // Tent 0 is cropped to 320x240 so adjacent tents never peek into the viewport.
     try std.testing.expectEqual(@as(i32, 320), pkg.rooms[0].width);
     try std.testing.expectEqual(@as(i32, 240), pkg.rooms[0].height);
-    // Every room carries a 2-layer BG (depth=0) + overhead FG canopy (depth=9999) draw stack.
+    // Every room carries BG (depth=0), overhead FG canopy (depth=4096), plus per-prop Y-sorted/animated draws.
+    var animated_props: usize = 0;
     for (pkg.rooms) |room| {
-        try std.testing.expectEqual(@as(usize, 2), room.draws.len);
+        try std.testing.expect(room.draws.len >= 2);
         try std.testing.expectEqual(@as(i32, 0), room.draws[0].depth);
         try std.testing.expectEqual(@as(i32, 4096), room.draws[1].depth);
+        for (room.draws[2..]) |draw| {
+            try std.testing.expect(draw.depth >= 1 and draw.depth <= 4095);
+            if (draw.frames.len > 1) animated_props += 1;
+        }
     }
+    try std.testing.expect(animated_props >= 8);
 
-    // Every opening NPC carries a visible sprite validated against atlas.png.
+    // Opening NPCs carry visible sprites and 64x64 dialogue portraits validated against atlas.png.
     var visible_npcs: usize = 0;
+    var portrait_npcs: usize = 0;
     for (pkg.rooms) |room| for (room.npcs) |npc| {
         if (npc.sprite != null) visible_npcs += 1;
+        if (npc.portrait != null) portrait_npcs += 1;
     };
     try std.testing.expect(visible_npcs >= 9);
+    try std.testing.expect(portrait_npcs >= 7);
 
     const atlas_bytes = try dir.readFileAlloc(io, "atlas.png", allocator, .limited(8 * 1024 * 1024));
     defer allocator.free(atlas_bytes);

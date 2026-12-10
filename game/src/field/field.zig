@@ -103,6 +103,7 @@ pub const Npc = struct {
     scenario_set_mask: u8 = 0,
     scenario_clear_mask: u8 = 0,
     sprite: ?Frame = null,
+    portrait: ?Rect = null,
     pub fn visible(self: Npc, story: game_state.Story) bool {
         if (story.recruitment_tier < self.minimum_recruitment_tier) return false;
         if (self.hidden_by) |flag| if (story.has(flag)) return false;
@@ -302,6 +303,7 @@ pub const Package = struct {
 
     schema: []const u8,
     atlas: []const u8,
+    currency_label: []const u8 = "bits",
     cell_size: u8,
     start_room: []const u8,
     start_x: i32,
@@ -339,6 +341,7 @@ pub const Package = struct {
     pub fn validate(self: Package) !void {
         if (!std.mem.eql(u8, self.schema, current_schema)) return error.UnsupportedSchema;
         if (!std.mem.eql(u8, self.atlas, "atlas.png") or self.cell_size != coordinates.half_cell_pixels or self.step_ticks == 0 or self.step_ticks > 60) return error.InvalidPackage;
+        try validText(self.currency_label, 16);
         if (self.rooms.len == 0 or self.rooms.len > max_rooms or self.player_clips.len != 4) return error.InvalidPackage;
         if (self.world_entries.len > max_rooms) return error.InvalidWorldEntry;
         for (self.world_entries, 0..) |entry, index| {
@@ -477,7 +480,10 @@ pub const Package = struct {
         for (self.player_clips) |clip| for (clip.frames) |frame| try validRect(frame.rect, width, height);
         for (self.rooms) |room| {
             if (room.scenery_atlas == null) try room.validateSceneryAtlas(width, height);
-            for (room.npcs) |npc| if (npc.sprite) |frame| try validRect(frame.rect, width, height);
+            for (room.npcs) |npc| {
+                if (npc.sprite) |frame| try validRect(frame.rect, width, height);
+                if (npc.portrait) |rect| try validRect(rect, width, height);
+            }
         }
     }
 };

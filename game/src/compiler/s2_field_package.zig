@@ -42,7 +42,14 @@ const Point = struct { x: i32, y: i32 };
 const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
 const Frame = struct { rect: Rect, anchor_x: i32, anchor_y: i32, ticks: u16 };
 const Clip = struct { direction: Direction, idle_frame: usize, frames: []const Frame };
-const Draw = struct { rect: Rect, x: i32, y: i32, depth: i32 };
+const DrawFrame = struct { rect: Rect, x: i32, y: i32, ticks: u16 };
+const Draw = struct {
+    rect: Rect,
+    x: i32,
+    y: i32,
+    depth: i32,
+    frames: []const DrawFrame = &.{},
+};
 const Npc = struct {
     id: []const u8,
     name: []const u8,
@@ -50,6 +57,7 @@ const Npc = struct {
     y: i32,
     pages: []const []const u8,
     sprite: ?Frame = null,
+    portrait: ?Rect = null,
 };
 const Exit = struct {
     x: i32,
@@ -75,6 +83,7 @@ const Room = struct {
 const FieldPackageZon = struct {
     schema: []const u8 = "suikoden-room/11",
     atlas: []const u8 = "atlas.png",
+    currency_label: []const u8 = "Potch",
     cell_size: u8 = 8,
     start_room: []const u8,
     start_x: i32,
@@ -389,29 +398,111 @@ fn packStandingSprite(
     return packPixelsToAtlas(atlas_px, atlas_w, atlas_h, cell_index, cell_w, img.pixels, img.width, img.height);
 }
 
-/// Write a room's stacked 2-layer scenery atlas (`width x height*2`: top half
-/// is BG + props drawn at `depth = 0`, bottom half is transparent overhead
-/// canopies drawn at `depth = 9999`) and return its `[2]Draw` slice.
+/// Write a room's stacked scenery atlas (`width x (height*2 + prop_strip_h)`:
+/// top = BG at `depth = 0`, middle = overhead FG canopies at `depth = 4096`,
+/// bottom = shelf-packed opaque prop pieces) and return its full `[]const Draw`
+/// including every Y-depth-sorted, multi-frame animated room prop!
 fn writeStackedScenery(
     io: std.Io,
     arena: std.mem.Allocator,
     field_dir: std.Io.Dir,
     sub_path: []const u8,
-    width: u16,
-    height: u16,
-    bg_pixels: []const Pixel,
-    fg_pixels: []const Pixel,
+    render: s2_area.RoomRender,
 ) ![]const Draw {
+    const width: u32 = render.width;
+    const height: u32 = render.height;
+
+    // Shelf-pack all unique opaque prop pieces used by this room's props.
+    const piece_rects = try arena.alloc(?Rect, render.prop_pieces.len);
+    @memset(piece_rects, null);
+    var used = try arena.alloc(bool, render.prop_pieces.len);
+    @memset(used, false);
+    for (render.props) |prop| {
+        for (prop.frames) |fr| {
+            if (fr.piece_index < used.len) used[fr.piece_index] = true;
+        }
+    }
+
+    var shelf_x: u32 = 0;
+    var shelf_y: u32 = height * 2;
+    var shelf_row_h: u32 = 0;
+    for (render.prop_pieces, 0..) |maybe_piece, pi| {
+        if (!used[pi]) continue;
+        const piece = maybe_piece orelse continue;
+        if (piece.width > width) continue;
+        if (shelf_x + piece.width > width) {
+            shelf_x = 0;
+            shelf_y += shelf_row_h;
+            shelf_row_h = 0;
+        }
+        piece_rects[pi] = .{
+            .x = @intCast(shelf_x),
+            .y = @intCast(shelf_y),
+            .w = piece.width,
+            .h = piece.height,
+        };
+        shelf_x += piece.width;
+        shelf_row_h = @max(shelf_row_h, piece.height);
+    }
+    const total_h: u32 = shelf_y + shelf_row_h;
+
     const count: usize = @as(usize, width) * height;
-    const stacked = try arena.alloc(Pixel, count * 2);
-    @memcpy(stacked[0..count], bg_pixels[0..count]);
-    @memcpy(stacked[count..], fg_pixels[0..count]);
-    const png = try rgba_png.encode(arena, width, @as(u32, height) * 2, stacked);
+    const stacked = try arena.alloc(Pixel, @as(usize, width) * total_h);
+    @memset(stacked, .{ 0, 0, 0, 0 });
+    @memcpy(stacked[0..count], render.bg_pixels[0..count]);
+    @memcpy(stacked[count .. count * 2], render.fg_pixels[0..count]);
+
+    for (render.prop_pieces, 0..) |maybe_piece, pi| {
+        const rect = piece_rects[pi] orelse continue;
+        const piece = maybe_piece orelse continue;
+        blit(stacked, width, total_h, piece.pixels, piece.width, piece.height, @intCast(rect.x), @intCast(rect.y));
+    }
+
+    const png = try rgba_png.encode(arena, width, total_h, stacked);
     try field_dir.writeFile(io, .{ .sub_path = sub_path, .data = png });
-    return arena.dupe(Draw, &.{
-        .{ .rect = .{ .x = 0, .y = 0, .w = width, .h = height }, .x = 0, .y = 0, .depth = 0 },
-        .{ .rect = .{ .x = 0, .y = height, .w = width, .h = height }, .x = 0, .y = 0, .depth = 4096 },
-    });
+
+    var draws: std.ArrayList(Draw) = .empty;
+    try draws.append(arena, .{ .rect = .{ .x = 0, .y = 0, .w = @intCast(width), .h = @intCast(height) }, .x = 0, .y = 0, .depth = 0 });
+    try draws.append(arena, .{ .rect = .{ .x = 0, .y = @intCast(height), .w = @intCast(width), .h = @intCast(height) }, .x = 0, .y = 0, .depth = 4096 });
+
+    for (render.props) |prop| {
+        const first_fr = prop.frames[0];
+        const first_rect = piece_rects[first_fr.piece_index] orelse continue;
+        const first_piece = render.prop_pieces[first_fr.piece_index] orelse continue;
+        const base_x = prop.x + first_piece.offset_x;
+        const base_y = prop.y + first_piece.offset_y;
+        if (@abs(base_x) > 4096 or @abs(base_y) > 4096) continue;
+
+        var draw_frames: []const DrawFrame = &.{};
+        if (prop.frames.len > 1) {
+            var df_list: std.ArrayList(DrawFrame) = .empty;
+            for (prop.frames) |fr| {
+                const fr_rect = piece_rects[fr.piece_index] orelse continue;
+                const fr_piece = render.prop_pieces[fr.piece_index] orelse continue;
+                const fx = prop.x + fr_piece.offset_x;
+                const fy = prop.y + fr_piece.offset_y;
+                if (@abs(fx) > 4096 or @abs(fy) > 4096) continue;
+                try df_list.append(arena, .{
+                    .rect = fr_rect,
+                    .x = fx,
+                    .y = fy,
+                    .ticks = fr.ticks,
+                });
+            }
+            if (df_list.items.len > 1) {
+                draw_frames = try df_list.toOwnedSlice(arena);
+            }
+        }
+        try draws.append(arena, .{
+            .rect = first_rect,
+            .x = base_x,
+            .y = base_y,
+            .depth = std.math.clamp(prop.depth, 1, 4095),
+            .frames = draw_frames,
+        });
+    }
+
+    return draws.toOwnedSlice(arena);
 }
 
 fn cropRoomRender(
@@ -437,12 +528,25 @@ fn cropRoomRender(
     for (0..ch) |y| {
         @memcpy(walkable[y * dst_cw ..][0..dst_cw], src.walkable[y * src_cw + cx_off ..][0..dst_cw]);
     }
+    var cropped_props: std.ArrayList(s2_area.RoomProp) = .empty;
+    for (src.props) |prop| {
+        if (prop.x >= crop_x and prop.x < crop_x + crop_w) {
+            try cropped_props.append(arena, .{
+                .x = prop.x - crop_x,
+                .y = prop.y,
+                .depth = prop.depth,
+                .frames = prop.frames,
+            });
+        }
+    }
     return .{
         .width = crop_w,
         .height = h,
         .bg_pixels = bg,
         .fg_pixels = fg,
         .walkable = walkable,
+        .prop_pieces = src.prop_pieces,
+        .props = try cropped_props.toOwnedSlice(arena),
     };
 }
 
@@ -505,6 +609,13 @@ pub fn exportVa01FieldPackage(
     const rowd_img = try s2_area.renderAreaNpcPiece(arena, va01_bytes, 145, 1);
     const soldier_img = try s2_area.renderAreaNpcPiece(arena, va01_bytes, 65121, 1);
 
+    const portrait_bank = try s2_play.PortraitBank.loadFromDisc(io, arena, image, entries);
+    const jowy_port_px = try portrait_bank.renderPortrait(joi.char_id, joi.portrait_indices.?);
+    const nanami_port_px = try portrait_bank.renderPortrait(nan.char_id, nan.portrait_indices.?);
+    const viktor_port_px = try portrait_bank.renderPortrait(vic.char_id, vic.portrait_indices.?);
+    const flik_port_px = try portrait_bank.renderPortrait(fri.char_id, fri.portrait_indices.?);
+    const rowd_port_px = try s2_area.renderAreaNpcPortrait(arena, va01_bytes, 145, &portrait_bank);
+
     const field_sec = &(shu.field orelse return error.MissingHeroFieldSprites);
     if (field_sec.pieces.len < 12 or field_sec.anims.len < 4) return error.InvalidHeroFieldSprites;
 
@@ -512,7 +623,7 @@ pub fn exportVa01FieldPackage(
     const cell_h: u32 = 56;
     const atlas_cells: u32 = 18; // 0..11 Riou + 12 Jowy + 13 Nanami + 14 Viktor + 15 Flik + 16 Rowd + 17 Soldier
     const atlas_w: u32 = atlas_cells * cell_w; // 576
-    const atlas_h: u32 = cell_h; // 56
+    const atlas_h: u32 = cell_h + 64; // 120 (row 0: 56px sprites, row 1: 64x64 portraits)
     const atlas_px = try arena.alloc(Pixel, @as(usize, atlas_w) * atlas_h);
     @memset(atlas_px, .{ 0, 0, 0, 0 });
 
@@ -541,6 +652,18 @@ pub fn exportVa01FieldPackage(
     const flik_sprite = try packStandingSprite(arena, atlas_px, atlas_w, atlas_h, 15, cell_w, &fri);
     const rowd_sprite = packPixelsToAtlas(atlas_px, atlas_w, atlas_h, 16, cell_w, rowd_img.pixels, rowd_img.width, rowd_img.height);
     const soldier_sprite = packPixelsToAtlas(atlas_px, atlas_w, atlas_h, 17, cell_w, soldier_img.pixels, soldier_img.width, soldier_img.height);
+
+    // Pack 64x64 8bpp dialogue portraits into row 1 (`y = cell_h`) of atlas.png.
+    blit(atlas_px, atlas_w, atlas_h, &jowy_port_px, 64, 64, 0, cell_h);
+    blit(atlas_px, atlas_w, atlas_h, &rowd_port_px, 64, 64, 64, cell_h);
+    blit(atlas_px, atlas_w, atlas_h, &nanami_port_px, 64, 64, 128, cell_h);
+    blit(atlas_px, atlas_w, atlas_h, &viktor_port_px, 64, 64, 192, cell_h);
+    blit(atlas_px, atlas_w, atlas_h, &flik_port_px, 64, 64, 256, cell_h);
+    const jowy_portrait = Rect{ .x = 0, .y = @intCast(cell_h), .w = 64, .h = 64 };
+    const rowd_portrait = Rect{ .x = 64, .y = @intCast(cell_h), .w = 64, .h = 64 };
+    const nanami_portrait = Rect{ .x = 128, .y = @intCast(cell_h), .w = 64, .h = 64 };
+    const viktor_portrait = Rect{ .x = 192, .y = @intCast(cell_h), .w = 64, .h = 64 };
+    const flik_portrait = Rect{ .x = 256, .y = @intCast(cell_h), .w = 64, .h = 64 };
 
     const dirs = [4]Direction{ .down, .up, .left, .right };
     var clips: [4]Clip = undefined;
@@ -587,14 +710,14 @@ pub fn exportVa01FieldPackage(
     const tent1 = try cropRoomRender(arena, r1_full, 320, 320);
     const tent2 = try cropRoomRender(arena, r1_full, 640, 320);
 
-    const r0_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_0.png", r0_render.width, r0_render.height, r0_render.bg_pixels, r0_render.fg_pixels);
-    const t0_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_1.png", tent0.width, tent0.height, tent0.bg_pixels, tent0.fg_pixels);
-    const t1_draws = try writeStackedScenery(io, arena, field_dir, "va01_tent_2.png", tent1.width, tent1.height, tent1.bg_pixels, tent1.fg_pixels);
-    const t2_draws = try writeStackedScenery(io, arena, field_dir, "va01_tent_3.png", tent2.width, tent2.height, tent2.bg_pixels, tent2.fg_pixels);
-    const r2_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_2.png", r2_render.width, r2_render.height, r2_render.bg_pixels, r2_render.fg_pixels);
-    const r3_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_3.png", r3_render.width, r3_render.height, r3_render.bg_pixels, r3_render.fg_pixels);
-    const r9_draws = try writeStackedScenery(io, arena, field_dir, "va09_room_0.png", r9_render.width, r9_render.height, r9_render.bg_pixels, r9_render.fg_pixels);
-    const r5_draws = try writeStackedScenery(io, arena, field_dir, "va05_room_0.png", r5_render.width, r5_render.height, r5_render.bg_pixels, r5_render.fg_pixels);
+    const r0_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_0.png", r0_render);
+    const t0_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_1.png", tent0);
+    const t1_draws = try writeStackedScenery(io, arena, field_dir, "va01_tent_2.png", tent1);
+    const t2_draws = try writeStackedScenery(io, arena, field_dir, "va01_tent_3.png", tent2);
+    const r2_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_2.png", r2_render);
+    const r3_draws = try writeStackedScenery(io, arena, field_dir, "va01_room_3.png", r3_render);
+    const r9_draws = try writeStackedScenery(io, arena, field_dir, "va09_room_0.png", r9_render);
+    const r5_draws = try writeStackedScenery(io, arena, field_dir, "va05_room_0.png", r5_render);
 
     // Verified walkable anchors across all 8 rooms (using hardware-exact 2D half-cell collision).
     const t0_start = findNearestWalkable(tent0.walkable, tent0.width, tent0.height, 144, 144);
@@ -659,6 +782,7 @@ pub fn exportVa01FieldPackage(
         .y = t0_start.y - 16,
         .pages = jowy_tent_pages,
         .sprite = jowy_sprite,
+        .portrait = jowy_portrait,
     }});
     const t1_npcs = try arena.dupe(Npc, &.{.{
         .id = "brigade_soldier_1",
@@ -684,6 +808,7 @@ pub fn exportVa01FieldPackage(
             .y = r0_rowd_pos.y,
             .pages = rowd_camp_pages,
             .sprite = rowd_sprite,
+            .portrait = rowd_portrait,
         },
         .{
             .id = "jowy_camp",
@@ -692,6 +817,7 @@ pub fn exportVa01FieldPackage(
             .y = r0_jowy_pos.y,
             .pages = jowy_camp_pages,
             .sprite = jowy_sprite,
+            .portrait = jowy_portrait,
         },
     });
     const r9_npcs = try arena.dupe(Npc, &.{.{
@@ -701,6 +827,7 @@ pub fn exportVa01FieldPackage(
         .y = r9_cliff.y - 16,
         .pages = jowy_cliff_pages,
         .sprite = jowy_sprite,
+        .portrait = jowy_portrait,
     }});
     const r5_npcs = try arena.dupe(Npc, &.{
         .{
@@ -710,6 +837,7 @@ pub fn exportVa01FieldPackage(
             .y = r5_kyaro.y - 16,
             .pages = nanami_kyaro_pages,
             .sprite = nanami_sprite,
+            .portrait = nanami_portrait,
         },
         .{
             .id = "viktor_kyaro",
@@ -718,6 +846,7 @@ pub fn exportVa01FieldPackage(
             .y = r5_kyaro.y,
             .pages = viktor_kyaro_pages,
             .sprite = viktor_sprite,
+            .portrait = viktor_portrait,
         },
         .{
             .id = "flik_kyaro",
@@ -726,6 +855,7 @@ pub fn exportVa01FieldPackage(
             .y = r5_kyaro.y,
             .pages = flik_kyaro_pages,
             .sprite = flik_sprite,
+            .portrait = flik_portrait,
         },
     });
 

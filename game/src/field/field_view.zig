@@ -206,16 +206,26 @@ pub fn drawScene(context: *const ui.Context, state: field.State, package: field.
         if (member.status != .healthy or member.balloons > 0) ailments += 1;
     }
     context.numberText("Party HP: {d}/{d}   Status ailments: {d}", .{ hp, max_hp, ailments }, 8, 392, 12, .ray_white);
-    context.numberText("{d} bits", .{state.progress.money}, 402, 4, 12, .gold);
+    context.numberText("{d} {s}", .{ state.progress.money, package.currency_label }, 402, 4, 12, .gold);
     context.text("Arrows/WASD: walk   Z/Enter: talk   Tab/Esc: menu   F2: collision", 8, 414, 10, .light_gray);
     if (state.dialogue) |dialogue| {
         context.window(12, 270, 488, 134);
-        context.text(dialogue.name(room), 24, 278, 16, .gold);
+        const portrait: ?field.Rect = switch (dialogue.source) {
+            .npc => |npc_idx| room.npcs[npc_idx].portrait,
+            else => null,
+        };
+        const text_x: i32 = if (portrait != null) 98 else 24;
+        if (portrait) |rect| {
+            rl.drawRectangle(20, 280, rect.w + 4, rect.h + 4, .{ .r = 12, .g = 16, .b = 32, .a = 255 });
+            rl.drawRectangleLines(20, 280, rect.w + 4, rect.h + 4, .gold);
+            sprite(atlas, rect, 22, 282);
+        }
+        context.text(dialogue.name(room), text_x, 278, 16, .gold);
         switch (dialogue.phase) {
             .pages => {
                 const page = dialogue.pages(room)[dialogue.page];
                 const shown = page[0..dialogue.revealedLength(page.len, state.scene_ticks)];
-                context.text(shown, 24, 302, field.dialogueTextSize(page), .ray_white);
+                context.text(shown, text_x, 302, field.dialogueTextSize(page), .ray_white);
             },
             .recruitment_choices => {
                 for (room.npcs[dialogue.source.npc].recruitment.?.choices, 0..) |label, i| {

@@ -20,6 +20,7 @@ const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const rgba_png = @import("rgba_png.zig");
 const s2_lzss = @import("s2_lzss.zig");
+const s2_play = @import("s2_play.zig");
 const s2_text = @import("s2_text.zig");
 const zon_fmt = @import("zon_fmt.zig");
 
@@ -597,15 +598,40 @@ pub fn sweepAllAreas(
     return summary;
 }
 
+pub const PropPiece = struct {
+    width: u16,
+    height: u16,
+    offset_x: i16,
+    offset_y: i16,
+    pixels: []Pixel,
+};
+
+pub const PropFrame = struct {
+    piece_index: u16,
+    ticks: u16,
+};
+
+pub const RoomProp = struct {
+    /// Anchor position in room pixel coordinates (`u16 * 8`).
+    x: i32,
+    y: i32,
+    depth: i32,
+    frames: []const PropFrame,
+};
+
 pub const RoomRender = struct {
     width: u16,
     height: u16,
-    /// Opaque ground + prop layers (`depth = 0`).
+    /// Opaque ground layers + semi-transparent blended props (`depth = 0`).
     bg_pixels: []Pixel,
-    /// Transparent RGBA overhead canopy layers (`depth = 9999`, e.g. tree tops & tent roofs).
+    /// Transparent RGBA overhead canopy layers (`depth = 4096`, e.g. tree tops & tent roofs).
     fg_pixels: []Pixel,
     /// `(width / 8) * (height / 8)` ASCII `'1'` (walkable) / `'0'` (blocked).
     walkable: []u8,
+    /// Decoded opaque room prop pieces (`+0x34`) for per-prop Y-depth sorting & animation.
+    prop_pieces: []const ?PropPiece = &.{},
+    /// Opaque room prop placements (`+0x3C`) with per-prop Y-depth and animation frames.
+    props: []const RoomProp = &.{},
 };
 
 pub const AreaNpcSprite = struct {
@@ -613,6 +639,32 @@ pub const AreaNpcSprite = struct {
     height: u32,
     pixels: []Pixel,
 };
+
+/// Decode a 64x64 8bpp portrait for an area overlay's embedded NPC slot
+/// (`hdr+0x14`, e.g. Captain Rowd `char_id = 145` or Prince Luca `140` in `VA01.BIN`).
+pub fn renderAreaNpcPortrait(
+    arena: std.mem.Allocator,
+    data: []const u8,
+    char_id: u32,
+    bank: *const s2_play.PortraitBank,
+) ![s2_play.portrait_bytes]Pixel {
+    const base = try detectLoadBase(data);
+    const hdr_ram = std.mem.readInt(u32, data[0..4], .little);
+    const npc_count: usize = try readU32Ram(data, base, hdr_ram + 16);
+    const npc_tbl_ram = try readU32Ram(data, base, hdr_ram + 20);
+    var portrait_ram: u32 = 0;
+    for (0..npc_count) |i| {
+        const entry_ram = npc_tbl_ram + @as(u32, @intCast(i * 16));
+        const cid = try readU32Ram(data, base, entry_ram + 0);
+        if (cid == char_id) {
+            portrait_ram = try readU32Ram(data, base, entry_ram + 8);
+            break;
+        }
+    }
+    if (portrait_ram == 0 or char_id > 255) return error.InvalidAreaHeader;
+    const dec = try s2_lzss.decodeContainer(arena, data, try ramToOffset(data, base, portrait_ram));
+    return bank.renderPortrait(@intCast(char_id), dec.output) catch return error.InvalidAreaHeader;
+}
 
 /// Decode one piece from an area overlay's embedded NPC sprite table (`hdr+0x14`),
 /// e.g. Captain Rowd (`char_id = 145`), Prince Luca (`140`), or Highland Soldier
@@ -917,32 +969,49 @@ pub fn renderRoomByIndex(
         }
     }
 
-    // Composite embedded room props (`+0x34` sprite bank, `+0x38` count, `+0x3C` 10-byte placements)
-    // onto `bg_pixels` so crates, firewood, cauldrons, torches, banners, and tent flaps sit
-    // directly on their cast shadows underneath the foreground tree/roof canopy layer.
+    // Process embedded room props (`+0x34` sprite bank, `+0x38` count, `+0x3C` 10-byte placements):
+    //   - Opaque props (`prop_abr >= 4`) are emitted as individual Y-depth-sorted,
+    //     multi-frame animated `RoomProp` entries so the player walks naturally behind
+    //     and in front of crates, torches, cauldrons, beds, tables, and campfire flames!
+    //   - Semi-transparent props (`prop_abr < 4`, e.g. additive candle halos / doorway light)
+    //     blend directly onto `bg_pixels` with hardware-exact PS1 ABR math.
+    var prop_pieces: []?PropPiece = &.{};
+    var props_list: std.ArrayList(RoomProp) = .empty;
     if (prop_sec_ram >= base and prop_list_ram >= base and prop_count > 0) {
         const e_cnt: usize = try readU16Ram(data, base, prop_sec_ram + 0);
         const f_cnt: usize = try readU16Ram(data, base, prop_sec_ram + 2);
         const e_tab = try readU32Ram(data, base, prop_sec_ram + 24);
         const f_tab = try readU32Ram(data, base, prop_sec_ram + 28);
-        for (0..prop_count) |oi| {
-            const oo = try ramToOffset(data, base, prop_list_ram + @as(u32, @intCast(oi * 10)));
-            if (oo + 10 > data.len) break;
-            const ox: i32 = @as(i32, std.mem.readInt(u16, data[oo + 0 ..][0..2], .little)) * 8;
-            const oy: i32 = @as(i32, std.mem.readInt(u16, data[oo + 2 ..][0..2], .little)) * 8;
-            const anim_id: usize = data[oo + 4];
-            const prop_abr: u8 = data[oo + 6];
-            if (anim_id >= f_cnt) continue;
-            const f_ram = f_tab + @as(u32, @intCast(anim_id * 8));
-            const frame_cnt = try readU16Ram(data, base, f_ram + 0);
-            const fptr = try readU32Ram(data, base, f_ram + 4);
-            if (frame_cnt == 0 or fptr < base) continue;
-            const pidx: usize = data[try ramToOffset(data, base, fptr)];
-            if (pidx >= e_cnt) continue;
-            const e_ram = e_tab + @as(u32, @intCast(pidx * 20));
+
+        prop_pieces = try arena.alloc(?PropPiece, e_cnt);
+        @memset(prop_pieces, null);
+
+        // Pre-decode opaque pieces into standalone RGBA bounding boxes.
+        for (0..e_cnt) |pi| {
+            const e_ram = e_tab + @as(u32, @intCast(pi * 20));
             const sp_cnt: usize = try readU16Ram(data, base, e_ram + 0);
             const sp_ptr = try readU32Ram(data, base, e_ram + 8);
             if (sp_cnt == 0 or sp_ptr < base) continue;
+            var min_x: i32 = std.math.maxInt(i32);
+            var min_y: i32 = std.math.maxInt(i32);
+            var max_x: i32 = std.math.minInt(i32);
+            var max_y: i32 = std.math.minInt(i32);
+            for (0..sp_cnt) |si| {
+                const so = try ramToOffset(data, base, sp_ptr + @as(u32, @intCast(si * 12)));
+                const dx: i32 = std.mem.readInt(i16, data[so + 0 ..][0..2], .little);
+                const dy: i32 = std.mem.readInt(i16, data[so + 2 ..][0..2], .little);
+                const sw: i32 = @as(i32, data[so + 6]) + 1;
+                const sh: i32 = @as(i32, data[so + 7]) + 1;
+                min_x = @min(min_x, dx);
+                min_y = @min(min_y, dy);
+                max_x = @max(max_x, dx + sw);
+                max_y = @max(max_y, dy + sh);
+            }
+            if (max_x <= min_x or max_y <= min_y) continue;
+            const pw: u16 = @intCast(max_x - min_x);
+            const ph: u16 = @intCast(max_y - min_y);
+            const px_buf = try arena.alloc(Pixel, @as(usize, pw) * ph);
+            @memset(px_buf, .{ 0, 0, 0, 0 });
             for (0..sp_cnt) |si| {
                 const so = try ramToOffset(data, base, sp_ptr + @as(u32, @intCast(si * 12)));
                 const dx: i32 = std.mem.readInt(i16, data[so + 0 ..][0..2], .little);
@@ -959,32 +1028,117 @@ pub fn renderRoomByIndex(
                 const clut = &cluts[cl_idx];
                 const hflip = (flg & 0x02) != 0;
                 const vflip = (flg & 0x01) != 0;
-                const eff_abr: u8 = if (prop_abr < 4) prop_abr else abrs[pg_idx];
                 for (0..sh) |sy| {
                     const ry = if (vflip) sh - 1 - sy else sy;
-                    const yy = oy + dy + @as(i32, @intCast(sy));
-                    if (yy < 0 or yy >= height) continue;
-                    const row_off = @as(usize, @intCast(yy)) * width;
+                    const dst_y: usize = @intCast(dy - min_y + @as(i32, @intCast(sy)));
                     for (0..sw) |sx| {
                         const rx = if (hflip) sw - 1 - sx else sx;
-                        const xx = ox + dx + @as(i32, @intCast(sx));
-                        if (xx < 0 or xx >= width) continue;
+                        const dst_x: usize = @intCast(dx - min_x + @as(i32, @intCast(sx)));
                         const pidx_byte = page[(v + ry) * 128 + (u + rx)];
                         if (pidx_byte == 0) continue;
                         const word = clut[pidx_byte];
                         if (word == 0) continue;
-                        const sr: u8 = @intCast((word & 31) * 255 / 31);
-                        const sg: u8 = @intCast(((word >> 5) & 31) * 255 / 31);
-                        const sb: u8 = @intCast(((word >> 10) & 31) * 255 / 31);
-                        const dst = &bg_pixels[row_off + @as(usize, @intCast(xx))];
-                        if (eff_abr < 4 and (word & 0x8000) != 0) {
-                            const b = blendPsxAbr(.{ dst[0], dst[1], dst[2] }, .{ sr, sg, sb }, eff_abr);
-                            dst.* = .{ b[0], b[1], b[2], 255 };
-                        } else {
-                            dst.* = .{ sr, sg, sb, 255 };
+                        px_buf[dst_y * pw + dst_x] = .{
+                            @intCast((word & 31) * 255 / 31),
+                            @intCast(((word >> 5) & 31) * 255 / 31),
+                            @intCast(((word >> 10) & 31) * 255 / 31),
+                            255,
+                        };
+                    }
+                }
+            }
+            prop_pieces[pi] = .{
+                .width = pw,
+                .height = ph,
+                .offset_x = @intCast(min_x),
+                .offset_y = @intCast(min_y),
+                .pixels = px_buf,
+            };
+        }
+
+        for (0..prop_count) |oi| {
+            const oo = try ramToOffset(data, base, prop_list_ram + @as(u32, @intCast(oi * 10)));
+            if (oo + 10 > data.len) break;
+            const ox: i32 = @as(i32, std.mem.readInt(u16, data[oo + 0 ..][0..2], .little)) * 8;
+            const oy: i32 = @as(i32, std.mem.readInt(u16, data[oo + 2 ..][0..2], .little)) * 8;
+            const anim_id: usize = data[oo + 4];
+            const prop_abr: u8 = data[oo + 6];
+            if (anim_id >= f_cnt) continue;
+            const f_ram = f_tab + @as(u32, @intCast(anim_id * 8));
+            const frame_cnt: usize = try readU16Ram(data, base, f_ram + 0);
+            const fptr = try readU32Ram(data, base, f_ram + 4);
+            if (frame_cnt == 0 or fptr < base) continue;
+
+            if (prop_abr < 4) {
+                // Semi-transparent blended prop (glow/shadow): bake frame 0 with PS1 ABR onto bg_pixels.
+                const pidx: usize = data[try ramToOffset(data, base, fptr)];
+                if (pidx >= e_cnt) continue;
+                const e_ram = e_tab + @as(u32, @intCast(pidx * 20));
+                const sp_cnt: usize = try readU16Ram(data, base, e_ram + 0);
+                const sp_ptr = try readU32Ram(data, base, e_ram + 8);
+                if (sp_cnt == 0 or sp_ptr < base) continue;
+                for (0..sp_cnt) |si| {
+                    const so = try ramToOffset(data, base, sp_ptr + @as(u32, @intCast(si * 12)));
+                    const dx: i32 = std.mem.readInt(i16, data[so + 0 ..][0..2], .little);
+                    const dy: i32 = std.mem.readInt(i16, data[so + 2 ..][0..2], .little);
+                    const u: usize = data[so + 4];
+                    const v: usize = data[so + 5];
+                    const sw: usize = @as(usize, data[so + 6]) + 1;
+                    const sh: usize = @as(usize, data[so + 7]) + 1;
+                    const pg_idx: usize = data[so + 8];
+                    const cl_idx: usize = data[so + 9];
+                    const flg: u8 = data[so + 10];
+                    if (pg_idx >= npages or cl_idx >= ncluts) continue;
+                    const page = pages[pg_idx];
+                    const clut = &cluts[cl_idx];
+                    const hflip = (flg & 0x02) != 0;
+                    const vflip = (flg & 0x01) != 0;
+                    for (0..sh) |sy| {
+                        const ry = if (vflip) sh - 1 - sy else sy;
+                        const yy = oy + dy + @as(i32, @intCast(sy));
+                        if (yy < 0 or yy >= height) continue;
+                        const row_off = @as(usize, @intCast(yy)) * width;
+                        for (0..sw) |sx| {
+                            const rx = if (hflip) sw - 1 - sx else sx;
+                            const xx = ox + dx + @as(i32, @intCast(sx));
+                            if (xx < 0 or xx >= width) continue;
+                            const pidx_byte = page[(v + ry) * 128 + (u + rx)];
+                            if (pidx_byte == 0) continue;
+                            const word = clut[pidx_byte];
+                            if (word == 0) continue;
+                            const sr: u8 = @intCast((word & 31) * 255 / 31);
+                            const sg: u8 = @intCast(((word >> 5) & 31) * 255 / 31);
+                            const sb: u8 = @intCast(((word >> 10) & 31) * 255 / 31);
+                            const dst = &bg_pixels[row_off + @as(usize, @intCast(xx))];
+                            if ((word & 0x8000) != 0) {
+                                const b = blendPsxAbr(.{ dst[0], dst[1], dst[2] }, .{ sr, sg, sb }, prop_abr);
+                                dst.* = .{ b[0], b[1], b[2], 255 };
+                            } else {
+                                dst.* = .{ sr, sg, sb, 255 };
+                            }
                         }
                     }
                 }
+                continue;
+            }
+
+            // Opaque prop: emit structured Y-depth-sorted (and optionally animated) prop entry!
+            const clamped_frames = @min(frame_cnt, 16);
+            var frames_buf: std.ArrayList(PropFrame) = .empty;
+            for (0..clamped_frames) |fi| {
+                const foff = try ramToOffset(data, base, fptr + @as(u32, @intCast(fi * 4)));
+                const pidx: usize = data[foff];
+                const dur: u16 = if (data[foff + 1] == 0) 8 else data[foff + 1];
+                if (pidx >= e_cnt or prop_pieces[pidx] == null) continue;
+                try frames_buf.append(arena, .{ .piece_index = @intCast(pidx), .ticks = dur });
+            }
+            if (frames_buf.items.len > 0) {
+                try props_list.append(arena, .{
+                    .x = ox,
+                    .y = oy,
+                    .depth = @divFloor(oy, 8),
+                    .frames = try frames_buf.toOwnedSlice(arena),
+                });
             }
         }
     }
@@ -995,6 +1149,8 @@ pub fn renderRoomByIndex(
         .bg_pixels = bg_pixels,
         .fg_pixels = fg_pixels,
         .walkable = walkable,
+        .prop_pieces = prop_pieces,
+        .props = try props_list.toOwnedSlice(arena),
     };
 }
 
