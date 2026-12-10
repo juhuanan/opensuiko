@@ -360,7 +360,12 @@ pub const Bundle = struct {
         const file = (try readOptionalArtifact(content_allocator, io, directory, "duel/presentation", 2 * 1024 * 1024, diagnostic, format)) orelse return null;
         const parsed = zon_load.parseWire(duel_presentation.Packet, content_allocator, file.bytes, .{}) catch |err| return diagnostic.record(file.path, err);
         const value = parsed.value;
-        const rules = try journey.duel.load(backing, journey.duel.content_zon);
+        const rules_file = try readOptionalArtifact(backing, io, directory, "duel/rules", 256 * 1024, diagnostic, format);
+        defer if (rules_file) |rf| backing.free(rf.bytes);
+        const rules = if (rules_file) |rf|
+            (journey.duel.load(backing, rf.bytes) catch |err| return diagnostic.record(rf.path, err))
+        else
+            try journey.duel.load(backing, journey.duel.content_zon);
         defer rules.deinit();
         value.validate(rules.value) catch |err| return diagnostic.record(file.path, err);
         if (ui) |font| for (rules.value.duels) |match| {
@@ -411,8 +416,21 @@ pub const Bundle = struct {
             (audio_route.loadRegionBgm(content_allocator, bytes) catch |err| return diagnostic.record(region_path, err)).value
         else
             null;
-        const items = field.items.load(content_allocator, field.items.zon) catch |err| return diagnostic.record("embedded items.zon", err);
-        const shared_items = shared_catalogue.load(content_allocator, policies.item_ledger.zon) catch |err| return diagnostic.record("embedded item_shared_ledger.zon", err);
+        const items_file = try readOptionalArtifact(content_allocator, io, directory, "items", 512 * 1024, diagnostic, format);
+        const items = if (items_file) |file|
+            (field.items.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err))
+        else
+            (field.items.load(content_allocator, field.items.zon) catch |err| return diagnostic.record("embedded items.zon", err));
+        const shared_items_file = try readOptionalArtifact(content_allocator, io, directory, "item_shared_ledger", 512 * 1024, diagnostic, format);
+        const shared_items = if (shared_items_file) |file|
+            (shared_catalogue.load(content_allocator, file.bytes) catch |err| return diagnostic.record(file.path, err))
+        else
+            (shared_catalogue.load(content_allocator, policies.item_ledger.zon) catch |err| return diagnostic.record("embedded item_shared_ledger.zon", err));
+        const inn_file = try readOptionalArtifact(content_allocator, io, directory, "inn", 64 * 1024, diagnostic, format);
+        const inn_rules = if (inn_file) |file|
+            (zon_load.parseWire(field.inn.Rules, content_allocator, file.bytes, .{}) catch |err| return diagnostic.record(file.path, err)).value
+        else
+            field.inn.embedded();
         const ui_file = try readOptionalArtifact(content_allocator, io, directory, "ui", 256 * 1024, diagnostic, format);
         const ui_path = if (ui_file) |file| file.path else format.missingPath("ui");
         var field_locale: ?localization.Locale = null;
@@ -490,7 +508,7 @@ pub const Bundle = struct {
         };
         const save_hashes = try content_allocator.create(journey.SaveContentHashes);
         save_hashes.* = .{ .spells = .{ .packet = spell_scenes }, .unites = .{ .packet = unite_actors } };
-        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = field.inn.embedded(), .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
+        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
     }
 
     pub fn allocator(self: *const Bundle) std.mem.Allocator {
