@@ -5,6 +5,8 @@
 //! present under `kit/work/build/saturn_pack`.
 const std = @import("std");
 const audio_route = @import("audio_route");
+const character_content = @import("character_content");
+const growth_content = @import("growth_content");
 const zon_load = @import("zon_load");
 
 const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
@@ -296,4 +298,56 @@ test "Saturn-extracted video/opening.sjv + video/video.zon validate SJV1 framing
     var png_sig: [16]u8 = undefined;
     try std.testing.expectEqual(png_sig.len, try sjv.readPositionalAll(io, &png_sig, frame0_off));
     try std.testing.expectEqualStrings("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR", &png_sig);
+}
+
+test "Saturn-extracted gameplay/{growth,roster_templates}.zon validate against engine content modules" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const gp_dir = "../kit/work/build/saturn_pack/gameplay";
+
+    const growth_bytes = cwd.readFileAlloc(io, gp_dir ++ "/growth.zon", allocator, .limited(64 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    defer allocator.free(growth_bytes);
+    const exp_bytes = try cwd.readFileAlloc(io, gp_dir ++ "/exp_award.zon", allocator, .limited(64 * 1024));
+    defer allocator.free(exp_bytes);
+
+    const GrowthDoc = struct {
+        schema: []const u8,
+        exp_per_level: u16,
+        max_level: u8,
+        stat_table: [growth_content.table_entries]u32,
+        hp_table: [growth_content.table_entries]u32,
+    };
+    const ExpDoc = struct {
+        entries: [growth_content.xp_entries]u32,
+        min_award: u32,
+        double_class: u8,
+    };
+    const gdoc = try zon_load.parseWire(GrowthDoc, allocator, growth_bytes, .{ .ignore_unknown_fields = true });
+    defer gdoc.deinit();
+    const edoc = try zon_load.parseWire(ExpDoc, allocator, exp_bytes, .{ .ignore_unknown_fields = true });
+    defer edoc.deinit();
+    const tables: growth_content.GrowthTables = .{
+        .stat_table = gdoc.value.stat_table,
+        .hp_table = gdoc.value.hp_table,
+        .xp_table = edoc.value.entries,
+    };
+    try tables.validate();
+    try std.testing.expectEqual(@as(u32, 835), tables.hp_table[0]);
+    try std.testing.expectEqual(@as(u32, 242), tables.stat_table[0]);
+    try std.testing.expectEqual(@as(u32, 1), tables.xp_table[0]);
+
+    const roster_bytes = try cwd.readFileAlloc(io, gp_dir ++ "/roster_templates.zon", allocator, .limited(512 * 1024));
+    defer allocator.free(roster_bytes);
+    const roster = try zon_load.parseWire(character_content.RosterTemplates, allocator, roster_bytes, .{});
+    defer roster.deinit();
+    try roster.value.validate();
+    try std.testing.expectEqual(@as(u32, 8), roster.value.templates[0].id); // Hero
+    try std.testing.expectEqual(@as(u16, 17), roster.value.templates[0].hp_max);
+    try std.testing.expectEqualStrings("hero", roster.value.templates[0].name.?);
+    try std.testing.expectEqual(@as(u32, 2), roster.value.templates[1].id); // Gremio
+    try std.testing.expectEqual(@as(u32, 6), roster.value.templates[2].id); // Pahn
 }

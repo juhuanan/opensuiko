@@ -19,6 +19,7 @@ const rgba_png = @import("rgba_png.zig");
 const saturn_audio = @import("saturn_audio.zig");
 const saturn_cue = @import("saturn_cue.zig");
 const saturn_duels = @import("saturn_duels.zig");
+const saturn_gameplay = @import("saturn_gameplay.zig");
 const saturn_ments = @import("saturn_ments.zig");
 const saturn_mura = @import("saturn_mura.zig");
 const saturn_portraits = @import("saturn_portraits.zig");
@@ -719,7 +720,13 @@ pub fn buildEnginePack(
     // 7. Engine-loadable Audio (`audio/dice.zon`, `audio/defeat.zon`, `audio/battle.zon` + proven BGM)
     const audio_cnt = try buildAudioPack(io, allocator, image, iso_entries, boot, release_name, boot_sha256, cue_text, out_dir);
 
-    // 8. Top-level vendor-neutral pack manifest (`pack.zon`)
+    // 8. Standalone Saturn RPG Gameplay Data (`gameplay/{growth,exp_award,roster_templates,items,magic,weapons,names_jp}.zon`)
+    try out_dir.createDirPath(io, "gameplay");
+    var gameplay_dir = try out_dir.openDir(io, "gameplay", .{});
+    defer gameplay_dir.close(io);
+    _ = try saturn_gameplay.exportAll(io, allocator, image, iso_entries, boot, vfs, release_name, boot_sha256, gameplay_dir);
+
+    // 9. Top-level vendor-neutral pack manifest (`pack.zon`)
     const PackManifest = struct {
         schema: []const u8,
         platform: []const u8,

@@ -711,7 +711,7 @@ pub fn build(b: *std.Build) !void {
     compiler_tests.dependOn(ui_media_tests);
 
     r.add("character_ids", "src/battle_systems/character_ids.zig", &.{});
-    _ = r.addHostTool("compile-saturn", "Inspect and extract Sega Saturn Genso Suikoden assets", "suikoden-saturn-compiler", "src/compiler/saturn_main.zig", &.{"character_ids"});
+    _ = r.addHostTool("compile-saturn", "Inspect and extract Sega Saturn Genso Suikoden assets", "suikoden-saturn-compiler", "src/compiler/saturn_main.zig", &.{ "character_ids", "growth_content", "character_content" });
     const saturn_tests = b.step("test-saturn", "Run Sega Saturn disc, CUE, color, and asset extractor tests");
     r.addTests(saturn_tests, &.{
         "src/compiler/saturn_color.zig",
@@ -728,8 +728,9 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/saturn_war.zig",
         "src/compiler/saturn_video.zig",
     }, &.{}, false);
-    _ = r.addTest(saturn_tests, "src/compiler/saturn_engine_pack.zig", &.{"character_ids"}, false);
-    _ = r.addTest(saturn_tests, "tests/saturn_pack_conformance.zig", &.{ "audio_route", "zon_load" }, false);
+    _ = r.addTest(saturn_tests, "src/compiler/saturn_gameplay.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
+    _ = r.addTest(saturn_tests, "src/compiler/saturn_engine_pack.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
+    _ = r.addTest(saturn_tests, "tests/saturn_pack_conformance.zig", &.{ "audio_route", "zon_load", "growth_content", "character_content" }, false);
     compiler_tests.dependOn(saturn_tests);
     const hq_launch_test = b.step("test-hq-launch", "Check the production HQ context entry point");
     _ = r.addTest(hq_launch_test, "tests/hq/launch.zig", &.{"hq"}, false);
