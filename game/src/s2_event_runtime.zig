@@ -25,7 +25,7 @@ const zon_load = @import("zon_load");
 pub const schema_id = "suikoden2-events/1";
 pub const max_bytes = 64 * 1024 * 1024;
 pub const max_fibers: usize = 35;
-pub const max_actors: usize = 64;
+pub const max_actors: usize = 0xff; // 0xff is the native no-actor sentinel.
 
 pub const AreaEntry = struct {
     region: u8,
@@ -83,6 +83,11 @@ pub const Packet = struct {
         for (self.rooms) |room| {
             if (!validation.isPrintableUtf8(room.room_id, 64)) return error.InvalidS2Events;
             if (!validation.isPrintableUtf8(room.area_id, 32)) return error.InvalidS2Events;
+            var seen: [max_actors]bool = @splat(false);
+            for (room.actors) |a| {
+                if (a.slot >= max_actors or seen[a.slot]) return error.InvalidS2Events;
+                seen[a.slot] = true;
+            }
             for (room.events) |ev| {
                 if ((ev.predicate_hex.len & 1) != 0 or (ev.script_hex.len & 1) != 0) return error.InvalidS2Events;
             }
@@ -239,9 +244,10 @@ pub const ServiceRequest = struct {
 };
 
 pub const PartyChangeRequest = struct {
-    char_id: u16,
-    join: bool = true,
+    before: [8]u8,
+    operation: union(enum) { leave: u8, dismiss_non_hero, compact },
 };
+pub const PartyHold = enum { status, formation, projection };
 
 pub const Fiber = struct {
     active: bool = false,
@@ -272,6 +278,7 @@ pub const TickInput = struct {
     action: bool = false,
     cancel: bool = false,
     scene_ticks: u32 = 0,
+    party_slots: ?[8]u8 = null,
 };
 
 /// Returns the operand byte count (excluding the predicate opcode itself) for
@@ -287,6 +294,71 @@ pub fn predicateOperandLen(op: u8) usize {
         0x1A, 0x25 => 5,
         else => 0,
     };
+}
+
+const cast_ids = .{ .{ "hero", 1 }, .{ "jowy", 80 }, .{ "nanami", 18 }, .{ "viktor", 3 }, .{ "flik", 2 } };
+
+pub fn profileCharId(id: []const u8) ?u8 {
+    inline for (cast_ids) |row| if (std.mem.eql(u8, id, row[0])) return row[1];
+    return null;
+}
+
+pub fn profileId(cid: u16) ?[]const u8 {
+    inline for (cast_ids) |row| if (cid == row[1]) return row[0];
+    return null;
+}
+
+/// Derive the native party for a single event tick, never a second mutable roster.
+/// If a profile lacks a source ID, negative membership checks must not succeed.
+pub fn partySlots(party: anytype) ?[8]u8 {
+    if (party.len > 8) return null;
+    var slots: [8]u8 = @splat(0);
+    for (0..party.len) |i| slots[i] = profileCharId(party.at(i).id) orelse return null;
+    return slots;
+}
+
+/// Map the active formation, not backing roster order, onto native slots 0..5.
+/// No guest/convoy slots (6, 7) are claimed by the current Journey bindings.
+pub fn activePartySlots(combat: anytype) ?[8]u8 {
+    const party = combat.progress.party;
+    const members = partySlots(party) orelse return null;
+    var slots: [8]u8 = @splat(0);
+    for (combat.formationOrder(), 0..) |member, slot| {
+        if (member < party.len) slots[slot] = members[member];
+    }
+    return slots;
+}
+
+/// The native compactor can use a two-slot actor's size and back-row range.
+/// Until those rules are bound admit only already-packed, single-cell actors
+/// for which the original scan and the Journey compactor agree.
+pub fn removalSlots(request: PartyChangeRequest) ![8]u8 {
+    var result = request.before;
+    // The mapped cold ALL records all have single-cell type 1 at +80F5+2*CID.
+    var count: usize = 0;
+    var seen: [128]bool = @splat(false);
+    for (result, 0..) |cid, slot| {
+        if (cid == 0) continue;
+        if (slot != count or slot >= 6 or profileId(cid) == null or cid >= seen.len or seen[cid]) return error.UnboundS2Formation;
+        seen[cid] = true;
+        count += 1;
+    }
+    if (!seen[1]) return error.UnboundS2Formation;
+    switch (request.operation) {
+        .compact => {}, // No holes, so the native compactor doesn't choose replacements.
+        .dismiss_non_hero => {
+            if (result[0] != 1) return error.UnboundS2Formation;
+            @memset(result[1..], 0);
+        },
+        .leave => |cid| {
+            if (cid == 1 or cid >= seen.len or !seen[cid]) return error.UnboundS2Formation;
+            const i = std.mem.indexOfScalar(u8, &result, cid).?;
+            if (count > 3 and i + 1 != count) return error.UnboundS2Formation;
+            std.mem.copyForwards(u8, result[i .. count - 1], result[i + 1 .. count]);
+            result[count - 1] = 0;
+        },
+    }
+    return result;
 }
 
 fn dirToPsx(dir: field.Direction) u8 {
@@ -328,9 +400,169 @@ fn decodeHexBuf(hex: []const u8, out: []u8) usize {
     return n;
 }
 
+/// Character status at save+0x9e10, keyed by the event's u8 character ID.
+/// This is not the separate bit-mask bank manipulated by 0x83/0x84.
+pub const CharacterStatus = struct {
+    flags: [128]u8 = @splat(0),
+    first_selector: u8 = 0,
+    second_selector: u8 = 0,
+    // This byte belongs to the eight slots, not the characters occupying them.
+    active_slot_mask: u8 = 0,
+
+    /// BOOT state 25 clears the 128-byte bank, registers CID 1 and marks its
+    /// real active slot. A selected-area preview cannot stand in for this seed.
+    pub fn cold(slots: ?[8]u8) !CharacterStatus {
+        const party = slots orelse return error.UnboundS2Party;
+        if (!std.mem.eql(u8, &party, &.{ 1, 0, 0, 0, 0, 0, 0, 0 })) return error.UnboundS2Party;
+        var self: CharacterStatus = .{};
+        self.register(1);
+        _ = self.write(1, 37, party);
+        return self;
+    }
+
+    pub fn valid(self: CharacterStatus) bool {
+        for ([_]u8{ self.first_selector, self.second_selector }) |cid| if (cid != 0 and cid != 49 and cid != 50 and cid != 72) return false;
+        return self.first_selector != 0 or self.second_selector == 0;
+    }
+
+    fn slotBit(cid: u8, slots: [8]u8) u8 {
+        const slot = std.mem.indexOfScalar(u8, &slots, cid) orelse return 0;
+        return @as(u8, 1) << @intCast(slot);
+    }
+
+    // Two dispatch tables in SLUS_009.58 at 8006B394 and 8006B43C.
+    // Modes that depend on the party must not guess when a native binding is missing.
+    fn query(self: *const CharacterStatus, cid: u8, mode: u8, party: ?[8]u8) ?bool {
+        if (cid >= self.flags.len) return null;
+        const status = self.flags[cid];
+        switch (mode) {
+            1 => {
+                if (status & 2 == 0) return false;
+                const slots = party orelse return null;
+                return cid == 0 or std.mem.indexOfScalar(u8, &slots, cid) == null;
+            },
+            4 => {
+                if (status & 0x30 != 0 or status & 4 == 0) return false;
+                const slots = party orelse return null;
+                return std.mem.indexOfScalar(u8, &slots, cid) == null;
+            },
+            // Native mode 8 is true when the character's *first* slot is unmarked.
+            // A known absent character contributes a zero mask and therefore passes.
+            8 => return self.active_slot_mask & slotBit(cid, party orelse return null) == 0,
+            9 => {
+                const slots = party orelse return null;
+                return std.mem.indexOfScalar(u8, &slots, cid) != null;
+            },
+            else => {},
+        }
+        const mask: u8 = switch (mode) {
+            0 => 1,
+            2 => 4,
+            3 => 8,
+            5 => 0x20,
+            7 => 0x80,
+            else => return null,
+        };
+        return self.flags[cid] & mask != 0;
+    }
+
+    fn write(self: *CharacterStatus, cid: u8, mode: u8, party: ?[8]u8) bool {
+        if (cid >= self.flags.len) return false;
+        const flags = &self.flags[cid];
+        switch (mode) {
+            30 => flags.* |= 1,
+            31 => self.register(cid),
+            32 => flags.* = (flags.* | 0x18) & 0xf9,
+            33 => flags.* = (flags.* | 0x90) & 0xdd,
+            35 => flags.* = (flags.* | 0x30) & 0xfd,
+            36 => flags.* = (flags.* & 0xcf) | 2,
+            37, 38 => {
+                // SLUS_009.58 800728AC finds the first slot; 80072D2C/50 set/clear it.
+                const bit = slotBit(cid, party orelse return false);
+                if (mode == 37) self.active_slot_mask |= bit else self.active_slot_mask &= ~bit;
+            },
+            39 => if ((flags.* & 4) != 0) {
+                flags.* |= 0x12;
+            },
+            40 => flags.* &= 0xef,
+            else => {}, // read results ignored, or no native mutation.
+        }
+        return true;
+    }
+
+    fn register(self: *CharacterStatus, cid: u8) void {
+        self.flags[cid] = (self.flags[cid] | 6) & ~@as(u8, 8);
+        switch (cid) {
+            49, 50, 72 => if (self.first_selector == 0) {
+                self.first_selector = cid;
+            } else {
+                self.second_selector = cid;
+            },
+            else => {},
+        }
+    }
+    /// Called only after the host commits the validated removal. The native
+    /// clear-slot and swap routines (8007344C, 8007326C) clear departed bits
+    /// and move marks with surviving members during compaction.
+    fn reconcile(self: *CharacterStatus, before: [8]u8, after: [8]u8) void {
+        var working = before;
+        const marked = &self.active_slot_mask;
+        for (&working, 0..) |*cid, i| {
+            if (cid.* != 0 and std.mem.indexOfScalar(u8, &after, cid.*) == null) {
+                cid.* = 0;
+                marked.* &= ~(@as(u8, 1) << @intCast(i));
+            }
+        }
+        for (after, 0..) |cid, i| {
+            if (cid == 0 or working[i] == cid) continue;
+            const source = std.mem.indexOfScalar(u8, &working, cid) orelse continue;
+            const a = @as(u8, 1) << @intCast(i);
+            const b = @as(u8, 1) << @intCast(source);
+            if ((marked.* & a != 0) != (marked.* & b != 0)) marked.* ^= a | b;
+            std.mem.swap(u8, &working[i], &working[source]);
+        }
+    }
+};
+
+// Capture settled field state only. No packet pointers, battle, transient
+// program, or second party roster belong in the save.
+pub const Checkpoint = struct {
+    pub const Actor = struct { char_id: u16, x: i32, y: i32, facing: field.Direction, visible: bool };
+    has_room_events: bool,
+    actors: [max_actors]?Actor,
+    story: [256]u8,
+    event_flags: [256]u8,
+    area_flags: [256]u8,
+    recruit_flags: [128]u8,
+    character_status: ?CharacterStatus,
+    temp_flags: [256]u8,
+    local_flags: u8,
+    aux_flags: u8,
+    last_choice: u8,
+
+    pub fn validate(self: *const Checkpoint, packet: *const Packet, room_id: []const u8) !void {
+        if (self.character_status) |status| if (!status.valid()) return error.InvalidSave;
+        const room = packet.findRoom(room_id);
+        if (self.has_room_events != (room != null)) return error.InvalidSave;
+        var expected: [max_actors]?u16 = @splat(null);
+        if (room) |r| for (r.actors) |a| {
+            if (a.slot >= max_actors or expected[a.slot] != null) return error.InvalidSave;
+            expected[a.slot] = a.char_id;
+        };
+        for (&self.actors, expected) |a, e| {
+            if (a) |actor| {
+                if (e == null or e.? != actor.char_id or actor.x < -0x10000000 or actor.x > 0x10000000 or actor.y < -0x10000000 or actor.y > 0x10000000) return error.InvalidSave;
+            } else if (e != null) return error.InvalidSave;
+        }
+    }
+};
+
 pub const State = struct {
     packet: *const Packet,
     current_room: ?*const RoomEvents = null,
+    character_status: ?CharacterStatus = null,
+    // Keep unbound effects pending rather than continuing with fabricated state.
+    party_hold: ?PartyHold = null,
     story: [256]u8 = @splat(0),
     event_flags: [256]u8 = @splat(0),
     area_flags: [256]u8 = @splat(0),
@@ -347,7 +579,6 @@ pub const State = struct {
     pending_warp: ?WarpRequest = null,
     pending_bgm: ?u16 = null,
     pending_battle: ?u16 = null,
-    pending_party_join: ?u16 = null,
     pending_party_change: ?PartyChangeRequest = null,
     pending_service: ?ServiceRequest = null,
 
@@ -355,11 +586,23 @@ pub const State = struct {
         return .{ .packet = packet };
     }
 
-    pub fn hasActiveModal(self: State) bool {
-        return self.active_dialogue != null or self.active_choice != null or self.controls_locked;
+    pub fn hasActiveModal(self: *const State) bool {
+        return self.active_dialogue != null or self.active_choice != null or self.controls_locked or self.party_hold != null or self.pending_party_change != null;
     }
 
     pub fn enterRoom(self: *State, room_id: []const u8) void {
+        self.enterRoomAt(room_id, .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down });
+    }
+
+    pub fn enterRoomAt(self: *State, room_id: []const u8, input: TickInput) void {
+        self.bindRoom(room_id);
+        if (self.current_room == null) return;
+        self.scanTriggers(0x02, input);
+        self.pumpFibers(0x02, input);
+    }
+
+    fn bindRoom(self: *State, room_id: []const u8) void {
+        self.party_hold = null;
         self.local_flags = 0;
         self.controls_locked = false;
         self.active_dialogue = null;
@@ -367,7 +610,6 @@ pub const State = struct {
         self.pending_warp = null;
         self.pending_bgm = null;
         self.pending_battle = null;
-        self.pending_party_join = null;
         self.pending_party_change = null;
         self.pending_service = null;
         self.fibers = @splat(.{});
@@ -389,13 +631,36 @@ pub const State = struct {
                 .portrait = init_actor.portrait,
             };
         }
-        // Run room-init trigger pass (`trigger_mask & 0x02`, matching `0x80093490(s1, 2)`).
-        self.scanTriggers(0x02, .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down });
-        self.pumpFibers(0x02, .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down });
+    }
+
+    pub fn checkpoint(self: *const State, room_id: []const u8) !Checkpoint {
+        if (self.current_room != self.packet.findRoom(room_id)) return error.InvalidSave;
+        if (self.hasActiveModal() or self.pending_warp != null or self.pending_bgm != null or
+            self.pending_battle != null or self.pending_service != null) return error.GameBusy;
+        for (&self.fibers) |f| if (f.active) return error.GameBusy;
+        var actors: [max_actors]?Checkpoint.Actor = @splat(null);
+        for (&self.actors, &actors) |a, *out| if (a.present) {
+            out.* = .{ .char_id = a.char_id, .x = a.x, .y = a.y, .facing = a.facing, .visible = a.visible };
+        };
+        return .{ .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice };
+    }
+
+    pub fn restoreCheckpoint(self: *State, room_id: []const u8, saved: *const Checkpoint) !void {
+        try saved.validate(self.packet, room_id);
+        const packet = self.packet;
+        self.* = .{ .packet = packet, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
+        self.bindRoom(room_id); // restoring is not a new room visit
+        self.local_flags = saved.local_flags;
+        for (&self.actors, &saved.actors) |*actor, entry| if (entry) |a| {
+            actor.x = a.x;
+            actor.y = a.y;
+            actor.facing = a.facing;
+            actor.visible = a.visible;
+        };
     }
 
     pub fn tick(self: *State, input: TickInput) void {
-        if (self.current_room == null) return;
+        if (self.current_room == null or self.party_hold != null or self.pending_party_change != null) return;
 
         // 1. Handle active VM choice menu navigation & confirmation (`op 0x28`).
         if (self.active_choice) |*choice| {
@@ -469,16 +734,14 @@ pub const State = struct {
         return b;
     }
 
-    pub fn takePartyJoin(self: *State) ?u16 {
-        const p = self.pending_party_join;
-        self.pending_party_join = null;
-        return p;
-    }
-
-    pub fn takePartyChange(self: *State) ?PartyChangeRequest {
-        const p = self.pending_party_change;
+    pub fn finishPartyRemoval(self: *State, before: [8]u8, after: [8]u8) void {
+        std.debug.assert(std.mem.eql(u8, &self.pending_party_change.?.before, &before));
+        if (self.character_status) |*status| status.reconcile(before, after);
         self.pending_party_change = null;
-        return p;
+    }
+    fn holdParty(self: *State, domain: PartyHold) bool {
+        self.party_hold = domain;
+        return false;
     }
 
     pub fn takeService(self: *State) ?ServiceRequest {
@@ -564,6 +827,11 @@ pub const State = struct {
                 0x14 => { // aux_flags & mask == 0
                     if ((self.aux_flags & args[0]) != 0) return false;
                 },
+                0x17, 0x18 => {
+                    const status = self.character_status orelse return false;
+                    const result = status.query(args[0], args[1], input.party_slots) orelse return false;
+                    if (result != (op == 0x17)) return false;
+                },
                 0x1B => { // event_flags[idx] & mask != 0 (`save + 0x9FDF`)
                     if ((self.event_flags[args[0]] & args[1]) == 0) return false;
                 },
@@ -580,7 +848,7 @@ pub const State = struct {
                     if (args[0] >= self.recruit_flags.len or (self.recruit_flags[args[0]] & args[1]) == 0) return false;
                 },
                 0x23 => { // recruit_flags[idx] & mask == 0
-                    if (args[0] < self.recruit_flags.len and (self.recruit_flags[args[0]] & args[1]) != 0) return false;
+                    if (args[0] >= self.recruit_flags.len or (self.recruit_flags[args[0]] & args[1]) != 0) return false;
                 },
                 else => return false,
             }
@@ -631,6 +899,7 @@ pub const State = struct {
     fn pumpFibers(self: *State, mask: u8, input: TickInput) void {
         const room = self.current_room orelse return;
         for (0..max_fibers) |fi| {
+            if (self.pending_party_change != null or self.party_hold != null) return;
             var safety: usize = 0;
             while (safety < 256) : (safety += 1) {
                 var f = &self.fibers[fi];
@@ -967,33 +1236,35 @@ pub const State = struct {
             },
             0x39 => self.controls_locked = true,
             0x3A => self.controls_locked = false,
-            0x3E => { // Party join / leave (`SLUS_009.58 @ 0x800A1B50`: mode=0 join / mode!=0 leave, char_id)
-                const mode = readByte(f) orelse return false;
-                const char_id = readByte(f) orelse return false;
-                const joining = mode == 0;
-                self.pending_party_change = .{ .char_id = char_id, .join = joining };
-                if (joining) {
-                    self.pending_party_join = char_id;
-                    const byte_idx: usize = char_id >> 3;
-                    const bit: u3 = @truncate(char_id & 7);
-                    if (byte_idx < self.recruit_flags.len) self.recruit_flags[byte_idx] |= (@as(u8, 1) << bit);
+            0x3E => {
+                const mode = readByte(f) orelse return self.holdParty(.formation);
+                const cid = readByte(f) orelse return self.holdParty(.formation);
+                const slots = input.party_slots orelse return self.holdParty(.formation);
+                if (cid == 0 or cid >= 128) return self.holdParty(.formation);
+                // Native misses return before compaction. No path recruits.
+                if (std.mem.indexOfScalar(u8, &slots, cid) != null) {
+                    self.pending_party_change = .{ .before = slots, .operation = if (mode == 0) .{ .leave = cid } else .compact };
+                    return false;
                 }
             },
             0x42 => { // Inn rest / full party heal (`SLUS_009.58 @ 0x800A1C4C`: 0 operands, 60-tick rest)
                 self.pending_service = .{ .kind = .inn, .id = 0, .price_per_member = 0 };
                 return false;
             },
-            0x4B => { // Forced party formation (`SLUS_009.58 @ 0x800A15D8`: count, count x char_id)
-                const count = readByte(f) orelse return false;
-                var first_member: ?u8 = null;
-                for (0..count) |_| {
-                    const cid = readByte(f) orelse return false;
-                    if (first_member == null and cid != 0 and cid != 1) first_member = cid;
-                }
-                if (first_member) |cid| {
-                    self.pending_party_join = cid;
-                    self.pending_party_change = .{ .char_id = cid, .join = true };
-                }
+            0x47, 0x54 => {
+                const first = readByte(f) orelse return self.holdParty(.status);
+                const second = readByte(f) orelse return self.holdParty(.status);
+                const cid = if (op == 0x47) second else first;
+                const mode = if (op == 0x47) first else second;
+                if (self.character_status) |*s| {
+                    if (!s.write(cid, mode, input.party_slots)) return self.holdParty(.status);
+                } else return self.holdParty(.status);
+            },
+            0x4B => return self.holdParty(.projection), // Field actor projection; no party member is added here.
+            0x71 => {
+                const slots = input.party_slots orelse return self.holdParty(.formation);
+                self.pending_party_change = .{ .before = slots, .operation = .dismiss_non_hero };
+                return false;
             },
             0x53 => { // Scripted encounter trigger (`SLUS_009.58 @ 0x8009F75C`: mode, battle_id)
                 const mode = readByte(f) orelse return false;
@@ -1070,7 +1341,7 @@ pub const State = struct {
                 _ = readByte(f) orelse return false;
                 _ = readByte(f) orelse return false;
             },
-            0x54, 0x73 => { // Actor/camera auxiliary param (2 bytes)
+            0x73 => { // Actor/camera auxiliary param (2 bytes)
                 _ = readByte(f) orelse return false;
                 _ = readByte(f) orelse return false;
             },
@@ -1186,7 +1457,7 @@ test "S2 Event VM executes real VA01 tent doorway warp, story flags, actor place
     try std.testing.expectEqual(@as(i32, 232), warp.y);
 }
 
-test "S2 Event VM queues typed host hooks for battle, party join, inn service, and BGM" {
+test "S2 Event VM queues typed host hooks for battle, party removal, inn service, and BGM" {
     const packet = Packet{
         .schema = schema_id,
         .rooms = &.{.{
@@ -1197,7 +1468,7 @@ test "S2 Event VM queues typed host hooks for battle, party join, inn service, a
             .scene_index = 0,
             .actors = &.{},
             .events = &.{
-                // fast_mode ON -> BGM 0x05 -> party join char 80 (0x50) -> inn rest (0x42) -> battle 0x03 (0x53 01 03)
+                // fast_mode ON -> BGM 0x05 -> remove active char 80 (0x50) -> inn rest (0x42) -> battle 0x03 (0x53 01 03)
                 .{ .trigger_mask = 0x01, .predicate_hex = "00ff", .script_hex = "2e6500053e005042530103fffe" },
             },
         }},
@@ -1207,10 +1478,13 @@ test "S2 Event VM queues typed host hooks for battle, party join, inn service, a
     var vm = State.init(&packet);
     vm.enterRoom("va01_room_0");
 
-    // Tick 1 executes fast_mode, BGM 5, party join 80, then yields at inn rest (0x42).
-    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 1 });
+    // Tick 1 executes fast_mode, BGM 5, then yields at the existing member removal.
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 1, .party_slots = .{ 1, 80, 0, 0, 0, 0, 0, 0 } });
     try std.testing.expectEqual(@as(?u16, 5), vm.takeBgm());
-    try std.testing.expectEqual(@as(?u16, 80), vm.takePartyJoin());
+    const remove = vm.pending_party_change.?;
+    try std.testing.expectEqual(@as(u8, 80), remove.operation.leave);
+    vm.finishPartyRemoval(remove.before, .{ 1, 0, 0, 0, 0, 0, 0, 0 });
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 2 });
     const svc = vm.takeService().?;
     try std.testing.expectEqual(ServiceKind.inn, svc.kind);
     try std.testing.expect(vm.takeBattle() == null);

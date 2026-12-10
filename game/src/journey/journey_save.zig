@@ -13,6 +13,9 @@ const ordinary = @import("field_actors");
 const roster = @import("journey_roster");
 const zon = @import("zon_load");
 
+const s2_vm = @import("s2_event_runtime");
+// /1 was used by diagnostic builds with a different status/checkpoint layout.
+pub const s2_save_schema = "suikoden2-journey-save/2";
 const save_schema = "suikoden-journey-save/43";
 
 fn PacketHash(comptime T: type) type {
@@ -83,6 +86,8 @@ pub const Snapshot = struct {
     pub const OptionalGames = campaign_state.OptionalGames;
     pub const WorldContext = struct { room: []const u8, entry: ?[]const u8 = null };
 
+    s2_events: ?s2_vm.Checkpoint = null,
+    s2_bgm_override: ?u16 = null,
     optional_games: ?OptionalGames = null,
     world_context: ?WorldContext = null,
     room_actors: ?ordinary.State = null,
@@ -132,6 +137,22 @@ pub const Snapshot = struct {
     hq: ?hq_state.HqState = null,
     boat_travel: ?travel.Boat = null,
 
+    /// S1 /43 predates the S2 fields. Keep its original declarations, defaults,
+    /// order, and stringify options: older strict parsers reject unknown nulls.
+    pub const S1Wire = blk: {
+        const info = @typeInfo(Snapshot).@"struct";
+        var start: usize = 0;
+        while (start < info.field_names.len and std.mem.startsWith(u8, info.field_names[start], "s2_")) : (start += 1) {}
+        for (info.field_names[start..]) |name| if (std.mem.startsWith(u8, name, "s2_")) @compileError("Keep S2-only save fields together");
+        break :blk @Struct(.auto, null, info.field_names[start..], info.field_types[start..], info.field_attrs[start..]);
+    };
+
+    fn s1Wire(self: *const Snapshot) S1Wire {
+        var out: S1Wire = undefined;
+        inline for (@typeInfo(S1Wire).@"struct".field_names) |key| @field(out, key) = @field(self, key);
+        return out;
+    }
+
     pub fn capture(state: anytype) !Snapshot {
         const world = &state.field_state;
         try state.requireIdleField();
@@ -141,7 +162,12 @@ pub const Snapshot = struct {
         const active = combat.activeCharacters();
         var local_hashes: ContentHashes = .{};
         const hashes = state.save_content_hashes orelse &local_hashes;
-        var snapshot: Snapshot = .{ .schema = save_schema, .spell_scene_hash = try hashes.spells.get(combat.spell_scenes), .unite_actor_hash = try hashes.unites.get(combat.unite_actors), .party_count = count, .party = @splat(combat.progress.party.at(0).*), .extras = active.extras, .reserves = @as(roster.Reserves, @splat(null)), .reserve_extras = @as(roster.ReserveExtras, @splat(null)), .storage = combat.progress.storage, .save_name = state.save_name, .elapsed_ticks = state.elapsed_ticks, .room = state.package.rooms[world.room].id, .x = world.x, .y = world.y, .facing = world.facing, .field_music = world.music, .money = combat.progress.money, .story = combat.progress.story, .levels = active.levels, .experience = active.experience, .stats = active.base_stats, .formation = active.formation, .weapon_levels = active.weapon_levels, .equipment = combat.headEquipment(), .loadouts = active.loadouts, .runes = active.runes, .random = combat.random, .opening_event = state.opening_event, .route = state.route.checkpoint(), .campaign = state.campaign, .hq = state.hq, .world_battle_ticks = state.world_battle_ticks, .world_battle_started = state.world_battle_started };
+        var snapshot: Snapshot = .{ .schema = if (state.data.isSuikoden2()) s2_save_schema else save_schema, .spell_scene_hash = try hashes.spells.get(combat.spell_scenes), .unite_actor_hash = try hashes.unites.get(combat.unite_actors), .party_count = count, .party = @splat(combat.progress.party.at(0).*), .extras = active.extras, .reserves = @as(roster.Reserves, @splat(null)), .reserve_extras = @as(roster.ReserveExtras, @splat(null)), .storage = combat.progress.storage, .save_name = state.save_name, .elapsed_ticks = state.elapsed_ticks, .room = state.package.rooms[world.room].id, .x = world.x, .y = world.y, .facing = world.facing, .field_music = world.music, .money = combat.progress.money, .story = combat.progress.story, .levels = active.levels, .experience = active.experience, .stats = active.base_stats, .formation = active.formation, .weapon_levels = active.weapon_levels, .equipment = combat.headEquipment(), .loadouts = active.loadouts, .runes = active.runes, .random = combat.random, .opening_event = state.opening_event, .route = state.route.checkpoint(), .campaign = state.campaign, .hq = state.hq, .world_battle_ticks = state.world_battle_ticks, .world_battle_started = state.world_battle_started };
+        if (state.data.isSuikoden2()) {
+            const vm = state.s2_vm orelse return error.MissingS2CampaignState;
+            snapshot.s2_events = try vm.checkpoint(snapshot.room);
+            snapshot.s2_bgm_override = state.s2_bgm_override;
+        }
         for (active.rune_slots[0..count]) |slots| {
             if (!slots.isEmpty()) {
                 snapshot.rune_slots = active.rune_slots;
@@ -207,7 +233,18 @@ pub const Snapshot = struct {
     }
 
     fn validatedMembers(self: *const Snapshot, state: anytype) !RestoredRoster {
-        if (!std.mem.eql(u8, self.schema, save_schema)) return error.UnsupportedSaveVersion;
+        if (state.data.isSuikoden2()) {
+            if (std.mem.eql(u8, self.schema, save_schema)) return error.LegacyS2SaveMissingCampaignState;
+            if (!std.mem.eql(u8, self.schema, s2_save_schema)) return error.UnsupportedSaveVersion;
+            const vm = state.s2_vm orelse return error.MissingS2CampaignState;
+            const saved = self.s2_events orelse return error.MissingS2CampaignState;
+            try saved.validate(vm.packet, self.room);
+            if (self.s2_bgm_override) |id| if (id == 0 or id > 255) return error.InvalidSave;
+            if ((vm.character_status != null) != (saved.character_status != null)) return error.IncompatibleS2CampaignState;
+        } else {
+            if (!std.mem.eql(u8, self.schema, save_schema)) return error.UnsupportedSaveVersion;
+            if (self.s2_events != null or self.s2_bgm_override != null) return error.InvalidSave;
+        }
         if (self.room_actors) |actors| {
             const rooms = state.room_battles orelse return error.InvalidSave;
             const binding = rooms.bindingFor(self.room) orelse return error.InvalidSave;
@@ -332,7 +369,7 @@ pub const Snapshot = struct {
             .storage = self.storage.?,
             .money = self.money,
             .story = self.story,
-        }).validate(state.combat.content.characterRules()) catch |err| switch (err) {
+        }).validate(roster.validationRules(state)) catch |err| switch (err) {
             error.InvalidMoney, error.InvalidStoryPreferences => return error.InvalidSave,
             else => return err,
         };
@@ -403,6 +440,11 @@ pub const Snapshot = struct {
         state.field_state.y = self.y;
         state.field_state.destination = .{ .x = self.x, .y = self.y };
         state.field_state.facing = self.facing;
+        if (state.s2_vm) |*vm| if (self.s2_events) |*saved| {
+            // All fallible checks (including packet actor identity) preceded the roster commit.
+            vm.restoreCheckpoint(self.room, saved) catch unreachable;
+            state.s2_bgm_override = self.s2_bgm_override;
+        };
         state.field_state.music = self.field_music;
         state.field_state.auxiliary_party = self.auxiliary_party;
         state.field_state.local_flags = self.room_flags orelse .{};
@@ -472,6 +514,7 @@ pub const backup_filename = "journey-slot.zon.bak";
 const max_slot_bytes = 256 * 1024;
 pub const RestoreSource = enum { primary, backup };
 pub fn encodeSnapshot(allocator: std.mem.Allocator, snapshot: *const Snapshot) ![]u8 {
+    if (std.mem.eql(u8, snapshot.schema, save_schema)) return zon.stringifyAlloc(allocator, snapshot.s1Wire());
     return zon.stringifyAlloc(allocator, snapshot.*);
 }
 fn atomicWrite(io: std.Io, directory: std.Io.Dir, name: []const u8, bytes: []const u8) !void {
@@ -492,7 +535,10 @@ pub fn decodeSnapshot(allocator: std.mem.Allocator, bytes: []const u8, state: an
     if ((zon.wireFormat(bytes) catch return error.InvalidSave) != .zon) return error.InvalidSave;
     const header = try zon.parseFromSlice(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false });
     defer header.deinit();
-    if (!std.mem.eql(u8, header.value.schema, save_schema)) return error.UnsupportedSaveVersion;
+    if (state.data.isSuikoden2() and std.mem.eql(u8, header.value.schema, "suikoden2-journey-save/1")) return error.IncompatibleS2CampaignState;
+    if (!std.mem.eql(u8, header.value.schema, save_schema) and !std.mem.eql(u8, header.value.schema, s2_save_schema)) return error.UnsupportedSaveVersion;
+    if (state.data.isSuikoden2() and std.mem.eql(u8, header.value.schema, save_schema)) return error.LegacyS2SaveMissingCampaignState;
+    if (!state.data.isSuikoden2() and std.mem.eql(u8, header.value.schema, s2_save_schema)) return error.UnsupportedSaveVersion;
     const arena = try allocator.create(std.heap.ArenaAllocator);
     errdefer allocator.destroy(arena);
     arena.* = std.heap.ArenaAllocator.init(allocator);
@@ -522,13 +568,18 @@ fn canRotateSnapshot(allocator: std.mem.Allocator, bytes: []const u8, state: any
     const parsed = decodeSnapshot(allocator, bytes, state) catch |err| switch (err) {
         error.OutOfMemory,
         error.UnsupportedSaveVersion,
+        error.LegacyS2SaveMissingCampaignState,
+        error.MissingS2CampaignState,
+        error.IncompatibleS2CampaignState,
         error.UnknownRoom,
         error.SpellSceneContentMismatch,
         error.UniteActorContentMismatch,
         error.MissingSharedItemCatalogue,
         error.SharedItemContentMismatch,
         => return err,
-        else => return false,
+        // Do not replace an unrecognized S2 primary or rotate over an
+        // unreadable backup. The other slot might be its only usable copy.
+        else => if (state.data.isSuikoden2()) return error.UnreadableS2Slot else return false,
     };
     parsed.deinit();
     return true;
@@ -563,7 +614,7 @@ pub fn saveSlot(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir,
     };
     defer if (prior_backup) |old| allocator.free(old);
     const valid_backup = if (prior_backup) |old| try canRotateSnapshot(allocator, old, state) else false;
-    if (oversized_primary and !valid_backup) return error.StreamTooLong;
+    if (oversized_primary and (state.data.isSuikoden2() or !valid_backup)) return error.StreamTooLong;
     if (keep_previous) try atomicWrite(io, directory, backup, previous.?);
     try atomicWrite(io, directory, primary, bytes);
 }
@@ -582,7 +633,7 @@ const SlotSnapshot = struct { parsed: HeapSnapshot, source: RestoreSource };
 fn readSlotSnapshot(io: std.Io, allocator: std.mem.Allocator, directory: std.Io.Dir, state: anytype, index: usize) !SlotSnapshot {
     const primary = try slotFilename(index, false);
     const parsed = readSnapshot(io, allocator, directory, primary, state) catch |primary_error| {
-        if (primary_error == error.UnsupportedSaveVersion) return primary_error;
+        if (primary_error == error.UnsupportedSaveVersion or primary_error == error.LegacyS2SaveMissingCampaignState or primary_error == error.IncompatibleS2CampaignState) return primary_error;
         const backup = try slotFilename(index, true);
         const previous = readSnapshot(io, allocator, directory, backup, state) catch |backup_error| {
             if (backup_error == error.UnsupportedSaveVersion or primary_error == error.FileNotFound) return backup_error;

@@ -372,7 +372,7 @@ pub fn build(b: *std.Build) !void {
         .{ "route", "src/campaign/route.zig", &.{"field"} },
         .{ "journey_travel", "src/journey/journey_travel.zig", &.{ "field", "world", "travel_modes", "travel", "travel_data" } },
         .{ "journey_roster", "src/journey/journey_roster.zig", &.{ "character", "field", "party_session" } },
-        .{ "journey_save", "src/journey/journey_save.zig", &.{ "battle", "character", "field", "campaign_policies", "pause_menu", "route", "campaign_state", "hq_state", "save_file", "journey_travel", "field_actors", "journey_roster", "zon_load" } },
+        .{ "journey_save", "src/journey/journey_save.zig", &.{ "s2_event_runtime", "battle", "character", "field", "campaign_policies", "pause_menu", "route", "campaign_state", "hq_state", "save_file", "journey_travel", "field_actors", "journey_roster", "zon_load" } },
         .{ "journey_battle", "src/journey/journey_battle.zig", &.{ "character", "battle", "campaign_policies", "field" } },
         .{ "war_session", "src/war/war_session.zig", &.{ "war", "zon_load" } },
         .{ "war_content", "src/war/war_content.zig", &.{ "war_data", "zon_load" } },
@@ -790,6 +790,7 @@ pub fn build(b: *std.Build) !void {
 
     const s2_slice_tests = b.step("test-s2-slice", "Run live OpenSuiko runtime vertical-slice replay on compiled Suikoden II VA01 field package");
     _ = r.addTest(s2_slice_tests, "src/s2_event_runtime.zig", &.{ "field", "validation", "zon_load" }, false);
+    _ = r.addTest(s2_slice_tests, "tests/s2_campaign_state.zig", &.{ "field", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_vertical_slice.zig", &.{ "field", "new_game", "battle", "character", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);
     const hq_launch_test = b.step("test-hq-launch", "Check the production HQ context entry point");
     _ = r.addTest(hq_launch_test, "tests/hq/launch.zig", &.{"hq"}, false);

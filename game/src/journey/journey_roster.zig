@@ -268,6 +268,12 @@ pub const PartyLeave = struct { member: usize, reserve: usize };
 
 pub const PartyDismiss = struct { keep: usize, count: u3 = 0, leaves: [5]PartyLeave = undefined };
 
+pub fn validationRules(state: anytype) character.Rules {
+    var rules = state.combat.content.characterRules();
+    if (state.data.isSuikoden2()) rules.magic_capacity_source = .s2_actor;
+    return rules;
+}
+
 pub fn preparePartyDismiss(state: anytype) !PartyDismiss {
     const members = state.combat.progress.party.items();
     if (members.len == 0 or members.len > 6) return error.InvalidParty;
@@ -277,7 +283,7 @@ pub fn preparePartyDismiss(state: anytype) !PartyDismiss {
     var plan: PartyDismiss = .{ .keep = keep };
     var next_reserve: usize = 0;
     for (members, 0..) |_, index| {
-        try state.combat.validateOwnedMember(state.combat.ownedMember(index));
+        try validationRules(state).validate(state.combat.ownedMember(index));
         if (index == keep) continue;
         const reserve = for (state.roster.reserves[next_reserve..], next_reserve..) |entry, slot| {
             if (entry == null) break slot;

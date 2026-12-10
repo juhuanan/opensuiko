@@ -121,7 +121,29 @@ fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: bat
                 .action = input.field.action,
                 .cancel = input.field.cancel,
                 .scene_ticks = state.field_state.scene_ticks,
+                .party_slots = s2_event_runtime.activePartySlots(&state.combat),
             });
+            if (vm.party_hold != null) return error.UnboundS2PartyOperation;
+            if (vm.pending_party_change) |request| {
+                const before = s2_event_runtime.activePartySlots(&state.combat) orelse return error.UnboundS2Formation;
+                if (!std.mem.eql(u8, &request.before, &before) or vm.character_status == null) return error.UnboundS2Formation;
+                const after = try s2_event_runtime.removalSlots(request);
+                switch (request.operation) {
+                    .leave => |cid| {
+                        const id = s2_event_runtime.profileId(cid) orelse return error.UnboundS2Formation;
+                        const plan = try roster.preparePartyLeave(state, id);
+                        roster.commitPartyLeave(state, plan);
+                    },
+                    .dismiss_non_hero => {
+                        const plan = try roster.preparePartyDismiss(state);
+                        if (!std.mem.eql(u8, state.combat.progress.party.at(plan.keep).id, "hero")) return error.UnboundS2Formation;
+                        roster.commitPartyDismiss(state, plan);
+                    },
+                    .compact => {},
+                }
+                std.debug.assert(std.mem.eql(u8, &after, &s2_event_runtime.activePartySlots(&state.combat).?));
+                vm.finishPartyRemoval(before, after);
+            }
             if (vm.takeWarp()) |warp| {
                 if (state.package.roomIndex(warp.room_id)) |dest_idx| {
                     state.field_state.enterRoom(dest_idx, .{ .x = warp.x, .y = warp.y });
@@ -132,16 +154,6 @@ fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: bat
             }
             if (vm.takeBgm()) |bgm_id| {
                 state.s2_bgm_override = if (bgm_id == 0) null else bgm_id;
-            }
-            if (vm.takePartyChange()) |change| {
-                if (change.join) {
-                    applyS2PartyJoin(state, change.char_id);
-                } else {
-                    applyS2PartyLeave(state, change.char_id);
-                }
-                _ = vm.takePartyJoin();
-            } else if (vm.takePartyJoin()) |char_id| {
-                applyS2PartyJoin(state, char_id);
             }
             if (vm.takeService()) |svc| {
                 return handleS2Service(state, svc);
@@ -218,84 +230,6 @@ fn tickCore(state: *journey.State, input: pause.Input, combat_input: battle.Inpu
         },
         .field => exploration.tickFieldExploration(state, input),
     };
-}
-
-fn s2ProfileIdForCharId(char_id: u16) ?[]const u8 {
-    return switch (char_id) {
-        1 => "hero",
-        80 => "jowy",
-        47 => "nanami",
-        74 => "viktor",
-        2 => "flik",
-        else => null,
-    };
-}
-
-fn applyS2PartyJoin(state: *journey.State, char_id: u16) void {
-    const party = state.combat.progress.party;
-    if (party.len >= 6) return;
-    const wanted_id = s2ProfileIdForCharId(char_id);
-    if (wanted_id) |id| {
-        if (state.party_catalog) |cat| {
-            if (roster.preparePartyJoin(state, cat, state.party_bindings, id)) |plan| {
-                roster.commitPartyJoin(state, plan);
-                return;
-            } else |_| {}
-        }
-    }
-    const profile_opt: ?battle.Profile = blk: {
-        if (wanted_id) |id| {
-            for (state.combat.content.party) |p| {
-                if (std.mem.eql(u8, p.id, id)) break :blk p;
-            }
-        }
-        // Fallback: pick first S2 party profile in `combat.content.party` not yet in the active party.
-        for (state.combat.content.party) |p| {
-            var present = false;
-            for (party.items()) |m| {
-                if (std.mem.eql(u8, m.id, p.id)) {
-                    present = true;
-                    break;
-                }
-            }
-            if (!present) break :blk p;
-        }
-        break :blk null;
-    };
-    const profile = profile_opt orelse return;
-    for (party.items()) |m| if (std.mem.eql(u8, m.id, profile.id)) return;
-    const reserves = state.roster.reserveCount();
-    const slot_idx: usize = party.len + reserves;
-    if (slot_idx >= journey.roster_capacity) return;
-    const slot: field.game_state.Party.Slot = @intCast(slot_idx);
-    const owned: battle.OwnedMember = .{
-        .member = .{
-            .id = profile.id,
-            .name = profile.name,
-            .hp = profile.max_hp,
-            .max_hp = profile.max_hp,
-            .status = .healthy,
-            .rune_charges = .{ 0, 0, 0, 0 },
-            .max_rune_charges = .{ 0, 0, 0, 0 },
-        },
-        .level = profile.level,
-        .experience = 0,
-        .stats = profile.stats,
-        .weapon_level = 1,
-        .loadout = .{},
-        .rune = null,
-    };
-    roster.commitPartyJoin(state, .{
-        .slot = slot,
-        .origin = .{ .recruit = battle.OwnedCharacter.fromOwned(owned) },
-    });
-}
-
-fn applyS2PartyLeave(state: *journey.State, char_id: u16) void {
-    const id = s2ProfileIdForCharId(char_id) orelse return;
-    if (std.mem.eql(u8, id, "hero")) return;
-    const leave = roster.preparePartyLeave(state, id) catch return;
-    roster.commitPartyLeave(state, leave);
 }
 
 fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) pause.Effect {

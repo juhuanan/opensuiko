@@ -281,8 +281,11 @@ pub const Profile = struct {
     rune_locked: bool,
 };
 
+pub const MagicCapacitySource = enum { stat_table, s2_actor };
+
 /// Immutable rule data. The lookup borrows the package's profile slice.
 pub const Rules = struct {
+    magic_capacity_source: MagicCapacitySource = .stat_table,
     tables: ?systems.Systems,
     profiles: ?*const anyopaque,
     profile_count: usize,
@@ -338,26 +341,42 @@ pub const Rules = struct {
             if (value > 9999) return error.InvalidMember;
         }
         if (owned_member.weapon_level == 0 or owned_member.weapon_level > 16) return error.InvalidWeapon;
-        const tables = self.tables orelse return error.SystemsUnavailable;
-        for (std.enums.values(systems.EquipmentSlot)) |slot| {
-            self.checkEquipment(owned_member, slot, owned_member.loadout.get(slot)) catch return error.InvalidEquipment;
-        }
-        if (owned_member.rune) |id| {
-            if (id >= tables.runes.len) return error.InvalidRune;
-            const definition = tables.runes[id];
-            const original = template.rune != null and std.mem.eql(u8, template.rune.?, definition.id);
-            if (template.rune_locked and !original) return error.InvalidRune;
-            if (!original and !definition.allows(template.id)) return error.InvalidRune;
-        } else if (template.rune_locked) return error.RuneLocked;
-        for ([_]?usize{ owned_member.rune_slots.head, owned_member.rune_slots.right_hand, owned_member.rune_slots.left_hand }) |slot_rune| {
-            if (slot_rune) |id| {
+        if (self.tables) |tables| {
+            for (std.enums.values(systems.EquipmentSlot)) |slot| {
+                self.checkEquipment(owned_member, slot, owned_member.loadout.get(slot)) catch return error.InvalidEquipment;
+            }
+            if (owned_member.rune) |id| {
                 if (id >= tables.runes.len) return error.InvalidRune;
                 const definition = tables.runes[id];
                 const original = template.rune != null and std.mem.eql(u8, template.rune.?, definition.id);
+                if (template.rune_locked and !original) return error.InvalidRune;
                 if (!original and !definition.allows(template.id)) return error.InvalidRune;
+            } else if (template.rune_locked) return error.RuneLocked;
+            for ([_]?usize{ owned_member.rune_slots.head, owned_member.rune_slots.right_hand, owned_member.rune_slots.left_hand }) |slot_rune| {
+                if (slot_rune) |id| {
+                    if (id >= tables.runes.len) return error.InvalidRune;
+                    const definition = tables.runes[id];
+                    const original = template.rune != null and std.mem.eql(u8, template.rune.?, definition.id);
+                    if (!original and !definition.allows(template.id)) return error.InvalidRune;
+                }
             }
+        } else {
+            // An S2 actor can exist before its native gear and rune systems
+            // are modeled. Never accept invented shared slots or bypass S1.
+            if (self.magic_capacity_source != .s2_actor) return error.SystemsUnavailable;
+            for (std.enums.values(systems.EquipmentSlot)) |slot| {
+                if (owned_member.loadout.get(slot) != null) return error.InvalidEquipment;
+            }
+            if (template.rune_locked) return error.RuneLocked;
+            if (owned_member.rune != null or !owned_member.rune_slots.isEmpty()) return error.InvalidRune;
         }
-        if (!std.mem.eql(u16, &self.magicCapacity(owned_member), &member.max_rune_charges)) return error.InvalidMagicCapacity;
+        switch (self.magic_capacity_source) {
+            .stat_table => if (!std.mem.eql(u16, &self.magicCapacity(owned_member), &member.max_rune_charges)) return error.InvalidMagicCapacity,
+            .s2_actor => for (member.max_rune_charges) |maximum| {
+                // Member.validate already checked current <= maximum.
+                if (maximum > 0xf) return error.InvalidMagicCapacity;
+            },
+        }
     }
 
     pub fn checkEquipment(self: Rules, owned_member: OwnedMember, slot: systems.EquipmentSlot, item: ?usize) !void {

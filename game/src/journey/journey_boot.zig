@@ -36,7 +36,7 @@ pub const Boot = struct {
         errdefer if (name) |owned| self.allocator.free(owned);
         if (name) |owned| hero.member.name = owned;
         try hero.validate();
-        const state = try self.initialize(.{ .opening = .{ .hero = hero, .money = seed.money } });
+        const state = try self.initialize(.{ .opening = .{ .hero = hero, .money = seed.money } }, self.bundle.s2_retail_start_origin);
         switch (seed.story_defaults) {
             .field_programs => if (state.field_state.progress.story.scenario == null) return error.MissingNewGameStoryDefaults,
             .none => if (!self.bundle.data.isSuikoden2() and !seed.isPcProfile()) return error.MissingNewGameStoryDefaults,
@@ -52,10 +52,10 @@ pub const Boot = struct {
 
     pub fn newFixtureState(self: *Boot, start: engine.State.Start) !engine.State {
         if (!@import("builtin").is_test) @compileError("fixture starts are test-only");
-        return self.initialize(start);
+        return self.initialize(start, false);
     }
 
-    fn initialize(self: *Boot, start: engine.State.Start) !engine.State {
+    fn initialize(self: *Boot, start: engine.State.Start, retail_s2: bool) !engine.State {
         var state = try engine.State.init(self.bundle.package, self.bundle.data, self.bundle.combat, self.bundle.items, self.bundle.inn, self.members, start);
         state.save_content_hashes = self.bundle.save_content_hashes;
         if (self.bundle.battle_host) |host| state.combat.integration = .{ .host = host };
@@ -86,7 +86,15 @@ pub const Boot = struct {
         try state.initializeRoomVisit();
         if (self.bundle.s2_events) |packet| {
             state.s2_vm = journey.s2_event_runtime.State.init(packet);
-            state.s2_vm.?.enterRoom(journey.roomId(state.package, state.field_state.room));
+            const slots = journey.s2_event_runtime.activePartySlots(&state.combat);
+            if (retail_s2) state.s2_vm.?.character_status = try journey.s2_event_runtime.CharacterStatus.cold(slots);
+            state.s2_vm.?.enterRoomAt(journey.roomId(state.package, state.field_state.room), .{
+                .hero_x = state.field_state.x,
+                .hero_y = state.field_state.y,
+                .hero_facing = state.field_state.facing,
+                .scene_ticks = state.field_state.scene_ticks,
+                .party_slots = slots,
+            });
         }
         return state;
     }
@@ -191,10 +199,19 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
         return err;
     };
     errdefer if (save_path) |save| allocator.free(save);
-    if (save_path == null) save_path = saves.defaultDirectory(allocator, init.environ_map) catch null;
+    if (save_path == null) save_path = defaultSaveDirectory(allocator, init.environ_map, is_s2) catch null;
     var result: Boot = .{ .allocator = allocator, .path = path, .save_path = save_path, .bundle = bundle, .party = party, .seed = seed, .members = members, .state = undefined };
     result.state = try result.newState();
     return result;
+}
+
+/// An explicit SUIKODEN_USER_DATA is the exact root on either game. Only the
+/// implicit native fallback needs namespacing: both games have slot-1.zon.
+pub fn defaultSaveDirectory(allocator: std.mem.Allocator, environment: *const std.process.Environ.Map, is_s2: bool) ![]u8 {
+    const base = try saves.defaultDirectory(allocator, environment);
+    if (!is_s2) return base;
+    defer allocator.free(base);
+    return std.fs.path.join(allocator, &.{ base, "Suikoden II" });
 }
 
 fn isPcSeed(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir) bool {

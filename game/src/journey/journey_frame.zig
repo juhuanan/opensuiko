@@ -144,6 +144,9 @@ const App = struct {
                     std.log.warn("Journey {s}: {s}", .{ @tagName(effect), @errorName(err) });
                     self.state.menu.notify(switch (err) {
                         error.FileNotFound => "No journey save yet.",
+                        error.LegacyS2SaveMissingCampaignState => "This old slot did not record S2 campaign state. Use a new slot; the old file was kept.",
+                        error.IncompatibleS2CampaignState, error.MissingS2CampaignState => "This slot needs its original S2 build or package. Its files were kept.",
+                        error.UnreadableS2Slot => "This S2 slot or backup could not be read. Use a new slot; both files were kept.",
                         error.MissingSharedItemCatalogue, error.SharedItemContentMismatch => "This slot needs its matching item catalogue.",
                         else => if (effect == .save) "Save failed. The previous save was kept." else "Load failed. Current progress was kept.",
                     });

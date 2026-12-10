@@ -44,7 +44,13 @@ pub fn onRoomChange(state: *journey.State, scripted_world_exit: bool) !void {
     state.enterEncounterRoom();
     try events_host.initializeRoomVisit(state);
     state.s2_bgm_override = null;
-    if (state.s2_vm) |*vm| vm.enterRoom(new_id);
+    if (state.s2_vm) |*vm| vm.enterRoomAt(new_id, .{
+        .hero_x = state.field_state.x,
+        .hero_y = state.field_state.y,
+        .hero_facing = state.field_state.facing,
+        .scene_ticks = state.field_state.scene_ticks,
+        .party_slots = journey.s2_event_runtime.activePartySlots(&state.combat),
+    });
 }
 
 fn usesDerivedRoomExit(state: *const journey.State, room: []const u8) bool {
