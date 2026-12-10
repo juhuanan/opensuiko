@@ -16,6 +16,7 @@ const ir = @import("battle_actor_ir.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const items = @import("items.zig");
+const ps1 = @import("ps1_release.zig");
 const sound_context = @import("sound_context.zig");
 const spu = @import("spu.zig");
 const vab = @import("vab.zig");
@@ -221,9 +222,9 @@ fn mword(body: []const u8, va: u32) !u32 {
     return std.mem.readInt(u32, bytes[0..4], .little);
 }
 
-fn bankRowOffset(main_body: []const u8, request: u16) !usize {
+fn bankRowOffset(main_body: []const u8, request: u16, layout: ps1.MainLayout) !usize {
     if (request < 0x21 or request >= 0x50) return error.InvalidBankRequest;
-    const offset: usize = @as(usize, bank_table_va - items.main_base) + 32 * @as(usize, request - 0x21);
+    const offset: usize = @as(usize, layout.data(bank_table_va) - items.main_base) + 32 * @as(usize, request - 0x21);
     if (offset + 32 > main_body.len) return error.SourceShort;
     return offset;
 }
@@ -243,7 +244,19 @@ pub fn loadBank(
     request: u16,
     options: BankOptions,
 ) !LoadedBank {
-    const row = try bankRowOffset(main_body, request);
+    return loadBankForLayout(io, allocator, image, main_body, .reference, request, options);
+}
+
+pub fn loadBankForLayout(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: anytype,
+    main_body: []const u8,
+    layout: ps1.MainLayout,
+    request: u16,
+    options: BankOptions,
+) !LoadedBank {
+    const row = try bankRowOffset(main_body, request, layout);
     if (main_body[row + 1] != main_body[row + 17]) return error.BankSlotMismatch;
 
     const va_size = std.mem.readInt(u32, main_body[row + 8 ..][0..4], .little);
@@ -288,10 +301,20 @@ pub fn commonBanks(
     image: anytype,
     main_body: []const u8,
 ) ![bank_requests.len]LoadedBank {
+    return commonBanksForLayout(io, allocator, image, main_body, .reference);
+}
+
+pub fn commonBanksForLayout(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: anytype,
+    main_body: []const u8,
+    layout: ps1.MainLayout,
+) ![bank_requests.len]LoadedBank {
     var matched_count: usize = 0;
     var req: u16 = 0x21;
     while (req < 0x50) : (req += 1) {
-        const row = try bankRowOffset(main_body, req);
+        const row = try bankRowOffset(main_body, req, layout);
         if (main_body[row + 1] == 0) {
             if (matched_count >= bank_requests.len or bank_requests[matched_count] != req) {
                 return error.CommonBankInventoryChanged;
@@ -307,11 +330,11 @@ pub fn commonBanks(
         for (result[0..loaded]) |*b| b.deinit(allocator);
     }
     for (bank_requests, 0..) |request, i| {
-        const row = try bankRowOffset(main_body, request);
+        const row = try bankRowOffset(main_body, request, layout);
         if (main_body[row + 1] != 0 or main_body[row + 17] != 0) {
             return error.CommonBankSlotChanged;
         }
-        result[i] = try loadBank(io, allocator, image, main_body, request, .{});
+        result[i] = try loadBankForLayout(io, allocator, image, main_body, layout, request, .{});
         loaded += 1;
     }
     return result;
@@ -354,6 +377,17 @@ pub fn dwarfTrailBank(
     main_body: []const u8,
     entries: []const iso.CatalogEntry,
 ) !LoadedBank {
+    return dwarfTrailBankForLayout(io, allocator, image, main_body, .reference, entries);
+}
+
+pub fn dwarfTrailBankForLayout(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: anytype,
+    main_body: []const u8,
+    layout: ps1.MainLayout,
+    entries: []const iso.CatalogEntry,
+) !LoadedBank {
     const vc1 = try extractCatalogSuffix(io, allocator, image, entries, "/VC1.BIN");
     defer allocator.free(vc1.bytes);
     const va = try extractCatalogSuffix(io, allocator, image, entries, "/C01.VA");
@@ -361,11 +395,12 @@ pub fn dwarfTrailBank(
     const vb = try extractCatalogSuffix(io, allocator, image, entries, "/C01.VB");
     defer allocator.free(vb.bytes);
 
-    const ctx = try sound_context.build(allocator, main_body);
+    const ctx = try sound_context.buildForLayout(allocator, main_body, layout);
     defer ctx.deinit(allocator);
     if (ctx.regions.len <= 2) return error.DwarfTrailContextChanged;
     const region = ctx.regions[2];
-    const file_table = try mword(main_body, 0x8016f67c + 2 * 4);
+    const file_table = try mword(main_body, layout.data(0x8016f67c) + 2 * 4);
+    const vc1_entry = layout.data(0x8016449c);
 
     const expected_entrances = [2]struct { point: usize, command: i16 }{
         .{ .point = 0, .command = 0x37 },
@@ -374,7 +409,7 @@ pub fn dwarfTrailBank(
     var entrance_count: usize = 0;
     for (region.points) |pt| {
         const entry_ptr = try mword(main_body, file_table + @as(u32, @intCast(pt.point)) * 4);
-        if (entry_ptr == 0x8016449c) {
+        if (entry_ptr == vc1_entry) {
             if (entrance_count >= expected_entrances.len or
                 pt.point != expected_entrances[entrance_count].point or
                 pt.cmd.command != expected_entrances[entrance_count].command)
@@ -385,8 +420,8 @@ pub fn dwarfTrailBank(
         }
     }
     if (entrance_count != expected_entrances.len or
-        try mword(main_body, 0x8016449c) != vc1.size or
-        try mword(main_body, 0x801644a0) != vc1.lba)
+        try mword(main_body, vc1_entry) != vc1.size or
+        try mword(main_body, vc1_entry + 4) != vc1.lba)
     {
         return error.DwarfTrailContextChanged;
     }
@@ -400,7 +435,7 @@ pub fn dwarfTrailBank(
         return error.DwarfTrailVikiContextChanged;
     }
 
-    var bank = try loadBank(io, allocator, image, main_body, dwarf_trail_bank_request, .{ .allow_empty = true });
+    var bank = try loadBankForLayout(io, allocator, image, main_body, layout, dwarf_trail_bank_request, .{ .allow_empty = true });
     errdefer bank.deinit(allocator);
 
     if (bank.va_lba != va.lba or bank.va_size != va.size or !std.mem.eql(u8, &bank.va_sha256, &va.sha256) or
@@ -415,7 +450,7 @@ pub fn dwarfTrailBank(
 
     for (0..dwarf_trail_cue_count) |index| {
         const cue_id = dwarf_trail_first_cue + @as(u16, @intCast(index));
-        const cue = switch (try resolve(main_body, cue_id, &.{bank}, 2, false)) {
+        const cue = switch (try resolveForLayout(main_body, layout, cue_id, &.{bank}, 2, false)) {
             .ok => |resolved| resolved,
             .unsupported => return error.DwarfTrailCueChanged,
         };
@@ -433,30 +468,32 @@ pub fn dwarfTrailBank(
     return bank;
 }
 
-fn dwarfVaultBank(
+fn dwarfVaultBankForLayout(
     io: std.Io,
     allocator: std.mem.Allocator,
     image: anytype,
     main_body: []const u8,
+    layout: ps1.MainLayout,
     entries: []const iso.CatalogEntry,
 ) !LoadedBank {
     const vc3 = try extractCatalogSuffix(io, allocator, image, entries, "/VC3.BIN");
     defer allocator.free(vc3.bytes);
-    if (try mword(main_body, 0x801644ac) != vc3.size or try mword(main_body, 0x801644b0) != vc3.lba)
+    const vc3_entry = layout.data(0x801644ac);
+    if (try mword(main_body, vc3_entry) != vc3.size or try mword(main_body, vc3_entry + 4) != vc3.lba)
         return error.VaultSoundContextChanged;
 
     const va = try extractCatalogSuffix(io, allocator, image, entries, "/C02.VA");
     defer allocator.free(va.bytes);
     const vb = try extractCatalogSuffix(io, allocator, image, entries, "/C02.VB");
     defer allocator.free(vb.bytes);
-    var bank = try loadBank(io, allocator, image, main_body, dwarf_vault_bank_request, .{ .vb_body_size = vb.size });
+    var bank = try loadBankForLayout(io, allocator, image, main_body, layout, dwarf_vault_bank_request, .{ .vb_body_size = vb.size });
     errdefer bank.deinit(allocator);
     if (bank.va_lba != va.lba or bank.va_size != va.size or !std.mem.eql(u8, &bank.va_sha256, &va.sha256) or
         bank.vb_lba != vb.lba or bank.vb_size != 26720 or !std.mem.eql(u8, &bank.vb_sha256, &vb.sha256))
         return error.VaultSoundContextChanged;
 
     const tones = bank.parsed.programs[0];
-    const cue = switch (try resolve(main_body, vault_boar_attack, &.{bank}, 2, false)) {
+    const cue = switch (try resolveForLayout(main_body, layout, vault_boar_attack, &.{bank}, 2, false)) {
         .ok => |resolved| resolved,
         .unsupported => return error.VaultSoundContextChanged,
     };
@@ -491,12 +528,21 @@ pub fn resolveTimed(
     request: u16,
     source_banks: []const LoadedBank,
 ) !ResolveResult {
+    return resolveTimedForLayout(main_body, .reference, request, source_banks);
+}
+
+pub fn resolveTimedForLayout(
+    main_body: []const u8,
+    layout: ps1.MainLayout,
+    request: u16,
+    source_banks: []const LoadedBank,
+) !ResolveResult {
     if (!isTimedRequest(request)) {
         return .{ .unsupported = "unqualified timed sound request" };
     }
     if (source_banks.len == 0) return error.EmptySourceBanks;
 
-    const bytes = try mslice(main_body, timed_table_va + 12 * @as(u32, request - 0x800), 12);
+    const bytes = try mslice(main_body, layout.data(timed_table_va) + 12 * @as(u32, request - 0x800), 12);
     const bank = bytes[0];
     const program = bytes[1];
     const index = bytes[2];
@@ -547,7 +593,7 @@ pub fn resolveTimed(
         return .{ .unsupported = "looping or empty timed sample" };
     }
 
-    const pitch = try spu.pitchRegister(main_body, note, tone0.center, tone0.shift, null);
+    const pitch = try spu.pitchRegisterAt(main_body, layout.spu_pitch_table, note, tone0.center, tone0.shift, null);
     const levels = timedLevels(level, tone0);
     const fade_updates: i32 = @max(@as(i32, 1), @divFloor(@max(@as(i32, 0), levels[0] - 1) + 511, 512));
     const occupied: u16 = @intCast(@as(i32, duration) + fade_updates - 1);
@@ -581,6 +627,17 @@ pub fn resolve(
     slot: u8,
     restore_stream: bool,
 ) !ResolveResult {
+    return resolveForLayout(main_body, .reference, request, source_banks, slot, restore_stream);
+}
+
+pub fn resolveForLayout(
+    main_body: []const u8,
+    layout: ps1.MainLayout,
+    request: u16,
+    source_banks: []const LoadedBank,
+    slot: u8,
+    restore_stream: bool,
+) !ResolveResult {
     if (restore_stream and request != 0x52a) {
         return .{ .unsupported = "unqualified stream restoration cue" };
     }
@@ -594,7 +651,7 @@ pub fn resolve(
     }
     const source_request: u16 = if (request == vault_boar_attack) 0x570 else request;
     if ((source_request >> 8) == 8) {
-        return resolveTimed(main_body, request, source_banks);
+        return resolveTimedForLayout(main_body, layout, request, source_banks);
     }
     if ((source_request >> 8) != 5) {
         return .{ .unsupported = "different sound-command class" };
@@ -604,7 +661,7 @@ pub fn resolve(
     }
     if (source_banks.len == 0) return error.EmptySourceBanks;
 
-    const bytes = try mslice(main_body, sound_table_va + 4 * @as(u32, source_request - 0x500), 4);
+    const bytes = try mslice(main_body, layout.data(sound_table_va) + 4 * @as(u32, source_request - 0x500), 4);
     const packed_val = std.mem.readInt(u16, bytes[0..2], .little);
     const note = bytes[2];
     const level = bytes[3];
@@ -660,7 +717,7 @@ pub fn resolve(
         return .{ .unsupported = "looping or empty sample requires live voice control" };
     }
 
-    const pitch = try spu.pitchRegister(main_body, note, tone.center, tone.shift, null);
+    const pitch = try spu.pitchRegisterAt(main_body, layout.spu_pitch_table, note, tone.center, tone.shift, null);
     const retrigger = switch (request) {
         0x520, 0x521, 0x532, 0x53a, 0x56a => false,
         else => true,
@@ -818,14 +875,41 @@ pub fn renderCueWav(
 /// Validate MAIN.EXE's 11 battle sound dispatcher pins and (when `has_timed`
 /// is true) the 12 timed sound consumer pins.
 pub fn verifyDispatcherPins(main_body: []const u8, has_timed: bool) !void {
+    return verifyDispatcherPinsForLayout(main_body, .reference, has_timed);
+}
+
+pub fn verifyDispatcherPinsForLayout(main_body: []const u8, layout: ps1.MainLayout, has_timed: bool) !void {
+    if (layout.id == .north_america_1_1) {
+        for (dispatcher_pins) |pin| {
+            if (try mword(main_body, pin.addr) != pin.word) {
+                return error.DispatcherChanged;
+            }
+        }
+        if (has_timed) {
+            for (timed_pins) |pin| {
+                if (try mword(main_body, pin.addr) != pin.word) {
+                    return error.TimedConsumerChanged;
+                }
+            }
+        }
+        return;
+    }
     for (dispatcher_pins) |pin| {
-        if (try mword(main_body, pin.addr) != pin.word) {
+        if (pin.addr >= 0x80100000 or pin.word >> 26 == 3 or pin.addr == 0x800c58e0) continue;
+        if (try mword(main_body, pin.addr + layout.sound_code_shift) != pin.word) {
             return error.DispatcherChanged;
         }
     }
     if (has_timed) {
         for (timed_pins) |pin| {
-            if (try mword(main_body, pin.addr) != pin.word) {
+            if (pin.addr == 0x800c0d88) {
+                if (try mword(main_body, pin.addr) != pin.word + layout.sound_loader_shift) {
+                    return error.TimedConsumerChanged;
+                }
+                continue;
+            }
+            const shift: u32 = if (pin.addr < 0x800c6800) layout.sound_code_shift else layout.sound_loader_shift;
+            if (try mword(main_body, pin.addr + shift) != pin.word) {
                 return error.TimedConsumerChanged;
             }
         }
@@ -936,16 +1020,19 @@ pub fn compileRequested(
         if (id == vault_boar_attack) needs_vault = true;
     }
 
-    const main_body = (try iso.loadMain(io, scratch, image, entries)).body;
-    try verifyDispatcherPins(main_body, has_timed);
+    const exe = try ps1.executables(io, scratch, image, entries);
+    defer exe.deinit(scratch);
+    const layout = try ps1.MainLayout.forRelease(exe.profile.id);
+    const main_body = exe.main.body;
+    try verifyDispatcherPinsForLayout(main_body, layout, has_timed);
 
-    const source_banks = try commonBanks(io, scratch, image, main_body);
+    const source_banks = try commonBanksForLayout(io, scratch, image, main_body, layout);
 
     var trail_bank: ?LoadedBank = null;
     var vault_bank: ?LoadedBank = null;
     if (needs_trail or needs_vault) {
-        if (needs_trail) trail_bank = try dwarfTrailBank(io, scratch, image, main_body, entries);
-        if (needs_vault) vault_bank = try dwarfVaultBank(io, scratch, image, main_body, entries);
+        if (needs_trail) trail_bank = try dwarfTrailBankForLayout(io, scratch, image, main_body, layout, entries);
+        if (needs_vault) vault_bank = try dwarfVaultBankForLayout(io, scratch, image, main_body, layout, entries);
     }
 
     var cues_list: std.ArrayList(CueEntry) = .empty;
@@ -972,7 +1059,7 @@ pub fn compileRequested(
         };
         const slot: u8 = if (bank == dwarf_trail_bank_request or bank == dwarf_vault_bank_request) 2 else 0;
 
-        switch (try resolve(main_body, request, cue_banks, slot, false)) {
+        switch (try resolveForLayout(main_body, layout, request, cue_banks, slot, false)) {
             .unsupported => |reason| {
                 try unsupported_list.append(allocator, .{ .id = request, .reason = reason });
             },

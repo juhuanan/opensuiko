@@ -24,6 +24,7 @@ const iso = @import("catalog.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const items = @import("items.zig");
+const ps1 = @import("ps1_release.zig");
 const zon = @import("zon_fmt.zig");
 
 const chunk_bytes = 0x4000;
@@ -371,9 +372,18 @@ const battle_word_pins = [12]struct { addr: u32, word: u32 }{
 /// Compile both audio reference sets straight off the disc and the
 /// disc catalog.
 pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const iso.CatalogEntry) !Output {
-    const body = (try iso.loadMain(io, allocator, image, entries)).body;
+    const exe = try ps1.executables(io, allocator, image, entries);
+    defer exe.deinit(allocator);
+    const layout = try ps1.MainLayout.forRelease(exe.profile.id);
+    const body = exe.main.body;
     for (battle_word_pins) |pin| {
-        if (try iso.vword(body, items.main_base, pin.addr) != pin.word) return error.BattleAudioSourceChanged;
+        const shift: u32 = if (pin.addr < 0x800C6800) layout.sound_code_shift else if (pin.addr < 0x800D0000) layout.sound_loader_shift else layout.mid_battle_code_shift;
+        const got = try iso.vword(body, items.main_base, pin.addr + shift);
+        if (layout.id == .north_america_1_1) {
+            if (got != pin.word) return error.BattleAudioSourceChanged;
+        } else if (pin.word >> 26 == 3) {
+            if (got >> 26 != 3) return error.BattleAudioSourceChanged;
+        } else if (got != pin.word) return error.BattleAudioSourceChanged;
     }
     const rows = try resources(allocator, body, entries);
 

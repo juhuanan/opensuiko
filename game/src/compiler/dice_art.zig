@@ -5,6 +5,7 @@ const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const png = @import("rgba_png.zig");
 const portrait = @import("portrait_art.zig");
+const ps1 = @import("ps1_release.zig");
 const rgba = @import("ui_pixels.zig").rgba;
 const model = @import("dice_presentation");
 const zon = @import("zon_fmt.zig");
@@ -31,9 +32,9 @@ fn checkDigest(bytes: []const u8, expected: []const u8) !void {
     if (!std.mem.eql(u8, &identity.sha256Hex(bytes), expected)) return error.DiceSourceDigestMismatch;
 }
 
-fn extract(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry, proof: Origin) ![]const u8 {
+fn extract(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry, proof: Origin, release: ps1.Id) ![]const u8 {
     const extent = try catalog.findEntry(entries, proof.file);
-    if (extent.lba != proof.lba or extent.size != proof.size) return error.InvalidDiceSourceExtent;
+    if ((release == .north_america_1_1 and extent.lba != proof.lba) or extent.size != proof.size) return error.InvalidDiceSourceExtent;
     const bytes = try image.extract(io, allocator, extent.lba, extent.size);
     try checkDigest(bytes, proof.sha256);
     return bytes;
@@ -48,9 +49,13 @@ pub fn compile(io: std.Io, a: std.mem.Allocator, image: *disc.Image, entries: []
     const proof = try zon.parseFromSliceLeaky(Evidence, a, witness, .{ .ignore_unknown_fields = true });
     const parsed = try model.load(a, witness);
     defer parsed.deinit();
-    const vb2 = try extract(io, a, image, entries, proof.source);
-    _ = try extract(io, a, image, entries, proof.main_source);
-    const shu = try extract(io, a, image, entries, proof.portrait_evidence.hero_source);
+    const profile = try ps1.identify(io, a, image, entries);
+    _ = try ps1.MainLayout.forRelease(profile.id);
+    const vb2 = try extract(io, a, image, entries, proof.source, profile.id);
+    if (profile.id == .north_america_1_1) {
+        _ = try extract(io, a, image, entries, proof.main_source, profile.id);
+    }
+    const shu = try extract(io, a, image, entries, proof.portrait_evidence.hero_source, profile.id);
     if (proof.pixels.bytes != 4096 or proof.pixels.width != 128 or proof.pixels.height != 64 or proof.pixels.bits_per_pixel != 4 or
         proof.palette.entries != 16 or !std.mem.eql(u8, proof.palette.format, "rgb555")) return error.InvalidDiceSourceSpan;
     const plane = try span(vb2, proof.pixels.offset, 4096);

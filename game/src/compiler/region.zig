@@ -1519,12 +1519,15 @@ pub fn compileWithRoomInput(
     catalog: Catalog,
     room_inputs: []const RoomMusicInput,
 ) !Output {
-    const body = (try catalog_reader.loadMain(io, allocator, image, catalog)).body;
+    const exe = try @import("ps1_release.zig").executables(io, allocator, image, catalog);
+    defer exe.deinit(allocator);
+    const layout = try @import("ps1_release.zig").MainLayout.forRelease(exe.profile.id);
+    const body = exe.main.body;
     const rows = try audio.resources(allocator, body, catalog);
 
     // The selector table: request 0x401..0x445 -> .8 index, excluding CDSE
     // streams and indices above 28.
-    const table_offset: usize = @intCast(selector_table_va - items.main_base);
+    const table_offset: usize = @intCast(layout.lateData(selector_table_va) - items.main_base);
     if (table_offset + selector_count * 2 > body.len) return error.SourceShort;
     var selector_to_bgm: [selector_count]u64 = @splat(0);
     for (0..selector_count) |sel| {

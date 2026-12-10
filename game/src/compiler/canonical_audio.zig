@@ -335,7 +335,9 @@ pub fn compileToDir(
         defer stage.deinit();
         const scratch = stage.allocator();
 
-        const body = (try iso.loadMain(io, scratch, image, entries)).body;
+        const exe = try @import("ps1_release.zig").executables(io, scratch, image, entries);
+        defer exe.deinit(scratch);
+        const body = exe.main.body;
         const rows = try audio.resources(scratch, body, entries);
         const row = try audio.rowByIndex(rows, title_stream_index);
         const exported = try audio.exportResource(io, scratch, image, "title", row);

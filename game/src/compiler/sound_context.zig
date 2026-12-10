@@ -11,6 +11,7 @@ const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const catalog = @import("catalog.zig");
 const items = @import("items.zig");
+const ps1 = @import("ps1_release.zig");
 const zon = @import("zon_fmt.zig");
 
 const schema_name = "suikoden-battle-sound-context/2";
@@ -132,10 +133,10 @@ fn readU32(main_body: []const u8, address: u32) Error!u32 {
     return std.mem.readInt(u32, bytes[0..4], .little);
 }
 
-fn resolveCommand(allocator: std.mem.Allocator, main_body: []const u8, value: i16) Error!SoundCommand {
+fn resolveCommand(allocator: std.mem.Allocator, main_body: []const u8, layout: ps1.MainLayout, value: i16) Error!SoundCommand {
     if (value >= first_command and value < end_command) {
         const uval: u32 = @intCast(value);
-        const addr: u32 = descriptor_table_va + descriptor_stride * (uval - @as(u32, @intCast(first_command)));
+        const addr: u32 = layout.data(descriptor_table_va) + descriptor_stride * (uval - @as(u32, @intCast(first_command)));
         const row = try readSlice(main_body, addr, descriptor_stride);
         if (row[1] != 2 or row[17] != 2) return error.RegionalCommandSlotMismatch;
         const va_size = std.mem.readInt(u32, row[8..12], .little);
@@ -168,6 +169,10 @@ fn freeRegion(allocator: std.mem.Allocator, region: RegionContext) void {
 /// Extract and validate the static regional/point sound context from a
 /// headerless MAIN.EXE image body (`battle_sound_context.build`).
 pub fn build(allocator: std.mem.Allocator, main_body: []const u8) Error!Context {
+    return buildForLayout(allocator, main_body, .reference);
+}
+
+pub fn buildForLayout(allocator: std.mem.Allocator, main_body: []const u8, layout: ps1.MainLayout) Error!Context {
     var consumer_digests: [windows.len][64]u8 = undefined;
     for (windows, &consumer_digests) |win, *digest| {
         digest.* = identity.sha256Hex(try readSlice(main_body, win.start, @intCast(win.end - win.start)));
@@ -180,11 +185,11 @@ pub fn build(allocator: std.mem.Allocator, main_body: []const u8) Error!Context 
     }
 
     for (0..region_count) |region| {
-        const default_address: u32 = region_default_table_va + 2 * @as(u32, @intCast(region));
-        const default_cmd = try resolveCommand(allocator, main_body, try readI16(main_body, default_address));
+        const default_address: u32 = layout.data(region_default_table_va) + 2 * @as(u32, @intCast(region));
+        const default_cmd = try resolveCommand(allocator, main_body, layout, try readI16(main_body, default_address));
         errdefer if (default_cmd.bank) |bank| allocator.free(bank.id);
 
-        const table = try readU32(main_body, region_points_table_va + 4 * @as(u32, @intCast(region)));
+        const table = try readU32(main_body, layout.data(region_points_table_va) + 4 * @as(u32, @intCast(region)));
         var points: std.ArrayList(RegionPoint) = .empty;
         errdefer {
             for (points.items) |pt| {
@@ -203,7 +208,7 @@ pub fn build(allocator: std.mem.Allocator, main_body: []const u8) Error!Context 
                 break;
             }
             const cmd_val = std.mem.readInt(i16, record[10..12], .little);
-            const cmd = try resolveCommand(allocator, main_body, cmd_val);
+            const cmd = try resolveCommand(allocator, main_body, layout, cmd_val);
             errdefer if (cmd.bank) |bank| allocator.free(bank.id);
             try points.append(allocator, .{
                 .point = index,
@@ -224,9 +229,9 @@ pub fn build(allocator: std.mem.Allocator, main_body: []const u8) Error!Context 
     var entries: [9]u32 = undefined;
     for (0..entries.len) |i| {
         entries[i] = try readU32(main_body, loader_state_table_va + 4 * @as(u32, @intCast(i)));
-    }
-    if (!std.mem.eql(u32, &entries, &expected_loader_entries)) {
-        return error.SoundBankStateDispatchChanged;
+        if (entries[i] != expected_loader_entries[i] + layout.sound_loader_shift) {
+            return error.SoundBankStateDispatchChanged;
+        }
     }
 
     return .{

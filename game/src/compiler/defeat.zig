@@ -24,6 +24,7 @@ const audio = @import("audio.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const items = @import("items.zig");
+const ps1 = @import("ps1_release.zig");
 const zon = @import("zon_fmt.zig");
 
 pub const raw_sector_bytes = 2352;
@@ -115,30 +116,43 @@ fn catalogRow(entries: []const iso.CatalogEntry, suffix: []const u8, lba: ?u64) 
 }
 
 /// `export_defeat_audio.contract`: the pinned game-over XA request.
-fn contract(io: std.Io, allocator: std.mem.Allocator, image: anytype, body: []const u8, catalog: []const iso.CatalogEntry) !Binding {
+fn contract(io: std.Io, allocator: std.mem.Allocator, image: anytype, body: []const u8, layout: ps1.MainLayout, catalog: []const iso.CatalogEntry) !Binding {
     const gameover = try catalogRow(catalog, gameover_path_suffix, null);
     const raw = try image.extract(io, allocator, gameover.lba, gameover.size);
-    const pinned = [_]struct { offset: u32, word: u32 }{
-        .{ .offset = 0x0000, .word = 0x800100B0 },
-        .{ .offset = 0x0004, .word = 0x800100D8 },
-        .{ .offset = 0x00C0, .word = 0x0C004530 },
-        .{ .offset = 0x14D4, .word = 0x3C02800C },
-        .{ .offset = 0x14D8, .word = 0x34424FE0 },
-        .{ .offset = 0x14E4, .word = 0x0040F809 },
-        .{ .offset = 0x14E8, .word = 0x34040303 },
-    };
-    for (pinned) |pin| {
-        if (pin.offset + 4 > raw.len) return error.SourceShort;
-        if (std.mem.readInt(u32, raw[pin.offset..][0..4], .little) != pin.word) return error.InitializerChanged;
-    }
-    for (consumer_words) |pin| {
-        if (pin.addr < items.main_base) return error.PointerOutsideSource;
-        const offset: usize = @intCast(pin.addr - items.main_base);
-        if (offset + 4 > body.len) return error.SourceShort;
-        if (std.mem.readInt(u32, body[offset..][0..4], .little) != pin.word) return error.ConsumerChanged;
+    if (layout.id == .north_america_1_1) {
+        const pinned = [_]struct { offset: u32, word: u32 }{
+            .{ .offset = 0x0000, .word = 0x800100B0 },
+            .{ .offset = 0x0004, .word = 0x800100D8 },
+            .{ .offset = 0x00C0, .word = 0x0C004530 },
+            .{ .offset = 0x14D4, .word = 0x3C02800C },
+            .{ .offset = 0x14D8, .word = 0x34424FE0 },
+            .{ .offset = 0x14E4, .word = 0x0040F809 },
+            .{ .offset = 0x14E8, .word = 0x34040303 },
+        };
+        for (pinned) |pin| {
+            if (pin.offset + 4 > raw.len) return error.SourceShort;
+            if (std.mem.readInt(u32, raw[pin.offset..][0..4], .little) != pin.word) return error.InitializerChanged;
+        }
+        for (consumer_words) |pin| {
+            if (pin.addr < items.main_base) return error.PointerOutsideSource;
+            const offset: usize = @intCast(pin.addr - items.main_base);
+            if (offset + 4 > body.len) return error.SourceShort;
+            if (std.mem.readInt(u32, body[offset..][0..4], .little) != pin.word) return error.ConsumerChanged;
+        }
+    } else {
+        const req = layout.gameover_request_offset;
+        if (req < 0x14 or req + 4 > raw.len) return error.SourceShort;
+        const dispatch_word = @as(u32, 0x34420000) | layout.gameover_dispatch_lo;
+        if (std.mem.readInt(u32, raw[req - 0x14 ..][0..4], .little) != 0x3C02800C or
+            std.mem.readInt(u32, raw[req - 0x10 ..][0..4], .little) != dispatch_word or
+            std.mem.readInt(u32, raw[req - 0x04 ..][0..4], .little) != 0x0040F809 or
+            std.mem.readInt(u32, raw[req..][0..4], .little) != 0x34040303)
+        {
+            return error.InitializerChanged;
+        }
     }
     // The CD-XA descriptor: packed, volume, a reserved halfword, duration.
-    const descriptor_offset: usize = @intCast(0x80164E48 - items.main_base);
+    const descriptor_offset: usize = @intCast(layout.data(0x80164E48) - items.main_base);
     if (descriptor_offset + 8 > body.len) return error.SourceShort;
     const packed_byte = body[descriptor_offset];
     const volume_byte = body[descriptor_offset + 1];
@@ -146,7 +160,7 @@ fn contract(io: std.Io, allocator: std.mem.Allocator, image: anytype, body: []co
     if (packed_byte != descriptor_packed or volume_byte != descriptor_volume or duration != descriptor_duration) {
         return error.DescriptorChanged;
     }
-    const lba_table_addr: u32 = 0x801655F8 + 4 * @as(u32, packed_byte >> 4);
+    const lba_table_addr: u32 = layout.data(0x801655F8) + 4 * @as(u32, packed_byte >> 4);
     if (lba_table_addr < items.main_base) return error.PointerOutsideSource;
     const lba_offset: usize = @intCast(lba_table_addr - items.main_base);
     const lba = std.mem.readInt(u32, body[lba_offset..][0..4], .little);
@@ -315,8 +329,10 @@ pub const Output = struct {
 /// (already resolved by the caller through `disc.resolveRaw`) supplies the
 /// XA Form 2 sectors.
 pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, raw_image: *disc.Image, catalog: []const iso.CatalogEntry) !Output {
-    const body = (try iso.loadMain(io, allocator, image, catalog)).body;
-    const binding = try contract(io, allocator, image, body, catalog);
+    const exe = try ps1.executables(io, allocator, image, catalog);
+    defer exe.deinit(allocator);
+    const layout = try ps1.MainLayout.forRelease(exe.profile.id);
+    const binding = try contract(io, allocator, image, exe.main.body, layout, catalog);
     const decoded = try decodeChannel(io, allocator, raw_image, &binding);
 
     var wav: std.ArrayList(u8) = .empty;

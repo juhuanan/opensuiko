@@ -74,6 +74,73 @@ pub const RoomLayout = struct {
     }
 };
 
+/// Measured MAIN.EXE table and code-region link shifts across English releases.
+/// `data_shift` covers 0x80163A00..0x80171100; `late_data_shift` covers
+/// 0x80171400..0x80171FFF.
+pub const MainLayout = struct {
+    id: Id = .north_america_1_1,
+    data_shift: u32 = 0,
+    late_data_shift: u32 = 0,
+    sound_code_shift: u32 = 0,
+    sound_loader_shift: u32 = 0,
+    refill_code_shift: u32 = 0,
+    shop_code_shift: u32 = 0,
+    mid_battle_code_shift: u32 = 0,
+    battle_code_shift: u32 = 0,
+    gameover_request_offset: u32 = 0x14E8,
+    gameover_dispatch_lo: u16 = 0x4FE0,
+    spu_pitch_table: u32 = 0x80178424,
+
+    pub const reference: MainLayout = .{};
+
+    pub fn data(self: MainLayout, reference_address: u32) u32 {
+        return reference_address + self.data_shift;
+    }
+
+    pub fn lateData(self: MainLayout, reference_address: u32) u32 {
+        return reference_address + self.late_data_shift;
+    }
+
+    pub fn battleCode(self: MainLayout, reference_address: u32) u32 {
+        return reference_address + self.battle_code_shift;
+    }
+
+    pub fn forRelease(id: Id) !MainLayout {
+        return switch (id) {
+            .north_america_1_1 => reference,
+            .europe => .{
+                .id = .europe,
+                .data_shift = 0x34,
+                .late_data_shift = 0x34,
+                .sound_code_shift = 0x30,
+                .sound_loader_shift = 0x68,
+                .refill_code_shift = 0x68,
+                .shop_code_shift = 0x68,
+                .mid_battle_code_shift = 0x68,
+                .battle_code_shift = 0x68,
+                .gameover_request_offset = 0x14E0,
+                .gameover_dispatch_lo = 0x5010,
+                .spu_pitch_table = 0x80178458,
+            },
+            .north_america_1_0 => .{
+                .id = .north_america_1_0,
+                .data_shift = 0x45A4,
+                .late_data_shift = 0x4574,
+                .sound_code_shift = 0x1EC,
+                .sound_loader_shift = 0x1EC,
+                .refill_code_shift = 0x1E4,
+                .shop_code_shift = 0x1CC,
+                .mid_battle_code_shift = 0x1C8,
+                .battle_code_shift = 0x1B0,
+                .gameover_request_offset = 0x14D0,
+                .gameover_dispatch_lo = 0x51CC,
+                .spu_pitch_table = 0x8017B970,
+            },
+            .japan_1_1 => error.UnsupportedJapaneseMainLayout,
+        };
+    }
+};
+
 pub const vb6_path = "DATA/02_AREA.B/VB6.BIN";
 pub const FilePin = struct { size: usize, sha256: *const [64]u8 };
 

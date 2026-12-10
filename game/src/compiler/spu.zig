@@ -670,6 +670,17 @@ pub fn pitchRegister(
     shift: i32,
     adjustment: ?i32,
 ) Error!u16 {
+    return pitchRegisterAt(main_body, @intCast(pitch_table_va), note, center, shift, adjustment);
+}
+
+pub fn pitchRegisterAt(
+    main_body: []const u8,
+    table_va: u32,
+    note: i32,
+    center: i32,
+    shift: i32,
+    adjustment: ?i32,
+) Error!u16 {
     var fraction: i32 = if (adjustment) |adj|
         ((adj & 65535) + shift) >> 3
     else
@@ -683,7 +694,7 @@ pub fn pitchRegister(
 
     // Negative remainders read before the nominal table, matching native code.
     const main_base_s: isize = @intCast(items.main_base);
-    const off: isize = (pitch_table_va - main_base_s) + 2 * @as(isize, index);
+    const off: isize = (@as(isize, @intCast(table_va)) - main_base_s) + 2 * @as(isize, index);
     if (main_body.len < 2 or off < 0 or off > @as(isize, @intCast(main_body.len - 2))) {
         return error.PitchLookupOutsideMain;
     }
