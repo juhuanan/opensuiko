@@ -2092,9 +2092,9 @@ pub fn compilePackage(io: std.Io, allocator: std.mem.Allocator, iso: *pc_iso.PcI
     });
     try out_dir.writeFile(io, .{ .sub_path = "audio/field.zon", .data = field_audio_zon });
 
-    // 8. Optionally emit opening movie (`video/opening.sjv` + `video/opening.wav`) when `OPENING.AVI` is on the ISO.
+    // 8. Optionally emit opening movie (`video/opening.sjv` + `video/opening.wav`) when `DATA/VIDEO/OPENING.AVI` is on the ISO.
     var has_movie = false;
-    if (include_movie and iso.find("OPENING.AVI") != null) {
+    if (include_movie and iso.find("DATA/VIDEO/OPENING.AVI") != null) {
         _ = try pc_avi.exportOpeningMovie(io, allocator, iso, out_dir);
         has_movie = true;
     }
