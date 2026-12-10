@@ -132,8 +132,11 @@ pub fn loadBattle(comptime file: []const u8, allocator: std.mem.Allocator) !batt
             party[i].item_art = null;
             party[i].weapon = null;
             party[i].rune_locked = false;
+            party[i].unite_scenes = &.{};
+            party[i].unite_motion = null;
             if (i != 2) party[i].rune = null;
             if (i == 0) party[i].stats.magic = 35;
+            if (i == 1) party[i].stats.magic = 17;
             if (i == 4) {
                 party[i].level = 5;
                 party[i].max_hp = 105;

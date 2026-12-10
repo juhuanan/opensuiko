@@ -78,7 +78,7 @@ test "battle content rejects unknown enemies, bad rectangles and unsupported lev
     const parsed = try battle_fixtures.loadBattle("battle_trial.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
-    try content.validateAtlas(2048, 4096);
+    try content.validateAtlas(4096, 4096);
     try std.testing.expectError(error.InvalidBattleAssets, content.validateAtlas(1, 1));
     var encounters: [3]battle.Encounter = undefined;
     @memcpy(&encounters, content.encounters);
