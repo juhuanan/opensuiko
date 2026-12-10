@@ -291,16 +291,25 @@ pub fn buildDuelPack(
     // Compile all 3 duels directly from Saturn IKKI.BIN (real opponent stats,
     // real defeat animations, and real multi-frame 9-exchange choreography!).
     var scenes: [3]DuelScene = undefined;
-    const RuleFighter = struct { id: []const u8, defeat_updates: u32 };
+    const RuleCommand = enum { attack, defend, desperate_attack };
+    const RuleSide = enum { player, opponent };
+    const RuleHitKind = enum { normal, defended, desperate_success, desperate_failure };
+    const RuleHit = struct { tick: u32, target: RuleSide, kind: RuleHitKind };
+    const RuleFighter = struct { id: []const u8, name: []const u8, defeat_updates: u32 };
     const RuleExchange = struct {
         id: []const u8,
+        player: RuleCommand,
+        opponent: RuleCommand,
         updates: u32,
-        hits: []const saturn_duels.DuelHit,
+        hits: []const RuleHit,
     };
     const RuleDuel = struct {
         id: []const u8,
         fighters: [2]RuleFighter,
         initial_opponent: saturn_duels.OpponentStats,
+        cues: [3][3][]const u8,
+        round_pause_updates: u32,
+        defeat_prelude_updates: u32,
         exchanges: [9]RuleExchange,
     };
     var rule_duels: [3]RuleDuel = undefined;
@@ -315,6 +324,7 @@ pub fn buildDuelPack(
 
         var exchanges: [9]DuelExchange = undefined;
         var rexchanges: [9]RuleExchange = undefined;
+        const cmds = [3]RuleCommand{ .attack, .defend, .desperate_attack };
         for (compiled.exchanges, 0..) |ex, ei| {
             exchanges[ei] = .{
                 .id = ex.id,
@@ -323,10 +333,27 @@ pub fn buildDuelPack(
                     try exchangeClip(allocator, f1_base, f1_cnt, 1, ex.runs),
                 },
             };
+            const rhits = try allocator.alloc(RuleHit, ex.hits.len);
+            for (ex.hits, rhits) |h, *dst| {
+                dst.* = .{
+                    .tick = @intCast(@max(0, h.tick)),
+                    .target = if (std.mem.eql(u8, h.target, "player")) .player else .opponent,
+                    .kind = if (std.mem.eql(u8, h.kind, "defended"))
+                        .defended
+                    else if (std.mem.eql(u8, h.kind, "desperate_success"))
+                        .desperate_success
+                    else if (std.mem.eql(u8, h.kind, "desperate_failure"))
+                        .desperate_failure
+                    else
+                        .normal,
+                };
+            }
             rexchanges[ei] = .{
                 .id = ex.id,
+                .player = cmds[ei / 3],
+                .opponent = cmds[ei % 3],
                 .updates = ex.updates,
-                .hits = ex.hits,
+                .hits = rhits,
             };
         }
         scenes[si] = .{
@@ -342,13 +369,22 @@ pub fn buildDuelPack(
             },
             .exchanges = exchanges,
         };
+        const f0_name: []const u8 = if (std.mem.eql(u8, compiled.fighters[0], "pahn")) "Pahn" else "Tir";
+        const f1_name: []const u8 = if (std.mem.eql(u8, compiled.fighters[1], "kwanda")) "Kwanda" else "Teo";
         rule_duels[si] = .{
             .id = compiled.id,
             .fighters = .{
-                .{ .id = compiled.fighters[0], .defeat_updates = compiled.defeat_updates[0] },
-                .{ .id = compiled.fighters[1], .defeat_updates = compiled.defeat_updates[1] },
+                .{ .id = compiled.fighters[0], .name = f0_name, .defeat_updates = compiled.defeat_updates[0] },
+                .{ .id = compiled.fighters[1], .name = f1_name, .defeat_updates = compiled.defeat_updates[1] },
             },
             .initial_opponent = compiled.initial_opponent,
+            .cues = .{
+                .{ "Here I come!", "Take this!", "Stand ready!" },
+                .{ "Show me your strength!", "Try to break my guard!", "Come at me!" },
+                .{ "This ends now!", "Give it everything!", "Prepare yourself!" },
+            },
+            .round_pause_updates = 20,
+            .defeat_prelude_updates = 120,
             .exchanges = rexchanges,
         };
     }
@@ -362,17 +398,20 @@ pub fn buildDuelPack(
     defer allocator.free(pres_bytes);
     try duel_dir.writeFile(io, .{ .sub_path = "presentation.zon", .data = pres_bytes });
 
-    try out_dir.createDirPath(io, "gameplay");
-    var gp_dir = try out_dir.openDir(io, "gameplay", .{});
-    defer gp_dir.close(io);
     const rules_bytes = try zon.stringifyAlloc(allocator, .{
         .schema = "suikoden.duel-rules.v1",
         .target = "Sega Saturn Genso Suikoden T-9525G V1.006",
         .tick_unit = "one duel update call",
         .commands = [3][]const u8{ "attack", "defend", "desperate_attack" },
+        .entry_state = "ready",
         .duels = rule_duels,
     });
     defer allocator.free(rules_bytes);
+    try duel_dir.writeFile(io, .{ .sub_path = "rules.zon", .data = rules_bytes });
+
+    try out_dir.createDirPath(io, "gameplay");
+    var gp_dir = try out_dir.openDir(io, "gameplay", .{});
+    defer gp_dir.close(io);
     try gp_dir.writeFile(io, .{ .sub_path = "duels.zon", .data = rules_bytes });
 
     return .{
@@ -409,6 +448,19 @@ pub fn buildAudioPack(
     defer allocator.free(os_tracks);
     const os_file = try catalog.findEntry(iso_entries, saturn_audio.BankKind.bgm_oneshot.filename());
 
+    const OpeningTrackId = enum { palace, audience };
+    const OpeningTrackZon = struct {
+        id: OpeningTrackId,
+        path: []const u8,
+        sample_rate: u32,
+        frames: u32,
+        loop_start_frame: u32,
+        volume: u8,
+    };
+    const OpeningAudioZon = struct {
+        schema: []const u8,
+        tracks: [2]OpeningTrackZon,
+    };
     const DiceTrackZon = struct {
         id: enum { area_b, dice },
         path: []const u8,
@@ -463,6 +515,7 @@ pub fn buildAudioPack(
         tracks: []const ProvenManifestRow,
     };
 
+    var opening_tracks: [2]OpeningTrackZon = undefined;
     var dice_tracks: [2]DiceTrackZon = undefined;
     var rows: std.ArrayList(ProvenManifestRow) = .empty;
 
@@ -482,7 +535,25 @@ pub fn buildAudioPack(
         const sha = try allocator.dupe(u8, &catalog.sha256Hex(wav.items));
         const frames: u32 = @intCast(pcm.len / 4);
 
-        if (std.mem.eql(u8, pt.role, "area_b")) {
+        if (std.mem.eql(u8, pt.role, "palace")) {
+            opening_tracks[0] = .{
+                .id = .palace,
+                .path = fname,
+                .sample_rate = saturn_audio.sample_rate,
+                .frames = frames,
+                .loop_start_frame = 0,
+                .volume = 127,
+            };
+        } else if (std.mem.eql(u8, pt.role, "audience")) {
+            opening_tracks[1] = .{
+                .id = .audience,
+                .path = fname,
+                .sample_rate = saturn_audio.sample_rate,
+                .frames = frames,
+                .loop_start_frame = 0,
+                .volume = 127,
+            };
+        } else if (std.mem.eql(u8, pt.role, "area_b")) {
             dice_tracks[0] = .{
                 .id = .area_b,
                 .path = fname,
@@ -515,6 +586,13 @@ pub fn buildAudioPack(
             .proof = pt.proof,
         });
     }
+
+    const opening_bytes = try zon.stringifyAlloc(allocator, OpeningAudioZon{
+        .schema = "suikoden-opening-audio/1",
+        .tracks = opening_tracks,
+    });
+    defer allocator.free(opening_bytes);
+    try audio_dir.writeFile(io, .{ .sub_path = "audio.zon", .data = opening_bytes });
 
     const dice_bytes = try zon.stringifyAlloc(allocator, DiceAudioZon{
         .schema = "suikoden-dice-audio/1",

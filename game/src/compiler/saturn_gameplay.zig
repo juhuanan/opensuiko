@@ -376,6 +376,26 @@ pub const GameplaySummary = struct {
     char_names_jp: usize,
 };
 
+pub fn extractWeapons(allocator: std.mem.Allocator, boot: []const u8) ![]SaturnWeapon {
+    const weap_ptrs = try bootSlice(boot, weapon_ptr_table_va, weapon_ptr_count * 4);
+    var weapons: std.ArrayList(SaturnWeapon) = .empty;
+    for (0..weapon_ptr_count) |i| {
+        const va = std.mem.readInt(u32, weap_ptrs[i * 4 ..][0..4], .big);
+        if (va == 0) continue;
+        const rec = try bootSlice(boot, va, 124);
+        var tiers: [3]SaturnWeaponTier = undefined;
+        for (0..3) |t| {
+            const off = t * 40;
+            tiers[t] = .{
+                .name_jp = try decodeSaturnWideName(allocator, rec[off..][0..32]),
+                .base_power = rec[off + 32],
+            };
+        }
+        try weapons.append(allocator, .{ .slot = @intCast(i), .tiers = tiers });
+    }
+    return weapons.toOwnedSlice(allocator);
+}
+
 pub fn exportAll(
     io: std.Io,
     allocator: std.mem.Allocator,

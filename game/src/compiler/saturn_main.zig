@@ -12,6 +12,7 @@ const saturn_gameplay = @import("saturn_gameplay.zig");
 const saturn_ments = @import("saturn_ments.zig");
 const saturn_monsters = @import("saturn_monsters.zig");
 const saturn_mura = @import("saturn_mura.zig");
+const saturn_playable = @import("saturn_playable.zig");
 const saturn_portraits = @import("saturn_portraits.zig");
 const saturn_release = @import("saturn_release.zig");
 const saturn_services = @import("saturn_services.zig");
@@ -116,6 +117,19 @@ pub fn main(init: std.process.Init) !void {
         if (args.len < 4) return usage();
         const cue_opt: ?[]const u8 = if (args.len >= 5) args[4] else null;
         return cmdBuildEnginePack(init, arena, args[2], args[3], cue_opt);
+    }
+    if (std.mem.eql(u8, args[1], "build-playable")) {
+        if (args.len < 4) return usage();
+        var cue_opt: ?[]const u8 = null;
+        var fast_video = false;
+        for (args[4..]) |a| {
+            if (std.mem.eql(u8, a, "--fast-video")) {
+                fast_video = true;
+            } else if (cue_opt == null) {
+                cue_opt = a;
+            }
+        }
+        return cmdBuildPlayable(init, arena, args[2], args[3], cue_opt, fast_video);
     }
     if (std.mem.eql(u8, args[1], "extract-all")) {
         if (args.len < 5) return usage();
@@ -919,6 +933,55 @@ fn cmdBuildEnginePack(
     try w.print("  war_scenes:         {d}\n", .{summary.war_scenes});
     try w.print("  duel_atlas:         {d}x{d} (saturn-extracted-duel-art/1)\n", .{ summary.duel_atlas_w, summary.duel_atlas_h });
     try w.print("  proven_audio:       {d} tracks (dice.zon + defeat.zon + battle.zon)\n", .{summary.proven_audio_tracks});
+    try w.flush();
+}
+
+fn cmdBuildPlayable(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+    cue_path: ?[]const u8,
+    fast_video: bool,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    const cue_text: ?[]const u8 = if (cue_path) |cp|
+        try std.Io.Dir.cwd().readFileAlloc(init.io, cp, arena, .limited(1024 * 1024))
+    else
+        null;
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const s = try saturn_playable.buildPlayablePack(
+        init.io,
+        arena,
+        &image,
+        entries,
+        boot,
+        vfs,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        cue_text,
+        fast_video,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Built standalone playable Sega Saturn OpenSuiko package at {s}:\n", .{out_dir_path});
+    try w.print("  rooms:        {d} (Gregminster Palace, Audience, Corridor, City, Mt. Seifu)\n", .{s.rooms});
+    try w.print("  battle:       {d} Saturn party members, {d} Saturn monsters, {d} encounters\n", .{ s.party_members, s.enemies, s.encounters });
+    try w.print("  war_scenes:   {d} canonical PNG scenarios\n", .{s.war_scenes});
+    try w.print("  audio:        {d} proven tracks (audio.zon + battle.zon + defeat.zon + dice.zon)\n", .{s.proven_audio_tracks});
     try w.flush();
 }
 

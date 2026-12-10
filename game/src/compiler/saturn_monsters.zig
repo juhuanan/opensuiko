@@ -26,7 +26,7 @@ const saturn_release = @import("saturn_release.zig");
 const saturn_vfs = @import("saturn_vfs.zig");
 const zon = @import("zon_fmt.zig");
 
-fn vaOff(len: usize, base: u32, va: u32) ?usize {
+pub fn vaOff(len: usize, base: u32, va: u32) ?usize {
     if (va < base) return null;
     const off: usize = @intCast(va - base);
     if (off >= len) return null;
@@ -68,7 +68,7 @@ pub const MonstersSummary = struct {
     total_monsters: usize,
 };
 
-const FoundPackage = struct {
+pub const FoundPackage = struct {
     off: usize,
     bg_va: u32,
     form_va: u32,
@@ -79,7 +79,7 @@ const FoundPackage = struct {
     pal_count: usize,
 };
 
-fn findBattlePackages(allocator: std.mem.Allocator, sl: []const u8, base: u32) ![]FoundPackage {
+pub fn findBattlePackages(allocator: std.mem.Allocator, sl: []const u8, base: u32) ![]FoundPackage {
     var seen = std.AutoHashMap(u32, void).init(allocator);
     defer seen.deinit();
     var out: std.ArrayList(FoundPackage) = .empty;
@@ -230,10 +230,71 @@ fn renderMonsterStrip(
     };
 }
 
-/// Decode a Saturn battleground floor descriptor (`battle_pkg[+0x00]`):
-/// LZSS-compressed 16x16 direct RGB555 tiles (`512 B` each, count in `flg >> 24`)
-/// assembled via the 16x16 `u16 BE` tilemap at `+8` into a 256x256 arena PNG.
-fn renderBattleground(allocator: std.mem.Allocator, sl: []const u8, base: u32, bg_va: u32) !?[]u8 {
+pub const MonsterPoseRgba = struct {
+    width: u32,
+    height: u32,
+    pixels: []rgba_png.Pixel,
+};
+
+/// Decode the first non-empty pose of a Saturn monster as raw RGBA pixels for atlas packing.
+pub fn decodeMonsterFirstPoseRgba(
+    allocator: std.mem.Allocator,
+    sl: []const u8,
+    base: u32,
+    sprite_off: usize,
+    pal_tbl_off: usize,
+    pal_count: usize,
+    pal_slot: u32,
+) !MonsterPoseRgba {
+    const lz_va = std.mem.readInt(u32, sl[sprite_off + 4 ..][0..4], .big);
+    const nt = std.mem.readInt(u16, sl[sprite_off + 24 ..][0..2], .big);
+    const dims_va = std.mem.readInt(u32, sl[sprite_off + 28 ..][0..4], .big);
+    const lz_off = vaOff(sl.len, base, lz_va) orelse return error.InvalidMonsterSprite;
+    const d_off = vaOff(sl.len, base, dims_va) orelse return error.InvalidMonsterSprite;
+    if (nt == 0 or nt > 64 or d_off + @as(usize, nt) * 2 > sl.len) return error.InvalidMonsterSprite;
+
+    const dec = try lzss.decodeContainer(allocator, sl, lz_off);
+    defer allocator.free(dec.output);
+
+    const first_pva = std.mem.readInt(u32, sl[pal_tbl_off + 4 ..][0..4], .big);
+    const first_po = vaOff(sl.len, base, first_pva) orelse return error.InvalidMonsterPalette;
+    const chosen_po: usize = if (pal_slot < pal_count) blk: {
+        const pva = std.mem.readInt(u32, sl[pal_tbl_off + 4 + pal_slot * 4 ..][0..4], .big);
+        break :blk vaOff(sl.len, base, pva) orelse first_po;
+    } else blk: {
+        const sub = first_po + @as(usize, pal_slot) * 64;
+        break :blk if (sub + 64 <= sl.len) sub else first_po;
+    };
+
+    var pal: [64]rgba_png.Pixel = @splat(.{ 0, 0, 0, 0 });
+    const avail_cols: usize = @min(64, (sl.len - chosen_po) / 2);
+    for (1..avail_cols) |ci| {
+        const raw_c = std.mem.readInt(u16, sl[chosen_po + ci * 2 ..][0..2], .big);
+        pal[ci] = saturn_color.vdp2Rgba(raw_c, @intCast(ci), true);
+    }
+
+    var cur: usize = 0;
+    for (0..nt) |fi| {
+        const w: usize = sl[d_off + fi * 2];
+        const h: usize = sl[d_off + fi * 2 + 1];
+        if (w == 0 or h == 0) continue;
+        const pixels = try allocator.alloc(rgba_png.Pixel, w * h);
+        @memset(pixels, .{ 0, 0, 0, 0 });
+        for (0..h) |y| {
+            for (0..w) |x| {
+                const idx: usize = if (cur < dec.output.len) dec.output[cur] else 0;
+                cur += 1;
+                if (idx < pal.len) pixels[y * w + x] = pal[idx];
+            }
+        }
+        return .{ .width = @intCast(w), .height = @intCast(h), .pixels = pixels };
+    }
+    return error.EmptyMonsterSprite;
+}
+
+/// Decode a Saturn battleground floor descriptor (`battle_pkg[+0x00]`) as raw
+/// `256x256` RGBA pixels (`saturn_color.vdp2Rgba`).
+pub fn renderBattlegroundPixels(allocator: std.mem.Allocator, sl: []const u8, base: u32, bg_va: u32) !?[]rgba_png.Pixel {
     const bo = vaOff(sl.len, base, bg_va) orelse return null;
     if (bo + 16 > sl.len) return null;
     const lz_va = std.mem.readInt(u32, sl[bo..][0..4], .big);
@@ -250,7 +311,6 @@ fn renderBattleground(allocator: std.mem.Allocator, sl: []const u8, base: u32, b
     if (dec.output.len < tile_cnt * 512) return null;
 
     const pixels = try allocator.alloc(rgba_png.Pixel, 256 * 256);
-    defer allocator.free(pixels);
     @memset(pixels, .{ 0, 0, 0, 255 });
 
     for (0..16) |ty| {
@@ -267,6 +327,15 @@ fn renderBattleground(allocator: std.mem.Allocator, sl: []const u8, base: u32, b
             }
         }
     }
+    return pixels;
+}
+
+/// Decode a Saturn battleground floor descriptor (`battle_pkg[+0x00]`):
+/// LZSS-compressed 16x16 direct RGB555 tiles (`512 B` each, count in `flg >> 24`)
+/// assembled via the 16x16 `u16 BE` tilemap at `+8` into a 256x256 arena PNG.
+pub fn renderBattleground(allocator: std.mem.Allocator, sl: []const u8, base: u32, bg_va: u32) !?[]u8 {
+    const pixels = (try renderBattlegroundPixels(allocator, sl, base, bg_va)) orelse return null;
+    defer allocator.free(pixels);
     return try rgba_png.encode(allocator, 256, 256, pixels);
 }
 

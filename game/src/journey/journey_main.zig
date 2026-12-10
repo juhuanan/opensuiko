@@ -21,7 +21,13 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "--check-content")) {
-        if (saturn_package.isSaturnPack(init.io, init.gpa, args[2])) {
+        const has_playable_room = blk: {
+            var probe = std.Io.Dir.cwd().openDir(init.io, args[2], .{}) catch break :blk false;
+            defer probe.close(init.io);
+            probe.access(init.io, "room.zon", .{}) catch break :blk false;
+            break :blk true;
+        };
+        if (!has_playable_room and saturn_package.isSaturnPack(init.io, init.gpa, args[2])) {
             var dir = std.Io.Dir.cwd().openDir(init.io, args[2], .{}) catch |err| {
                 std.debug.print("ERROR: {s}: {s}\n", .{ args[2], @errorName(err) });
                 std.process.exit(1);
