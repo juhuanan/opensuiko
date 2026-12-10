@@ -4,6 +4,7 @@ const boot = @import("journey_boot");
 const frame = @import("journey_frame");
 const journey_content = @import("journey_content");
 const persistence = @import("journey_persistence");
+const saturn_package = @import("saturn_package");
 const war_mode = @import("war_mode");
 
 /// Shared content readers also serve historical tooling. The player only reads ZON.
@@ -20,6 +21,35 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "--check-content")) {
+        if (saturn_package.isSaturnPack(init.io, init.gpa, args[2])) {
+            var dir = std.Io.Dir.cwd().openDir(init.io, args[2], .{}) catch |err| {
+                std.debug.print("ERROR: {s}: {s}\n", .{ args[2], @errorName(err) });
+                std.process.exit(1);
+            };
+            defer dir.close(init.io);
+            var sdiag: saturn_package.Diagnostic = .{};
+            var pkg = saturn_package.Package.load(init.gpa, init.io, dir, true, &sdiag) catch |err| {
+                std.debug.print("ERROR: {s}: {s}\n", .{ sdiag.path, @errorName(err) });
+                std.process.exit(1);
+            };
+            defer pkg.deinit();
+            const booted = pkg.bootNewGame() catch |err| {
+                std.debug.print("ERROR: saturn boot: {s}\n", .{@errorName(err)});
+                std.process.exit(1);
+            };
+            std.debug.print("OK: {s} is a loadable Sega Saturn content package ({d} characters, {d} items, {d} duels, {d} war scenarios, {d} field sub-areas / {d} rooms, hero={s} Lv{d})\n", .{
+                args[2],
+                pkg.roster.templates.len,
+                pkg.items.len,
+                booted.available_duels,
+                booted.available_war_scenarios,
+                pkg.field_index.sub_areas.len,
+                pkg.field_index.total_rooms,
+                booted.hero_name,
+                booted.hero_level,
+            });
+            return;
+        }
         var diagnostic: journey_content.Diagnostic = .{};
         var checked = boot.load(init, args[1..3], true, &diagnostic) catch |err| {
             if (diagnostic.cause != null) std.debug.print("ERROR: {s}: {s}\n", .{ diagnostic.path, @errorName(err) }) else std.debug.print("ERROR: {s}\n", .{@errorName(err)});

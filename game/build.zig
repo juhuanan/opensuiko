@@ -250,6 +250,7 @@ pub fn build(b: *std.Build) !void {
         .{ "battle_rules", "src/battle/battle_rules.zig", &.{ "validation", "zon_load" } },
         .{ "campaign_content_zon", "assets/campaign/content_zon.zig", &.{} },
         .{ "audio_route", "src/audio_route.zig", &.{ "validation", "zon_load" } },
+        .{ "saturn_package", "src/saturn_package.zig", &.{ "audio_route", "zon_load", "growth_content", "character_content" } },
         .{ "menu_layout", "src/menu_layout.zig", &.{} },
         .{ "settings", "src/settings.zig", &.{} },
         .{ "journey_clock", "src/journey/journey_frame/clock.zig", &.{} },
@@ -399,7 +400,7 @@ pub fn build(b: *std.Build) !void {
     const campaign_test = b.step("test-campaign", "Run consolidated campaign and domain integration tests");
 
     // Primary native executable (headless diagnostics, journey runtime, war mode).
-    const journey_exe = r.addRayExe("suikoden-journey", "src/journey/journey_main.zig", raylib, &.{ "journey_boot", "journey_frame", "journey_content", "journey_persistence", "war_mode", "raylib" });
+    const journey_exe = r.addRayExe("suikoden-journey", "src/journey/journey_main.zig", raylib, &.{ "journey_boot", "journey_frame", "journey_content", "journey_persistence", "saturn_package", "war_mode", "raylib" });
     const install_journey = b.addInstallArtifact(journey_exe, .{});
     b.getInstallStep().dependOn(&install_journey.step);
     b.step("build-journey", "Build only the connected game without launching a window").dependOn(&install_journey.step);
@@ -733,7 +734,9 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(saturn_tests, "src/compiler/saturn_war_rules.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "src/compiler/saturn_battle_data.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "src/compiler/saturn_engine_pack.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
+    _ = r.addTest(saturn_tests, "src/saturn_package.zig", &.{ "audio_route", "zon_load", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "tests/saturn_pack_conformance.zig", &.{ "audio_route", "zon_load", "growth_content", "character_content" }, false);
+    _ = r.addTest(saturn_tests, "tests/saturn_package_boot.zig", &.{"saturn_package"}, false);
     compiler_tests.dependOn(saturn_tests);
     const hq_launch_test = b.step("test-hq-launch", "Check the production HQ context entry point");
     _ = r.addTest(hq_launch_test, "tests/hq/launch.zig", &.{"hq"}, false);
