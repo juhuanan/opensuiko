@@ -687,8 +687,8 @@ fn cmdExtractField(
     var stdout_buf: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
     const w = &stdout.interface;
-    try w.print("Exported standalone Saturn field data to {s}: {d} sub-areas, {d} rooms, {d} entities ({d} scripted)\n", .{
-        out_dir_path, s.sub_areas, s.rooms, s.entities, s.entities_with_scripts,
+    try w.print("Exported standalone Saturn field data to {s}: {d} sub-areas, {d} rooms ({d} with collision), {d} scenery, {d} entities ({d} scripted), {d} JP dialogue lines\n", .{
+        out_dir_path, s.sub_areas, s.rooms, s.rooms_with_collision, s.scenery_records, s.entities, s.entities_with_scripts, s.dialogue_lines,
     });
     try w.flush();
 }
