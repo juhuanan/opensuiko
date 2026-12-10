@@ -729,10 +729,12 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/saturn_war.zig",
         "src/compiler/saturn_video.zig",
         "src/compiler/saturn_field.zig",
+        "src/compiler/saturn_services.zig",
     }, &.{}, false);
     _ = r.addTest(saturn_tests, "src/compiler/saturn_gameplay.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "src/compiler/saturn_war_rules.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "src/compiler/saturn_battle_data.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
+    _ = r.addTest(saturn_tests, "src/compiler/saturn_world_data.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "src/compiler/saturn_engine_pack.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "src/saturn_package.zig", &.{ "audio_route", "zon_load", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "tests/saturn_pack_conformance.zig", &.{ "audio_route", "zon_load", "growth_content", "character_content" }, false);

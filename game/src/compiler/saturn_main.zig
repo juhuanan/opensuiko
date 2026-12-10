@@ -13,12 +13,14 @@ const saturn_ments = @import("saturn_ments.zig");
 const saturn_mura = @import("saturn_mura.zig");
 const saturn_portraits = @import("saturn_portraits.zig");
 const saturn_release = @import("saturn_release.zig");
+const saturn_services = @import("saturn_services.zig");
 const saturn_vdp2 = @import("saturn_vdp2.zig");
 const saturn_vfs = @import("saturn_vfs.zig");
 const saturn_video = @import("saturn_video.zig");
 const saturn_war = @import("saturn_war.zig");
 const saturn_war_rules = @import("saturn_war_rules.zig");
 const saturn_world = @import("saturn_world.zig");
+const saturn_world_data = @import("saturn_world_data.zig");
 const zon = @import("zon_fmt.zig");
 
 pub fn main(init: std.process.Init) !void {
@@ -91,6 +93,14 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, args[1], "extract-battle-data")) {
         if (args.len < 4) return usage();
         return cmdExtractBattleData(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-world-data")) {
+        if (args.len < 4) return usage();
+        return cmdExtractWorldData(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-services")) {
+        if (args.len < 4) return usage();
+        return cmdExtractServices(init, arena, args[2], args[3]);
     }
     if (std.mem.eql(u8, args[1], "build-engine-pack")) {
         if (args.len < 4) return usage();
@@ -741,6 +751,60 @@ fn cmdExtractBattleData(
     const w = &stdout.interface;
     try w.print("Exported standalone Saturn battle data to {s}: {d} unites, {d} encounter banks ({d} Saturn Coliseum MF_TOG)\n", .{
         out_dir_path, s.unites, s.encounter_banks, s.coliseum_banks,
+    });
+    try w.flush();
+}
+
+fn cmdExtractWorldData(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const s = try saturn_world_data.exportAll(init.io, arena, &image, entries, vfs, info.ip.trimmedProduct(), &info.boot_sha256, out_dir);
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported standalone Saturn world data to {s}: {d} regions, {d} portals, {d} monsters, {d} formations\n", .{
+        out_dir_path, s.regions, s.total_portals, s.total_monsters, s.total_formations,
+    });
+    try w.flush();
+}
+
+fn cmdExtractServices(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const s = try saturn_services.exportAll(init.io, arena, &image, entries, vfs, info.ip.trimmedProduct(), &info.boot_sha256, out_dir);
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported standalone Saturn field services to {s}: {d} calls (inns={d}, shops={d}, blacksmiths={d}, rune_masters={d}, appraisers={d}, warehouses={d})\n", .{
+        out_dir_path, s.total_calls, s.inns, s.shops, s.blacksmiths, s.rune_masters, s.appraisers, s.warehouses,
     });
     try w.flush();
 }

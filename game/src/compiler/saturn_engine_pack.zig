@@ -26,11 +26,13 @@ const saturn_ments = @import("saturn_ments.zig");
 const saturn_mura = @import("saturn_mura.zig");
 const saturn_portraits = @import("saturn_portraits.zig");
 const saturn_release = @import("saturn_release.zig");
+const saturn_services = @import("saturn_services.zig");
 const saturn_vdp2 = @import("saturn_vdp2.zig");
 const saturn_vfs = @import("saturn_vfs.zig");
 const saturn_war = @import("saturn_war.zig");
 const saturn_war_rules = @import("saturn_war_rules.zig");
 const saturn_world = @import("saturn_world.zig");
+const saturn_world_data = @import("saturn_world_data.zig");
 const zon = @import("zon_fmt.zig");
 
 pub const duel_cell_w: u32 = 64;
@@ -739,11 +741,12 @@ pub fn buildEnginePack(
     defer stills_dir.close(io);
     const stills = try saturn_vdp2.exportVerifiedStills(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, stills_dir);
 
-    // 4. World maps (11 2560x1920 regions)
+    // 4. World maps (11 2560x1920 regions) + World portals/monsters/formations (`world/world_data.zon`)
     try out_dir.createDirPath(io, "world");
     var world_dir = try out_dir.openDir(io, "world", .{});
     defer world_dir.close(io);
     const worlds = try saturn_world.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, world_dir);
+    _ = try saturn_world_data.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, world_dir);
 
     // 5. War Battle dual-layer scenes (`W_DATA.BIN`, 9 battlefields + skies + composites)
     try out_dir.createDirPath(io, "war");
@@ -764,6 +767,7 @@ pub fn buildEnginePack(
     _ = try saturn_gameplay.exportAll(io, allocator, image, iso_entries, boot, vfs, release_name, boot_sha256, gameplay_dir);
     _ = try saturn_war_rules.exportAll(io, allocator, image, iso_entries, release_name, boot_sha256, gameplay_dir);
     _ = try saturn_battle_data.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, gameplay_dir);
+    _ = try saturn_services.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, gameplay_dir);
 
     // 9. Standalone Saturn Field Sub-Areas, Rooms, Entities & Event Scripts (`field/field_index.zon` + 89 sub-area ZONs)
     try out_dir.createDirPath(io, "field");

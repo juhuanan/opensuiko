@@ -197,6 +197,10 @@ pub const Package = struct {
     unites: []const UniteRow,
     encounter_bank_count: usize,
     coliseum_bank_count: usize,
+    world_portal_count: usize,
+    world_monster_count: usize,
+    world_formation_count: usize,
+    service_call_count: usize,
     field_index: FieldIndex,
     dice_audio: audio_route.DiceContent,
     defeat_audio: audio_route.DefeatContent,
@@ -381,6 +385,16 @@ pub const Package = struct {
         const enc_doc = (zon_load.parseWire(EncDoc, a, enc_bytes, .{ .ignore_unknown_fields = true }) catch |e| return diag.record("gameplay/encounters.zon", e)).value;
         if (enc_doc.total_banks != 54) return diag.record("gameplay/encounters.zon", error.UnexpectedSaturnEncounterBankCount);
 
+        const wd_bytes = try readBounded(dir, io, a, "world/world_data.zon", 512 * 1024, diag);
+        const WdDoc = struct { schema: []const u8, total_portals: usize, total_monsters: usize, total_formations: usize };
+        const wd_doc = (zon_load.parseWire(WdDoc, a, wd_bytes, .{ .ignore_unknown_fields = true }) catch |e| return diag.record("world/world_data.zon", e)).value;
+        if (wd_doc.total_monsters < 30 or wd_doc.total_portals < 100) return diag.record("world/world_data.zon", error.UnexpectedSaturnWorldData);
+
+        const svc_bytes = try readBounded(dir, io, a, "gameplay/services.zon", 512 * 1024, diag);
+        const SvcDoc = struct { schema: []const u8, summary: struct { total_calls: usize } };
+        const svc_doc = (zon_load.parseWire(SvcDoc, a, svc_bytes, .{ .ignore_unknown_fields = true }) catch |e| return diag.record("gameplay/services.zon", e)).value;
+        if (svc_doc.summary.total_calls == 0) return diag.record("gameplay/services.zon", error.UnexpectedSaturnServices);
+
         // 7. Field Index + Sub-area presence check (all 89 sub-areas, 1,148 rooms)
         const fld_bytes = try readBounded(dir, io, a, "field/field_index.zon", 256 * 1024, diag);
         const field_index = (zon_load.parseWire(FieldIndex, a, fld_bytes, .{ .ignore_unknown_fields = true }) catch |e| return diag.record("field/field_index.zon", e)).value;
@@ -461,6 +475,10 @@ pub const Package = struct {
             .unites = unites_doc.unites,
             .encounter_bank_count = enc_doc.total_banks,
             .coliseum_bank_count = enc_doc.coliseum_banks,
+            .world_portal_count = wd_doc.total_portals,
+            .world_monster_count = wd_doc.total_monsters,
+            .world_formation_count = wd_doc.total_formations,
+            .service_call_count = svc_doc.summary.total_calls,
             .field_index = field_index,
             .dice_audio = dice_audio,
             .defeat_audio = defeat_audio,

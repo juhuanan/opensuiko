@@ -30,6 +30,10 @@ test "standalone Sega Saturn package loads, validates every domain, and boots a 
     try std.testing.expectEqual(@as(usize, 32), pkg.unites.len);
     try std.testing.expectEqual(@as(usize, 54), pkg.encounter_bank_count);
     try std.testing.expectEqual(@as(usize, 6), pkg.coliseum_bank_count);
+    try std.testing.expect(pkg.world_portal_count >= 100);
+    try std.testing.expectEqual(@as(usize, 32), pkg.world_monster_count);
+    try std.testing.expect(pkg.world_formation_count >= 80);
+    try std.testing.expect(pkg.service_call_count > 50);
     try std.testing.expectEqual(@as(usize, 89), pkg.field_index.sub_areas.len);
     try std.testing.expectEqual(@as(usize, 1148), pkg.field_index.total_rooms);
     try std.testing.expect(pkg.battle_audio != null);
