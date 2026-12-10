@@ -239,11 +239,12 @@ test "Enemy magic binding rejects unsafe clocks and matches every target rune se
 test "Enemy magic actor bundle validates binding and preserves omitted legacy data" {
     const parsed = try h.fixtures.loadBundle("enemy_magic_actor_library.zon", allocator);
     defer parsed.deinit();
-    try std.testing.expectEqualStrings("suikoden-unite-actors/15", parsed.value.schema);
+    try std.testing.expectEqualStrings(battle.actor_host.Bundle.current_schema, parsed.value.schema);
     try std.testing.expectEqualStrings("kobold_type_3", parsed.value.enemy_magic.?.id);
     var legacy = parsed.value;
     legacy.schema = "suikoden-unite-actors/14";
     try std.testing.expectError(error.InvalidUniteBindings, legacy.validate());
+    legacy.schema = parsed.value.schema;
     legacy.enemy_magic = null;
     try legacy.validate();
     const bytes = try @import("zon_load").stringifyExactAlloc(allocator, legacy);

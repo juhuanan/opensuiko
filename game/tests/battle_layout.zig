@@ -149,59 +149,28 @@ test "projected leaps follow original party and enemy acceleration and fade cann
     try std.testing.expectEqual(@as(u8, 0), presentation.fadeAlpha(32));
 }
 
-test "battle compatibility keeps explicit accepted versions and rejects schema gaps" {
+test "battle content accepts only the current schema and validates attack ready ticks" {
     const legacy = try battle_fixtures.loadBattle("battle_trial.zon", allocator);
     defer legacy.deinit();
     try legacy.value.validate();
     const modern = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer modern.deinit();
     var content = modern.value;
-    content.initial_party = &.{ "hero", "gremio", "pahn", "viktor", "camille", "tai_ho" };
-    for ([_][]const u8{ "suikoden-battle-trial/5", "suikoden-battle-trial/6", "suikoden-battle-trial/7", "suikoden-battle-trial/8", "suikoden-battle-trial/9", "suikoden-battle-trial/10", "suikoden-battle-trial/11", "suikoden-battle-trial/12", "suikoden-battle-trial/13", "suikoden-battle-trial/14", "suikoden-battle-trial/15", "suikoden-battle-trial/16", "suikoden-battle-trial/17", "suikoden-battle-trial/18", "suikoden-battle-trial/19", "suikoden-battle-trial/20", "suikoden-battle-trial/21", "suikoden-battle-trial/22", "suikoden-battle-trial/23", "suikoden-battle-trial/24", "suikoden-battle-trial/25", "suikoden-battle-trial/26" }) |schema| {
-        content.schema = schema;
-        try content.validate();
-    }
-    try std.testing.expectEqual(@as(?u8, 47), battle.battleSchemaVersion("suikoden-battle-trial/47"));
-    for ([_][]const u8{ "", "suikoden-battle-trial/0", "suikoden-battle-trial/1", "suikoden-battle-trial/3", "suikoden-battle-trial/4", "suikoden-battle-trial/48", "suikoden-battle-trial/05", "suikoden-battle-trial/5/extra", "suikoden-battle-trial/5\x00" }) |schema| {
+    try content.validate();
+    for ([_][]const u8{ "", "suikoden-battle-trial/0", "suikoden-battle-trial/1", "suikoden-battle-trial/2", "suikoden-battle-trial/45", "suikoden-battle-trial/47", "suikoden-battle-trial/46/extra", "suikoden-battle-trial/46\x00" }) |schema| {
         content.schema = schema;
         try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
     }
     const bytes = try @import("zon_load").stringifyExactAlloc(allocator, content);
     defer allocator.free(bytes);
     try std.testing.expectError(error.UnsupportedBattleSchema, battle.load(allocator, bytes));
-}
 
-test "battle schema compatibility retains legacy systems and initial party requirements" {
-    const modern = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
-    defer modern.deinit();
-    var content = modern.value;
-    content.schema = "suikoden-battle-trial/2";
-    try std.testing.expectError(error.InvalidSystems, content.validate());
     content = modern.value;
-    content.systems = null;
-    try std.testing.expectError(error.InvalidSystems, content.validate());
-    content = modern.value;
-    content.schema = "suikoden-battle-trial/15";
-    try std.testing.expectError(error.MissingInitialParty, content.validate());
-    content.schema = "suikoden-battle-trial/14";
-    try content.validate();
-}
-
-test "battle schemas retain version thirteen attack ready validation" {
-    const modern = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
-    defer modern.deinit();
-    var content = modern.value;
     const profiles = try allocator.dupe(battle.Profile, content.party);
     defer allocator.free(profiles);
     content.party = profiles;
     profiles[0].motion.?.ready_tick = null;
-    content.schema = "suikoden-battle-trial/12";
-    try content.validate();
-    content.initial_party = &.{ "hero", "gremio", "pahn", "viktor", "camille", "tai_ho" };
-    for ([_][]const u8{ "suikoden-battle-trial/13", "suikoden-battle-trial/14", "suikoden-battle-trial/15", "suikoden-battle-trial/16", "suikoden-battle-trial/17", "suikoden-battle-trial/18", "suikoden-battle-trial/19", "suikoden-battle-trial/20", "suikoden-battle-trial/21", "suikoden-battle-trial/22", "suikoden-battle-trial/23", "suikoden-battle-trial/24", "suikoden-battle-trial/25", "suikoden-battle-trial/26" }) |schema| {
-        content.schema = schema;
-        try std.testing.expectError(error.MissingAttackReady, content.validate());
-    }
+    try std.testing.expectError(error.MissingAttackReady, content.validate());
 }
 
 test "ground mesh validates its vertex and tile dimensions" {
@@ -238,7 +207,7 @@ test "battlefields select ground atlas regions and scenery per encounter" {
     content.battlefields = &battlefields;
     content.schema = "suikoden-battle-trial/43";
     try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
-    content.schema = "suikoden-battle-trial/44";
+    content.schema = battle.current_schema;
     try content.validate();
     try content.validateGroundAtlas(1024, 512);
     try std.testing.expectError(error.InvalidBattleGroundAtlas, content.validateGroundAtlas(512, 512));

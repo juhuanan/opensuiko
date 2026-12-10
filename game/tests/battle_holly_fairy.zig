@@ -24,7 +24,7 @@ fn content(base: battle.Content, alloc: std.mem.Allocator, rear: bool) !battle.C
     entries[0].enemy_rows = if (rear) &.{ .front, .front, .back } else &.{ .front, .front, .front };
     result.encounters = entries;
     result.presentation_ready = false;
-    result.schema = "suikoden-battle-trial/41";
+    result.schema = battle.current_schema;
     try result.validate();
     return result;
 }
@@ -181,8 +181,8 @@ test "Holly Fairy live actor source versions refuse before actor-library custody
     const f = try battle_fixtures.ActorFixture.init(alloc);
     var data = try content(f.content.value, alloc, true);
     data.schema = "suikoden-battle-trial/40";
-    try std.testing.expectError(error.UnsupportedEnemyPresentation, data.validate());
-    data.schema = "suikoden-battle-trial/41";
+    try std.testing.expectError(error.UnsupportedBattleSchema, data.validate());
+    data.schema = battle.current_schema;
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(data, f.items.value, &members, 1234);
     var missing = try battle_fixtures.legacyEnemyBindings(alloc, f.actors.value, 37);

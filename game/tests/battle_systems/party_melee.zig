@@ -205,7 +205,7 @@ test "shared party melee schema and critical art refuse malformed inputs before 
     try std.testing.expectError(error.InvalidUniteBindings, invalid.validate());
     invalid = actors.value;
     invalid.counter.?.party_melee = null;
-    try std.testing.expectError(error.InvalidUniteBindings, invalid.validate());
+    try std.testing.expectError(error.InvalidCounterBindings, invalid.validate());
     invalid = actors.value;
     invalid.counter.?.party_melee.?.critical_camera.?.updates = 0;
     try std.testing.expectError(error.InvalidCounterBindings, invalid.validate());

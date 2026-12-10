@@ -121,7 +121,7 @@ test "queued Unite retargets presentation and damage after a knockout reaction r
 test "four-member Unite skips each remaining participant when enemies are gone" {
     const host = try hostFixture();
     defer host.deinit();
-    const content = try battle.load(allocator, @embedFile("../fixtures/blacksmith_battle.zon"));
+    const content = try h.fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer content.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
@@ -359,7 +359,6 @@ const UniteLineup = struct {
         var view = source;
         view.party = self.profiles[0..count];
         view.initial_party = &self.initial;
-        view.schema = "suikoden-battle-trial/28";
         view.medicine_timings = &.{};
         for (self.profiles[0..count]) |*profile| profile.item_art = null;
         return view;

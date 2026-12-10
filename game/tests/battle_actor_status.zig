@@ -34,7 +34,7 @@ test "exported actor recovery programs use party Turtle gates draws and retained
     const scripts = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
     defer scripts.deinit();
     try scripts.value.programs.validate();
-    const content = try Battle.load(a, @embedFile("fixtures/journey_battle.zon"));
+    const content = try @import("battle_fixtures.zig").loadBattle("journey_battle.zon", a);
     defer content.deinit();
     const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();
@@ -83,7 +83,7 @@ test "exported actor recovery programs use party Turtle gates draws and retained
 }
 
 test "actor recovery refuses invalid targets and exhausted draws without applying status" {
-    const content = try Battle.load(a, @embedFile("fixtures/journey_battle.zon"));
+    const content = try @import("battle_fixtures.zig").loadBattle("journey_battle.zon", a);
     defer content.deinit();
     const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();
@@ -113,7 +113,7 @@ test "actor recovery refuses invalid targets and exhausted draws without applyin
 }
 
 test "actor status thresholds preserve side Turtle duplicate and zero HP ordering" {
-    const content = try Battle.load(a, @embedFile("fixtures/journey_battle.zon"));
+    const content = try @import("battle_fixtures.zig").loadBattle("journey_battle.zon", a);
     defer content.deinit();
     const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();
@@ -226,7 +226,7 @@ test "actor status reaches the live playback bridge at its own script clock" {
 }
 
 test "actor status balloons draw before worn-hat duplicate and departure guards" {
-    const content = try Battle.load(a, @embedFile("fixtures/journey_battle.zon"));
+    const content = try @import("battle_fixtures.zig").loadBattle("journey_battle.zon", a);
     defer content.deinit();
     const items = try Field.items.load(a, Field.items.zon);
     defer items.deinit();

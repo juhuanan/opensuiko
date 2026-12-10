@@ -310,7 +310,7 @@ test "Whip Wolf actor binding versions and independent-library checkpoint retain
     const effects = try battle_fixtures.loadJourneyScenes(alloc);
     var old_data = data;
     old_data.schema = "suikoden-battle-trial/39";
-    try std.testing.expectError(error.UnsupportedEnemyPresentation, old_data.validate());
+    try std.testing.expectError(error.UnsupportedBattleSchema, old_data.validate());
     const prior = try battle_fixtures.legacyEnemyBindings(alloc, actors, 36);
     try prior.validate();
     const roundtrip = try host.loadBundle(alloc, try @import("zon_load").stringifyAlloc(alloc, actors));

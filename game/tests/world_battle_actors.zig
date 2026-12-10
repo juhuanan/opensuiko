@@ -91,7 +91,7 @@ test "C actor world transactions run source melee cover Parry and counters throu
     defer map.deinit();
     const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
     defer data.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.zon"));
+    const actors = try @import("battle_fixtures.zig").loadBundle("cover_actor_library.zon", allocator);
     defer actors.deinit();
     const spells = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
@@ -242,7 +242,7 @@ test "C archer knockout and Buddha survive the world battle transaction" {
     defer map.deinit();
     const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
     defer data.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.zon"));
+    const actors = try @import("battle_fixtures.zig").loadBundle("cover_actor_library.zon", allocator);
     defer actors.deinit();
     const spells = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
@@ -313,9 +313,9 @@ test "C actor world transactions retain source archers mages and Strong Arm thro
     defer map.deinit();
     const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
     defer data.deinit();
-    const actors = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.zon"));
+    const actors = try @import("battle_fixtures.zig").loadBundle("cover_actor_library.zon", allocator);
     defer actors.deinit();
-    const legacy = try battle.actor_host.loadBundle(allocator, @embedFile("fixtures/enemy_magic_actor_library.zon"));
+    const legacy = try @import("battle_fixtures.zig").loadBundle("enemy_magic_actor_library.zon", allocator);
     defer legacy.deinit();
     const spells = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();

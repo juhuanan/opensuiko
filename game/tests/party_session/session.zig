@@ -169,7 +169,7 @@ const Sink = struct {
 
 test "journal replay validates selection, storage, restart and stale baseline" {
     const allocator = std.testing.allocator;
-    const content = try battle.load(allocator, @embedFile("../fixtures/demo_batch.zon"));
+    const content = try @import("../battle_fixtures.zig").loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -397,7 +397,7 @@ test "journal replay validates selection, storage, restart and stale baseline" {
 
 test "canonical Cleo and Ted profiles materialize with selector details and source rune binding" {
     const allocator = std.testing.allocator;
-    const content = try battle.load(allocator, @embedFile("../fixtures/opening_trial.zon"));
+    const content = try @import("../battle_fixtures.zig").loadBattle("opening_trial.zon", allocator);
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();

@@ -110,7 +110,7 @@ test "Counter contact stays pending until HP commits and refuses early acknowled
 test "Counter live ordinary miss commits one protected or lethal enemy result and preserves the defender queued turn" {
     const fixture = try battle_fixtures.JourneyBattle.loadCounter(allocator, .counter);
     defer fixture.deinit();
-    const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_counter_library.zon"));
+    const rebound = try battle_fixtures.loadBundleFresh("battle_counter_library.zon", allocator);
     defer rebound.deinit();
     var content = fixture.content.value;
     const encounters = [_]battle.Encounter{battle_fixtures.frontPair(content.encounters[0], &.{ "bonbon", "red_soldier_ant" })};

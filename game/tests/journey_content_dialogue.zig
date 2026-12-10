@@ -167,7 +167,7 @@ test "package field battle choices wait for confirmation and select battle or fi
         const alternate = outcome == .alternate;
         if (outcome == .battle) {
             const allocator = std.testing.allocator;
-            const trial = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+            const trial = try battle.load(allocator, try canonical.episodeBattle());
             defer trial.deinit();
             const encounters = try allocator.dupe(battle.Encounter, trial.value.encounters);
             defer allocator.free(encounters);
@@ -273,7 +273,7 @@ test "package field battle choices wait for confirmation and select battle or fi
         }
         var loaded = try content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic);
         defer loaded.deinit();
-        if (outcome == .battle) try temp.dir.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = @embedFile("fixtures/journey_battle.zon") });
+        if (outcome == .battle) try temp.dir.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = try canonical.episodeBattle() });
         var members: [battle.Party.roster_capacity]battle.Member = undefined;
         const boot = try std.testing.allocator.create(@import("journey_boot").Boot);
         defer std.testing.allocator.destroy(boot);

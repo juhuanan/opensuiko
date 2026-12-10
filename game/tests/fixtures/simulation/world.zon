@@ -179,7 +179,7 @@
         },
     },
     .battle = .{
-        .schema = "suikoden-battle-trial/2",
+        .schema = "suikoden-battle-trial/46",
         .atlas = "actors.png",
         .background = "floor.png",
         .party = .{.{

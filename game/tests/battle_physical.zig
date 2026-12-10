@@ -86,10 +86,10 @@ test "Physical rune ordinary auxiliary sprites impacts and frozen trails share n
     defer allocator.free(legacy_profiles);
     for (legacy_profiles) |*profile| profile.item_art = null;
     combat.content.party = legacy_profiles;
-    combat.content.schema = "suikoden-battle-trial/28";
     try combat.content.validate();
     combat.content.schema = "suikoden-battle-trial/27";
-    try std.testing.expectError(error.InvalidUniteGraphics, combat.content.validate());
+    try std.testing.expectError(error.UnsupportedBattleSchema, combat.content.validate());
+    combat.content.schema = battle.current_schema;
     const secondary = &combat.unite_vm.auxiliary[0].?;
     secondary.has_draw_record = true;
     secondary.record_flags = 4;
@@ -107,10 +107,10 @@ test "Physical rune ordinary auxiliary sprites impacts and frozen trails share n
 }
 
 test "Physical rune combined actor bundle hashes physical bindings deterministically" {
-    const legacy = try host.loadBundle(allocator, @embedFile("fixtures/unite_actor_library.zon"));
+    const legacy = try battle_fixtures.loadBundle("unite_actor_library.zon", allocator);
     defer legacy.deinit();
     try std.testing.expectEqualDeep(try legacy.value.digest(), try legacy.value.digest());
-    const combined = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.zon"));
+    const combined = try battle_fixtures.loadBundleFresh("battle_actor_library.zon", allocator);
     defer combined.deinit();
     try std.testing.expectEqual(@as(usize, 105), combined.value.programs.programs.len);
     try std.testing.expectEqual(@as(usize, 92), combined.value.animations.resources.len);
@@ -214,7 +214,6 @@ test "Physical rune overlapping source controllers share the current damage nume
     @memcpy(profiles[0..content.party.len], content.party);
     const original_count = content.party.len;
     content.party = profiles[0..original_count];
-    content.schema = "suikoden-battle-trial/28";
     content.medicine_timings = &.{};
     for (profiles[0..original_count]) |*profile| profile.item_art = null;
     // Diagnostic stats; Valeria's actor frames and graphical bindings remain disc-derived.
@@ -351,7 +350,7 @@ test "Physical rune source coordinator dispatches and closes a complete queued r
 test "Queued Unite waits for physical rune locks before source dispatch and both actions finish" {
     var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.zon", "battle_actor_library.zon", "spell_scene_library.zon");
     defer f.deinit();
-    const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_actor_library.zon"));
+    const rebound = try battle_fixtures.loadBundleFresh("battle_actor_library.zon", allocator);
     defer rebound.deinit();
     const integration = try battle.IntegrationHost.init(allocator);
     defer integration.deinit();
@@ -474,7 +473,6 @@ test "Physical rune live battle uses source owner and recipient clocks without o
             @memcpy(profiles[0..content.party.len], content.party);
             const original_count = content.party.len;
             content.party = profiles[0..original_count];
-            content.schema = "suikoden-battle-trial/28";
             content.medicine_timings = &.{};
             for (profiles[0..original_count]) |*profile| profile.item_art = null;
             var ids: [6][]const u8 = undefined;

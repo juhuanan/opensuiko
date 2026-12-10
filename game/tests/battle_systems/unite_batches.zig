@@ -12,11 +12,9 @@ test "live Unite auxiliary sweep retains actual Elf child lifetimes and checkpoi
     defer fixture.deinit();
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &members, 17);
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.zon", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const parsed = try battle.actor_host.loadBundle(allocator, bytes);
+    const parsed = try h.fixtures.loadBundle("battle_actor_library.zon", allocator);
     defer parsed.deinit();
-    const rebound = try battle.actor_host.loadBundle(allocator, bytes);
+    const rebound = try h.fixtures.loadBundleFresh("battle_actor_library.zon", allocator);
     defer rebound.deinit();
     var bundle = parsed.value;
     var bindings: [32]battle.actor_host.UniteBinding = undefined;
@@ -25,9 +23,7 @@ test "live Unite auxiliary sweep retains actual Elf child lifetimes and checkpoi
     // Exercise the actor phase alone; Elf scene admission still requires child art.
     bindings[3].dispatch_after = 1;
     combat.unite_actors = &bundle;
-    const graphic_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.zon", allocator, .limited(1024 * 1024));
-    defer allocator.free(graphic_bytes);
-    const graphic_content = try battle.load(allocator, graphic_bytes);
+    const graphic_content = try h.fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer graphic_content.deinit();
     combat.content.unite_graphics = graphic_content.value.unite_graphics;
     combat.content.schema = graphic_content.value.schema;
@@ -472,11 +468,9 @@ test "Ninja actor phases consume Kasumi signal and preserve embedded returns" {
     defer fixture.deinit();
     var party_members: [6]battle.Member = undefined;
     var combat = try battle.State.init(fixture.view, fixture.items.value, &party_members, 17);
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.zon", allocator, .limited(1024 * 1024));
-    defer allocator.free(bytes);
-    const parsed = try battle.actor_host.loadBundle(allocator, bytes);
+    const parsed = try h.fixtures.loadBundle("battle_actor_library.zon", allocator);
     defer parsed.deinit();
-    const rebound = try battle.actor_host.loadBundle(allocator, bytes);
+    const rebound = try h.fixtures.loadBundleFresh("battle_actor_library.zon", allocator);
     defer rebound.deinit();
     try std.testing.expectEqual(@as(?u16, 1), parsed.value.find(28).?.dispatch_after);
     var bindings: [32]battle.actor_host.UniteBinding = undefined;
@@ -562,9 +556,7 @@ test "Ninja actor phases consume Kasumi signal and preserve embedded returns" {
 test "early Unite completion request retains its VM drawing tail until halt" {
     var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer harness.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.zon", allocator, .limited(1024 * 1024));
-    defer allocator.free(bytes);
-    const parsed = try battle.actor_host.loadBundle(allocator, bytes);
+    const parsed = try h.fixtures.loadBundle("battle_actor_library.zon", allocator);
     defer parsed.deinit();
     const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();

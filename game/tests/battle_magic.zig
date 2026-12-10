@@ -136,7 +136,7 @@ test "magic rune selector follows the source table" {
 }
 
 test "source-rule spell vocabulary requires battle schema sixteen" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/battle_canonical.zon"));
+    const parsed = try battle_fixtures.loadBattle("battle_canonical.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
     content.schema = "suikoden-battle-trial/15";

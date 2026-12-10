@@ -217,7 +217,6 @@ test "Blacksmith delayed members and early returns retain all five source clock 
             ends[i] = track.start_after + track.motion.duration;
         }
         for (&profiles) |*profile| profile.item_art = null;
-        fixture.view.schema = "suikoden-battle-trial/22";
         fixture.view.unite_graphics = &.{};
         fixture.view.party = &profiles;
         fixture.view.initial_party = &initial;
@@ -363,9 +362,7 @@ test "Blacksmith delayed members and early returns retain all five source clock 
 test "Unite actor content fingerprints retain current checkpoint bindings and reject mismatches" {
     var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer harness.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.zon", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const packet = try battle.actor_host.loadBundle(allocator, bytes);
+    const packet = try h.fixtures.loadBundle("battle_actor_library.zon", allocator);
     defer packet.deinit();
     var rebound = packet.value;
     var members: [6]battle.Member = undefined;
@@ -398,11 +395,9 @@ test "Unite actor content fingerprints retain current checkpoint bindings and re
 test "native Unite dispatch holds selection0 and samples the first actor pass on update1" {
     var harness = try h.HostFixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer harness.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.zon", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const programs = try battle.actor_host.loadBundle(allocator, bytes);
+    const programs = try h.fixtures.loadBundle("battle_actor_library.zon", allocator);
     defer programs.deinit();
-    const rebound = try battle.actor_host.loadBundle(allocator, bytes);
+    const rebound = try h.fixtures.loadBundleFresh("battle_actor_library.zon", allocator);
     defer rebound.deinit();
     const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();
@@ -529,15 +524,11 @@ test "native Unite dispatch holds selection0 and samples the first actor pass on
 test "live qualified Unite batches retain source clocks and independent member ownership" {
     const host = try hostFixture();
     defer host.deinit();
-    const content_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.zon", allocator, .limited(1024 * 1024));
-    defer allocator.free(content_bytes);
-    const exported = try battle.load(allocator, content_bytes);
+    const exported = try h.fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer exported.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/battle_actor_library.zon", allocator, .limited(16 * 1024 * 1024));
-    defer allocator.free(bytes);
-    const programs = try battle.actor_host.loadBundle(allocator, bytes);
+    const programs = try h.fixtures.loadBundle("battle_actor_library.zon", allocator);
     defer programs.deinit();
     const effects = try h.fixtures.loadSpellScenes();
     defer effects.deinit();

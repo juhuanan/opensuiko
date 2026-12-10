@@ -117,7 +117,7 @@ test "journey bundle preserves filename and original read and parse errors" {
     try missing.dir.createDir(io, "battle", .default_dir);
     try std.testing.expectError(error.FileNotFound, content.Bundle.load(std.testing.allocator, io, missing.dir, &diagnostic));
     try std.testing.expectEqualStrings("battle/trial.zon", diagnostic.path);
-    try missing.dir.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = @embedFile("fixtures/journey_battle.zon") });
+    try missing.dir.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = try canonical.episodeBattle() });
     try std.testing.expectError(error.FileNotFound, content.Bundle.load(std.testing.allocator, io, missing.dir, &diagnostic));
     try std.testing.expectEqualStrings("journey.zon", diagnostic.path);
     try missing.dir.writeFile(io, .{ .sub_path = "journey.zon", .data = ".{}" });
@@ -150,7 +150,7 @@ test "native journey checks the battle reference and reports the packaged filena
     defer temp.cleanup();
     try temp.dir.createDir(io, "battle", .default_dir);
     try temp.dir.writeFile(io, .{ .sub_path = "room.zon", .data = try canonical.episodeRoom() });
-    try temp.dir.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = @embedFile("fixtures/journey_battle.zon") });
+    try temp.dir.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = try canonical.episodeBattle() });
     var data = try zon.parseFromSliceLeaky(journey.Data, a, try canonical.episodeJourney(), .{});
     data.battle = "battle/trial.json";
     try temp.dir.writeFile(io, .{ .sub_path = "journey.zon", .data = try zon.stringifyAlloc(a, data) });
@@ -208,7 +208,7 @@ test "journey bundle preserves per-file limits and original validation errors" {
     const journey_valid = try canonical.episodeJourney();
     const cases = .{
         .{ field.Package, "room.zon", field.Package.max_file_size, try canonical.episodeRoom(), error.UnsupportedSchema },
-        .{ battle.Content, "battle/trial.zon", battle.Content.max_file_size, @as([]const u8, @embedFile("fixtures/journey_battle.zon")), error.UnsupportedBattleSchema },
+        .{ battle.Content, "battle/trial.zon", battle.Content.max_file_size, try canonical.episodeBattle(), error.UnsupportedBattleSchema },
         .{ journey.Data, "journey.zon", journey.Data.max_file_size, journey_valid, error.InvalidJourney },
     };
     inline for (cases) |case| {

@@ -53,8 +53,43 @@ pub fn withSchema(comptime raw: []const u8, comptime old: []const u8, comptime n
     return State.cached.?;
 }
 
+/// Normalize any legacy `"<prefix><digits>"` schema string in a test fixture
+/// to `"<prefix><current>"` once in `page_allocator`.
+pub fn normalizeSchemaPrefix(raw: []const u8, comptime prefix: []const u8, comptime current: []const u8) ![]const u8 {
+    const needle = "\"" ++ prefix;
+    const alloc = std.heap.page_allocator;
+    var out: std.ArrayListUnmanaged(u8) = .empty;
+    var cursor: usize = 0;
+    while (std.mem.indexOfPos(u8, raw, cursor, needle)) |start| {
+        const digits_start = start + needle.len;
+        var digits_end = digits_start;
+        while (digits_end < raw.len and std.ascii.isDigit(raw[digits_end])) : (digits_end += 1) {}
+        if (digits_end > digits_start and digits_end < raw.len and raw[digits_end] == '"') {
+            try out.appendSlice(alloc, raw[cursor..start]);
+            try out.appendSlice(alloc, "\"" ++ prefix ++ current ++ "\"");
+            cursor = digits_end + 1;
+        } else {
+            try out.appendSlice(alloc, raw[cursor..digits_start]);
+            cursor = digits_start;
+        }
+    }
+    if (cursor == 0) return raw;
+    try out.appendSlice(alloc, raw[cursor..]);
+    return out.toOwnedSlice(alloc);
+}
+
 pub fn episodeRoom() ![]const u8 {
     return withSchema(@embedFile("fixtures/journey_room.zon"), "\"suikoden-room/7\"", "\"suikoden-room/18\"");
+}
+
+pub fn episodeBattle() ![]const u8 {
+    const State = struct {
+        var cached: ?[]const u8 = null;
+    };
+    if (State.cached == null) {
+        State.cached = try normalizeSchemaPrefix(@embedFile("fixtures/journey_battle.zon"), "suikoden-battle-trial/", "46");
+    }
+    return State.cached.?;
 }
 
 pub fn episodeJourney() ![]const u8 {

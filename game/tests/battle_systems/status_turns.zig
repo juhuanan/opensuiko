@@ -232,9 +232,7 @@ test "Turtle skips only its own Unite recovery and its status RNG draw" {
 test "integrated Phero uses source character types and agrees with all retained protection witnesses" {
     const host = try hostFixture();
     defer host.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/blacksmith_battle.zon", allocator, .limited(1024 * 1024));
-    defer allocator.free(bytes);
-    const content = try battle.load(allocator, bytes);
+    const content = try h.fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer content.deinit();
     const world_data = try h.loadWorldBattleRegion(.b);
     defer world_data.deinit();

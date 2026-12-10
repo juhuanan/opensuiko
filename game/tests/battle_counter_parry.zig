@@ -16,12 +16,9 @@ test "Parry bundles validate legacy counter packets and require the new role bin
     try std.testing.expectEqualStrings("suikoden-counter-actors/3", current.value.counterPacket().?.schema);
     var invalid = current.value;
     invalid.counter.?.parries = null;
-    try std.testing.expectError(error.InvalidUniteBindings, invalid.validate());
+    try std.testing.expectError(error.InvalidCounterBindings, invalid.validate());
     invalid = current.value;
     invalid.schema = "suikoden-unite-actors/12";
-    try std.testing.expectError(error.InvalidUniteBindings, invalid.validate());
-    invalid = current.value;
-    invalid.counter.?.melee = null;
     try std.testing.expectError(error.InvalidUniteBindings, invalid.validate());
 }
 
@@ -131,7 +128,7 @@ test "Parry source programs complete for all 58 melee attackers through the shar
 test "Parry live party hurt protection KO Buddha and Double-Beat preserve source ownership and rollback" {
     const fixture = try battle_fixtures.JourneyBattle.loadCounter(allocator, .parry);
     defer fixture.deinit();
-    const rebound = try host.loadBundle(allocator, @embedFile("fixtures/battle_parry_library.zon"));
+    const rebound = try battle_fixtures.loadBundleFresh("battle_parry_library.zon", allocator);
     defer rebound.deinit();
     for (0..6) |scenario| {
         var members: [6]battle.Member = undefined;

@@ -17,7 +17,7 @@ pub fn journeyView(allocator: std.mem.Allocator) !battle.Content {
         var cached: ?battle.Content = null;
     };
     if (State.cached == null) {
-        const base = try battle.load(std.heap.page_allocator, @embedFile("fixtures/journey_battle.zon"));
+        const base = try battle.load(std.heap.page_allocator, try @import("canonical_fixtures.zig").episodeBattle());
         const map = try world.load(std.heap.page_allocator, world.zon);
         const data = try world_battle.load(std.heap.page_allocator, world_battle.zon);
         State.cached = try data.value.view(map.value, base.value);

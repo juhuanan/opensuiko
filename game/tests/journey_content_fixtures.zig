@@ -16,7 +16,7 @@ pub const opening_rooms = [_][]const u8{ "test_route_start", "test_route_dungeon
 pub fn fixtures(io: std.Io, directory: std.Io.Dir) !void {
     try directory.createDir(io, "battle", .default_dir);
     try directory.writeFile(io, .{ .sub_path = "room.zon", .data = try canonical.episodeRoom() });
-    try directory.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = @embedFile("fixtures/journey_battle.zon") });
+    try directory.writeFile(io, .{ .sub_path = "battle/trial.zon", .data = try canonical.episodeBattle() });
     try directory.writeFile(io, .{ .sub_path = "journey.zon", .data = try canonical.episodeJourney() });
 }
 

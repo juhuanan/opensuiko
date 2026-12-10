@@ -5,7 +5,7 @@ const field = @import("field");
 const allocator = std.testing.allocator;
 
 test "Martial arts reaction sounds reach battle queue once in source order" {
-    const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+    const content = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer content.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();

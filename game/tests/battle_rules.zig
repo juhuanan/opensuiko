@@ -4,7 +4,7 @@ const field = @import("field");
 const allocator = std.testing.allocator;
 
 test "scene experience keeps ten-point floor wrap cap and party growth draw order" {
-    const parsed = try battle.load(allocator, @embedFile("fixtures/blacksmith_battle.zon"));
+    const parsed = try @import("battle_fixtures.zig").loadBattle("blacksmith_battle.zon", allocator);
     defer parsed.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -38,7 +38,7 @@ test "Hazy and Killer agree with static source probability vectors" {
 }
 
 test "three source encounters load and trial state starts independently" {
-    const content = try battle.load(allocator, @embedFile("fixtures/battle_trial.zon"));
+    const content = try @import("battle_fixtures.zig").loadBattle("battle_trial.zon", allocator);
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -76,7 +76,7 @@ test "combat arithmetic agrees with original damage, hit and priority instructio
 }
 
 test "physical weapon weakness and rune pieces apply before critical damage" {
-    const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+    const content = try @import("battle_fixtures.zig").loadBattle("journey_battle.zon", allocator);
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -101,7 +101,7 @@ test "physical weapon weakness and rune pieces apply before critical damage" {
     party[0].weapon.?.element = .fire;
     state.content.schema = "suikoden-battle-trial/31";
     try std.testing.expectError(error.UnsupportedBattleSchema, state.content.validate());
-    state.content.schema = "suikoden-battle-trial/33";
+    state.content.schema = battle.current_schema;
     try state.content.validate();
     enemy.affinities = null;
     try std.testing.expectError(error.MissingElementalAffinities, state.content.validate());

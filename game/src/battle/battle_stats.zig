@@ -275,7 +275,7 @@ pub fn promoteRearMembers(self: *State) void {
             if (self.content.world_art != null and self.content.world_art.?.c_tracks != null) {
                 self.formation_shifts[fallen] = .{ .from_slot = self.formationSlot(fallen), .started_at = self.presentation_tick -% 1 };
                 self.formation_shifts[replacement] = .{ .from_slot = self.formationSlot(replacement), .started_at = self.presentation_tick -% 1 };
-            } else if (self.content.world_art == null and self.sourceRounds() and (self.sharedPartyMelee() or (types_mod.battleSchemaVersion(self.content.schema) orelse 0) == 32 or for (self.content.enemies) |enemy| {
+            } else if (self.content.world_art == null and self.sourceRounds() and (self.sharedPartyMelee() or for (self.content.enemies) |enemy| {
                 if (enemy.action_policy == .source_projectile) break true;
             } else false)) {
                 self.formation_shifts[fallen] = .{ .from_slot = self.formationSlot(fallen), .started_at = self.camera_ticks -% 1 };

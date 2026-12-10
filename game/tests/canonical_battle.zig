@@ -301,7 +301,7 @@ test "canonical Area C Dwarf, Eagle Man and Death Boar use actor programs in eve
     var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
     defer harness.deinit();
     const trial = harness.bundle.combat;
-    if (battle.battleSchemaVersion(trial.schema).? < 47) return error.SkipZigTest;
+    if (trial.required_sound_cues.len == 0) return error.SkipZigTest;
     const dwarf = trial.enemyIndex("vc1_dwarf_27d5c").?;
     const eagle = trial.enemyIndex("vc1_eagle_man_25e80").?;
     const boar = trial.enemyIndex("vc1_death_boar_2987c").?;

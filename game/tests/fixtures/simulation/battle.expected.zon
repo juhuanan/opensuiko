@@ -2,7 +2,7 @@
     .schema = "suikoden-simulation-trace/2",
     .id = "battle",
     .inputs = .{
-        .world_sha256 = "c582d8f7d06e30f309f3f57a584b1931a3c52b9a80d391f597aa4acedf15d802",
+        .world_sha256 = "e42cb16047e703d08c940474dba49d37475c852ec27f77bba639c289ddde5e8f",
         .replay_sha256 = "3ed0bde4198304462938ffffbafb15e15d317d2e6b277a00f98f67ea17cc7fa8",
         .seed = 1398098251,
     },

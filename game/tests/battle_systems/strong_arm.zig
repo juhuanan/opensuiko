@@ -6,7 +6,7 @@ const allocator = h.allocator;
 test "Strong Arm live branches preserve ally selection protector HP KO Buddha and contact rollback" {
     const packets = try h.WorldCBattle.load();
     defer packets.deinit();
-    const rebound = try battle.actor_host.loadBundle(allocator, @embedFile("../fixtures/cover_actor_library.zon"));
+    const rebound = try h.fixtures.loadBundleFresh("cover_actor_library.zon", allocator);
     defer rebound.deinit();
     const Case = struct {
         allies: enum { all, first_down, alone, first_and_third_down, first_busy } = .all,

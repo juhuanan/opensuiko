@@ -67,7 +67,7 @@ test "Unite child art validates source pose keys and preserves legacy serializat
     bad[0].poses = &bad_pose;
     try std.testing.expectError(error.InvalidUniteGraphics, combat.attachUniteActors(&programs.value));
     content.schema = "suikoden-battle-trial/23";
-    try std.testing.expectError(error.InvalidUniteGraphics, content.validate());
+    try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
     content.schema = parsed.value.schema;
     const duplicate = [_]battle.UniteGraphic{ content.unite_graphics[0], content.unite_graphics[0] };
     content.unite_graphics = &duplicate;
@@ -89,7 +89,8 @@ test "VM Unite trail art validates version and actual atlas bounds" {
     defer parsed.deinit();
     var content = parsed.value;
     content.schema = "suikoden-battle-trial/24";
-    try std.testing.expectError(error.InvalidUniteGraphics, content.validate());
+    try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
+    content.schema = parsed.value.schema;
     var poses = [_]battle.UniteGraphicPose{content.unite_graphics[0].poses[0]};
     const pose = &poses[0];
     const graphic = [_]battle.UniteGraphic{.{ .id = content.unite_graphics[0].id, .poses = &poses }};
@@ -138,7 +139,7 @@ test "primary Unite white art requires schema and matching geometry and atlas bo
     graphics[index].poses = poses;
     try content.validate();
     content.schema = "suikoden-battle-trial/25";
-    try std.testing.expectError(error.InvalidUniteGraphics, content.validate());
+    try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
     content.schema = parsed.value.schema;
     const white_index = for (poses, 0..) |pose, i| {
         if (pose.white != null) break i;
@@ -147,7 +148,6 @@ test "primary Unite white art requires schema and matching geometry and atlas bo
     poses[white_index].white.?.anchor_x += 1;
     try std.testing.expectError(error.InvalidUniteGraphics, content.validate());
     poses[white_index].white = original;
-    content.schema = "suikoden-battle-trial/34";
     poses[white_index].ordinary = poses[white_index].sprite;
     poses[white_index].ordinary.?.rect.w -= 1;
     try std.testing.expectError(error.InvalidUniteGraphics, content.validate());
@@ -289,8 +289,6 @@ test "Unite record graphics preserve ordinary bodies and select scoped sprites a
     @memcpy(graphics[0..content.unite_graphics.len], content.unite_graphics);
     graphics[graphics.len - 1] = .{ .id = "pahn", .record = 29, .poses = &scoped_poses };
     content.unite_graphics = graphics;
-    try std.testing.expectError(error.InvalidUniteGraphics, content.validate());
-    content.schema = "suikoden-battle-trial/35";
     try content.validate();
     try std.testing.expectEqualDeep(pose.sprite, content.uniteGraphic("pahn", pose.id).?);
     try std.testing.expectEqualDeep(pose, content.uniteGraphicPose("pahn", pose.id, null).?.*);
@@ -316,13 +314,5 @@ test "Unite scoped graphic capacity retains schema bounds and pose validation" {
     content.unite_graphics = graphics[0..302];
     try content.validate();
     content.unite_graphics = &graphics;
-    try std.testing.expectError(error.InvalidUniteGraphics, content.validate());
-    content.schema = "suikoden-battle-trial/34";
-    // The current full catalogue exceeds the legacy graphic cap; keep that boundary fixture scoped to Area A1.
-    content.enemies = content.enemies[0..1];
-    content.encounters = content.encounters[0..1];
-    content.unite_graphics = graphics[0..64];
-    try content.validate();
-    content.unite_graphics = graphics[0..65];
     try std.testing.expectError(error.InvalidUniteGraphics, content.validate());
 }

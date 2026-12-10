@@ -380,17 +380,15 @@ test "Unite delayed starts preserve idle phase locks camera offsets and local re
         legacy_scenes[index].track.trail = null;
         profile.unite_scenes = legacy_scenes[index .. index + 1];
     };
-    content.schema = "suikoden-battle-trial/19";
     var scenes = [_]battle.UniteScene{profiles[5].unite_scenes[0]};
     const original = scenes[0].track;
     scenes[0].track.start_after = 45;
     profiles[5].unite_scenes = &scenes;
+    content.schema = "suikoden-battle-trial/19";
     try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
-    content.schema = "suikoden-battle-trial/20";
+    content.schema = parsed.value.schema;
     try content.validate();
     scenes[0].track.reaction_on_hit = true;
-    try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
-    content.schema = "suikoden-battle-trial/21";
     try content.validate();
     const reaction_json = try @import("zon_load").stringifyExactAlloc(allocator, scenes[0].track);
     defer allocator.free(reaction_json);
@@ -468,7 +466,7 @@ test "Unite trail schema bounds serialization and retained screen ring" {
     profiles[2].unite_scenes = &scene;
     content.schema = "suikoden-battle-trial/21";
     try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
-    content.schema = "suikoden-battle-trial/22";
+    content.schema = parsed.value.schema;
     try content.validate();
     const json = try @import("zon_load").stringifyExactAlloc(allocator, scene[0].track);
     defer allocator.free(json);
@@ -542,13 +540,7 @@ test "Unite screen offsets use signed interpolation target anchors and return re
     enemies[1].effect_offset = .{ -10, 10 }; // Wild Boar source anchor.
     content.schema = "suikoden-battle-trial/22";
     try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
-    scenes[0].track.screen_offsets = &.{};
-    try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
-    enemies[1].effect_offset = null;
-    try content.validate();
-    scenes[0].track.screen_offsets = &offsets;
-    enemies[1].effect_offset = .{ -10, 10 };
-    content.schema = "suikoden-battle-trial/23";
+    content.schema = parsed.value.schema;
     try content.validate();
     const json = try @import("zon_load").stringifyExactAlloc(allocator, scenes[0].track);
     defer allocator.free(json);
@@ -601,6 +593,7 @@ test "Unite screen offsets use signed interpolation target anchors and return re
     combat.content.world_art = art.value;
     try std.testing.expectEqual([2]i8{ 0, 0 }, combat.uniteScreenOffset(2));
     combat.content.world_art = null;
+    const saved_revival = profiles[2].revival_art;
     profiles[2].revival_art = null;
     const revival_origin = battle.layout.homePosition(&combat, 2);
     combat.revivals[2] = .{ .started_at = combat.camera_ticks, .origin = revival_origin, .screen_offset = .{ 5, -5 }, .original_status = .healthy };
@@ -608,6 +601,7 @@ test "Unite screen offsets use signed interpolation target anchors and return re
     const old_origin = battle.layout.worldPoint(combat, revival_origin);
     try std.testing.expectApproxEqAbs(old_origin.y - 5 * old_revival.scale, old_revival.point.y, 0.001);
     combat.revivals[2] = null;
+    profiles[2].revival_art = saved_revival;
     combat.actor_screen_offsets[2] = .{ 0, 0 };
     var bad = offsets;
     scenes[0].track.screen_offsets = &bad;

@@ -7,18 +7,10 @@ const battle_host_systems = battle_systems.host;
 const combat_effects = @import("combat_systems").effects;
 const validPosition = @import("battle_content.zig").validPosition;
 
-pub fn battleSchemaVersion(schema: []const u8) ?u8 {
-    const prefix = "suikoden-battle-trial/";
-    if (!std.mem.startsWith(u8, schema, prefix)) return null;
-    const suffix = schema[prefix.len..];
-    if (suffix.len == 0 or suffix[0] < '1' or suffix[0] > '9') return null;
-    for (suffix) |ch| if (ch < '0' or ch > '9') return null;
-    const version = std.fmt.parseInt(u8, suffix, 10) catch return null;
-    return if (version == 2 or (version >= 5 and version <= 47)) version else null;
-}
+pub const current_schema = "suikoden-battle-trial/46";
 
 pub fn supportedBattleSchema(schema: []const u8) bool {
-    return battleSchemaVersion(schema) != null;
+    return std.mem.eql(u8, schema, current_schema);
 }
 
 pub const Rect = field.Rect;

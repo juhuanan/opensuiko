@@ -338,7 +338,12 @@ test "Ivy art roles and scene textures refuse invalid bindings before attachment
                 else => unreachable,
             }
         };
-        try std.testing.expectError(if (variant < 2) error.UnsupportedIvyComposition else error.InvalidCounterBindings, bundle.validate());
+        const expected = switch (variant) {
+            0 => error.InvalidUniteBindings,
+            1 => error.UnsupportedIvyComposition,
+            else => error.InvalidCounterBindings,
+        };
+        try std.testing.expectError(expected, bundle.validate());
     }
     const content = try h.fixtures.loadUnitesBattleAlloc(allocator);
     defer content.deinit();

@@ -15,7 +15,7 @@ pub const Fixtures = struct {
     pub fn init() !Fixtures {
         const package = try field.load(allocator, try canonical.episodeRoom());
         errdefer package.deinit();
-        const content = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+        const content = try battle.load(allocator, try canonical.episodeBattle());
         errdefer content.deinit();
         const data = try journey.load(allocator, try canonical.episodeJourney(), package.value, content.value);
         errdefer data.deinit();

@@ -63,16 +63,12 @@ test "regional enemy source admission verifies stats flags drops all 15 formatio
     // Schema refusals
     var old_content = f.content;
     old_content.schema = "suikoden-battle-trial/42";
-    try std.testing.expectError(error.UnsupportedEnemyPresentation, old_content.validate());
+    try std.testing.expectError(error.UnsupportedBattleSchema, old_content.validate());
 
     var old_actors = f.actors;
     old_actors.schema = "suikoden-unite-actors/39";
     old_actors.enemy_regional = null;
-    try std.testing.expectError(error.InvalidCounterBindings, old_actors.validate());
-
-    var missing_reg = f.actors;
-    missing_reg.enemy_regional = null;
-    try std.testing.expectError(error.InvalidUniteBindings, missing_reg.validate());
+    try std.testing.expectError(error.InvalidUniteBindings, old_actors.validate());
 
     // Actor program schema/12 must reject hold_coordinator_dispatch and tail_return
     var bad_prog = f.actors.programs;

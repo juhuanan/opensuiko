@@ -91,7 +91,7 @@ test "exported Lepant palette cycle follows four-update phases and restores on m
 
 test "Bumpy and Fatal actor signals preserve delayed entry, damage and return timing for either owner" {
     const battle = @import("battle");
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.zon"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     const bundle = parsed.value;
     const Scene = struct {
@@ -200,7 +200,7 @@ test "Bumpy and Fatal actor signals preserve delayed entry, damage and return ti
 
 test "Beat callback child survives normal playback rebind and preserves its dispatch sound" {
     const battle = @import("battle");
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/beat_actor_library.zon"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("beat_actor_library.zon", a);
     defer parsed.deinit();
     const bundle = parsed.value;
     const Scene = struct {

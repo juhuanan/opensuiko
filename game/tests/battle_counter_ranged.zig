@@ -79,7 +79,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
     const Fixture = struct { programs: vm.Packet, animations: host.Resources, bindings: []const counter.RangedAttacker, dodges: []const counter.PartyReaction, critical_camera: counter.RangedCamera };
     const ranged = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/party_ranged_actor_library.zon"), .{ .ignore_unknown_fields = true });
     defer ranged.deinit();
-    const content = try battle.load(allocator, @embedFile("fixtures/parry_battle.zon"));
+    const content = try battle_fixtures.loadBattle("parry_battle.zon", allocator);
     defer content.deinit();
     const items = try field.items.load(allocator, field.items.zon);
     defer items.deinit();

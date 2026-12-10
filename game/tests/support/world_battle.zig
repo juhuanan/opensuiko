@@ -70,8 +70,7 @@ pub const Data = struct {
             if (compact != actual.enemies.len or compact != slots.len) return error.InvalidWorldBattleData;
         }
         var result = base;
-        const item_actors = (battle.battleSchemaVersion(result.schema) orelse return error.UnsupportedBattleSchema) >= 31;
-        if (actors and !item_actors) result.schema = if (magic_actors) "suikoden-battle-trial/30" else "suikoden-battle-trial/29";
+        const item_actors = result.medicine_timings.len != 0;
         result.protection = self.protection;
         result.round_start = self.round_start;
         if (!item_actors) result.medicine_timings = self.medicine_timings;
@@ -193,7 +192,9 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedData {
     const version = try zon_load.parseWire(struct { schema: []const u8 }, allocator, bytes, .{ .ignore_unknown_fields = true });
     defer version.deinit();
     if (!std.mem.eql(u8, version.value.schema, "suikoden-world-battle/31") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/30") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/29") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/28") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/26") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/25") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/24") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/23") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/22") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/21") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/20") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/19") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/18") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/13") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/14") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/15") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/16") and !std.mem.eql(u8, version.value.schema, "suikoden-world-battle/17")) return error.UnsupportedWorldBattleSchema;
-    return zon_load.parseWire(Data, allocator, bytes, .{});
+    var parsed = try zon_load.parseWire(Data, allocator, bytes, .{});
+    if (parsed.value.actor_content) |*actor_content| actor_content.schema = battle.current_schema;
+    return parsed;
 }
 
 /// Source loadout identity for the loadout transition guard.  The shared

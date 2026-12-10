@@ -16,6 +16,7 @@ test "Item actor schema31 validates source clips timing and legacy omission" {
     profiles[0].item_art = art;
     view.schema = "suikoden-battle-trial/30";
     try std.testing.expectError(error.UnsupportedBattleSchema, view.validate());
+    view.schema = fixture.view.schema;
     for (profiles) |*profile| profile.item_art = null;
     try view.validate();
     const bytes = try @import("zon_load").stringifyExactAlloc(allocator, profiles[0]);

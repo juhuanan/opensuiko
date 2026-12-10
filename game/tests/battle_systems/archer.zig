@@ -46,14 +46,14 @@ test "source archer shots overlap without losing target locks or damage" {
     const spells = try h.fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
     var content = world.value.actor_content.?;
-    try std.testing.expectEqualStrings("suikoden-battle-trial/32", content.schema);
+    try std.testing.expectEqualStrings(battle.current_schema, content.schema);
     try std.testing.expect(content.enemies[content.enemyIndex("kobold_type_2").?].action_policy == .source_projectile);
     var encounters = [_]battle.Encounter{world.value.encounters[0]};
     content.encounters = &encounters;
     try content.validate();
     content.schema = "suikoden-battle-trial/31";
-    try std.testing.expectError(error.UnsupportedEnemyPresentation, content.validate());
-    content.schema = "suikoden-battle-trial/33";
+    try std.testing.expectError(error.UnsupportedBattleSchema, content.validate());
+    content.schema = battle.current_schema;
     try content.validate();
 
     var members: [6]battle.Member = undefined;

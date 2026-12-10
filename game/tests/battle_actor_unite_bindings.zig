@@ -76,6 +76,7 @@ test "group Unite bindings validate source damage member and preserve older defa
         unite.damage_target_signal = null;
         unite.damage_reaction = true;
     }
+    bundle.schema = parsed.value.schema;
     try bundle.validate();
 }
 
@@ -194,6 +195,8 @@ test "Unite schedules validate phases and preserve legacy content identity" {
         unite.controller = null;
     }
     bundle.schema = "suikoden-unite-actors/1";
+    try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());
+    bundle.schema = parsed.value.schema;
     try bundle.validate();
 }
 
@@ -310,7 +313,7 @@ test "scene controller bindings require schema9 ordered phases and exclusive eve
 }
 
 test "Martial arts queue bundle validates source members and rejects ambiguous dispatch" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/martial_actor_library.zon"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("martial_actor_library.zon", a);
     defer parsed.deinit();
     const bindings = try a.dupe(host.UniteBinding, parsed.value.unites);
     defer a.free(bindings);
@@ -333,7 +336,7 @@ test "Martial arts queue bundle validates source members and rejects ambiguous d
 }
 
 test "Beat bindings reject missing children and mismatched resource or callback fields" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/beat_actor_library.zon"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("beat_actor_library.zon", a);
     defer parsed.deinit();
     var bundle = parsed.value;
     const bindings = try a.dupe(host.UniteBinding, bundle.unites);

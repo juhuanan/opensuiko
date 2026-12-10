@@ -73,7 +73,7 @@ test "actor host refuses missing animations owners and external bindings" {
 }
 
 test "exported Blacksmith programs execute in shared animation physics and signal host" {
-    const parsed = try host.loadBundle(a, @embedFile("fixtures/unite_actor_library.zon"));
+    const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     const programs = parsed.value.programs;
     const resources = parsed.value.animations;

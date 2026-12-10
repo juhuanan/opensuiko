@@ -419,7 +419,7 @@ test "Dagon and Ninja actor AI thresholds, stale binding refusals, atomic contac
         // Stale schema and missing binding refusals
         var older_data = data;
         older_data.schema = spec.older_schema;
-        try std.testing.expectError(error.UnsupportedEnemyPresentation, older_data.validate());
+        try std.testing.expectError(error.UnsupportedBattleSchema, older_data.validate());
 
         {
             var members: [6]battle.Member = undefined;

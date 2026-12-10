@@ -122,7 +122,7 @@ test "Cover live queued hits retain ward HP through protection KO Buddha and rev
     defer items.deinit();
     const bundle = try battle_fixtures.loadBundle("cover_actor_library.zon", allocator);
     defer bundle.deinit();
-    const rebound = try host.loadBundle(allocator, @embedFile("fixtures/cover_actor_library.zon"));
+    const rebound = try battle_fixtures.loadBundleFresh("cover_actor_library.zon", allocator);
     defer rebound.deinit();
     const scenes = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer scenes.deinit();
@@ -234,7 +234,7 @@ test "Cover admission refuses missing scripts or body art before claiming actors
     defer parsed.deinit();
     var invalid = parsed.value;
     invalid.counter.?.cover = null;
-    try std.testing.expectError(error.InvalidUniteBindings, invalid.validate());
+    try std.testing.expectError(error.InvalidCounterBindings, invalid.validate());
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(data.value, items.value, &members, 17);
     try combat.attachUniteActors(&parsed.value);

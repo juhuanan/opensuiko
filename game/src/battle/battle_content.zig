@@ -21,7 +21,6 @@ const RoundStart = types_mod.RoundStart;
 const Ground = types_mod.Ground;
 const Battlefield = types_mod.Battlefield;
 const UniteGraphic = types_mod.UniteGraphic;
-const battleSchemaVersion = types_mod.battleSchemaVersion;
 
 pub const Content = struct {
     pub const max_file_size = 4 * 1024 * 1024;
@@ -134,44 +133,40 @@ pub const Content = struct {
     }
 
     pub fn validate(self: Content) !void {
-        const parsed_version = battleSchemaVersion(self.schema) orelse return error.UnsupportedBattleSchema;
-        if (self.required_sound_cues.len > 256 or (parsed_version < 47 and self.required_sound_cues.len != 0)) return error.InvalidBattleSoundRequirements;
+        if (!types_mod.supportedBattleSchema(self.schema)) return error.UnsupportedBattleSchema;
+        if (self.required_sound_cues.len > 256) return error.InvalidBattleSoundRequirements;
         for (self.required_sound_cues, 0..) |id, index| {
             if (id == 0 or (index > 0 and self.required_sound_cues[index - 1] >= id)) return error.InvalidBattleSoundRequirements;
         }
         // Scoped art covers 78 party/32 enemy defaults and up to six members per Unite record.
-        const graphic_limit: usize = if (parsed_version >= 35) 78 + 32 + 32 * 6 else 64;
-        if (self.unite_graphics.len > graphic_limit or (self.unite_graphics.len != 0 and parsed_version < 24)) return error.InvalidUniteGraphics;
+        const graphic_limit: usize = 78 + 32 + 32 * 6;
+        if (self.unite_graphics.len > graphic_limit) return error.InvalidUniteGraphics;
         for (self.unite_graphics, 0..) |graphic, index| {
             if (graphic.id.len == 0 or graphic.id.len > 128 or graphic.poses.len == 0 or graphic.poses.len > 256) return error.InvalidUniteGraphics;
-            if (graphic.record) |record| if (parsed_version < 35 or record >= 32) return error.InvalidUniteGraphics;
+            if (graphic.record) |record| if (record >= 32) return error.InvalidUniteGraphics;
             if (validation.containsPair(UniteGraphic, "record", "id", self.unite_graphics[0..index], graphic.record, graphic.id)) return error.InvalidUniteGraphics;
             for (graphic.poses, 0..) |entry, ordinal| {
                 if (entry.id >= 256) return error.InvalidUniteGraphics;
                 try validPose(entry.sprite, 4096, 4096);
                 if (entry.pieces.len != 0) {
-                    if (parsed_version < 28 or entry.pieces.len > 256) return error.InvalidUniteGraphics;
+                    if (entry.pieces.len > 256) return error.InvalidUniteGraphics;
                     for (entry.pieces) |piece| try validPose(piece, 4096, 4096);
                 }
                 if (entry.white) |pose| {
-                    if (parsed_version < 26) return error.InvalidUniteGraphics;
                     try validPose(pose, 4096, 4096);
                     const base = entry.ordinary orelse entry.sprite;
                     if (pose.rect.w != base.rect.w or pose.rect.h != base.rect.h or pose.anchor_x != base.anchor_x or pose.anchor_y != base.anchor_y) return error.InvalidUniteGraphics;
                 }
                 if (entry.flash) |poses| {
-                    if (parsed_version < 34) return error.InvalidUniteGraphics;
                     for (poses) |pose| {
                         try validPose(pose, 4096, 4096);
                         if (pose.rect.w != entry.sprite.rect.w or pose.rect.h != entry.sprite.rect.h or pose.anchor_x != entry.sprite.anchor_x or pose.anchor_y != entry.sprite.anchor_y) return error.InvalidUniteGraphics;
                     }
                 }
                 if (entry.ordinary) |pose| {
-                    if (parsed_version < 34) return error.InvalidUniteGraphics;
                     try validPose(pose, 4096, 4096);
                 }
                 if (entry.trail) |poses| {
-                    if (parsed_version < 25) return error.InvalidUniteGraphics;
                     for (poses) |pose| try validPose(pose, 4096, 4096);
                 }
                 if (validation.containsScalar(@TypeOf(entry), "id", graphic.poses[0..ordinal], entry.id)) return error.InvalidUniteGraphics;
@@ -193,11 +188,8 @@ pub const Content = struct {
             if (self.partyProfile(timing.id) == null) return error.InvalidPartyAttackTiming;
         }
         if (self.protection) |data| try data.validate();
-        const schema_version = parsed_version;
-        if ((schema_version != 2) != (self.systems != null)) return error.InvalidSystems;
         if (self.systems) |rules| {
             try rules.validate();
-            for (rules.spells) |spell| if (spell.kind == .source_rule and schema_version < 16) return error.UnsupportedBattleSchema;
             for (rules.runes) |rune_definition| {
                 if (rune_definition.crystal) |id| if (std.meta.stringToEnum(field.items.Id, id) == null) return error.InvalidRune;
                 if (rune_definition.allowed_members) |members| for (members) |id| {
@@ -216,7 +208,6 @@ pub const Content = struct {
         }
         if (!std.mem.eql(u8, self.atlas, "actors.png") or !std.mem.eql(u8, self.background, "floor.png")) return error.InvalidBattleAssets;
         if (self.enemies.len == 0 or self.enemies.len > 256 or self.encounters.len == 0 or self.encounters.len > 512 or self.party.len == 0 or self.party.len > 78 or self.initialPartyCount() == 0 or self.initialPartyCount() > 6 or self.party_positions.len != self.initialPartyCount()) return error.InvalidBattleContent;
-        if (schema_version >= 15 and self.initial_party == null) return error.MissingInitialParty;
         if (self.initial_party) |ids| for (ids, 0..) |id, i| {
             if (self.partyProfile(id) == null) return error.UnknownPartyMember;
             if (validation.containsString(ids[0..i], id)) return error.DuplicateFighter;
@@ -230,7 +221,6 @@ pub const Content = struct {
         for (self.party_positions) |position| try validPosition(position);
         try validateScenery(self.scenery, 4096, 4096);
         if (self.ground) |ground| try ground.validate();
-        if (self.battlefields.len != 0 and schema_version < 44) return error.UnsupportedBattleSchema;
         if (self.battlefields.len > 128) return error.InvalidBattleContent;
         for (self.battlefields, 0..) |entry, i| {
             try validText(entry.id);
@@ -239,61 +229,61 @@ pub const Content = struct {
             if (validation.containsId(Battlefield, self.battlefields[0..i], entry.id)) return error.DuplicateBattlefield;
         }
         try self.validateGroundAtlas(4096, 4096);
-        for ([_][]const Profile{ self.party, self.enemies }) |profiles| for (profiles) |profile| {
-            if (profile.item_art != null and schema_version < 31) return error.UnsupportedBattleSchema;
-            if (profile.unite_scenes.len != 0 and schema_version < 19) return error.UnsupportedBattleSchema;
-            for (profile.unite_scenes) |scene| if (scene.track.start_after != 0 and schema_version < 20) return error.UnsupportedBattleSchema;
-            for (profile.unite_scenes) |scene| if (scene.track.reaction_on_hit and schema_version < 21) return error.UnsupportedBattleSchema;
-            for (profile.unite_scenes) |scene| if (scene.track.trail != null and schema_version < 22) return error.UnsupportedBattleSchema;
-            if (profile.effect_offset != null and schema_version < 23) return error.UnsupportedBattleSchema;
-            for (profile.unite_scenes) |scene| if (scene.track.screen_offsets.len != 0 and schema_version < 23) return error.UnsupportedBattleSchema;
-        };
+        var has_revival_art = false;
+        var has_item_art = false;
         for (self.party) |profile| {
-            if (profile.weapon) |weapon| if (weapon.element != null and schema_version < 33) return error.UnsupportedBattleSchema;
+            if (profile.revival_art != null) has_revival_art = true;
+            if (profile.item_art != null) has_item_art = true;
+        }
+        if (has_item_art and self.medicine_timings.len == 0) return error.InvalidMedicineTiming;
+        for (self.party) |profile| {
             try validateProfile(profile);
+            if (has_revival_art and profile.revival_art == null) return error.MissingRevivalArt;
+            if (has_item_art and profile.item_art == null) return error.MissingItemArt;
             if (profile.max_hp > 9999) return error.InvalidFighter;
-            if (schema_version >= 27 and profile.revival_art == null) return error.MissingRevivalArt;
-            if (schema_version >= 31) {
-                if (profile.item_art == null) return error.MissingItemArt;
+            if (profile.item_art != null and self.medicine_timings.len != 0) {
                 var timed = false;
                 for (self.medicine_timings) |timing| if (std.mem.eql(u8, timing.id, profile.id)) {
                     timed = true;
                 };
                 if (!timed) return error.InvalidMedicineTiming;
             }
-
-            if (schema_version >= 17 and profile.unite_motion != null) {
+            if (profile.unite_motion != null) {
                 if (profile.unite_motion.?.ready_tick == null) return error.MissingUniteReady;
                 for (profile.unite_attack) |frame| if (frame.source_pose == null) return error.MissingUnitePose;
             }
             if (profile.weapon) |weapon| {
                 try validateWeapon(weapon);
             }
-            if (profile.motion == null and (schema_version < 25 or profile.attack.len != 0 or self.uniteGraphic(profile.id, 0) == null)) return error.InvalidBattleAssets;
-            if (schema_version >= 13 and profile.motion != null and profile.motion.?.ready_tick == null) return error.MissingAttackReady;
+            if (profile.motion == null and (profile.attack.len != 0 or self.uniteGraphic(profile.id, 0) == null)) return error.InvalidBattleAssets;
+            if (self.systems != null and profile.motion != null and profile.motion.?.ready_tick == null) return error.MissingAttackReady;
             if (self.systems != null and profile.weapon_range == null) return error.MissingWeaponRange;
             if (profile.rune) |id| if (self.systems == null or self.systems.?.runeIndex(id) == null) return error.InvalidRune;
         }
         if (validation.hasDuplicateId(Profile, self.party)) return error.DuplicateFighter;
+        var has_enemy_affinities = false;
+        for (self.enemies) |profile| {
+            if (profile.affinities != null) {
+                has_enemy_affinities = true;
+                break;
+            }
+        }
         for (self.enemies, 0..) |profile, i| {
             try validateProfile(profile);
-            if (schema_version >= 33 and profile.affinities == null) return error.MissingElementalAffinities;
-            if (profile.action_policy == .source_commander and (schema_version < 36 or !std.mem.eql(u8, profile.id, "beast_commander"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_rabbit and (schema_version < 37 or !std.mem.eql(u8, profile.id, "killer_rabbit"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_dagon and (schema_version < 39 or !std.mem.eql(u8, profile.id, "dagon"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_whip_wolf and (schema_version < 40 or !std.mem.eql(u8, profile.id, "whip_wolf"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_holly_fairy and (schema_version < 41 or !std.mem.eql(u8, profile.id, "holly_fairy"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_sorcerer and (schema_version < 42 or !std.mem.eql(u8, profile.id, "sorcerer"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_siren and (schema_version < 42 or !std.mem.eql(u8, profile.id, "siren"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_earth_golem and (schema_version < 42 or !std.mem.eql(u8, profile.id, "earth_golem"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_creeper and (schema_version < 43 or !std.mem.eql(u8, profile.id, "creeper"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_shadow_man and (schema_version < 43 or !std.mem.eql(u8, profile.id, "shadow_man"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_mirage_f and (schema_version < 43 or !std.mem.eql(u8, profile.id, "mirage_f"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_mirage_h and (schema_version < 43 or !std.mem.eql(u8, profile.id, "mirage_h"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_ninja and (schema_version < 38 or !std.mem.eql(u8, profile.id, "ninja_master"))) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_projectile and schema_version < 32) return error.UnsupportedEnemyPresentation;
-            if (profile.action_policy == .source_magic and schema_version < 30) return error.UnsupportedEnemyPresentation;
-            if ((profile.action_policy == .source_melee or profile.action_policy == .source_magic or profile.action_policy == .source_projectile) and schema_version < 29) return error.UnsupportedEnemyPresentation;
+            if (has_enemy_affinities and profile.affinities == null) return error.MissingElementalAffinities;
+            if (profile.action_policy == .source_commander and !std.mem.eql(u8, profile.id, "beast_commander")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_rabbit and !std.mem.eql(u8, profile.id, "killer_rabbit")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_dagon and !std.mem.eql(u8, profile.id, "dagon")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_whip_wolf and !std.mem.eql(u8, profile.id, "whip_wolf")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_holly_fairy and !std.mem.eql(u8, profile.id, "holly_fairy")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_sorcerer and !std.mem.eql(u8, profile.id, "sorcerer")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_siren and !std.mem.eql(u8, profile.id, "siren")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_earth_golem and !std.mem.eql(u8, profile.id, "earth_golem")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_creeper and !std.mem.eql(u8, profile.id, "creeper")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_shadow_man and !std.mem.eql(u8, profile.id, "shadow_man")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_mirage_f and !std.mem.eql(u8, profile.id, "mirage_f")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_mirage_h and !std.mem.eql(u8, profile.id, "mirage_h")) return error.UnsupportedEnemyPresentation;
+            if (profile.action_policy == .source_ninja and !std.mem.eql(u8, profile.id, "ninja_master")) return error.UnsupportedEnemyPresentation;
             if ((profile.action_policy == .source_melee or profile.action_policy == .source_magic or profile.action_policy == .source_projectile or profile.action_policy == .source_commander or profile.action_policy == .source_rabbit or profile.action_policy == .source_ninja or profile.action_policy == .source_dagon or profile.action_policy == .source_whip_wolf or profile.action_policy == .source_holly_fairy or profile.action_policy == .source_sorcerer or profile.action_policy == .source_siren or profile.action_policy == .source_earth_golem or profile.action_policy == .source_creeper or profile.action_policy == .source_shadow_man or profile.action_policy == .source_mirage_f or profile.action_policy == .source_mirage_h) and self.presentation_ready and (self.uniteGraphic(profile.id, 0) == null or self.world_art != null)) return error.UnsupportedEnemyPresentation;
             if ((profile.action_policy == .unsupported or profile.action_policy == .rabbit or profile.action_policy == .commander or (profile.action_policy == .front_projectile and (self.world_art == null or self.world_art.?.c_tracks == null))) and self.presentation_ready) return error.UnsupportedEnemyPresentation;
             if (validation.containsId(Profile, self.enemies[0..i], profile.id)) return error.DuplicateFighter;
@@ -302,13 +292,10 @@ pub const Content = struct {
         for (self.encounters, 0..) |encounter, i| {
             try validText(encounter.id);
             try validText(encounter.title);
-            if (encounter.reward_policy != .standard and schema_version < 45) return error.UnsupportedBattleSchema;
             if (encounter.scripted_finish) |finish| {
-                if (schema_version < 46) return error.UnsupportedBattleSchema;
                 if (encounter.reward_policy != .none or finish.after_round == 0 or finish.wait_ticks == 0 or finish.wait_ticks > 4096) return error.InvalidScriptedFinish;
             }
             if (encounter.battlefield) |id| {
-                if (schema_version < 44) return error.UnsupportedBattleSchema;
                 if (self.battlefield(id) == null) return error.UnknownBattlefield;
             }
             if (encounter.bribe_cost) |cost| if (cost > 589806) return error.InvalidBribeCost;

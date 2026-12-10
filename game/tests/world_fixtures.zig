@@ -22,7 +22,7 @@ pub const CombatFixture = struct {
         errdefer map.deinit();
         const overlay = try world_battle.load(allocator, world_battle.zon);
         errdefer overlay.deinit();
-        const base = try battle.load(allocator, @embedFile("fixtures/journey_battle.zon"));
+        const base = try battle.load(allocator, try canonical.episodeBattle());
         errdefer base.deinit();
         const rooms = try field.load(allocator, try canonical.episodeRoom());
         errdefer rooms.deinit();
