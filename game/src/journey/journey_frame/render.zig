@@ -288,6 +288,24 @@ fn prepareFieldCanvas(
         .y = actor.y,
         .depth = actor.depth,
     };
+    var extra_count: usize = room_actors.len + party_actors.len;
+    if (state.s2_vm) |*vm| {
+        const crop_x: i32 = if (vm.current_room) |rm| rm.crop_x else 0;
+        for (vm.actors) |actor| {
+            if (!actor.present or !actor.visible) continue;
+            const sprite_frame = actor.sprite orelse continue;
+            if (extra_count >= extras.len) break;
+            const ax = actor.x - crop_x;
+            extras[extra_count] = .{
+                .atlas = res.atlas,
+                .rect = sprite_frame.rect,
+                .x = camera.x + @as(f32, @floatFromInt(ax - sprite_frame.anchor_x)),
+                .y = camera.y + @as(f32, @floatFromInt(actor.y - sprite_frame.anchor_y)),
+                .depth = @as(f32, @floatFromInt(actor.y)) / 8.0,
+            };
+            extra_count += 1;
+        }
+    }
     if (res.scripted_dialogue) |list| try state.composeFieldBattleDialogue(context.source.?.font.*, list);
     if (state.field_event) |active| try res.ensureFieldEffectShader(active);
     try res.ensureWheelShadowShader(room_actors);
@@ -301,7 +319,20 @@ fn prepareFieldCanvas(
     rl.beginTextureMode(res.field_canvas);
     defer rl.endTextureMode();
     const hero_visible = if (state.field_event) |active| (if (active.session.instance) |instance| instance.heroVisible(active.binding.content) else true) else true;
-    field_view.drawScene(context, state.field_state, package, res.atlas, res.scenery orelse res.atlas, collision, camera, extras[0 .. room_actors.len + party_actors.len], hero, hero_visible, wheel_layer, res.wheel_shadow_shader);
+    field_view.drawScene(context, state.field_state, package, res.atlas, res.scenery orelse res.atlas, collision, camera, extras[0..extra_count], hero, hero_visible, wheel_layer, res.wheel_shadow_shader);
+    if (state.s2_vm) |*vm| if (vm.active_dialogue) |dlg| {
+        context.window(12, 270, 488, 134);
+        const text_x: i32 = if (dlg.portrait != null) 98 else 24;
+        if (dlg.portrait) |rect| {
+            rl.drawRectangle(20, 280, rect.w + 4, rect.h + 4, .{ .r = 12, .g = 16, .b = 32, .a = 255 });
+            rl.drawRectangleLines(20, 280, rect.w + 4, rect.h + 4, .gold);
+            rl.drawTextureRec(res.atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = @floatFromInt(rect.w), .height = @floatFromInt(rect.h) }, .{ .x = 22, .y = 282 }, .white);
+        }
+        if (dlg.speaker.len > 0) context.text(dlg.speaker, text_x, 278, 16, .gold);
+        const shown = dlg.text[0..dlg.revealedLength(state.field_state.scene_ticks)];
+        context.text(shown, text_x, 302, field.dialogueTextSize(dlg.text), .ray_white);
+        context.text("Z/Enter: continue    X: cancel", 268, 380, 10, .light_gray);
+    };
     if (res.scripted_dialogue) |list| drawDialogue(list, res.atlas, res.field_font, 8.0 / 5.0, 24.0);
     if (state.field_event) |active| if (active.session.fadeOverlay()) |fade| {
         // Subtract the overlay from the field colour and keep the canvas alpha.

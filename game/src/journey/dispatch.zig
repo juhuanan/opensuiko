@@ -107,6 +107,31 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
 
 fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: battle.Input) !pause.Effect {
     try events_host.initializeRoomVisit(state);
+    if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null) {
+        if (state.s2_vm) |*vm| {
+            vm.tick(.{
+                .hero_x = state.field_state.x,
+                .hero_y = state.field_state.y,
+                .hero_facing = state.field_state.facing,
+                .action = input.field.action,
+                .cancel = input.field.cancel,
+                .scene_ticks = state.field_state.scene_ticks,
+            });
+            if (vm.takeWarp()) |warp| {
+                if (state.package.roomIndex(warp.room_id)) |dest_idx| {
+                    state.field_state.enterRoom(dest_idx, .{ .x = warp.x, .y = warp.y });
+                    if (warp.facing) |facing| state.field_state.facing = facing;
+                    try exploration.onRoomChange(state, false);
+                    return .none;
+                }
+            }
+            if (vm.active_dialogue != null or vm.controls_locked) {
+                state.field_state.scene_ticks +%= 1;
+                state.elapsed_ticks +|= 1;
+                return .none;
+            }
+        }
+    }
     const consumed_action = try events_host.admitRoomEvent(state, input.field, .all);
     const owner = state.field_event orelse {
         if (exploration.handleReadyFieldEncounter(state)) return .none;

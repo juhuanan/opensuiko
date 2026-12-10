@@ -1,0 +1,966 @@
+//! Pure-Zig Suikoden II Event VM & Predicate Runtime (`suikoden2-events/1`).
+//!
+//! Hardware-verified against `SLUS_009.58`:
+//! - Event trigger & 41-opcode predicate evaluator: `0x8009C9DC..0x8009DB64`
+//!   (jump table at `0x8006BAC0`, terminated by `0xFF`).
+//! - 35-fiber Event VM pump loop: `0x8009DB98..0x8009DE10`
+//!   (135-slot dispatch table at `0x800ECBB0`, `0x00..0x86`, terminated by `0xFF 0xFE`).
+//! - Persistent flag banks:
+//!     * `story[256]`         (`save + 0x9ED7`: `pred 0x03/0x04`, `op 0x09/0x0A/0x35`)
+//!     * `event_flags[256]`   (`save + 0x9FDF`: `op 0x61/0x62`)
+//!     * `area_flags[256]`    (`save + 0x9E90`: `op 0x7C/0x7D`)
+//!     * `recruit_flags[128]` (`save + 0x98FE`: `op 0x83/0x84`)
+//!     * `temp_flags[256]`    (`glob + 0x12B0`: `op 0x63/0x64/0x7F`)
+//!     * `local_flags: u8`    (`field + 0x04`:  `pred 0x06/0x07`, `op 0x24/0x25/0x36`)
+//!     * `aux_flags: u8`      (`save + 0x9FD6`: `op 0x4F/0x50/0x51`)
+//!
+//! Zero raylib/platform imports so it runs identically in headless tests and
+//! inside `suikoden-journey`.
+
+const std = @import("std");
+const field = @import("field");
+const validation = @import("validation");
+const zon_load = @import("zon_load");
+
+pub const schema_id = "suikoden2-events/1";
+pub const max_bytes = 32 * 1024 * 1024;
+pub const max_fibers: usize = 35;
+pub const max_actors: usize = 64;
+
+pub const AreaEntry = struct {
+    region: u8,
+    area: u8,
+    area_id: []const u8,
+    default_room: u8 = 0,
+    default_x: u16 = 0,
+    default_y: u16 = 0,
+    bgm_id: u16 = 0,
+};
+
+pub const ActorInit = struct {
+    slot: u8,
+    char_id: u16,
+    name: []const u8,
+    x: i32,
+    y: i32,
+    facing: field.Direction = .down,
+    visible: bool = false,
+    sprite: ?field.Frame = null,
+    portrait: ?field.Rect = null,
+};
+
+pub const EventEntry = struct {
+    trigger_mask: u8,
+    predicate_hex: []const u8,
+    script_hex: []const u8,
+};
+
+pub const RoomEvents = struct {
+    room_id: []const u8,
+    area_id: []const u8,
+    region: u8,
+    area: u8,
+    scene_index: u8,
+    /// When a multi-part PS1 room (e.g. VA01 Room 1's 3 side-by-side tents) is
+    /// cropped into standalone OpenSuiko rooms, `crop_x` shifts half-cell coords
+    /// cleanly between room-local and original PS1 coordinates.
+    crop_x: i32 = 0,
+    crop_w: i32 = 0,
+    dialogues: []const []const u8 = &.{},
+    dialogue_banks: []const []const []const u8 = &.{},
+    actors: []const ActorInit,
+    events: []const EventEntry,
+};
+
+pub const Packet = struct {
+    schema: []const u8,
+    areas: []const AreaEntry = &.{},
+    rooms: []const RoomEvents,
+
+    pub fn validate(self: Packet) !void {
+        if (!std.mem.eql(u8, self.schema, schema_id)) return error.UnsupportedS2EventsSchema;
+        if (self.rooms.len == 0 or self.rooms.len > 1024) return error.InvalidS2Events;
+        for (self.rooms) |room| {
+            if (!validation.isPrintableUtf8(room.room_id, 64)) return error.InvalidS2Events;
+            if (!validation.isPrintableUtf8(room.area_id, 32)) return error.InvalidS2Events;
+            for (room.events) |ev| {
+                if ((ev.predicate_hex.len & 1) != 0 or (ev.script_hex.len & 1) != 0) return error.InvalidS2Events;
+            }
+        }
+    }
+
+    pub fn findRoom(self: *const Packet, room_id: []const u8) ?*const RoomEvents {
+        for (self.rooms) |*room| {
+            if (std.mem.eql(u8, room.room_id, room_id)) return room;
+        }
+        return null;
+    }
+
+    pub fn findSceneTarget(self: *const Packet, region: u8, area: u8, scene_index: u8, hx_px: i32) ?*const RoomEvents {
+        var fallback: ?*const RoomEvents = null;
+        for (self.rooms) |*room| {
+            if (room.region == region and room.area == area and room.scene_index == scene_index) {
+                if (room.crop_w > 0) {
+                    if (hx_px >= room.crop_x and hx_px < room.crop_x + room.crop_w) return room;
+                } else {
+                    return room;
+                }
+                if (fallback == null) fallback = room;
+            }
+        }
+        return fallback;
+    }
+
+    pub fn validateAtlas(self: *const Packet, width: i32, height: i32) !void {
+        for (self.rooms) |room| {
+            for (room.actors) |actor| {
+                if (actor.sprite) |frame| try validRect(frame.rect, width, height);
+                if (actor.portrait) |rect| try validRect(rect, width, height);
+            }
+        }
+    }
+};
+
+fn validRect(rect: field.Rect, width: i32, height: i32) !void {
+    if (rect.x < 0 or rect.y < 0 or rect.w <= 0 or rect.h <= 0 or rect.w > width or rect.h > height or rect.x > width - rect.w or rect.y > height - rect.h) {
+        return error.InvalidRectangle;
+    }
+}
+
+pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Packet) {
+    if (bytes.len > max_bytes) return error.S2EventsTooLarge;
+    const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{});
+    errdefer parsed.deinit();
+    try parsed.value.validate();
+    return parsed;
+}
+
+pub const LiveActor = struct {
+    present: bool = false,
+    visible: bool = false,
+    slot: u8 = 0,
+    char_id: u16 = 0,
+    name: []const u8 = "",
+    x: i32 = 0,
+    y: i32 = 0,
+    facing: field.Direction = .down,
+    sprite: ?field.Frame = null,
+    portrait: ?field.Rect = null,
+};
+
+pub const LiveDialogue = struct {
+    speaker: []const u8,
+    text: []const u8,
+    portrait: ?field.Rect = null,
+    opened_tick: u32 = 0,
+    reveal_complete: bool = false,
+    owner_fiber: u8 = 0,
+
+    pub fn revealedLength(self: LiveDialogue, now: u32) usize {
+        if (self.reveal_complete) return self.text.len;
+        const elapsed = now -| self.opened_tick;
+        return @min(self.text.len, @as(usize, elapsed) * 2 + 1);
+    }
+};
+
+pub const WarpRequest = struct {
+    room_id: []const u8,
+    x: i32,
+    y: i32,
+    facing: ?field.Direction = null,
+};
+
+pub const Fiber = struct {
+    active: bool = false,
+    event_index: u16 = 0,
+    trigger_mask: u8 = 0,
+    fast_mode: bool = false,
+    wait_ticks: u8 = 0,
+    fork_remaining: u8 = 0,
+    talking_actor: u8 = 0xFF,
+    pc: usize = 0,
+    script_hex: []const u8 = "",
+
+    pub fn byteLen(self: Fiber) usize {
+        return self.script_hex.len / 2;
+    }
+
+    pub fn peekByte(self: Fiber, idx: usize) ?u8 {
+        if (idx * 2 + 2 > self.script_hex.len) return null;
+        return hexByteAt(self.script_hex, idx);
+    }
+};
+
+pub const TickInput = struct {
+    hero_x: i32,
+    hero_y: i32,
+    hero_facing: field.Direction,
+    action: bool = false,
+    cancel: bool = false,
+    scene_ticks: u32 = 0,
+};
+
+/// Returns the operand byte count (excluding the predicate opcode itself) for
+/// each of the 41 hardware predicate opcodes (`SLUS_009.58 @ 0x8006BAC0`),
+/// verified with 0 errors across all 233 disc areas.
+pub fn predicateOperandLen(op: u8) usize {
+    return switch (op) {
+        0x00 => 0,
+        0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x13, 0x14, 0x15, 0x16, 0x19 => 1,
+        0x01, 0x02, 0x03, 0x04, 0x10, 0x12, 0x17, 0x18, 0x1B, 0x1C, 0x1D, 0x1E, 0x21, 0x22, 0x23, 0x26, 0x28 => 2,
+        0x0E, 0x0F, 0x24 => 3,
+        0x1F, 0x20, 0x27 => 4,
+        0x1A, 0x25 => 5,
+        else => 0,
+    };
+}
+
+fn dirToPsx(dir: field.Direction) u8 {
+    return switch (dir) {
+        .down => 0,
+        .up => 1,
+        .left => 2,
+        .right => 3,
+    };
+}
+
+fn psxToDir(code: u8) field.Direction {
+    return switch (code & 3) {
+        0 => .down,
+        1 => .up,
+        2 => .left,
+        else => .right,
+    };
+}
+
+fn hexNibble(c: u8) u8 {
+    return switch (c) {
+        '0'...'9' => c - '0',
+        'a'...'f' => c - 'a' + 10,
+        'A'...'F' => c - 'A' + 10,
+        else => 0,
+    };
+}
+
+fn hexByteAt(hex: []const u8, byte_idx: usize) u8 {
+    return (hexNibble(hex[byte_idx * 2]) << 4) | hexNibble(hex[byte_idx * 2 + 1]);
+}
+
+fn decodeHexBuf(hex: []const u8, out: []u8) usize {
+    const n = @min(hex.len / 2, out.len);
+    for (0..n) |i| {
+        out[i] = hexByteAt(hex, i);
+    }
+    return n;
+}
+
+pub const State = struct {
+    packet: *const Packet,
+    current_room: ?*const RoomEvents = null,
+    story: [256]u8 = @splat(0),
+    event_flags: [256]u8 = @splat(0),
+    area_flags: [256]u8 = @splat(0),
+    recruit_flags: [128]u8 = @splat(0),
+    temp_flags: [256]u8 = @splat(0),
+    local_flags: u8 = 0,
+    aux_flags: u8 = 0,
+    controls_locked: bool = false,
+    actors: [max_actors]LiveActor = @splat(.{}),
+    fibers: [max_fibers]Fiber = @splat(.{}),
+    active_dialogue: ?LiveDialogue = null,
+    pending_warp: ?WarpRequest = null,
+    pending_battle: ?u16 = null,
+
+    pub fn init(packet: *const Packet) State {
+        return .{ .packet = packet };
+    }
+
+    pub fn enterRoom(self: *State, room_id: []const u8) void {
+        self.local_flags = 0;
+        self.controls_locked = false;
+        self.active_dialogue = null;
+        self.pending_warp = null;
+        self.fibers = @splat(.{});
+        self.actors = @splat(.{});
+        self.current_room = self.packet.findRoom(room_id);
+        const room = self.current_room orelse return;
+        for (room.actors) |init_actor| {
+            if (init_actor.slot >= max_actors) continue;
+            self.actors[init_actor.slot] = .{
+                .present = true,
+                .visible = init_actor.visible,
+                .slot = init_actor.slot,
+                .char_id = init_actor.char_id,
+                .name = init_actor.name,
+                .x = init_actor.x,
+                .y = init_actor.y,
+                .facing = init_actor.facing,
+                .sprite = init_actor.sprite,
+                .portrait = init_actor.portrait,
+            };
+        }
+        // Run room-init trigger pass (`trigger_mask & 0x02`, matching `0x80093490(s1, 2)`).
+        self.scanTriggers(0x02, .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down });
+        self.pumpFibers(0x02, .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down });
+    }
+
+    pub fn tick(self: *State, input: TickInput) void {
+        if (self.current_room == null) return;
+
+        // 1. Handle active VM dialogue confirmation.
+        if (self.active_dialogue) |*dlg| {
+            if (input.action or input.cancel) {
+                if (!dlg.reveal_complete and dlg.revealedLength(input.scene_ticks) < dlg.text.len and !input.cancel) {
+                    dlg.reveal_complete = true;
+                } else {
+                    const owner = dlg.owner_fiber;
+                    self.active_dialogue = null;
+                    // Match `0x8009DD50`: if the owning fiber now sits on `0xFF 0xFE`, terminate it immediately.
+                    if (owner < max_fibers) {
+                        var f = &self.fibers[owner];
+                        if (f.active and f.peekByte(f.pc) == 0xFF and f.peekByte(f.pc + 1) == 0xFE) {
+                            f.pc += 2;
+                            f.active = false;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // 2. Scan active room triggers (`0x01` normal/step/talk + `0x80` parallel).
+        self.scanTriggers(0x01, input);
+        self.scanTriggers(0x80, input);
+
+        // 3. Pump active fibers (`0x01 | 0x80`).
+        self.pumpFibers(0x81, input);
+    }
+
+    pub fn takeWarp(self: *State) ?WarpRequest {
+        const w = self.pending_warp;
+        self.pending_warp = null;
+        return w;
+    }
+
+    fn evalPredicate(self: *const State, room: *const RoomEvents, pred: []const u8, input: TickInput, out_talker: *u8) bool {
+        out_talker.* = 0xFF;
+        const psx_hx: i32 = @divFloor(input.hero_x + room.crop_x, 8);
+        const psx_hy: i32 = @divFloor(input.hero_y, 8);
+        const psx_dir: u8 = dirToPsx(input.hero_facing);
+
+        var pos: usize = 0;
+        while (pos < pred.len) {
+            const op = pred[pos];
+            if (op == 0xFF) return true;
+            const n_args = predicateOperandLen(op);
+            if (pos + 1 + n_args > pred.len) return false;
+            const args = pred[pos + 1 .. pos + 1 + n_args];
+            pos += 1 + n_args;
+
+            switch (op) {
+                0x00 => {},
+                0x01 => { // Hero X half-cell in [lo, hi]
+                    if (psx_hx < args[0] or psx_hx > args[1]) return false;
+                },
+                0x02 => { // Hero Y half-cell in [lo, hi]
+                    if (psx_hy < args[0] or psx_hy > args[1]) return false;
+                },
+                0x03 => { // story[idx] & mask != 0
+                    if ((self.story[args[0]] & args[1]) == 0) return false;
+                },
+                0x04 => { // story[idx] & mask == 0
+                    if ((self.story[args[0]] & args[1]) != 0) return false;
+                },
+                0x05 => { // Hero confirms facing actor slot
+                    if (!input.action) return false;
+                    const slot = args[0];
+                    if (slot >= max_actors) return false;
+                    const actor = self.actors[slot];
+                    if (!actor.present or !actor.visible) return false;
+                    const ax = actor.x - room.crop_x;
+                    const ay = actor.y;
+                    const dx: i32 = switch (input.hero_facing) {
+                        .left => -16,
+                        .right => 16,
+                        else => 0,
+                    };
+                    const dy: i32 = switch (input.hero_facing) {
+                        .up => -16,
+                        .down => 16,
+                        else => 0,
+                    };
+                    if (@abs((input.hero_x + dx) - ax) > 16 or @abs((input.hero_y + dy) - ay) > 16) return false;
+                    out_talker.* = slot;
+                },
+                0x06 => { // local_flags & mask != 0
+                    if ((self.local_flags & args[0]) == 0) return false;
+                },
+                0x07 => { // local_flags & mask == 0
+                    if ((self.local_flags & args[0]) != 0) return false;
+                },
+                0x09 => { // Hero facing direction
+                    if (psx_dir != args[0]) return false;
+                },
+                0x0A => { // Hero X >= val
+                    if (psx_hx < args[0]) return false;
+                },
+                0x0B => { // Hero Y >= val
+                    if (psx_hy < args[0]) return false;
+                },
+                0x0C => { // Hero X <= val
+                    if (psx_hx > args[0]) return false;
+                },
+                0x0D => { // Hero Y <= val
+                    if (psx_hy > args[0]) return false;
+                },
+                0x13 => { // aux_flags & mask != 0
+                    if ((self.aux_flags & args[0]) == 0) return false;
+                },
+                0x14 => { // aux_flags & mask == 0
+                    if ((self.aux_flags & args[0]) != 0) return false;
+                },
+                0x1B => { // event_flags[idx] & mask != 0 (`save + 0x9FDF`)
+                    if ((self.event_flags[args[0]] & args[1]) == 0) return false;
+                },
+                0x1C => { // event_flags[idx] & mask == 0
+                    if ((self.event_flags[args[0]] & args[1]) != 0) return false;
+                },
+                0x1D => { // temp_flags[idx] & mask != 0 (`glob + 0x12B0`)
+                    if ((self.temp_flags[args[0]] & args[1]) == 0) return false;
+                },
+                0x1E => { // temp_flags[idx] & mask == 0
+                    if ((self.temp_flags[args[0]] & args[1]) != 0) return false;
+                },
+                0x22 => { // recruit_flags[idx] & mask != 0 (`save + 0x98FE`)
+                    if (args[0] >= self.recruit_flags.len or (self.recruit_flags[args[0]] & args[1]) == 0) return false;
+                },
+                0x23 => { // recruit_flags[idx] & mask == 0
+                    if (args[0] < self.recruit_flags.len and (self.recruit_flags[args[0]] & args[1]) != 0) return false;
+                },
+                else => return false,
+            }
+        }
+        return true;
+    }
+
+    fn scanTriggers(self: *State, mask: u8, input: TickInput) void {
+        const room = self.current_room orelse return;
+        var pred_buf: [256]u8 = undefined;
+        for (room.events, 0..) |ev, ev_idx| {
+            if ((ev.trigger_mask & mask) == 0) continue;
+            // Skip if already running in any fiber slot.
+            var already_running = false;
+            var free_slot: ?usize = null;
+            for (self.fibers, 0..) |fiber, fi| {
+                if (fiber.active) {
+                    if (fiber.event_index == ev_idx) {
+                        already_running = true;
+                        break;
+                    }
+                    // Exclusive normal event (`trigger_mask == 1`) blocks other normal events (`0x8009CAA4`).
+                    if (ev.trigger_mask == 1 and fiber.trigger_mask == 1) {
+                        already_running = true;
+                        break;
+                    }
+                } else if (free_slot == null) {
+                    free_slot = fi;
+                }
+            }
+            if (already_running or free_slot == null) continue;
+
+            const plen = decodeHexBuf(ev.predicate_hex, &pred_buf);
+            var talker: u8 = 0xFF;
+            if (!self.evalPredicate(room, pred_buf[0..plen], input, &talker)) continue;
+
+            const slot_idx = free_slot.?;
+            self.fibers[slot_idx] = .{
+                .active = true,
+                .event_index = @intCast(ev_idx),
+                .trigger_mask = ev.trigger_mask,
+                .talking_actor = talker,
+                .script_hex = ev.script_hex,
+            };
+        }
+    }
+
+    fn pumpFibers(self: *State, mask: u8, input: TickInput) void {
+        const room = self.current_room orelse return;
+        for (0..max_fibers) |fi| {
+            var safety: usize = 0;
+            while (safety < 256) : (safety += 1) {
+                var f = &self.fibers[fi];
+                if (!f.active or (f.trigger_mask & mask) == 0) break;
+                if (self.active_dialogue != null or self.pending_warp != null) return;
+                if (f.wait_ticks > 0) {
+                    f.wait_ticks -= 1;
+                    break;
+                }
+                const next_byte = f.peekByte(f.pc) orelse {
+                    f.active = false;
+                    break;
+                };
+                if (next_byte == 0xFF) {
+                    if (f.peekByte(f.pc + 1) == 0xFE) {
+                        f.pc += 2;
+                        if (f.fork_remaining > 0) {
+                            f.fork_remaining -= 1;
+                            continue;
+                        }
+                        f.active = false;
+                        break;
+                    }
+                    f.pc += 1;
+                    continue;
+                }
+                const keep_running = self.execOpcode(room, @intCast(fi), input);
+                // Match `0x8009DD50..0x8009DD88`: check for `0xFF 0xFE` immediately after each opcode
+                // (unless dialogue opened and owns this fiber until dismissed).
+                if (f.active and self.active_dialogue == null and f.peekByte(f.pc) == 0xFF) {
+                    if (f.peekByte(f.pc + 1) == 0xFE) {
+                        f.pc += 2;
+                        if (f.fork_remaining > 0) {
+                            f.fork_remaining -= 1;
+                        } else {
+                            f.active = false;
+                            break;
+                        }
+                    } else {
+                        f.pc += 1;
+                    }
+                }
+                if (!f.active or !keep_running or !f.fast_mode) break;
+            }
+        }
+        // Softlock guard: if controls were locked by an exclusive script fiber (`trigger_mask == 1`)
+        // and no exclusive fiber remains active, release controls cleanly.
+        if (self.controls_locked and self.active_dialogue == null) {
+            var any_exclusive = false;
+            for (self.fibers) |fiber| {
+                if (fiber.active and fiber.trigger_mask == 1) {
+                    any_exclusive = true;
+                    break;
+                }
+            }
+            if (!any_exclusive) self.controls_locked = false;
+        }
+    }
+
+    fn readByte(f: *Fiber) ?u8 {
+        const b = f.peekByte(f.pc) orelse {
+            f.active = false;
+            return null;
+        };
+        f.pc += 1;
+        return b;
+    }
+
+    fn openDialogue(self: *State, room: *const RoomEvents, fiber_idx: u8, actor_slot: u8, bank: u8, idx: u8, now: u32) void {
+        const text: []const u8 = blk: {
+            if (bank < room.dialogue_banks.len and idx < room.dialogue_banks[bank].len) {
+                break :blk room.dialogue_banks[bank][idx];
+            }
+            const flat_id: usize = (@as(usize, bank) << 8) | idx;
+            if (flat_id < room.dialogues.len) break :blk room.dialogues[flat_id];
+            if (idx < room.dialogues.len) break :blk room.dialogues[idx];
+            return;
+        };
+        if (text.len == 0) return;
+        var speaker: []const u8 = "";
+        var portrait: ?field.Rect = null;
+        if (actor_slot < max_actors and self.actors[actor_slot].present) {
+            speaker = self.actors[actor_slot].name;
+            portrait = self.actors[actor_slot].portrait;
+        }
+        self.active_dialogue = .{
+            .speaker = speaker,
+            .text = text,
+            .portrait = portrait,
+            .opened_tick = now,
+            .owner_fiber = fiber_idx,
+        };
+    }
+
+    fn execOpcode(self: *State, room: *const RoomEvents, fiber_idx: u8, input: TickInput) bool {
+        var f = &self.fibers[fiber_idx];
+        const op = readByte(f) orelse return false;
+        switch (op) {
+            0x00 => { // Show actor
+                const slot = readByte(f) orelse return false;
+                if (slot < max_actors and self.actors[slot].present) self.actors[slot].visible = true;
+            },
+            0x01 => { // Hide actor
+                const slot = readByte(f) orelse return false;
+                if (slot < max_actors) self.actors[slot].visible = false;
+            },
+            0x02 => { // Place actor (slot, hx, hy)
+                const slot = readByte(f) orelse return false;
+                const hx = readByte(f) orelse return false;
+                const hy = readByte(f) orelse return false;
+                if (slot < max_actors and self.actors[slot].present) {
+                    self.actors[slot].x = @as(i32, hx) * 8;
+                    self.actors[slot].y = @as(i32, hy) * 8;
+                }
+            },
+            0x03 => { // Set actor facing (slot, dir)
+                const slot = readByte(f) orelse return false;
+                const dir = readByte(f) orelse return false;
+                if (slot < max_actors and self.actors[slot].present) {
+                    self.actors[slot].facing = psxToDir(dir);
+                }
+            },
+            0x05 => { // Actor movement path (`slot`, step pairs until `0x1E` terminator)
+                const slot = readByte(f) orelse return false;
+                var steps: usize = 0;
+                while (steps < 64) : (steps += 1) {
+                    const b = readByte(f) orelse return false;
+                    if (b == 0x1E) break;
+                    const amt = readByte(f) orelse return false;
+                    if (slot < max_actors and self.actors[slot].present) {
+                        const dist: i32 = @as(i32, amt) * 8;
+                        switch (b) {
+                            0x00 => {
+                                self.actors[slot].y += dist;
+                                self.actors[slot].facing = .down;
+                            },
+                            0x01 => {
+                                self.actors[slot].y -= dist;
+                                self.actors[slot].facing = .up;
+                            },
+                            0x02 => {
+                                self.actors[slot].x -= dist;
+                                self.actors[slot].facing = .left;
+                            },
+                            0x03 => {
+                                self.actors[slot].x += dist;
+                                self.actors[slot].facing = .right;
+                            },
+                            else => {},
+                        }
+                    }
+                }
+            },
+            0x07 => { // Set transition param
+                _ = readByte(f) orelse return false;
+            },
+            0x08 => {}, // NOP
+            0x09 => { // Story flag OR
+                const idx = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                self.story[idx] |= mask;
+            },
+            0x0A => { // Story flag CLEAR
+                const idx = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                if (mask == 0xFE) self.story[idx] = 0 else self.story[idx] &= ~mask;
+            },
+            0x0B => { // Screen fade (mode, p1, p2)
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+            },
+            0x0C => { // Same-area Room Warp (scene_idx, hx, hy)
+                const target_scene = readByte(f) orelse return false;
+                const hx = readByte(f) orelse return false;
+                const hy = readByte(f) orelse return false;
+                const px: i32 = @as(i32, hx) * 8;
+                const py: i32 = @as(i32, hy) * 8;
+                if (self.packet.findSceneTarget(room.region, room.area, target_scene, px)) |dest| {
+                    self.pending_warp = .{
+                        .room_id = dest.room_id,
+                        .x = px - dest.crop_x,
+                        .y = py,
+                    };
+                    f.active = false;
+                    return false;
+                }
+            },
+            0x0D, 0x23 => { // Cross-area Warp (mode, region, area, room, hx, hy)
+                const mode = readByte(f) orelse return false;
+                if (mode == 5) {
+                    const region = readByte(f) orelse return false;
+                    const area = readByte(f) orelse return false;
+                    const scene = readByte(f) orelse return false;
+                    const hx = readByte(f) orelse return false;
+                    const hy = readByte(f) orelse return false;
+                    const px: i32 = @as(i32, hx) * 8;
+                    const py: i32 = @as(i32, hy) * 8;
+                    if (self.packet.findSceneTarget(region, area, scene, px)) |dest| {
+                        self.pending_warp = .{
+                            .room_id = dest.room_id,
+                            .x = px - dest.crop_x,
+                            .y = py,
+                        };
+                        f.active = false;
+                        return false;
+                    }
+                }
+            },
+            0x12 => { // Wait for button confirm
+                if (!input.action) {
+                    f.pc -= 1;
+                    return false;
+                }
+            },
+            0x14 => { // Open dialogue box (mode, x, y)
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+            },
+            0x15 => {}, // Close dialogue box
+            0x16 => { // Set dialogue param
+                _ = readByte(f) orelse return false;
+            },
+            0x17 => { // Talker speaks dialogue (bank, idx)
+                const bank = readByte(f) orelse return false;
+                const idx = readByte(f) orelse return false;
+                self.openDialogue(room, fiber_idx, f.talking_actor, bank, idx, input.scene_ticks);
+                return false;
+            },
+            0x18 => { // Actor speaks dialogue (slot, bank, idx)
+                const slot = readByte(f) orelse return false;
+                const bank = readByte(f) orelse return false;
+                const idx = readByte(f) orelse return false;
+                self.openDialogue(room, fiber_idx, slot, bank, idx, input.scene_ticks);
+                return false;
+            },
+            0x19 => { // Actor speaks dialogue with explicit char_id (slot, cid, bank, idx)
+                const slot = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                const bank = readByte(f) orelse return false;
+                const idx = readByte(f) orelse return false;
+                self.openDialogue(room, fiber_idx, slot, bank, idx, input.scene_ticks);
+                return false;
+            },
+            0x1A => { // Narration dialogue (bank, idx)
+                const bank = readByte(f) orelse return false;
+                const idx = readByte(f) orelse return false;
+                self.openDialogue(room, fiber_idx, 0xFF, bank, idx, input.scene_ticks);
+                return false;
+            },
+            0x24 => { // Local room flag OR
+                const mask = readByte(f) orelse return false;
+                self.local_flags |= mask;
+            },
+            0x25 => { // Local room flag CLEAR
+                const mask = readByte(f) orelse return false;
+                if (mask == 0xFE) self.local_flags = 0 else self.local_flags &= ~mask;
+            },
+            0x28 => { // Dialogue choice menu (`slot`, `count`, `count` pairs of `(bank, idx)` + default)
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                const n = readByte(f) orelse return false;
+                for (0..@as(usize, n) * 2) |_| _ = readByte(f) orelse return false;
+            },
+            0x29 => { // Branch jump table (`count`, `count` branch IDs, `0xFF`, then branch 0 ID byte)
+                const n = readByte(f) orelse return false;
+                for (0..n) |_| _ = readByte(f) orelse return false;
+                if (f.peekByte(f.pc) == 0xFF) _ = readByte(f);
+                // Enter branch 0 cleanly (skip branch-0 marker byte `0x00`).
+                _ = readByte(f) orelse return false;
+            },
+            0x2C, 0x2D => {}, // Camera follow lock/unlock
+            0x2E => f.fast_mode = true,
+            0x2F => f.fast_mode = false,
+            0x31 => { // Fork N parallel sub-fibers (`N` sub-scripts terminated by `0xFF 0xFE`, joined by `0x32`)
+                const n = readByte(f) orelse return false;
+                f.fork_remaining = n;
+            },
+            0x32 => {}, // Join parallel sub-fibers
+            0x35 => { // Wait story flag (eq, idx, mask)
+                const eq = readByte(f) orelse return false;
+                const idx = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                const set = (self.story[idx] & mask) != 0;
+                if ((eq == 1 and !set) or (eq != 1 and set)) {
+                    f.pc -= 4;
+                    return false;
+                }
+            },
+            0x36 => { // Wait local flag (eq, mask)
+                const eq = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                const set = (self.local_flags & mask) != 0;
+                if ((eq == 1 and !set) or (eq != 1 and set)) {
+                    f.pc -= 3;
+                    return false;
+                }
+            },
+            0x39 => self.controls_locked = true,
+            0x3A => self.controls_locked = false,
+            0x44 => { // Set actor tint/color (slot, mode, r, g, b)
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+            },
+            0x45 => { // Sound / BGM cue (1 byte)
+                _ = readByte(f) orelse return false;
+            },
+            0x49 => { // Wait ticks
+                const ticks = readByte(f) orelse return false;
+                f.wait_ticks = ticks;
+                return false;
+            },
+            0x4F => { // Aux flag OR
+                const mask = readByte(f) orelse return false;
+                self.aux_flags |= mask;
+            },
+            0x50 => { // Aux flag CLEAR
+                const mask = readByte(f) orelse return false;
+                if (mask == 0xFE) self.aux_flags = 0 else self.aux_flags &= ~mask;
+            },
+            0x48 => { // Actor emote bubble (mode=0: slot; mode!=0: slot, emote_id)
+                const mode = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                if (mode != 0) _ = readByte(f) orelse return false;
+            },
+            0x59 => { // Actor animation/pose (slot, mode[, val if mode != 5])
+                _ = readByte(f) orelse return false;
+                const mode = readByte(f) orelse return false;
+                if (mode != 5) _ = readByte(f) orelse return false;
+            },
+            0x61 => { // Chest/event flag OR
+                const idx = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                self.event_flags[idx] |= mask;
+            },
+            0x62 => { // Chest/event flag CLEAR
+                const idx = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                self.event_flags[idx] &= ~mask;
+            },
+            0x63 => { // Temp flag OR
+                const idx = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                self.temp_flags[idx] |= mask;
+            },
+            0x64 => { // Temp flag CLEAR
+                const idx = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                self.temp_flags[idx] &= ~mask;
+            },
+            0x65 => { // Screen/BGM control (2 bytes)
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+            },
+            0x68 => { // Actor layer/priority (3 bytes: mode, slot, val)
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+            },
+            0x54, 0x73 => { // Actor/camera auxiliary param (2 bytes)
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+            },
+            0x1F => { // Camera scroll target (3 bytes)
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+            },
+            0x70 => { // Screen/effect wave param (8 bytes)
+                for (0..8) |_| _ = readByte(f) orelse return false;
+            },
+            0x7C => { // Area flag OR
+                const idx = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                self.area_flags[idx] |= mask;
+            },
+            0x7D => { // Area flag CLEAR
+                const idx = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                self.area_flags[idx] &= ~mask;
+            },
+            0x83 => { // Recruit flag OR
+                const idx = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                if (idx < self.recruit_flags.len) self.recruit_flags[idx] |= mask;
+            },
+            0x84 => { // Recruit flag CLEAR
+                const idx = readByte(f) orelse return false;
+                const mask = readByte(f) orelse return false;
+                if (idx < self.recruit_flags.len) self.recruit_flags[idx] &= ~mask;
+            },
+            else => {
+                // Unknown or area-specific auxiliary opcode: terminate this fiber cleanly
+                // rather than desyncing or stalling the frame loop.
+                f.active = false;
+                return false;
+            },
+        }
+        return true;
+    }
+};
+
+test "S2 Event VM executes real VA01 tent doorway warp, story flags, actor placement, and dialogue" {
+    const packet = Packet{
+        .schema = schema_id,
+        .rooms = &.{
+            .{
+                .room_id = "va01_room_0",
+                .area_id = "VA01",
+                .region = 0,
+                .area = 0,
+                .scene_index = 0,
+                .dialogues = &.{ "Good morning, Riou.", "Surprise attack!" },
+                .actors = &.{.{
+                    .slot = 8,
+                    .char_id = 80,
+                    .name = "Jowy",
+                    .x = 128,
+                    .y = 128,
+                    .visible = false,
+                }},
+                .events = &.{
+                    // trig=0x02 room-init: fast-mode ON, place slot 8 at (47,85), show slot 8, fast-mode OFF!
+                    .{ .trigger_mask = 0x02, .predicate_hex = "00ff", .script_hex = "2e02082f5500082ffffe" },
+                    // trig=0x01 real VA01 Scene 0 ev[12]: step into lower-left tent doorway (hx=44, hy=82..83, facing UP) -> warp to room 1 (19, 29)!
+                    .{ .trigger_mask = 0x01, .predicate_hex = "012c2c0252530901ff", .script_hex = "0900010c01131dfffe" },
+                    // trig=0x01 talk to actor slot 8 -> actor 8 speaks dialogue 0x0001!
+                    .{ .trigger_mask = 0x01, .predicate_hex = "0508ff", .script_hex = "18080001fffe" },
+                },
+            },
+            .{
+                .room_id = "va01_room_1",
+                .area_id = "VA01",
+                .region = 0,
+                .area = 0,
+                .scene_index = 1,
+                .crop_x = 0,
+                .crop_w = 320,
+                .dialogues = &.{},
+                .actors = &.{},
+                .events = &.{},
+            },
+        },
+    };
+    try packet.validate();
+
+    var vm = State.init(&packet);
+    vm.enterRoom("va01_room_0");
+    // Room-init script automatically placed and showed Jowy (slot 8) at (47*8=376, 85*8=680)!
+    try std.testing.expect(vm.actors[8].visible);
+    try std.testing.expectEqual(@as(i32, 376), vm.actors[8].x);
+    try std.testing.expectEqual(@as(i32, 680), vm.actors[8].y);
+
+    // Talk to Jowy from (360, 680) facing right -> opens dialogue 1!
+    vm.tick(.{ .hero_x = 360, .hero_y = 680, .hero_facing = .right, .action = true, .scene_ticks = 1 });
+    try std.testing.expect(vm.active_dialogue != null);
+    try std.testing.expectEqualStrings("Jowy", vm.active_dialogue.?.speaker);
+    try std.testing.expectEqualStrings("Surprise attack!", vm.active_dialogue.?.text);
+    // Confirm twice (reveal complete -> close).
+    vm.tick(.{ .hero_x = 360, .hero_y = 680, .hero_facing = .right, .action = true, .scene_ticks = 2 });
+    vm.tick(.{ .hero_x = 360, .hero_y = 680, .hero_facing = .right, .action = true, .scene_ticks = 3 });
+    try std.testing.expect(vm.active_dialogue == null);
+
+    // Step into tent doorway (hx=44 -> 352, hy=83 -> 664, facing UP):
+    // Tick 10 executes `0x09 00 01` (sets story[0] |= 1); Tick 11 executes `0x0C 01 13 1D` (warps to va01_room_1).
+    vm.tick(.{ .hero_x = 352, .hero_y = 664, .hero_facing = .up, .scene_ticks = 10 });
+    try std.testing.expectEqual(@as(u8, 1), vm.story[0]);
+    try std.testing.expect(vm.takeWarp() == null);
+    vm.tick(.{ .hero_x = 352, .hero_y = 664, .hero_facing = .up, .scene_ticks = 11 });
+    const warp = vm.takeWarp().?;
+    try std.testing.expectEqualStrings("va01_room_1", warp.room_id);
+    try std.testing.expectEqual(@as(i32, 152), warp.x);
+    try std.testing.expectEqual(@as(i32, 232), warp.y);
+}

@@ -1,6 +1,7 @@
 const std = @import("std");
 const zon_load = @import("zon_load");
 const field = @import("field");
+const s2_event_runtime = @import("s2_event_runtime");
 const battle = @import("battle");
 const journey = @import("journey");
 const journey_battle = @import("journey_battle");
@@ -78,6 +79,7 @@ pub const Bundle = struct {
     spell_scenes: ?*const battle.spell_scene.Packet = null,
     unite_actors: ?*const battle.actor_host.Bundle = null,
     room_battles: ?*BattleRooms = null,
+    s2_events: ?*const s2_event_runtime.Packet = null,
     dice_host: ?*optional_games.Host = null,
     teleport_catalogue: ?*const journey.travel.teleport.catalogue.Loaded = null,
     dice_model: ?*const dice_presentation.Packet = null,
@@ -474,9 +476,16 @@ pub const Bundle = struct {
                     return diagnostic.record(region_path, error.MissingJukeboxPlaylist);
             };
         };
+        const s2_events: ?*const s2_event_runtime.Packet = if (data.value.isSuikoden2()) blk: {
+            const s2_file = (try readOptionalArtifact(content_allocator, io, directory, "s2_events", s2_event_runtime.max_bytes, diagnostic, format)) orelse break :blk null;
+            const parsed = s2_event_runtime.load(content_allocator, s2_file.bytes) catch |err| return diagnostic.record(s2_file.path, err);
+            const ptr = try content_allocator.create(s2_event_runtime.Packet);
+            ptr.* = parsed.value;
+            break :blk ptr;
+        } else null;
         const save_hashes = try content_allocator.create(journey.SaveContentHashes);
         save_hashes.* = .{ .spells = .{ .packet = spell_scenes }, .unites = .{ .packet = unite_actors } };
-        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
+        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
     }
 
     pub fn allocator(self: *const Bundle) std.mem.Allocator {

@@ -43,6 +43,7 @@ pub fn onRoomChange(state: *journey.State, scripted_world_exit: bool) !void {
     if (!std.mem.eql(u8, new_id, "world_a")) state.world_battle_ticks = 0;
     state.enterEncounterRoom();
     try events_host.initializeRoomVisit(state);
+    if (state.s2_vm) |*vm| vm.enterRoom(new_id);
 }
 
 fn usesDerivedRoomExit(state: *const journey.State, room: []const u8) bool {

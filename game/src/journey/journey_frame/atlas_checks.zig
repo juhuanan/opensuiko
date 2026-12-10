@@ -23,6 +23,9 @@ pub fn checkFieldAtlas(allocator: std.mem.Allocator, state: *const boot.Boot) !v
         try rooms.validatePortraitAtlas(image.width, image.height);
         try rooms.validateActorAtlas(image.width, image.height);
     }
+    if (state.bundle.s2_events) |s2_events| {
+        try s2_events.validateAtlas(image.width, image.height);
+    }
 }
 
 pub fn checkDiceAtlas(allocator: std.mem.Allocator, state: *const boot.Boot) !void {

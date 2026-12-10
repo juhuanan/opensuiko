@@ -1,26 +1,25 @@
-//! Suikoden II Event VM (`SLUS_009.58 @ 0x8009DCE0`, dispatch table
-//! `@ 0x800ECBF8`, 117 slots / 115 active handlers) predicate & bytecode decoder,
-//! plus self-contained `VA01` opening-camp candidate room bundle exporter.
+//! Suikoden II Event VM (`SLUS_009.58 @ 0x8009DB98`, true dispatch table
+//! `@ 0x800ECBB0`, 135 slots `0x00..0x86` / 128 active handlers; 41-opcode
+//! predicate jump table `@ 0x8006BAC0`, `0x00..0x28`) predicate & bytecode
+//! decoder, plus `VA01` opening-camp candidate room bundle exporter.
 //!
 //! Verified directly from `SLUS_009.58`:
-//! - Pump loop `0x8009DCE0..0x8009DDC0` terminates on `0xFF 0xFE` and loops
-//!   when slot flag bit `0x40` (`118($s0) & 0x40`) is set.
-//! - Key VA01 opcodes traced at `0x800ECBF8`:
-//!     0x00 (0x8009F860) wait_input_or_busy (0 operands)
-//!     0x02 (0x800A2B20) actor_move_or_place (3 operands: actor, mode/x, y)
-//!     0x03 (0x800A2BA4) actor_sync / facing (0..2 operands)
-//!     0x0B (0x8009FE00) dialogue_or_choice
-//!     0x0C (0x800A01E0) room_transition / dialogue_box
-//!     0x1B (0x8009DEC0) clear_flag_0x2000 (0 operands)
-//!     0x2C (0x800A1B50) sound_or_flag (2 operands)
-//!     0x2E (0x800A7B50) party_sync / batch_begin (0 operands)
-//!     0x2F (0x800A809C) party_limit / batch_end (1 operand)
-//!     0x39 (0x800A15D8) fade_or_camera (0 operands)
-//!     0x44 (0x800A1C94) tint_or_lighting (5 operands: slot, flags, r, g, b)
-//!     0x45 (0x800A1D20) story_bit_set (1 operand)
-//!     0x59 (0x800A2224) actor_anim (2 operands: actor, anim)
-//!     0x65 (0x800A3CA8) flag_or_layer_op (2 operands)
-//!     0x68 (0x800A23D4) mode_flag_set (1 operand)
+//! - Pump loop `0x8009DB98..0x8009DDC0` terminates on `0xFF 0xFE` and loops
+//!   within the same frame when slot flag bit `0x40` (`0x76($s0) & 0x40`) is set.
+//! - Key hardware-verified opcodes at `0x800ECBB0`:
+//!     0x00 (0x800A8900) actor_show (1 operand: slot)
+//!     0x01 (0x800A89A8) actor_hide (1 operand: slot)
+//!     0x02 (0x800A4D40) actor_place (3 operands: slot, hx, hy)
+//!     0x03 (0x800A4EC8) actor_face (2 operands: slot, dir)
+//!     0x09 (0x8009DFB0) story_flag_or (2 operands: idx, mask; `save + 0x9ED7`)
+//!     0x0A (0x8009E000) story_flag_clear (2 operands: idx, mask)
+//!     0x0C (0x8009EAF4) room_warp (3 operands: scene, hx, hy)
+//!     0x0D/0x23 (0x8009F19C) cross_area_warp (mode, region, area, scene, hx, hy)
+//!     0x17..0x1A dialogue (talker / actor / explicit char / narration)
+//!     0x24/0x25 local_flag_or / local_flag_clear (`field + 0x04`)
+//!     0x2E/0x2F fast_mode_on / fast_mode_off (bit 0x40)
+//!     0x39/0x3A controls_lock / controls_unlock
+//!     0x49 (0x8009DEFC) wait_ticks (1 operand)
 
 const std = @import("std");
 const catalog = @import("catalog.zig");

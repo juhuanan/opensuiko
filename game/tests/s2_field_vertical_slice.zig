@@ -364,7 +364,53 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
         confirmDialogue(&journey_state.field_state, pkg);
     }
 
-    // 4. Verify Waterfall Cliff Overlook (VA09) and Genkaku's Dojo / Kyaro Hills (VA05) NPC interactions.
+    // 4. Verify live S2 Event VM packet (`s2_events.zon`) & real VA01 bytecode execution!
+    const s2_events = bundle.s2_events orelse return error.MissingS2Events;
+    try std.testing.expect(s2_events.areas.len >= 200);
+    try std.testing.expectEqual(@as(usize, 8), s2_events.rooms.len);
+    try s2_events.validateAtlas(atlas_dims.w, atlas_dims.h);
+    var vm = journey_state.s2_vm orelse return error.MissingS2Vm;
+    // Enter Highland Camp (`va01_room_0`) and trigger real PS1 `ev[12]` (hx=0x2C, hy=0x52, facing=UP) -> `0x0C 01 13 1D`!
+    vm.enterRoom("va01_room_0");
+    vm.tick(.{ .hero_x = 0x2C * 8, .hero_y = 0x52 * 8, .hero_facing = .up, .scene_ticks = 1 });
+    const tent_warp = vm.takeWarp().?;
+    try std.testing.expectEqualStrings("va01_room_1", tent_warp.room_id);
+    try std.testing.expectEqual(@as(i32, 0x13 * 8), tent_warp.x);
+    try std.testing.expectEqual(@as(i32, 0x1D * 8), tent_warp.y);
+
+    // Verify the REAL Suikoden II opening cutscene (`VA01 Scene 1 ev[10]` + parallel `ev[11..14]`):
+    // tick through the entire 440-byte PS1 opening tent cutscene (Jowy walks in, speaks his opening
+    // dialogue lines with his 64x64 portrait, runs parallel sub-fibers, sets `story[0] |= 1`, and
+    // executes `0x3A` to hand free movement back to the player!).
+    var jowy_lines: usize = 0;
+    var saw_hurry_line = false;
+    for (0..600) |_| {
+        if (journey_state.s2_vm.?.active_dialogue) |dlg| {
+            if (std.mem.eql(u8, dlg.speaker, "Jowy")) {
+                jowy_lines += 1;
+                try std.testing.expect(dlg.portrait != null);
+                if (std.mem.indexOf(u8, dlg.text, "hurry") != null) saw_hurry_line = true;
+            }
+            // Confirm twice (reveal complete -> dismiss).
+            _ = journey_state.tick(.{ .field = .{ .action = true } }, .{});
+            _ = journey_state.tick(.{ .field = .{ .action = true } }, .{});
+        } else {
+            _ = journey_state.tick(.{}, .{});
+            if ((journey_state.s2_vm.?.story[0] & 1) != 0 and !journey_state.s2_vm.?.controls_locked) break;
+        }
+    }
+    try std.testing.expect(saw_hurry_line);
+    try std.testing.expect(jowy_lines >= 3);
+    try std.testing.expectEqual(@as(u8, 1), journey_state.s2_vm.?.story[0] & 1);
+    try std.testing.expect(!journey_state.s2_vm.?.controls_locked);
+
+    // Trigger real PS1 `ev[13]` (hx=0x48, hy=0x58, facing=UP) -> `0x0C 01 3B 1D` -> automatically routes to `va01_tent_2`!
+    vm.enterRoom("va01_room_0");
+    vm.tick(.{ .hero_x = 0x48 * 8, .hero_y = 0x58 * 8, .hero_facing = .up, .scene_ticks = 2 });
+    const tent2_warp = vm.takeWarp().?;
+    try std.testing.expectEqualStrings("va01_tent_2", tent2_warp.room_id);
+
+    // 5. Verify Waterfall Cliff Overlook (VA09) and Genkaku's Dojo / Kyaro Hills (VA05) NPC interactions.
     const va09_idx = pkg.roomIndex("va09_room_0").?;
     const va09_npc = pkg.rooms[va09_idx].npcs[0];
     journey_state.field_state.enterRoom(va09_idx, .{ .x = va09_npc.x, .y = va09_npc.y + 16 });

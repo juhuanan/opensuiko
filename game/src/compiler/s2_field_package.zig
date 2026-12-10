@@ -29,6 +29,7 @@ const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const rgba_png = @import("rgba_png.zig");
 const s2_area = @import("s2_area.zig");
+const s2_campaign_compiler = @import("s2_campaign_compiler.zig");
 const s2_kdt2 = @import("s2_kdt2.zig");
 const s2_play = @import("s2_play.zig");
 const s2_release = @import("s2_release.zig");
@@ -238,6 +239,50 @@ const RegionBgmZon = struct {
     schema: []const u8 = "suikoden-region-bgm/1",
     tracks: []const RegionBgmTrackZon,
     rooms: []const RegionBgmRoomZon,
+};
+
+const S2EventsAreaZon = struct {
+    region: u8,
+    area: u8,
+    area_id: []const u8,
+    default_room: u8 = 0,
+    default_x: u16 = 0,
+    default_y: u16 = 0,
+    bgm_id: u16 = 0,
+};
+const S2EventsActorZon = struct {
+    slot: u8,
+    char_id: u16,
+    name: []const u8,
+    x: i32,
+    y: i32,
+    facing: Direction = .down,
+    visible: bool = false,
+    sprite: ?Frame = null,
+    portrait: ?Rect = null,
+};
+const S2EventsEntryZon = struct {
+    trigger_mask: u8,
+    predicate_hex: []const u8,
+    script_hex: []const u8,
+};
+const S2EventsRoomZon = struct {
+    room_id: []const u8,
+    area_id: []const u8,
+    region: u8,
+    area: u8,
+    scene_index: u8,
+    crop_x: i32 = 0,
+    crop_w: i32 = 0,
+    dialogues: []const []const u8 = &.{},
+    dialogue_banks: []const []const []const u8 = &.{},
+    actors: []const S2EventsActorZon,
+    events: []const S2EventsEntryZon,
+};
+const S2EventsPacketZon = struct {
+    schema: []const u8 = "suikoden2-events/1",
+    areas: []const S2EventsAreaZon,
+    rooms: []const S2EventsRoomZon,
 };
 
 const s2_war_ids = [_][]const u8{
@@ -1292,7 +1337,141 @@ pub fn exportVa01FieldPackage(
     });
     try audio_dir.writeFile(io, .{ .sub_path = "region_bgm.zon", .data = region_bgm_zon });
 
-    // 6. Emit `journey.zon` (`suikoden2-journey/1`).
+    // 6. Emit `s2_events.zon` (`suikoden2-events/1`) with the full 233-area SLUS_009.58
+    //    registry plus real decoded VA01/VA09/VA05 scenes, actors, predicates, and Event VM scripts!
+    const slus_entry = try catalog.findEntry(entries, "SLUS_009.58");
+    const slus_bytes = try image.extract(io, arena, slus_entry.lba, slus_entry.size);
+    const area_registry = try s2_campaign_compiler.extractSlusAreaRegistry(arena, slus_bytes, entries);
+    const reg_zon = try arena.alloc(S2EventsAreaZon, area_registry.len);
+    for (area_registry, reg_zon) |a, *dst| {
+        dst.* = .{
+            .region = a.region,
+            .area = a.area,
+            .area_id = a.area_id,
+            .default_room = a.default_room,
+            .default_x = a.default_x,
+            .default_y = a.default_y,
+            .bgm_id = a.bgm_id,
+        };
+    }
+
+    const va01_scenes = try s2_campaign_compiler.extractAreaScenes(arena, va01_bytes);
+    const va09_scenes = try s2_campaign_compiler.extractAreaScenes(arena, va09_bytes);
+    const va05_scenes = try s2_campaign_compiler.extractAreaScenes(arena, va05_bytes);
+
+    const va01_raw_banks = try s2_campaign_compiler.extractAreaDialogueBanks(arena, va01_bytes);
+    const va09_raw_banks = try s2_campaign_compiler.extractAreaDialogueBanks(arena, va09_bytes);
+    const va05_raw_banks = try s2_campaign_compiler.extractAreaDialogueBanks(arena, va05_bytes);
+
+    const cleanBanks = struct {
+        fn run(a: std.mem.Allocator, raw_banks: []const []const []const u8) ![]const []const []const u8 {
+            const out_banks = try a.alloc([]const []const u8, raw_banks.len);
+            for (raw_banks, out_banks) |bank, *dst_bank| {
+                const out_strs = try a.alloc([]const u8, bank.len);
+                for (bank, out_strs) |raw, *dst_str| {
+                    const cleaned = try cleanDialoguePages(a, &.{raw});
+                    dst_str.* = if (cleaned.len > 0) cleaned[0] else "";
+                }
+                dst_bank.* = out_strs;
+            }
+            return out_banks;
+        }
+    };
+    const va01_banks = try cleanBanks.run(arena, va01_raw_banks);
+    const va09_banks = try cleanBanks.run(arena, va09_raw_banks);
+    const va05_banks = try cleanBanks.run(arena, va05_raw_banks);
+
+    const SceneBind = struct {
+        room_id: []const u8,
+        area_id: []const u8,
+        region: u8,
+        area: u8,
+        scene_idx: u8,
+        crop_x: i32,
+        crop_w: i32,
+        scenes: []const s2_campaign_compiler.ExtractedScene,
+        banks: []const []const []const u8,
+    };
+    const scene_binds = [_]SceneBind{
+        .{ .room_id = "va01_room_1", .area_id = "VA01", .region = 0, .area = 0, .scene_idx = 1, .crop_x = 0, .crop_w = 320, .scenes = va01_scenes, .banks = va01_banks },
+        .{ .room_id = "va01_tent_2", .area_id = "VA01", .region = 0, .area = 0, .scene_idx = 1, .crop_x = 320, .crop_w = 320, .scenes = va01_scenes, .banks = va01_banks },
+        .{ .room_id = "va01_tent_3", .area_id = "VA01", .region = 0, .area = 0, .scene_idx = 1, .crop_x = 640, .crop_w = 320, .scenes = va01_scenes, .banks = va01_banks },
+        .{ .room_id = "va01_room_0", .area_id = "VA01", .region = 0, .area = 0, .scene_idx = 0, .crop_x = 0, .crop_w = 0, .scenes = va01_scenes, .banks = va01_banks },
+        .{ .room_id = "va01_room_2", .area_id = "VA01", .region = 0, .area = 0, .scene_idx = 2, .crop_x = 0, .crop_w = 0, .scenes = va01_scenes, .banks = va01_banks },
+        .{ .room_id = "va01_room_3", .area_id = "VA01", .region = 0, .area = 0, .scene_idx = 3, .crop_x = 0, .crop_w = 0, .scenes = va01_scenes, .banks = va01_banks },
+        .{ .room_id = "va09_room_0", .area_id = "VA09", .region = 0, .area = 8, .scene_idx = 0, .crop_x = 0, .crop_w = 0, .scenes = va09_scenes, .banks = va09_banks },
+        .{ .room_id = "va05_room_0", .area_id = "VA05", .region = 0, .area = 4, .scene_idx = 0, .crop_x = 0, .crop_w = 0, .scenes = va05_scenes, .banks = va05_banks },
+    };
+    const ev_rooms = try arena.alloc(S2EventsRoomZon, scene_binds.len);
+    for (scene_binds, ev_rooms) |bind, *dst| {
+        const sc_opt = if (bind.scene_idx < bind.scenes.len) bind.scenes[bind.scene_idx] else null;
+        var act_list: std.ArrayList(S2EventsActorZon) = .empty;
+        var ev_list: std.ArrayList(S2EventsEntryZon) = .empty;
+        if (sc_opt) |sc| {
+            for (sc.actors) |a| {
+                const actor_name: []const u8 = switch (a.char_id) {
+                    80 => "Jowy",
+                    145 => "Captain Rowd",
+                    140 => "Prince Luca",
+                    65121, 65123, 65143, 65144 => "Highland Soldier",
+                    else => "",
+                };
+                const actor_sprite: ?Frame = switch (a.char_id) {
+                    80 => jowy_sprite,
+                    145 => rowd_sprite,
+                    65121, 65123, 65143, 65144 => soldier_sprite,
+                    else => null,
+                };
+                const actor_portrait: ?Rect = switch (a.char_id) {
+                    80 => jowy_portrait,
+                    145 => rowd_portrait,
+                    else => null,
+                };
+                try act_list.append(arena, .{
+                    .slot = a.slot,
+                    .char_id = a.char_id,
+                    .name = actor_name,
+                    .x = a.x,
+                    .y = a.y,
+                    .facing = switch (a.facing & 3) {
+                        0 => .down,
+                        1 => .up,
+                        2 => .left,
+                        else => .right,
+                    },
+                    .visible = a.visible,
+                    .sprite = actor_sprite,
+                    .portrait = actor_portrait,
+                });
+            }
+            for (sc.events) |ev| {
+                try ev_list.append(arena, .{
+                    .trigger_mask = ev.trigger_mask,
+                    .predicate_hex = ev.predicate_hex,
+                    .script_hex = ev.script_hex,
+                });
+            }
+        }
+        dst.* = .{
+            .room_id = bind.room_id,
+            .area_id = bind.area_id,
+            .region = bind.region,
+            .area = bind.area,
+            .scene_index = bind.scene_idx,
+            .crop_x = bind.crop_x,
+            .crop_w = bind.crop_w,
+            .dialogue_banks = bind.banks,
+            .actors = try act_list.toOwnedSlice(arena),
+            .events = try ev_list.toOwnedSlice(arena),
+        };
+    }
+    const s2_events_zon = try zon_fmt.stringifyAlloc(arena, S2EventsPacketZon{
+        .areas = reg_zon,
+        .rooms = ev_rooms,
+    });
+    try out_dir.writeFile(io, .{ .sub_path = "s2_events.zon", .data = s2_events_zon });
+
+    // 7. Emit `journey.zon` (`suikoden2-journey/1`).
     const journey_manifest = JourneyZon{
         .new_game_sha256 = new_game_sha256,
         .special_battles = .{

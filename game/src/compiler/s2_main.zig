@@ -6,6 +6,7 @@ const cli_paths = @import("cli_paths.zig");
 const disc = @import("disc.zig");
 const s2_area = @import("s2_area.zig");
 const s2_audio = @import("s2_audio.zig");
+const s2_campaign_compiler = @import("s2_campaign_compiler.zig");
 const s2_duels = @import("s2_duels.zig");
 const s2_event_vm = @import("s2_event_vm.zig");
 const s2_field_package = @import("s2_field_package.zig");
@@ -51,6 +52,10 @@ pub fn main(init: std.process.Init) !void {
         if (args.len < 4) return usage();
         return cmdSweepAreas(init, arena, args[2], args[3]);
     }
+    if (std.mem.eql(u8, args[1], "sweep-events")) {
+        if (args.len < 3) return usage();
+        return cmdSweepEvents(init, arena, args[2], if (args.len >= 4) args[3] else null);
+    }
     if (std.mem.eql(u8, args[1], "extract-duels")) {
         if (args.len < 4) return usage();
         return cmdExtractDuels(init, arena, args[2], args[3]);
@@ -95,6 +100,7 @@ fn usage() !void {
         \\  extract-play <disc.bin|iso> <out_dir>
         \\  extract-area <disc.bin|iso> <CDROM/.../VA01.BIN> <out_dir>
         \\  sweep-areas <disc.bin|iso> <out_dir>
+        \\  sweep-events <disc.bin|iso> [out_dir]
         \\  extract-world <disc.bin|iso> <out_dir>
         \\  extract-war <disc.bin|iso> <out_dir>
         \\  extract-duels <disc.bin|iso> <out_dir>
@@ -221,6 +227,21 @@ fn cmdSweepAreas(init: std.process.Init, arena: std.mem.Allocator, disc_path: []
     defer out_dir.close(ctx.io);
     const summary = try s2_area.sweepAllAreas(ctx.io, init.gpa, &image, entries, out_dir);
     defer init.gpa.free(summary.combined_rgba_sha256);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
+}
+
+fn cmdSweepEvents(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: ?[]const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var out_dir: ?std.Io.Dir = null;
+    if (out_path) |p| out_dir = try openCandidateDir(ctx.io, arena, p);
+    defer if (out_dir) |*d| d.close(ctx.io);
+
+    const summary = try s2_campaign_compiler.sweepAllAreaEvents(ctx.io, init.gpa, &image, entries, out_dir);
     try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
 }
 

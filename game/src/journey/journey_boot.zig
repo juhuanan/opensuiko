@@ -84,6 +84,10 @@ pub const Boot = struct {
         }
         try state.validateScenePartyChanges();
         try state.initializeRoomVisit();
+        if (self.bundle.s2_events) |packet| {
+            state.s2_vm = journey.s2_event_runtime.State.init(packet);
+            state.s2_vm.?.enterRoom(journey.roomId(state.package, state.field_state.room));
+        }
         return state;
     }
 
