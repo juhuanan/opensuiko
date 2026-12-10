@@ -279,7 +279,7 @@ test "Critical camera Q12 transition keeps fractional target focus and rejects u
 test "dice source model preserves integer projection and face depth keys" {
     const dice = @import("dice_presentation");
     const allocator = std.testing.allocator;
-    const bytes = @embedFile("fixtures/dice_presentation.zon");
+    const bytes = try @import("canonical_fixtures.zig").read("dice/presentation.zon");
     const parsed = try dice.load(allocator, bytes);
     defer parsed.deinit();
     var hud_buffer: [32]u8 = undefined;
@@ -305,9 +305,12 @@ test "dice source model preserves integer projection and face depth keys" {
     try std.testing.expectEqualDeep([6]i16{ 191, 191, 191, 191, 191, 209 }, mesh.depth_keys);
     try std.testing.expectEqualDeep([4]u3{ 4, 0, 6, 2 }, parsed.value.faces[1].vertices);
     const draw_list = parsed.value.drawList(parsed.value.initial_poses);
-    const reference = try @import("zon_load").parseFromSlice(struct { draw_evidence: struct { initial_order: [18][2]u8 } }, allocator, bytes, .{ .ignore_unknown_fields = true });
-    defer reference.deinit();
-    for (draw_list, reference.value.draw_evidence.initial_order) |quad, expected| {
+    const expected_initial_order = [18][2]u8{
+        .{ 2, 5 }, .{ 1, 5 }, .{ 0, 5 }, .{ 2, 4 }, .{ 2, 3 }, .{ 2, 2 },
+        .{ 2, 1 }, .{ 2, 0 }, .{ 1, 4 }, .{ 1, 3 }, .{ 1, 2 }, .{ 1, 1 },
+        .{ 1, 0 }, .{ 0, 4 }, .{ 0, 3 }, .{ 0, 2 }, .{ 0, 1 }, .{ 0, 0 },
+    };
+    for (draw_list, expected_initial_order) |quad, expected| {
         try std.testing.expectEqual(@as(u8, quad.die), expected[0]);
         try std.testing.expectEqual(@as(u8, quad.face), expected[1]);
     }

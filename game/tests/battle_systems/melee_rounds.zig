@@ -105,7 +105,7 @@ test "Double-Beat source coordinator repeats five melee actors before home and r
     const Reference = struct {
         cases: []const struct { region: []const u8, actor: usize, current: usize, target: usize, origin: battle.Position, positions: []const battle.Position },
     };
-    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/double_beat_motion.zon"), .{ .ignore_unknown_fields = true });
+    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/synthetic/double_beat_motion.zon"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
     for ([_]h.WorldRegion{ .b, .c }) |region| {
@@ -312,7 +312,7 @@ test "Dodge B C misses follow source signals and integer geometry without critic
     const Reference = struct {
         cases: []const struct { region: []const u8, actor: usize, target: usize, restored: bool, start: u16, retreat_start: u16, release: u16, samples: []const struct { position: battle.Position, pose: u16 } },
     };
-    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/physical_dodge_vectors.zon"), .{ .ignore_unknown_fields = true });
+    const reference = try @import("zon_load").parseFromSlice(Reference, allocator, @embedFile("../fixtures/synthetic/physical_dodge_vectors.zon"), .{ .ignore_unknown_fields = true });
     defer reference.deinit();
     var checked: usize = 0;
     for ([_]h.WorldRegion{ .b, .c }) |region| {

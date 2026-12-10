@@ -57,7 +57,7 @@ test "source world-B data validates named enemies, original holes and village sp
 
 test "world heading resolution matches256 original resolver cases and requested-axis guards" {
     const Case = struct { mask: u4, heading: u2, requested: u2, accepted: bool, facing: u2 };
-    const cases = try @import("zon_load").parseFromSlice([]const Case, allocator, @embedFile("fixtures/world_resolvers.zon"), .{});
+    const cases = try @import("zon_load").parseFromSlice([]const Case, allocator, @embedFile("fixtures/synthetic/world_resolvers.zon"), .{});
     defer cases.deinit();
     for (cases.value) |case| {
         var passable: [4]bool = undefined;
@@ -79,7 +79,7 @@ test "world eligibility, biased partition, rune suppression and draw consumption
     const data = try content();
     defer data.deinit();
     const Case = struct { chance: u15, pick: u15, counter: u16, party: u16, rune: bool, enabled: bool, scripted: bool, boat: bool, ready: bool, pending: bool, table: bool, accepted: bool, draws: usize, next_pending: bool, selected: ?u8 };
-    const cases = try @import("zon_load").parseFromSlice([]const Case, allocator, @embedFile("fixtures/world_encounters.zon"), .{});
+    const cases = try @import("zon_load").parseFromSlice([]const Case, allocator, @embedFile("fixtures/synthetic/world_encounters.zon"), .{});
     defer cases.deinit();
     for (cases.value) |case| {
         var state: world.State = .{ .camera = .{ .x = 86, .y = 90 }, .heading = .south, .remaining = if (case.ready) 0 else 1, .encounters_enabled = case.enabled, .scripted = case.scripted, .boat = case.boat, .encounter_pending = case.pending, .travel_counter = case.counter };

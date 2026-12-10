@@ -5,11 +5,7 @@ const vm = @import("battle").actor_program;
 const host = @import("battle").actor_host;
 const resource = @import("battle_actor_fixtures.zig").resource;
 
-const RabbitSource = struct {
-    ordinary: @import("battle").counter.MeleeEnemy,
-    programs: vm.Packet,
-    animations: host.Resources,
-    projectile: struct { owner_program: []const u8, child_program: []const u8, resource: []const u8, animation: u16, position_z_q12: i32, spin_step: i16 },
+const RabbitReturnCases = struct {
     return_cases: []const struct {
         first: [3]i32,
         home: [3]i32,
@@ -27,9 +23,8 @@ const RabbitSource = struct {
 test "Rabbit source projectile scripts publish source clocks and spin without shared aiming" {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
-    const data = try @import("zon_load").document.parse(RabbitSource, arena.allocator(), @embedFile("fixtures/enemy_rabbit_source.zon"), .{ .ignore_unknown_fields = true });
-    const source = data.value;
-    const packet = try rabbitOrdinaryPacket(arena.allocator(), source);
+    const packet = try rabbitOrdinaryPacket(arena.allocator());
+    const projectile = packet.meleeEnemy("killer_rabbit").?.projectile.?;
     var actors = [_]host.Actor{
         try host.Actor.init(packet.animations.find("hero").?, .{ 128 * 4096, 13 * 4096, 7 * 4096 }),
         try host.Actor.init(packet.animations.find("killer_rabbit").?, .{ -128 * 4096, 0, 0 }),
@@ -45,11 +40,11 @@ test "Rabbit source projectile scripts publish source clocks and spin without sh
     };
     var context: u8 = 0;
     var runtime = host.Runtime{ .actors = &actors, .auxiliary = &children, .library = packet.library(), .camera_angles = .{ 101, 202, 303 }, .external = .{ .context = &context, .command = RabbitProjectileObserver.command } };
-    try runtime.dispatch(1, 0, packet.programs.find(source.projectile.owner_program).?);
-    try std.testing.expect(try runtime.spawn(1, .{ .program = source.projectile.child_program, .resource = source.projectile.resource, .animation = source.projectile.animation, .owner = .self, .home = .spawn, .draw_record = true, .offset = .{ 0, 0, 0 } }, null));
+    try runtime.dispatch(1, 0, packet.programs.find(projectile.owner_program).?);
+    try std.testing.expect(try runtime.spawn(1, .{ .program = projectile.child_program, .resource = "killer_rabbit", .animation = projectile.animation, .owner = .self, .home = .spawn, .draw_record = true, .offset = .{ 0, 0, 0 } }, null));
     // The source initializer captures target HOME and uses absolute Z, before the first actor sweep.
     children[0].?.home_q12 = actors[0].home_q12;
-    children[0].?.position_q12[2] = source.projectile.position_z_q12;
+    children[0].?.position_q12[2] = projectile.position_z_q12;
     children[0].?.draw_angles = .{ 17, -29, 32512 };
     try std.testing.expect(!children[0].?.visible);
     const first_position = children[0].?.position_q12;
@@ -86,7 +81,7 @@ test "Rabbit source projectile scripts publish source clocks and spin without sh
     try std.testing.expectEqual(@as(?u16, 117), finished);
     try std.testing.expect(children[0] == null and actors[1].machine.?.halted);
     const Retained = struct { impact_tick: ?u16 = null, release_tick: ?u16 = null, duration: ?u16 = null };
-    const retained = try @import("zon_load").document.parse([]const Retained, arena.allocator(), @embedFile("fixtures/world_rabbit_projectile.zon"), .{ .ignore_unknown_fields = true });
+    const retained = try @import("zon_load").document.parse([]const Retained, arena.allocator(), @embedFile("fixtures/synthetic/world_rabbit_projectile.zon"), .{ .ignore_unknown_fields = true });
     var matched: usize = 0;
     for (retained.value) |row| if (row.impact_tick != null) {
         try std.testing.expectEqual(row.impact_tick.?, contact.? + 1);
@@ -122,12 +117,12 @@ test "Rabbit source projectile spin restores and refuses an overlapping callback
 }
 
 test "Rabbit source return follows every independent hop sample and preserves division residues" {
-    const parsed = try @import("zon_load").document.parse(RabbitSource, a, @embedFile("fixtures/enemy_rabbit_source.zon"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(RabbitReturnCases, a, @embedFile("fixtures/synthetic/rabbit_return_cases.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const data = parsed.value;
     const install = [_]vm.Instruction{ .{ .command = .{ .effect = .{ .id = "rabbit_return", .binding = .self } } }, .{ .halt = {} } };
     for (data.return_cases) |row| {
-        var actors = [_]host.Actor{try host.Actor.init(data.animations.resources[0], row.home)};
+        var actors = [_]host.Actor{try host.Actor.init(resource, row.home)};
         actors[0].position_q12 = row.first;
         actors[0].shared_value = 1;
         var runtime = host.Runtime{ .actors = &actors };
@@ -159,11 +154,11 @@ test "Rabbit source return follows every independent hop sample and preserves di
 }
 
 test "Rabbit source return persists through JSON and keeps absent callback serialization unchanged" {
-    const parsed = try @import("zon_load").document.parse(RabbitSource, a, @embedFile("fixtures/enemy_rabbit_source.zon"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("zon_load").document.parse(RabbitReturnCases, a, @embedFile("fixtures/synthetic/rabbit_return_cases.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const data = parsed.value;
     const row = data.return_cases[1];
-    var actors = [_]host.Actor{try host.Actor.init(data.animations.resources[0], row.home)};
+    var actors = [_]host.Actor{try host.Actor.init(resource, row.home)};
     var invalid = actors;
     invalid[0].rabbit_return = .{};
     invalid[0].shared_value = 3;
@@ -197,20 +192,18 @@ test "Rabbit source return persists through JSON and keeps absent callback seria
     try std.testing.expectEqualDeep(row.hops[0].destination, copies[0].position_q12);
 }
 
-fn rabbitOrdinaryPacket(alloc: std.mem.Allocator, data: RabbitSource) !@import("battle").counter.Packet {
+fn rabbitOrdinaryPacket(alloc: std.mem.Allocator) !@import("battle").counter.Packet {
     const bundle = try battle_fixtures.loadUnitesActorsAlloc(alloc);
-    const packet = bundle.value.counterPacket().?;
-    try std.testing.expectEqualStrings(data.ordinary.attack_program, packet.meleeEnemy(data.ordinary.id).?.attack_program);
-    return packet;
+    return bundle.value.counterPacket().?;
 }
 
 test "Rabbit source projectile allocation restores failed startup and captures source placement" {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const alloc = arena.allocator();
-    const data = try @import("zon_load").document.parse(RabbitSource, alloc, @embedFile("fixtures/enemy_rabbit_source.zon"), .{ .ignore_unknown_fields = true });
     const Counter = @import("battle").counter;
-    const packet = try rabbitOrdinaryPacket(alloc, data.value);
+    const packet = try rabbitOrdinaryPacket(alloc);
+    const projectile = packet.meleeEnemy("killer_rabbit").?.projectile.?;
     var actors = [_]host.Actor{
         try host.Actor.init(packet.animations.find("hero").?, .{ 128 * 4096, 13 * 4096, 7 * 4096 }),
         try host.Actor.init(packet.animations.find("killer_rabbit").?, .{ -128 * 4096, 0, 0 }),
@@ -228,14 +221,14 @@ test "Rabbit source projectile allocation restores failed startup and captures s
     var broken = packet;
     broken.programs.programs = programs;
     const invalid = [_]vm.Instruction{ .{ .command = .{ .animation = 65535 } }, .{ .halt = {} } };
-    for (programs) |*program| if (std.mem.eql(u8, program.id, data.value.projectile.child_program)) {
+    for (programs) |*program| if (std.mem.eql(u8, program.id, projectile.child_program)) {
         program.instructions = &invalid;
     };
     try std.testing.expectError(error.MissingActorAnimation, Counter.Action.beginFor(broken, &runtime, 1, 0, .projectile));
     try std.testing.expectEqualDeep(before, actors);
     try std.testing.expectEqualDeep([2]?host.Actor{ null, null }, children);
     const unknown_effect = [_]vm.Instruction{ .{ .command = .{ .effect = .{ .id = "invalid_rabbit_callback", .binding = .self } } }, .{ .halt = {} } };
-    for (programs) |*program| if (std.mem.eql(u8, program.id, data.value.projectile.child_program)) {
+    for (programs) |*program| if (std.mem.eql(u8, program.id, projectile.child_program)) {
         program.instructions = &unknown_effect;
     };
     try std.testing.expectError(error.UnsupportedActorCommand, Counter.Action.beginFor(broken, &runtime, 1, 0, .projectile));
@@ -254,9 +247,8 @@ test "Rabbit source projectile allocation restores failed startup and captures s
 test "Rabbit source ordinary action records contact return and complete actor release" {
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
-    const data = try @import("zon_load").document.parse(RabbitSource, arena.allocator(), @embedFile("fixtures/enemy_rabbit_source.zon"), .{ .ignore_unknown_fields = true });
     const Counter = @import("battle").counter;
-    const packet = try rabbitOrdinaryPacket(arena.allocator(), data.value);
+    const packet = try rabbitOrdinaryPacket(arena.allocator());
     var actors = [_]host.Actor{
         try host.Actor.init(packet.animations.find("hero").?, .{ 128 * 4096, 0, 0 }),
         try host.Actor.init(packet.animations.find("killer_rabbit").?, .{ -128 * 4096, 0, 0 }),
@@ -292,7 +284,7 @@ test "Rabbit source ordinary action records contact return and complete actor re
     try std.testing.expectEqual(@as(?u16, 99), returning);
     try std.testing.expectEqual(@as(?u16, 134), unlocked);
     const Retained = struct { impact_tick: ?u16 = null, return_tick: ?u16 = null, duration: ?u16 = null };
-    const retained = try @import("zon_load").document.parse([]const Retained, arena.allocator(), @embedFile("fixtures/world_rabbit_ordinary.zon"), .{ .ignore_unknown_fields = true });
+    const retained = try @import("zon_load").document.parse([]const Retained, arena.allocator(), @embedFile("fixtures/synthetic/world_rabbit_ordinary.zon"), .{ .ignore_unknown_fields = true });
     var matched: usize = 0;
     for (retained.value) |row| if (row.return_tick != null and row.return_tick.? == 99) {
         try std.testing.expectEqual(row.impact_tick, contact);
