@@ -7,9 +7,13 @@ const disc = @import("disc.zig");
 const s2_area = @import("s2_area.zig");
 const s2_audio = @import("s2_audio.zig");
 const s2_duels = @import("s2_duels.zig");
+const s2_event_vm = @import("s2_event_vm.zig");
+const s2_kdt2 = @import("s2_kdt2.zig");
 const s2_play = @import("s2_play.zig");
 const s2_release = @import("s2_release.zig");
 const s2_tables = @import("s2_tables.zig");
+const s2_war = @import("s2_war.zig");
+const s2_world = @import("s2_world.zig");
 const zon = @import("zon_fmt.zig");
 
 const protected_dirs = [_][]const u8{
@@ -55,6 +59,22 @@ pub fn main(init: std.process.Init) !void {
         const with_xa = args.len >= 5 and std.mem.eql(u8, args[4], "--xa");
         return cmdExtractAudio(init, arena, args[2], args[3], with_xa);
     }
+    if (std.mem.eql(u8, args[1], "extract-world")) {
+        if (args.len < 4) return usage();
+        return cmdExtractWorld(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-war")) {
+        if (args.len < 4) return usage();
+        return cmdExtractWar(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-kdt2")) {
+        if (args.len < 4) return usage();
+        return cmdExtractKdt2(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-va01-bundle")) {
+        if (args.len < 4) return usage();
+        return cmdExtractVa01Bundle(init, arena, args[2], args[3]);
+    }
     if (std.mem.eql(u8, args[1], "extract-all")) {
         if (args.len < 4) return usage();
         return cmdExtractAll(init, arena, args[2], args[3]);
@@ -70,8 +90,12 @@ fn usage() !void {
         \\  extract-play <disc.bin|iso> <out_dir>
         \\  extract-area <disc.bin|iso> <CDROM/.../VA01.BIN> <out_dir>
         \\  sweep-areas <disc.bin|iso> <out_dir>
+        \\  extract-world <disc.bin|iso> <out_dir>
+        \\  extract-war <disc.bin|iso> <out_dir>
         \\  extract-duels <disc.bin|iso> <out_dir>
         \\  extract-audio <disc.bin|iso> <out_dir> [--xa]
+        \\  extract-kdt2 <disc.bin|iso> <out_dir>
+        \\  extract-va01-bundle <disc.bin|iso> <out_dir>
         \\  extract-all <disc.bin|iso> <out_dir>
         \\
     , .{});
@@ -241,6 +265,73 @@ fn cmdExtractAudio(init: std.process.Init, arena: std.mem.Allocator, disc_path: 
         .kcet_files = manifest.kcet_files,
         .kcet_with_vab = manifest.kcet_with_vab,
         .xa_tracks = manifest.xa_tracks.len,
+    }));
+}
+
+fn cmdExtractWorld(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const manifest = try s2_world.extractToDir(ctx.io, init.gpa, arena, &image, entries, out_dir);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, .{
+        .maps_decoded = manifest.maps_decoded,
+        .maps_skipped = manifest.maps_skipped,
+        .combined_rgba_sha256 = manifest.combined_rgba_sha256,
+    }));
+}
+
+fn cmdExtractWar(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const manifest = try s2_war.extractToDir(ctx.io, init.gpa, arena, &image, entries, out_dir);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, .{
+        .files = manifest.files,
+        .sections_total = manifest.sections_total,
+        .pieces_rendered = manifest.pieces_rendered,
+        .rgba_sha256 = manifest.rgba_sha256,
+    }));
+}
+
+fn cmdExtractKdt2(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const summary = try s2_kdt2.sweepAndRenderPreview(ctx.io, init.gpa, arena, &image, entries, out_dir);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
+}
+
+fn cmdExtractVa01Bundle(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const bundle = try s2_event_vm.exportVa01Bundle(ctx.io, arena, &image, entries, out_dir);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, .{
+        .rooms = bundle.rooms.len,
+        .dialogues = bundle.dialogues.len,
+        .room0_events = bundle.room0_events_decoded.len,
+        .room1_events = bundle.room1_events_decoded.len,
+        .cast_exported = bundle.cast.len,
     }));
 }
 

@@ -772,6 +772,10 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/s2_area.zig",
         "src/compiler/s2_duels.zig",
         "src/compiler/s2_audio.zig",
+        "src/compiler/s2_world.zig",
+        "src/compiler/s2_war.zig",
+        "src/compiler/s2_kdt2.zig",
+        "src/compiler/s2_event_vm.zig",
     }, &.{}, false);
     compiler_tests.dependOn(s2_tests);
     const hq_launch_test = b.step("test-hq-launch", "Check the production HQ context entry point");
