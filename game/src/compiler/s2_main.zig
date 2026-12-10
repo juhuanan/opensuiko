@@ -8,6 +8,7 @@ const s2_area = @import("s2_area.zig");
 const s2_audio = @import("s2_audio.zig");
 const s2_duels = @import("s2_duels.zig");
 const s2_event_vm = @import("s2_event_vm.zig");
+const s2_field_package = @import("s2_field_package.zig");
 const s2_kdt2 = @import("s2_kdt2.zig");
 const s2_play = @import("s2_play.zig");
 const s2_release = @import("s2_release.zig");
@@ -75,6 +76,10 @@ pub fn main(init: std.process.Init) !void {
         if (args.len < 4) return usage();
         return cmdExtractVa01Bundle(init, arena, args[2], args[3]);
     }
+    if (std.mem.eql(u8, args[1], "export-va01-package")) {
+        if (args.len < 4) return usage();
+        return cmdExportVa01Package(init, arena, args[2], args[3]);
+    }
     if (std.mem.eql(u8, args[1], "extract-all")) {
         if (args.len < 4) return usage();
         return cmdExtractAll(init, arena, args[2], args[3]);
@@ -96,6 +101,7 @@ fn usage() !void {
         \\  extract-audio <disc.bin|iso> <out_dir> [--xa]
         \\  extract-kdt2 <disc.bin|iso> <out_dir>
         \\  extract-va01-bundle <disc.bin|iso> <out_dir>
+        \\  export-va01-package <disc.bin|iso> <out_dir>
         \\  extract-all <disc.bin|iso> <out_dir>
         \\
     , .{});
@@ -333,6 +339,19 @@ fn cmdExtractVa01Bundle(init: std.process.Init, arena: std.mem.Allocator, disc_p
         .room1_events = bundle.room1_events_decoded.len,
         .cast_exported = bundle.cast.len,
     }));
+}
+
+fn cmdExportVa01Package(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    const id = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const summary = try s2_field_package.exportVa01FieldPackage(ctx.io, arena, &image, entries, id, out_dir);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
 }
 
 fn cmdExtractAll(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {

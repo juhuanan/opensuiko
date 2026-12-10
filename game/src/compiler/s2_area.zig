@@ -594,6 +594,155 @@ pub fn sweepAllAreas(
     return summary;
 }
 
+pub const RoomRender = struct {
+    width: u16,
+    height: u16,
+    pixels: []Pixel,
+    /// `(width / 8) * (height / 8)` ASCII `'1'` (walkable) / `'0'` (blocked).
+    walkable: []u8,
+};
+
+/// Decode and render one room from a `V*.BIN` overlay, returning both its
+/// RGBA8 scenery pixels and its `'1'`/`'0'` 8px half-cell walkability grid.
+pub fn renderRoomByIndex(
+    arena: std.mem.Allocator,
+    data: []const u8,
+    room_index: usize,
+) !RoomRender {
+    const base = try detectLoadBase(data);
+    const hdr_ram = std.mem.readInt(u32, data[0..4], .little);
+    const declared_rooms: usize = try readU32Ram(data, base, hdr_ram + 4);
+    const rooms_tbl_ram = try readU32Ram(data, base, hdr_ram + 8);
+    if (room_index >= declared_rooms) return error.InvalidRoomHeader;
+    const room_ram = try readU32Ram(data, base, rooms_tbl_ram + @as(u32, @intCast(room_index * 4)));
+    const width = try readU16Ram(data, base, room_ram + 0);
+    const height = try readU16Ram(data, base, room_ram + 2);
+    if (width == 0 or height == 0 or (width % 16) != 0 or (height % 16) != 0) return error.InvalidRoomHeader;
+    const tw: usize = width / 16;
+    const th: usize = height / 16;
+
+    const room_off = try ramToOffset(data, base, room_ram);
+    const nlayers: u8 = data[room_off + 4];
+    const layer_hdrs_ram = try readU32Ram(data, base, room_ram + 8);
+    const npages: usize = try readU32Ram(data, base, room_ram + 12);
+    const abr_ram = try readU32Ram(data, base, room_ram + 16);
+    const pages_ram = try readU32Ram(data, base, room_ram + 20);
+    const layer_data_ram = try readU32Ram(data, base, room_ram + 24);
+    const ncluts: usize = try readU32Ram(data, base, room_ram + 28);
+    const cluts_ram = try readU32Ram(data, base, room_ram + 32);
+    const clut_sel_ram = try readU32Ram(data, base, room_ram + 36);
+    const coll_sel_ram = try readU32Ram(data, base, room_ram + 40);
+
+    const abr_off = try ramToOffset(data, base, abr_ram);
+    const abrs = data[abr_off .. abr_off + npages];
+
+    const pages = try arena.alloc([]const u8, npages);
+    const clut_sels = try arena.alloc([]const u8, npages);
+    for (0..npages) |pi| {
+        const p_ram = try readU32Ram(data, base, pages_ram + @as(u32, @intCast(pi * 4)));
+        const dec = try s2_lzss.decodeContainer(arena, data, try ramToOffset(data, base, p_ram));
+        if (dec.output.len != tile_page_bytes) return error.UnexpectedTilePageSize;
+        pages[pi] = dec.output;
+        const cs_ram = try readU32Ram(data, base, clut_sel_ram + @as(u32, @intCast(pi * 4)));
+        const cs_off = try ramToOffset(data, base, cs_ram);
+        clut_sels[pi] = data[cs_off .. cs_off + 64];
+    }
+
+    var coll_sels: std.ArrayList([]const u8) = .empty;
+    if (coll_sel_ram >= base) {
+        var ci: usize = 0;
+        while (ci < 32) : (ci += 1) {
+            const slot = coll_sel_ram + @as(u32, @intCast(ci * 4));
+            if (slot - base + 4 > data.len) break;
+            const c_ram = try readU32Ram(data, base, slot);
+            if (c_ram == 0 or c_ram < base or c_ram - base + 64 > data.len) break;
+            try coll_sels.append(arena, data[c_ram - base .. c_ram - base + 64]);
+        }
+    }
+
+    const cluts = try arena.alloc([256]u16, ncluts);
+    for (0..ncluts) |ci| {
+        const c_ram = try readU32Ram(data, base, cluts_ram + @as(u32, @intCast(ci * 4)));
+        const c_off = try ramToOffset(data, base, c_ram);
+        for (0..256) |k| cluts[ci][k] = std.mem.readInt(u16, data[c_off + k * 2 ..][0..2], .little);
+    }
+
+    const layer_orders = try arena.alloc(LayerOrder, nlayers);
+    for (0..nlayers) |li| {
+        const lh_ram = try readU32Ram(data, base, layer_hdrs_ram + @as(u32, @intCast(li * 4)));
+        const ld_ram = try readU32Ram(data, base, layer_data_ram + @as(u32, @intCast(li * 4)));
+        const lw = try readU16Ram(data, base, lh_ram + 4);
+        const lh_px = try readU16Ram(data, base, lh_ram + 6);
+        const ltw: usize = if (lw > 0 and (lw % 16) == 0) lw / 16 else tw;
+        const lth: usize = if (lh_px > 0 and (lh_px % 16) == 0) lh_px / 16 else th;
+        const z = try readU16Ram(data, base, lh_ram + 10);
+        const dec = try s2_lzss.decodeContainer(arena, data, try ramToOffset(data, base, ld_ram));
+        if (dec.output.len != ltw * lth * 2) return error.UnexpectedLayerMapSize;
+        const tiles = try arena.alloc(u16, ltw * lth);
+        for (0..ltw * lth) |ti| tiles[ti] = std.mem.readInt(u16, dec.output[ti * 2 ..][0..2], .little);
+        layer_orders[li] = .{ .z = z, .idx = @intCast(li), .tw = ltw, .th = lth, .tiles = tiles };
+    }
+    std.mem.sort(LayerOrder, layer_orders, {}, layerBackToFront);
+
+    const pixels = try arena.alloc(Pixel, @as(usize, width) * height);
+    @memset(pixels, .{ 0, 0, 0, 255 });
+    const cw: usize = tw * 2;
+    const ch: usize = th * 2;
+    const walkable = try arena.alloc(u8, cw * ch);
+    @memset(walkable, '1');
+
+    for (layer_orders) |layer| {
+        const draw_th = @min(th, layer.th);
+        const draw_tw = @min(tw, layer.tw);
+        for (0..draw_th) |ty| {
+            for (0..draw_tw) |tx| {
+                const tid = layer.tiles[ty * layer.tw + tx];
+                if (tid == 0) continue;
+                const page_idx: usize = tid >> 6;
+                const tile_in_page: usize = tid & 0x3F;
+                if (page_idx < coll_sels.items.len) {
+                    const cbyte = coll_sels.items[page_idx][tile_in_page];
+                    if (cbyte != 0) {
+                        if ((cbyte & 0x03) != 0) walkable[(ty * 2 + 0) * cw + (tx * 2 + 0)] = '0';
+                        if ((cbyte & 0x0C) != 0) walkable[(ty * 2 + 0) * cw + (tx * 2 + 1)] = '0';
+                        if ((cbyte & 0x30) != 0) walkable[(ty * 2 + 1) * cw + (tx * 2 + 0)] = '0';
+                        if ((cbyte & 0xC0) != 0) walkable[(ty * 2 + 1) * cw + (tx * 2 + 1)] = '0';
+                    }
+                }
+                if (page_idx >= npages) continue;
+                const page = pages[page_idx];
+                const abr = abrs[page_idx];
+                const clut_idx = clut_sels[page_idx][tile_in_page];
+                if (clut_idx >= ncluts) continue;
+                const clut = &cluts[clut_idx];
+                const tex_u: usize = (tile_in_page & 7) * 16;
+                const tex_v: usize = ((tile_in_page >> 3) & 7) * 16;
+                for (0..16) |py| {
+                    const src_row = (tex_v + py) * 128 + tex_u;
+                    const dst_row = (ty * 16 + py) * width + tx * 16;
+                    for (0..16) |px| {
+                        const idx = page[src_row + px];
+                        if (idx == 0) continue;
+                        const word = clut[idx];
+                        if (word == 0) continue;
+                        const sr: u8 = @intCast((word & 31) * 255 / 31);
+                        const sg: u8 = @intCast(((word >> 5) & 31) * 255 / 31);
+                        const sb: u8 = @intCast(((word >> 10) & 31) * 255 / 31);
+                        const dst = &pixels[dst_row + px];
+                        if (abr < 4 and (word & 0x8000) != 0) {
+                            const b = blendPsxAbr(.{ dst[0], dst[1], dst[2] }, .{ sr, sg, sb }, abr);
+                            dst.* = .{ b[0], b[1], b[2], 255 };
+                        } else {
+                            dst.* = .{ sr, sg, sb, 255 };
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return .{ .width = width, .height = height, .pixels = pixels, .walkable = walkable };
+}
+
 test "blendPsxAbr implements all four PS1 GPU semi-transparency modes" {
     try std.testing.expectEqual([3]u8{ 60, 80, 100 }, blendPsxAbr(.{ 100, 120, 140 }, .{ 20, 40, 60 }, 0));
     try std.testing.expectEqual([3]u8{ 255, 160, 200 }, blendPsxAbr(.{ 200, 120, 140 }, .{ 100, 40, 60 }, 1));
