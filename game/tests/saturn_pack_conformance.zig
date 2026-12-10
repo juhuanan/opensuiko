@@ -204,13 +204,68 @@ test "Saturn-extracted duel/presentation.zon parses, validates atlas bounds, and
                 try std.testing.expect(fits(.{ .x = f.x, .y = f.y, .w = f.rect.w, .h = f.rect.h }, 616, 154));
             }
         }
-        for (scene.exchanges) |ex| for (ex.clips) |clip| {
+        for (scene.exchanges, 0..) |ex, ei| for (ex.clips) |clip| {
             try std.testing.expect(clip.len > 0);
+            if (ei == 0) try std.testing.expect(clip.len > 5); // attack__attack has full multi-frame Saturn choreography!
             for (clip) |f| {
                 try std.testing.expect(f.ticks > 0);
                 try std.testing.expect(fits(f.rect, atlas_w, atlas_h));
             }
         };
+    }
+
+    // Verify standalone Saturn gameplay/duels.zon rules match exact Saturn IKKI.BIN stats & ticks!
+    const rules_bytes = try cwd.readFileAlloc(io, pack_dir ++ "/gameplay/duels.zon", allocator, .limited(256 * 1024));
+    defer allocator.free(rules_bytes);
+    const HitDoc = struct { tick: i32, target: []const u8, kind: []const u8 };
+    const ExDoc = struct { id: []const u8, updates: u32, hits: []const HitDoc };
+    const FighterDoc = struct { id: []const u8, defeat_updates: u32 };
+    const OppDoc = struct { maximum_hp: u16, hp: u16, attack: u16, defense: u16 };
+    const DuelDoc = struct {
+        id: []const u8,
+        fighters: [2]FighterDoc,
+        initial_opponent: OppDoc,
+        exchanges: [9]ExDoc,
+    };
+    const RulesDoc = struct {
+        schema: []const u8,
+        duels: [3]DuelDoc,
+    };
+    const rules = try zon_load.parseWire(RulesDoc, allocator, rules_bytes, .{ .ignore_unknown_fields = true });
+    defer rules.deinit();
+    try std.testing.expectEqualStrings("suikoden.duel-rules.v1", rules.value.schema);
+    // pahn_teo
+    try std.testing.expectEqualStrings("pahn_teo", rules.value.duels[0].id);
+    try std.testing.expectEqual(@as(u16, 370), rules.value.duels[0].initial_opponent.maximum_hp);
+    try std.testing.expectEqual(@as(u16, 290), rules.value.duels[0].initial_opponent.attack);
+    try std.testing.expectEqual(@as(u16, 150), rules.value.duels[0].initial_opponent.defense);
+    try std.testing.expectEqual(@as(u32, 37), rules.value.duels[0].fighters[0].defeat_updates);
+    try std.testing.expectEqual(@as(u32, 13), rules.value.duels[0].fighters[1].defeat_updates);
+    try std.testing.expectEqual(@as(u32, 211), rules.value.duels[0].exchanges[0].updates);
+    try std.testing.expectEqual(@as(usize, 2), rules.value.duels[0].exchanges[0].hits.len);
+    // shu_kwanda
+    try std.testing.expectEqualStrings("shu_kwanda", rules.value.duels[1].id);
+    try std.testing.expectEqual(@as(u16, 280), rules.value.duels[1].initial_opponent.maximum_hp);
+    try std.testing.expectEqual(@as(u32, 211), rules.value.duels[1].exchanges[0].updates);
+    // shu_teo
+    try std.testing.expectEqualStrings("shu_teo", rules.value.duels[2].id);
+    try std.testing.expectEqual(@as(u16, 360), rules.value.duels[2].initial_opponent.maximum_hp);
+    try std.testing.expectEqual(@as(u16, 180), rules.value.duels[2].initial_opponent.hp);
+    try std.testing.expectEqual(@as(u32, 211), rules.value.duels[2].exchanges[0].updates);
+    // Verify presentation clip totals match rule updates across EVERY scene and EVERY exchange!
+    for (parsed.value.scenes, rules.value.duels) |sc, rd| {
+        for (sc.defeat, rd.fighters) |clip, ft| {
+            var sum: u32 = 0;
+            for (clip) |f| sum += f.ticks;
+            try std.testing.expectEqual(ft.defeat_updates, sum);
+        }
+        for (sc.exchanges, rd.exchanges) |pex, rex| {
+            for (pex.clips) |clip| {
+                var sum: u32 = 0;
+                for (clip) |f| sum += f.ticks;
+                try std.testing.expectEqual(rex.updates, sum);
+            }
+        }
     }
 }
 

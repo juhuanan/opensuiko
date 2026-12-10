@@ -66,67 +66,15 @@ pub fn engineKeyForSourceId(source_id: u16) ?[]const u8 {
     return null;
 }
 
-const DuelExchangeTiming = struct { id: []const u8, updates: u16 };
-const DuelTimingSpec = struct {
-    id: []const u8,
+const DuelSceneOrder = struct {
     saturn_duel_index: usize,
     families: [2]usize, // indices into {KWA=0, PAN=1, SHU=2, TEO=3}
-    defeat_updates: [2]u16,
-    exchanges: [9]DuelExchangeTiming,
 };
 
-const duel_timings = [3]DuelTimingSpec{
-    .{
-        .id = "pahn_teo",
-        .saturn_duel_index = 1,
-        .families = .{ 1, 3 }, // PAN, TEO
-        .defeat_updates = .{ 37, 13 },
-        .exchanges = .{
-            .{ .id = "attack__attack", .updates = 212 },
-            .{ .id = "attack__defend", .updates = 156 },
-            .{ .id = "attack__desperate_attack", .updates = 214 },
-            .{ .id = "defend__attack", .updates = 156 },
-            .{ .id = "defend__defend", .updates = 101 },
-            .{ .id = "defend__desperate_attack", .updates = 183 },
-            .{ .id = "desperate_attack__attack", .updates = 215 },
-            .{ .id = "desperate_attack__defend", .updates = 183 },
-            .{ .id = "desperate_attack__desperate_attack", .updates = 244 },
-        },
-    },
-    .{
-        .id = "shu_kwanda",
-        .saturn_duel_index = 0,
-        .families = .{ 2, 0 }, // SHU, KWA
-        .defeat_updates = .{ 37, 29 },
-        .exchanges = .{
-            .{ .id = "attack__attack", .updates = 211 },
-            .{ .id = "attack__defend", .updates = 154 },
-            .{ .id = "attack__desperate_attack", .updates = 213 },
-            .{ .id = "defend__attack", .updates = 154 },
-            .{ .id = "defend__defend", .updates = 101 },
-            .{ .id = "defend__desperate_attack", .updates = 182 },
-            .{ .id = "desperate_attack__attack", .updates = 214 },
-            .{ .id = "desperate_attack__defend", .updates = 182 },
-            .{ .id = "desperate_attack__desperate_attack", .updates = 243 },
-        },
-    },
-    .{
-        .id = "shu_teo",
-        .saturn_duel_index = 2,
-        .families = .{ 2, 3 }, // SHU, TEO
-        .defeat_updates = .{ 37, 37 },
-        .exchanges = .{
-            .{ .id = "attack__attack", .updates = 211 },
-            .{ .id = "attack__defend", .updates = 154 },
-            .{ .id = "attack__desperate_attack", .updates = 213 },
-            .{ .id = "defend__attack", .updates = 154 },
-            .{ .id = "defend__defend", .updates = 101 },
-            .{ .id = "defend__desperate_attack", .updates = 182 },
-            .{ .id = "desperate_attack__attack", .updates = 214 },
-            .{ .id = "desperate_attack__defend", .updates = 182 },
-            .{ .id = "desperate_attack__desperate_attack", .updates = 243 },
-        },
-    },
+const duel_order = [3]DuelSceneOrder{
+    .{ .saturn_duel_index = 1, .families = .{ 1, 3 } }, // pahn_teo (PAN, TEO)
+    .{ .saturn_duel_index = 0, .families = .{ 2, 0 } }, // shu_kwanda (SHU, KWA)
+    .{ .saturn_duel_index = 2, .families = .{ 2, 3 } }, // shu_teo (SHU, TEO)
 };
 
 const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
@@ -163,17 +111,59 @@ fn cellRect(cell: usize) Rect {
     };
 }
 
-fn singleFrame(allocator: std.mem.Allocator, cell: usize, side: usize, ticks: u16) ![]const DuelFrame {
-    const out = try allocator.alloc(DuelFrame, 1);
-    const rect = cellRect(cell);
-    out[0] = .{
-        .rect = rect,
-        .ticks = ticks,
-        .x = duel_stage_x[side] - @divTrunc(rect.w, 2),
-        .y = duel_stage_y,
-        .mirror = side == 1,
-    };
+fn stepClip(
+    allocator: std.mem.Allocator,
+    base_cell: usize,
+    piece_count: usize,
+    side: usize,
+    steps: []const saturn_duels.AnimStep,
+) ![]const DuelFrame {
+    const out = try allocator.alloc(DuelFrame, steps.len);
+    for (steps, out) |st, *dst| {
+        const pose = @min(@as(usize, st.pose), piece_count - 1);
+        const rect = cellRect(base_cell + pose);
+        dst.* = .{
+            .rect = rect,
+            .ticks = st.duration,
+            .x = duel_stage_x[side] - @divTrunc(rect.w, 2),
+            .y = duel_stage_y,
+            .mirror = side == 1,
+        };
+    }
     return out;
+}
+
+fn exchangeClip(
+    allocator: std.mem.Allocator,
+    base_cell: usize,
+    piece_count: usize,
+    side: usize,
+    runs: []const saturn_duels.RenderRun,
+) ![]const DuelFrame {
+    var out: std.ArrayList(DuelFrame) = .empty;
+    for (runs) |run| {
+        const s = run.actors[side];
+        const pose = @min(@as(usize, s.pose), piece_count - 1);
+        const rect = cellRect(base_cell + pose);
+        const frame: DuelFrame = .{
+            .rect = rect,
+            .ticks = @intCast(run.ticks),
+            .x = duel_stage_x[side] - @divTrunc(rect.w, 2),
+            .y = duel_stage_y,
+            .mirror = side == 1,
+            .flash = s.flash,
+            .visible = s.visible,
+        };
+        if (out.items.len > 0) {
+            const prev = &out.items[out.items.len - 1];
+            if (std.meta.eql(prev.rect, frame.rect) and prev.flash == frame.flash and prev.visible == frame.visible) {
+                prev.ticks += frame.ticks;
+                continue;
+            }
+        }
+        try out.append(allocator, frame);
+    }
+    return out.toOwnedSlice(allocator);
 }
 
 /// Build `duel/atlas.png` + `duel/presentation.zon` (`saturn-extracted-duel-art/1`).
@@ -251,7 +241,7 @@ pub fn buildDuelPack(
         .{ .x = 0, .y = bg_top + 128 },
     };
     var bg_rects: [3]Rect = undefined;
-    for (duel_timings, 0..) |dt, si| {
+    for (duel_order, 0..) |dt, si| {
         const spec = saturn_duels.duel_specs[dt.saturn_duel_index];
         const ovl = ovls[dt.saturn_duel_index];
         const lz_va = std.mem.readInt(u32, ovl[spec.table_off..][0..4], .big);
@@ -291,37 +281,68 @@ pub fn buildDuelPack(
     try duel_dir.writeFile(io, .{ .sub_path = "atlas.png", .data = atlas_png });
     const atlas_sha = catalog.sha256Hex(atlas_png);
 
+    // Compile all 3 duels directly from Saturn IKKI.BIN (real opponent stats,
+    // real defeat animations, and real multi-frame 9-exchange choreography!).
     var scenes: [3]DuelScene = undefined;
-    for (duel_timings, 0..) |dt, si| {
+    const RuleFighter = struct { id: []const u8, defeat_updates: u32 };
+    const RuleExchange = struct {
+        id: []const u8,
+        updates: u32,
+        hits: []const saturn_duels.DuelHit,
+    };
+    const RuleDuel = struct {
+        id: []const u8,
+        fighters: [2]RuleFighter,
+        initial_opponent: saturn_duels.OpponentStats,
+        exchanges: [9]RuleExchange,
+    };
+    var rule_duels: [3]RuleDuel = undefined;
+
+    for (duel_order, 0..) |dt, si| {
+        const spec = saturn_duels.duel_specs[dt.saturn_duel_index];
+        const compiled = try saturn_duels.compileDuel(allocator, ovls[dt.saturn_duel_index], spec);
         const f0_base = first_cell[dt.families[0]];
         const f1_base = first_cell[dt.families[1]];
-        const f0_defeat = f0_base + fighters[dt.families[0]].pieces.len - 1;
-        const f1_defeat = f1_base + fighters[dt.families[1]].pieces.len - 1;
+        const f0_cnt = fighters[dt.families[0]].pieces.len;
+        const f1_cnt = fighters[dt.families[1]].pieces.len;
 
         var exchanges: [9]DuelExchange = undefined;
-        for (dt.exchanges, 0..) |ex, ei| {
-            const p0 = f0_base + @min(fighters[dt.families[0]].pieces.len - 1, 20 + ei * 2);
-            const p1 = f1_base + @min(fighters[dt.families[1]].pieces.len - 1, 20 + ei * 2);
+        var rexchanges: [9]RuleExchange = undefined;
+        for (compiled.exchanges, 0..) |ex, ei| {
             exchanges[ei] = .{
                 .id = ex.id,
                 .clips = .{
-                    try singleFrame(allocator, p0, 0, ex.updates),
-                    try singleFrame(allocator, p1, 1, ex.updates),
+                    try exchangeClip(allocator, f0_base, f0_cnt, 0, ex.runs),
+                    try exchangeClip(allocator, f1_base, f1_cnt, 1, ex.runs),
                 },
+            };
+            rexchanges[ei] = .{
+                .id = ex.id,
+                .updates = ex.updates,
+                .hits = ex.hits,
             };
         }
         scenes[si] = .{
-            .id = dt.id,
+            .id = compiled.id,
             .backdrop = bg_rects[si],
             .idle = .{
-                try singleFrame(allocator, f0_base, 0, 16),
-                try singleFrame(allocator, f1_base, 1, 16),
+                try stepClip(allocator, f0_base, f0_cnt, 0, compiled.idle[0]),
+                try stepClip(allocator, f1_base, f1_cnt, 1, compiled.idle[1]),
             },
             .defeat = .{
-                try singleFrame(allocator, f0_defeat, 0, dt.defeat_updates[0]),
-                try singleFrame(allocator, f1_defeat, 1, dt.defeat_updates[1]),
+                try stepClip(allocator, f0_base, f0_cnt, 0, compiled.defeat[0]),
+                try stepClip(allocator, f1_base, f1_cnt, 1, compiled.defeat[1]),
             },
             .exchanges = exchanges,
+        };
+        rule_duels[si] = .{
+            .id = compiled.id,
+            .fighters = .{
+                .{ .id = compiled.fighters[0], .defeat_updates = compiled.defeat_updates[0] },
+                .{ .id = compiled.fighters[1], .defeat_updates = compiled.defeat_updates[1] },
+            },
+            .initial_opponent = compiled.initial_opponent,
+            .exchanges = rexchanges,
         };
     }
 
@@ -333,6 +354,19 @@ pub fn buildDuelPack(
     });
     defer allocator.free(pres_bytes);
     try duel_dir.writeFile(io, .{ .sub_path = "presentation.zon", .data = pres_bytes });
+
+    try out_dir.createDirPath(io, "gameplay");
+    var gp_dir = try out_dir.openDir(io, "gameplay", .{});
+    defer gp_dir.close(io);
+    const rules_bytes = try zon.stringifyAlloc(allocator, .{
+        .schema = "suikoden.duel-rules.v1",
+        .target = "Sega Saturn Genso Suikoden T-9525G V1.006",
+        .tick_unit = "one duel update call",
+        .commands = [3][]const u8{ "attack", "defend", "desperate_attack" },
+        .duels = rule_duels,
+    });
+    defer allocator.free(rules_bytes);
+    try gp_dir.writeFile(io, .{ .sub_path = "duels.zon", .data = rules_bytes });
 
     return .{
         .atlas_w = duel_atlas_w,

@@ -295,6 +295,334 @@ pub fn exportAll(
     return results;
 }
 
+pub const op_lengths = [15]u8{ 1, 1, 9, 2, 2, 1, 2, 1, 1, 2, 4, 1, 4, 2, 2 };
+pub const defeat_animation_id: usize = 48;
+pub const exchange_ids = [9][]const u8{
+    "attack__attack",
+    "attack__defend",
+    "attack__desperate_attack",
+    "defend__attack",
+    "defend__defend",
+    "defend__desperate_attack",
+    "desperate_attack__attack",
+    "desperate_attack__defend",
+    "desperate_attack__desperate_attack",
+};
+
+pub const AnimStep = struct { pose: u8, duration: u8 };
+pub const Animation = struct {
+    count: u8,
+    active: bool,
+    loop: bool,
+    steps: []const AnimStep,
+    total_ticks: u32,
+};
+
+pub const ScriptCmd = struct { op: u16, args: []const i16 };
+
+pub const Sample = struct {
+    action: i32,
+    pose: u8,
+    flash: bool,
+    visible: bool,
+};
+
+pub const RenderRun = struct { ticks: u32, actors: [2]Sample };
+
+pub const DuelHit = struct {
+    tick: i32,
+    target: []const u8,
+    kind: []const u8,
+};
+
+pub const OpponentStats = struct {
+    maximum_hp: u16,
+    hp: u16,
+    attack: u16,
+    defense: u16,
+};
+
+pub const CompiledExchange = struct {
+    id: []const u8,
+    updates: u32,
+    hits: []const DuelHit,
+    runs: []const RenderRun,
+};
+
+pub const CompiledDuel = struct {
+    id: []const u8,
+    fighters: [2][]const u8,
+    initial_opponent: OpponentStats,
+    idle: [2][]const AnimStep,
+    defeat: [2][]const AnimStep,
+    defeat_updates: [2]u32,
+    exchanges: [9]CompiledExchange,
+};
+
+fn readScriptBe(allocator: std.mem.Allocator, ovl: []const u8, start: usize) ![]const ScriptCmd {
+    var out: std.ArrayList(ScriptCmd) = .empty;
+    var off = start;
+    for (0..256) |_| {
+        if (off + 2 > ovl.len) return error.ScriptOutsideOverlay;
+        const op = std.mem.readInt(u16, ovl[off..][0..2], .big);
+        if (op >= op_lengths.len) return error.UnknownScriptOpcode;
+        const len: usize = op_lengths[op];
+        if (off + 2 * len > ovl.len) return error.ScriptOutsideOverlay;
+        const args = try allocator.alloc(i16, len - 1);
+        for (args, 0..) |*a, i| a.* = std.mem.readInt(i16, ovl[off + 2 + 2 * i ..][0..2], .big);
+        try out.append(allocator, .{ .op = op, .args = args });
+        off += 2 * len;
+        if (op == 0) return out.toOwnedSlice(allocator);
+    }
+    return error.UnterminatedScript;
+}
+
+fn hitKind(flags: i16) ![]const u8 {
+    return switch (flags) {
+        1 => "normal",
+        2 => "defended",
+        4 => "desperate_success",
+        8 => "desperate_failure",
+        else => error.UnsupportedCombatFlags,
+    };
+}
+
+const VmActor = struct {
+    pc: usize = 0,
+    poll: bool = false,
+    wait: i32 = 0,
+    motion: i32 = 0,
+    action: i32 = 0,
+    flash: bool = false,
+    visible: bool = true,
+    animation: *const Animation = undefined,
+    frame: usize = 0,
+    timer: u32 = 0,
+    active: bool = false,
+    pose: u8 = 0,
+};
+
+fn selectAnim(actor: *VmActor, anim: *const Animation) !void {
+    if (anim.steps.len == 0) return error.EmptyDuelAnimation;
+    actor.animation = anim;
+    actor.frame = 0;
+    actor.timer = anim.steps[0].duration;
+    actor.active = anim.active;
+    actor.pose = anim.steps[0].pose;
+}
+
+fn tickAnim(actor: *VmActor) void {
+    if (!actor.active) return;
+    actor.timer = (actor.timer -% 1) & 255;
+    if (actor.timer != 0) return;
+    if (actor.frame + 1 < actor.animation.count) {
+        actor.frame += 1;
+    } else if (actor.animation.loop) {
+        actor.frame = 0;
+    } else {
+        actor.active = false;
+    }
+    if (actor.animation.steps.len != 0) {
+        actor.pose = actor.animation.steps[actor.frame].pose;
+        actor.timer = actor.animation.steps[actor.frame].duration;
+    }
+}
+
+fn signalsHas(sigs: []const i16, v: i16) bool {
+    for (sigs) |s| if (s == v) return true;
+    return false;
+}
+
+const PendingHit = struct { tick: i32, player_target: bool, flags: i16 };
+
+fn advanceVm(
+    allocator: std.mem.Allocator,
+    scripts: *const [2][]const ScriptCmd,
+    anims: *const [2][]const Animation,
+    dirs: *const [10][8]u8,
+    actors: *[2]VmActor,
+    signals: *std.ArrayList(i16),
+    hits: *std.ArrayList(PendingHit),
+    side: usize,
+    tick: i32,
+) !void {
+    const script = scripts[side];
+    for (0..256) |_| {
+        if (actors[side].pc >= script.len) return error.PcOutsideScript;
+        const cmd = script[actors[side].pc];
+        var blocked = false;
+        switch (cmd.op) {
+            0 => return,
+            1 => blocked = actors[side].motion > 0,
+            2 => actors[side].motion = cmd.args[1],
+            3 => {
+                actors[side].action = cmd.args[0];
+                if (cmd.args[0] < 0 or cmd.args[0] >= dirs.len) return error.DirectionOutsideTable;
+                const aidx = dirs[@intCast(cmd.args[0])][2];
+                if (aidx >= anims[side].len) return error.AnimationOutsideTable;
+                try selectAnim(&actors[side], &anims[side][aidx]);
+            },
+            4 => {
+                if (!actors[side].poll) {
+                    actors[side].wait = cmd.args[0];
+                    blocked = true;
+                } else {
+                    actors[side].wait -= 1;
+                    blocked = actors[side].wait > 0;
+                }
+            },
+            5 => blocked = actors[side].active,
+            6 => {
+                blocked = !actors[side].poll;
+                if (!blocked) try signals.append(allocator, cmd.args[0]);
+            },
+            7 => actors[side].flash = true,
+            8 => actors[side].flash = false,
+            9 => blocked = !signalsHas(signals.items, cmd.args[0]),
+            11 => {
+                actors[side].visible = false;
+                blocked = !actors[side].poll;
+            },
+            10, 12, 13, 14 => {},
+            else => return error.UnsupportedTemporalOpcode,
+        }
+        if (blocked) {
+            actors[side].poll = true;
+            return;
+        }
+        if (cmd.op == 14) {
+            try hits.append(allocator, .{ .tick = tick, .player_target = side == 0, .flags = cmd.args[0] });
+        }
+        actors[side].pc += 1;
+        actors[side].poll = false;
+    }
+    return error.ScriptDidNotYield;
+}
+
+/// Compile full duel rules, opponent stats, and multi-frame exchange
+/// choreography directly from a Sega Saturn `IKKI.BIN` overlay.
+pub fn compileDuel(allocator: std.mem.Allocator, ovl: []const u8, spec: DuelSpec) !CompiledDuel {
+    if (spec.table_off < 0xD7C or spec.table_off + 0x50 > ovl.len) return error.InvalidDuelOverlay;
+
+    // 1. Parse both fighters' 49 pose animations from ctx + 20.
+    var anims: [2][]const Animation = undefined;
+    for (0..2) |side| {
+        const ctx_va = std.mem.readInt(u32, ovl[spec.table_off + 12 + side * 4 ..][0..4], .big);
+        const ctx = try vaOff(ovl.len, ctx_va);
+        const ne = std.mem.readInt(u16, ovl[ctx..][0..2], .big);
+        const nf = std.mem.readInt(u16, ovl[ctx + 2 ..][0..2], .big);
+        const anim_tbl_va = std.mem.readInt(u32, ovl[ctx + 20 ..][0..4], .big);
+        const anim_tbl = try vaOff(ovl.len, anim_tbl_va);
+        const list = try allocator.alloc(Animation, nf);
+        for (list, 0..) |*a, ai| {
+            const a_va = std.mem.readInt(u32, ovl[anim_tbl + ai * 4 ..][0..4], .big);
+            const a_off = try vaOff(ovl.len, a_va);
+            const cnt = ovl[a_off];
+            const flg = ovl[a_off + 1];
+            const steps = try allocator.alloc(AnimStep, cnt);
+            var tot: u32 = 0;
+            for (steps, 0..) |*st, k| {
+                const pose = ovl[a_off + 4 + 2 * k];
+                const dur = ovl[a_off + 5 + 2 * k];
+                if (pose >= ne or dur == 0) return error.InvalidAnimationStep;
+                st.* = .{ .pose = pose, .duration = dur };
+                tot += dur;
+            }
+            a.* = .{ .count = cnt, .active = (flg & 1) != 0, .loop = (flg & 2) != 0, .steps = steps, .total_ticks = tot };
+        }
+        anims[side] = list;
+    }
+
+    // 2. Direction table (10 x 8 bytes at table_off - 0xD7C).
+    const pa = spec.table_off - 0xD7C;
+    var dirs: [10][8]u8 = undefined;
+    for (0..10) |di| @memcpy(&dirs[di], ovl[pa + di * 8 ..][0..8]);
+
+    // 3. Opponent initial stats (at table_off + 0x1C: max_hp, hp, 14*u16, attack, defense).
+    const st_off = spec.table_off + 0x1C;
+    const opp: OpponentStats = .{
+        .maximum_hp = std.mem.readInt(u16, ovl[st_off..][0..2], .big),
+        .hp = std.mem.readInt(u16, ovl[st_off + 2 ..][0..2], .big),
+        .attack = std.mem.readInt(u16, ovl[st_off + 32 ..][0..2], .big),
+        .defense = std.mem.readInt(u16, ovl[st_off + 34 ..][0..2], .big),
+    };
+
+    // 4. Execute the synchronous paired duel VM across all 9 exchanges.
+    const script_tbl_offs = [2]usize{ spec.table_off - 0x228, spec.table_off - 0x200 };
+    var exchanges: [9]CompiledExchange = undefined;
+    for (1..10) |outcome| {
+        var scripts: [2][]const ScriptCmd = undefined;
+        for (0..2) |side| {
+            const p_va = std.mem.readInt(u32, ovl[script_tbl_offs[side] + outcome * 4 ..][0..4], .big);
+            scripts[side] = try readScriptBe(allocator, ovl, try vaOff(ovl.len, p_va));
+        }
+
+        var actors = [2]VmActor{ .{}, .{} };
+        for (&actors, 0..) |*act, side| try selectAnim(act, &anims[side][dirs[0][2]]);
+        var signals: std.ArrayList(i16) = .empty;
+        defer signals.deinit(allocator);
+        var pending: std.ArrayList(PendingHit) = .empty;
+        defer pending.deinit(allocator);
+        var runs: std.ArrayList(RenderRun) = .empty;
+
+        for (0..2) |side| try advanceVm(allocator, &scripts, &anims, &dirs, &actors, &signals, &pending, side, -1);
+
+        var updates: u32 = 0;
+        for (0..1000) |tick| {
+            for (0..2) |side| {
+                try advanceVm(allocator, &scripts, &anims, &dirs, &actors, &signals, &pending, side, @intCast(tick));
+                if (actors[side].motion > 0) actors[side].motion -= 1;
+            }
+            for (&actors) |*act| tickAnim(act);
+
+            var sample: [2]Sample = undefined;
+            for (actors, &sample) |act, *out| out.* = .{
+                .action = act.action,
+                .pose = act.pose,
+                .flash = act.flash,
+                .visible = act.visible,
+            };
+            if (runs.items.len != 0 and std.meta.eql(runs.items[runs.items.len - 1].actors, sample)) {
+                runs.items[runs.items.len - 1].ticks += 1;
+            } else {
+                try runs.append(allocator, .{ .ticks = 1, .actors = sample });
+            }
+
+            if (scripts[0][actors[0].pc].op == 0 and scripts[1][actors[1].pc].op == 0) {
+                updates = @intCast(tick + 1);
+                break;
+            }
+        }
+        if (updates == 0) return error.DuelExchangeDidNotFinish;
+
+        const hits = try allocator.alloc(DuelHit, pending.items.len);
+        for (pending.items, hits) |h, *dst| {
+            dst.* = .{
+                .tick = h.tick,
+                .target = if (h.player_target) spec.fighters[0] else spec.fighters[1],
+                .kind = try hitKind(h.flags),
+            };
+        }
+
+        exchanges[outcome - 1] = .{
+            .id = exchange_ids[outcome - 1],
+            .updates = updates,
+            .hits = hits,
+            .runs = try runs.toOwnedSlice(allocator),
+        };
+    }
+
+    return .{
+        .id = spec.id,
+        .fighters = spec.fighters,
+        .initial_opponent = opp,
+        .idle = .{ anims[0][dirs[0][2]].steps, anims[1][dirs[0][2]].steps },
+        .defeat = .{ anims[0][defeat_animation_id].steps, anims[1][defeat_animation_id].steps },
+        .defeat_updates = .{ anims[0][defeat_animation_id].total_ticks, anims[1][defeat_animation_id].total_ticks },
+        .exchanges = exchanges,
+    };
+}
+
 test "vaOff rejects pointers below overlay_base or beyond length" {
     try std.testing.expectEqual(@as(usize, 0x100), try vaOff(0x200, overlay_base + 0x100));
     try std.testing.expectError(error.InvalidDuelPointer, vaOff(0x200, overlay_base - 4));
