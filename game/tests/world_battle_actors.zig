@@ -18,7 +18,7 @@ test "C region accepts every supported actor overlay schema" {
     defer map.deinit();
     const art = try world_view.load(allocator, world_view.zon_c);
     defer art.deinit();
-    const source = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
+    const source = try world_battle.load(allocator, try @import("canonical_fixtures.zig").readOptionalFixture("world_c_actor_library.zon"));
     defer source.deinit();
     try std.testing.expectEqualStrings(map.value.id, art.value.region);
     try source.value.actor_content.?.validate();
@@ -44,7 +44,7 @@ test "C actor world binding preserves legacy identities and rejects missing or m
     defer map.deinit();
     const data = try world_battle.load(allocator, world_battle.zon_c);
     defer data.deinit();
-    const complete = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
+    const complete = try world_battle.load(allocator, try @import("canonical_fixtures.zig").readOptionalFixture("world_c_actor_library.zon"));
     defer complete.deinit();
     const source = complete.value.actor_content.?;
     var overlay = data.value;
@@ -89,7 +89,7 @@ test "C actor world transactions run source melee cover Parry and counters throu
     defer fixture.deinit();
     const map = try world.load(allocator, world.zon_c);
     defer map.deinit();
-    const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
+    const data = try world_battle.load(allocator, try @import("canonical_fixtures.zig").readOptionalFixture("world_c_actor_library.zon"));
     defer data.deinit();
     const actors = try @import("battle_fixtures.zig").loadBundle("cover_actor_library.zon", allocator);
     defer actors.deinit();
@@ -240,7 +240,7 @@ test "C archer knockout and Buddha survive the world battle transaction" {
     defer fixture.deinit();
     const map = try world.load(allocator, world.zon_c);
     defer map.deinit();
-    const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
+    const data = try world_battle.load(allocator, try @import("canonical_fixtures.zig").readOptionalFixture("world_c_actor_library.zon"));
     defer data.deinit();
     const actors = try @import("battle_fixtures.zig").loadBundle("cover_actor_library.zon", allocator);
     defer actors.deinit();
@@ -311,7 +311,7 @@ test "C actor world transactions retain source archers mages and Strong Arm thro
     defer fixture.deinit();
     const map = try world.load(allocator, world.zon_c);
     defer map.deinit();
-    const data = try world_battle.load(allocator, @embedFile("fixtures/world_c_actor_library.zon"));
+    const data = try world_battle.load(allocator, try @import("canonical_fixtures.zig").readOptionalFixture("world_c_actor_library.zon"));
     defer data.deinit();
     const actors = try @import("battle_fixtures.zig").loadBundle("cover_actor_library.zon", allocator);
     defer actors.deinit();

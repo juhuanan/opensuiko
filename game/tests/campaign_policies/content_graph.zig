@@ -7,14 +7,16 @@
 
 const std = @import("std");
 const content_graph_mod = @import("campaign_policies").content_graph;
-const graph_bytes = @embedFile("../fixtures/policy_graph.zon");
+fn graphBytes() ![]const u8 {
+    return @import("../canonical_fixtures.zig").readOptionalFixture("policy_graph.zon");
+}
 
 fn open(allocator: std.mem.Allocator) !*content_graph_mod.Content {
-    return content_graph_mod.open(allocator, graph_bytes);
+    return content_graph_mod.open(allocator, try graphBytes());
 }
 
 fn parseCopy(allocator: std.mem.Allocator) !@import("zon_load").Parsed(content_graph_mod.Graph) {
-    return @import("zon_load").parseFromSlice(content_graph_mod.Graph, allocator, graph_bytes, .{});
+    return @import("zon_load").parseFromSlice(content_graph_mod.Graph, allocator, try graphBytes(), .{});
 }
 
 fn findCharacter(copy: *content_graph_mod.Graph, id: []const u8) *const content_graph_mod.Character {
@@ -184,6 +186,7 @@ test "blocked records stay blocked with typed reasons" {
 
 test "a different reviewed package set is refused at the consumer" {
     const allocator = std.testing.allocator;
+    const graph_bytes = try graphBytes();
 
     const foreign_residency = try replace(allocator, graph_bytes, "2599058d4581f3b5349027d16be34077460d4f2735558462ac893baea1cea38f", "2599058d4581f3b5349027d16be34077460d4f2735558462ac893baea1cea38e");
     defer allocator.free(foreign_residency);
@@ -208,6 +211,7 @@ test "a different reviewed package set is refused at the consumer" {
 
 test "tampered and malformed packets are refused" {
     const allocator = std.testing.allocator;
+    const graph_bytes = try graphBytes();
 
     // A page digest that no longer matches its action binding is refused by the
     // identity join before the digest layer even runs.

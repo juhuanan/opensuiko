@@ -332,7 +332,7 @@ test "cast camera and sprite start at the same local tick late in a round" {
 test "world drawing and overlays share the action camera at early and late dispatch" {
     const fixture = try TrialBattle.load(.canonical);
     defer fixture.deinit();
-    const art = try @import("zon_load").parseFromSlice(battle.world_art.Data, allocator, @embedFile("fixtures/world_roc_art.zon"), .{});
+    const art = try @import("zon_load").parseFromSlice(battle.world_art.Data, allocator, try @import("canonical_fixtures.zig").readOptionalFixture("world_roc_art.zon"), .{});
     defer art.deinit();
     var members: [6]battle.Member = undefined;
     var state = try fixture.start(&members, 17);

@@ -42,8 +42,39 @@ pub fn read(subpath: []const u8) ![]const u8 {
     return error.CanonicalPackageNotBuilt;
 }
 
+/// Read a local optional research/witness fixture from `game/tests/fixtures/<subpath>`.
+/// Cached for the lifetime of the test process. Returns `error.SkipZigTest` when absent
+/// (e.g., on a clean clone without legacy Python-generated witness dumps).
+pub fn readOptionalFixture(subpath: []const u8) ![]const u8 {
+    const State = struct {
+        var optional_cache: std.ArrayListUnmanaged(Entry) = .empty;
+    };
+    for (State.optional_cache.items) |entry| {
+        if (std.mem.eql(u8, entry.subpath, subpath)) return entry.bytes;
+    }
+
+    const alloc = std.heap.page_allocator;
+    const io = std.testing.io;
+    const candidates = [_][]const u8{
+        try std.fmt.allocPrint(alloc, "game/tests/fixtures/{s}", .{subpath}),
+        try std.fmt.allocPrint(alloc, "tests/fixtures/{s}", .{subpath}),
+    };
+    defer for (candidates) |p| alloc.free(p);
+
+    for (candidates) |path| {
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
+        const owned_key = try alloc.dupe(u8, subpath);
+        try State.optional_cache.append(alloc, .{ .subpath = owned_key, .bytes = bytes });
+        return bytes;
+    }
+    return error.SkipZigTest;
+}
+
 /// Replace a single-version schema string in a legacy test fixture buffer (cached).
-pub fn withSchema(comptime raw: []const u8, comptime old: []const u8, comptime new: []const u8) ![]const u8 {
+pub fn withSchema(raw: []const u8, comptime old: []const u8, comptime new: []const u8) ![]const u8 {
     const State = struct {
         var cached: ?[]const u8 = null;
     };
@@ -94,7 +125,7 @@ pub fn ownershipBindingsSource() ![]const u8 {
 }
 
 pub fn episodeRoom() ![]const u8 {
-    return withSchema(@embedFile("fixtures/journey_room.zon"), "\"suikoden-room/7\"", "\"suikoden-room/18\"");
+    return withSchema(try readOptionalFixture("journey_room.zon"), "\"suikoden-room/7\"", "\"suikoden-room/18\"");
 }
 
 pub fn episodeBattle() ![]const u8 {
@@ -102,7 +133,7 @@ pub fn episodeBattle() ![]const u8 {
         var cached: ?[]const u8 = null;
     };
     if (State.cached == null) {
-        State.cached = try normalizeSchemaPrefix(@embedFile("fixtures/journey_battle.zon"), "suikoden-battle-trial/", "46");
+        State.cached = try normalizeSchemaPrefix(try readOptionalFixture("journey_battle.zon"), "suikoden-battle-trial/", "46");
     }
     return State.cached.?;
 }
@@ -113,7 +144,7 @@ pub fn episodeJourney() ![]const u8 {
     };
     if (State.cached == null) {
         const a = std.heap.page_allocator;
-        const step1 = try std.mem.replaceOwned(u8, a, @embedFile("fixtures/journey.zon"), "\"suikoden-journey/2\"", "\"suikoden-journey/3\"");
+        const step1 = try std.mem.replaceOwned(u8, a, try readOptionalFixture("journey.zon"), "\"suikoden-journey/2\"", "\"suikoden-journey/3\"");
         defer a.free(step1);
         State.cached = try std.mem.replaceOwned(u8, a, step1, "\"battle/trial.json\"", "\"battle/trial.zon\"");
     }

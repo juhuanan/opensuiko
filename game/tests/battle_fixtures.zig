@@ -14,15 +14,14 @@ pub const paired_unites = [_]struct {
     .{ .record = .fatal, .leads = .{ "gen", "kamandol" }, .damage_tick = 252, .ready_tick = 272, .return_ticks = .{ 240, 317 } },
 };
 
-fn FixtureCache(comptime loader: anytype, comptime path: []const u8) type {
+fn OptionalFixtureCache(comptime loader: anytype, comptime file: []const u8) type {
     const Ret = @typeInfo(@typeInfo(@TypeOf(loader)).@"fn".return_type.?).error_union.payload;
     return struct {
-        const key = path;
         var cached: ?Ret = null;
 
-        fn get(allocator: std.mem.Allocator) @typeInfo(@TypeOf(loader)).@"fn".return_type.? {
+        fn get(allocator: std.mem.Allocator) !Ret {
             if (cached == null) {
-                cached = try loader(std.heap.page_allocator, @embedFile(key));
+                cached = try loader(std.heap.page_allocator, try canonical.readOptionalFixture(file));
             }
             const arena = try allocator.create(std.heap.ArenaAllocator);
             arena.* = .init(allocator);
@@ -31,12 +30,12 @@ fn FixtureCache(comptime loader: anytype, comptime path: []const u8) type {
     };
 }
 
-fn cachedLoad(
+fn cachedOptionalFixture(
     comptime loader: anytype,
-    comptime path: []const u8,
+    comptime file: []const u8,
     allocator: std.mem.Allocator,
-) @typeInfo(@TypeOf(loader)).@"fn".return_type.? {
-    return FixtureCache(loader, path).get(allocator);
+) !@typeInfo(@typeInfo(@TypeOf(loader)).@"fn".return_type.?).error_union.payload {
+    return OptionalFixtureCache(loader, file).get(allocator);
 }
 
 fn cachedItems(allocator: std.mem.Allocator) !field.items.ParsedRules {
@@ -264,7 +263,7 @@ pub fn loadPrograms(allocator: std.mem.Allocator, raw: []const u8) !@typeInfo(@t
 }
 
 pub fn loadWorldArt(comptime file: []const u8, allocator: std.mem.Allocator) !battle.world_art.ParsedData {
-    return cachedLoad(battle.world_art.load, "fixtures/" ++ file, allocator);
+    return cachedOptionalFixture(battle.world_art.load, file, allocator);
 }
 
 fn CanonicalCache(comptime loader: anytype, comptime subpath: []const u8) type {

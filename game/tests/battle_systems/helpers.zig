@@ -47,13 +47,12 @@ pub fn hostFixture() !*host_mod.Host {
 
 pub const WorldRegion = enum { b, c };
 
-fn WorldBattleCache(comptime path: []const u8) type {
+fn WorldBattleCache(comptime file: []const u8) type {
     return struct {
-        const key = path;
         var cached: ?world_battle.ParsedData = null;
         fn get() !world_battle.ParsedData {
             if (cached == null) {
-                cached = try world_battle.load(std.heap.page_allocator, @embedFile(key));
+                cached = try world_battle.load(std.heap.page_allocator, try @import("../canonical_fixtures.zig").readOptionalFixture(file));
             }
             const arena = try allocator.create(std.heap.ArenaAllocator);
             arena.* = .init(allocator);
@@ -63,7 +62,7 @@ fn WorldBattleCache(comptime path: []const u8) type {
 }
 
 pub fn loadWorldBattle(comptime file: []const u8) !world_battle.ParsedData {
-    return WorldBattleCache("../fixtures/" ++ file).get();
+    return WorldBattleCache(file).get();
 }
 
 pub fn loadWorldBattleRegion(region: WorldRegion) !world_battle.ParsedData {

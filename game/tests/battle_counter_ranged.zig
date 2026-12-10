@@ -276,15 +276,15 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
 
 test "C archer shared actor timeline agrees with retained source boundaries" {
     const Source = struct { impact_tick: usize, target_release_tick: usize, owner_release_tick: usize };
-    const source = try @import("zon_load").document.parse(Source, allocator, @embedFile("fixtures/world_c_archer.zon"), .{ .ignore_unknown_fields = true });
+    const source = try @import("zon_load").document.parse(Source, allocator, try @import("canonical_fixtures.zig").readOptionalFixture("world_c_archer.zon"), .{ .ignore_unknown_fields = true });
     defer source.deinit();
     const Miss = struct { target_release_ticks: []const usize, owner_release_tick: usize };
-    const miss = try @import("zon_load").document.parse(Miss, allocator, @embedFile("fixtures/world_c_archer_misses_defend.zon"), .{ .ignore_unknown_fields = true });
+    const miss = try @import("zon_load").document.parse(Miss, allocator, try @import("canonical_fixtures.zig").readOptionalFixture("world_c_archer_misses_defend.zon"), .{ .ignore_unknown_fields = true });
     defer miss.deinit();
     const Visual = struct { position: battle.Position, pose: u16, offset: [2]i8, visible: bool };
     const Projectile = struct { owner: u8, position: battle.Position, pose: u16, offset: [2]i8, visible: bool };
     const Rows = struct { rows: []const struct { visuals: []const Visual, projectiles: []const Projectile } };
-    const visuals = try @import("zon_load").document.parse(Rows, allocator, @embedFile("fixtures/world_c_archer_two_round_visual.zon"), .{ .ignore_unknown_fields = true });
+    const visuals = try @import("zon_load").document.parse(Rows, allocator, try @import("canonical_fixtures.zig").readOptionalFixture("world_c_archer_two_round_visual.zon"), .{ .ignore_unknown_fields = true });
     defer visuals.deinit();
     const parsed = try battle_fixtures.loadCounter("counter_actor_library.zon", allocator);
     defer parsed.deinit();

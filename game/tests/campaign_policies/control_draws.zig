@@ -192,8 +192,7 @@ test "field composition matches the independent Python digest" {
     var packets = try loadPackets();
     defer packets.manifest.deinit();
     defer packets.vectors.deinit();
-    const fixture_bytes = try readTracked("game/tests/fixtures/journey_room.zon");
-    defer std.testing.allocator.free(fixture_bytes);
+    const fixture_bytes = try @import("../canonical_fixtures.zig").readOptionalFixture("journey_room.zon");
     const upgraded = try std.mem.replaceOwned(u8, std.testing.allocator, fixture_bytes, "\"suikoden-room/7\"", "\"suikoden-room/18\"");
     defer std.testing.allocator.free(upgraded);
     const parsed = try field.load(std.testing.allocator, upgraded);
@@ -320,8 +319,7 @@ test "a field plan captured before reload recomposes identically afterwards" {
     var packets = try loadPackets();
     defer packets.manifest.deinit();
     defer packets.vectors.deinit();
-    const fixture_bytes = try readTracked("game/tests/fixtures/journey_room.zon");
-    defer std.testing.allocator.free(fixture_bytes);
+    const fixture_bytes = try @import("../canonical_fixtures.zig").readOptionalFixture("journey_room.zon");
     const upgraded = try std.mem.replaceOwned(u8, std.testing.allocator, fixture_bytes, "\"suikoden-room/7\"", "\"suikoden-room/18\"");
     defer std.testing.allocator.free(upgraded);
     const parsed = try field.load(std.testing.allocator, upgraded);
