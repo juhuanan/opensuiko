@@ -50,7 +50,7 @@ fn loadPacket(path: []const u8) !routes.ParsedPacket {
 }
 
 fn loadFixture() !zon_load.Parsed(Fixture) {
-    const bytes = try read("game/tests/fixtures/route_transitions.zon");
+    const bytes = try read("game/tests/fixtures/synthetic/route_transitions.zon");
     defer allocator.free(bytes);
     return zon_load.document.parse(Fixture, allocator, bytes, .{ .allocate = .alloc_always });
 }

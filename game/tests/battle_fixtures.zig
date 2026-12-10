@@ -1,6 +1,7 @@
 const std = @import("std");
 const battle = @import("battle");
 const field = @import("field");
+const canonical = @import("canonical_fixtures.zig");
 
 pub const paired_unites = [_]struct {
     record: enum(u8) { bumpy = 6, fatal = 13 },
@@ -66,6 +67,30 @@ pub fn loadWorldArt(comptime file: []const u8, allocator: std.mem.Allocator) !ba
     return cachedLoad(battle.world_art.load, "fixtures/" ++ file, allocator);
 }
 
+fn CanonicalCache(comptime loader: anytype, comptime subpath: []const u8) type {
+    const Ret = @typeInfo(@typeInfo(@TypeOf(loader)).@"fn".return_type.?).error_union.payload;
+    return struct {
+        var cached: ?Ret = null;
+
+        fn get(allocator: std.mem.Allocator) !Ret {
+            if (cached == null) {
+                cached = try loader(std.heap.page_allocator, try canonical.read(subpath));
+            }
+            const arena = try allocator.create(std.heap.ArenaAllocator);
+            arena.* = .init(allocator);
+            return .{ .arena = arena, .value = cached.?.value };
+        }
+    };
+}
+
+fn cachedCanonical(
+    comptime loader: anytype,
+    comptime subpath: []const u8,
+    allocator: std.mem.Allocator,
+) !@typeInfo(@typeInfo(@TypeOf(loader)).@"fn".return_type.?).error_union.payload {
+    return CanonicalCache(loader, subpath).get(allocator);
+}
+
 pub fn loadSpellScenesAlloc(allocator: std.mem.Allocator) !battle.spell_scene.ParsedPacket {
     return cachedLoad(battle.spell_scene.load, "fixtures/spell_scene_library.zon", allocator);
 }
@@ -75,7 +100,7 @@ pub fn loadSpellScenes() !battle.spell_scene.ParsedPacket {
 }
 
 pub fn loadParrySpellScenesAlloc(allocator: std.mem.Allocator) !battle.spell_scene.ParsedPacket {
-    return cachedLoad(battle.spell_scene.load, "fixtures/parry_spell_scene_library.zon", allocator);
+    return cachedCanonical(battle.spell_scene.load, "battle/spells.zon", allocator);
 }
 
 pub fn loadParrySpellScenes() !battle.spell_scene.ParsedPacket {
@@ -127,7 +152,7 @@ pub fn loadBundle(comptime file: []const u8, allocator: std.mem.Allocator) !Pars
 }
 
 pub fn loadUnitesActorsAlloc(allocator: std.mem.Allocator) !ParsedActors {
-    return loadBundle("journey_unites_actor_library.zon", allocator);
+    return cachedCanonical(battle.actor_host.loadBundle, "battle/unites.zon", allocator);
 }
 
 pub fn loadUnitesActors() !ParsedActors {
@@ -155,49 +180,13 @@ pub fn legacyEnemyBindings(arena: std.mem.Allocator, original: battle.actor_host
 }
 
 pub fn loadJourneyScenes(arena: std.mem.Allocator) !battle.spell_scene.Packet {
-    _ = arena;
-    const State = struct {
-        var cached: ?battle.spell_scene.Packet = null;
-    };
-    if (State.cached == null) {
-        const base = try loadSpellScenesAlloc(std.heap.page_allocator);
-        State.cached = try journeyScenesUncached(std.heap.page_allocator, base.value);
-    }
-    return State.cached.?;
+    return (try loadParrySpellScenesAlloc(arena)).value;
 }
 
-/// Source-exported journey changes over the shared spell fixture, without duplicating its cast programs.
+/// Canonical `battle/spells.zon` already carries all journey unite scenes.
 pub fn journeyScenes(alloc: std.mem.Allocator, base: battle.spell_scene.Packet) !battle.spell_scene.Packet {
-    const canonical = try loadSpellScenesAlloc(std.heap.page_allocator);
-    if (base.entries.ptr == canonical.value.entries.ptr and
-        base.pieces.ptr == canonical.value.pieces.ptr and
-        base.spells.ptr == canonical.value.spells.ptr and
-        base.hurt_poses.ptr == canonical.value.hurt_poses.ptr and
-        base.status_anchors.ptr == canonical.value.status_anchors.ptr)
-    {
-        return loadJourneyScenes(alloc);
-    }
-    return journeyScenesUncached(alloc, base);
-}
-
-fn journeyScenesUncached(alloc: std.mem.Allocator, base: battle.spell_scene.Packet) !battle.spell_scene.Packet {
-    const Patch = struct {
-        schema: []const u8,
-        entries: @TypeOf(base.entries),
-        needle_burst: @TypeOf(base.needle_burst),
-        enemy_magic_art: @TypeOf(base.enemy_magic_art),
-        status_icons: @TypeOf(base.status_icons),
-        unite_scenes: @TypeOf(base.unite_scenes),
-        hurt_poses: @TypeOf(base.hurt_poses),
-        unite_impacts: @TypeOf(base.unite_impacts),
-        unite_reactions: @TypeOf(base.unite_reactions),
-        physical_white_poses: @TypeOf(base.physical_white_poses),
-    };
-    const patch = try @import("zon_load").parseFromSliceLeaky(Patch, alloc, @embedFile("fixtures/journey_unite_scenes_patch.zon"), .{});
-    var packet = base;
-    inline for (@typeInfo(Patch).@"struct".field_names) |name| @field(packet, name) = @field(patch, name);
-    try packet.validate(4096, 4096);
-    return packet;
+    _ = base;
+    return loadJourneyScenes(alloc);
 }
 
 /// Isolate one front-row enemy with synthetic balance for action timing tests.
@@ -365,7 +354,13 @@ pub const JourneyBattle = struct {
     scenes: battle.spell_scene.ParsedPacket,
 
     pub fn load(allocator: std.mem.Allocator) !JourneyBattle {
-        return loadPackets(allocator, "journey_unites_battle.zon", "journey_unites_actor_library.zon", "spell_scene_library.zon");
+        const content = try loadUnitesBattleAlloc(allocator);
+        errdefer content.deinit();
+        const items = try cachedItems(allocator);
+        errdefer items.deinit();
+        const actors = try loadUnitesActorsAlloc(allocator);
+        errdefer actors.deinit();
+        return .{ .content = content, .items = items, .actors = actors, .scenes = try loadSpellScenesAlloc(allocator) };
     }
 
     pub fn loadBlacksmith(allocator: std.mem.Allocator) !JourneyBattle {
@@ -375,7 +370,15 @@ pub const JourneyBattle = struct {
     pub fn loadCounter(allocator: std.mem.Allocator, kind: enum { counter, parry }) !JourneyBattle {
         return switch (kind) {
             .counter => loadPackets(allocator, "journey_battle.zon", "battle_counter_library.zon", "spell_scene_library.zon"),
-            .parry => loadPackets(allocator, "parry_battle.zon", "battle_parry_library.zon", "parry_spell_scene_library.zon"),
+            .parry => blk: {
+                const content = try cachedLoad(battle.load, "fixtures/parry_battle.zon", allocator);
+                errdefer content.deinit();
+                const items = try cachedItems(allocator);
+                errdefer items.deinit();
+                const actors = try cachedLoad(battle.actor_host.loadBundle, "fixtures/battle_parry_library.zon", allocator);
+                errdefer actors.deinit();
+                break :blk .{ .content = content, .items = items, .actors = actors, .scenes = try loadParrySpellScenesAlloc(allocator) };
+            },
         };
     }
 
@@ -414,7 +417,13 @@ pub const ActorFixture = struct {
     scenes: battle.spell_scene.ParsedPacket,
 
     pub fn init(allocator: std.mem.Allocator) !ActorFixture {
-        return initWith(allocator, "journey_unites_battle.zon", "journey_unites_actor_library.zon", "spell_scene_library.zon");
+        const content = try loadUnitesBattleAlloc(allocator);
+        errdefer content.deinit();
+        const items = try cachedItems(allocator);
+        errdefer items.deinit();
+        const actors = try loadUnitesActorsAlloc(allocator);
+        errdefer actors.deinit();
+        return .{ .content = content, .items = items, .actors = actors, .scenes = try loadSpellScenesAlloc(allocator) };
     }
 
     pub fn initWith(

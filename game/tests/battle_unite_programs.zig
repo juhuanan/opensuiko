@@ -62,7 +62,7 @@ test "Martial arts controller drives source actors through target queue and dela
     const Fixture = struct { programs: battle.actor_program.Packet, animations: battle.actor_host.Resources, bindings: [3]controller.Binding };
     const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/martial_actors.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
-    const timing = try @import("zon_load").document.parse(battle.unite_queue.Timing, allocator, @embedFile("fixtures/martial_queue_timing.zon"), .{});
+    const timing = try @import("zon_load").document.parse(battle.unite_queue.Timing, allocator, @embedFile("fixtures/synthetic/martial_queue_timing.zon"), .{});
     defer timing.deinit();
     const Observer = struct {
         fn command(_: *anyopaque, _: u16, request: battle.actor_program.Command, _: bool) !bool {
@@ -175,7 +175,7 @@ test "Martial arts shared strike runs against all three member resources" {
 
 test "Martial arts target claims precede reactions and finish clock follows return dispatch" {
     const queue = battle.unite_queue;
-    const parsed = try @import("zon_load").document.parse(queue.Timing, allocator, @embedFile("fixtures/martial_queue_timing.zon"), .{});
+    const parsed = try @import("zon_load").document.parse(queue.Timing, allocator, @embedFile("fixtures/synthetic/martial_queue_timing.zon"), .{});
     defer parsed.deinit();
     var state = try queue.State.init(parsed.value, .{ true, false, true, true, false, true });
     var events = state.advance(.{ 16, 16, 16 });

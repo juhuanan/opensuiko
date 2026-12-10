@@ -1,5 +1,6 @@
 const std = @import("std");
 const battle_fixtures = @import("battle_fixtures.zig");
+const canonical = @import("canonical_fixtures.zig");
 const battle_world_fixtures = @import("battle_world_fixtures.zig");
 const battle = @import("battle");
 const field = @import("field");
@@ -237,7 +238,7 @@ test "Commander live bridge checkpoints rebind active child and ordered return a
     const content = try battle_world_fixtures.journeyView(alloc);
     const items = try battle_fixtures.loadItems(alloc);
     const first_library = try battle_fixtures.journeyActors(alloc);
-    const other_library = (try battle.actor_host.loadBundle(alloc, @embedFile("fixtures/journey_unites_actor_library.zon"))).value;
+    const other_library = (try battle.actor_host.loadBundle(alloc, try canonical.read("battle/unites.zon"))).value;
     const session = @import("combat_session");
     for ([_]bool{ false, true }) |group| for ([_]u32{ 24, 84, 100, 120, 150 }) |at| {
         if (!group and at == 150) continue;

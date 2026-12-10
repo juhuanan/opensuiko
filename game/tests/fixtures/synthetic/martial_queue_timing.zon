@@ -1,0 +1,1 @@
+.{ .recipient_return = 80, .damage = 140, .cleanup = 200 }

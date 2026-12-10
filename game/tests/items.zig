@@ -58,7 +58,7 @@ test "healing and cure items agree with independent native vectors" {
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const Vector = struct { id: field.items.Id, hp_before: u16, max_hp: u16, status_before: field.game_state.Status, balloons_before: u8, uses_before: u16, hp_after: u16, status_after: field.game_state.Status, balloons_after: u8, uses_after: u16, changed: bool };
-    const vectors = try @import("zon_load").document.parse([]Vector, allocator, @embedFile("fixtures/consumables.zon"), .{});
+    const vectors = try @import("zon_load").document.parse([]Vector, allocator, @embedFile("fixtures/synthetic/consumables.zon"), .{});
     defer vectors.deinit();
     try std.testing.expectEqual(@as(usize, 128), vectors.value.len);
     for (vectors.value) |row| {
@@ -181,7 +181,7 @@ test "Medicine agrees with original effect and consumption instructions" {
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const Vector = struct { hp_before: u16, max_hp: u16, uses_before: u16, hp_after: u16, uses_after: u16, slots_after: usize };
-    const vectors = try @import("zon_load").document.parse([]Vector, allocator, @embedFile("fixtures/medicine.zon"), .{});
+    const vectors = try @import("zon_load").document.parse([]Vector, allocator, @embedFile("fixtures/synthetic/medicine.zon"), .{});
     defer vectors.deinit();
     try std.testing.expectEqual(@as(usize, 24), vectors.value.len);
     for (vectors.value) |row| {
@@ -231,7 +231,7 @@ test "purchase is atomic for funds and capacity and item removal compacts slots"
 test "item menu and shop confirm, cancel, freeze and consume once" {
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
-    const parsed = try field.load(allocator, @embedFile("fixtures/room.zon"));
+    const parsed = try field.load(allocator, @embedFile("fixtures/synthetic/room.zon"));
     defer parsed.deinit();
     var members = [_]field.game_state.Member{hero()};
     var game = field.State.init(parsed.value, .{ .money = 350, .party = .init(&members) });
@@ -276,7 +276,7 @@ test "item menu and shop confirm, cancel, freeze and consume once" {
 }
 
 test "inventory save validates uses, gaps, version and restores independently" {
-    const parsed = try field.load(allocator, @embedFile("fixtures/room.zon"));
+    const parsed = try field.load(allocator, @embedFile("fixtures/synthetic/room.zon"));
     defer parsed.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
@@ -309,7 +309,7 @@ test "inventory save validates uses, gaps, version and restores independently" {
 }
 
 test "version-three missing inventory slots cannot silently discard items" {
-    const package = try field.load(allocator, @embedFile("fixtures/room.zon"));
+    const package = try field.load(allocator, @embedFile("fixtures/synthetic/room.zon"));
     defer package.deinit();
     try std.testing.expectError(error.MissingInventory, saves.decode(allocator,
         \\.{ .schema = "suikoden-save/3", .room = "inn", .x = 8, .y = 16, .facing = .up, .money = 173, .story = .{ .village_south_exit_reached = true }, .party = .{.{ .id = "hero", .inventory = .{} }} }
@@ -317,7 +317,7 @@ test "version-three missing inventory slots cannot silently discard items" {
 }
 
 test "version-two typed checkpoints retain empty inventories and story" {
-    const package = try field.load(allocator, @embedFile("fixtures/room.zon"));
+    const package = try field.load(allocator, @embedFile("fixtures/synthetic/room.zon"));
     defer package.deinit();
     var members = [_]field.game_state.Member{hero()};
     const checkpoint: saves.Snapshot = .{
@@ -434,7 +434,7 @@ test "Buddha is an automatic whole-slot item with a checked source profile" {
 test "Incense field menus show the battle-only notice without target selection or consumption" {
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
-    const room = try field.load(allocator, @embedFile("fixtures/room.zon"));
+    const room = try field.load(allocator, @embedFile("fixtures/synthetic/room.zon"));
     defer room.deinit();
     var members = [_]field.game_state.Member{hero()};
     members[0].inventory.slots[0] = .{ .id = .dragon_seal_incense, .uses = 0 };
@@ -453,7 +453,7 @@ test "Incense field menus show the battle-only notice without target selection o
 test "Buddha menus explain automatic revival without queuing manual use" {
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
-    const room = try field.load(allocator, @embedFile("fixtures/room.zon"));
+    const room = try field.load(allocator, @embedFile("fixtures/synthetic/room.zon"));
     defer room.deinit();
     var members = [_]field.game_state.Member{hero()};
     members[0].inventory.slots[0] = .{ .id = .sacrificial_buddha, .uses = 0 };

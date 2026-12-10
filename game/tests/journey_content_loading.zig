@@ -1,5 +1,6 @@
 const std = @import("std");
 const battle_fixtures = @import("battle_fixtures.zig");
+const canonical = @import("canonical_fixtures.zig");
 const content = @import("journey_content");
 const journey = @import("journey");
 const battle = @import("battle");
@@ -45,7 +46,7 @@ test "journey bundle keeps borrowed content and retained allocator valid after m
     try fixtures(io, temp.dir);
     var diagnostic: content.Diagnostic = .{};
     try temp.dir.writeFile(io, .{ .sub_path = "battle/spells.zon", .data = @embedFile("fixtures/spell_scene_library.zon") });
-    try temp.dir.writeFile(io, .{ .sub_path = "battle/unites.zon", .data = @embedFile("fixtures/journey_unites_actor_library.zon") });
+    try temp.dir.writeFile(io, .{ .sub_path = "battle/unites.zon", .data = try canonical.read("battle/unites.zon") });
     var first = try content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic);
     const allocator = first.allocator();
     var moved = first;
@@ -250,7 +251,7 @@ test "canonical Journey format requires spells, actors and field events" {
     var diagnostic: content.Diagnostic = .{};
     const resources = .{
         .{ "battle/spells.zon", @embedFile("fixtures/spell_scene_library.zon") },
-        .{ "battle/unites.zon", @embedFile("fixtures/journey_unites_actor_library.zon") },
+        .{ "battle/unites.zon", try canonical.read("battle/unites.zon") },
         .{ field_events_path, "" },
     };
     inline for (resources) |resource| {

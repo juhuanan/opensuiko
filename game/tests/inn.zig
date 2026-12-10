@@ -4,7 +4,7 @@ const progress = field.game_state;
 
 test "party transactions agree with 30 independent original-instruction vectors" {
     const Row = struct { party_size: usize, money_before: u32, money_after: u32, rested: bool, max_rune_charges: [4]u16 };
-    const rows = try @import("zon_load").parseFromSlice([]const Row, std.testing.allocator, @embedFile("fixtures/inn_transactions.zon"), .{});
+    const rows = try @import("zon_load").parseFromSlice([]const Row, std.testing.allocator, @embedFile("fixtures/synthetic/inn_transactions.zon"), .{});
     defer rows.deinit();
     try std.testing.expectEqual(@as(usize, 30), rows.value.len);
     const rules = field.inn.zon;
@@ -42,7 +42,7 @@ fn offer(state: *field.State, package: field.Package) void {
 }
 
 test "inn cancel, decline and insufficient money leave all gameplay state intact" {
-    const package = try field.load(std.testing.allocator, @embedFile("fixtures/room.zon"));
+    const package = try field.load(std.testing.allocator, @embedFile("fixtures/synthetic/room.zon"));
     defer package.deinit();
     const rules = field.inn.zon;
     var scoped = rules;
@@ -76,7 +76,7 @@ test "inn cancel, decline and insufficient money leave all gameplay state intact
 }
 
 test "confirmation charges once; rest blocks input and returns control after its fade" {
-    const package = try field.load(std.testing.allocator, @embedFile("fixtures/room.zon"));
+    const package = try field.load(std.testing.allocator, @embedFile("fixtures/synthetic/room.zon"));
     defer package.deinit();
     const rules = field.inn.zon;
     var scoped = rules;
@@ -104,7 +104,7 @@ test "confirmation charges once; rest blocks input and returns control after its
 }
 
 test "invalid rules, service bindings and party data fail before payment" {
-    const package = try field.load(std.testing.allocator, @embedFile("fixtures/room.zon"));
+    const package = try field.load(std.testing.allocator, @embedFile("fixtures/synthetic/room.zon"));
     defer package.deinit();
     var rules = field.inn.zon;
     rules.schema = "suikoden-inn/999";

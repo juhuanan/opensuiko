@@ -238,7 +238,7 @@ test "generated session RNG fixtures match the caller boundary" {
     };
     const packet = try load();
     defer packet.deinit();
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/war_sessions.zon", std.testing.allocator, .limited(session.max_snapshot_bytes));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/synthetic/war_sessions.zon", std.testing.allocator, .limited(session.max_snapshot_bytes));
     defer std.testing.allocator.free(bytes);
     const fixture = try zon.parseFromSlice(Fixture, std.testing.allocator, bytes, .{ .ignore_unknown_fields = true });
     defer fixture.deinit();

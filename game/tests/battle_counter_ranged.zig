@@ -85,14 +85,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
     defer items.deinit();
     const scenes = try battle_fixtures.loadParrySpellScenesAlloc(allocator);
     defer scenes.deinit();
-    var scene_packet = scenes.value;
-    const impacts = try allocator.alloc(@TypeOf(scene_packet.unite_impacts[0]), scene_packet.unite_impacts.len + 1);
-    defer allocator.free(impacts);
-    @memcpy(impacts[0..scene_packet.unite_impacts.len], scene_packet.unite_impacts);
-    impacts[impacts.len - 1] = impacts[0];
-    impacts[impacts.len - 1].id = 3;
-    scene_packet.unite_impacts = impacts;
-    scene_packet.schema = "suikoden-spell-scenes/46";
+    const scene_packet = scenes.value;
     const bundle = host.Bundle{ .schema = "suikoden-unite-actors/21", .programs = ranged.value.programs, .animations = ranged.value.animations, .unites = &.{}, .counter = .{ .defenders = &.{}, .enemies = &.{}, .ranged = .{ .attackers = ranged.value.bindings, .dodges = ranged.value.dodges, .critical_camera = ranged.value.critical_camera } } };
     const Case = struct {
         id: enum { fire_weakness, miss, protected, knockout, critical, repeat_hit, miss_then_hit, hit_then_miss, retarget, no_target },

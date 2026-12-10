@@ -41,7 +41,7 @@ const Vectors = struct {
 };
 
 fn vectors() !@import("zon_load").Parsed(Vectors) {
-    return @import("zon_load").document.parse(Vectors, allocator, @embedFile("fixtures/duel_vectors.zon"), .{});
+    return @import("zon_load").document.parse(Vectors, allocator, @embedFile("fixtures/synthetic/duel_vectors.zon"), .{});
 }
 
 fn load() !duel.ParsedContent {

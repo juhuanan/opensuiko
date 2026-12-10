@@ -1,5 +1,6 @@
 const std = @import("std");
 const route = @import("audio_route");
+const canonical = @import("canonical_fixtures.zig");
 
 test "jukebox routes selection changes and restores room music when playback ends" {
     const catalogue: route.RegionBgmContent = .{
@@ -108,7 +109,7 @@ test "mode music handoff switches above zero and recovers to full gain" {
 }
 
 test "battle audio manifest validates rates loop offsets identities and hashes" {
-    const parsed = try route.loadBattle(std.testing.allocator, @embedFile("fixtures/battle_audio.zon"));
+    const parsed = try route.loadBattle(std.testing.allocator, try canonical.read("audio/battle.zon"));
     defer parsed.deinit();
     const battle = parsed.value.get(.battle).?;
     try std.testing.expectEqual(@as(u32, 43953), battle.sample_rate);
@@ -207,7 +208,7 @@ test "defeat music uses its own optional stream and plays without looping" {
     try std.testing.expectEqual(route.Track.defeat, route.Scene.defeat.track("world_a", true, true));
     try std.testing.expectEqual(route.Track.defeat, route.Scene.defeat.track("world_a", false, true));
     try std.testing.expectEqual(route.Track.audience, route.Scene.defeat.track("world_a", true, false));
-    const parsed = try route.loadDefeat(std.testing.allocator, @embedFile("fixtures/defeat_audio.zon"));
+    const parsed = try route.loadDefeat(std.testing.allocator, try canonical.read("audio/defeat.zon"));
     defer parsed.deinit();
     const content = parsed.value;
     try std.testing.expectEqual(@as(u32, 477792), content.frames);
@@ -216,7 +217,7 @@ test "defeat music uses its own optional stream and plays without looping" {
     try std.testing.expect(!content.track().loops());
     try std.testing.expectEqual(@as(u32, 0), content.track().loop_start_frame);
     try std.testing.expect(!content.track().matches("changed PCM"));
-    const legacy = try route.loadBattle(std.testing.allocator, @embedFile("fixtures/battle_audio.zon"));
+    const legacy = try route.loadBattle(std.testing.allocator, try canonical.read("audio/battle.zon"));
     defer legacy.deinit();
     for (legacy.value.tracks) |track| try std.testing.expect(track.loops());
     var invalid = content;
@@ -278,7 +279,7 @@ test "timed sound metadata keeps ordinary manifests compatible and rejects uncon
 }
 
 test "dice audio validates both stream roles and excludes them from battle manifests" {
-    const parsed = try route.loadBattle(std.testing.allocator, @embedFile("fixtures/battle_audio.zon"));
+    const parsed = try route.loadBattle(std.testing.allocator, try canonical.read("audio/battle.zon"));
     defer parsed.deinit();
     var region = parsed.value.tracks[0];
     region.id = .area_b;

@@ -57,7 +57,7 @@ test "Martial arts battle host retains returned members until delayed group dama
     defer parsed.deinit();
     const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
-    const timing = try @import("zon_load").parseFromSlice(battle.unite_queue.Timing, allocator, @embedFile("../fixtures/martial_queue_timing.zon"), .{});
+    const timing = try @import("zon_load").parseFromSlice(battle.unite_queue.Timing, allocator, @embedFile("../fixtures/synthetic/martial_queue_timing.zon"), .{});
     defer timing.deinit();
     // Synthetic stats isolate the real battle HP/lifecycle host from actor-art admission.
     const profiles = try allocator.alloc(battle.Profile, parsed.value.party.len + 2);

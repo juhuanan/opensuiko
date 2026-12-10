@@ -302,7 +302,7 @@ test "runes belong to their hero, native Magic thresholds control all four tiers
     defer host.deinit();
     const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
-    const native = try @import("zon_load").document.parse([]const [4]u16, allocator, @embedFile("fixtures/magic_capacity.zon"), .{});
+    const native = try @import("zon_load").document.parse([]const [4]u16, allocator, @embedFile("fixtures/synthetic/magic_capacity.zon"), .{});
     defer native.deinit();
     for (native.value, 0..) |expected, magic| try std.testing.expectEqualDeep(expected, content.value.systems.?.magicCapacity(@intCast(magic)));
     const rules = try battle_fixtures.loadItems(allocator);
@@ -385,7 +385,7 @@ test "progression agrees with complete native level-up and EXP award routines" {
     const Growth = struct { member: usize, level: u8, randoms: [7]u15, new_level: u8, stats: [6]u16, max_hp: u16, hp: u16 };
     const Award = struct { encounter: usize, levels: [6]u8, expected: [6]u32 };
     const Vectors = struct { growth: []const Growth, awards: []const Award };
-    const vectors = try @import("zon_load").document.parse(Vectors, allocator, @embedFile("fixtures/demo_progression.zon"), .{});
+    const vectors = try @import("zon_load").document.parse(Vectors, allocator, @embedFile("fixtures/synthetic/demo_progression.zon"), .{});
     defer vectors.deinit();
     const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
@@ -469,7 +469,7 @@ test "generic valid content with missing scenario inputs is rejected before pres
 
 test "weapon reach agrees with the complete original target builder across 108 cases" {
     const Vector = struct { weapon_range: battle.WeaponRange, slot: usize, enemy_rows: []const battle.Row, expected: []const bool };
-    const vectors = try @import("zon_load").document.parse([]const Vector, allocator, @embedFile("fixtures/battle_range.zon"), .{});
+    const vectors = try @import("zon_load").document.parse([]const Vector, allocator, @embedFile("fixtures/synthetic/battle_range.zon"), .{});
     defer vectors.deinit();
     try equal(@as(usize, 108), vectors.value.len);
     for (vectors.value) |row| {
@@ -608,7 +608,7 @@ test "checkpoint restores attack availability from saved formation and first liv
 
 test "battle menu Fight, Run and Let go agree with original decisions and backtracking" {
     const Vector = struct { party_levels: []const u8, enemy_levels: []const u8, allowed: bool, roll: u15, let_go: bool, success: bool };
-    const vectors = try @import("zon_load").document.parse([]const Vector, allocator, @embedFile("fixtures/battle_exit.zon"), .{});
+    const vectors = try @import("zon_load").document.parse([]const Vector, allocator, @embedFile("fixtures/synthetic/battle_exit.zon"), .{});
     defer vectors.deinit();
     const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();
@@ -720,7 +720,7 @@ test "battle menu Fight, Run and Let go agree with original decisions and backtr
 
 test "Bribe consumes retained decisions through the root menu without random draws" {
     const Vector = struct { raw_money: u32, cost: u32, money: u32, allowed: bool, success: bool, remaining_money: u32 };
-    const vectors = try @import("zon_load").document.parse([]const Vector, allocator, @embedFile("fixtures/battle_bribe.zon"), .{});
+    const vectors = try @import("zon_load").document.parse([]const Vector, allocator, @embedFile("fixtures/synthetic/battle_bribe.zon"), .{});
     defer vectors.deinit();
     const content = try battle_fixtures.loadBattle("demo_batch.zon", allocator);
     defer content.deinit();

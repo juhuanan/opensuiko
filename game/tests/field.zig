@@ -163,7 +163,7 @@ test "item receive appends source use counts and preserves a full or invalid bag
 }
 
 fn package() !field.ParsedPackage {
-    return field.load(std.testing.allocator, @embedFile("fixtures/room.zon"));
+    return field.load(std.testing.allocator, @embedFile("fixtures/synthetic/room.zon"));
 }
 
 fn step(state: *field.State, content: field.Package, direction: field.Direction) void {

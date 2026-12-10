@@ -143,7 +143,7 @@ fn loadContents(scene_id: []const u8) !scene_fixtures.Contents {
 }
 
 fn loadFixture() !@import("zon_load").Parsed(Fixture) {
-    const bytes = try read("game/tests/fixtures/scene_dispatch.zon");
+    const bytes = try read("game/tests/fixtures/synthetic/scene_dispatch.zon");
     defer allocator.free(bytes);
     return @import("zon_load").document.parse(Fixture, allocator, bytes, .{ .allocate = .alloc_always });
 }

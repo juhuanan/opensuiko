@@ -579,7 +579,7 @@ const Contract = struct {
 };
 
 test "the platform contract matches the compiled recovery policy" {
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/package_host/platform_contract.zon", std.testing.allocator, .limited(64 * 1024));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, "game/tests/fixtures/synthetic/package_host/platform_contract.zon", std.testing.allocator, .limited(64 * 1024));
     defer std.testing.allocator.free(bytes);
     const parsed = try @import("zon_load").parseFromSlice(Contract, std.testing.allocator, bytes, .{ .ignore_unknown_fields = true });
     defer parsed.deinit();

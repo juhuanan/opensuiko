@@ -237,7 +237,7 @@ test "field camera follows world coordinates, clamps map edges and retains small
     try std.testing.expectEqualDeep(field.CameraOffset{ .x = -512, .y = -360 }, field.cameraOffset(1024, 768, 1024, 768));
     try std.testing.expectEqualDeep(field.CameraOffset{ .x = 128, .y = -168 }, field.cameraOffset(256, 768, 128, 384));
     const allocator = std.testing.allocator;
-    const parsed = try field.load(allocator, @embedFile("fixtures/room.zon"));
+    const parsed = try field.load(allocator, @embedFile("fixtures/synthetic/room.zon"));
     defer parsed.deinit();
     const grid = try allocator.alloc(u8, 128 * 96);
     defer allocator.free(grid);

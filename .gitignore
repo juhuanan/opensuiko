@@ -167,5 +167,9 @@ game/zig-out
 /game/tests/fixtures/**
 !/game/tests/fixtures/simulation/
 !/game/tests/fixtures/simulation/*.zon
+!/game/tests/fixtures/synthetic/
+!/game/tests/fixtures/synthetic/*.zon
+!/game/tests/fixtures/synthetic/**/
+!/game/tests/fixtures/synthetic/**/*.zon
 /game/tests/party_session/*.json
 /game/tests/reference/**/*.json

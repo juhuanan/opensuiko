@@ -3,7 +3,7 @@ const contracts = @import("optional_game_contracts");
 const allocator = std.testing.allocator;
 
 fn readAsset() ![]u8 {
-    return allocator.dupe(u8, @embedFile("fixtures/optional_game_contracts.zon"));
+    return allocator.dupe(u8, @embedFile("fixtures/synthetic/optional_game_contracts.zon"));
 }
 
 fn loadContracts() !contracts.Contracts {

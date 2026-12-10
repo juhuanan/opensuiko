@@ -409,7 +409,7 @@ test "field poison advances on every moving update and settings survive battle r
 
 test "field poison agrees with original consumers including nonlethal thresholds and zero HP" {
     const Vector = struct { maximum: u16, hp: u16, roll: u15, result_hp: u16, poisoned: bool, draws: usize };
-    const rows = try @import("zon_load").parseFromSlice([]const Vector, allocator, @embedFile("fixtures/field_poison.zon"), .{});
+    const rows = try @import("zon_load").parseFromSlice([]const Vector, allocator, @embedFile("fixtures/synthetic/field_poison.zon"), .{});
     defer rows.deinit();
     const fixtures = try Fixtures.init();
     defer fixtures.deinit();
