@@ -22,6 +22,7 @@ const lzss = @import("lzss.zig");
 const rgba_png = @import("rgba_png.zig");
 const saturn_color = @import("saturn_color.zig");
 const saturn_gameplay = @import("saturn_gameplay.zig");
+const saturn_release = @import("saturn_release.zig");
 const saturn_vfs = @import("saturn_vfs.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -394,6 +395,75 @@ pub fn exportAll(
         .dungeon_monsters = dung_cnt,
         .total_monsters = exported.items.len,
     };
+}
+
+/// Extract `MAHOU.BIN` (all 74 64x64 4bpp rune spell effect sprites, including
+/// Fire/Water/Lightning/Wind/Earth/Soul Eater kanji) into a 10x8 atlas PNG
+/// (`spell_effects.png`) + `spells.zon`.
+pub fn exportSpellEffects(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    iso_entries: []const catalog.CatalogEntry,
+    release_name: []const u8,
+    boot_sha256: *const [64]u8,
+    out_dir: std.Io.Dir,
+) !usize {
+    const raw = try saturn_release.readFile(io, allocator, image, iso_entries, "MAHOU.BIN");
+    defer allocator.free(raw);
+    const dec = try lzss.decodeContainer(allocator, raw, 0);
+    defer allocator.free(dec.output);
+
+    const tile_w: u32 = 64;
+    const tile_h: u32 = 64;
+    const tile_bytes: usize = tile_w * tile_h / 2; // 2048 B per 64x64 4bpp tile
+    const tile_count: usize = dec.output.len / tile_bytes;
+    if (tile_count == 0) return error.InvalidSpellArchive;
+
+    const cols: u32 = 10;
+    const rows: u32 = @intCast((tile_count + cols - 1) / cols);
+    const atlas_w: u32 = cols * tile_w;
+    const atlas_h: u32 = rows * tile_h;
+    const pixels = try allocator.alloc(rgba_png.Pixel, atlas_w * atlas_h);
+    defer allocator.free(pixels);
+    @memset(pixels, .{ 0, 0, 0, 0 });
+
+    for (0..tile_count) |k| {
+        const cx: u32 = @intCast((k % cols) * tile_w);
+        const cy: u32 = @intCast((k / cols) * tile_h);
+        const tile = dec.output[k * tile_bytes ..][0..tile_bytes];
+        for (0..tile_h) |y| {
+            for (0..tile_w) |x| {
+                const b = tile[y * (tile_w / 2) + (x >> 1)];
+                const nib: u8 = if ((x & 1) == 0) (b >> 4) else (b & 0x0F);
+                if (nib == 0) continue;
+                const v: u8 = nib * 17;
+                pixels[(cy + y) * atlas_w + (cx + x)] = .{ v, v, v, 255 };
+            }
+        }
+    }
+
+    const png = try rgba_png.encode(allocator, atlas_w, atlas_h, pixels);
+    defer allocator.free(png);
+    try out_dir.writeFile(io, .{ .sub_path = "spell_effects.png", .data = png });
+
+    const manifest = try zon.stringifyAlloc(allocator, .{
+        .schema = "suikoden-saturn-spell-effects/1",
+        .release = release_name,
+        .boot_sha256 = boot_sha256,
+        .source_file = "MAHOU.BIN",
+        .decoded_bytes = dec.output.len,
+        .tile_width = tile_w,
+        .tile_height = tile_h,
+        .tile_count = tile_count,
+        .atlas_width = atlas_w,
+        .atlas_height = atlas_h,
+        .atlas_file = "spell_effects.png",
+        .atlas_sha256 = catalog.sha256Hex(png),
+    });
+    defer allocator.free(manifest);
+    try out_dir.writeFile(io, .{ .sub_path = "spells.zon", .data = manifest });
+    return tile_count;
 }
 
 test "vaOff validates both 0x00270000 and 0x00200000 battle bases" {

@@ -29,6 +29,8 @@ const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const lzss = @import("lzss.zig");
 const rgba_png = @import("rgba_png.zig");
+const saturn_color = @import("saturn_color.zig");
+const saturn_portraits = @import("saturn_portraits.zig");
 const saturn_release = @import("saturn_release.zig");
 const saturn_vdp2 = @import("saturn_vdp2.zig");
 const zon = @import("zon_fmt.zig");
@@ -262,6 +264,99 @@ pub fn exportAll(
     try out_dir.writeFile(io, .{ .sub_path = "war.zon", .data = manifest });
 
     return out;
+}
+
+/// Offset of the 116-entry war commander portrait archive inside `W_DATA.BIN`.
+/// Table of 116 big-endian `u32` offsets relative to `0x8C800 + 116 * 4`; each
+/// entry is a standard Konami LZSS container decoding to `56x64` 8bpp pixel
+/// indices (0..127) using the master portrait palette at boot `0x0605DF10`.
+pub const war_portraits_offset: usize = 0x8C800;
+pub const war_portrait_count: usize = 116;
+
+pub fn exportWarPortraits(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    image: *disc.Image,
+    iso_entries: []const catalog.CatalogEntry,
+    boot: []const u8,
+    release_name: []const u8,
+    boot_sha256: *const [64]u8,
+    out_dir: std.Io.Dir,
+) !usize {
+    const wdata = try saturn_release.readFile(io, allocator, image, iso_entries, "W_DATA.BIN");
+    defer allocator.free(wdata);
+    const data_base = war_portraits_offset + war_portrait_count * 4;
+    if (data_base > wdata.len) return error.TruncatedWarData;
+
+    const pal_off: usize = @intCast(saturn_portraits.palette_boot_va - saturn_release.japan_1_006_profile.boot_load_addr);
+    if (pal_off + saturn_portraits.palette_bytes > boot.len) return error.BootBinaryTooShort;
+    var pal: [128]rgba_png.Pixel = undefined;
+    for (0..128) |i| {
+        const c = std.mem.readInt(u16, boot[pal_off + i * 2 ..][0..2], .big);
+        pal[i] = saturn_color.vdp2Rgba(c, 1, false);
+    }
+
+    try out_dir.createDirPath(io, "portraits");
+    const pw: u32 = saturn_portraits.width;
+    const ph: u32 = saturn_portraits.height;
+    const cols: u32 = 16;
+    const rows: u32 = (war_portrait_count + cols - 1) / cols;
+    const sheet = try allocator.alloc(rgba_png.Pixel, cols * pw * rows * ph);
+    defer allocator.free(sheet);
+    @memset(sheet, .{ 0, 0, 0, 0 });
+
+    const pixels = try allocator.alloc(rgba_png.Pixel, pw * ph);
+    defer allocator.free(pixels);
+
+    const PortraitRow = struct { index: u16, file: []const u8, sha256: []const u8 };
+    var p_rows = try allocator.alloc(PortraitRow, war_portrait_count);
+    defer allocator.free(p_rows);
+
+    for (0..war_portrait_count) |i| {
+        const rel = std.mem.readInt(u32, wdata[war_portraits_offset + i * 4 ..][0..4], .big);
+        const dec = try lzss.decodeContainer(allocator, wdata, data_base + rel);
+        defer allocator.free(dec.output);
+        if (dec.output.len < pw * ph) return error.TruncatedWarPortrait;
+
+        const cx: u32 = @intCast((i % cols) * pw);
+        const cy: u32 = @intCast((i / cols) * ph);
+        for (0..ph) |y| {
+            for (0..pw) |x| {
+                const px = pal[dec.output[y * pw + x] & 0x7F];
+                pixels[y * pw + x] = px;
+                sheet[(cy + y) * (cols * pw) + (cx + x)] = px;
+            }
+        }
+        const png = try rgba_png.encode(allocator, pw, ph, pixels);
+        defer allocator.free(png);
+        const sub = try std.fmt.allocPrint(allocator, "portraits/war_portrait_{d:0>3}.png", .{i});
+        try out_dir.writeFile(io, .{ .sub_path = sub, .data = png });
+        p_rows[i] = .{
+            .index = @intCast(i),
+            .file = sub,
+            .sha256 = try allocator.dupe(u8, &catalog.sha256Hex(png)),
+        };
+    }
+
+    const sheet_png = try rgba_png.encode(allocator, cols * pw, rows * ph, sheet);
+    defer allocator.free(sheet_png);
+    try out_dir.writeFile(io, .{ .sub_path = "portraits/sheet.png", .data = sheet_png });
+
+    const manifest = try zon.stringifyAlloc(allocator, .{
+        .schema = "suikoden-saturn-war-portraits/1",
+        .release = release_name,
+        .boot_sha256 = boot_sha256,
+        .source_file = "W_DATA.BIN",
+        .source_offset = war_portraits_offset,
+        .portrait_width = pw,
+        .portrait_height = ph,
+        .sheet_file = "portraits/sheet.png",
+        .sheet_sha256 = catalog.sha256Hex(sheet_png),
+        .portraits = p_rows,
+    });
+    defer allocator.free(manifest);
+    try out_dir.writeFile(io, .{ .sub_path = "portraits/portraits.zon", .data = manifest });
+    return war_portrait_count;
 }
 
 test "scenarios are strictly ordered and cover all 9 canonical war IDs" {

@@ -750,11 +750,12 @@ pub fn buildEnginePack(
     const worlds = try saturn_world.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, world_dir);
     _ = try saturn_world_data.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, world_dir);
 
-    // 5. War Battle dual-layer scenes (`W_DATA.BIN`, 9 battlefields + skies + composites)
+    // 5. War Battle dual-layer scenes (`W_DATA.BIN`, 9 battlefields + skies + composites + 116 war commander portraits)
     try out_dir.createDirPath(io, "war");
     var war_dir = try out_dir.openDir(io, "war", .{});
     defer war_dir.close(io);
     const war_scenes = try saturn_war.exportAll(io, allocator, image, iso_entries, release_name, boot_sha256, war_dir);
+    _ = try saturn_war.exportWarPortraits(io, allocator, image, iso_entries, boot, release_name, boot_sha256, war_dir);
 
     // 6. Engine-loadable Duel presentation (`duel/atlas.png` + `duel/presentation.zon`)
     const duel_res = try buildDuelPack(io, allocator, image, iso_entries, vfs, out_dir);
@@ -781,11 +782,16 @@ pub fn buildEnginePack(
     defer field_dir.close(io);
     _ = try saturn_field.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, field_dir);
 
-    // 10. Standalone Saturn Bestiary & Monster Sprites (`monsters/monsters.zon` + all world/dungeon/boss/coliseum PNG strips)
+    // 10. Standalone Saturn Bestiary, Battlegrounds & Rune Spell Effects (`monsters/` + `spells/`)
     try out_dir.createDirPath(io, "monsters");
     var monsters_dir = try out_dir.openDir(io, "monsters", .{});
     defer monsters_dir.close(io);
     _ = try saturn_monsters.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, monsters_dir);
+
+    try out_dir.createDirPath(io, "spells");
+    var spells_dir = try out_dir.openDir(io, "spells", .{});
+    defer spells_dir.close(io);
+    _ = try saturn_monsters.exportSpellEffects(io, allocator, image, iso_entries, release_name, boot_sha256, spells_dir);
 
     // 11. Top-level vendor-neutral pack manifest (`pack.zon`)
     const PackManifest = struct {

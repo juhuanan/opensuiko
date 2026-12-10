@@ -72,6 +72,18 @@ pub fn run(init: std.process.Init, selector_arg: ?[]const u8, root: ?[]const u8)
 
     var platform = try view_platform.Platform.init();
     defer platform.deinit();
+    var external_backdrop: view_platform.ExternalBackdrop = .{};
+    defer external_backdrop.deinit();
+    if (std.fmt.allocPrint(allocator, "war/scenarios/{s}_battlefield.png", .{scenario.id})) |bf_rel| {
+        defer allocator.free(bf_rel);
+        if (raylib_app.loadPointTexture(allocator, package.path, bf_rel)) |bf_tex| {
+            external_backdrop.battlefield = bf_tex;
+            if (std.fmt.allocPrint(allocator, "war/scenarios/{s}_sky.png", .{scenario.id})) |sky_rel| {
+                defer allocator.free(sky_rel);
+                external_backdrop.sky = raylib_app.loadPointTexture(allocator, package.path, sky_rel) catch null;
+            } else |_| {}
+        } else |_| {}
+    } else |_| {}
     rl.initAudioDevice();
     const device = rl.isAudioDeviceReady();
     defer if (device) rl.closeAudioDevice();
@@ -97,6 +109,6 @@ pub fn run(init: std.process.Init, selector_arg: ?[]const u8, root: ?[]const u8)
         rl.beginDrawing();
         defer rl.endDrawing();
         rl.clearBackground(.black);
-        try platform.draw(&model, &session_value.engine, session_value.command_index, "Press R to restart", &.{});
+        try platform.drawWithBackdrop(&model, &session_value.engine, session_value.command_index, "Press R to restart", &.{}, external_backdrop);
     }
 }
