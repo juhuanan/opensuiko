@@ -261,10 +261,6 @@ test "Ant special actor bindings require their version and both programs" {
     melee.enemies = enemies;
     packet.melee = melee;
     for (enemies) |*enemy| if (std.mem.eql(u8, enemy.id, "red_soldier_ant")) {
-        enemy.special = null;
-    };
-    try std.testing.expectError(error.InvalidCounterBindings, packet.validate());
-    for (enemies) |*enemy| if (std.mem.eql(u8, enemy.id, "red_soldier_ant")) {
         enemy.special = .{ .attack_program = "missing", .hurt_program = "missing" };
     };
     try std.testing.expectError(error.MissingCounterProgram, packet.validate());

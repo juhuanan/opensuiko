@@ -308,12 +308,7 @@ pub const Checkpoint = struct {
         return .{ .state = state, .random_cursor = draws.cursor, .bios_state = draws.bios_state, .region = content.id, .prng = draws.prng };
     }
     pub fn apply(self: Checkpoint, content: Content, state: *State, draws: *Draws) !void {
-        const legacy = std.mem.eql(u8, self.schema, "suikoden-world-checkpoint/2");
-        const current = std.mem.eql(u8, self.schema, "suikoden-world-checkpoint/4");
-        if (!legacy and !current and !std.mem.eql(u8, self.schema, "suikoden-world-checkpoint/3")) return error.UnsupportedWorldCheckpoint;
-        if (legacy and self.bios_state != null) return error.InvalidRandomCursor;
-        if (!current and self.prng != null) return error.InvalidRandomSource;
-        if (legacy and !std.mem.eql(u8, self.region, "region_b")) return error.UnknownWorldRegion;
+        if (!std.mem.eql(u8, self.schema, "suikoden-world-checkpoint/4")) return error.UnsupportedWorldCheckpoint;
         if (!std.mem.eql(u8, self.region, content.id)) return error.UnknownWorldRegion;
         const restored = try draws.restorePosition(self.random_cursor, self.bios_state, self.prng);
         try self.state.apply(content, state);

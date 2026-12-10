@@ -68,8 +68,9 @@ pub fn loadBattle(comptime file: []const u8, allocator: std.mem.Allocator) !batt
 pub fn loadCounter(comptime file: []const u8, allocator: std.mem.Allocator) !@typeInfo(@typeInfo(@TypeOf(battle.counter.load)).@"fn".return_type.?).error_union.payload {
     const Loader = struct {
         fn load(a: std.mem.Allocator, raw: []const u8) !@typeInfo(@typeInfo(@TypeOf(battle.counter.load)).@"fn".return_type.?).error_union.payload {
-            const normalized = try canonical.normalizeSchemaPrefix(raw, "suikoden-actor-programs/", "13");
-            return battle.counter.load(a, normalized);
+            const step1 = try canonical.normalizeSchemaPrefix(raw, "suikoden-counter-actors/", "13");
+            const step2 = try canonical.normalizeSchemaPrefix(step1, "suikoden-actor-programs/", "13");
+            return battle.counter.load(a, step2);
         }
     };
     return cachedLoad(Loader.load, "fixtures/" ++ file, allocator);

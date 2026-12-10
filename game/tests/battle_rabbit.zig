@@ -180,7 +180,7 @@ test "Rabbit live source packet versions and full auxiliary pool refuse without 
     };
     legacy.counter.?.melee.?.enemies = bindings;
     try legacy.validate();
-    try std.testing.expectEqualStrings("suikoden-counter-actors/10", legacy.counterPacket().?.schema);
+    try std.testing.expectEqualStrings(battle.counter.Packet.current_schema, legacy.counterPacket().?.schema);
     var members: [6]battle.Member = undefined;
     var state = try battle.State.init(content, f.items.value, &members, 1234);
     try state.attachUniteActors(&f.actors.value);

@@ -223,7 +223,7 @@ test "world component checkpoints restore stable references and external draw cu
             try std.testing.expectError(error.InvalidRandomCursor, invalid.apply(data.value, &restored, &restored_draws));
         } else if (initial.prng != null) {
             invalid.schema = "suikoden-world-checkpoint/3";
-            try std.testing.expectError(error.InvalidRandomSource, invalid.apply(data.value, &restored, &restored_draws));
+            try std.testing.expectError(error.UnsupportedWorldCheckpoint, invalid.apply(data.value, &restored, &restored_draws));
         }
         try std.testing.expectEqualDeep(state, restored);
         try std.testing.expectEqualDeep(draws, restored_draws);

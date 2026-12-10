@@ -133,18 +133,13 @@ pub const FieldContent = struct {
         for (self.tracks) |track| if (track.id == id) return track;
         return null;
     }
+    pub const current_schema = "suikoden-field-audio/6";
+
     pub fn validate(self: FieldContent) !void {
-        const wheel = std.mem.eql(u8, self.schema, "suikoden-field-audio/6");
-        const mansion = wheel or std.mem.eql(u8, self.schema, "suikoden-field-audio/5");
-        const infiltration = mansion or std.mem.eql(u8, self.schema, "suikoden-field-audio/4");
-        const founding = infiltration or std.mem.eql(u8, self.schema, "suikoden-field-audio/3");
-        const entry_music = founding or std.mem.eql(u8, self.schema, "suikoden-field-audio/2");
-        if ((!entry_music and !std.mem.eql(u8, self.schema, "suikoden-field-audio/1")) or self.tracks.len != @as(usize, if (wheel) 8 else if (mansion) 7 else if (infiltration) 6 else if (founding) 5 else if (entry_music) 4 else 3) or
-            self.get(.area_b) == null or self.get(.ruins) == null or self.get(.lakeshore) == null or (entry_music and self.get(.headquarters) == null)) return error.InvalidFieldAudio;
-        if (wheel and self.get(.wheel) == null) return error.InvalidFieldAudio;
-        if (mansion and self.get(.mansion) == null) return error.InvalidFieldAudio;
-        if (infiltration and self.get(.infiltration) == null) return error.InvalidFieldAudio;
-        if (founding and self.get(.founding) == null) return error.InvalidFieldAudio;
+        if (!std.mem.eql(u8, self.schema, current_schema) or self.tracks.len != 8 or
+            self.get(.area_b) == null or self.get(.ruins) == null or self.get(.lakeshore) == null or
+            self.get(.headquarters) == null or self.get(.founding) == null or self.get(.infiltration) == null or
+            self.get(.mansion) == null or self.get(.wheel) == null) return error.InvalidFieldAudio;
         for (self.tracks) |track| try track.validate();
     }
 };

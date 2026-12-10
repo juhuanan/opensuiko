@@ -10,10 +10,10 @@ const Sounds = @import("battle_counter_fixtures.zig").Sounds;
 test "Parry bundles validate legacy counter packets and require the new role bindings" {
     const old = try battle_fixtures.loadBundle("battle_counter_library.zon", allocator);
     defer old.deinit();
-    try std.testing.expectEqualStrings("suikoden-counter-actors/1", old.value.counterPacket().?.schema);
+    try std.testing.expectEqualStrings(counter.Packet.current_schema, old.value.counterPacket().?.schema);
     const current = try battle_fixtures.loadBundle("battle_parry_library.zon", allocator);
     defer current.deinit();
-    try std.testing.expectEqualStrings("suikoden-counter-actors/3", current.value.counterPacket().?.schema);
+    try std.testing.expectEqualStrings(counter.Packet.current_schema, current.value.counterPacket().?.schema);
     var invalid = current.value;
     invalid.counter.?.parries = null;
     try std.testing.expectError(error.InvalidCounterBindings, invalid.validate());

@@ -49,7 +49,7 @@ pub const Bundle = struct {
     pub fn counterPacket(self: Bundle) ?counter_mod.Packet {
         const bindings = self.counter orelse return null;
         return .{
-            .schema = if (bindings.hasSpecialReturnCamera()) "suikoden-counter-actors/13" else if (bindings.hasSpecialReturn()) "suikoden-counter-actors/12" else if (bindings.hasProjectileCamera()) "suikoden-counter-actors/11" else if (bindings.hasProjectile()) "suikoden-counter-actors/10" else if (bindings.party_melee != null) "suikoden-counter-actors/9" else if (bindings.hasSpecial()) "suikoden-counter-actors/8" else if (bindings.ranged != null and bindings.ranged.?.critical_camera != null) "suikoden-counter-actors/7" else if (bindings.ranged != null) "suikoden-counter-actors/6" else if (bindings.cooperation != null) "suikoden-counter-actors/5" else if (bindings.cover != null) "suikoden-counter-actors/4" else if (bindings.melee != null) "suikoden-counter-actors/3" else if (bindings.parries != null) "suikoden-counter-actors/2" else "suikoden-counter-actors/1",
+            .schema = counter_mod.Packet.current_schema,
             .programs = self.programs,
             .animations = self.animations,
             .defenders = bindings.defenders,

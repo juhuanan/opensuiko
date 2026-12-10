@@ -13,7 +13,7 @@ test "ranged source programs deliver hits and begin dodges before contact" {
     const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/party_ranged_actor_library.zon"), .{ .ignore_unknown_fields = true });
     defer parsed.deinit();
     const data = parsed.value;
-    const packet = counter.Packet{ .schema = "suikoden-counter-actors/7", .programs = data.programs, .animations = data.animations, .defenders = &.{}, .enemies = &.{}, .ranged = .{ .attackers = data.bindings, .dodges = data.dodges, .critical_camera = data.critical_camera } };
+    const packet = counter.Packet{ .schema = counter.Packet.current_schema, .programs = data.programs, .animations = data.animations, .defenders = &.{}, .enemies = &.{}, .ranged = .{ .attackers = data.bindings, .dodges = data.dodges, .critical_camera = data.critical_camera } };
     for ([_][]const u8{ "cleo", "ted", "juppo" }) |name| for ([_]struct { kind: counter.Kind, critical: bool }{
         .{ .kind = .ranged_hit, .critical = false },
         .{ .kind = .ranged_miss, .critical = false },

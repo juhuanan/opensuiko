@@ -124,7 +124,7 @@ test "Commander source zero through three ally orders share ordinary actors with
     var data = parsed.value;
     data.programs.schema = vm.Packet.current_schema;
     const Counter = @import("battle").counter;
-    const packet = Counter.Packet{ .schema = "suikoden-counter-actors/3", .programs = data.programs, .animations = data.animations, .defenders = data.ordered_ally.defenders, .enemies = data.ordered_ally.enemies, .parries = data.ordered_ally.parries, .melee = data.ordered_ally.melee };
+    const packet = Counter.Packet{ .schema = Counter.Packet.current_schema, .programs = data.programs, .animations = data.animations, .defenders = data.ordered_ally.defenders, .enemies = data.ordered_ally.enemies, .parries = data.ordered_ally.parries, .melee = data.ordered_ally.melee };
     try packet.validate();
     const OrderObserver = struct {
         update: u16 = 0,

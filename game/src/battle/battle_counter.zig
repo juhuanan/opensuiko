@@ -102,26 +102,6 @@ pub const Bindings = struct {
     cooperation: ?CooperationBinding = null,
     ranged: ?RangedBindings = null,
     party_melee: ?RangedBindings = null,
-    pub fn hasSpecial(self: Bindings) bool {
-        for ((self.melee orelse return false).enemies) |enemy| if (enemy.special != null) return true;
-        return false;
-    }
-    pub fn hasProjectile(self: Bindings) bool {
-        for ((self.melee orelse return false).enemies) |enemy| if (enemy.projectile != null) return true;
-        return false;
-    }
-    pub fn hasProjectileCamera(self: Bindings) bool {
-        for ((self.melee orelse return false).enemies) |enemy| if (enemy.projectile != null and enemy.projectile.?.camera != null) return true;
-        return false;
-    }
-    pub fn hasSpecialReturn(self: Bindings) bool {
-        for ((self.melee orelse return false).enemies) |enemy| if (enemy.special != null and enemy.special.?.return_program != null) return true;
-        return false;
-    }
-    pub fn hasSpecialReturnCamera(self: Bindings) bool {
-        for ((self.melee orelse return false).enemies) |enemy| if (enemy.special != null and enemy.special.?.return_camera != null) return true;
-        return false;
-    }
 };
 pub const Kind = enum {
     counter,
@@ -263,45 +243,24 @@ pub const Packet = struct {
         const program = programs_index.find(self.programs, id) orelse return error.MissingCounterProgram;
         try validateResolvedProgram(program, resource);
     }
-    fn checkSchemaHeader(self: Packet) !bool {
-        const thirteenth = std.mem.eql(u8, self.schema, "suikoden-counter-actors/13");
-        const twelfth = std.mem.eql(u8, self.schema, "suikoden-counter-actors/12") or thirteenth;
-        const eleventh = std.mem.eql(u8, self.schema, "suikoden-counter-actors/11") or twelfth;
-        const tenth = std.mem.eql(u8, self.schema, "suikoden-counter-actors/10") or eleventh;
-        const ninth = std.mem.eql(u8, self.schema, "suikoden-counter-actors/9") or tenth;
-        if (ninth != (self.party_melee != null)) return error.InvalidCounterBindings;
-        const eighth = std.mem.eql(u8, self.schema, "suikoden-counter-actors/8") or ninth;
-        const seventh = std.mem.eql(u8, self.schema, "suikoden-counter-actors/7") or (eighth and self.ranged != null and self.ranged.?.critical_camera != null);
-        const sixth = std.mem.eql(u8, self.schema, "suikoden-counter-actors/6") or seventh or (eighth and self.ranged != null);
-        const fifth = std.mem.eql(u8, self.schema, "suikoden-counter-actors/5") or sixth or eighth;
-        const fourth = std.mem.eql(u8, self.schema, "suikoden-counter-actors/4") or fifth;
-        const third = std.mem.eql(u8, self.schema, "suikoden-counter-actors/3") or fourth;
-        const second = std.mem.eql(u8, self.schema, "suikoden-counter-actors/2") or third;
-        if ((!second and !std.mem.eql(u8, self.schema, "suikoden-counter-actors/1")) or second != (self.parries != null) or third != (self.melee != null) or fourth != (self.cover != null) or fifth != (self.cooperation != null) or sixth != (self.ranged != null) or self.defenders.len == 0 or self.defenders.len > 78 or self.enemies.len == 0 or self.enemies.len > 256) return error.InvalidCounterBindings;
-        var has_special = false;
-        var has_projectile = false;
-        var has_camera = false;
-        var has_special_return = false;
-        var has_return_camera = false;
+    pub const current_schema = "suikoden-counter-actors/13";
+
+    fn checkSchemaHeader(self: Packet) !void {
+        if (!std.mem.eql(u8, self.schema, current_schema) or self.defenders.len == 0 or self.defenders.len > 78 or self.enemies.len == 0 or self.enemies.len > 256) return error.InvalidCounterBindings;
+        if (self.melee != null and self.parries == null) return error.InvalidCounterBindings;
+        if (self.cover != null and self.melee == null) return error.InvalidCounterBindings;
+        if (self.cooperation != null and self.cover == null) return error.InvalidCounterBindings;
+        if (self.ranged != null and self.cooperation == null) return error.InvalidCounterBindings;
+        if (self.party_melee != null and self.ranged == null) return error.InvalidCounterBindings;
         if (self.melee) |melee| for (melee.enemies) |binding| {
-            has_special = has_special or binding.special != null;
-            has_projectile = has_projectile or binding.projectile != null;
-            has_camera = has_camera or (binding.projectile != null and binding.projectile.?.camera != null);
-            has_special_return = has_special_return or (binding.special != null and binding.special.?.return_program != null);
-            has_return_camera = has_return_camera or (binding.special != null and binding.special.?.return_camera != null);
+            if (binding.projectile != null and self.party_melee == null) return error.InvalidCounterBindings;
         };
-        if (eighth != has_special) return error.InvalidCounterBindings;
-        if (tenth != has_projectile) return error.InvalidCounterBindings;
-        if (eleventh != has_camera) return error.InvalidCounterBindings;
-        if (twelfth != has_special_return) return error.InvalidCounterBindings;
-        if (thirteenth != has_return_camera) return error.InvalidCounterBindings;
-        return seventh;
     }
     pub fn validate(self: Packet) !void {
-        const seventh = try self.checkSchemaHeader();
+        try self.checkSchemaHeader();
         const programs_index = try self.programs.validateIndex();
         const animations_index = try self.animations.validateIndex();
-        try self.validateBodyWithIndex(seventh, &programs_index, &animations_index, true);
+        try self.validateBodyWithIndex(&programs_index, &animations_index, true);
     }
     pub fn validateWithIndex(
         self: Packet,
@@ -309,20 +268,19 @@ pub const Packet = struct {
         animations_index: *const host.Resources.Index,
         check_children: bool,
     ) !void {
-        const seventh = try self.checkSchemaHeader();
-        try self.validateBodyWithIndex(seventh, programs_index, animations_index, check_children);
+        try self.checkSchemaHeader();
+        try self.validateBodyWithIndex(programs_index, animations_index, check_children);
     }
     fn validateBodyWithIndex(
         self: Packet,
-        seventh: bool,
         programs_index: *const vm.Packet.Index,
         animations_index: *const host.Resources.Index,
         check_children: bool,
     ) !void {
         for ([2]?RangedBindings{ self.ranged, self.party_melee }, 0..) |maybe, family| if (maybe) |bindings| {
-            const has_critical = family == 1 or seventh;
+            const has_critical = bindings.critical_camera != null;
             if (bindings.attackers.len == 0 or bindings.attackers.len > 78 or bindings.dodges.len > 256) return error.InvalidCounterBindings;
-            if (has_critical != (bindings.critical_camera != null)) return error.InvalidCounterBindings;
+            if (family == 1 and !has_critical) return error.InvalidCounterBindings;
             if (bindings.critical_camera) |request| {
                 if (request.updates == 0 or request.updates > 1000) return error.InvalidCounterBindings;
                 try request.target.validate();

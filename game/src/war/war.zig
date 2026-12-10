@@ -120,13 +120,12 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPacket {
 }
 
 pub fn validate(packet: Packet) !void {
-    const legacy = std.mem.eql(u8, packet.schema, "suikoden-war-rules/3");
-    if ((!legacy and !std.mem.eql(u8, packet.schema, schema)) or
+    if (!std.mem.eql(u8, packet.schema, schema) or
         packet.scenarios.len != 9 or packet.leader_contract.leaders.len != 108 or
-        (packet.troops_per_record == null) != legacy) return error.InvalidWarContent;
-    if (packet.troops_per_record) |costs| for (costs) |cost| {
+        packet.troops_per_record == null) return error.InvalidWarContent;
+    for (packet.troops_per_record.?) |cost| {
         if (cost == 0) return error.InvalidWarContent;
-    };
+    }
     for (packet.scenarios, 0..) |scenario, index| {
         if (scenario.selector != index or scenario.initial.sides.len != 2 or scenario.attacks.len == 0 or scenario.leaders.len != 108) return error.InvalidWarScenario;
         const empty = scenario.initial.sides[0].total_records == 0 and scenario.initial.sides[1].total_records == 0;
