@@ -246,7 +246,7 @@ pub const Packet = struct {
     pub const current_schema = "suikoden-counter-actors/13";
 
     fn checkSchemaHeader(self: Packet) !void {
-        if (!std.mem.eql(u8, self.schema, current_schema) or self.defenders.len == 0 or self.defenders.len > 78 or self.enemies.len == 0 or self.enemies.len > 256) return error.InvalidCounterBindings;
+        if (!std.mem.eql(u8, self.schema, current_schema) or self.defenders.len == 0 or self.defenders.len > 108 or self.enemies.len == 0 or self.enemies.len > 256) return error.InvalidCounterBindings;
         if (self.melee != null and self.parries == null) return error.InvalidCounterBindings;
         if (self.cover != null and self.melee == null) return error.InvalidCounterBindings;
         if (self.cooperation != null and self.cover == null) return error.InvalidCounterBindings;
@@ -279,7 +279,7 @@ pub const Packet = struct {
     ) !void {
         for ([2]?RangedBindings{ self.ranged, self.party_melee }, 0..) |maybe, family| if (maybe) |bindings| {
             const has_critical = bindings.critical_camera != null;
-            if (bindings.attackers.len == 0 or bindings.attackers.len > 78 or bindings.dodges.len > 256) return error.InvalidCounterBindings;
+            if (bindings.attackers.len == 0 or bindings.attackers.len > 108 or bindings.dodges.len > 256) return error.InvalidCounterBindings;
             if (family == 1 and !has_critical) return error.InvalidCounterBindings;
             if (bindings.critical_camera) |request| {
                 if (request.updates == 0 or request.updates > 1000) return error.InvalidCounterBindings;
@@ -343,10 +343,10 @@ pub const Packet = struct {
                 for (parry_attacker_resources[0..parries.attackers.len]) |recipient_resource| try validateResolvedProgram(hurt_prog, recipient_resource);
             }
         }
-        var melee_party_resources: [78]host.Resource = undefined;
+        var melee_party_resources: [108]host.Resource = undefined;
         var melee_party_len: usize = 0;
         if (self.melee) |melee| {
-            if (melee.enemies.len == 0 or melee.enemies.len > self.enemies.len or melee.party_reactions.len == 0 or melee.party_reactions.len > 78) return error.InvalidCounterBindings;
+            if (melee.enemies.len == 0 or melee.enemies.len > self.enemies.len or melee.party_reactions.len == 0 or melee.party_reactions.len > 108) return error.InvalidCounterBindings;
             melee_party_len = melee.party_reactions.len;
             for (melee.party_reactions, 0..) |binding, index| {
                 if (validation.containsId(PartyReaction, melee.party_reactions[0..index], binding.id)) return error.InvalidCounterBindings;

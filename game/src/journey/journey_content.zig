@@ -16,41 +16,6 @@ const world_view = @import("world_view");
 pub const duel_presentation = @import("duel_presentation");
 const title = @import("pause_menu").title;
 
-fn isWarBattleId(id: []const u8) bool {
-    if (!std.mem.startsWith(u8, id, "war:")) return false;
-    const scenario_id = id["war:".len..];
-    const valid = [_][]const u8{
-        "pannu_yakuta",
-        "garan",
-        "scarleticia_pollen",
-        "scarleticia_antidote",
-        "teo_before_fire_spear",
-        "teo_fire_spear",
-        "northern_checkpoint",
-        "shasarazade",
-        "gregminster",
-    };
-    for (valid) |candidate| if (std.mem.eql(u8, scenario_id, candidate)) return true;
-    return false;
-}
-
-fn isDuelBattleId(id: []const u8) bool {
-    if (!std.mem.startsWith(u8, id, "duel:")) return false;
-    const duel_id = id["duel:".len..];
-    for ([_][]const u8{ "pahn_teo", "shu_kwanda", "shu_teo" }) |candidate| {
-        if (std.mem.eql(u8, duel_id, candidate)) return true;
-    }
-    return false;
-}
-
-fn isEndingBattleId(id: []const u8) bool {
-    return std.mem.eql(u8, id, "ending:main");
-}
-
-fn isSpecialBattleId(id: []const u8) bool {
-    return isWarBattleId(id) or isDuelBattleId(id) or isEndingBattleId(id);
-}
-
 pub const Diagnostic = struct {
     path: []const u8 = "",
     cause: ?anyerror = null,
@@ -172,6 +137,7 @@ pub const Bundle = struct {
         file_path: []const u8,
         rooms: *const BattleRooms,
         package_value: field.Package,
+        data_value: journey.Data,
         combat_value: battle.Content,
         shared_items_value: shared_catalogue.Packet,
         ui: ?ui_font.Font,
@@ -215,7 +181,7 @@ pub const Bundle = struct {
                 if (command.kind == .field_music and command.music == .wheel and !has_wheel_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
                 if (command.kind == .field_music and command.music == .mansion and !has_mansion_audio) return diagnostic.record(audio_route.FieldContent.manifest_path, error.MissingFieldMusic);
                 if (command.kind == .auto_route and command.value != 255) journey.travel.validateContent(package_value, binding, program) catch |err| return diagnostic.record(file_path, err);
-                if (command.kind == .battle and !isSpecialBattleId(command.battle.?) and journey_battle.encounterIndex(combat_value, command.battle.?) == null)
+                if (command.kind == .battle and !data_value.isSpecialBattleId(command.battle.?) and journey_battle.encounterIndex(combat_value, command.battle.?) == null)
                     return diagnostic.record(file_path, error.UnknownEncounter);
                 const implicit_window = command.kind == .open_box or command.kind == .open_fixed_box;
                 if (command.kind == .play_sound or implicit_window) {
@@ -472,7 +438,7 @@ pub const Bundle = struct {
             defer backing.free(file.bytes);
             const rooms = BattleRooms.openWithScratch(content_allocator, backing, file.bytes, package.value) catch |err| return diagnostic.record(file.path, err);
             field_locale = localization.load(content_allocator, backing, io, directory, file.bytes, rooms, &ui) catch |err| return diagnostic.record(localization.Locale.path, err);
-            try validateRoomBattleBindings(backing, content_allocator, io, directory, file.path, rooms, package.value, combat.value, shared_items.value, ui, ui_path, diagnostic, format);
+            try validateRoomBattleBindings(backing, content_allocator, io, directory, file.path, rooms, package.value, data.value, combat.value, shared_items.value, ui, ui_path, diagnostic, format);
             break :rooms rooms;
         } else null;
         var dice_host: ?*optional_games.Host = null;

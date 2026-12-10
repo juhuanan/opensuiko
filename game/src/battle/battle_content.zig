@@ -138,8 +138,8 @@ pub const Content = struct {
         for (self.required_sound_cues, 0..) |id, index| {
             if (id == 0 or (index > 0 and self.required_sound_cues[index - 1] >= id)) return error.InvalidBattleSoundRequirements;
         }
-        // Scoped art covers 78 party/32 enemy defaults and up to six members per Unite record.
-        const graphic_limit: usize = 78 + 32 + 32 * 6;
+        // Scoped art covers roster party/32 enemy defaults and up to six members per Unite record.
+        const graphic_limit: usize = field.game_state.Party.roster_capacity + 32 + 32 * 6;
         if (self.unite_graphics.len > graphic_limit) return error.InvalidUniteGraphics;
         for (self.unite_graphics, 0..) |graphic, index| {
             if (graphic.id.len == 0 or graphic.id.len > 128 or graphic.poses.len == 0 or graphic.poses.len > 256) return error.InvalidUniteGraphics;
@@ -207,7 +207,7 @@ pub const Content = struct {
             };
         }
         if (!std.mem.eql(u8, self.atlas, "actors.png") or !std.mem.eql(u8, self.background, "floor.png")) return error.InvalidBattleAssets;
-        if (self.enemies.len == 0 or self.enemies.len > 256 or self.encounters.len == 0 or self.encounters.len > 512 or self.party.len == 0 or self.party.len > 78 or self.initialPartyCount() == 0 or self.initialPartyCount() > 6 or self.party_positions.len != self.initialPartyCount()) return error.InvalidBattleContent;
+        if (self.enemies.len == 0 or self.enemies.len > 256 or self.encounters.len == 0 or self.encounters.len > 512 or self.party.len == 0 or self.party.len > field.game_state.Party.roster_capacity or self.initialPartyCount() == 0 or self.initialPartyCount() > 6 or self.party_positions.len != self.initialPartyCount()) return error.InvalidBattleContent;
         if (self.initial_party) |ids| for (ids, 0..) |id, i| {
             if (self.partyProfile(id) == null) return error.UnknownPartyMember;
             if (validation.containsString(ids[0..i], id)) return error.DuplicateFighter;
@@ -387,7 +387,7 @@ pub fn validateProfile(profile: Profile) !void {
     try validText(profile.id);
     try validText(profile.name);
     if (profile.max_hp == 0 or profile.max_hp > 32767 or profile.level == 0 or profile.level > 99 or profile.money > 999999) return error.InvalidFighter;
-    for ([_]u16{ profile.stats.attack, profile.stats.defense, profile.stats.skill, profile.stats.speed, profile.stats.magic, profile.stats.luck }) |value| if (value > 9999) return error.InvalidFighter;
+    for ([_]u16{ profile.stats.attack, profile.stats.defense, profile.stats.skill, profile.stats.speed, profile.stats.magic, profile.stats.luck, profile.stats.magic_defense }) |value| if (value > 9999) return error.InvalidFighter;
     try validPose(profile.sprite, 4096, 4096);
     if (profile.revival_art) |art| for ([_]types_mod.AnimationClip{ art.down, art.recovery }) |clip| {
         if (clip.frames.len == 0) return error.InvalidRevivalArt;

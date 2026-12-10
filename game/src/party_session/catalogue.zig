@@ -78,8 +78,13 @@ pub fn decode(allocator: std.mem.Allocator, bytes: []const u8) !ParsedCatalogue 
     return parsed;
 }
 
+pub const s1_character_count: usize = 78;
+
 pub fn validateCatalogue(value: Catalogue) !void {
-    if (!std.mem.eql(u8, value.schema, "suikoden-party-source-facts/1") or value.characters.len != character_domain.max_owned) return error.InvalidCatalogue;
+    const valid_schema_and_len =
+        (std.mem.eql(u8, value.schema, "suikoden-party-source-facts/1") and value.characters.len == s1_character_count) or
+        (std.mem.eql(u8, value.schema, "suikoden2-party-source-facts/1") and value.characters.len > 0 and value.characters.len <= character_domain.max_owned);
+    if (!valid_schema_and_len) return error.InvalidCatalogue;
     for (value.characters, 0..) |character, i| {
         if (character.id.len == 0 or character.name.len == 0) return error.InvalidCatalogue;
         if (validation.containsId(Character, value.characters[0..i], character.id)) return error.InvalidCatalogue;

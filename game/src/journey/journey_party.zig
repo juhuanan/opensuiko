@@ -33,7 +33,8 @@ pub fn inspect(state: anytype, id: []const u8) !selector.Details {
 }
 
 pub const View = struct {
-    characters: [78]selector.Candidate = undefined,
+    characters: [selector.max_roster]selector.Candidate = undefined,
+    character_count: usize = 0,
     active: [6][]const u8 = undefined,
     forced: [6][]const u8 = undefined,
     active_count: usize = 0,
@@ -43,9 +44,10 @@ pub const View = struct {
         const catalog = state.party_catalog orelse return error.MissingPartyCatalogue;
         const story = state.combat.progress.story.scenario orelse return error.MissingSourceStoryState;
         const owner = state.field_event orelse return error.MissingFieldPartySelectRequest;
-        if (catalog.characters.len != self.characters.len) return error.InvalidCatalogue;
+        if (catalog.characters.len == 0 or catalog.characters.len > self.characters.len) return error.InvalidCatalogue;
+        self.character_count = catalog.characters.len;
         const recruit_flags = roster.recruitFlags(story);
-        for (catalog.characters, &self.characters) |character, *candidate| {
+        for (catalog.characters, self.characters[0..self.character_count]) |character, *candidate| {
             const id = character.source_character_id;
             const flags: u8 = if (id < recruit_flags.len) recruit_flags[id] else 0;
             candidate.* = .{ .id = character.id, .recruited = flags & 3 == 1, .blocked = flags & 4 != 0, .guest = id == 108 or id == 109 };
@@ -66,7 +68,7 @@ pub const View = struct {
             }
         }
         const result: selector.Roster = .{
-            .characters = &self.characters,
+            .characters = self.characters[0..self.character_count],
             .active = self.active[0..self.active_count],
             .forced = self.forced[0..self.forced_count],
             .reserve_slot = owner.session.partySelectReservesSlot(owner.binding.*),
@@ -130,7 +132,7 @@ fn commit(state: anytype, active: *Active) !void {
             if (maybe == null or !std.mem.eql(u8, maybe.?, facts.active[index])) return error.StaleSelectorRoster;
         } else if (maybe != null) return error.StaleSelectorRoster;
     }
-    var choices: [78][]const u8 = undefined;
+    var choices: [selector.max_roster][]const u8 = undefined;
     const candidates = active.menu.list(facts, &choices);
     for (candidates) |id| {
         if (std.mem.eql(u8, id, request.character)) break;

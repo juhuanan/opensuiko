@@ -6,6 +6,8 @@ pub const Kind = @import("selector_windows.zig").Kind;
 pub const Details = @import("selector_details.zig").Details;
 pub const layout = @import("party_data").selector;
 
+pub const max_roster: usize = 108;
+
 pub const Candidate = struct {
     id: []const u8,
     recruited: bool,
@@ -20,7 +22,7 @@ pub const Roster = struct {
     reserve_slot: bool = false,
 
     pub fn validate(self: Roster) !void {
-        if (self.characters.len > 78 or self.active.len == 0 or self.active.len > 6 or self.forced.len > 6) return error.InvalidSelectorRoster;
+        if (self.characters.len > max_roster or self.active.len == 0 or self.active.len > 6 or self.forced.len > 6) return error.InvalidSelectorRoster;
         for (self.characters, 0..) |character, i| {
             if (character.id.len == 0) return error.InvalidSelectorRoster;
             for (self.characters[0..i]) |other| if (same(character.id, other.id)) return error.InvalidSelectorRoster;
@@ -128,11 +130,12 @@ pub const Selector = struct {
     fade: u8 = 128,
     pending: ?Request = null,
 
-    pub fn list(self: Selector, roster: Roster, buffer: *[78][]const u8) []const []const u8 {
+    pub fn list(self: Selector, roster: Roster, buffer: [][]const u8) []const []const u8 {
         if (self.action == .eject) return roster.active;
         var n: usize = 0;
         for (roster.characters) |character| {
             if (!character.recruited or character.blocked or character.guest or contains(roster.active, character.id)) continue;
+            if (n >= buffer.len) break;
             buffer[n] = character.id;
             n += 1;
         }
@@ -143,7 +146,7 @@ pub const Selector = struct {
     /// guessed delay or an input press that skips an opening/closing window.
     pub fn tick(self: *Selector, roster: Roster, controls: Controls, windows_ready: bool) !void {
         try roster.validate();
-        var buffer: [78][]const u8 = undefined;
+        var buffer: [max_roster][]const u8 = undefined;
         const choices = self.list(roster, &buffer);
         switch (self.phase) {
             .main_creation => self.phase = .main_opening,
@@ -293,7 +296,7 @@ pub const Selector = struct {
         if (roster.active.len != n) return error.StaleSelectorRoster;
         for (roster.active, 0..) |id, i| if (!same(id, expected[i].?)) return error.StaleSelectorRoster;
         self.pending = null;
-        var buffer: [78][]const u8 = undefined;
+        var buffer: [max_roster][]const u8 = undefined;
         const choices = self.list(roster, &buffer);
         self.cursor = if (choices.len == 0) 0 else @min(self.cursor, choices.len - 1);
         self.phase = if (roster.reserve_slot) .list_close_request else .list;

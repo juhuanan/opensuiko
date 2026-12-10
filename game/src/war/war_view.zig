@@ -12,7 +12,7 @@ fn channel(word: u32, shift: u5) u8 {
     return @intCast(@as(u32, (word >> shift) & 31) * 255 / 31);
 }
 
-fn paletteColor(entry: @TypeOf(@import("war_data").entries[0]), index: u8) Color {
+fn paletteColor(entry: @import("war_data").Entry, index: u8) Color {
     const palette = entry.palette orelse return .{ .r = 0, .g = 0, .b = 0, .a = 255 };
     const offset: usize = @as(usize, index) * 2;
     const word = @as(u32, palette[offset]) + @as(u32, palette[offset + 1]) * 256;
@@ -53,7 +53,7 @@ pub fn composeMap(frame: *Frame, map: content.Map, camera_x: i32, camera_y: i32)
     };
 }
 
-pub fn drawResource(frame: *Frame, entry: @TypeOf(@import("war_data").entries[0]), x: i32, y: i32, w: i32, h: i32) void {
+pub fn drawResource(frame: *Frame, entry: @import("war_data").Entry, x: i32, y: i32, w: i32, h: i32) void {
     for (0..@intCast(h)) |dy| for (0..@intCast(w)) |dx| {
         const sx: usize = @intCast(dx * 128 / @as(usize, @intCast(w)));
         const sy: usize = @intCast(dy * 128 / @as(usize, @intCast(h)));
@@ -62,7 +62,7 @@ pub fn drawResource(frame: *Frame, entry: @TypeOf(@import("war_data").entries[0]
     };
 }
 
-pub fn drawPose(frame: *Frame, entry: @TypeOf(@import("war_data").entries[0]), pose: content.Pose, x: i32, y: i32) void {
+pub fn drawPose(frame: *Frame, entry: @import("war_data").Entry, pose: content.Pose, x: i32, y: i32) void {
     const source_x = @as(usize, pose.frame % 16) * 8;
     const source_y = @as(usize, pose.frame / 16) * 8;
     for (0..pose.height * 2) |dy| for (0..pose.width * 2) |dx| {
@@ -71,7 +71,7 @@ pub fn drawPose(frame: *Frame, entry: @TypeOf(@import("war_data").entries[0]), p
     };
 }
 
-pub fn drawPortrait(frame: *Frame, entry: @TypeOf(@import("war_data").entries[0]), x: i32, y: i32) void {
+pub fn drawPortrait(frame: *Frame, entry: @import("war_data").Entry, x: i32, y: i32) void {
     for (0..64) |dy| for (0..64) |dx| {
         const index = entry.data[dy * 64 + dx];
         put(frame, x + @as(i32, @intCast(dx)), y + @as(i32, @intCast(dy)), paletteColor(entry, index));

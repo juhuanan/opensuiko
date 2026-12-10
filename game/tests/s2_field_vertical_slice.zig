@@ -1,10 +1,16 @@
 //! Headless runtime integration test for Suikoden II's opening vertical slice
 //! (`VA01` Highland Youth Brigade Tent -> Highland Camp -> Mountain Path ->
-//! East Cliff Path) executed directly through OpenSuiko's production `field`
-//! and `new_game` runtime modules.
+//! East Cliff Path) and the four multi-game runtime seams executed directly
+//! through OpenSuiko's production `field`, `new_game`, `character`, `battle`,
+//! `journey`, `journey_content`, and `journey_boot` modules.
 
 const std = @import("std");
+const battle = @import("battle");
+const character = @import("character");
 const field = @import("field");
+const journey = @import("journey");
+const journey_boot = @import("journey_boot");
+const journey_content = @import("journey_content");
 const new_game = @import("new_game");
 
 fn readPngDimensions(bytes: []const u8) !struct { w: i32, h: i32 } {
@@ -33,6 +39,72 @@ fn confirmDialogue(state: *field.State, pkg: field.Package) void {
         _ = state.tickWithArrival(pkg, .{}, null, .immediate);
     }
     _ = state.tickWithArrival(pkg, .{ .action = true }, null, .immediate);
+}
+
+test "multi-game seams: per-game canonical digest, special battles, 7th stat, 3 rune slots, and 108 roster capacity" {
+    // Seam 4: 85+ roster capacity (108 Stars of Destiny), 7th stat (magic_defense), 3 rune slots.
+    try std.testing.expect(field.game_state.Party.roster_capacity >= 85);
+    try std.testing.expectEqual(@as(usize, 108), field.game_state.Party.roster_capacity);
+    try std.testing.expectEqual(@as(usize, 108), journey.roster_capacity);
+
+    var runes: character.RuneLoadout = .{};
+    try std.testing.expect(runes.isEmpty());
+    runes.setSlot(.head, 1);
+    runes.setSlot(.right_hand, 2);
+    runes.setSlot(.left_hand, 3);
+    try std.testing.expectEqual(@as(u8, 3), runes.count());
+    try std.testing.expectEqual(@as(?usize, 1), runes.slot(.head));
+    try std.testing.expectEqual(@as(?usize, 2), runes.slot(.right_hand));
+    try std.testing.expectEqual(@as(?usize, 3), runes.slot(.left_hand));
+
+    const stats = character.Stats{ .attack = 13, .defense = 13, .skill = 13, .speed = 13, .magic = 13, .luck = 14, .magic_defense = 13 };
+    try std.testing.expectEqual(@as(u16, 13), stats.magic_defense);
+
+    // Seam 1: per-game canonical digest verification preserves S1 strictness while admitting per-package S2 digests.
+    const sample_seed = ".{ .schema = \"suikoden-new-game/1\" }";
+    var digest_buf: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(sample_seed, &digest_buf, .{});
+    const sample_hex = std.fmt.bytesToHex(digest_buf, .lower);
+    try new_game.verifyCanonicalFor(sample_seed, &sample_hex);
+    try std.testing.expectError(error.CanonicalSeedMismatch, new_game.verifyCanonical(sample_seed));
+    try std.testing.expectError(error.CanonicalSeedMismatch, new_game.verifyCanonicalFor(sample_seed[0 .. sample_seed.len - 1], &sample_hex));
+
+    // Seam 3: data-driven special battle IDs (S1 defaults vs S2 wars & duels).
+    const s1_data = journey.Data{
+        .schema = "suikoden-journey/3",
+        .title = "Suikoden",
+        .battle = "battle/trial.zon",
+        .encounters = &.{},
+        .treasures = &.{},
+    };
+    try std.testing.expect(!s1_data.isSuikoden2());
+    try std.testing.expect(s1_data.isSpecialBattleId("war:pannu_yakuta"));
+    try std.testing.expect(s1_data.isSpecialBattleId("duel:pahn_teo"));
+    try std.testing.expect(s1_data.isSpecialBattleId("ending:main"));
+    try std.testing.expect(!s1_data.isSpecialBattleId("war:war_01"));
+    try std.testing.expect(!s1_data.isSpecialBattleId("duel:idat_00"));
+
+    const s2_data = journey.Data{
+        .schema = journey.Data.s2_schema,
+        .title = "Suikoden II",
+        .battle = "battle/trial.zon",
+        .encounters = &.{},
+        .treasures = &.{},
+        .new_game_sha256 = &sample_hex,
+        .special_battles = .{
+            .wars = &.{ "war_01", "war_16" },
+            .duels = &.{ "idat_00", "idat_06" },
+            .endings = &.{"main"},
+        },
+    };
+    try std.testing.expect(s2_data.isSuikoden2());
+    try std.testing.expect(s2_data.isSpecialBattleId("war:war_01"));
+    try std.testing.expect(s2_data.isSpecialBattleId("war:war_16"));
+    try std.testing.expect(s2_data.isSpecialBattleId("duel:idat_00"));
+    try std.testing.expect(s2_data.isSpecialBattleId("duel:idat_06"));
+    try std.testing.expect(s2_data.isSpecialBattleId("ending:main"));
+    try std.testing.expect(!s2_data.isSpecialBattleId("war:pannu_yakuta"));
+    try std.testing.expect(!s2_data.isSpecialBattleId("duel:pahn_teo"));
 }
 
 test "OpenSuiko field runtime loads and simulates an S2 suikoden-room/11 vertical slice" {
@@ -95,12 +167,13 @@ test "OpenSuiko field runtime loads and simulates an S2 suikoden-room/11 vertica
         \\        .member = .{ .id = "hero", .name = "Riou", .hp = 24, .max_hp = 24, .status = .healthy, .rune_charges = .{ 0, 0, 0, 0 }, .max_rune_charges = .{ 0, 0, 0, 0 } },
         \\        .level = 1,
         \\        .experience = 0,
-        \\        .base_stats = .{ .power = 13, .skill = 13, .defense = 13, .speed = 13, .magic = 13, .luck = 14 },
+        \\        .base_stats = .{ .power = 13, .skill = 13, .defense = 13, .speed = 13, .magic = 13, .luck = 14, .magic_defense = 13 },
         \\        .weapon_level = 1,
         \\        .rune = null,
+        \\        .runes = .{ .head = null, .right_hand = "bright_shield", .left_hand = null },
         \\        .equipped = .{},
         \\    },
-        \\    .story_defaults = .field_programs,
+        \\    .story_defaults = .none,
         \\}
     ;
 
@@ -111,6 +184,9 @@ test "OpenSuiko field runtime loads and simulates an S2 suikoden-room/11 vertica
 
     const seed = try new_game.load(allocator, new_game_zon, pkg);
     defer seed.deinit();
+    try std.testing.expectEqual(@as(u8, 13), seed.value.hero.base_stats.magic_defense);
+    try std.testing.expectEqualStrings("bright_shield", seed.value.hero.runes.right_hand.?);
+
     var hero_members = [_]field.game_state.Member{seed.value.hero.member};
     var state = field.State.init(pkg, .{ .party = .init(&hero_members), .money = seed.value.money });
 
@@ -137,7 +213,7 @@ test "OpenSuiko field runtime loads and simulates an S2 suikoden-room/11 vertica
     try std.testing.expectEqualStrings("va01_room_0", pkg.rooms[state.room].id);
 }
 
-test "live disc-compiled VA01 field package validates and replays through OpenSuiko field runtime" {
+test "live disc-compiled VA01 journey package loads through journey_content + journey_boot and replays" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;
     const pkg_root = "kit/work/build/s2-candidate/va01_field_pkg";
@@ -148,11 +224,15 @@ test "live disc-compiled VA01 field package validates and replays through OpenSu
     };
     defer dir.close(io);
 
-    const room_bytes = try dir.readFileAlloc(io, "room.zon", allocator, .limited(field.Package.max_file_size));
-    defer allocator.free(room_bytes);
-    const parsed = try field.load(allocator, room_bytes);
-    defer parsed.deinit();
-    const pkg = parsed.value;
+    var diag: journey_content.Diagnostic = .{};
+    var bundle = try journey_content.Bundle.loadNative(allocator, io, dir, &diag);
+    defer bundle.deinit();
+    try std.testing.expect(bundle.data.isSuikoden2());
+    try std.testing.expect(bundle.data.isSpecialBattleId("war:war_01"));
+    try std.testing.expect(bundle.data.isSpecialBattleId("duel:idat_00"));
+    try std.testing.expect(!bundle.data.isSpecialBattleId("war:pannu_yakuta"));
+
+    const pkg = bundle.package;
 
     const atlas_bytes = try dir.readFileAlloc(io, "atlas.png", allocator, .limited(8 * 1024 * 1024));
     defer allocator.free(atlas_bytes);
@@ -167,42 +247,63 @@ test "live disc-compiled VA01 field package validates and replays through OpenSu
         try room.validateSceneryAtlas(dims.w, dims.h);
     }
 
-    const seed_bytes = try dir.readFileAlloc(io, new_game.Config.path, allocator, .limited(new_game.Config.max_bytes));
-    defer allocator.free(seed_bytes);
-    const seed = try new_game.load(allocator, seed_bytes, pkg);
+    const battle_actors_bytes = try dir.readFileAlloc(io, "battle/actors.png", allocator, .limited(8 * 1024 * 1024));
+    defer allocator.free(battle_actors_bytes);
+    const ba_dims = try readPngDimensions(battle_actors_bytes);
+    try bundle.combat.validateAtlas(ba_dims.w, ba_dims.h);
+
+    const floor_bytes = try dir.readFileAlloc(io, "battle/floor.png", allocator, .limited(8 * 1024 * 1024));
+    defer allocator.free(floor_bytes);
+    const fl_dims = try readPngDimensions(floor_bytes);
+    try std.testing.expectEqual(@as(i32, 320), fl_dims.w);
+    try std.testing.expectEqual(@as(i32, 240), fl_dims.h);
+
+    const seed = try journey_boot.loadSeedForJourney(allocator, io, dir, pkg, bundle.data);
     defer seed.deinit();
     try std.testing.expectEqualStrings("Riou", seed.value.default_name);
     try std.testing.expectEqual(@as(u16, 24), seed.value.hero.member.max_hp);
+    try std.testing.expectEqual(@as(u8, 14), seed.value.hero.base_stats.magic_defense);
 
-    var hero_members = [_]field.game_state.Member{seed.value.hero.member};
-    var state = field.State.init(pkg, .{ .party = .init(&hero_members), .money = seed.value.money });
-    try std.testing.expectEqualStrings("va01_room_1", pkg.rooms[state.room].id);
+    var members: [battle.Party.roster_capacity]battle.Member = undefined;
+    var boot = journey_boot.Boot{
+        .allocator = allocator,
+        .path = @constCast(""),
+        .save_path = null,
+        .bundle = bundle,
+        .party = null,
+        .seed = seed,
+        .members = &members,
+        .state = undefined,
+    };
+    var journey_state = try boot.newState();
+    try std.testing.expectEqual(@as(u16, 14), journey_state.combat.characterAt(0).stats.magic_defense);
+    try std.testing.expectEqualStrings("va01_room_1", pkg.rooms[journey_state.field_state.room].id);
 
     // 1. Talk to Jowy inside Youth Brigade Tent (3 real VA01.BIN dialogue pages!).
-    _ = state.tickWithArrival(pkg, .{ .direction = .up, .action = true }, null, .immediate);
-    try std.testing.expect(state.dialogue != null);
-    confirmDialogue(&state, pkg);
-    confirmDialogue(&state, pkg);
-    confirmDialogue(&state, pkg);
-    try std.testing.expect(state.dialogue == null);
+    _ = journey_state.field_state.tickWithArrival(pkg, .{ .direction = .up, .action = true }, null, .immediate);
+    try std.testing.expect(journey_state.field_state.dialogue != null);
+    confirmDialogue(&journey_state.field_state, pkg);
+    confirmDialogue(&journey_state.field_state, pkg);
+    confirmDialogue(&journey_state.field_state, pkg);
+    try std.testing.expect(journey_state.field_state.dialogue == null);
 
     // 2. Walk south through the real Tent 0 doorway (py=224) into va01_room_0 ("Highland Camp")!
     var reached_camp = false;
     for (0..16) |_| {
-        const u = stepDirection(&state, pkg, .down);
+        const u = stepDirection(&journey_state.field_state, pkg, .down);
         if (u.room_entered != null) {
             reached_camp = true;
             break;
         }
     }
     try std.testing.expect(reached_camp);
-    try std.testing.expectEqualStrings("va01_room_0", pkg.rooms[state.room].id);
+    try std.testing.expectEqualStrings("va01_room_0", pkg.rooms[journey_state.field_state.room].id);
 
     // 3. Talk to Captain Rowd in Highland Camp (3 real VA01.BIN surprise-attack dialogue pages!).
-    _ = state.tickWithArrival(pkg, .{ .direction = .right, .action = true }, null, .immediate);
-    try std.testing.expect(state.dialogue != null);
-    confirmDialogue(&state, pkg);
-    confirmDialogue(&state, pkg);
-    confirmDialogue(&state, pkg);
-    try std.testing.expect(state.dialogue == null);
+    _ = journey_state.field_state.tickWithArrival(pkg, .{ .direction = .right, .action = true }, null, .immediate);
+    try std.testing.expect(journey_state.field_state.dialogue != null);
+    confirmDialogue(&journey_state.field_state, pkg);
+    confirmDialogue(&journey_state.field_state, pkg);
+    confirmDialogue(&journey_state.field_state, pkg);
+    try std.testing.expect(journey_state.field_state.dialogue == null);
 }

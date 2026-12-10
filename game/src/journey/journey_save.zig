@@ -110,6 +110,7 @@ pub const Snapshot = struct {
     equipment: [6]?usize,
     loadouts: ?[6]character.systems.Loadout = null,
     runes: [6]?usize,
+    rune_slots: ?[6]character.RuneLoadout = null,
     random: std.Random.DefaultPrng,
     field_music: ?field.game_state.event_runtime.FieldMusic = null,
     auxiliary_party: ?[6]u8 = null,
@@ -141,6 +142,12 @@ pub const Snapshot = struct {
         var local_hashes: ContentHashes = .{};
         const hashes = state.save_content_hashes orelse &local_hashes;
         var snapshot: Snapshot = .{ .schema = save_schema, .spell_scene_hash = try hashes.spells.get(combat.spell_scenes), .unite_actor_hash = try hashes.unites.get(combat.unite_actors), .party_count = count, .party = @splat(combat.progress.party.at(0).*), .extras = active.extras, .reserves = @as(roster.Reserves, @splat(null)), .reserve_extras = @as(roster.ReserveExtras, @splat(null)), .storage = combat.progress.storage, .save_name = state.save_name, .elapsed_ticks = state.elapsed_ticks, .room = state.package.rooms[world.room].id, .x = world.x, .y = world.y, .facing = world.facing, .field_music = world.music, .money = combat.progress.money, .story = combat.progress.story, .levels = active.levels, .experience = active.experience, .stats = active.base_stats, .formation = active.formation, .weapon_levels = active.weapon_levels, .equipment = combat.headEquipment(), .loadouts = active.loadouts, .runes = active.runes, .random = combat.random, .opening_event = state.opening_event, .route = state.route.checkpoint(), .campaign = state.campaign, .hq = state.hq, .world_battle_ticks = state.world_battle_ticks, .world_battle_started = state.world_battle_started };
+        for (active.rune_slots[0..count]) |slots| {
+            if (!slots.isEmpty()) {
+                snapshot.rune_slots = active.rune_slots;
+                break;
+            }
+        }
         for (state.roster.reserves, 0..) |entry, i| if (entry) |slot| {
             const record = combat.reserveMember(slot);
             snapshot.reserves.?[i] = record.owned;
@@ -306,6 +313,7 @@ pub const Snapshot = struct {
                 .weapon_level = self.weapon_levels.?[i],
                 .loadout = loadouts[i],
                 .rune = self.runes[i],
+                .rune_slots = if (self.rune_slots) |slots| slots[i] else .{},
             };
         }
         var reserves: roster.ReserveRecords = @splat(null);

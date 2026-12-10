@@ -39,7 +39,7 @@ pub const Boot = struct {
         const state = try self.initialize(.{ .opening = .{ .hero = hero, .money = seed.money } });
         switch (seed.story_defaults) {
             .field_programs => if (state.field_state.progress.story.scenario == null) return error.MissingNewGameStoryDefaults,
-            .none => {},
+            .none => if (!self.bundle.data.isSuikoden2() and !seed.isPcProfile()) return error.MissingNewGameStoryDefaults,
         }
         if (self.hero_name_override) |old| self.allocator.free(old);
         self.hero_name_override = name;
@@ -133,19 +133,32 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
             return err;
         };
     }
-    if (!pc_profile) {
-        directory.access(init.io, "battle/field_events.zon", .{}) catch |err| {
-            diagnostic.* = .{ .path = "battle/field_events.zon", .cause = err };
-            return err;
-        };
-    }
-    if (check_journey_files) {
-        try validateAudio(allocator, init.io, directory, diagnostic);
-        try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
-    }
     var bundle = try journey_content.Bundle.loadNative(allocator, init.io, directory, diagnostic);
     errdefer bundle.deinit();
-    const seed = loadSeed(allocator, init.io, directory, bundle.package) catch |err| {
+    const is_s2 = bundle.data.isSuikoden2();
+    if (!is_s2) {
+        if (!pc_profile) {
+            directory.access(init.io, "battle/field_events.zon", .{}) catch |err| {
+                diagnostic.* = .{ .path = "battle/field_events.zon", .cause = err };
+                return err;
+            };
+        }
+        if (check_journey_files) {
+            try validateAudio(allocator, init.io, directory, diagnostic);
+            try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
+        }
+    } else if (check_journey_files) {
+        if (directory.access(init.io, "video/movies.zon", .{})) |_| {
+            try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
+        } else |err| switch (err) {
+            error.FileNotFound => {},
+            else => {
+                diagnostic.* = .{ .path = "video/movies.zon", .cause = err };
+                return err;
+            },
+        }
+    }
+    const seed = loadSeedForJourney(allocator, init.io, directory, bundle.package, bundle.data) catch |err| {
         diagnostic.* = .{ .path = new_game.Config.path, .cause = err };
         return err;
     };
@@ -153,7 +166,7 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
     const members = try allocator.alloc(battle.Member, journey.roster_capacity);
     errdefer allocator.free(members);
     var party_diagnostic: party_content.Diagnostic = .{};
-    var party = party_content.load(allocator, init.io, directory, !seed.value.isPcProfile(), &party_diagnostic) catch |err| {
+    var party = party_content.load(allocator, init.io, directory, !is_s2 and !seed.value.isPcProfile(), &party_diagnostic) catch |err| {
         if (party_diagnostic.path.len != 0) diagnostic.* = .{ .path = party_diagnostic.path, .cause = err };
         return err;
     };
@@ -185,6 +198,22 @@ pub fn loadSeed(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir,
         try new_game.verifyCanonical(bytes);
     }
     return parsed;
+}
+
+pub fn loadSeedForJourney(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package, data: journey.Data) !new_game.Parsed {
+    const bytes = try directory.readFileAlloc(io, new_game.Config.path, allocator, .limited(new_game.Config.max_bytes));
+    defer allocator.free(bytes);
+    if (data.isSuikoden2()) {
+        try new_game.verifyCanonicalFor(bytes, data.new_game_sha256 orelse return error.CanonicalSeedMismatch);
+        return new_game.load(allocator, bytes, package);
+    } else {
+        const parsed = try new_game.load(allocator, bytes, package);
+        errdefer parsed.deinit();
+        if (!parsed.value.isPcProfile()) {
+            try new_game.verifyCanonical(bytes);
+        }
+        return parsed;
+    }
 }
 
 fn validateAudio(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *journey_content.Diagnostic) !void {

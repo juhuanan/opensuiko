@@ -378,7 +378,7 @@ fn drawPartySelectionScene(context: *const ui.Context, state: *const journey.Sta
     var details: ?journey.party_selection.selector.Details = null;
     var portrait: ?field.Rect = null;
     if (active.windows.window(.details)) |window| if (window.phase == .open) {
-        var buffer: [78][]const u8 = undefined;
+        var buffer: [journey.party_selection.selector.max_roster][]const u8 = undefined;
         const candidates = active.menu.list(roster_view, &buffer);
         if (candidates.len != 0) {
             if (active.menu.cursor >= candidates.len) return error.StaleSelectorRoster;

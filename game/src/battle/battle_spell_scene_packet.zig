@@ -346,7 +346,7 @@ pub const Packet = struct {
             for (self.needle_burst) |frame| if (frame.entry >= self.entries.len) return error.InvalidSpellScenes;
         }
         if (self.enemy_magic_art) |art| try art.validate(self.entries.len);
-        if ((self.status_icons.len != 0 and self.status_icons.len != 8) or self.status_anchors.len > 78 or
+        if ((self.status_icons.len != 0 and self.status_icons.len != 8) or self.status_anchors.len > 108 or
             (self.status_icons.len == 0) != (self.status_anchors.len == 0)) return error.InvalidSpellScenes;
         for (self.status_icons, 0..) |icon, i| {
             if (icon.frames.len == 0 or icon.frames.len > 32) return error.InvalidSpellScenes;

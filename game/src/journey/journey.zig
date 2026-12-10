@@ -34,9 +34,38 @@ const modes = @import("modes.zig");
 
 pub const Trigger = struct { id: []const u8, room: []const u8, x: i32, y: i32, w: i32, h: i32, encounter: []const u8, flag: Flag };
 pub const Treasure = struct { npc: []const u8, room: []const u8, item: field.items.Id, uses: u16, flag: Flag };
+pub const SpecialBattles = struct {
+    wars: []const []const u8 = &.{},
+    duels: []const []const u8 = &.{},
+    endings: []const []const u8 = &.{"main"},
+
+    pub fn validate(self: SpecialBattles) !void {
+        if (self.wars.len > 64 or self.duels.len > 32 or self.endings.len > 16) return error.InvalidJourney;
+        for ([_][]const []const u8{ self.wars, self.duels, self.endings }) |list| {
+            for (list, 0..) |id, index| {
+                if (!validation.isPrintableUtf8(id, 64)) return error.InvalidJourney;
+                if (validation.containsString(list[0..index], id)) return error.InvalidJourney;
+            }
+        }
+    }
+};
 pub const Data = struct {
     pub const max_file_size = 2 * 1024 * 1024;
     pub const canonical_schema = "suikoden-journey/3";
+    pub const s2_schema = "suikoden2-journey/1";
+    pub const default_s1_wars = [_][]const u8{
+        "pannu_yakuta",
+        "garan",
+        "scarleticia_pollen",
+        "scarleticia_antidote",
+        "teo_before_fire_spear",
+        "teo_fire_spear",
+        "northern_checkpoint",
+        "shasarazade",
+        "gregminster",
+    };
+    pub const default_s1_duels = [_][]const u8{ "pahn_teo", "shu_kwanda", "shu_teo" };
+    pub const default_s1_endings = [_][]const u8{"main"};
 
     schema: []const u8,
     title: []const u8,
@@ -45,10 +74,35 @@ pub const Data = struct {
     treasures: []const Treasure,
     recruitment: ?recruitment.Definition = null,
     field_encounters: ?battle_flow.FieldEncounters = null,
+    new_game_sha256: ?[]const u8 = null,
+    special_battles: ?SpecialBattles = null,
+
+    pub fn isSuikoden2(self: Data) bool {
+        return std.mem.eql(u8, self.schema, s2_schema);
+    }
+
+    pub fn isSpecialBattleId(self: Data, id: []const u8) bool {
+        const wars: []const []const u8 = if (self.special_battles) |cfg| cfg.wars else &default_s1_wars;
+        const duels: []const []const u8 = if (self.special_battles) |cfg| cfg.duels else &default_s1_duels;
+        const endings_list: []const []const u8 = if (self.special_battles) |cfg| cfg.endings else &default_s1_endings;
+        if (std.mem.startsWith(u8, id, "war:")) return validation.containsString(wars, id["war:".len..]);
+        if (std.mem.startsWith(u8, id, "duel:")) return validation.containsString(duels, id["duel:".len..]);
+        if (std.mem.startsWith(u8, id, "ending:")) return validation.containsString(endings_list, id["ending:".len..]);
+        return false;
+    }
 
     pub fn validate(self: Data, package: field.Package, content: battle.Content) !void {
-        if (!std.mem.eql(u8, self.schema, canonical_schema)) return error.InvalidJourney;
+        const canonical = std.mem.eql(u8, self.schema, canonical_schema);
+        const s2 = self.isSuikoden2();
+        if (!canonical and !s2) return error.InvalidJourney;
         if (!std.mem.eql(u8, self.battle, "battle/trial.zon")) return error.InvalidJourney;
+        if (s2) {
+            const digest = self.new_game_sha256 orelse return error.InvalidJourney;
+            if (!validation.isLowerHex64(digest)) return error.InvalidJourney;
+        } else if (self.new_game_sha256) |digest| {
+            if (!validation.isLowerHex64(digest)) return error.InvalidJourney;
+        }
+        if (self.special_battles) |cfg| try cfg.validate();
         if (self.title.len == 0 or self.title.len > 80 or self.encounters.len > 32 or self.treasures.len > 32) return error.InvalidJourney;
         if (self.field_encounters) |configured| try configured.validate(package, content);
         for (self.encounters, 0..) |trigger, i| {
@@ -237,7 +291,16 @@ pub const State = struct {
                     .speed = hero.base_stats.speed,
                     .magic = hero.base_stats.magic,
                     .luck = hero.base_stats.luck,
+                    .magic_defense = hero.base_stats.magic_defense,
                 };
+                combat.characterMut(0).rune_slots = .{};
+                inline for (.{ "head", "right_hand", "left_hand" }) |slot_name| {
+                    if (@field(hero.runes, slot_name)) |rune_id| {
+                        const systems = combat.content.systems orelse return error.InvalidRune;
+                        const idx = systems.runeIndex(rune_id) orelse return error.InvalidRune;
+                        @field(combat.characterMut(0).rune_slots, slot_name) = idx;
+                    }
+                }
                 combat.characterMut(0).weapon_level = hero.weapon_level;
                 inline for (comptime std.enums.values(battle.systems.EquipmentSlot)) |slot| {
                     if (@field(hero.equipped, @tagName(slot))) |item| {

@@ -32,7 +32,7 @@ pub const Characters = struct {
 
 pub fn portraitVisible(menu: selector.Selector, roster: selector.Roster) bool {
     if (menu.action == .no_change or (menu.action == .admit and roster.active.len == 6)) return false;
-    var buffer: [78][]const u8 = undefined;
+    var buffer: [selector.max_roster][]const u8 = undefined;
     if (menu.list(roster, &buffer).len == 0) return false;
     return switch (menu.phase) {
         .list, .confirmation_opening, .confirmation, .confirmation_closing => true,
@@ -83,7 +83,7 @@ pub fn compose(menu: selector.Selector, windows: selector.Windows, roster: selec
                         try presentation.glyphs(list, art, selector.layout.acknowledge_prompt, rect.x + 16, rect.y + 12, null);
                     },
                     .list => {
-                        var buffer: [78][]const u8 = undefined;
+                        var buffer: [selector.max_roster][]const u8 = undefined;
                         const candidates = menu.list(roster, &buffer);
                         if (candidates.len != 0 and menu.cursor >= candidates.len) return error.StaleSelectorRoster;
                         const start = if (menu.action == .admit and candidates.len != 0) menu.cursor / 10 * 10 else 0;

@@ -11,7 +11,41 @@ pub const reserve_capacity = max_owned - max_active;
 pub const Reserves = [reserve_capacity]?OwnedMember;
 pub const ReserveExtras = [reserve_capacity]?CharacterExtra;
 pub const SharedItems = [7]?[]const u8;
-pub const Stats = struct { attack: u16, defense: u16, skill: u16, speed: u16, magic: u16 = 0, luck: u16 = 0 };
+pub const Stats = struct { attack: u16, defense: u16, skill: u16, speed: u16, magic: u16 = 0, luck: u16 = 0, magic_defense: u16 = 0 };
+pub const RuneSlot = enum(u8) { head = 0, right_hand = 1, left_hand = 2 };
+pub const RuneLoadout = struct {
+    head: ?usize = null,
+    right_hand: ?usize = null,
+    left_hand: ?usize = null,
+
+    pub fn slot(self: RuneLoadout, which: RuneSlot) ?usize {
+        return switch (which) {
+            .head => self.head,
+            .right_hand => self.right_hand,
+            .left_hand => self.left_hand,
+        };
+    }
+
+    pub fn setSlot(self: *RuneLoadout, which: RuneSlot, value: ?usize) void {
+        switch (which) {
+            .head => self.head = value,
+            .right_hand => self.right_hand = value,
+            .left_hand => self.left_hand = value,
+        }
+    }
+
+    pub fn count(self: RuneLoadout) u8 {
+        var n: u8 = 0;
+        if (self.head != null) n += 1;
+        if (self.right_hand != null) n += 1;
+        if (self.left_hand != null) n += 1;
+        return n;
+    }
+
+    pub fn isEmpty(self: RuneLoadout) bool {
+        return self.head == null and self.right_hand == null and self.left_hand == null;
+    }
+};
 pub const OwnedMember = struct {
     member: Member,
     level: u8,
@@ -20,6 +54,7 @@ pub const OwnedMember = struct {
     weapon_level: u8,
     loadout: systems.Loadout,
     rune: ?usize,
+    rune_slots: RuneLoadout = .{},
 };
 pub const OwnedCharacter = struct {
     owned: OwnedMember,
@@ -119,6 +154,7 @@ pub const ActiveRoster = struct {
     weapon_levels: [max_active]u8 = @splat(1),
     loadouts: [max_active]systems.Loadout = @splat(.{}),
     runes: [max_active]?usize = @splat(null),
+    rune_slots: [max_active]RuneLoadout = @splat(.{}),
     formation: [max_active]u8 = .{ 0, 1, 2, 3, 4, 5 },
 
     pub fn owned(self: *const ActiveRoster, index: usize, member: Member) OwnedMember {
@@ -130,6 +166,7 @@ pub const ActiveRoster = struct {
             .weapon_level = self.weapon_levels[index],
             .loadout = self.loadouts[index],
             .rune = self.runes[index],
+            .rune_slots = self.rune_slots[index],
         };
     }
 
@@ -140,6 +177,7 @@ pub const ActiveRoster = struct {
         self.weapon_levels[index] = member.weapon_level;
         self.loadouts[index] = member.loadout;
         self.runes[index] = member.rune;
+        self.rune_slots[index] = member.rune_slots;
     }
 };
 
@@ -151,6 +189,7 @@ pub const State = struct {
     weapon_level: u8 = 1,
     loadout: systems.Loadout = .{},
     rune: ?usize = null,
+    rune_slots: RuneLoadout = .{},
 
     pub fn owned(self: State, member: Member) OwnedMember {
         return .{
@@ -161,6 +200,7 @@ pub const State = struct {
             .weapon_level = self.weapon_level,
             .loadout = self.loadout,
             .rune = self.rune,
+            .rune_slots = self.rune_slots,
         };
     }
 
@@ -171,6 +211,7 @@ pub const State = struct {
         self.weapon_level = member.weapon_level;
         self.loadout = member.loadout;
         self.rune = member.rune;
+        self.rune_slots = member.rune_slots;
     }
 };
 
@@ -293,7 +334,7 @@ pub const Rules = struct {
             (!std.mem.eql(u8, member.id, "hero") and !std.mem.eql(u8, member.name, template.name)) or owned_member.level == 0 or
             owned_member.level > 99 or owned_member.experience >= 1000) return error.InvalidMember;
         const stats = owned_member.stats;
-        for ([_]u16{ stats.attack, stats.defense, stats.skill, stats.speed, stats.magic, stats.luck }) |value| {
+        for ([_]u16{ stats.attack, stats.defense, stats.skill, stats.speed, stats.magic, stats.luck, stats.magic_defense }) |value| {
             if (value > 9999) return error.InvalidMember;
         }
         if (owned_member.weapon_level == 0 or owned_member.weapon_level > 16) return error.InvalidWeapon;
@@ -308,6 +349,14 @@ pub const Rules = struct {
             if (template.rune_locked and !original) return error.InvalidRune;
             if (!original and !definition.allows(template.id)) return error.InvalidRune;
         } else if (template.rune_locked) return error.RuneLocked;
+        for ([_]?usize{ owned_member.rune_slots.head, owned_member.rune_slots.right_hand, owned_member.rune_slots.left_hand }) |slot_rune| {
+            if (slot_rune) |id| {
+                if (id >= tables.runes.len) return error.InvalidRune;
+                const definition = tables.runes[id];
+                const original = template.rune != null and std.mem.eql(u8, template.rune.?, definition.id);
+                if (!original and !definition.allows(template.id)) return error.InvalidRune;
+            }
+        }
         if (!std.mem.eql(u16, &self.magicCapacity(owned_member), &member.max_rune_charges)) return error.InvalidMagicCapacity;
     }
 

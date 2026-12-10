@@ -67,7 +67,7 @@ pub const Member = struct {
 
 pub const Party = struct {
     pub const capacity = 6;
-    pub const roster_capacity = 78;
+    pub const roster_capacity = 108;
     pub const Slot = u8;
 
     buffer: [*]Member = @as([]Member, &.{}).ptr,

@@ -57,17 +57,33 @@ const DiscIdentity = struct { boot: [32]u8, main: [32]u8 };
 fn discIdentity(allocator: std.mem.Allocator, bytes: []const u8) !DiscIdentity {
     const File = struct { sha256: []const u8 };
     const Receipt = struct { schema: []const u8, boot: File, main: File };
-    const parsed = zon_load.parseFromSlice(Receipt, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false }) catch |err| switch (err) {
+    if (zon_load.parseFromSlice(Receipt, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false })) |parsed| {
+        defer parsed.deinit();
+        const value = parsed.value;
+        if (std.mem.eql(u8, value.schema, "suikoden-ps1-package-source/1") and
+            value.boot.sha256.len == 64 and value.main.sha256.len == 64)
+        {
+            var result: DiscIdentity = undefined;
+            _ = std.fmt.hexToBytes(&result.boot, value.boot.sha256) catch return error.DiscSourceMismatch;
+            _ = std.fmt.hexToBytes(&result.main, value.main.sha256) catch return error.DiscSourceMismatch;
+            return result;
+        }
+    } else |err| switch (err) {
+        error.ParseZon => {},
+        else => return err,
+    }
+    const S2Receipt = struct { schema: []const u8, boot_sha256: []const u8 };
+    const parsed_s2 = zon_load.parseFromSlice(S2Receipt, allocator, bytes, .{ .ignore_unknown_fields = true, .log_errors = false }) catch |err| switch (err) {
         error.ParseZon => return error.DiscSourceMismatch,
         else => return err,
     };
-    defer parsed.deinit();
-    const value = parsed.value;
-    if (!std.mem.eql(u8, value.schema, "suikoden-ps1-package-source/1") or
-        value.boot.sha256.len != 64 or value.main.sha256.len != 64) return error.DiscSourceMismatch;
+    defer parsed_s2.deinit();
+    if (!std.mem.eql(u8, parsed_s2.value.schema, "suikoden2-disc-source/1") or parsed_s2.value.boot_sha256.len != 64) {
+        return error.DiscSourceMismatch;
+    }
     var result: DiscIdentity = undefined;
-    _ = std.fmt.hexToBytes(&result.boot, value.boot.sha256) catch return error.DiscSourceMismatch;
-    _ = std.fmt.hexToBytes(&result.main, value.main.sha256) catch return error.DiscSourceMismatch;
+    _ = std.fmt.hexToBytes(&result.boot, parsed_s2.value.boot_sha256) catch return error.DiscSourceMismatch;
+    result.main = result.boot;
     return result;
 }
 
