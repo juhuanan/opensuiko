@@ -102,6 +102,7 @@ pub const Npc = struct {
     scenario_index: ?u8 = null,
     scenario_set_mask: u8 = 0,
     scenario_clear_mask: u8 = 0,
+    sprite: ?Frame = null,
     pub fn visible(self: Npc, story: game_state.Story) bool {
         if (story.recruitment_tier < self.minimum_recruitment_tier) return false;
         if (self.hidden_by) |flag| if (story.has(flag)) return false;
@@ -474,7 +475,10 @@ pub const Package = struct {
     pub fn validateAtlas(self: Package, width: i32, height: i32) !void {
         if (width <= 0 or height <= 0 or width > 4096 or height > 4096) return error.InvalidAtlas;
         for (self.player_clips) |clip| for (clip.frames) |frame| try validRect(frame.rect, width, height);
-        for (self.rooms) |room| if (room.scenery_atlas == null) try room.validateSceneryAtlas(width, height);
+        for (self.rooms) |room| {
+            if (room.scenery_atlas == null) try room.validateSceneryAtlas(width, height);
+            for (room.npcs) |npc| if (npc.sprite) |frame| try validRect(frame.rect, width, height);
+        }
     }
 };
 

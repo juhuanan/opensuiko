@@ -132,11 +132,24 @@ pub fn drawScene(context: *const ui.Context, state: field.State, package: field.
     if (source_viewport) rl.beginMode2D(.{ .offset = .{ .x = 0, .y = 24 }, .target = .{ .x = 0, .y = 0 }, .rotation = 0, .zoom = 8.0 / 5.0 });
     defer if (source_viewport) rl.endMode2D();
     if (scrolling) rl.beginScissorMode(0, 24, 512, 384);
-    var actors: [max_extra_sprites + 1]ExtraSprite = undefined;
-    const first_extra: usize = if (hero_visible) 1 else 0;
-    if (hero_visible) actors[0] = hero orelse .{ .atlas = atlas, .rect = frame.rect, .x = ox + position.x - @as(f32, @floatFromInt(frame.anchor_x)), .y = oy + position.y - @as(f32, @floatFromInt(frame.anchor_y)), .depth = depth };
-    @memcpy(actors[first_extra..][0..extras.len], extras);
-    const actor_count = extras.len + first_extra;
+    var actors: [max_extra_sprites + 65]ExtraSprite = undefined;
+    var actor_count: usize = 0;
+    if (hero_visible) {
+        actors[actor_count] = hero orelse .{ .atlas = atlas, .rect = frame.rect, .x = ox + position.x - @as(f32, @floatFromInt(frame.anchor_x)), .y = oy + position.y - @as(f32, @floatFromInt(frame.anchor_y)), .depth = depth };
+        actor_count += 1;
+    }
+    @memcpy(actors[actor_count..][0..extras.len], extras);
+    actor_count += extras.len;
+    for (room.npcs) |npc| if (npc.sprite) |npc_frame| if (npc.visible(state.progress.story) and actor_count < actors.len) {
+        actors[actor_count] = .{
+            .atlas = atlas,
+            .rect = npc_frame.rect,
+            .x = ox + @as(f32, @floatFromInt(npc.x - npc_frame.anchor_x)),
+            .y = oy + @as(f32, @floatFromInt(npc.y - npc_frame.anchor_y)),
+            .depth = @as(f32, @floatFromInt(npc.y)) / 8.0,
+        };
+        actor_count += 1;
+    };
     std.mem.sort(ExtraSprite, actors[0..actor_count], {}, struct {
         fn less(_: void, a: ExtraSprite, b: ExtraSprite) bool {
             return a.depth < b.depth;

@@ -232,7 +232,34 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
     try std.testing.expect(bundle.data.isSpecialBattleId("duel:idat_00"));
     try std.testing.expect(!bundle.data.isSpecialBattleId("war:pannu_yakuta"));
 
+    // Verify real synthesized Suikoden II KDT1 BGM tracks and room mappings.
+    const bgm = bundle.region_bgm orelse return error.MissingRegionBgm;
+    try std.testing.expectEqual(@as(usize, 3), bgm.tracks.len);
+    try std.testing.expectEqualStrings("s2_camp", bgm.trackForRoom("va01_room_1").?.id);
+    try std.testing.expectEqualStrings("s2_camp", bgm.trackForRoom("va01_room_0").?.id);
+    try std.testing.expectEqualStrings("s2_promise", bgm.trackForRoom("va09_room_0").?.id);
+    try std.testing.expectEqualStrings("s2_kyaro", bgm.trackForRoom("va05_room_0").?.id);
+    for (bgm.tracks) |track| {
+        const wav_path = try std.fs.path.join(allocator, &.{ "audio", track.path });
+        defer allocator.free(wav_path);
+        const wav_bytes = try dir.readFileAlloc(io, wav_path, allocator, .limited(8 * 1024 * 1024));
+        defer allocator.free(wav_bytes);
+        try std.testing.expect(wav_bytes.len >= 44);
+        try std.testing.expectEqualStrings("RIFF", wav_bytes[0..4]);
+        try std.testing.expectEqualStrings("WAVE", wav_bytes[8..12]);
+        try std.testing.expectEqual(track.sample_rate, std.mem.readInt(u32, wav_bytes[24..28], .little));
+        try std.testing.expectEqual(track.frames * 4, std.mem.readInt(u32, wav_bytes[40..44], .little));
+    }
+
     const pkg = bundle.package;
+    try std.testing.expectEqual(@as(usize, 6), pkg.rooms.len);
+
+    // Every opening NPC carries a visible sprite validated against atlas.png.
+    var visible_npcs: usize = 0;
+    for (pkg.rooms) |room| for (room.npcs) |npc| {
+        if (npc.sprite != null) visible_npcs += 1;
+    };
+    try std.testing.expect(visible_npcs >= 7);
 
     const atlas_bytes = try dir.readFileAlloc(io, "atlas.png", allocator, .limited(8 * 1024 * 1024));
     defer allocator.free(atlas_bytes);
@@ -279,13 +306,12 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
     try std.testing.expectEqual(@as(u16, 14), journey_state.combat.characterAt(0).stats.magic_defense);
     try std.testing.expectEqualStrings("va01_room_1", pkg.rooms[journey_state.field_state.room].id);
 
-    // 1. Talk to Jowy inside Youth Brigade Tent (3 real VA01.BIN dialogue pages!).
+    // 1. Talk to Jowy inside Youth Brigade Tent (cleaned real VA01.BIN dialogue pages).
     _ = journey_state.field_state.tickWithArrival(pkg, .{ .direction = .up, .action = true }, null, .immediate);
     try std.testing.expect(journey_state.field_state.dialogue != null);
-    confirmDialogue(&journey_state.field_state, pkg);
-    confirmDialogue(&journey_state.field_state, pkg);
-    confirmDialogue(&journey_state.field_state, pkg);
-    try std.testing.expect(journey_state.field_state.dialogue == null);
+    while (journey_state.field_state.dialogue != null) {
+        confirmDialogue(&journey_state.field_state, pkg);
+    }
 
     // 2. Walk south through the real Tent 0 doorway (py=224) into va01_room_0 ("Highland Camp")!
     var reached_camp = false;
@@ -299,11 +325,29 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
     try std.testing.expect(reached_camp);
     try std.testing.expectEqualStrings("va01_room_0", pkg.rooms[journey_state.field_state.room].id);
 
-    // 3. Talk to Captain Rowd in Highland Camp (3 real VA01.BIN surprise-attack dialogue pages!).
+    // 3. Talk to Captain Rowd in Highland Camp (real VA01.BIN surprise-attack dialogue).
     _ = journey_state.field_state.tickWithArrival(pkg, .{ .direction = .right, .action = true }, null, .immediate);
     try std.testing.expect(journey_state.field_state.dialogue != null);
-    confirmDialogue(&journey_state.field_state, pkg);
-    confirmDialogue(&journey_state.field_state, pkg);
-    confirmDialogue(&journey_state.field_state, pkg);
-    try std.testing.expect(journey_state.field_state.dialogue == null);
+    while (journey_state.field_state.dialogue != null) {
+        confirmDialogue(&journey_state.field_state, pkg);
+    }
+
+    // 4. Verify Waterfall Cliff Overlook (VA09) and Genkaku's Dojo / Kyaro Hills (VA05) NPC interactions.
+    const va09_idx = pkg.roomIndex("va09_room_0").?;
+    const va09_npc = pkg.rooms[va09_idx].npcs[0];
+    journey_state.field_state.enterRoom(va09_idx, .{ .x = va09_npc.x, .y = va09_npc.y + 16 });
+    _ = journey_state.field_state.tickWithArrival(pkg, .{ .direction = .up, .action = true }, null, .immediate);
+    try std.testing.expect(journey_state.field_state.dialogue != null);
+    while (journey_state.field_state.dialogue != null) {
+        confirmDialogue(&journey_state.field_state, pkg);
+    }
+
+    const va05_idx = pkg.roomIndex("va05_room_0").?;
+    const nanami = pkg.rooms[va05_idx].npcs[0];
+    journey_state.field_state.enterRoom(va05_idx, .{ .x = nanami.x, .y = nanami.y + 16 });
+    _ = journey_state.field_state.tickWithArrival(pkg, .{ .direction = .up, .action = true }, null, .immediate);
+    try std.testing.expect(journey_state.field_state.dialogue != null);
+    while (journey_state.field_state.dialogue != null) {
+        confirmDialogue(&journey_state.field_state, pkg);
+    }
 }
