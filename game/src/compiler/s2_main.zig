@@ -5,6 +5,8 @@ const catalog = @import("catalog.zig");
 const cli_paths = @import("cli_paths.zig");
 const disc = @import("disc.zig");
 const s2_area = @import("s2_area.zig");
+const s2_audio = @import("s2_audio.zig");
+const s2_duels = @import("s2_duels.zig");
 const s2_play = @import("s2_play.zig");
 const s2_release = @import("s2_release.zig");
 const s2_tables = @import("s2_tables.zig");
@@ -40,6 +42,19 @@ pub fn main(init: std.process.Init) !void {
         if (args.len < 5) return usage();
         return cmdExtractArea(init, arena, args[2], args[3], args[4]);
     }
+    if (std.mem.eql(u8, args[1], "sweep-areas")) {
+        if (args.len < 4) return usage();
+        return cmdSweepAreas(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-duels")) {
+        if (args.len < 4) return usage();
+        return cmdExtractDuels(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-audio")) {
+        if (args.len < 4) return usage();
+        const with_xa = args.len >= 5 and std.mem.eql(u8, args[4], "--xa");
+        return cmdExtractAudio(init, arena, args[2], args[3], with_xa);
+    }
     if (std.mem.eql(u8, args[1], "extract-all")) {
         if (args.len < 4) return usage();
         return cmdExtractAll(init, arena, args[2], args[3]);
@@ -54,6 +69,9 @@ fn usage() !void {
         \\  extract-tables <disc.bin|iso> <out_dir>
         \\  extract-play <disc.bin|iso> <out_dir>
         \\  extract-area <disc.bin|iso> <CDROM/.../VA01.BIN> <out_dir>
+        \\  sweep-areas <disc.bin|iso> <out_dir>
+        \\  extract-duels <disc.bin|iso> <out_dir>
+        \\  extract-audio <disc.bin|iso> <out_dir> [--xa]
         \\  extract-all <disc.bin|iso> <out_dir>
         \\
     , .{});
@@ -162,6 +180,70 @@ fn cmdExtractArea(init: std.process.Init, arena: std.mem.Allocator, disc_path: [
     }));
 }
 
+fn cmdSweepAreas(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const summary = try s2_area.sweepAllAreas(ctx.io, init.gpa, &image, entries, out_dir);
+    defer init.gpa.free(summary.combined_rgba_sha256);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
+}
+
+fn cmdExtractDuels(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const manifest = try s2_duels.extractToDir(ctx.io, arena, &image, entries, out_dir);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, .{
+        .files = manifest.files,
+        .sections_total = manifest.sections_total,
+        .fighter_sections = manifest.fighter_sections,
+        .pieces_rendered = manifest.pieces_rendered,
+        .rgba_sha256 = manifest.rgba_sha256,
+    }));
+}
+
+fn cmdExtractAudio(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8, with_xa: bool) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    _ = try s2_release.identify(ctx.io, arena, &image, entries);
+
+    var raw_opt: ?disc.Image = if (with_xa) try disc.resolveRaw(ctx, disc_path) else null;
+    defer if (raw_opt) |*r| r.close(ctx.io);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const manifest = try s2_audio.extractToDir(
+        ctx.io,
+        arena,
+        &image,
+        if (raw_opt) |*r| r else null,
+        entries,
+        out_dir,
+        with_xa,
+    );
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, .{
+        .vab_files = manifest.vab_files,
+        .vab_banks_total = manifest.vab_banks_total,
+        .vab_vags_total = manifest.vab_vags_total,
+        .kcet_files = manifest.kcet_files,
+        .kcet_with_vab = manifest.kcet_with_vab,
+        .xa_tracks = manifest.xa_tracks.len,
+    }));
+}
+
 fn cmdExtractAll(init: std.process.Init, arena: std.mem.Allocator, disc_path: []const u8, out_path: []const u8) !void {
     const ctx = compilerContext(init, arena);
     var image = try disc.resolve(ctx, disc_path);
@@ -184,6 +266,14 @@ fn cmdExtractAll(init: std.process.Init, arena: std.mem.Allocator, disc_path: []
     defer va01_dir.close(ctx.io);
     const va01 = try s2_area.extractToDir(ctx.io, arena, &image, entries, "CDROM/010_ARA/VA01.BIN", va01_dir);
 
+    var duels_dir = try root_dir.createDirPathOpen(ctx.io, "duels", .{});
+    defer duels_dir.close(ctx.io);
+    const duels = try s2_duels.extractToDir(ctx.io, arena, &image, entries, duels_dir);
+
+    var audio_dir = try root_dir.createDirPathOpen(ctx.io, "audio", .{});
+    defer audio_dir.close(ctx.io);
+    const audio_m = try s2_audio.extractToDir(ctx.io, arena, &image, null, entries, audio_dir, false);
+
     try writeStdout(ctx.io, try zon.stringifyAlloc(arena, .{
         .schema = "suikoden2-extract-all/1",
         .release = @tagName(id.id),
@@ -196,5 +286,14 @@ fn cmdExtractAll(init: std.process.Init, arena: std.mem.Allocator, disc_path: []
         .va01_rooms = va01.room_count,
         .va01_dialogues = va01.dialogues.len,
         .va01_rgba_sha256 = va01.combined_rgba_sha256,
+        .duel_files = duels.files,
+        .duel_fighter_sections = duels.fighter_sections,
+        .duel_pieces_rendered = duels.pieces_rendered,
+        .duel_rgba_sha256 = duels.rgba_sha256,
+        .audio_vab_files = audio_m.vab_files,
+        .audio_vab_banks = audio_m.vab_banks_total,
+        .audio_vab_vags = audio_m.vab_vags_total,
+        .audio_kcet_files = audio_m.kcet_files,
+        .audio_kcet_with_vab = audio_m.kcet_with_vab,
     }));
 }

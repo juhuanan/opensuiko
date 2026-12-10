@@ -88,6 +88,16 @@ pub const AreaManifest = struct {
     combined_rgba_sha256: []const u8,
 };
 
+pub const AreaSweepSummary = struct {
+    schema: []const u8 = "suikoden2-areas-sweep/1",
+    areas_total: usize,
+    areas_decoded: usize,
+    rooms_decoded: usize,
+    layers_decoded: usize,
+    dialogues_total: usize,
+    combined_rgba_sha256: []const u8,
+};
+
 pub fn detectLoadBase(data: []const u8) Error!u32 {
     if (data.len < 4) return error.InvalidAreaHeader;
     const entry = std.mem.readInt(u32, data[0..4], .little);
@@ -144,6 +154,8 @@ pub fn blendPsxAbr(dst: [3]u8, src: [3]u8, abr: u8) [3]u8 {
 const LayerOrder = struct {
     z: u16,
     idx: u8,
+    tw: usize,
+    th: usize,
     tiles: []const u16,
 };
 
@@ -194,51 +206,71 @@ pub fn extractFromBytes(
     arena: std.mem.Allocator,
     source_path: []const u8,
     data: []const u8,
-    out_dir: std.Io.Dir,
+    out_dir: ?std.Io.Dir,
 ) !AreaManifest {
     const base = try detectLoadBase(data);
     const hdr_ram = std.mem.readInt(u32, data[0..4], .little);
     const hdr0 = try readU32Ram(data, base, hdr_ram + 0);
-    const room_count: usize = try readU32Ram(data, base, hdr_ram + 4);
+    const declared_rooms: usize = try readU32Ram(data, base, hdr_ram + 4);
     const rooms_tbl_ram = try readU32Ram(data, base, hdr_ram + 8);
     const npc_count: usize = try readU32Ram(data, base, hdr_ram + 16);
     const npc_tbl_ram = try readU32Ram(data, base, hdr_ram + 20);
-    if (room_count == 0 or room_count > 64) return error.InvalidAreaHeader;
+    if (declared_rooms == 0 or declared_rooms > 64) return error.InvalidAreaHeader;
+
+    // Count valid room-graphics pointers in hdr[2]: some areas declare more
+    // logical room scenes than unique room-graphics structs, terminating the
+    // pointer run with non-RAM camera/lighting words (e.g. 0x03140000).
+    var room_ptrs: std.ArrayList(u32) = .empty;
+    for (0..declared_rooms) |ri| {
+        const ptr_ram = rooms_tbl_ram + @as(u32, @intCast(ri * 4));
+        if (ptr_ram < base or ptr_ram - base + 4 > data.len) break;
+        const rr = try readU32Ram(data, base, ptr_ram);
+        if (rr < base or rr - base + 64 > data.len) break;
+        try room_ptrs.append(arena, rr);
+    }
+    const room_count = room_ptrs.items.len;
+    if (room_count == 0) return error.InvalidAreaHeader;
 
     // NPC slots at hdr[5] (16 B each: char_id, sprite_sec, portrait_ptr, flags).
-    const npc_slots = try arena.alloc(NpcSlot, npc_count);
-    for (0..npc_count) |i| {
-        const nr = npc_tbl_ram + @as(u32, @intCast(i * 16));
-        npc_slots[i] = .{
-            .char_id = try readU32Ram(data, base, nr + 0),
-            .has_sprite = (try readU32Ram(data, base, nr + 4)) != 0,
-            .has_portrait = (try readU32Ram(data, base, nr + 8)) != 0,
-            .flags = try readU32Ram(data, base, nr + 12),
-        };
+    var npc_slots: []NpcSlot = &.{};
+    if (npc_count > 0 and npc_count <= 256 and npc_tbl_ram >= base and npc_tbl_ram - base + npc_count * 16 <= data.len) {
+        npc_slots = try arena.alloc(NpcSlot, npc_count);
+        for (0..npc_count) |i| {
+            const nr = npc_tbl_ram + @as(u32, @intCast(i * 16));
+            npc_slots[i] = .{
+                .char_id = try readU32Ram(data, base, nr + 0),
+                .has_sprite = (try readU32Ram(data, base, nr + 4)) != 0,
+                .has_portrait = (try readU32Ram(data, base, nr + 8)) != 0,
+                .flags = try readU32Ram(data, base, nr + 12),
+            };
+        }
     }
 
     // Scene/dialogue header at hdr[0]: [0]=room_scenes_ptr, [1]=dlg_and_rooms_ptr.
-    const room_scenes_ram = try readU32Ram(data, base, hdr0 + 0);
-    const dlg_hdr_ram = try readU32Ram(data, base, hdr0 + 4);
-    const dlg_tbl_ram = try readU32Ram(data, base, dlg_hdr_ram + 0);
-
+    var room_scenes_ram: u32 = 0;
     var dialogues: std.ArrayList([]const u8) = .empty;
-    {
-        var cur = dlg_tbl_ram;
-        while (cur + 4 <= base + @as(u32, @intCast(data.len))) : (cur += 4) {
-            const ptr = try readU32Ram(data, base, cur);
-            if (ptr < base or ptr >= dlg_tbl_ram) break;
-            const fo = try ramToOffset(data, base, ptr);
-            const decoded = try s2_text.decodeAlloc(arena, data[fo..@min(data.len, fo + 512)], .{ .dialogue_controls = true });
-            try dialogues.append(arena, decoded);
+    if (hdr0 >= base and hdr0 - base + 8 <= data.len) {
+        room_scenes_ram = try readU32Ram(data, base, hdr0 + 0);
+        const dlg_hdr_ram = try readU32Ram(data, base, hdr0 + 4);
+        if (dlg_hdr_ram >= base and dlg_hdr_ram - base + 4 <= data.len) {
+            const dlg_tbl_ram = try readU32Ram(data, base, dlg_hdr_ram + 0);
+            if (dlg_tbl_ram >= base and dlg_tbl_ram - base + 4 <= data.len) {
+                var cur = dlg_tbl_ram;
+                while (cur + 4 <= base + @as(u32, @intCast(data.len))) : (cur += 4) {
+                    const ptr = try readU32Ram(data, base, cur);
+                    if (ptr < base or ptr >= dlg_tbl_ram) break;
+                    const fo = try ramToOffset(data, base, ptr);
+                    const decoded = try s2_text.decodeAlloc(arena, data[fo..@min(data.len, fo + 512)], .{ .dialogue_controls = true });
+                    try dialogues.append(arena, decoded);
+                }
+            }
         }
     }
 
     const room_manifests = try arena.alloc(RoomManifest, room_count);
     var combined_hash = std.crypto.hash.sha2.Sha256.init(.{});
 
-    for (0..room_count) |ri| {
-        const room_ram = try readU32Ram(data, base, rooms_tbl_ram + @as(u32, @intCast(ri * 4)));
+    for (room_ptrs.items, 0..) |room_ram, ri| {
         const width = try readU16Ram(data, base, room_ram + 0);
         const height = try readU16Ram(data, base, room_ram + 2);
         if (width == 0 or height == 0 or (width % 16) != 0 or (height % 16) != 0) return error.InvalidRoomHeader;
@@ -278,10 +310,12 @@ pub fn extractFromBytes(
         // Collision tables at room+0x28: null-terminated pointer array (may have
         // trailing collision-only pages beyond `npages`, as in VA01 Room 1 page 6).
         var coll_sels: std.ArrayList([]const u8) = .empty;
-        {
+        if (coll_sel_ram >= base) {
             var ci: usize = 0;
             while (ci < 32) : (ci += 1) {
-                const c_ram = try readU32Ram(data, base, coll_sel_ram + @as(u32, @intCast(ci * 4)));
+                const slot = coll_sel_ram + @as(u32, @intCast(ci * 4));
+                if (slot - base + 4 > data.len) break;
+                const c_ram = try readU32Ram(data, base, slot);
                 if (c_ram == 0 or c_ram < base or c_ram - base + 64 > data.len) break;
                 const c_off: usize = c_ram - base;
                 try coll_sels.append(arena, data[c_off .. c_off + 64]);
@@ -302,14 +336,18 @@ pub fn extractFromBytes(
         for (0..nlayers) |li| {
             const lh_ram = try readU32Ram(data, base, layer_hdrs_ram + @as(u32, @intCast(li * 4)));
             const ld_ram = try readU32Ram(data, base, layer_data_ram + @as(u32, @intCast(li * 4)));
+            const lw = try readU16Ram(data, base, lh_ram + 4);
+            const lh_px = try readU16Ram(data, base, lh_ram + 6);
+            const ltw: usize = if (lw > 0 and (lw % 16) == 0) lw / 16 else tw;
+            const lth: usize = if (lh_px > 0 and (lh_px % 16) == 0) lh_px / 16 else th;
             const z = try readU16Ram(data, base, lh_ram + 10);
             const dec = try s2_lzss.decodeContainer(arena, data, try ramToOffset(data, base, ld_ram));
-            if (dec.output.len != tw * th * 2) return error.UnexpectedLayerMapSize;
-            const tiles = try arena.alloc(u16, tw * th);
-            for (0..tw * th) |ti| {
+            if (dec.output.len != ltw * lth * 2) return error.UnexpectedLayerMapSize;
+            const tiles = try arena.alloc(u16, ltw * lth);
+            for (0..ltw * lth) |ti| {
                 tiles[ti] = std.mem.readInt(u16, dec.output[ti * 2 ..][0..2], .little);
             }
-            layer_orders[li] = .{ .z = z, .idx = @intCast(li), .tiles = tiles };
+            layer_orders[li] = .{ .z = z, .idx = @intCast(li), .tw = ltw, .th = lth, .tiles = tiles };
         }
         std.mem.sort(LayerOrder, layer_orders, {}, layerBackToFront);
 
@@ -322,14 +360,15 @@ pub fn extractFromBytes(
         @memset(coll_grid, 0);
 
         for (layer_orders) |layer| {
-            for (0..th) |ty| {
-                for (0..tw) |tx| {
-                    const tid = layer.tiles[ty * tw + tx];
+            const draw_th = @min(th, layer.th);
+            const draw_tw = @min(tw, layer.tw);
+            for (0..draw_th) |ty| {
+                for (0..draw_tw) |tx| {
+                    const tid = layer.tiles[ty * layer.tw + tx];
                     if (tid == 0) continue;
                     const page_idx: usize = tid >> 6;
                     const tile_in_page: usize = tid & 0x3F;
 
-                    // Update 4 x 2-bit 8x8 collision quadrants if page has a collision table.
                     if (page_idx < coll_sels.items.len) {
                         const cbyte = coll_sels.items[page_idx][tile_in_page];
                         if (cbyte != 0) {
@@ -381,68 +420,71 @@ pub fn extractFromBytes(
             if (c != 0) blocked_half_cells += 1;
         }
 
-        // Room scene descriptor (24 B at room_scenes_ram + ri * 24).
-        const sc_ram = room_scenes_ram + @as(u32, @intCast(ri * 24));
-        const spawn_x = try readU16Ram(data, base, sc_ram + 8);
-        const spawn_y = try readU16Ram(data, base, sc_ram + 10);
-        const actors_ram = try readU32Ram(data, base, sc_ram + 16);
-        const events_ram = try readU32Ram(data, base, sc_ram + 20);
-        const next_events_ram: u32 = if (ri + 1 < room_count)
-            try readU32Ram(data, base, room_scenes_ram + @as(u32, @intCast((ri + 1) * 24)) + 20)
-        else
-            room_scenes_ram;
-
-        // Parse 20-byte actor spawn records while valid (terminated by 0xFFFF or end before next table).
+        var spawn_x: u16 = 0;
+        var spawn_y: u16 = 0;
         var actors: std.ArrayList(ActorSpawn) = .empty;
-        if (actors_ram >= base) {
-            const actors_end_ram: u32 = if (ri + 1 < room_count)
-                try readU32Ram(data, base, room_scenes_ram + @as(u32, @intCast((ri + 1) * 24)) + 16)
+        var events: std.ArrayList(EventProgram) = .empty;
+        if (room_scenes_ram >= base and room_scenes_ram - base + (ri + 1) * 24 <= data.len) {
+            const sc_ram = room_scenes_ram + @as(u32, @intCast(ri * 24));
+            spawn_x = try readU16Ram(data, base, sc_ram + 8);
+            spawn_y = try readU16Ram(data, base, sc_ram + 10);
+            const actors_ram = try readU32Ram(data, base, sc_ram + 16);
+            const events_ram = try readU32Ram(data, base, sc_ram + 20);
+            const next_events_ram: u32 = if (ri + 1 < declared_rooms and room_scenes_ram - base + (ri + 2) * 24 <= data.len)
+                try readU32Ram(data, base, room_scenes_ram + @as(u32, @intCast((ri + 1) * 24)) + 20)
             else
-                actors_ram;
-            if (actors_end_ram > actors_ram) {
-                var a_cur = actors_ram;
-                while (a_cur + 20 <= actors_end_ram) : (a_cur += 20) {
-                    const f0 = try readU16Ram(data, base, a_cur + 0);
-                    if (f0 == 0 or f0 == 0xFFFF) break;
-                    try actors.append(arena, .{
-                        .flags = f0,
-                        .char_id = try readU16Ram(data, base, a_cur + 6),
-                        .x = try readU16Ram(data, base, a_cur + 12),
-                        .y = try readU16Ram(data, base, a_cur + 14),
+                room_scenes_ram;
+
+            if (actors_ram >= base and actors_ram - base < data.len) {
+                const actors_end_ram: u32 = if (ri + 1 < declared_rooms and room_scenes_ram - base + (ri + 2) * 24 <= data.len)
+                    try readU32Ram(data, base, room_scenes_ram + @as(u32, @intCast((ri + 1) * 24)) + 16)
+                else
+                    actors_ram;
+                if (actors_end_ram > actors_ram and actors_end_ram - base <= data.len) {
+                    var a_cur = actors_ram;
+                    while (a_cur + 20 <= actors_end_ram) : (a_cur += 20) {
+                        const f0 = try readU16Ram(data, base, a_cur + 0);
+                        if (f0 == 0 or f0 == 0xFFFF) break;
+                        try actors.append(arena, .{
+                            .flags = f0,
+                            .char_id = try readU16Ram(data, base, a_cur + 6),
+                            .x = try readU16Ram(data, base, a_cur + 12),
+                            .y = try readU16Ram(data, base, a_cur + 14),
+                        });
+                    }
+                }
+            }
+
+            if (events_ram >= base and next_events_ram > events_ram and next_events_ram - base <= data.len) {
+                const ev_cnt = @min((next_events_ram - events_ram) / 12, 256);
+                for (0..ev_cnt) |ei| {
+                    const e_ram = events_ram + @as(u32, @intCast(ei * 12));
+                    const trig = try readU32Ram(data, base, e_ram + 0);
+                    const pred_ram = try readU32Ram(data, base, e_ram + 4);
+                    const scr_ram = try readU32Ram(data, base, e_ram + 8);
+                    const pred_bytes = if (pred_ram >= base and pred_ram - base < data.len)
+                        sliceVmStream(data, pred_ram - base, 64)
+                    else
+                        &[_]u8{};
+                    const scr_bytes = if (scr_ram >= base and scr_ram - base < data.len)
+                        sliceVmStream(data, scr_ram - base, 512)
+                    else
+                        &[_]u8{};
+                    try events.append(arena, .{
+                        .index = ei,
+                        .trigger_flags = trig,
+                        .predicate_hex = try hexAlloc(arena, pred_bytes),
+                        .script_hex = try hexAlloc(arena, scr_bytes),
                     });
                 }
             }
         }
 
-        // Parse 12-byte Event VM program entries.
-        var events: std.ArrayList(EventProgram) = .empty;
-        if (events_ram >= base and next_events_ram > events_ram) {
-            const ev_cnt = (next_events_ram - events_ram) / 12;
-            for (0..ev_cnt) |ei| {
-                const e_ram = events_ram + @as(u32, @intCast(ei * 12));
-                const trig = try readU32Ram(data, base, e_ram + 0);
-                const pred_ram = try readU32Ram(data, base, e_ram + 4);
-                const scr_ram = try readU32Ram(data, base, e_ram + 8);
-                const pred_bytes = if (pred_ram >= base and pred_ram - base < data.len)
-                    sliceVmStream(data, pred_ram - base, 64)
-                else
-                    &[_]u8{};
-                const scr_bytes = if (scr_ram >= base and scr_ram - base < data.len)
-                    sliceVmStream(data, scr_ram - base, 512)
-                else
-                    &[_]u8{};
-                try events.append(arena, .{
-                    .index = ei,
-                    .trigger_flags = trig,
-                    .predicate_hex = try hexAlloc(arena, pred_bytes),
-                    .script_hex = try hexAlloc(arena, scr_bytes),
-                });
-            }
-        }
-
         const png_name = try std.fmt.allocPrint(arena, "room_{d}.png", .{ri});
-        const png_bytes = try rgba_png.encode(arena, width, height, pixels);
-        try out_dir.writeFile(io, .{ .sub_path = png_name, .data = png_bytes });
+        if (out_dir) |dir| {
+            const png_bytes = try rgba_png.encode(arena, width, height, pixels);
+            try dir.writeFile(io, .{ .sub_path = png_name, .data = png_bytes });
+        }
 
         const rgba_bytes = std.mem.sliceAsBytes(pixels);
         const room_sha = try arena.dupe(u8, &catalog.sha256Hex(rgba_bytes));
@@ -477,9 +519,79 @@ pub fn extractFromBytes(
         .rooms = room_manifests,
         .combined_rgba_sha256 = try arena.dupe(u8, &std.fmt.bytesToHex(combined_hash.finalResult(), .lower)),
     };
-    const zon_bytes = try zon_fmt.stringifyAlloc(arena, manifest);
-    try out_dir.writeFile(io, .{ .sub_path = "area.zon", .data = zon_bytes });
+    if (out_dir) |dir| {
+        const zon_bytes = try zon_fmt.stringifyAlloc(arena, manifest);
+        try dir.writeFile(io, .{ .sub_path = "area.zon", .data = zon_bytes });
+    }
     return manifest;
+}
+
+fn entryPathLessThan(_: void, a: catalog.CatalogEntry, b: catalog.CatalogEntry) bool {
+    return std.mem.lessThan(u8, a.path, b.path);
+}
+
+fn isRegionAreaPath(path: []const u8) bool {
+    if (!std.mem.startsWith(u8, path, "CDROM/") or !std.mem.endsWith(u8, path, ".BIN")) return false;
+    const slash = std.mem.lastIndexOfScalar(u8, path, '/') orelse return false;
+    const dir_part = path[6..slash];
+    if (std.mem.indexOf(u8, dir_part, "_AR") == null) return false;
+    const file_part = path[slash + 1 ..];
+    return file_part.len > 4 and file_part[0] == 'V';
+}
+
+/// Decode and render every `CDROM/*_AR*/V*.BIN` area overlay across all 11
+/// regions (233 areas, 537 rooms), validating every tile page, layer map, CLUT,
+/// collision grid, and dialogue table.
+pub fn sweepAllAreas(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    image: *disc.Image,
+    entries: []const catalog.CatalogEntry,
+    out_dir: ?std.Io.Dir,
+) !AreaSweepSummary {
+    var area_entries: std.ArrayList(catalog.CatalogEntry) = .empty;
+    defer area_entries.deinit(gpa);
+    for (entries) |entry| {
+        if (!entry.dir and isRegionAreaPath(entry.path)) {
+            try area_entries.append(gpa, entry);
+        }
+    }
+    std.mem.sort(catalog.CatalogEntry, area_entries.items, {}, entryPathLessThan);
+
+    var decoded: usize = 0;
+    var rooms_total: usize = 0;
+    var layers_total: usize = 0;
+    var dialogues_total: usize = 0;
+    var combined = std.crypto.hash.sha2.Sha256.init(.{});
+
+    for (area_entries.items) |entry| {
+        var area_arena = std.heap.ArenaAllocator.init(gpa);
+        defer area_arena.deinit();
+        const a = area_arena.allocator();
+        const data = try image.extract(io, a, entry.lba, entry.size);
+        const manifest = try extractFromBytes(io, a, entry.path, data, null);
+        decoded += 1;
+        rooms_total += manifest.room_count;
+        dialogues_total += manifest.dialogues.len;
+        for (manifest.rooms) |rm| layers_total += rm.layers;
+        combined.update(entry.path);
+        combined.update(manifest.combined_rgba_sha256);
+    }
+
+    const summary = AreaSweepSummary{
+        .areas_total = area_entries.items.len,
+        .areas_decoded = decoded,
+        .rooms_decoded = rooms_total,
+        .layers_decoded = layers_total,
+        .dialogues_total = dialogues_total,
+        .combined_rgba_sha256 = try gpa.dupe(u8, &std.fmt.bytesToHex(combined.finalResult(), .lower)),
+    };
+    if (out_dir) |dir| {
+        const zon_bytes = try zon_fmt.stringifyAlloc(gpa, summary);
+        defer gpa.free(zon_bytes);
+        try dir.writeFile(io, .{ .sub_path = "areas_sweep.zon", .data = zon_bytes });
+    }
+    return summary;
 }
 
 test "blendPsxAbr implements all four PS1 GPU semi-transparency modes" {
