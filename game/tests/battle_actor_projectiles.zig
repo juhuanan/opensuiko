@@ -51,8 +51,7 @@ test "actor projectile callbacks acquire target pose wait for result retain miss
 }
 
 test "all seven exported Unite projectile children execute their actual callbacks and teardown" {
-    const Fixture = struct { programs: vm.Packet, animations: host.Resources };
-    const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
+    const parsed = try @import("battle_fixtures.zig").loadUnitesActorsAlloc(a);
     defer parsed.deinit();
     for ([_]struct { member: []const u8, parent: []const u8, end: u16, miss_end: u16 }{
         .{ .member = "kirkis", .parent = "kirkis/unite_11", .end = 18, .miss_end = 48 },
@@ -97,12 +96,9 @@ test "all seven exported Unite projectile children execute their actual callback
 }
 
 test "Cleo and Ted ranged scripts spawn their source projectile and signal contact" {
-    const Fixture = struct { programs: vm.Packet, animations: host.Resources };
-    const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/party_ranged_actor_library.zon"), .{ .ignore_unknown_fields = true });
+    const parsed = try @import("battle_fixtures.zig").loadUnitesActorsAlloc(a);
     defer parsed.deinit();
-    var ranged_programs = parsed.value.programs;
-    ranged_programs.schema = vm.Packet.current_schema;
-    try ranged_programs.validate();
+    try parsed.value.programs.validate();
     try parsed.value.animations.validate();
     for ([_]struct { name: []const u8, attack: []const u8, back: []const u8, born: usize, contact: usize, retired: usize, ready: usize }{
         .{ .name = "cleo", .attack = "ranged/cleo/attack", .back = "ranged/cleo/return", .born = 26, .contact = 40, .retired = 43, .ready = 92 },

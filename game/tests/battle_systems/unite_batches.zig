@@ -139,7 +139,7 @@ test "Elf Unite runs member and arrow programs without flattened tracks for ever
         combat.integration = .{ .host = host };
         for (0..3) |member| {
             try std.testing.expect(combat.partyProfile(member).uniteTrack(3) == null);
-            try std.testing.expect(!combat.canAttackTarget(member, 0));
+            try std.testing.expect(combat.partyProfile(member).motion == null and combat.partyProfile(member).attack.len == 0);
         }
         combat.enterRoundMenu();
         combat.selected_unites[owner] = 3;

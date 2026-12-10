@@ -9,11 +9,9 @@ const field = @import("field");
 const Sounds = @import("battle_counter_fixtures.zig").Sounds;
 
 test "ranged source programs deliver hits and begin dodges before contact" {
-    const Fixture = struct { programs: vm.Packet, animations: host.Resources, bindings: []const counter.RangedAttacker, dodges: []const counter.PartyReaction, critical_camera: counter.RangedCamera };
-    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/party_ranged_actor_library.zon"), .{ .ignore_unknown_fields = true });
+    const parsed = try battle_fixtures.loadCounter("canonical", allocator);
     defer parsed.deinit();
-    const data = parsed.value;
-    const packet = counter.Packet{ .schema = counter.Packet.current_schema, .programs = data.programs, .animations = data.animations, .defenders = &.{}, .enemies = &.{}, .ranged = .{ .attackers = data.bindings, .dodges = data.dodges, .critical_camera = data.critical_camera } };
+    const packet = parsed.value;
     for ([_][]const u8{ "cleo", "ted", "juppo" }) |name| for ([_]struct { kind: counter.Kind, critical: bool }{
         .{ .kind = .ranged_hit, .critical = false },
         .{ .kind = .ranged_miss, .critical = false },
@@ -21,8 +19,8 @@ test "ranged source programs deliver hits and begin dodges before contact" {
     }) |case| {
         const kind = case.kind;
         var actors = [_]host.Actor{
-            try host.Actor.init(data.animations.find(name).?, .{ 120 * 4096, 40 * 4096, 0 }),
-            try host.Actor.init(data.animations.find("crow").?, .{ -128 * 4096, 0, 0 }),
+            try host.Actor.init(packet.animations.find(name).?, .{ 120 * 4096, 40 * 4096, 0 }),
+            try host.Actor.init(packet.animations.find("crow").?, .{ -128 * 4096, 0, 0 }),
         };
         var children: [4]?host.Actor = @splat(null);
         var sounds = Sounds{};

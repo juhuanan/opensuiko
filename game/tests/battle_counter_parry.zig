@@ -122,7 +122,7 @@ test "Parry source programs complete for all 58 melee attackers through the shar
         }
         cases += 1;
     };
-    try std.testing.expectEqual(@as(usize, 58), cases);
+    try std.testing.expectEqual(packet.parries.?.defenders.len * packet.parries.?.attackers.len, cases);
 }
 
 test "Parry live party hurt protection KO Buddha and Double-Beat preserve source ownership and rollback" {
@@ -212,6 +212,7 @@ test "Parry live party hurt protection KO Buddha and Double-Beat preserve source
                 return err;
             };
             for (combat.unite_vm.counter_actions) |maybe| if (maybe) |playback| {
+                if (playback.kind.melee() and playback.attacker == 0) saw_followup_origin = true;
                 if (playback.kind != .parry) continue;
                 if (playback.contact_at) |at| if (last_contact == null or last_contact.? != at) {
                     last_contact = at;

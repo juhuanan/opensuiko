@@ -16,26 +16,8 @@ const clips = [_]host.Clip{ .{ .id = 0, .advances = true, .loop = true, .frames 
 
 pub const resource = host.Resource{ .id = "actor", .pose_count = 2, .clips = &clips };
 
-const PhysicalFixture = struct {
-    schema: []const u8,
-    programs: vm.Packet,
-    animations: host.Resources,
-    techniques: []const struct { id: []const u8, members: []const []const u8, owner_program: []const u8, recipient_program: []const u8 },
-};
-
-pub fn physicalFixture() !@import("zon_load").Parsed(PhysicalFixture) {
-    const State = struct {
-        var cached: ?@import("zon_load").Parsed(PhysicalFixture) = null;
-    };
-    if (State.cached == null) {
-        const bytes = @embedFile("fixtures/physical_actor_library.zon");
-        var parsed = try @import("zon_load").document.parse(PhysicalFixture, std.heap.page_allocator, bytes, .{ .ignore_unknown_fields = true });
-        parsed.value.programs.schema = vm.Packet.current_schema;
-        State.cached = parsed;
-    }
-    const arena = try a.create(std.heap.ArenaAllocator);
-    arena.* = .init(a);
-    return .{ .arena = arena, .value = State.cached.?.value };
+pub fn physicalFixture() !@import("zon_load").Parsed(@import("battle").physical.Packet) {
+    return @import("battle_fixtures.zig").loadPhysical("canonical", a);
 }
 
 pub const Observer = struct {

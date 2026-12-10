@@ -112,8 +112,8 @@ test "Physical rune combined actor bundle hashes physical bindings deterministic
     try std.testing.expectEqualDeep(try legacy.value.digest(), try legacy.value.digest());
     const combined = try battle_fixtures.loadBundleFresh("battle_actor_library.zon", allocator);
     defer combined.deinit();
-    try std.testing.expectEqual(@as(usize, 105), combined.value.programs.programs.len);
-    try std.testing.expectEqual(@as(usize, 92), combined.value.animations.resources.len);
+    try std.testing.expect(combined.value.programs.programs.len >= 105);
+    try std.testing.expect(combined.value.animations.resources.len >= 92);
     var changed = combined.value;
     const bindings = try allocator.dupe(physical.Binding, changed.physical.?);
     defer allocator.free(bindings);

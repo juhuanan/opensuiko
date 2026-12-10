@@ -30,12 +30,9 @@ const RecoveryBridge = struct {
 };
 
 test "exported actor recovery programs use party Turtle gates draws and retained round boundaries" {
-    const Fixture = struct { programs: vm.Packet, animations: host.Resources };
-    const scripts = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
+    const scripts = try @import("battle_fixtures.zig").loadUnitesActorsAlloc(a);
     defer scripts.deinit();
-    var status_programs = scripts.value.programs;
-    status_programs.schema = vm.Packet.current_schema;
-    try status_programs.validate();
+    try scripts.value.programs.validate();
     const content = try @import("battle_fixtures.zig").loadBattle("journey_battle.zon", a);
     defer content.deinit();
     const items = try Field.items.load(a, Field.items.zon);

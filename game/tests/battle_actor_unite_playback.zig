@@ -7,65 +7,62 @@ const support = @import("battle_actor_fixtures.zig");
 const Observer = support.Observer;
 
 test "nine exported Unite child bindings spawn with their original animation owner and home" {
-    const Fixture = struct { programs: vm.Packet, animations: host.Resources };
-    const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
+    const parsed = try @import("battle_fixtures.zig").loadUnitesActorsAlloc(a);
     defer parsed.deinit();
-    var unite_programs = parsed.value.programs;
-    unite_programs.schema = vm.Packet.current_schema;
-    try unite_programs.validate();
+    try parsed.value.programs.validate();
     try parsed.value.animations.validate();
     var checked: usize = 0;
-    for (parsed.value.programs.programs) |program| for (program.instructions) |instruction| {
-        if (instruction != .command or instruction.command != .child) continue;
-        const child = instruction.command.child;
-        const separator = std.mem.indexOfScalar(u8, program.id, '/').?;
-        const source_resource = parsed.value.animations.find(program.id[0..separator]).?;
-        var actors = [_]host.Actor{ try host.Actor.init(source_resource, .{ 0, 0, 0 }), try host.Actor.init(source_resource, .{ 100 * 4096, 20 * 4096, -30 * 4096 }) };
-        var pool = [_]?host.Actor{ null, null };
-        var observer = Observer{};
-        var runtime = host.Runtime{ .actors = &actors, .auxiliary = &pool, .library = .{ .programs = parsed.value.programs, .resources = parsed.value.animations }, .external = .{ .context = &observer, .command = Observer.command, .previous_screen_position = Observer.previousScreen } };
-        try runtime.dispatch(0, 1, program);
-        var parent_position = actors[0].position_q12;
-        for (0..500) |_| {
-            if (pool[1] != null) break;
-            parent_position = actors[0].position_q12;
-            try runtime.stepActor(0);
+    for (parsed.value.programs.programs) |program| {
+        if (std.mem.indexOf(u8, program.id, "/unite_") == null) continue;
+        for (program.instructions) |instruction| {
+            if (instruction != .command or instruction.command != .child) continue;
+            const child = instruction.command.child;
+            const separator = std.mem.indexOfScalar(u8, program.id, '/').?;
+            const source_resource = parsed.value.animations.find(program.id[0..separator]).?;
+            var actors = [_]host.Actor{ try host.Actor.init(source_resource, .{ 0, 0, 0 }), try host.Actor.init(source_resource, .{ 100 * 4096, 20 * 4096, -30 * 4096 }) };
+            var pool = [_]?host.Actor{ null, null };
+            var observer = Observer{};
+            var runtime = host.Runtime{ .actors = &actors, .auxiliary = &pool, .library = .{ .programs = parsed.value.programs, .resources = parsed.value.animations }, .external = .{ .context = &observer, .command = Observer.command, .previous_screen_position = Observer.previousScreen } };
+            try runtime.dispatch(0, 1, program);
+            var parent_position = actors[0].position_q12;
+            for (0..500) |_| {
+                if (pool[1] != null) break;
+                parent_position = actors[0].position_q12;
+                try runtime.stepActor(0);
+            }
+            const spawned = pool[1] orelse return error.ChildDidNotSpawn;
+            try std.testing.expect(pool[0] == null);
+            try std.testing.expectEqual(@as(?u16, 0), spawned.owner);
+            try std.testing.expectEqual(child.animation, spawned.animation);
+            try std.testing.expectEqualStrings(child.resource, spawned.resource.?.id);
+            try std.testing.expectEqual(if (child.home == .parent_owner) actors[1].position_q12 else spawned.position_q12, spawned.home_q12);
+            for (0..3) |axis| try std.testing.expectEqual(parent_position[axis] + @as(i32, child.offset[axis]) * 4096, spawned.position_q12[axis]);
+            // Child sound and mailbox entry execute during spawn; its effect callback waits for polling.
+            if (std.mem.eql(u8, child.resource, "shared_impacts")) {
+                try std.testing.expect(!spawned.has_draw_record);
+                try std.testing.expectEqual(actors[0].currentFrame().attachment, [2]i16{ spawned.screen_offset[0], spawned.screen_offset[1] });
+                try std.testing.expect(spawned.machine.?.instructions[spawned.machine.?.pc] == .wait);
+                var duration: usize = 0;
+                for (spawned.resource.?.find(child.animation).?.frames) |frame| duration += frame.updates;
+                try std.testing.expectEqual(@as(usize, 19), duration);
+                for (0..duration) |_| try runtime.stepActor(3);
+                try std.testing.expect(!pool[1].?.visible);
+                try runtime.stepActor(3);
+                try std.testing.expect(pool[1] == null);
+            } else {
+                try std.testing.expect(spawned.machine.?.resuming_command);
+                try std.testing.expectEqual(@as(i16, 0), spawned.shared_value);
+            }
+            checked += 1;
         }
-        const spawned = pool[1] orelse return error.ChildDidNotSpawn;
-        try std.testing.expect(pool[0] == null);
-        try std.testing.expectEqual(@as(?u16, 0), spawned.owner);
-        try std.testing.expectEqual(child.animation, spawned.animation);
-        try std.testing.expectEqualStrings(child.resource, spawned.resource.?.id);
-        try std.testing.expectEqual(if (child.home == .parent_owner) actors[1].position_q12 else spawned.position_q12, spawned.home_q12);
-        for (0..3) |axis| try std.testing.expectEqual(parent_position[axis] + @as(i32, child.offset[axis]) * 4096, spawned.position_q12[axis]);
-        // Child sound and mailbox entry execute during spawn; its effect callback waits for polling.
-        if (std.mem.eql(u8, child.resource, "shared_impacts")) {
-            try std.testing.expect(!spawned.has_draw_record);
-            try std.testing.expectEqual(actors[0].currentFrame().attachment, [2]i16{ spawned.screen_offset[0], spawned.screen_offset[1] });
-            try std.testing.expect(spawned.machine.?.instructions[spawned.machine.?.pc] == .wait);
-            var duration: usize = 0;
-            for (spawned.resource.?.find(child.animation).?.frames) |frame| duration += frame.updates;
-            try std.testing.expectEqual(@as(usize, 19), duration);
-            for (0..duration) |_| try runtime.stepActor(3);
-            try std.testing.expect(!pool[1].?.visible);
-            try runtime.stepActor(3);
-            try std.testing.expect(pool[1] == null);
-        } else {
-            try std.testing.expect(spawned.machine.?.resuming_command);
-            try std.testing.expectEqual(@as(i16, 0), spawned.shared_value);
-        }
-        checked += 1;
-    };
+    }
     try std.testing.expectEqual(@as(usize, 9), checked);
 }
 
 test "exported Lepant palette cycle follows four-update phases and restores on mailbox stop" {
-    const Fixture = struct { programs: vm.Packet, animations: host.Resources };
-    const parsed = try @import("zon_load").document.parse(Fixture, a, @embedFile("fixtures/unite_actor_vm.zon"), .{});
+    const parsed = try @import("battle_fixtures.zig").loadUnitesActorsAlloc(a);
     defer parsed.deinit();
-    var unite_programs = parsed.value.programs;
-    unite_programs.schema = vm.Packet.current_schema;
-    try unite_programs.validate();
+    try parsed.value.programs.validate();
     try parsed.value.animations.validate();
     const actor_resource = parsed.value.animations.find("lepant").?;
     var actors = [_]host.Actor{ try host.Actor.init(actor_resource, .{ 0, 0, 0 }), try host.Actor.init(actor_resource, .{ 100 * 4096, 20 * 4096, -30 * 4096 }) };

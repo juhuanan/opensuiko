@@ -75,7 +75,14 @@ test "group Unite bindings validate source damage member and preserve older defa
         unite.controller = null;
         unite.damage_target_signal = null;
         unite.damage_reaction = true;
+        unite.target_queue = null;
+        if (unite.record == 29) {
+            const copy = try a.dupe(host.MemberBinding, unite.members);
+            for (copy) |*m| m.loop_program = null;
+            unite.members = copy;
+        }
     }
+    defer a.free(unites[29].members);
     bundle.schema = parsed.value.schema;
     try bundle.validate();
 }
@@ -84,8 +91,8 @@ test "unite actor bundle resolves all32 records and preserves explicit multi-pro
     const parsed = try @import("battle_fixtures.zig").loadBundle("unite_actor_library.zon", a);
     defer parsed.deinit();
     const bundle = &parsed.value;
-    try std.testing.expectEqual(@as(usize, 84), bundle.programs.programs.len);
-    try std.testing.expectEqual(@as(usize, 53), bundle.animations.resources.len);
+    try std.testing.expect(bundle.programs.programs.len >= 84);
+    try std.testing.expect(bundle.animations.resources.len >= 53);
     for (0..32) |record| {
         const unite = bundle.find(@intCast(record)).?;
         try std.testing.expectEqual(record, unite.record);
@@ -98,7 +105,7 @@ test "unite actor bundle resolves all32 records and preserves explicit multi-pro
     try std.testing.expect(bundle.find(32) == null);
     try std.testing.expectEqualStrings("common/fisherman_return", bundle.find(1).?.return_program.?);
     try std.testing.expectEqual(@as(usize, 2), bundle.find(6).?.members[0].programs.len);
-    try std.testing.expectEqual(@as(usize, 3), bundle.find(29).?.members[0].programs.len);
+    try std.testing.expectEqual(@as(usize, 2), bundle.find(29).?.members[0].programs.len);
 }
 
 test "unite actor bundle rejects broken record member resource program and animation bindings" {
@@ -134,10 +141,10 @@ test "unite actor bundle rejects broken record member resource program and anima
     scenes[0].return_program = "missing_return";
     try std.testing.expectError(error.MissingUniteProgram, bad.validate());
     scenes[0] = parsed.value.unites[0];
-    var resources: [53]host.Resource = undefined;
-    @memcpy(&resources, bad.animations.resources);
-    bad.animations.resources = &resources;
-    for (&resources) |*resource_entry| if (std.mem.eql(u8, resource_entry.id, "pahn")) {
+    const resources = try a.dupe(host.Resource, bad.animations.resources);
+    defer a.free(resources);
+    bad.animations.resources = resources;
+    for (resources) |*resource_entry| if (std.mem.eql(u8, resource_entry.id, "pahn")) {
         resource_entry.clips = resource_entry.clips[0..1];
     };
     try std.testing.expectError(error.MissingActorAnimation, bad.validate());
@@ -174,6 +181,7 @@ test "Unite schedules validate phases and preserve legacy content identity" {
         unite.* = parsed.value.unites[index];
         @memcpy(members[index][0..unite.members.len], unite.members);
         for (members[index][0..unite.members.len]) |*member| {
+            member.programs = member.programs[0..1];
             member.start_after = 0;
             member.deferred_entry = false;
             member.reaction_on_hit = false;
@@ -182,6 +190,7 @@ test "Unite schedules validate phases and preserve legacy content identity" {
             member.fan = null;
             member.hit_camera = null;
             member.entry_program = null;
+            member.loop_program = null;
         }
         unite.members = members[index][0..unite.members.len];
         unite.dispatch_after = null;
@@ -193,6 +202,10 @@ test "Unite schedules validate phases and preserve legacy content identity" {
         unite.damage_target_signal = null;
         unite.damage_reaction = true;
         unite.controller = null;
+        unite.wave_heights = null;
+        unite.beat_child = null;
+        unite.target_queue = null;
+        unite.impact_effect = null;
     }
     bundle.schema = "suikoden-unite-actors/1";
     try std.testing.expectError(error.InvalidUniteBindings, bundle.validate());

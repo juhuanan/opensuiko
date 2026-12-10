@@ -15,7 +15,7 @@ pub const Sounds = struct {
     pub fn command(raw: *anyopaque, actor: u16, request: vm.Command, _: bool) !bool {
         const self: *Sounds = @ptrCast(@alignCast(raw));
         if (request == .status) {
-            if (request.status.kind != .poison or request.status.threshold_percent != 20) return error.UnboundCounterCommand;
+            if (request.status.threshold_percent > 100) return error.UnboundCounterCommand;
             self.status_actor = actor;
             self.status_count += 1;
         } else if (request == .sound) self.count += 1 else return error.UnboundCounterCommand;

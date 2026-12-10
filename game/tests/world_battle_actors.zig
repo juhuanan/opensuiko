@@ -197,7 +197,7 @@ test "C actor world transactions run source melee cover Parry and counters throu
                 .ordered => return error.UnexpectedCommanderOrder,
                 .projectile => return error.UnexpectedRabbitProjectile,
             };
-            if (combat.phase != .resolving) break;
+            if (combat.phase != .resolving and !combat.unite_vm.hasActors()) break;
         }
         try std.testing.expectEqualDeep(initial_charges, combat.progress.party.at(0).rune_charges);
         try std.testing.expect(contact_rollback);
@@ -315,8 +315,8 @@ test "C actor world transactions retain source archers mages and Strong Arm thro
     defer data.deinit();
     const actors = try @import("battle_fixtures.zig").loadBundle("cover_actor_library.zon", allocator);
     defer actors.deinit();
-    const legacy = try @import("battle_fixtures.zig").loadBundle("enemy_magic_actor_library.zon", allocator);
-    defer legacy.deinit();
+    var legacy = actors.value;
+    legacy.enemy_magic = null;
     const spells = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer spells.deinit();
     const values = try allocator.alloc(u15, 16384);
@@ -341,7 +341,7 @@ test "C actor world transactions retain source archers mages and Strong Arm thro
         defer adapter.deinit(allocator);
         var receipt: u64 = 0;
         if (encounter == 3 or encounter == 7) {
-            combat.unite_actors = &legacy.value;
+            combat.unite_actors = &legacy;
             const before = combat;
             try std.testing.expectError(error.MissingWorldActorLibrary, adapter.beginTransactional(&session, &combat, data.value, draws, receipt));
             try std.testing.expectEqualDeep(before, combat);
