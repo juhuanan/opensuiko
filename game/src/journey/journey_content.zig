@@ -376,7 +376,7 @@ pub const Bundle = struct {
         const journey_file = try readArtifact(content_allocator, io, directory, "journey", journey.Data.max_file_size, diagnostic, format);
         const data = journey.load(content_allocator, journey_file.bytes, package.value, combat.value) catch |err| return diagnostic.record(journey_file.path, err);
         if (format == .native_only and !std.mem.eql(u8, data.value.battle, combat_file.path)) return diagnostic.record(journey_file.path, error.InvalidJourney);
-        const full_campaign = data.value.encounters.len == 0;
+        const full_campaign = !data.value.isSuikoden2() and data.value.encounters.len == 0;
         const region_path = audio_route.RegionBgmContent.manifest_path;
         const region_bytes = readAudioManifest(format, directory, io, content_allocator, region_path, audio_route.RegionBgmContent.max_bytes) catch |err| switch (err) {
             error.FileNotFound => null,

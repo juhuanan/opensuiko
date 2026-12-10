@@ -107,11 +107,11 @@ test "multi-game seams: per-game canonical digest, special battles, 7th stat, 3 
     try std.testing.expect(!s2_data.isSpecialBattleId("duel:pahn_teo"));
 }
 
-test "OpenSuiko field runtime loads and simulates an S2 suikoden-room/11 vertical slice" {
+test "OpenSuiko field runtime loads and simulates an S2 suikoden-room/18 vertical slice" {
     const allocator = std.testing.allocator;
     const room_zon =
         \\.{
-        \\    .schema = "suikoden-room/11",
+        \\    .schema = "suikoden-room/18",
         \\    .atlas = "atlas.png",
         \\    .cell_size = 8,
         \\    .start_room = "va01_room_1",

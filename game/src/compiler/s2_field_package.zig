@@ -82,7 +82,7 @@ const Room = struct {
     scenery_atlas: []const u8,
 };
 const FieldPackageZon = struct {
-    schema: []const u8 = "suikoden-room/11",
+    schema: []const u8 = "suikoden-room/18",
     atlas: []const u8 = "atlas.png",
     currency_label: []const u8 = "Potch",
     cell_size: u8 = 8,
@@ -194,7 +194,7 @@ const BattleCamera = struct {
     center_y: f32,
 };
 const BattleTrialZon = struct {
-    schema: []const u8 = "suikoden-battle-trial/2",
+    schema: []const u8 = "suikoden-battle-trial/46",
     atlas: []const u8 = "actors.png",
     background: []const u8 = "floor.png",
     party: []const BattleProfile,
