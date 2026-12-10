@@ -7,6 +7,7 @@ const disc = @import("disc.zig");
 const s2_area = @import("s2_area.zig");
 const s2_audio = @import("s2_audio.zig");
 const s2_campaign_compiler = @import("s2_campaign_compiler.zig");
+const s2_campaign_export = @import("s2_campaign_export.zig");
 const s2_duels = @import("s2_duels.zig");
 const s2_event_vm = @import("s2_event_vm.zig");
 const s2_field_package = @import("s2_field_package.zig");
@@ -85,6 +86,18 @@ pub fn main(init: std.process.Init) !void {
         if (args.len < 4) return usage();
         return cmdExportVa01Package(init, arena, args[2], args[3]);
     }
+    if (std.mem.eql(u8, args[1], "export-s2-campaign")) {
+        if (args.len < 4) return usage();
+        var scope_raw: []const u8 = "chapter1";
+        var i: usize = 4;
+        while (i < args.len) : (i += 1) {
+            if (std.mem.eql(u8, args[i], "--scope") and i + 1 < args.len) {
+                scope_raw = args[i + 1];
+                i += 1;
+            }
+        }
+        return cmdExportS2Campaign(init, arena, args[2], args[3], scope_raw);
+    }
     if (std.mem.eql(u8, args[1], "extract-all")) {
         if (args.len < 4) return usage();
         return cmdExtractAll(init, arena, args[2], args[3]);
@@ -108,6 +121,7 @@ fn usage() !void {
         \\  extract-kdt2 <disc.bin|iso> <out_dir>
         \\  extract-va01-bundle <disc.bin|iso> <out_dir>
         \\  export-va01-package <disc.bin|iso> <out_dir>
+        \\  export-s2-campaign <disc.bin|iso> <out_dir> [--scope opening|chapter1|all|<areas>]
         \\  extract-all <disc.bin|iso> <out_dir>
         \\
     , .{});
@@ -372,6 +386,26 @@ fn cmdExportVa01Package(init: std.process.Init, arena: std.mem.Allocator, disc_p
     var out_dir = try openCandidateDir(ctx.io, arena, out_path);
     defer out_dir.close(ctx.io);
     const summary = try s2_field_package.exportVa01FieldPackage(ctx.io, arena, &image, entries, id, out_dir);
+    try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
+}
+
+fn cmdExportS2Campaign(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_path: []const u8,
+    scope_raw: []const u8,
+) !void {
+    const ctx = compilerContext(init, arena);
+    var image = try disc.resolve(ctx, disc_path);
+    defer image.close(ctx.io);
+    const entries = try catalog.readCatalog(ctx.io, arena, &image);
+    const id = try s2_release.identify(ctx.io, arena, &image, entries);
+    const scope = try s2_campaign_export.parseScope(arena, scope_raw);
+
+    var out_dir = try openCandidateDir(ctx.io, arena, out_path);
+    defer out_dir.close(ctx.io);
+    const summary = try s2_campaign_export.exportCampaignPackage(ctx.io, init.gpa, arena, &image, entries, id, scope, scope_raw, out_dir);
     try writeStdout(ctx.io, try zon.stringifyAlloc(arena, summary));
 }
 

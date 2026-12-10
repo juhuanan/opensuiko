@@ -200,6 +200,7 @@ pub const State = struct {
     room_battles: ?*field_events.BattleRooms = null,
     field_event: ?ActiveFieldEvent = null,
     s2_vm: ?s2_event_runtime.State = null,
+    s2_bgm_override: ?u16 = null,
     dice_host: ?*dice.games.Host = null,
     dice_model: ?*const dice.visual.Packet = null,
     dice_game: ?dice.Active = null,

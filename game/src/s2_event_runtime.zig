@@ -23,7 +23,7 @@ const validation = @import("validation");
 const zon_load = @import("zon_load");
 
 pub const schema_id = "suikoden2-events/1";
-pub const max_bytes = 32 * 1024 * 1024;
+pub const max_bytes = 64 * 1024 * 1024;
 pub const max_fibers: usize = 35;
 pub const max_actors: usize = 64;
 
@@ -79,7 +79,7 @@ pub const Packet = struct {
 
     pub fn validate(self: Packet) !void {
         if (!std.mem.eql(u8, self.schema, schema_id)) return error.UnsupportedS2EventsSchema;
-        if (self.rooms.len == 0 or self.rooms.len > 1024) return error.InvalidS2Events;
+        if (self.rooms.len == 0 or self.rooms.len > 2048) return error.InvalidS2Events;
         for (self.rooms) |room| {
             if (!validation.isPrintableUtf8(room.room_id, 64)) return error.InvalidS2Events;
             if (!validation.isPrintableUtf8(room.area_id, 32)) return error.InvalidS2Events;
@@ -221,6 +221,28 @@ pub const WarpRequest = struct {
     facing: ?field.Direction = null,
 };
 
+pub const ServiceKind = enum {
+    inn,
+    item_shop,
+    armor_shop,
+    blacksmith,
+    rune_master,
+    appraisal,
+    warehouse,
+    save_point,
+};
+
+pub const ServiceRequest = struct {
+    kind: ServiceKind,
+    id: u16 = 0,
+    price_per_member: u16 = 0,
+};
+
+pub const PartyChangeRequest = struct {
+    char_id: u16,
+    join: bool = true,
+};
+
 pub const Fiber = struct {
     active: bool = false,
     event_index: u16 = 0,
@@ -326,6 +348,8 @@ pub const State = struct {
     pending_bgm: ?u16 = null,
     pending_battle: ?u16 = null,
     pending_party_join: ?u16 = null,
+    pending_party_change: ?PartyChangeRequest = null,
+    pending_service: ?ServiceRequest = null,
 
     pub fn init(packet: *const Packet) State {
         return .{ .packet = packet };
@@ -341,6 +365,11 @@ pub const State = struct {
         self.active_dialogue = null;
         self.active_choice = null;
         self.pending_warp = null;
+        self.pending_bgm = null;
+        self.pending_battle = null;
+        self.pending_party_join = null;
+        self.pending_party_change = null;
+        self.pending_service = null;
         self.fibers = @splat(.{});
         self.actors = @splat(.{});
         self.current_room = self.packet.findRoom(room_id);
@@ -444,6 +473,18 @@ pub const State = struct {
         const p = self.pending_party_join;
         self.pending_party_join = null;
         return p;
+    }
+
+    pub fn takePartyChange(self: *State) ?PartyChangeRequest {
+        const p = self.pending_party_change;
+        self.pending_party_change = null;
+        return p;
+    }
+
+    pub fn takeService(self: *State) ?ServiceRequest {
+        const s = self.pending_service;
+        self.pending_service = null;
+        return s;
     }
 
     fn evalPredicate(self: *const State, room: *const RoomEvents, pred: []const u8, input: TickInput, out_talker: *u8) bool {
@@ -594,7 +635,7 @@ pub const State = struct {
             while (safety < 256) : (safety += 1) {
                 var f = &self.fibers[fi];
                 if (!f.active or (f.trigger_mask & mask) == 0) break;
-                if (self.active_dialogue != null or self.active_choice != null or self.pending_warp != null) return;
+                if (self.active_dialogue != null or self.active_choice != null or self.pending_warp != null or self.pending_battle != null or self.pending_service != null) return;
                 if (f.wait_ticks > 0) {
                     f.wait_ticks -= 1;
                     break;
@@ -889,6 +930,14 @@ pub const State = struct {
                     }
                 }
             },
+            0x2A => { // Scripted battle transition (`SLUS_009.58 @ 0x8009F4D8`: battle_id, region, area, scene)
+                const battle_id = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                _ = readByte(f) orelse return false;
+                self.pending_battle = battle_id;
+                return false;
+            },
             0x2C, 0x2D => {}, // Camera follow lock/unlock
             0x2E => f.fast_mode = true,
             0x2F => f.fast_mode = false,
@@ -918,6 +967,42 @@ pub const State = struct {
             },
             0x39 => self.controls_locked = true,
             0x3A => self.controls_locked = false,
+            0x3E => { // Party join / leave (`SLUS_009.58 @ 0x800A1B50`: mode=0 join / mode!=0 leave, char_id)
+                const mode = readByte(f) orelse return false;
+                const char_id = readByte(f) orelse return false;
+                const joining = mode == 0;
+                self.pending_party_change = .{ .char_id = char_id, .join = joining };
+                if (joining) {
+                    self.pending_party_join = char_id;
+                    const byte_idx: usize = char_id >> 3;
+                    const bit: u3 = @truncate(char_id & 7);
+                    if (byte_idx < self.recruit_flags.len) self.recruit_flags[byte_idx] |= (@as(u8, 1) << bit);
+                }
+            },
+            0x42 => { // Inn rest / full party heal (`SLUS_009.58 @ 0x800A1C4C`: 0 operands, 60-tick rest)
+                self.pending_service = .{ .kind = .inn, .id = 0, .price_per_member = 0 };
+                return false;
+            },
+            0x4B => { // Forced party formation (`SLUS_009.58 @ 0x800A15D8`: count, count x char_id)
+                const count = readByte(f) orelse return false;
+                var first_member: ?u8 = null;
+                for (0..count) |_| {
+                    const cid = readByte(f) orelse return false;
+                    if (first_member == null and cid != 0 and cid != 1) first_member = cid;
+                }
+                if (first_member) |cid| {
+                    self.pending_party_join = cid;
+                    self.pending_party_change = .{ .char_id = cid, .join = true };
+                }
+            },
+            0x53 => { // Scripted encounter trigger (`SLUS_009.58 @ 0x8009F75C`: mode, battle_id)
+                const mode = readByte(f) orelse return false;
+                const battle_id = readByte(f) orelse return false;
+                if (mode == 1 and battle_id != 0xF0) {
+                    self.pending_battle = battle_id;
+                    return false;
+                }
+            },
             0x44 => { // Set actor tint/color (slot, mode, r, g, b)
                 _ = readByte(f) orelse return false;
                 _ = readByte(f) orelse return false;
@@ -971,10 +1056,14 @@ pub const State = struct {
                 const mask = readByte(f) orelse return false;
                 self.temp_flags[idx] &= ~mask;
             },
-            0x65 => { // Screen/BGM control (`cmd`, `id`)
+            0x65 => { // Screen/BGM control (`SLUS_009.58 @ 0x800A1DB4`: cmd, id)
                 const cmd = readByte(f) orelse return false;
                 const id = readByte(f) orelse return false;
-                if (cmd == 0) self.pending_bgm = id;
+                if (cmd == 0) {
+                    self.pending_bgm = id;
+                } else if (cmd == 2) {
+                    self.pending_bgm = 0;
+                }
             },
             0x68 => { // Actor layer/priority (3 bytes: mode, slot, val)
                 _ = readByte(f) orelse return false;
@@ -1095,4 +1184,38 @@ test "S2 Event VM executes real VA01 tent doorway warp, story flags, actor place
     try std.testing.expectEqualStrings("va01_room_1", warp.room_id);
     try std.testing.expectEqual(@as(i32, 152), warp.x);
     try std.testing.expectEqual(@as(i32, 232), warp.y);
+}
+
+test "S2 Event VM queues typed host hooks for battle, party join, inn service, and BGM" {
+    const packet = Packet{
+        .schema = schema_id,
+        .rooms = &.{.{
+            .room_id = "va01_room_0",
+            .area_id = "VA01",
+            .region = 0,
+            .area = 0,
+            .scene_index = 0,
+            .actors = &.{},
+            .events = &.{
+                // fast_mode ON -> BGM 0x05 -> party join char 80 (0x50) -> inn rest (0x42) -> battle 0x03 (0x53 01 03)
+                .{ .trigger_mask = 0x01, .predicate_hex = "00ff", .script_hex = "2e6500053e005042530103fffe" },
+            },
+        }},
+    };
+    try packet.validate();
+
+    var vm = State.init(&packet);
+    vm.enterRoom("va01_room_0");
+
+    // Tick 1 executes fast_mode, BGM 5, party join 80, then yields at inn rest (0x42).
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 1 });
+    try std.testing.expectEqual(@as(?u16, 5), vm.takeBgm());
+    try std.testing.expectEqual(@as(?u16, 80), vm.takePartyJoin());
+    const svc = vm.takeService().?;
+    try std.testing.expectEqual(ServiceKind.inn, svc.kind);
+    try std.testing.expect(vm.takeBattle() == null);
+
+    // Tick 2 resumes after service cleared and yields at scripted battle 3 (0x53 01 03).
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 2 });
+    try std.testing.expectEqual(@as(?u16, 3), vm.takeBattle());
 }

@@ -34,24 +34,25 @@ const s2_kdt2 = @import("s2_kdt2.zig");
 const s2_play = @import("s2_play.zig");
 const s2_release = @import("s2_release.zig");
 const s2_tables = @import("s2_tables.zig");
+const s2_world = @import("s2_world.zig");
 const zon_fmt = @import("zon_fmt.zig");
 
 const Pixel = rgba_png.Pixel;
 
-const Direction = enum { down, up, left, right };
-const Point = struct { x: i32, y: i32 };
-const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
-const Frame = struct { rect: Rect, anchor_x: i32, anchor_y: i32, ticks: u16 };
-const Clip = struct { direction: Direction, idle_frame: usize, frames: []const Frame };
-const DrawFrame = struct { rect: Rect, x: i32, y: i32, ticks: u16 };
-const Draw = struct {
+pub const Direction = enum { down, up, left, right };
+pub const Point = struct { x: i32, y: i32 };
+pub const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
+pub const Frame = struct { rect: Rect, anchor_x: i32, anchor_y: i32, ticks: u16 };
+pub const Clip = struct { direction: Direction, idle_frame: usize, frames: []const Frame };
+pub const DrawFrame = struct { rect: Rect, x: i32, y: i32, ticks: u16 };
+pub const Draw = struct {
     rect: Rect,
     x: i32,
     y: i32,
     depth: i32,
     frames: []const DrawFrame = &.{},
 };
-const Npc = struct {
+pub const Npc = struct {
     id: []const u8,
     name: []const u8,
     x: i32,
@@ -60,7 +61,7 @@ const Npc = struct {
     sprite: ?Frame = null,
     portrait: ?Rect = null,
 };
-const Exit = struct {
+pub const Exit = struct {
     x: i32,
     y: i32,
     w: i32,
@@ -69,8 +70,9 @@ const Exit = struct {
     spawn_x: i32,
     spawn_y: i32,
     arrival_facing: ?Direction = null,
+    source_arrival: bool = false,
 };
-const Room = struct {
+pub const Room = struct {
     id: []const u8,
     title: []const u8,
     width: i32,
@@ -81,7 +83,7 @@ const Room = struct {
     exits: []const Exit,
     scenery_atlas: []const u8,
 };
-const FieldPackageZon = struct {
+pub const FieldPackageZon = struct {
     schema: []const u8 = "suikoden-room/18",
     atlas: []const u8 = "atlas.png",
     currency_label: []const u8 = "Potch",
@@ -285,17 +287,17 @@ const S2EventsPacketZon = struct {
     rooms: []const S2EventsRoomZon,
 };
 
-const s2_war_ids = [_][]const u8{
+pub const s2_war_ids = [_][]const u8{
     "war_01", "war_02", "war_03", "war_04",
     "war_05", "war_06", "war_07", "war_08",
     "war_09", "war_10", "war_11", "war_12",
     "war_13", "war_14", "war_15", "war_16",
 };
-const s2_duel_ids = [_][]const u8{
+pub const s2_duel_ids = [_][]const u8{
     "idat_00", "idat_01", "idat_02", "idat_03",
     "idat_04", "idat_05", "idat_06",
 };
-const s2_ending_ids = [_][]const u8{"main"};
+pub const s2_ending_ids = [_][]const u8{"main"};
 
 pub const ExportSummary = struct {
     schema: []const u8 = "suikoden2-va01-field-package/4",
@@ -312,7 +314,7 @@ pub const ExportSummary = struct {
     atlas_sha256: []const u8,
 };
 
-fn blit(dst: []Pixel, dst_w: u32, dst_h: u32, src: []const Pixel, src_w: u32, src_h: u32, ox: u32, oy: u32) void {
+pub fn blit(dst: []Pixel, dst_w: u32, dst_h: u32, src: []const Pixel, src_w: u32, src_h: u32, ox: u32, oy: u32) void {
     for (0..src_h) |y| {
         const dy = oy + @as(u32, @intCast(y));
         if (dy >= dst_h) continue;
@@ -325,7 +327,7 @@ fn blit(dst: []Pixel, dst_w: u32, dst_h: u32, src: []const Pixel, src_w: u32, sr
     }
 }
 
-fn findFirstNonEmptyPiece(sec: *const s2_play.Section) usize {
+pub fn findFirstNonEmptyPiece(sec: *const s2_play.Section) usize {
     for (sec.pieces, 0..) |piece, idx| {
         if (piece.subpieces.len > 0) return idx;
     }
@@ -370,7 +372,7 @@ pub fn cleanDialoguePages(
     return pages.toOwnedSlice(allocator);
 }
 
-fn findNearestWalkable(walkable: []const u8, width: i32, height: i32, want_x: i32, want_y: i32) Point {
+pub fn findNearestWalkable(walkable: []const u8, width: i32, height: i32, want_x: i32, want_y: i32) Point {
     const cw: usize = @intCast(@divExact(width, 8));
     const ch: usize = @intCast(@divExact(height, 8));
     const wx: i32 = @divFloor(want_x, 8);
@@ -393,7 +395,7 @@ fn findNearestWalkable(walkable: []const u8, width: i32, height: i32, want_x: i3
     return .{ .x = want_x, .y = want_y };
 }
 
-fn loadPlayContainer(
+pub fn loadPlayContainer(
     io: std.Io,
     arena: std.mem.Allocator,
     image: *disc.Image,
@@ -447,7 +449,7 @@ fn packStandingSprite(
 /// top = BG at `depth = 0`, middle = overhead FG canopies at `depth = 4096`,
 /// bottom = shelf-packed opaque prop pieces) and return its full `[]const Draw`
 /// including every Y-depth-sorted, multi-frame animated room prop!
-fn writeStackedScenery(
+pub fn writeStackedScenery(
     io: std.Io,
     arena: std.mem.Allocator,
     field_dir: std.Io.Dir,
@@ -456,6 +458,7 @@ fn writeStackedScenery(
 ) ![]const Draw {
     const width: u32 = render.width;
     const height: u32 = render.height;
+    const max_atlas_dim: u32 = 4096;
 
     // Shelf-pack all unique opaque prop pieces used by this room's props.
     const piece_rects = try arena.alloc(?Rect, render.prop_pieces.len);
@@ -468,18 +471,29 @@ fn writeStackedScenery(
         }
     }
 
+    const LayoutMode = enum { vertical, horizontal, composite };
+    const layout: LayoutMode = if (height * 2 <= max_atlas_dim)
+        .vertical
+    else if (width * 2 <= max_atlas_dim)
+        .horizontal
+    else
+        .composite;
+
+    const total_w: u32 = if (layout == .horizontal) width * 2 else width;
     var shelf_x: u32 = 0;
-    var shelf_y: u32 = height * 2;
+    var shelf_y: u32 = if (layout == .vertical) height * 2 else height;
     var shelf_row_h: u32 = 0;
     for (render.prop_pieces, 0..) |maybe_piece, pi| {
         if (!used[pi]) continue;
         const piece = maybe_piece orelse continue;
-        if (piece.width > width) continue;
-        if (shelf_x + piece.width > width) {
+        if (piece.width == 0 or piece.height == 0 or piece.width > total_w) continue;
+        if (shelf_x + piece.width > total_w) {
+            if (shelf_y + shelf_row_h + piece.height > max_atlas_dim) continue;
             shelf_x = 0;
             shelf_y += shelf_row_h;
             shelf_row_h = 0;
         }
+        if (shelf_y + piece.height > max_atlas_dim) continue;
         piece_rects[pi] = .{
             .x = @intCast(shelf_x),
             .y = @intCast(shelf_y),
@@ -491,26 +505,43 @@ fn writeStackedScenery(
     }
     const total_h: u32 = shelf_y + shelf_row_h;
 
-    const count: usize = @as(usize, width) * height;
-    const stacked = try arena.alloc(Pixel, @as(usize, width) * total_h);
+    const stacked = try arena.alloc(Pixel, @as(usize, total_w) * total_h);
     @memset(stacked, .{ 0, 0, 0, 0 });
-    @memcpy(stacked[0..count], render.bg_pixels[0..count]);
-    @memcpy(stacked[count .. count * 2], render.fg_pixels[0..count]);
+    switch (layout) {
+        .vertical => {
+            const count: usize = @as(usize, width) * height;
+            @memcpy(stacked[0..count], render.bg_pixels[0..count]);
+            @memcpy(stacked[count .. count * 2], render.fg_pixels[0..count]);
+        },
+        .horizontal => {
+            blit(stacked, total_w, total_h, render.bg_pixels, width, height, 0, 0);
+            blit(stacked, total_w, total_h, render.fg_pixels, width, height, width, 0);
+        },
+        .composite => {
+            blit(stacked, total_w, total_h, render.bg_pixels, width, height, 0, 0);
+            blit(stacked, total_w, total_h, render.fg_pixels, width, height, 0, 0);
+        },
+    }
 
     for (render.prop_pieces, 0..) |maybe_piece, pi| {
         const rect = piece_rects[pi] orelse continue;
         const piece = maybe_piece orelse continue;
-        blit(stacked, width, total_h, piece.pixels, piece.width, piece.height, @intCast(rect.x), @intCast(rect.y));
+        blit(stacked, total_w, total_h, piece.pixels, piece.width, piece.height, @intCast(rect.x), @intCast(rect.y));
     }
 
-    const png = try rgba_png.encode(arena, width, total_h, stacked);
+    const png = try rgba_png.encode(arena, total_w, total_h, stacked);
     try field_dir.writeFile(io, .{ .sub_path = sub_path, .data = png });
 
     var draws: std.ArrayList(Draw) = .empty;
     try draws.append(arena, .{ .rect = .{ .x = 0, .y = 0, .w = @intCast(width), .h = @intCast(height) }, .x = 0, .y = 0, .depth = 0 });
-    try draws.append(arena, .{ .rect = .{ .x = 0, .y = @intCast(height), .w = @intCast(width), .h = @intCast(height) }, .x = 0, .y = 0, .depth = 4096 });
+    switch (layout) {
+        .vertical => try draws.append(arena, .{ .rect = .{ .x = 0, .y = @intCast(height), .w = @intCast(width), .h = @intCast(height) }, .x = 0, .y = 0, .depth = 4096 }),
+        .horizontal => try draws.append(arena, .{ .rect = .{ .x = @intCast(width), .y = 0, .w = @intCast(width), .h = @intCast(height) }, .x = 0, .y = 0, .depth = 4096 }),
+        .composite => {},
+    }
 
     for (render.props) |prop| {
+        if (draws.items.len >= 4096) break;
         const first_fr = prop.frames[0];
         const first_rect = piece_rects[first_fr.piece_index] orelse continue;
         const first_piece = render.prop_pieces[first_fr.piece_index] orelse continue;
@@ -522,6 +553,7 @@ fn writeStackedScenery(
         if (prop.frames.len > 1) {
             var df_list: std.ArrayList(DrawFrame) = .empty;
             for (prop.frames) |fr| {
+                if (df_list.items.len >= 16) break;
                 const fr_rect = piece_rects[fr.piece_index] orelse continue;
                 const fr_piece = render.prop_pieces[fr.piece_index] orelse continue;
                 const fx = prop.x + fr_piece.offset_x;
@@ -531,7 +563,7 @@ fn writeStackedScenery(
                     .rect = fr_rect,
                     .x = fx,
                     .y = fy,
-                    .ticks = fr.ticks,
+                    .ticks = @max(@as(u16, 1), @min(fr.ticks, 3600)),
                 });
             }
             if (df_list.items.len > 1) {

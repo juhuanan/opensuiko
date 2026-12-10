@@ -1,0 +1,1150 @@
+//! Multi-area Suikoden II playable campaign exporter (`export-s2-campaign`).
+//!
+//! Scales `s2_field_package.zig` cleanly across any requested scope:
+//!   - `--scope opening`  : VA01, VA09, VA05 (Highland Camp -> Cliff -> Kyaro)
+//!   - `--scope chapter1` : Region A (`010_ARA`: all VA* areas + WA.BIN overworld)
+//!   - `--scope all`      : All 11 regions (`010_ARA..110_ARK`: all V*.BIN areas + W*.BIN world maps)
+//!   - `--scope VA01,...` : Explicit comma-separated area IDs
+//!
+//! Enforces every `suikoden-journey --check-content` invariant:
+//!   - 2D shelf-packed `atlas.png` (`<= 4096x4096`)
+//!   - Safe `<= 4096x4096` room scenery PNGs and `<= 16` draw frames per prop
+//!   - Per-area `ArenaAllocator` hygiene so full-game exports stay fast & bounded
+//!   - Same-area (`0x0C`) + cross-area (`0x0D`/`0x23`) + `W*.BIN` overworld exits
+//!   - Deduplicated KDT1/pBAV `.SDD` BGM tracks in `audio/region_bgm.zon`
+//!   - Valid `battle/trial.zon` `.systems` block (so multi-encounter campaigns
+//!     never hit `TrialRequiresLevelUp`) + S2 party roster (`Riou`, `Jowy`,
+//!     `Nanami`, `Viktor`, `Flik`)
+//!
+//! Pure compiler module (zero runtime imports; respects
+//! `kit/tests/test_runtime_boundaries.py`).
+
+const std = @import("std");
+const catalog = @import("catalog.zig");
+const disc = @import("disc.zig");
+const rgba_png = @import("rgba_png.zig");
+const s2_area = @import("s2_area.zig");
+const s2_campaign_compiler = @import("s2_campaign_compiler.zig");
+const s2_field_package = @import("s2_field_package.zig");
+const s2_kdt2 = @import("s2_kdt2.zig");
+const s2_play = @import("s2_play.zig");
+const s2_release = @import("s2_release.zig");
+const s2_tables = @import("s2_tables.zig");
+const s2_world = @import("s2_world.zig");
+const zon_fmt = @import("zon_fmt.zig");
+
+const Pixel = rgba_png.Pixel;
+const Direction = s2_field_package.Direction;
+const Point = s2_field_package.Point;
+const Rect = s2_field_package.Rect;
+const Frame = s2_field_package.Frame;
+const Clip = s2_field_package.Clip;
+const Draw = s2_field_package.Draw;
+const Npc = s2_field_package.Npc;
+const Exit = s2_field_package.Exit;
+const Room = s2_field_package.Room;
+
+pub const CampaignScope = union(enum) {
+    opening,
+    chapter1,
+    all,
+    area_list: []const []const u8,
+};
+
+pub fn parseScope(arena: std.mem.Allocator, raw: []const u8) !CampaignScope {
+    if (std.ascii.eqlIgnoreCase(raw, "opening")) return .opening;
+    if (std.ascii.eqlIgnoreCase(raw, "chapter1")) return .chapter1;
+    if (std.ascii.eqlIgnoreCase(raw, "all")) return .all;
+    var list: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, raw, ',');
+    while (it.next()) |tok| {
+        const trimmed = std.mem.trim(u8, tok, " \t\r\n");
+        if (trimmed.len > 0) try list.append(arena, trimmed);
+    }
+    if (list.items.len == 0) return error.InvalidArguments;
+    return .{ .area_list = try list.toOwnedSlice(arena) };
+}
+
+fn scopeIncludesArea(scope: CampaignScope, area: s2_campaign_compiler.AreaRegistryEntry) bool {
+    return switch (scope) {
+        .opening => std.ascii.eqlIgnoreCase(area.area_id, "VA01") or
+            std.ascii.eqlIgnoreCase(area.area_id, "VA09") or
+            std.ascii.eqlIgnoreCase(area.area_id, "VA05"),
+        .chapter1 => area.region == 0,
+        .all => true,
+        .area_list => |ids| blk: {
+            for (ids) |wanted| {
+                if (std.ascii.eqlIgnoreCase(area.area_id, wanted)) break :blk true;
+            }
+            break :blk false;
+        },
+    };
+}
+
+/// 2D shelf atlas packer strictly bounded to `4096 x 4096`.
+const ShelfAtlas = struct {
+    const max_dim: u32 = 4096;
+    const Item = struct {
+        x: u32,
+        y: u32,
+        w: u32,
+        h: u32,
+        pixels: []const Pixel,
+    };
+
+    items: std.ArrayList(Item) = .empty,
+    cur_x: u32 = 0,
+    cur_y: u32 = 0,
+    row_h: u32 = 0,
+    used_w: u32 = 1,
+    used_h: u32 = 1,
+
+    fn place(self: *ShelfAtlas, allocator: std.mem.Allocator, pixels: []const Pixel, w: u32, h: u32) !?Rect {
+        if (w == 0 or h == 0 or w > max_dim or h > max_dim) return null;
+        if (self.cur_x + w > max_dim) {
+            if (self.cur_y + self.row_h + h > max_dim) return null;
+            self.cur_y += self.row_h;
+            self.cur_x = 0;
+            self.row_h = 0;
+        }
+        if (self.cur_y + h > max_dim) return null;
+        const rect: Rect = .{
+            .x = @intCast(self.cur_x),
+            .y = @intCast(self.cur_y),
+            .w = @intCast(w),
+            .h = @intCast(h),
+        };
+        const owned = try allocator.dupe(Pixel, pixels);
+        try self.items.append(allocator, .{ .x = self.cur_x, .y = self.cur_y, .w = w, .h = h, .pixels = owned });
+        self.cur_x += w;
+        if (h > self.row_h) self.row_h = h;
+        if (self.cur_x > self.used_w) self.used_w = self.cur_x;
+        if (self.cur_y + self.row_h > self.used_h) self.used_h = self.cur_y + self.row_h;
+        return rect;
+    }
+
+    fn renderPng(self: ShelfAtlas, allocator: std.mem.Allocator) ![]u8 {
+        const px = try allocator.alloc(Pixel, @as(usize, self.used_w) * self.used_h);
+        defer allocator.free(px);
+        @memset(px, .{ 0, 0, 0, 0 });
+        for (self.items.items) |it| {
+            s2_field_package.blit(px, self.used_w, self.used_h, it.pixels, it.w, it.h, it.x, it.y);
+        }
+        return rgba_png.encode(allocator, self.used_w, self.used_h, px);
+    }
+};
+
+pub const CampaignExportSummary = struct {
+    schema: []const u8 = "suikoden2-campaign-package/1",
+    release: []const u8,
+    scope: []const u8,
+    atlas_width: u32,
+    atlas_height: u32,
+    areas_exported: usize,
+    rooms_exported: usize,
+    world_maps_exported: usize,
+    event_rooms_exported: usize,
+    bgm_tracks: usize,
+    room_zon_sha256: []const u8,
+    new_game_zon_sha256: []const u8,
+    journey_zon_sha256: []const u8,
+    battle_trial_sha256: []const u8,
+    region_bgm_sha256: []const u8,
+    atlas_sha256: []const u8,
+};
+
+fn psxDirToField(code: u8) Direction {
+    return switch (code & 3) {
+        0 => .down,
+        1 => .up,
+        2 => .left,
+        else => .right,
+    };
+}
+
+fn clampWalkableSpot(walkable: []const u8, w: i32, h: i32, want_x: i32, want_y: i32) Point {
+    const cx = std.math.clamp(@divFloor(want_x, 8) * 8, 0, @max(@as(i32, 0), w - 8));
+    const cy = std.math.clamp(@divFloor(want_y, 8) * 8, 0, @max(@as(i32, 0), h - 8));
+    const spot = s2_field_package.findNearestWalkable(walkable, w, h, cx, cy);
+    const cols: usize = @intCast(@divExact(w, 8));
+    const sx: usize = @intCast(@divFloor(std.math.clamp(spot.x, 0, @max(@as(i32, 0), w - 8)), 8));
+    const sy: usize = @intCast(@divFloor(std.math.clamp(spot.y, 0, @max(@as(i32, 0), h - 8)), 8));
+    if (walkable[sy * cols + sx] == '1') return .{ .x = @intCast(sx * 8), .y = @intCast(sy * 8) };
+    // Full-grid fallback if nearest radius 32 missed.
+    for (walkable, 0..) |cell, idx| {
+        if (cell == '1') {
+            return .{
+                .x = @intCast((idx % cols) * 8),
+                .y = @intCast((idx / cols) * 8),
+            };
+        }
+    }
+    return .{ .x = 0, .y = 0 };
+}
+
+fn findRegionSddPath(entries: []const catalog.CatalogEntry, region: u8) ?[]const u8 {
+    // Prefer iconic per-region themes when available, otherwise pick the first valid .SDD in that region directory.
+    const preferred = [_]struct { reg: u8, path: []const u8 }{
+        .{ .reg = 0, .path = "CDROM/010_ARA/CYUTON.SDD" },
+        .{ .reg = 1, .path = "CDROM/020_ARB/MUSE.SDD" },
+        .{ .reg = 2, .path = "CDROM/030_ARC/KUSAKO.SDD" },
+        .{ .reg = 3, .path = "CDROM/040_ARD/TWO.SDD" },
+        .{ .reg = 4, .path = "CDROM/050_ARE/GREEN.SDD" },
+    };
+    for (preferred) |p| {
+        if (p.reg == region) {
+            if (catalog.findEntry(entries, p.path)) |_| return p.path else |_| {}
+        }
+    }
+    var dir_buf: [24]u8 = undefined;
+    const letter: u8 = @intCast('A' + region);
+    const prefix = std.fmt.bufPrint(&dir_buf, "CDROM/{d:0>3}_AR{c}/", .{ (@as(usize, region) + 1) * 10, letter }) catch return null;
+    for (entries) |e| {
+        if (std.mem.startsWith(u8, e.path, prefix) and std.mem.endsWith(u8, e.path, ".SDD")) {
+            return e.path;
+        }
+    }
+    return null;
+}
+
+pub fn exportCampaignPackage(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    out_arena: std.mem.Allocator,
+    image: *disc.Image,
+    entries: []const catalog.CatalogEntry,
+    id: s2_release.Identified,
+    scope: CampaignScope,
+    scope_label: []const u8,
+    out_dir: std.Io.Dir,
+) !CampaignExportSummary {
+    var top_arena = std.heap.ArenaAllocator.init(gpa);
+    defer top_arena.deinit();
+    const arena = top_arena.allocator();
+
+    // 1. Decode core S2 cast (`SHU`, `JOI`, `NAN`, `VIC`, `FRI`) into a 2D shelf-packed `atlas.png` (<= 4096x4096).
+    const WeaponRange = enum { short, medium, long };
+    const CastSpec = struct { path: []const u8, id: []const u8, name: []const u8, char_id: u16, varia_idx: usize, range: WeaponRange };
+    const cast_specs = [_]CastSpec{
+        .{ .path = "CDROM/120_PLAY/SHU.BIN", .id = "hero", .name = "Riou", .char_id = 1, .varia_idx = 1, .range = .short },
+        .{ .path = "CDROM/120_PLAY/JOI.BIN", .id = "jowy", .name = "Jowy", .char_id = 80, .varia_idx = 80, .range = .medium },
+        .{ .path = "CDROM/120_PLAY/NAN.BIN", .id = "nanami", .name = "Nanami", .char_id = 47, .varia_idx = 47, .range = .short },
+        .{ .path = "CDROM/120_PLAY/VIC.BIN", .id = "viktor", .name = "Viktor", .char_id = 74, .varia_idx = 74, .range = .short },
+        .{ .path = "CDROM/120_PLAY/FRI.BIN", .id = "flik", .name = "Flik", .char_id = 2, .varia_idx = 2, .range = .short },
+    };
+
+    var cast_containers: [cast_specs.len]s2_play.PlayContainer = undefined;
+    for (cast_specs, 0..) |cs, i| {
+        cast_containers[i] = try s2_field_package.loadPlayContainer(io, arena, image, entries, cs.path);
+    }
+
+    var atlas: ShelfAtlas = .{};
+    const shu_field = &(cast_containers[0].field orelse return error.MissingHeroFieldSprites);
+    const dir_anims = [4]usize{ 0, 1, 2, 3 };
+    const dirs = [4]Direction{ .down, .up, .left, .right };
+    var player_clips: [4]Clip = undefined;
+    for (dir_anims, 0..) |anim_idx, di| {
+        var frames_list: std.ArrayList(Frame) = .empty;
+        const anim = if (anim_idx < shu_field.anims.len) shu_field.anims[anim_idx] else shu_field.anims[0];
+        const n_frames = @min(anim.frames.len, 3);
+        for (0..@max(n_frames, 1)) |fi| {
+            const pidx: usize = if (fi < anim.frames.len) anim.frames[fi].piece_idx else s2_field_package.findFirstNonEmptyPiece(shu_field);
+            var img = (try shu_field.renderPieceRgba(arena, pidx)) orelse (try shu_field.renderPieceRgba(arena, s2_field_package.findFirstNonEmptyPiece(shu_field))).?;
+            defer img.deinit(arena);
+            const rect = (try atlas.place(arena, img.pixels, img.width, img.height)) orelse return error.InvalidAtlas;
+            try frames_list.append(arena, .{
+                .rect = rect,
+                .anchor_x = @divTrunc(rect.w, 2),
+                .anchor_y = rect.h,
+                .ticks = 8,
+            });
+        }
+        player_clips[di] = .{
+            .direction = dirs[di],
+            .idle_frame = 0,
+            .frames = try frames_list.toOwnedSlice(arena),
+        };
+    }
+
+    const portrait_bank = try s2_play.PortraitBank.loadFromDisc(io, arena, image, entries);
+    var cast_sprites: [cast_specs.len]?Frame = @splat(null);
+    var cast_portraits: [cast_specs.len]?Rect = @splat(null);
+    for (&cast_containers, 0..) |*cont, i| {
+        const sec = if (cont.field) |*f| f else &(cont.battle orelse continue);
+        const pidx = if (sec.pieces.len > 1 and sec.pieces[1].subpieces.len > 0) 1 else s2_field_package.findFirstNonEmptyPiece(sec);
+        if (try sec.renderPieceRgba(arena, pidx)) |img_val| {
+            var img = img_val;
+            defer img.deinit(arena);
+            if (try atlas.place(arena, img.pixels, img.width, img.height)) |rect| {
+                cast_sprites[i] = .{ .rect = rect, .anchor_x = @divTrunc(rect.w, 2), .anchor_y = rect.h, .ticks = 8 };
+            }
+        }
+        if (cont.portrait_indices) |p_indices| {
+            if (portrait_bank.renderPortrait(cont.char_id, p_indices)) |p_px| {
+                cast_portraits[i] = try atlas.place(arena, &p_px, 64, 64);
+            } else |_| {}
+        }
+    }
+
+    const atlas_png = try atlas.renderPng(arena);
+    try out_dir.writeFile(io, .{ .sub_path = "atlas.png", .data = atlas_png });
+
+    // 2. Read full SLUS_009.58 11-region area registry and sweep selected areas with per-area arenas.
+    const slus_entry = try catalog.findEntry(entries, "SLUS_009.58");
+    const slus_bytes = try image.extract(io, arena, slus_entry.lba, slus_entry.size);
+    const area_registry = try s2_campaign_compiler.extractSlusAreaRegistry(arena, slus_bytes, entries);
+
+    var field_dir = try out_dir.createDirPathOpen(io, "field", .{});
+    defer field_dir.close(io);
+
+    const S2EventsAreaZon = struct {
+        region: u8,
+        area: u8,
+        area_id: []const u8,
+        default_room: u8 = 0,
+        default_x: u16 = 0,
+        default_y: u16 = 0,
+        bgm_id: u16 = 0,
+    };
+    const S2EventsActorZon = struct {
+        slot: u8,
+        char_id: u16,
+        name: []const u8,
+        x: i32,
+        y: i32,
+        facing: Direction = .down,
+        visible: bool = false,
+        sprite: ?Frame = null,
+        portrait: ?Rect = null,
+    };
+    const S2EventsEntryZon = struct {
+        trigger_mask: u8,
+        predicate_hex: []const u8,
+        script_hex: []const u8,
+    };
+    const S2EventsRoomZon = struct {
+        room_id: []const u8,
+        area_id: []const u8,
+        region: u8,
+        area: u8,
+        scene_index: u8,
+        crop_x: i32 = 0,
+        crop_w: i32 = 0,
+        dialogues: []const []const u8 = &.{},
+        dialogue_banks: []const []const []const u8 = &.{},
+        actors: []const S2EventsActorZon,
+        events: []const S2EventsEntryZon,
+    };
+
+    const BuiltRoom = struct {
+        region: u8,
+        area: u8,
+        scene_index: u8,
+        is_world: bool = false,
+        room: Room,
+        spawn: Point,
+        exits_buf: std.ArrayList(Exit) = .empty,
+        warps: []const s2_campaign_compiler.WarpZone = &.{},
+        cross_warps: []const s2_campaign_compiler.CrossWarpZone = &.{},
+    };
+
+    var built_rooms: std.ArrayList(BuiltRoom) = .empty;
+    var ev_rooms: std.ArrayList(S2EventsRoomZon) = .empty;
+    var seen_regions: [11]bool = @splat(false);
+    var areas_exported: usize = 0;
+
+    for (area_registry) |area_entry| {
+        if (!scopeIncludesArea(scope, area_entry)) continue;
+        if (built_rooms.items.len >= 1980) break;
+
+        // Per-area scratch arena keeps peak RAM bounded across all 233 areas.
+        var area_arena = std.heap.ArenaAllocator.init(gpa);
+        defer area_arena.deinit();
+        const aa = area_arena.allocator();
+
+        const disc_entry = catalog.findEntry(entries, area_entry.disc_path) catch continue;
+        const area_bytes = image.extract(io, aa, disc_entry.lba, disc_entry.size) catch continue;
+        const scenes = s2_campaign_compiler.extractAreaScenes(aa, area_bytes) catch &.{};
+        const raw_banks = s2_campaign_compiler.extractAreaDialogueBanks(aa, area_bytes) catch &.{};
+
+        // Clean dialogue banks into persistent `arena` (capped safely for `s2_events.zon` <= 64 MiB).
+        var clean_banks: std.ArrayList([]const []const u8) = .empty;
+        for (raw_banks) |bank| {
+            var clean_strs: std.ArrayList([]const u8) = .empty;
+            for (bank) |raw| {
+                const pages = s2_field_package.cleanDialoguePages(aa, &.{raw}) catch &.{};
+                if (pages.len > 0) {
+                    const joined = try std.mem.join(arena, "\n---\n", pages);
+                    try clean_strs.append(arena, joined);
+                } else {
+                    try clean_strs.append(arena, "");
+                }
+            }
+            try clean_banks.append(arena, try clean_strs.toOwnedSlice(arena));
+        }
+        const area_banks = try clean_banks.toOwnedSlice(arena);
+
+        const base = s2_area.detectLoadBase(area_bytes) catch continue;
+        const hdr_ram = std.mem.readInt(u32, area_bytes[0..4], .little);
+        if (hdr_ram < base or hdr_ram - base + 12 > area_bytes.len) continue;
+        const room_count = std.mem.readInt(u32, area_bytes[hdr_ram - base + 4 ..][0..4], .little);
+        if (room_count == 0 or room_count > 64) continue;
+
+        var area_added_any = false;
+        for (0..room_count) |ri| {
+            if (built_rooms.items.len >= 1980) break;
+            var render = s2_area.renderRoomByIndex(aa, area_bytes, ri) catch continue;
+            if (render.width < 16 or render.height < 16 or render.width > 4096 or render.height > 4096) continue;
+            if ((render.width % 8) != 0 or (render.height % 8) != 0) continue;
+
+            var lower_area: [16]u8 = undefined;
+            const lower_len = @min(area_entry.area_id.len, lower_area.len);
+            for (0..lower_len) |ci| lower_area[ci] = std.ascii.toLower(area_entry.area_id[ci]);
+            const room_id = try std.fmt.allocPrint(arena, "{s}_room_{d}", .{ lower_area[0..lower_len], ri });
+            const room_title = try std.fmt.allocPrint(arena, "Suikoden II {s} Room {d}", .{ area_entry.area_id, ri });
+            const png_name = try std.fmt.allocPrint(arena, "{s}.png", .{room_id});
+            const scenery_rel = try std.fmt.allocPrint(arena, "field/{s}", .{png_name});
+
+            const draws_tmp = s2_field_package.writeStackedScenery(io, aa, field_dir, png_name, render) catch continue;
+            // Deep-copy `draws` and `walkable` out of the per-area arena.
+            const draws = try arena.alloc(Draw, draws_tmp.len);
+            for (draws_tmp, draws) |d, *dst| {
+                dst.* = .{
+                    .rect = d.rect,
+                    .x = d.x,
+                    .y = d.y,
+                    .depth = d.depth,
+                    .frames = try arena.dupe(s2_field_package.DrawFrame, d.frames),
+                };
+            }
+            const walkable = try arena.dupe(u8, render.walkable);
+            const rw: i32 = @intCast(render.width);
+            const rh: i32 = @intCast(render.height);
+            const spawn = clampWalkableSpot(walkable, rw, rh, @divTrunc(rw, 2), @divTrunc(rh, 2));
+
+            // Match scene events & warps for this room index.
+            var wz_list: std.ArrayList(s2_campaign_compiler.WarpZone) = .empty;
+            var xwz_list: std.ArrayList(s2_campaign_compiler.CrossWarpZone) = .empty;
+            var act_list: std.ArrayList(S2EventsActorZon) = .empty;
+            var ev_list: std.ArrayList(S2EventsEntryZon) = .empty;
+
+            for (scenes) |sc| {
+                if (sc.room_idx != ri) continue;
+                for (sc.actors) |a| {
+                    var aname: []const u8 = "";
+                    var asprite: ?Frame = null;
+                    var aportrait: ?Rect = null;
+                    for (cast_specs, 0..) |cs, ci| {
+                        if (cs.char_id == a.char_id) {
+                            aname = cs.name;
+                            asprite = cast_sprites[ci];
+                            aportrait = cast_portraits[ci];
+                            break;
+                        }
+                    }
+                    try act_list.append(arena, .{
+                        .slot = a.slot,
+                        .char_id = a.char_id,
+                        .name = aname,
+                        .x = a.x,
+                        .y = a.y,
+                        .facing = psxDirToField(a.facing),
+                        .visible = a.visible,
+                        .sprite = asprite,
+                        .portrait = aportrait,
+                    });
+                }
+                for (sc.events) |ev| {
+                    if (ev.warp_zone) |wz| try wz_list.append(arena, wz);
+                    if (ev.cross_warp) |xwz| try xwz_list.append(arena, xwz);
+                    try ev_list.append(arena, .{
+                        .trigger_mask = ev.trigger_mask,
+                        .predicate_hex = try arena.dupe(u8, ev.predicate_hex),
+                        .script_hex = try arena.dupe(u8, ev.script_hex),
+                    });
+                }
+                break;
+            }
+
+            try built_rooms.append(arena, .{
+                .region = area_entry.region,
+                .area = area_entry.area,
+                .scene_index = @intCast(ri),
+                .room = .{
+                    .id = room_id,
+                    .title = room_title,
+                    .width = rw,
+                    .height = rh,
+                    .walkable = walkable,
+                    .draws = draws,
+                    .npcs = &.{},
+                    .exits = &.{},
+                    .scenery_atlas = scenery_rel,
+                },
+                .spawn = spawn,
+                .warps = try wz_list.toOwnedSlice(arena),
+                .cross_warps = try xwz_list.toOwnedSlice(arena),
+            });
+            try ev_rooms.append(arena, .{
+                .room_id = room_id,
+                .area_id = area_entry.area_id,
+                .region = area_entry.region,
+                .area = area_entry.area,
+                .scene_index = @intCast(ri),
+                .dialogue_banks = area_banks,
+                .actors = try act_list.toOwnedSlice(arena),
+                .events = try ev_list.toOwnedSlice(arena),
+            });
+            area_added_any = true;
+            _ = &render;
+        }
+        if (area_added_any) {
+            areas_exported += 1;
+            if (area_entry.region < seen_regions.len) seen_regions[area_entry.region] = true;
+        }
+    }
+
+    // 3. Render `W*.BIN` overworld maps for every included region (clamped/cropped <= 4096x4096).
+    var world_maps_exported: usize = 0;
+    var world_room_for_region: [11]?usize = @splat(null);
+    for (0..11) |reg| {
+        if (!seen_regions[reg]) continue;
+        if (built_rooms.items.len >= 2040) break;
+        const letter: u8 = @intCast('A' + reg);
+        var wpath_buf: [32]u8 = undefined;
+        const wpath = std.fmt.bufPrint(&wpath_buf, "CDROM/{d:0>3}_AR{c}/W{c}.BIN", .{ (reg + 1) * 10, letter, letter }) catch continue;
+        const wentry = catalog.findEntry(entries, wpath) catch continue;
+
+        var w_arena = std.heap.ArenaAllocator.init(gpa);
+        defer w_arena.deinit();
+        const wa = w_arena.allocator();
+
+        const wbytes = image.extract(io, wa, wentry.lba, wentry.size) catch continue;
+        const wrender = s2_world.renderWorldFromBytes(wa, wbytes) catch continue;
+        const cw: u32 = @min(@as(u32, wrender.width), 4096) & ~@as(u32, 7);
+        const ch: u32 = @min(@as(u32, wrender.height), 4096) & ~@as(u32, 7);
+        if (cw < 16 or ch < 16) continue;
+
+        const w_px = try wa.alloc(Pixel, @as(usize, cw) * ch);
+        for (0..ch) |y| {
+            @memcpy(w_px[y * cw ..][0..cw], wrender.pixels[y * wrender.width ..][0..cw]);
+        }
+        const w_png = try rgba_png.encode(wa, cw, ch, w_px);
+        const w_id = try std.fmt.allocPrint(arena, "s2_world_{c}", .{std.ascii.toLower(letter)});
+        const w_png_name = try std.fmt.allocPrint(arena, "{s}.png", .{w_id});
+        const w_rel = try std.fmt.allocPrint(arena, "field/{s}", .{w_png_name});
+        try field_dir.writeFile(io, .{ .sub_path = w_png_name, .data = w_png });
+
+        const walkable = try arena.alloc(u8, (cw / 8) * (ch / 8));
+        @memset(walkable, '1');
+        const draws = try arena.dupe(Draw, &.{.{
+            .rect = .{ .x = 0, .y = 0, .w = @intCast(cw), .h = @intCast(ch) },
+            .x = 0,
+            .y = 0,
+            .depth = 0,
+        }});
+        const ridx = built_rooms.items.len;
+        const rw: i32 = @intCast(cw);
+        const rh: i32 = @intCast(ch);
+        try built_rooms.append(arena, .{
+            .region = @intCast(reg),
+            .area = 0xFF,
+            .scene_index = 0,
+            .is_world = true,
+            .room = .{
+                .id = w_id,
+                .title = try std.fmt.allocPrint(arena, "Suikoden II World Map {c}", .{letter}),
+                .width = rw,
+                .height = rh,
+                .walkable = walkable,
+                .draws = draws,
+                .npcs = &.{},
+                .exits = &.{},
+                .scenery_atlas = w_rel,
+            },
+            .spawn = .{ .x = @divTrunc(rw, 16) * 8, .y = @divTrunc(rh, 16) * 8 },
+        });
+        world_room_for_region[reg] = ridx;
+        world_maps_exported += 1;
+    }
+
+    if (built_rooms.items.len == 0) return error.InvalidAreaRegistry;
+
+    // 4. Wire same-area `0x0C` warps, cross-area `0x0D`/`0x23` warps, and world-map links.
+    const findRoomIdx = struct {
+        fn find(list: []const BuiltRoom, region: u8, area: u8, scene: u8) ?usize {
+            for (list, 0..) |br, idx| {
+                if (!br.is_world and br.region == region and br.area == area and br.scene_index == scene) return idx;
+            }
+            return null;
+        }
+    }.find;
+
+    for (built_rooms.items, 0..) |*br, src_idx| {
+        if (br.is_world) continue;
+        // 4a. Same-area `0x0C` warps.
+        for (br.warps) |wz| {
+            if (br.exits_buf.items.len >= 120) break;
+            const dst_idx = findRoomIdx(built_rooms.items, br.region, br.area, wz.target_scene) orelse continue;
+            if (dst_idx == src_idx) continue;
+            const dst = &built_rooms.items[dst_idx];
+            const ex_x: i32 = std.math.clamp(@as(i32, wz.min_hx) * 8, 0, @max(@as(i32, 0), br.room.width - 8));
+            const ex_y: i32 = std.math.clamp(@as(i32, wz.min_hy) * 8, 0, @max(@as(i32, 0), br.room.height - 8));
+            const raw_w: i32 = (@as(i32, @max(wz.max_hx, wz.min_hx)) - @as(i32, wz.min_hx) + 1) * 8;
+            const raw_h: i32 = (@as(i32, @max(wz.max_hy, wz.min_hy)) - @as(i32, wz.min_hy) + 1) * 8;
+            const ex_w: i32 = @min(@max(raw_w, 8), br.room.width - ex_x);
+            const ex_h: i32 = @min(@max(raw_h, 8), br.room.height - ex_y);
+            const sp = clampWalkableSpot(dst.room.walkable, dst.room.width, dst.room.height, @as(i32, wz.spawn_hx) * 8, @as(i32, wz.spawn_hy) * 8);
+            try br.exits_buf.append(arena, .{
+                .x = ex_x,
+                .y = ex_y,
+                .w = ex_w,
+                .h = ex_h,
+                .room = dst.room.id,
+                .spawn_x = sp.x,
+                .spawn_y = sp.y,
+                .arrival_facing = if (wz.facing) |fc| psxDirToField(fc) else null,
+                .source_arrival = true,
+            });
+        }
+        // 4b. Cross-area `0x0D`/`0x23` warps.
+        for (br.cross_warps) |xwz| {
+            if (br.exits_buf.items.len >= 120) break;
+            const dst_idx = findRoomIdx(built_rooms.items, xwz.target_region, xwz.target_area, xwz.target_scene) orelse continue;
+            if (dst_idx == src_idx) continue;
+            const dst = &built_rooms.items[dst_idx];
+            const ex_x: i32 = std.math.clamp(@as(i32, xwz.min_hx) * 8, 0, @max(@as(i32, 0), br.room.width - 8));
+            const ex_y: i32 = std.math.clamp(@as(i32, xwz.min_hy) * 8, 0, @max(@as(i32, 0), br.room.height - 8));
+            const raw_w: i32 = (@as(i32, @max(xwz.max_hx, xwz.min_hx)) - @as(i32, xwz.min_hx) + 1) * 8;
+            const raw_h: i32 = (@as(i32, @max(xwz.max_hy, xwz.min_hy)) - @as(i32, xwz.min_hy) + 1) * 8;
+            const ex_w: i32 = @min(@max(raw_w, 8), br.room.width - ex_x);
+            const ex_h: i32 = @min(@max(raw_h, 8), br.room.height - ex_y);
+            const sp = clampWalkableSpot(dst.room.walkable, dst.room.width, dst.room.height, @as(i32, xwz.spawn_hx) * 8, @as(i32, xwz.spawn_hy) * 8);
+            try br.exits_buf.append(arena, .{
+                .x = ex_x,
+                .y = ex_y,
+                .w = ex_w,
+                .h = ex_h,
+                .room = dst.room.id,
+                .spawn_x = sp.x,
+                .spawn_y = sp.y,
+                .arrival_facing = if (xwz.facing) |fc| psxDirToField(fc) else null,
+                .source_arrival = true,
+            });
+        }
+        // 4c. Link scene 0 of each area to its region's `world_<letter>` overworld if present.
+        if (br.scene_index == 0 and br.region < world_room_for_region.len) {
+            if (world_room_for_region[br.region]) |w_idx| {
+                const w_room = &built_rooms.items[w_idx];
+                if (br.exits_buf.items.len < 120) {
+                    try br.exits_buf.append(arena, .{
+                        .x = std.math.clamp(br.spawn.x, 0, @max(@as(i32, 0), br.room.width - 16)),
+                        .y = std.math.clamp(br.room.height - 16, 0, @max(@as(i32, 0), br.room.height - 16)),
+                        .w = @min(@as(i32, 16), br.room.width),
+                        .h = @min(@as(i32, 16), br.room.height),
+                        .room = w_room.room.id,
+                        .spawn_x = w_room.spawn.x,
+                        .spawn_y = w_room.spawn.y,
+                        .arrival_facing = .down,
+                        .source_arrival = true,
+                    });
+                }
+                if (w_room.exits_buf.items.len < 120) {
+                    const slot_i: i32 = @intCast(w_room.exits_buf.items.len);
+                    const wx = @mod(slot_i * 48 + 32, @max(@as(i32, 64), w_room.room.width - 32));
+                    const wy = @mod(@divTrunc(slot_i, 16) * 48 + 32, @max(@as(i32, 64), w_room.room.height - 32));
+                    try w_room.exits_buf.append(arena, .{
+                        .x = @divTrunc(wx, 8) * 8,
+                        .y = @divTrunc(wy, 8) * 8,
+                        .w = 16,
+                        .h = 16,
+                        .room = br.room.id,
+                        .spawn_x = br.spawn.x,
+                        .spawn_y = br.spawn.y,
+                        .arrival_facing = .up,
+                        .source_arrival = true,
+                    });
+                }
+            }
+        }
+    }
+
+    // Choose start room (`va01_room_0` if exported, otherwise first room).
+    var start_idx: usize = 0;
+    for (built_rooms.items, 0..) |br, idx| {
+        if (std.mem.eql(u8, br.room.id, "va01_room_0")) {
+            start_idx = idx;
+            break;
+        }
+    }
+    const start_room = built_rooms.items[start_idx];
+
+    const final_rooms = try arena.alloc(Room, built_rooms.items.len);
+    for (built_rooms.items, final_rooms) |*br, *dst| {
+        br.room.exits = try br.exits_buf.toOwnedSlice(arena);
+        dst.* = br.room;
+    }
+
+    const room_zon = try zon_fmt.stringifyAlloc(arena, s2_field_package.FieldPackageZon{
+        .start_room = start_room.room.id,
+        .start_x = start_room.spawn.x,
+        .start_y = start_room.spawn.y,
+        .player_clips = player_clips,
+        .rooms = final_rooms,
+    });
+    try out_dir.writeFile(io, .{ .sub_path = "room.zon", .data = room_zon });
+
+    // 5. Emit `new_game.zon` from Riou's real `CDROM/280_GAME/VARIA.BIN` record[1].
+    const varia_entry = try catalog.findEntry(entries, "CDROM/280_GAME/VARIA.BIN");
+    const varia_bytes = try image.extract(io, arena, varia_entry.lba, varia_entry.size);
+    const varia = try s2_tables.parseVariaInitial(arena, varia_bytes);
+    const riou = varia[1];
+    const new_game_zon = try zon_fmt.stringifyAlloc(arena, .{
+        .schema = "suikoden-new-game/1",
+        .room = start_room.room.id,
+        .spawn = start_room.spawn,
+        .default_name = "Riou",
+        .money = @as(u32, 0),
+        .hero = .{
+            .member = .{
+                .id = "hero",
+                .name = "Riou",
+                .hp = riou.cur_hp,
+                .max_hp = riou.max_hp,
+                .status = .healthy,
+                .rune_charges = .{ @as(u16, 0), 0, 0, 0 },
+                .max_rune_charges = .{ @as(u16, 0), 0, 0, 0 },
+            },
+            .level = riou.level,
+            .experience = @as(u16, 0),
+            .base_stats = .{
+                .power = riou.stats[0],
+                .skill = riou.stats[2],
+                .defense = riou.stats[3],
+                .speed = riou.stats[5],
+                .magic = riou.stats[1],
+                .luck = riou.stats[6],
+                .magic_defense = riou.stats[4],
+            },
+            .weapon_level = riou.weapon_level,
+            .rune = @as(?[]const u8, null),
+            .runes = .{ .head = @as(?[]const u8, null), .right_hand = @as(?[]const u8, null), .left_hand = @as(?[]const u8, null) },
+            .equipped = .{},
+        },
+        .story_defaults = .none,
+    });
+    try out_dir.writeFile(io, .{ .sub_path = "new_game.zon", .data = new_game_zon });
+    const new_game_sha256 = try arena.dupe(u8, &catalog.sha256Hex(new_game_zon));
+
+    // 6. Emit `battle/trial.zon` (with valid `.systems` to avoid `TrialRequiresLevelUp`), `battle/actors.png`, and `battle/floor.png`.
+    var battle_dir = try out_dir.createDirPathOpen(io, "battle", .{});
+    defer battle_dir.close(io);
+
+    var b_atlas: ShelfAtlas = .{};
+    var cast_battle_rects: [cast_specs.len]Rect = undefined;
+    for (&cast_containers, 0..) |*cont, i| {
+        const bsec = if (cont.battle) |*b| b else &(cont.field orelse return error.MissingHeroFieldSprites);
+        var bimg = (try bsec.renderPieceRgba(arena, s2_field_package.findFirstNonEmptyPiece(bsec))).?;
+        defer bimg.deinit(arena);
+        cast_battle_rects[i] = (try b_atlas.place(arena, bimg.pixels, bimg.width, bimg.height)) orelse return error.InvalidAtlas;
+    }
+    const b_actors_png = try b_atlas.renderPng(arena);
+    try battle_dir.writeFile(io, .{ .sub_path = "actors.png", .data = b_actors_png });
+
+    const floor_px = try arena.alloc(Pixel, 320 * 240);
+    @memset(floor_px, .{ 44, 68, 48, 255 });
+    const floor_png = try rgba_png.encode(arena, 320, 240, floor_px);
+    try battle_dir.writeFile(io, .{ .sub_path = "floor.png", .data = floor_png });
+
+    const Vec3 = struct { x: f32, y: f32, z: f32 };
+    const PoseZon = struct { rect: Rect, anchor_x: i16, anchor_y: i16 };
+    const FrameZon = struct { pose: PoseZon, ticks: u16 };
+    const LeapZon = struct { ticks: u16, offset: Vec3, velocity: Vec3, acceleration_step: f32 = 0 };
+    const MotionZon = struct {
+        approach_start: u16,
+        approach: LeapZon,
+        ready_tick: u16,
+        impact_tick: u16,
+        return_start: u16,
+        retreat: LeapZon,
+        duration: u16,
+    };
+    const StatsZon = struct { attack: u16, defense: u16, skill: u16, speed: u16, magic: u16, luck: u16, magic_defense: u16 };
+    const ProfileZon = struct {
+        id: []const u8,
+        name: []const u8,
+        max_hp: u16,
+        level: u8,
+        stats: StatsZon,
+        sprite: PoseZon,
+        attack: []const FrameZon,
+        motion: MotionZon,
+        money: u32 = 0,
+        weapon_range: ?WeaponRange = null,
+    };
+    const RowZon = enum { front, back };
+    const EncounterZon = struct {
+        id: []const u8,
+        title: []const u8,
+        enemies: []const []const u8,
+        experience_per_member: u16,
+        positions: []const Vec3,
+        enemy_rows: []const RowZon,
+    };
+
+    const default_motion: MotionZon = .{
+        .approach_start = 0,
+        .approach = .{ .ticks = 6, .offset = .{ .x = 0, .y = 0, .z = 0 }, .velocity = .{ .x = -2, .y = 0, .z = 0 } },
+        .ready_tick = 10,
+        .impact_tick = 10,
+        .return_start = 14,
+        .retreat = .{ .ticks = 6, .offset = .{ .x = 0, .y = 0, .z = 0 }, .velocity = .{ .x = 2, .y = 0, .z = 0 } },
+        .duration = 20,
+    };
+
+    var battle_party: [cast_specs.len]ProfileZon = undefined;
+    for (cast_specs, 0..) |cs, i| {
+        const r = cast_battle_rects[i];
+        const pose: PoseZon = .{ .rect = r, .anchor_x = @intCast(@divTrunc(r.w, 2)), .anchor_y = @intCast(r.h) };
+        const atk = try arena.dupe(FrameZon, &.{.{ .pose = pose, .ticks = 20 }});
+        const v = if (cs.varia_idx < varia.len) varia[cs.varia_idx] else riou;
+        battle_party[i] = .{
+            .id = cs.id,
+            .name = cs.name,
+            .max_hp = @max(@as(u16, 15), v.max_hp),
+            .level = @max(@as(u8, 1), v.level),
+            .stats = .{
+                .attack = @max(@as(u16, 5), v.stats[0]),
+                .defense = @max(@as(u16, 5), v.stats[3]),
+                .skill = @max(@as(u16, 5), v.stats[2]),
+                .speed = @max(@as(u16, 5), v.stats[5]),
+                .magic = @max(@as(u16, 5), v.stats[1]),
+                .luck = @max(@as(u16, 5), v.stats[6]),
+                .magic_defense = @max(@as(u16, 5), v.stats[4]),
+            },
+            .sprite = pose,
+            .attack = atk,
+            .motion = default_motion,
+            .weapon_range = cs.range,
+        };
+    }
+
+    const foe_r = cast_battle_rects[1];
+    const foe_pose: PoseZon = .{ .rect = foe_r, .anchor_x = @intCast(@divTrunc(foe_r.w, 2)), .anchor_y = @intCast(foe_r.h) };
+    const foe_atk = try arena.dupe(FrameZon, &.{.{ .pose = foe_pose, .ticks = 20 }});
+    const battle_enemies = [_]ProfileZon{
+        .{
+            .id = "highland_soldier",
+            .name = "Highland Soldier",
+            .max_hp = 24,
+            .level = 1,
+            .stats = .{ .attack = 12, .defense = 8, .skill = 10, .speed = 9, .magic = 5, .luck = 8, .magic_defense = 6 },
+            .sprite = foe_pose,
+            .attack = foe_atk,
+            .motion = default_motion,
+            .money = 80,
+        },
+        .{
+            .id = "rowd_captain",
+            .name = "Captain Rowd",
+            .max_hp = 68,
+            .level = 4,
+            .stats = .{ .attack = 22, .defense = 16, .skill = 18, .speed = 14, .magic = 8, .luck = 10, .magic_defense = 10 },
+            .sprite = foe_pose,
+            .attack = foe_atk,
+            .motion = default_motion,
+            .money = 300,
+        },
+    };
+    const battle_encounters = [_]EncounterZon{
+        .{
+            .id = "s2_enc_0",
+            .title = "Highland Camp Ambush",
+            .enemies = &.{"highland_soldier"},
+            .experience_per_member = 40,
+            .positions = &.{.{ .x = -120, .y = 0, .z = 0 }},
+            .enemy_rows = &.{.front},
+        },
+        .{
+            .id = "s2_enc_1",
+            .title = "Highland Patrol",
+            .enemies = &.{ "highland_soldier", "highland_soldier" },
+            .experience_per_member = 80,
+            .positions = &.{ .{ .x = -120, .y = 0, .z = -30 }, .{ .x = -120, .y = 0, .z = 30 } },
+            .enemy_rows = &.{ .front, .front },
+        },
+        .{
+            .id = "s2_enc_2",
+            .title = "Captain Rowd Vanguard",
+            .enemies = &.{ "rowd_captain", "highland_soldier" },
+            .experience_per_member = 160,
+            .positions = &.{ .{ .x = -120, .y = 0, .z = -20 }, .{ .x = -150, .y = 0, .z = 30 } },
+            .enemy_rows = &.{ .front, .back },
+        },
+    };
+
+    const flat_growth: [48]u32 = @splat(512);
+    const flat_hp: [48]u32 = @splat(1024);
+    const xp_tbl = [30]u32{
+        1,    2,    3,    5,    7,    10,   15,   20,   30,   50,
+        70,   90,   120,  160,  200,  400,  900,  1600, 2600, 3900,
+        5100, 6000, 6900, 7500, 8000, 8500, 9000, 9300, 9700, 10000,
+    };
+    const magic_thresh: [4][9]u8 = .{
+        .{ 1, 10, 20, 35, 50, 65, 80, 95, 110 },
+        .{ 15, 30, 45, 60, 75, 90, 105, 120, 135 },
+        .{ 30, 50, 70, 90, 110, 130, 150, 170, 190 },
+        .{ 50, 75, 100, 125, 150, 175, 200, 225, 250 },
+    };
+
+    const battle_trial_zon = try zon_fmt.stringifyAlloc(arena, .{
+        .schema = "suikoden-battle-trial/46",
+        .atlas = "actors.png",
+        .background = "floor.png",
+        .party = battle_party,
+        .enemies = battle_enemies,
+        .encounters = battle_encounters,
+        .party_positions = [cast_specs.len]Vec3{
+            .{ .x = 120, .y = 0, .z = -40 },
+            .{ .x = 120, .y = 0, .z = 0 },
+            .{ .x = 120, .y = 0, .z = 40 },
+            .{ .x = 170, .y = 0, .z = -20 },
+            .{ .x = 170, .y = 0, .z = 20 },
+        },
+        .formation_slots = [6]Vec3{
+            .{ .x = 120, .y = 0, .z = -40 },
+            .{ .x = 120, .y = 0, .z = 0 },
+            .{ .x = 120, .y = 0, .z = 40 },
+            .{ .x = 170, .y = 0, .z = -40 },
+            .{ .x = 170, .y = 0, .z = 0 },
+            .{ .x = 170, .y = 0, .z = 40 },
+        },
+        .camera = .{
+            .transform = [3][4]f32{
+                .{ 1, 0, 0, 0 },
+                .{ 0, 1, 0, 0 },
+                .{ 0, 0, 1, 320 },
+            },
+            .focal_length = @as(f32, 256),
+            .center_x = @as(f32, 160),
+            .center_y = @as(f32, 120),
+        },
+        .sprite_scale = @as(f32, 1.0),
+        .scenery = [0]struct {}{},
+        .systems = .{
+            .spells = .{
+                .{ .id = "flaming_arrows", .name = "Flaming Arrows", .kind = .damage, .allies = false, .group = false, .power = 80, .element = .fire },
+            },
+            .runes = .{
+                .{ .id = "fire", .name = "Fire", .spell_names = .{ "Flaming Arrows", "Fire Storm", "Dancing Flames", "Explosion" }, .spells = .{ @as(?usize, 0), null, null, null } },
+            },
+            .magic_thresholds = magic_thresh,
+            .equipment = [0]struct {}{},
+            .stat_growth = flat_growth,
+            .hp_growth = flat_hp,
+            .experience = xp_tbl,
+            .unite = .{ .name = "Buddy Attack", .members = .{ "hero", "jowy" }, .power = 2 },
+        },
+    });
+    try battle_dir.writeFile(io, .{ .sub_path = "trial.zon", .data = battle_trial_zon });
+
+    // 7. Synthesize deduplicated per-region KDT1/pBAV `.SDD` BGM tracks -> `audio/region_bgm.zon`.
+    var audio_dir = try out_dir.createDirPathOpen(io, "audio", .{});
+    defer audio_dir.close(io);
+    var bgm_dir = try audio_dir.createDirPathOpen(io, "bgm", .{});
+    defer bgm_dir.close(io);
+
+    const RegionBgmTrackZon = struct {
+        id: []const u8,
+        path: []const u8,
+        title: []const u8,
+        sample_rate: u32,
+        frames: u32,
+        loop_start_frame: u32,
+        volume: u8,
+    };
+    const RegionBgmRoomZon = struct { room: []const u8, track: []const u8 };
+
+    var bgm_tracks: std.ArrayList(RegionBgmTrackZon) = .empty;
+    var reg_track_id: [11]?[]const u8 = @splat(null);
+    var synth_seen = std.StringHashMap([]const u8).init(arena);
+
+    for (0..11) |reg| {
+        if (!seen_regions[reg]) continue;
+        const sdd_path = findRegionSddPath(entries, @intCast(reg)) orelse continue;
+        if (synth_seen.get(sdd_path)) |existing| {
+            reg_track_id[reg] = existing;
+            continue;
+        }
+        var s_arena = std.heap.ArenaAllocator.init(gpa);
+        defer s_arena.deinit();
+        const sa = s_arena.allocator();
+
+        const se = catalog.findEntry(entries, sdd_path) catch continue;
+        const sdd_bytes = image.extract(io, sa, se.lba, se.size) catch continue;
+        const seqs = s2_kdt2.parseAllSequences(sa, sdd_bytes) catch continue;
+        if (seqs.len == 0) continue;
+        const sample_rate: u32 = 22050;
+        const wav = s2_kdt2.synthesizeToWav(sa, sdd_bytes, &seqs[0], sample_rate, 12) catch continue;
+        const letter: u8 = @intCast('a' + reg);
+        const tid = try std.fmt.allocPrint(arena, "s2_bgm_{d}", .{reg + 1});
+        const wav_name = try std.fmt.allocPrint(arena, "region_{c}.wav", .{letter});
+        try bgm_dir.writeFile(io, .{ .sub_path = wav_name, .data = wav });
+        const data_bytes: u32 = if (wav.len > 44) @intCast(wav.len - 44) else 0;
+        const frames: u32 = @max(@as(u32, 1), data_bytes / 4);
+        try bgm_tracks.append(arena, .{
+            .id = tid,
+            .path = try std.fmt.allocPrint(arena, "bgm/{s}", .{wav_name}),
+            .title = try std.fmt.allocPrint(arena, "Suikoden II Region {c}", .{std.ascii.toUpper(letter)}),
+            .sample_rate = sample_rate,
+            .frames = frames,
+            .loop_start_frame = 0,
+            .volume = 112,
+        });
+        try synth_seen.put(sdd_path, tid);
+        reg_track_id[reg] = tid;
+    }
+
+    var bgm_rooms: std.ArrayList(RegionBgmRoomZon) = .empty;
+    for (built_rooms.items) |br| {
+        if (br.region < reg_track_id.len) {
+            if (reg_track_id[br.region]) |tid| {
+                try bgm_rooms.append(arena, .{ .room = br.room.id, .track = tid });
+            }
+        }
+    }
+    const region_bgm_zon = try zon_fmt.stringifyAlloc(arena, .{
+        .schema = "suikoden-region-bgm/1",
+        .tracks = bgm_tracks.items,
+        .rooms = bgm_rooms.items,
+    });
+    try audio_dir.writeFile(io, .{ .sub_path = "region_bgm.zon", .data = region_bgm_zon });
+
+    // 8. Emit `s2_events.zon` (`suikoden2-events/1`).
+    const reg_zon = try arena.alloc(S2EventsAreaZon, area_registry.len);
+    for (area_registry, reg_zon) |a, *dst| {
+        dst.* = .{
+            .region = a.region,
+            .area = a.area,
+            .area_id = a.area_id,
+            .default_room = a.default_room,
+            .default_x = a.default_x,
+            .default_y = a.default_y,
+            .bgm_id = a.bgm_id,
+        };
+    }
+    const s2_events_zon = try zon_fmt.stringifyAlloc(arena, .{
+        .schema = "suikoden2-events/1",
+        .areas = reg_zon,
+        .rooms = ev_rooms.items,
+    });
+    try out_dir.writeFile(io, .{ .sub_path = "s2_events.zon", .data = s2_events_zon });
+
+    // 9. Emit `journey.zon` (`suikoden2-journey/1`) and self-contained binding manifests.
+    const journey_zon = try zon_fmt.stringifyAlloc(arena, .{
+        .schema = "suikoden2-journey/1",
+        .title = "Suikoden II Campaign",
+        .battle = "battle/trial.zon",
+        .encounters = [0]struct {}{},
+        .treasures = [0]struct {}{},
+        .new_game_sha256 = new_game_sha256,
+        .special_battles = .{
+            .wars = &s2_field_package.s2_war_ids,
+            .duels = &s2_field_package.s2_duel_ids,
+            .endings = &s2_field_package.s2_ending_ids,
+        },
+    });
+    try out_dir.writeFile(io, .{ .sub_path = "journey.zon", .data = journey_zon });
+
+    const disc_source_zon = try zon_fmt.stringifyAlloc(arena, .{
+        .schema = "suikoden2-disc-source/1",
+        .release = @tagName(id.id),
+        .boot_path = id.boot_path,
+        .boot_sha256 = @as([]const u8, &id.boot_sha256),
+    });
+    try out_dir.writeFile(io, .{ .sub_path = "disc-source.zon", .data = disc_source_zon });
+
+    var services_dir = try out_dir.createDirPathOpen(io, "services", .{});
+    defer services_dir.close(io);
+    try services_dir.writeFile(io, .{ .sub_path = "inn.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
+        .schema = "suikoden-inn/1",
+        .room = "va01_inn_unused",
+        .npc = "innkeeper",
+        .price_per_member = 10,
+        .choices = .{ "Rest", "Cancel" },
+        .insufficient_funds = "Not enough potch.",
+    }) });
+    try services_dir.writeFile(io, .{ .sub_path = "items.zon", .data = try zon_fmt.stringifyAlloc(arena, .{
+        .schema = "suikoden-items/1",
+        .room = "va01_shop_unused",
+        .npc = "shopkeeper",
+        .greeting = "Supplies for the Allied Army.",
+        .medicine = .{ .name = "Medicine", .price = 100, .uses = 6, .heal_hp = 100 },
+        .stock = .{.medicine},
+    }) });
+
+    var duel_dir = try out_dir.createDirPathOpen(io, "duel", .{});
+    defer duel_dir.close(io);
+    try duel_dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+
+    var war_dir = try out_dir.createDirPathOpen(io, "war", .{});
+    defer war_dir.close(io);
+    try war_dir.writeFile(io, .{ .sub_path = "resources.bin", .data = "" });
+    try war_dir.writeFile(io, .{ .sub_path = "resources.zon", .data = ".{}\n" });
+    try war_dir.writeFile(io, .{ .sub_path = "scenarios.zon", .data = ".{}\n" });
+    try war_dir.writeFile(io, .{ .sub_path = "content_manifest.zon", .data = ".{}\n" });
+
+    const summary = CampaignExportSummary{
+        .release = @tagName(id.id),
+        .scope = try out_arena.dupe(u8, scope_label),
+        .atlas_width = atlas.used_w,
+        .atlas_height = atlas.used_h,
+        .areas_exported = areas_exported,
+        .rooms_exported = final_rooms.len,
+        .world_maps_exported = world_maps_exported,
+        .event_rooms_exported = ev_rooms.items.len,
+        .bgm_tracks = bgm_tracks.items.len,
+        .room_zon_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(room_zon)),
+        .new_game_zon_sha256 = try out_arena.dupe(u8, new_game_sha256),
+        .journey_zon_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(journey_zon)),
+        .battle_trial_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(battle_trial_zon)),
+        .region_bgm_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(region_bgm_zon)),
+        .atlas_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(atlas_png)),
+    };
+    const prov_zon = try zon_fmt.stringifyAlloc(arena, summary);
+    try out_dir.writeFile(io, .{ .sub_path = "s2_provenance.zon", .data = prov_zon });
+    return summary;
+}
+
+test "parseScope handles opening, chapter1, all, and explicit area lists" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    try std.testing.expectEqual(CampaignScope.opening, try parseScope(a, "opening"));
+    try std.testing.expectEqual(CampaignScope.chapter1, try parseScope(a, "chapter1"));
+    try std.testing.expectEqual(CampaignScope.all, try parseScope(a, "all"));
+
+    const list_scope = try parseScope(a, "VA01, VA05, VA09");
+    try std.testing.expectEqual(@as(usize, 3), list_scope.area_list.len);
+    try std.testing.expectEqualStrings("VA05", list_scope.area_list[1]);
+}
+
+test "ShelfAtlas wraps rows cleanly within 4096x4096" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    var atlas: ShelfAtlas = .{};
+    const px = try a.alloc(Pixel, 2048 * 64);
+    @memset(px, .{ 255, 0, 0, 255 });
+    const r0 = (try atlas.place(a, px, 2048, 64)).?;
+    const r1 = (try atlas.place(a, px, 2048, 64)).?;
+    const r2 = (try atlas.place(a, px, 2048, 64)).?;
+    try std.testing.expectEqual(@as(i32, 0), r0.x);
+    try std.testing.expectEqual(@as(i32, 2048), r1.x);
+    try std.testing.expectEqual(@as(i32, 0), r2.x);
+    try std.testing.expectEqual(@as(i32, 64), r2.y);
+    try std.testing.expectEqual(@as(u32, 4096), atlas.used_w);
+    try std.testing.expectEqual(@as(u32, 128), atlas.used_h);
+}

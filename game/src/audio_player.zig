@@ -46,6 +46,7 @@ pub const Player = struct {
     region_started: bool = false,
     jukebox_music: ?rl.Music = null,
     jukebox_track: ?route.RegionBgmTrack = null,
+    s2_bgm_override: ?u16 = null,
     paused_background: ?rl.Music = null,
     sounds: [256]?rl.Sound = @splat(null),
     menu_theme: MenuTheme = .standard,
@@ -280,7 +281,20 @@ pub const Player = struct {
         const routed = scene.track(room_id, self.battle_content != null, self.defeat_content != null);
         const wanted = if (scene == .field and routed == .none) self.field_music orelse routed else routed;
         const use_region = scene.usesRegionTrack(wanted, self.field_music);
-        const want_region = if (use_region and self.region_bgm != null) self.region_bgm.?.trackForRoom(room_id) else null;
+        const want_region = if (use_region and self.region_bgm != null) blk: {
+            const bgm = self.region_bgm.?;
+            if (self.s2_bgm_override) |bgm_id| {
+                if (bgm_id > 0 and bgm.tracks.len > 0) {
+                    var id_buf: [32]u8 = undefined;
+                    const wanted_id = std.fmt.bufPrint(&id_buf, "s2_bgm_{d}", .{bgm_id}) catch "";
+                    for (bgm.tracks) |t| {
+                        if (std.mem.eql(u8, t.id, wanted_id)) break :blk t;
+                    }
+                    break :blk bgm.tracks[@as(usize, bgm_id - 1) % bgm.tracks.len];
+                }
+            }
+            break :blk bgm.trackForRoom(room_id);
+        } else null;
         const same_region = if (self.region_track) |current| if (want_region) |next| std.mem.eql(u8, current.id, next.id) else false else false;
         const level_before = self.mode_gain.level;
         const changing_track = scene != .title and scene != .war and scene.clearsSoundsFrom(previous_scene) and

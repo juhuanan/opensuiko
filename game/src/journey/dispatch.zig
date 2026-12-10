@@ -1,7 +1,11 @@
 //! Explicit modal-priority policy and mode dispatch for journey simulation ticks.
+const std = @import("std");
 const battle = @import("battle");
+const battle_flow = @import("journey_battle");
 const field = @import("field");
 const pause = @import("pause_menu");
+const roster = @import("journey_roster");
+const s2_event_runtime = @import("s2_event_runtime");
 const journey = @import("journey.zig");
 const exploration = @import("exploration.zig");
 const events_host = @import("events_host.zig");
@@ -126,6 +130,25 @@ fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: bat
                     return .none;
                 }
             }
+            if (vm.takeBgm()) |bgm_id| {
+                state.s2_bgm_override = if (bgm_id == 0) null else bgm_id;
+            }
+            if (vm.takePartyChange()) |change| {
+                if (change.join) {
+                    applyS2PartyJoin(state, change.char_id);
+                } else {
+                    applyS2PartyLeave(state, change.char_id);
+                }
+                _ = vm.takePartyJoin();
+            } else if (vm.takePartyJoin()) |char_id| {
+                applyS2PartyJoin(state, char_id);
+            }
+            if (vm.takeService()) |svc| {
+                return handleS2Service(state, svc);
+            }
+            if (vm.takeBattle()) |battle_id| {
+                if (startS2Battle(state, battle_id)) return .none;
+            }
             if (vm.hasActiveModal()) {
                 state.field_state.scene_ticks +%= 1;
                 state.elapsed_ticks +|= 1;
@@ -195,4 +218,131 @@ fn tickCore(state: *journey.State, input: pause.Input, combat_input: battle.Inpu
         },
         .field => exploration.tickFieldExploration(state, input),
     };
+}
+
+fn s2ProfileIdForCharId(char_id: u16) ?[]const u8 {
+    return switch (char_id) {
+        1 => "hero",
+        80 => "jowy",
+        47 => "nanami",
+        74 => "viktor",
+        2 => "flik",
+        else => null,
+    };
+}
+
+fn applyS2PartyJoin(state: *journey.State, char_id: u16) void {
+    const party = state.combat.progress.party;
+    if (party.len >= 6) return;
+    const wanted_id = s2ProfileIdForCharId(char_id);
+    if (wanted_id) |id| {
+        if (state.party_catalog) |cat| {
+            if (roster.preparePartyJoin(state, cat, state.party_bindings, id)) |plan| {
+                roster.commitPartyJoin(state, plan);
+                return;
+            } else |_| {}
+        }
+    }
+    const profile_opt: ?battle.Profile = blk: {
+        if (wanted_id) |id| {
+            for (state.combat.content.party) |p| {
+                if (std.mem.eql(u8, p.id, id)) break :blk p;
+            }
+        }
+        // Fallback: pick first S2 party profile in `combat.content.party` not yet in the active party.
+        for (state.combat.content.party) |p| {
+            var present = false;
+            for (party.items()) |m| {
+                if (std.mem.eql(u8, m.id, p.id)) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) break :blk p;
+        }
+        break :blk null;
+    };
+    const profile = profile_opt orelse return;
+    for (party.items()) |m| if (std.mem.eql(u8, m.id, profile.id)) return;
+    const reserves = state.roster.reserveCount();
+    const slot_idx: usize = party.len + reserves;
+    if (slot_idx >= journey.roster_capacity) return;
+    const slot: field.game_state.Party.Slot = @intCast(slot_idx);
+    const owned: battle.OwnedMember = .{
+        .member = .{
+            .id = profile.id,
+            .name = profile.name,
+            .hp = profile.max_hp,
+            .max_hp = profile.max_hp,
+            .status = .healthy,
+            .rune_charges = .{ 0, 0, 0, 0 },
+            .max_rune_charges = .{ 0, 0, 0, 0 },
+        },
+        .level = profile.level,
+        .experience = 0,
+        .stats = profile.stats,
+        .weapon_level = 1,
+        .loadout = .{},
+        .rune = null,
+    };
+    roster.commitPartyJoin(state, .{
+        .slot = slot,
+        .origin = .{ .recruit = battle.OwnedCharacter.fromOwned(owned) },
+    });
+}
+
+fn applyS2PartyLeave(state: *journey.State, char_id: u16) void {
+    const id = s2ProfileIdForCharId(char_id) orelse return;
+    if (std.mem.eql(u8, id, "hero")) return;
+    const leave = roster.preparePartyLeave(state, id) catch return;
+    roster.commitPartyLeave(state, leave);
+}
+
+fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) pause.Effect {
+    switch (svc.kind) {
+        .inn => {
+            for (0..state.field_state.progress.party.len) |i| {
+                const member = state.field_state.progress.party.at(i);
+                member.hp = member.max_hp;
+                member.rune_charges = member.max_rune_charges;
+                member.status = .healthy;
+            }
+            state.field_state.rest_ticks = 60;
+            state.syncProgressFromField();
+            return .none;
+        },
+        .item_shop, .armor_shop, .blacksmith, .rune_master, .appraisal, .warehouse, .save_point => {
+            const facility: field.game_state.event_runtime.FieldService = switch (svc.kind) {
+                .item_shop, .armor_shop => .shop,
+                .blacksmith => .blacksmith,
+                .rune_master => .rune_master,
+                .appraisal => .appraisal,
+                .warehouse => .storage,
+                .save_point, .inn => .save_point,
+            };
+            state.field_state.pending_service = .{ .kind = facility, .id = @truncate(svc.id) };
+            const effect = state.menu.tickWithArrival(state.package, &state.field_state, .{}, .immediate);
+            state.syncProgressFromField();
+            return effect;
+        },
+    }
+}
+
+fn startS2Battle(state: *journey.State, battle_id: u16) bool {
+    const encounters = state.combat.content.encounters;
+    if (encounters.len == 0) return false;
+    var enc_idx: usize = @as(usize, battle_id) % encounters.len;
+    var id_buf: [32]u8 = undefined;
+    const named = std.fmt.bufPrint(&id_buf, "s2_enc_{d}", .{battle_id}) catch "";
+    for (encounters, 0..) |enc, i| {
+        if (std.mem.eql(u8, enc.id, named)) {
+            enc_idx = i;
+            break;
+        }
+    }
+    battle_flow.beginCombat(state, enc_idx) catch |err| {
+        std.log.warn("S2 scripted battle {d} could not start: {s}", .{ battle_id, @errorName(err) });
+        return false;
+    };
+    return true;
 }

@@ -54,6 +54,8 @@ pub const ExtractedEvent = struct {
     /// When the event is a direct room-warp trigger (`pred(0x01, 0x02)` + `scr(0x0C)`),
     /// decoded directly from bytecode so static exits match hardware VM warps 1:1.
     warp_zone: ?WarpZone = null,
+    /// When the event is a direct cross-area warp (`pred(0x01, 0x02)` + `scr(0x0D|0x23, 0x05, ...)`).
+    cross_warp: ?CrossWarpZone = null,
 };
 
 pub const WarpZone = struct {
@@ -62,6 +64,19 @@ pub const WarpZone = struct {
     min_hy: u8,
     max_hy: u8,
     facing: ?u8 = null,
+    target_scene: u8,
+    spawn_hx: u8,
+    spawn_hy: u8,
+};
+
+pub const CrossWarpZone = struct {
+    min_hx: u8,
+    max_hx: u8,
+    min_hy: u8,
+    max_hy: u8,
+    facing: ?u8 = null,
+    target_region: u8,
+    target_area: u8,
     target_scene: u8,
     spawn_hx: u8,
     spawn_hy: u8,
@@ -200,6 +215,56 @@ fn tryDecodeWarpZone(pred: []const u8, scr: []const u8) ?WarpZone {
         .target_scene = scr[1],
         .spawn_hx = scr[2],
         .spawn_hy = scr[3],
+    };
+}
+
+fn tryDecodeCrossWarpZone(pred: []const u8, scr: []const u8) ?CrossWarpZone {
+    // Recognize unconditional step-on cross-area warps: predicate contains 0x01 + 0x02
+    // (and optional 0x09 facing) and script begins with `(0x0D|0x23) 0x05 <reg> <area> <scene> <hx> <hy>`.
+    if (scr.len < 7 or (scr[0] != 0x0D and scr[0] != 0x23) or scr[1] != 0x05) return null;
+    var min_hx: ?u8 = null;
+    var max_hx: u8 = 0;
+    var min_hy: ?u8 = null;
+    var max_hy: u8 = 0;
+    var facing: ?u8 = null;
+    var pos: usize = 0;
+    while (pos < pred.len) {
+        const op = pred[pos];
+        pos += 1;
+        if (op == 0xFF) break;
+        switch (op) {
+            0x01 => {
+                if (pos + 2 > pred.len) return null;
+                min_hx = pred[pos];
+                max_hx = pred[pos + 1];
+                pos += 2;
+            },
+            0x02 => {
+                if (pos + 2 > pred.len) return null;
+                min_hy = pred[pos];
+                max_hy = pred[pos + 1];
+                pos += 2;
+            },
+            0x09 => {
+                if (pos + 1 > pred.len) return null;
+                facing = pred[pos];
+                pos += 1;
+            },
+            else => return null,
+        }
+    }
+    if (min_hx == null or min_hy == null) return null;
+    return .{
+        .min_hx = min_hx.?,
+        .max_hx = max_hx,
+        .min_hy = min_hy.?,
+        .max_hy = max_hy,
+        .facing = facing,
+        .target_region = scr[2],
+        .target_area = scr[3],
+        .target_scene = scr[4],
+        .spawn_hx = scr[5],
+        .spawn_hy = scr[6],
     };
 }
 
@@ -371,6 +436,7 @@ pub fn extractAreaScenes(
                     .predicate_hex = try hexAlloc(arena, pred_bytes),
                     .script_hex = try hexAlloc(arena, scr_bytes),
                     .warp_zone = tryDecodeWarpZone(pred_bytes, scr_bytes),
+                    .cross_warp = tryDecodeCrossWarpZone(pred_bytes, scr_bytes),
                 });
             }
         }
@@ -464,4 +530,12 @@ test "tryDecodeWarpZone recognizes VA01 tent doorway 0x0C warps and ignores stor
 
     const gated_pred = [_]u8{ 0x03, 0x00, 0x02, 0x01, 0x0F, 0x17, 0x02, 0x20, 0x21, 0xFF };
     try std.testing.expect(tryDecodeWarpZone(&gated_pred, &scr) == null);
+
+    const xscr = [_]u8{ 0x0D, 0x05, 0x00, 0x04, 0x00, 0x18, 0x22, 0xFF, 0xFE };
+    const xwz = tryDecodeCrossWarpZone(&pred, &xscr).?;
+    try std.testing.expectEqual(@as(u8, 0), xwz.target_region);
+    try std.testing.expectEqual(@as(u8, 4), xwz.target_area);
+    try std.testing.expectEqual(@as(u8, 0), xwz.target_scene);
+    try std.testing.expectEqual(@as(u8, 0x18), xwz.spawn_hx);
+    try std.testing.expectEqual(@as(u8, 0x22), xwz.spawn_hy);
 }
