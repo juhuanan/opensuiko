@@ -413,7 +413,7 @@ pub fn buildPlayablePack(
     }
 
     const room_bytes = try zon.stringifyAlloc(allocator, .{
-        .schema = "suikoden-room/11",
+        .schema = "suikoden-room/18",
         .atlas = "atlas.png",
         .cell_size = @as(u8, 8),
         .start_room = "vaa_room_2",
@@ -664,7 +664,7 @@ pub fn buildPlayablePack(
     }
 
     const trial_bytes = try zon.stringifyAlloc(allocator, .{
-        .schema = "suikoden-battle-trial/5",
+        .schema = "suikoden-battle-trial/46",
         .atlas = "actors.png",
         .background = "floor.png",
         .party = party_zons,
@@ -769,7 +769,7 @@ pub fn buildPlayablePack(
     const t_town = findWalkableSpot(room_walks[3], room_dims[3].x, room_dims[3].y, 640, 480);
     const t_seifu = findWalkableSpot(room_walks[4], room_dims[4].x, room_dims[4].y, 256, 192);
     const journey_bytes = try zon.stringifyAlloc(allocator, .{
-        .schema = "suikoden-journey/1",
+        .schema = "suikoden-journey/3",
         .title = "Genso Suikoden (Sega Saturn Standalone)",
         .battle = "battle/trial.zon",
         .encounters = .{
