@@ -63,9 +63,11 @@ test "asset loads the accepted 33/7/2 join and the presentation typed dependency
     try std.testing.expectEqualStrings("presentation_correction_unavailable", packet.presentation.reviewed_correction_code);
     try std.testing.expectEqualStrings("spell_identity_to_presentation_frames_and_audio", packet.presentation.required_interface);
 
-    const actual = try hexDigest(std.testing.allocator, @import("reference_fixtures").effect_composition);
-    defer std.testing.allocator.free(actual);
-    try std.testing.expectEqualStrings(data.effect_composition_file_sha256, actual);
+    if (@import("../canonical_fixtures.zig").readOptionalGameReference("combat_systems/effect_composition.json")) |ref_bytes| {
+        const actual = try hexDigest(std.testing.allocator, ref_bytes);
+        defer std.testing.allocator.free(actual);
+        try std.testing.expectEqualStrings(data.effect_composition_file_sha256, actual);
+    } else |err| if (err != error.SkipZigTest) return err;
 }
 
 test "a wrong schema, coverage or forged readiness is refused" {

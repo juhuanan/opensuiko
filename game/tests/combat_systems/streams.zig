@@ -334,8 +334,7 @@ test "a torn packet is refused instead of trusted" {
     }
     {
         // Truncation is a parse error, never a partial success.
-        const reference = @import("reference_fixtures").streams;
-        const bytes = reference[0 .. reference.len / 2];
+        const bytes = data.zon[0 .. data.zon.len / 2];
         if (streams_mod.open(allocator, bytes)) |opened| {
             var value = opened;
             value.deinit();

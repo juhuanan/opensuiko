@@ -58,7 +58,7 @@ fn drawSteps(outcome: *const interaction.Outcome, buffer: *[8]rules.DrawStep) []
 }
 
 test "generated data is in sync with the interactions packet" {
-    const bytes = @import("reference_fixtures").interactions;
+    const bytes = try @import("../canonical_fixtures.zig").readOptionalGameReference("battle_systems/interactions.json");
     var identity: [128]u8 = undefined;
     const needle = try std.fmt.bufPrint(&identity, "\"content_sha256\": \"{s}\"", .{data.interactions_sha256});
     try std.testing.expect(std.mem.indexOf(u8, bytes, needle) != null);

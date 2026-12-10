@@ -544,10 +544,9 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(test_step, "tests/war_view.zig", &.{ "war", "war_content", "war_view" }, true);
 
     _ = r.addTest(b.step("test-settings", "Check ZON settings persistence"), "tests/settings.zig", &.{"settings"}, false);
-    r.addData("reference_fixtures", b.path("../kit/data/reports/game_reference/fixtures.zig"));
     const zon_tests = b.step("test-zon-data", "Check ZON data and the native inn extractor");
-    _ = r.addTest(zon_tests, "tests/zon_data.zig", &.{ "reference_fixtures", "field", "new_game", "new_game_data", "world" }, false);
-    const setup_zon_deps = &.{ "reference_fixtures", "combat_systems", "field_events", "combat_systems_data", "field_events_data", "zon_load", "battle_systems", "battle_systems_data", "package_host", "journey_manifest", "hq", "hq_data" };
+    _ = r.addTest(zon_tests, "tests/zon_data.zig", &.{ "field", "new_game", "new_game_data", "world" }, false);
+    const setup_zon_deps = &.{ "combat_systems", "field_events", "combat_systems_data", "field_events_data", "zon_load", "battle_systems", "battle_systems_data", "package_host", "journey_manifest", "hq", "hq_data" };
     _ = r.addTest(zon_tests, "tests/setup_zon.zig", setup_zon_deps, false);
     const emit_setup_zon = b.addRunArtifact(b.addExecutable(.{
         .name = "emit-setup-zon",
@@ -731,9 +730,9 @@ pub fn build(b: *std.Build) !void {
     const replay_step = b.step("replay-campaign", "Play New Game through both endings on the existing package");
     const full_replay = r.addTest(replay_step, "tests/campaign_replay.zig", canonical_test_deps, false);
     if (r.test_filter == null) full_replay.filters = &.{"canonical continuous New Game story through full and partial-roster credits"};
-    _ = r.addTest(campaign_test, "tests/campaign_policies_suite.zig", &.{ "reference_fixtures", "campaign_policies", "campaign_policies_data", "battle_rules", "battle", "field", "party_session", "item_ledger", "world", "world_view", "zon_load" }, true);
+    _ = r.addTest(campaign_test, "tests/campaign_policies_suite.zig", &.{ "campaign_policies", "campaign_policies_data", "battle_rules", "battle", "field", "party_session", "item_ledger", "world", "world_view", "zon_load" }, true);
     _ = r.addTest(campaign_test, "tests/travel_suite.zig", &.{ "travel", "travel_data", "event_runtime", "pause_menu", "campaign_policies", "world", "field_actors", "scene_dispatch", "scene_population", "zon_load" }, true);
-    const battle_system_test_deps: []const []const u8 = &.{ "reference_fixtures", "zon_load", "battle_systems", "battle_systems_data", "battle_rules", "campaign_policies", "battle", "world_battle", "world", "field", "combat_session" };
+    const battle_system_test_deps: []const []const u8 = &.{ "zon_load", "battle_systems", "battle_systems_data", "battle_rules", "campaign_policies", "battle", "world_battle", "world", "field", "combat_session" };
     _ = r.addTest(campaign_test, "tests/battle_systems_suite.zig", battle_system_test_deps, true);
     _ = r.addFocusedDomains(&.{
         "tests/battle_melee_catalogue.zig",
@@ -749,9 +748,9 @@ pub fn build(b: *std.Build) !void {
         "tests/battle_systems_status.zig",
         "tests/battle_systems_unites.zig",
     }, battle_system_test_deps, true);
-    _ = r.addTest(campaign_test, "tests/combat_systems_suite.zig", &.{ "reference_fixtures", "combat_systems", "combat_systems_data", "battle", "battle_rules", "field", "party_data", "zon_load" }, true);
-    _ = r.addTest(campaign_test, "tests/hq_suite.zig", &.{ "reference_fixtures", "hq", "hq_data", "event_runtime", "scene_population", "battle", "field", "party_session", "optional_game_contracts", "zon_load" }, true);
-    _ = r.addTest(campaign_test, "tests/package_host_suite.zig", &.{ "reference_fixtures", "zon_load", "world_graph", "package_host", "package_host_data", "platform_recovery", "pause_menu", "field", "hq", "hq_data", "opening_data" }, true);
+    _ = r.addTest(campaign_test, "tests/combat_systems_suite.zig", &.{ "combat_systems", "combat_systems_data", "battle", "battle_rules", "field", "party_data", "zon_load" }, true);
+    _ = r.addTest(campaign_test, "tests/hq_suite.zig", &.{ "hq", "hq_data", "event_runtime", "scene_population", "battle", "field", "party_session", "optional_game_contracts", "zon_load" }, true);
+    _ = r.addTest(campaign_test, "tests/package_host_suite.zig", &.{ "zon_load", "world_graph", "package_host", "package_host_data", "platform_recovery", "pause_menu", "field", "hq", "hq_data", "opening_data" }, true);
     _ = r.addTest(campaign_test, "tests/endings.zig", &.{ "endings", "ending_data", "zon_load" }, true);
     _ = r.addTest(campaign_test, "tests/campaign_status.zig", &.{"campaign"}, false);
     _ = r.addTest(campaign_test, "tests/character_domain.zig", &.{ "character", "party_session" }, true);

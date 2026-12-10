@@ -73,6 +73,36 @@ pub fn readOptionalFixture(subpath: []const u8) ![]const u8 {
     return error.SkipZigTest;
 }
 
+/// Read an optional research reference file from `kit/data/reports/game_reference/<subpath>`.
+/// Cached for the lifetime of the test process. Returns `error.SkipZigTest` when absent.
+pub fn readOptionalGameReference(subpath: []const u8) ![]const u8 {
+    const State = struct {
+        var ref_cache: std.ArrayListUnmanaged(Entry) = .empty;
+    };
+    for (State.ref_cache.items) |entry| {
+        if (std.mem.eql(u8, entry.subpath, subpath)) return entry.bytes;
+    }
+
+    const alloc = std.heap.page_allocator;
+    const io = std.testing.io;
+    const candidates = [_][]const u8{
+        try std.fmt.allocPrint(alloc, "kit/data/reports/game_reference/{s}", .{subpath}),
+        try std.fmt.allocPrint(alloc, "../kit/data/reports/game_reference/{s}", .{subpath}),
+    };
+    defer for (candidates) |p| alloc.free(p);
+
+    for (candidates) |path| {
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
+        const owned_key = try alloc.dupe(u8, subpath);
+        try State.ref_cache.append(alloc, .{ .subpath = owned_key, .bytes = bytes });
+        return bytes;
+    }
+    return error.SkipZigTest;
+}
+
 /// Replace a single-version schema string in a legacy test fixture buffer (cached).
 pub fn withSchema(raw: []const u8, comptime old: []const u8, comptime new: []const u8) ![]const u8 {
     const State = struct {

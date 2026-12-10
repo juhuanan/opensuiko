@@ -12,31 +12,43 @@ const manifest = @import("journey_manifest");
 const hq = @import("hq");
 const hq_assets = @import("hq_data");
 
-const references = @import("reference_fixtures");
+const canonical = @import("canonical_fixtures.zig");
 
 const inputs = .{
-    .{ events.QueueData, "field_party_queue.zon", references.field_party_queue },
-    .{ combat.poses.Packet, "combat_systems/pose_families.zon", references.pose_families },
-    .{ combat.menu.vocabulary.Packet, "combat_systems/menu_lists.zon", references.menu_lists },
-    .{ combat.audio.plan.Content, "combat_systems/audio_integration.zon", references.audio_integration },
-    .{ combat.streams.Asset, "combat_systems/streams.zon", references.streams },
-    .{ combat.effects.Packet, "combat_systems/effect_composition.zon", references.effect_composition },
-    .{ combat.dialogue.model.Pipeline, "combat_systems/pipeline.zon", references.pipeline },
-    .{ combat.camera.Packet, "src/combat_systems/camera/camera_model.zon", combat.camera.camera_json },
+    .{ events.QueueData, "field_party_queue.zon", "field_party_queue.json" },
+    .{ combat.poses.Packet, "combat_systems/pose_families.zon", "combat_systems/pose_families.json" },
+    .{ combat.menu.vocabulary.Packet, "combat_systems/menu_lists.zon", "combat_systems/menu_lists.json" },
+    .{ combat.audio.plan.Content, "combat_systems/audio_integration.zon", "combat_systems/audio_integration.json" },
+    .{ combat.streams.Asset, "combat_systems/streams.zon", "combat_systems/streams.json" },
+    .{ combat.effects.Packet, "combat_systems/effect_composition.zon", "combat_systems/effect_composition.json" },
+    .{ combat.dialogue.model.Pipeline, "combat_systems/pipeline.zon", "combat_systems/pipeline.json" },
+    .{ combat.camera.Packet, "src/combat_systems/camera/camera_model.zon", null },
 };
 
 const battle_rules_inputs = .{
-    .{ battle.spells.rules.Rules, "battle_systems/spell_rules.zon", references.spell_rules },
-    .{ battle.unite.catalogue.RawPacket, "battle_systems/unite_catalogue.zon", references.unite_catalogue },
-    .{ battle.outcomes.Asset, "battle_systems/outcomes.zon", references.outcomes },
+    .{ battle.spells.rules.Rules, "battle_systems/spell_rules.zon", "battle_systems/spell_rules.json" },
+    .{ battle.unite.catalogue.RawPacket, "battle_systems/unite_catalogue.zon", "battle_systems/unite_catalogue.json" },
+    .{ battle.outcomes.Asset, "battle_systems/outcomes.zon", "battle_systems/outcomes.json" },
 };
 
 const hq_inputs = .{
-    .{ hq.scene.Catalogue, "hq/stages.zon", references.hq_stages },
-    .{ hq.windows.Asset, "hq/recruitment_windows.zon", references.hq_windows },
-    .{ hq.roster.source.Packet, "hq/roster.zon", references.hq_roster },
-    .{ hq.services.Packet, "hq/service_callers.zon", references.hq_services },
+    .{ hq.scene.Catalogue, "hq/stages.zon", "hq/stages.json" },
+    .{ hq.windows.Asset, "hq/recruitment_windows.zon", "hq/recruitment_windows.json" },
+    .{ hq.roster.source.Packet, "hq/roster.zon", "hq/roster.json" },
+    .{ hq.services.Packet, "hq/service_callers.zon", "hq/service_callers.json" },
 };
+
+fn readRefWithIo(io: std.Io, a: std.mem.Allocator, subpath: []const u8) ![]u8 {
+    for ([_][]const u8{ "kit/data/reports/game_reference/{s}", "../kit/data/reports/game_reference/{s}" }) |tmpl| {
+        const path = try std.fmt.allocPrint(a, tmpl, .{subpath});
+        defer a.free(path);
+        return std.Io.Dir.cwd().readFileAlloc(io, path, a, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
+    }
+    return error.FileNotFound;
+}
 
 fn parseReference(comptime T: type, a: std.mem.Allocator, bytes: []const u8) !zon.Parsed(T) {
     return zon.document.parse(T, a, bytes, .{ .ignore_unknown_fields = true });
@@ -49,7 +61,10 @@ pub fn main(init: std.process.Init) !void {
     var out = try std.Io.Dir.cwd().openDir(init.io, args[1], .{});
     defer out.close(init.io);
     inline for (inputs ++ battle_rules_inputs ++ hq_inputs) |input| {
-        const T, const name, const bytes = input;
+        const T, const name, const maybe_subpath = input;
+        const owned: ?[]u8 = if (maybe_subpath) |subpath| try readRefWithIo(init.io, a, subpath) else null;
+        defer if (owned) |buf| a.free(buf);
+        const bytes = owned orelse combat.camera.camera_json;
         const reference = try parseReference(T, a, bytes);
         defer reference.deinit();
         const encoded = try zon.stringifyAlloc(a, reference.value);
@@ -63,7 +78,8 @@ test "native HQ packets match their typed source witnesses and preserve content 
     const a = std.testing.allocator;
     const native = .{ hq_assets.stages.zon, hq_assets.recruitment_windows.zon, hq_assets.roster.zon, hq_assets.service_callers.zon };
     inline for (hq_inputs, native) |input, bytes| {
-        const T, _, const source = input;
+        const T, _, const subpath = input;
+        const source = try canonical.readOptionalGameReference(subpath);
         const reference = try parseReference(T, a, source);
         defer reference.deinit();
         const parsed = try zon.parseFromSlice(T, a, bytes, .{});
@@ -71,14 +87,14 @@ test "native HQ packets match their typed source witnesses and preserve content 
         try std.testing.expectEqualDeep(reference.value, parsed.value);
     }
     var raw_digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(references.hq_windows, &raw_digest, .{});
+    std.crypto.hash.sha2.Sha256.hash(try canonical.readOptionalGameReference("hq/recruitment_windows.json"), &raw_digest, .{});
     const windows_sha256 = std.fmt.bytesToHex(raw_digest, .lower);
     try std.testing.expectEqualStrings(hq_assets.recruitment_windows.asset_sha256, &windows_sha256);
     var identity = std.crypto.hash.sha2.Sha256.init(.{});
     identity.update("suikoden-hq-content/1");
-    for ([_][]const u8{ references.hq_stage_plan, references.hq_stages, references.hq_windows, references.hq_roster, references.hq_services, references.hq_tablet }) |source| {
+    for ([_][]const u8{ "hq/stage_plan.json", "hq/stages.json", "hq/recruitment_windows.json", "hq/roster.json", "hq/service_callers.json", "hq/tablet.json" }) |subpath| {
         var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(source, &digest, .{});
+        std.crypto.hash.sha2.Sha256.hash(try canonical.readOptionalGameReference(subpath), &digest, .{});
         identity.update(&digest);
     }
     var digest: [32]u8 = undefined;
@@ -102,14 +118,15 @@ test "native field and battle setup packets match their JSON references" {
     };
     const a = std.testing.allocator;
     inline for (inputs ++ battle_rules_inputs, native) |input, bytes| {
-        const T, _, const source = input;
+        const T, _, const maybe_subpath = input;
+        const source = if (maybe_subpath) |subpath| try canonical.readOptionalGameReference(subpath) else combat.camera.camera_json;
         const reference = try parseReference(T, a, source);
         defer reference.deinit();
         const parsed = try zon.parseFromSlice(T, a, bytes, .{});
         defer parsed.deinit();
         try std.testing.expectEqualDeep(reference.value, parsed.value);
     }
-    const digest = try zon.sha256HexAlloc(a, references.pipeline);
+    const digest = try zon.sha256HexAlloc(a, try canonical.readOptionalGameReference("combat_systems/pipeline.json"));
     defer a.free(digest);
     try std.testing.expectEqualStrings(assets.pipeline.source_sha256, digest);
 }
@@ -177,7 +194,7 @@ test "field scene contexts, dialogue, graphics and actor rosters preserve their 
         .{ events.ordinary.Packet, field_assets.village_dialogue_actors, "field_ordinary_actors_vb6_room0_dialogue" },
     }) |input| {
         const T, const bytes, const name = input;
-        const reference = try parseReference(T, a, references.fieldPacket(name));
+        const reference = try parseReference(T, a, try canonical.readOptionalGameReference(name ++ ".json"));
         defer reference.deinit();
         const parsed = try zon.parseFromSlice(T, a, bytes, .{});
         defer parsed.deinit();

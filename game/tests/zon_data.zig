@@ -20,9 +20,9 @@ test "native New Game seed cannot be attached to an unrelated field package" {
 test "both source world rules load from native ZON with fixture parity" {
     const world = @import("world");
     const allocator = std.testing.allocator;
-    const sources = @import("reference_fixtures");
-    for ([_][]const u8{ sources.world_b, sources.world_c }, [_][]const u8{ world.zon, world.zon_c }) |reference, native| {
-        const legacy = try world.load(allocator, reference);
+    const canonical = @import("canonical_fixtures.zig");
+    for ([_][]const u8{ "world_b.json", "world_c.json" }, [_][]const u8{ world.zon, world.zon_c }) |subpath, native| {
+        const legacy = try world.load(allocator, try canonical.readOptionalGameReference(subpath));
         defer legacy.deinit();
         const loaded = try world.load(allocator, native);
         defer loaded.deinit();

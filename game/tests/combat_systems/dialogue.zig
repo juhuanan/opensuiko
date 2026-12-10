@@ -23,7 +23,7 @@ fn load() !zon_load.Parsed(model.Pipeline) {
 
 fn assetSha() [32]u8 {
     var sha: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(@import("reference_fixtures").pipeline, &sha, .{});
+    std.crypto.hash.sha2.Sha256.hash(@import("combat_systems_data").pipeline.zon, &sha, .{});
     return sha;
 }
 

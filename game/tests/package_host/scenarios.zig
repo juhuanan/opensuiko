@@ -8,7 +8,7 @@ const scenarios_data = @import("package_host_data").scenarios;
 const summaries = @import("pause_menu").save_slots;
 
 test "the packaged opening bytes match the opening canonical start seed" {
-    const check = host.verifyStartSeed(@import("reference_fixtures").opening_start);
+    const check = host.verifyStartSeed(try @import("../canonical_fixtures.zig").readOptionalGameReference("opening.json"));
     try std.testing.expect(check.ok);
     try std.testing.expectEqualSlices(u8, &host.entry.policy.start_seed_sha256, &check.digest);
 }

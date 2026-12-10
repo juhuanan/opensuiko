@@ -242,7 +242,8 @@ test "ordinals are one-based and resolve to the same record" {
 
 test "embedded packet digest matches the data module" {
     var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(@import("reference_fixtures").unite_catalogue, &digest, .{});
+    const bytes = try @import("../canonical_fixtures.zig").readOptionalGameReference("battle_systems/unite_catalogue.json");
+    std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
     var text: [64]u8 = undefined;
     const hex = std.fmt.bufPrint(&text, "{x}", .{&digest}) catch unreachable;
     try std.testing.expectEqualStrings(unite_data.unite_catalogue_file_sha256, hex);
