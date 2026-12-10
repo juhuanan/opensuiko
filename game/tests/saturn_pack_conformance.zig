@@ -235,3 +235,52 @@ test "Saturn-extracted characters/characters.zon maps all 78 playable characters
         try std.testing.expect(row.portrait_sha256 != null);
     }
 }
+
+test "Saturn-extracted video/opening.sjv + video/video.zon validate SJV1 framing and WAV audio" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const pack_dir = "../kit/work/build/saturn_pack";
+
+    const bytes = cwd.readFileAlloc(io, pack_dir ++ "/video/video.zon", allocator, .limited(64 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    defer allocator.free(bytes);
+
+    const VideoManifest = struct {
+        schema: []const u8,
+        width: u16,
+        height: u16,
+        fps: u16,
+        frames: u32,
+        sample_rate_hz: u32,
+        video_path: []const u8,
+        video_sha256: []const u8,
+        audio_path: []const u8,
+        audio_sha256: []const u8,
+    };
+    const parsed = try zon_load.parseWire(VideoManifest, allocator, bytes, .{ .ignore_unknown_fields = true });
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("suikoden-saturn-video/1", parsed.value.schema);
+    try std.testing.expectEqual(@as(u16, 320), parsed.value.width);
+    try std.testing.expectEqual(@as(u16, 240), parsed.value.height);
+    try std.testing.expectEqual(@as(u16, 15), parsed.value.fps);
+    try std.testing.expectEqual(@as(u32, 1855), parsed.value.frames);
+    try std.testing.expectEqual(@as(u32, 44100), parsed.value.sample_rate_hz);
+
+    // Validate the SJV1 header and first PNG frame signature directly from disk.
+    const sjv = try cwd.openFile(io, pack_dir ++ "/video/opening.sjv", .{ .mode = .read_only });
+    defer sjv.close(io);
+    var hdr: [22]u8 = undefined;
+    try std.testing.expectEqual(hdr.len, try sjv.readPositionalAll(io, &hdr, 0));
+    try std.testing.expectEqualStrings("SJV1", hdr[0..4]);
+    try std.testing.expectEqual(@as(u16, 320), std.mem.readInt(u16, hdr[4..6], .little));
+    try std.testing.expectEqual(@as(u16, 240), std.mem.readInt(u16, hdr[6..8], .little));
+    try std.testing.expectEqual(@as(u16, 15), std.mem.readInt(u16, hdr[8..10], .little));
+    try std.testing.expectEqual(@as(u32, 1855), std.mem.readInt(u32, hdr[10..14], .little));
+    const frame0_off = std.mem.readInt(u32, hdr[14..18], .little);
+    var png_sig: [16]u8 = undefined;
+    try std.testing.expectEqual(png_sig.len, try sjv.readPositionalAll(io, &png_sig, frame0_off));
+    try std.testing.expectEqualStrings("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR", &png_sig);
+}

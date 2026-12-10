@@ -12,6 +12,7 @@ const saturn_portraits = @import("saturn_portraits.zig");
 const saturn_release = @import("saturn_release.zig");
 const saturn_vdp2 = @import("saturn_vdp2.zig");
 const saturn_vfs = @import("saturn_vfs.zig");
+const saturn_video = @import("saturn_video.zig");
 const saturn_war = @import("saturn_war.zig");
 const saturn_world = @import("saturn_world.zig");
 const zon = @import("zon_fmt.zig");
@@ -67,6 +68,10 @@ pub fn main(init: std.process.Init) !void {
         if (args.len < 4) return usage();
         return cmdExtractWar(init, arena, args[2], args[3]);
     }
+    if (std.mem.eql(u8, args[1], "extract-video")) {
+        if (args.len < 4) return usage();
+        return cmdExtractVideo(init, arena, args[2], args[3]);
+    }
     if (std.mem.eql(u8, args[1], "build-engine-pack")) {
         if (args.len < 4) return usage();
         const cue_opt: ?[]const u8 = if (args.len >= 5) args[4] else null;
@@ -80,7 +85,7 @@ pub fn main(init: std.process.Init) !void {
 }
 
 fn usage() error{InvalidArguments} {
-    std.log.err("usage: suikoden-saturn-compiler <inspect|dump-vfs|extract-portraits|extract-stills|extract-sprites|extract-audio|extract-areas|extract-world|extract-duels|extract-war|extract-cdda|extract-all|build-engine-pack> ...", .{});
+    std.log.err("usage: suikoden-saturn-compiler <inspect|dump-vfs|extract-portraits|extract-stills|extract-sprites|extract-audio|extract-areas|extract-world|extract-duels|extract-war|extract-video|extract-cdda|extract-all|build-engine-pack> ...", .{});
     return error.InvalidArguments;
 }
 
@@ -561,6 +566,41 @@ fn cmdExtractWar(
             sc.index, sc.sector_offset, sc.fg_width, sc.fg_height, sc.sky_width, sc.sky_height, &sc.composite_sha256,
         });
     }
+    try w.flush();
+}
+
+fn cmdExtractVideo(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const res = try saturn_video.exportOpeningVideo(
+        init.io,
+        arena,
+        &image,
+        entries,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported Saturn opening FMV (TM_GENSO.AVI -> opening.sjv + opening.wav + video.zon) to {s}\n", .{out_dir_path});
+    try w.print("  frames:  {d} ({d}x{d} @ {d} fps, {d}.{d:0>3}s)\n", .{ res.frames, res.width, res.height, res.fps, res.duration_ms / 1000, res.duration_ms % 1000 });
+    try w.print("  audio:   {d} Hz stereo PCM (sha256={s})\n", .{ res.sample_rate_hz, &res.audio_sha256 });
+    try w.print("  sjv:     sha256={s}\n", .{&res.video_sha256});
     try w.flush();
 }
 

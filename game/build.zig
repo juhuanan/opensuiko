@@ -726,6 +726,7 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/saturn_world.zig",
         "src/compiler/saturn_duels.zig",
         "src/compiler/saturn_war.zig",
+        "src/compiler/saturn_video.zig",
     }, &.{}, false);
     _ = r.addTest(saturn_tests, "src/compiler/saturn_engine_pack.zig", &.{"character_ids"}, false);
     _ = r.addTest(saturn_tests, "tests/saturn_pack_conformance.zig", &.{ "audio_route", "zon_load" }, false);
