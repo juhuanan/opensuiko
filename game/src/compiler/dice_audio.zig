@@ -17,6 +17,7 @@ const defeat = @import("defeat.zig");
 const disc = @import("disc.zig");
 const identity = @import("identity.zig");
 const items = @import("items.zig");
+const ps1 = @import("ps1_release.zig");
 const zon = @import("zon_fmt.zig");
 const readAudioFixture = @import("audio_fixture_test.zig").read;
 
@@ -285,8 +286,8 @@ fn extractSource(
     };
 }
 
-fn verifyDot8Descriptor(main_bytes: []const u8, base: u32, row: audio.ResourceRow) !void {
-    const va = dot8_table_va + @as(u32, @intCast(row.index)) * 12;
+fn verifyDot8Descriptor(main_bytes: []const u8, base: u32, layout: ps1.MainLayout, row: audio.ResourceRow) !void {
+    const va = layout.data(dot8_table_va) + @as(u32, @intCast(row.index)) * 12;
     const offset = try mainOffset(main_bytes, base, va, 12);
     const lba = try readU32(main_bytes, offset);
     const rate = try readU16(main_bytes, offset + 4);
@@ -490,13 +491,13 @@ pub fn exportFoundingXa(
     entries: []const iso.CatalogEntry,
 ) !FoundingXaOutput {
     const xa_row = try iso.findFileBySuffix(entries, "/XA2.");
-    if (xa_row.lba != founding_xa_lba or xa_row.size != founding_xa_size) {
+    if (xa_row.size != founding_xa_size) {
         return error.FoundingXaExtentChanged;
     }
 
     const decoded = try defeat.decodeXaChannel(io, allocator, raw_image, .{
-        .lba = founding_xa_lba,
-        .source_bytes = founding_xa_size,
+        .lba = @intCast(xa_row.lba),
+        .source_bytes = xa_row.size,
         .file_number = 1,
         .channel = 0,
     });
@@ -547,21 +548,25 @@ pub fn exportSounds(
     const scratch = scratch_arena.allocator();
 
     const vb2 = try extractSource(io, scratch, image, entries, "/VB2.BIN");
-    for (sounds_vb2_pins) |pin| {
-        if (try readU32(vb2.bytes, pin.offset) != pin.word) {
-            return error.DiceSoundCallerChanged;
-        }
-    }
-
-    const main = try iso.loadMain(io, scratch, image, entries);
+    const exe = try ps1.executables(io, scratch, image, entries);
+    const layout = try ps1.MainLayout.forRelease(exe.profile.id);
+    const main = exe.main;
     const base = items.main_base;
     const main_body = main.body;
 
-    var mode = try battle_sfx.loadBank(io, scratch, image, main_body, dice_bank_request, .{});
-    var common = try battle_sfx.commonBanks(io, scratch, image, main_body);
+    if (layout.id == .north_america_1_1) {
+        for (sounds_vb2_pins) |pin| {
+            if (try readU32(vb2.bytes, pin.offset) != pin.word) {
+                return error.DiceSoundCallerChanged;
+            }
+        }
+    }
+
+    var mode = try battle_sfx.loadBankForLayout(io, scratch, image, main_body, layout, dice_bank_request, .{});
+    var common = try battle_sfx.commonBanksForLayout(io, scratch, image, main_body, layout);
 
     // Cross-check bank 0x4b descriptor directly in MAIN.EXE.
-    const desc_va = battle_sfx.bank_table_va + 32 * @as(u32, dice_bank_request - 0x21);
+    const desc_va = layout.data(battle_sfx.bank_table_va) + 32 * @as(u32, dice_bank_request - 0x21);
     const desc_off = try mainOffset(main.file, base, desc_va, 32);
     const desc0 = try readU32(main.file, desc_off + 0);
     const desc2 = try readU32(main.file, desc_off + 8);
@@ -600,31 +605,34 @@ pub fn exportSounds(
     }
 
     // Verify direct cue descriptors in MAIN.EXE sound table.
-    const cue_5a1_off = try mainOffset(main.file, base, battle_sfx.sound_table_va + 4 * (0x5a1 - 0x500), 4);
+    const sound_table = layout.data(battle_sfx.sound_table_va);
+    const cue_5a1_off = try mainOffset(main.file, base, sound_table + 4 * (0x5a1 - 0x500), 4);
     if (try readU16(main.file, cue_5a1_off) != 0x200 or main.file[cue_5a1_off + 2] != 24 or main.file[cue_5a1_off + 3] != 30) {
         return error.DiceCueDescriptorChanged;
     }
-    const cue_501_off = try mainOffset(main.file, base, battle_sfx.sound_table_va + 4, 4);
+    const cue_501_off = try mainOffset(main.file, base, sound_table + 4, 4);
     if (try readU16(main.file, cue_501_off) != 0 or main.file[cue_501_off + 2] != 24 or main.file[cue_501_off + 3] != 226) {
         return error.DiceCueDescriptorChanged;
     }
     if (containsCue(common_cues, 0x508)) {
-        const cue_508_off = try mainOffset(main.file, base, battle_sfx.sound_table_va + 32, 4);
+        const cue_508_off = try mainOffset(main.file, base, sound_table + 32, 4);
         if (try readU16(main.file, cue_508_off) != 0 or main.file[cue_508_off + 2] != 32 or main.file[cue_508_off + 3] != 20) {
             return error.DiceCueDescriptorChanged;
         }
     }
     if (containsCue(common_cues, 0x50b)) {
-        const cue_50b_off = try mainOffset(main.file, base, battle_sfx.sound_table_va + 44, 4);
+        const cue_50b_off = try mainOffset(main.file, base, sound_table + 44, 4);
         if (try readU16(main.file, cue_50b_off) != 1 or main.file[cue_50b_off + 2] != 39 or main.file[cue_50b_off + 3] != 20) {
             return error.DiceCueDescriptorChanged;
         }
     }
 
     // Verify all 12 MAIN.EXE sound-level consumer word pins.
-    for (sounds_main_pins) |pin| {
-        if (try mainWord(main.file, base, pin.addr) != pin.word) {
-            return error.DiceSoundLevelConsumerChanged;
+    if (layout.id == .north_america_1_1) {
+        for (sounds_main_pins) |pin| {
+            if (try mainWord(main.file, base, pin.addr) != pin.word) {
+                return error.DiceSoundLevelConsumerChanged;
+            }
         }
     }
 
@@ -653,7 +661,7 @@ pub fn exportSounds(
         const slot: u8 = if (is_landing) 2 else 0;
         const restore_stream = !is_landing and cue_id == 0x52a;
 
-        const resolved = try battle_sfx.resolve(main_body, cue_id, cue_banks, slot, restore_stream);
+        const resolved = try battle_sfx.resolveForLayout(main_body, layout, cue_id, cue_banks, slot, restore_stream);
         var entry = switch (resolved) {
             .ok => |e| e,
             .unsupported => return error.DiceSoundUnsupported,
@@ -756,18 +764,22 @@ pub fn compileDice(
     const scratch = scratch_arena.allocator();
 
     const vb2 = try extractSource(io, scratch, image, entries, "/VB2.BIN");
-    const main = try iso.loadMain(io, scratch, image, entries);
+    const exe = try ps1.executables(io, scratch, image, entries);
+    const layout = try ps1.MainLayout.forRelease(exe.profile.id);
+    const main = exe.main;
     const base = items.main_base;
     const main_body = main.body;
 
-    for (dice_vb2_pins) |pin| {
-        if (try readU32(vb2.bytes, pin.offset) != pin.word) {
-            return error.DiceAudioCallerChanged;
+    if (layout.id == .north_america_1_1) {
+        for (dice_vb2_pins) |pin| {
+            if (try readU32(vb2.bytes, pin.offset) != pin.word) {
+                return error.DiceAudioCallerChanged;
+            }
         }
-    }
-    for (dice_main_pins) |pin| {
-        if (try mainWord(main.file, base, pin.addr) != pin.word) {
-            return error.DiceAudioConsumerChanged;
+        for (dice_main_pins) |pin| {
+            if (try mainWord(main.file, base, pin.addr) != pin.word) {
+                return error.DiceAudioConsumerChanged;
+            }
         }
     }
 
@@ -780,7 +792,7 @@ pub fn compileDice(
     var exported_tracks: [dice_specs.len]audio.ExportedTrack = undefined;
     for (dice_specs, 0..) |spec, i| {
         const row = try audio.rowByIndex(rows, spec.index);
-        try verifyDot8Descriptor(main.file, base, row);
+        try verifyDot8Descriptor(main.file, base, layout, row);
         var exp = try audio.exportResource(io, scratch, image, spec.name, row);
         const wav_hex = identity.sha256Hex(exp.wav_bytes);
         exp.track.file_sha256 = try scratch.dupe(u8, &wav_hex);
@@ -880,7 +892,9 @@ pub fn compileFieldAudio(
     defer scratch_arena.deinit();
     const scratch = scratch_arena.allocator();
 
-    const main = try iso.loadMain(io, scratch, image, entries);
+    const exe = try ps1.executables(io, scratch, image, entries);
+    const layout = try ps1.MainLayout.forRelease(exe.profile.id);
+    const main = exe.main;
     const base = items.main_base;
     const main_body = main.body;
 
@@ -891,7 +905,7 @@ pub fn compileFieldAudio(
         .{ .selector = 84, .expected = 0x42d },
     };
     for (selector_pins) |pin| {
-        const req = try mainHalf(main.file, base, selector_table_va + pin.selector * 2);
+        const req = try mainHalf(main.file, base, layout.lateData(selector_table_va) + pin.selector * 2);
         if (req != pin.expected) return error.FieldMusicSelectorChanged;
     }
 
@@ -933,7 +947,7 @@ pub fn compileFieldAudio(
 
     for (before_xa) |spec| {
         const row = try audio.rowByIndex(rows, spec.index);
-        try verifyDot8Descriptor(main.file, base, row);
+        try verifyDot8Descriptor(main.file, base, layout, row);
         const exp = try audio.exportResource(io, scratch, image, spec.name, row);
         const wav_hex = identity.sha256Hex(exp.wav_bytes);
         try field_tracks.append(scratch, .{
@@ -978,7 +992,7 @@ pub fn compileFieldAudio(
 
     for (after_xa) |spec| {
         const row = try audio.rowByIndex(rows, spec.index);
-        try verifyDot8Descriptor(main.file, base, row);
+        try verifyDot8Descriptor(main.file, base, layout, row);
         const exp = try audio.exportResource(io, scratch, image, spec.name, row);
         const wav_hex = identity.sha256Hex(exp.wav_bytes);
         try field_tracks.append(scratch, .{
