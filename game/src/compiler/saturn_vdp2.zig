@@ -201,6 +201,12 @@ pub fn exportVerifiedStills(
     defer allocator.free(k_logo);
     const tosyo = try saturn_release.readFile(io, allocator, image, iso_entries, "TOSYO.BIN");
     defer allocator.free(tosyo);
+    const tm_logo = try saturn_release.readFile(io, allocator, image, iso_entries, "TM_LOGO.BIN");
+    defer allocator.free(tm_logo);
+    const kabe_ovl = try saturn_release.readFile(io, allocator, image, iso_entries, "KABE.BIN");
+    defer allocator.free(kabe_ovl);
+    const wall_bin = try saturn_release.readFile(io, allocator, image, iso_entries, "WALL.BIN");
+    defer allocator.free(wall_bin);
 
     const edata_vfs = saturn_vfs.sliceForContainer(vfs, "E_DATA.BIN");
     if (edata_vfs.len < 4) return error.MissingEndingData;
@@ -266,6 +272,15 @@ pub fn exportVerifiedStills(
             .palette = end_ovl[0x577C..][0..512],
             .transparent_zero = false,
         },
+        .{
+            .id = "truemotion_logo",
+            .source_file = "TM_LOGO.BIN",
+            .palette_source = "TAKU.BIN+0x8A8C",
+            .out_name = "tm_logo.png",
+            .data = tm_logo,
+            .palette = taku[0x8A8C..][0..512],
+            .transparent_zero = false,
+        },
     };
 
     const OverlayJob = struct {
@@ -295,7 +310,7 @@ pub fn exportVerifiedStills(
     const bath_pal = try saturn_vfs.extractEntry(io, allocator, image, iso_entries, bath_vfs[4]);
     defer allocator.free(bath_pal);
 
-    const results = try allocator.alloc(ExportedStill, jobs.len + overlay_jobs.len + 4);
+    const results = try allocator.alloc(ExportedStill, jobs.len + overlay_jobs.len + 5);
     errdefer allocator.free(results);
 
     for (jobs, 0..) |job, i| {
@@ -362,6 +377,26 @@ pub fn exportVerifiedStills(
             .width = screen.width,
             .height = screen.height,
             .file = bath_files[bi],
+            .png_sha256 = catalog.sha256Hex(png),
+        };
+    }
+
+    // Ancient stone wall puzzle background (`WALL.BIN` 20x16 PNT + LZSS @0x1418 + `KABE.BIN+0x008` pal).
+    {
+        const dec_wall = try lzss.decodeContainer(allocator, wall_bin, 0x1418);
+        defer allocator.free(dec_wall.output);
+        const screen = try decodePnt16BitRaw(allocator, wall_bin[4..644], dec_wall.output, kabe_ovl[0x008..][0..512], 20, 16, false);
+        defer allocator.free(screen.pixels);
+        const png = try rgba_png.encode(allocator, screen.width, screen.height, screen.pixels);
+        defer allocator.free(png);
+        try out_dir.writeFile(io, .{ .sub_path = "wall_bg.png", .data = png });
+        results[jobs.len + overlay_jobs.len + 4] = .{
+            .id = "wall_bg",
+            .source_file = "WALL.BIN",
+            .palette_source = "KABE.BIN+0x008",
+            .width = screen.width,
+            .height = screen.height,
+            .file = "wall_bg.png",
             .png_sha256 = catalog.sha256Hex(png),
         };
     }

@@ -61,6 +61,94 @@ test "Saturn-extracted audio/dice.zon validates via audio_route.loadDice and mat
     }
 }
 
+test "Saturn-extracted audio/defeat.zon validates via audio_route.loadDefeat and matches WAV SHA-256" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const audio_dir = "../kit/work/build/saturn_pack/audio";
+
+    const bytes = cwd.readFileAlloc(io, audio_dir ++ "/defeat.zon", allocator, .limited(4096)) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    defer allocator.free(bytes);
+
+    const parsed = try audio_route.loadDefeat(allocator, bytes);
+    defer parsed.deinit();
+    const track = parsed.value.track();
+    const rel = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ audio_dir, track.path });
+    defer allocator.free(rel);
+    const wav = try cwd.readFileAlloc(io, rel, allocator, .limited(@as(usize, track.frames) * 4 + 1024));
+    defer allocator.free(wav);
+    try std.testing.expect(track.matches(wav));
+}
+
+test "Saturn-extracted audio/battle.zon validates via audio_route.loadBattle and matches CD-DA WAV SHA-256s" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const audio_dir = "../kit/work/build/saturn_pack/audio";
+
+    const bytes = cwd.readFileAlloc(io, audio_dir ++ "/battle.zon", allocator, .limited(4096)) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    defer allocator.free(bytes);
+
+    const parsed = try audio_route.loadBattle(allocator, bytes);
+    defer parsed.deinit();
+    for (parsed.value.tracks) |track| {
+        const rel = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ audio_dir, track.path });
+        defer allocator.free(rel);
+        const wav = try cwd.readFileAlloc(io, rel, allocator, .limited(@as(usize, track.frames) * 4 + 1024));
+        defer allocator.free(wav);
+        try std.testing.expect(track.matches(wav));
+    }
+}
+
+test "Saturn-extracted war/war.zon exports all 9 dual-layer War Battle scenes" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const path = "../kit/work/build/saturn_pack/war/war.zon";
+
+    const bytes = cwd.readFileAlloc(io, path, allocator, .limited(64 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    defer allocator.free(bytes);
+
+    const Row = struct {
+        index: u8,
+        sector_offset: u32,
+        fg_width: u32,
+        fg_height: u32,
+        sky_width: u32,
+        sky_height: u32,
+        fg_file: []const u8,
+        sky_file: []const u8,
+        composite_file: []const u8,
+        composite_sha256: []const u8,
+    };
+    const Manifest = struct {
+        schema: []const u8,
+        release: []const u8,
+        boot_sha256: []const u8,
+        source_file: []const u8,
+        scenes: []const Row,
+    };
+    const parsed = try zon_load.parseWire(Manifest, allocator, bytes, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqualStrings("suikoden-saturn-war/1", parsed.value.schema);
+    try std.testing.expectEqual(@as(usize, 9), parsed.value.scenes.len);
+    for (parsed.value.scenes) |sc| {
+        try std.testing.expectEqual(@as(u32, 320), sc.fg_width);
+        try std.testing.expectEqual(@as(u32, 240), sc.fg_height);
+        try std.testing.expectEqual(@as(u32, 256), sc.sky_width);
+        try std.testing.expectEqual(@as(u32, 192), sc.sky_height);
+    }
+}
+
 test "Saturn-extracted duel/presentation.zon parses, validates atlas bounds, and matches atlas SHA-256" {
     const allocator = std.testing.allocator;
     const io = std.testing.io;

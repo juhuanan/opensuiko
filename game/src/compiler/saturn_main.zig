@@ -12,6 +12,7 @@ const saturn_portraits = @import("saturn_portraits.zig");
 const saturn_release = @import("saturn_release.zig");
 const saturn_vdp2 = @import("saturn_vdp2.zig");
 const saturn_vfs = @import("saturn_vfs.zig");
+const saturn_war = @import("saturn_war.zig");
 const saturn_world = @import("saturn_world.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -62,6 +63,10 @@ pub fn main(init: std.process.Init) !void {
         if (args.len < 4) return usage();
         return cmdExtractDuels(init, arena, args[2], args[3]);
     }
+    if (std.mem.eql(u8, args[1], "extract-war")) {
+        if (args.len < 4) return usage();
+        return cmdExtractWar(init, arena, args[2], args[3]);
+    }
     if (std.mem.eql(u8, args[1], "build-engine-pack")) {
         if (args.len < 4) return usage();
         const cue_opt: ?[]const u8 = if (args.len >= 5) args[4] else null;
@@ -75,7 +80,7 @@ pub fn main(init: std.process.Init) !void {
 }
 
 fn usage() error{InvalidArguments} {
-    std.log.err("usage: suikoden-saturn-compiler <inspect|dump-vfs|extract-portraits|extract-stills|extract-sprites|extract-audio|extract-areas|extract-world|extract-duels|extract-cdda|extract-all|build-engine-pack> ...", .{});
+    std.log.err("usage: suikoden-saturn-compiler <inspect|dump-vfs|extract-portraits|extract-stills|extract-sprites|extract-audio|extract-areas|extract-world|extract-duels|extract-war|extract-cdda|extract-all|build-engine-pack> ...", .{});
     return error.InvalidArguments;
 }
 
@@ -522,6 +527,43 @@ fn cmdExtractDuels(
     try w.flush();
 }
 
+fn cmdExtractWar(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const exported = try saturn_war.exportAll(
+        init.io,
+        arena,
+        &image,
+        entries,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported {d} Saturn War Battle scenes (fg + sky + composite) + war.zon to {s}\n", .{ exported.len, out_dir_path });
+    for (exported) |sc| {
+        try w.print("  war_{d:0>2} (sec {d:3}): fg={d}x{d} sky={d}x{d} sha256={s}\n", .{
+            sc.index, sc.sector_offset, sc.fg_width, sc.fg_height, sc.sky_width, sc.sky_height, &sc.composite_sha256,
+        });
+    }
+    try w.flush();
+}
+
 fn cmdBuildEnginePack(
     init: std.process.Init,
     arena: std.mem.Allocator,
@@ -566,8 +608,9 @@ fn cmdBuildEnginePack(
     try w.print("  portraits:          {d}\n", .{summary.portraits});
     try w.print("  stills:             {d}\n", .{summary.stills});
     try w.print("  world_regions:      {d}\n", .{summary.world_regions});
+    try w.print("  war_scenes:         {d}\n", .{summary.war_scenes});
     try w.print("  duel_atlas:         {d}x{d} (saturn-extracted-duel-art/1)\n", .{ summary.duel_atlas_w, summary.duel_atlas_h });
-    try w.print("  proven_audio:       {d} tracks + audio/dice.zon\n", .{summary.proven_audio_tracks});
+    try w.print("  proven_audio:       {d} tracks (dice.zon + defeat.zon + battle.zon)\n", .{summary.proven_audio_tracks});
     try w.flush();
 }
 
@@ -584,6 +627,7 @@ fn cmdExtractAll(
     try cmdExtractAreas(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "areas" }), "all");
     try cmdExtractWorld(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "world" }));
     try cmdExtractDuels(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "duels" }));
+    try cmdExtractWar(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "war" }));
     try cmdExtractAudio(init, arena, disc_path, try std.fs.path.join(arena, &.{ out_root, "audio", "streams" }), "all");
     try cmdExtractCdda(init, arena, disc_path, cue_path, try std.fs.path.join(arena, &.{ out_root, "audio", "cdda" }));
 }

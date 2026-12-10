@@ -25,6 +25,7 @@ const saturn_portraits = @import("saturn_portraits.zig");
 const saturn_release = @import("saturn_release.zig");
 const saturn_vdp2 = @import("saturn_vdp2.zig");
 const saturn_vfs = @import("saturn_vfs.zig");
+const saturn_war = @import("saturn_war.zig");
 const saturn_world = @import("saturn_world.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -340,7 +341,9 @@ pub fn buildDuelPack(
     };
 }
 
-/// Export all statically proven Saturn audio roles + engine-loadable `audio/dice.zon`.
+/// Export all statically & acoustically proven Saturn audio roles +
+/// engine-loadable `audio/dice.zon`, `audio/defeat.zon`, and (when a `.cue`
+/// sheet is provided) `audio/battle.zon`.
 pub fn buildAudioPack(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -349,6 +352,7 @@ pub fn buildAudioPack(
     boot: []const u8,
     release_name: []const u8,
     boot_sha256: *const [64]u8,
+    cue_text: ?[]const u8,
     out_dir: std.Io.Dir,
 ) !usize {
     try out_dir.createDirPath(io, "audio");
@@ -359,8 +363,11 @@ pub fn buildAudioPack(
     const lp_tracks = try saturn_audio.parseBankTable(allocator, boot, .bgm_loop);
     defer allocator.free(lp_tracks);
     const lp_file = try catalog.findEntry(iso_entries, saturn_audio.BankKind.bgm_loop.filename());
+    const os_tracks = try saturn_audio.parseBankTable(allocator, boot, .bgm_oneshot);
+    defer allocator.free(os_tracks);
+    const os_file = try catalog.findEntry(iso_entries, saturn_audio.BankKind.bgm_oneshot.filename());
 
-    const StreamTrackZon = struct {
+    const DiceTrackZon = struct {
         id: enum { area_b, dice },
         path: []const u8,
         sample_rate: u32,
@@ -371,7 +378,31 @@ pub fn buildAudioPack(
     };
     const DiceAudioZon = struct {
         schema: []const u8,
-        tracks: [2]StreamTrackZon,
+        tracks: [2]DiceTrackZon,
+    };
+    const BattleTrackId = enum { battle, boss, victory };
+    const BattleTrackZon = struct {
+        id: BattleTrackId,
+        path: []const u8,
+        sample_rate: u32,
+        frames: u32,
+        loop_start_frame: u32,
+        volume: u8,
+        sha256: []const u8,
+    };
+    const BattleAudioZon = struct {
+        schema: []const u8,
+        tracks: [3]BattleTrackZon,
+    };
+    const DefeatAudioZon = struct {
+        schema: []const u8,
+        id: enum { defeat },
+        path: []const u8,
+        sample_rate: u32,
+        frames: u32,
+        volume: u8,
+        repeat: bool,
+        sha256: []const u8,
     };
     const ProvenManifestRow = struct {
         role: []const u8,
@@ -390,10 +421,10 @@ pub fn buildAudioPack(
         tracks: []const ProvenManifestRow,
     };
 
-    var dice_tracks: [2]StreamTrackZon = undefined;
-    var rows = try allocator.alloc(ProvenManifestRow, proven_tracks.len);
+    var dice_tracks: [2]DiceTrackZon = undefined;
+    var rows: std.ArrayList(ProvenManifestRow) = .empty;
 
-    for (proven_tracks, 0..) |pt, i| {
+    for (proven_tracks) |pt| {
         const entry = lp_tracks[pt.track_index];
         const raw = try image.extract(io, allocator, lp_file.lba + entry.sector_offset, entry.byte_size);
         defer allocator.free(raw);
@@ -431,7 +462,7 @@ pub fn buildAudioPack(
             };
         }
 
-        rows[i] = .{
+        try rows.append(allocator, .{
             .role = pt.role,
             .bank = pt.bank.filename(),
             .track_index = pt.track_index,
@@ -440,7 +471,7 @@ pub fn buildAudioPack(
             .frames = frames,
             .sha256 = sha,
             .proof = pt.proof,
-        };
+        });
     }
 
     const dice_bytes = try zon.stringifyAlloc(allocator, DiceAudioZon{
@@ -450,16 +481,126 @@ pub fn buildAudioPack(
     defer allocator.free(dice_bytes);
     try audio_dir.writeFile(io, .{ .sub_path = "dice.zon", .data = dice_bytes });
 
+    // Defeat (`audio/defeat.zon`): CDBGM_1S[6] (song[0x4C], r=0.912 vs PS1 XA1 ch2).
+    {
+        const entry = os_tracks[6];
+        const raw = try image.extract(io, allocator, os_file.lba + entry.sector_offset, entry.byte_size);
+        defer allocator.free(raw);
+        const pcm = try saturn_audio.decodeStereoIma(allocator, &tables, raw);
+        defer allocator.free(pcm);
+
+        var wav: std.ArrayList(u8) = .empty;
+        defer wav.deinit(allocator);
+        try audio.writeWav(allocator, &wav, saturn_audio.sample_rate, pcm);
+
+        try audio_dir.writeFile(io, .{ .sub_path = "defeat.wav", .data = wav.items });
+        const sha = try allocator.dupe(u8, &catalog.sha256Hex(wav.items));
+        const frames: u32 = @intCast(pcm.len / 4);
+
+        const defeat_bytes = try zon.stringifyAlloc(allocator, DefeatAudioZon{
+            .schema = "suikoden-defeat-audio/1",
+            .id = .defeat,
+            .path = "defeat.wav",
+            .sample_rate = saturn_audio.sample_rate,
+            .frames = frames,
+            .volume = 127,
+            .repeat = false,
+            .sha256 = sha,
+        });
+        defer allocator.free(defeat_bytes);
+        try audio_dir.writeFile(io, .{ .sub_path = "defeat.zon", .data = defeat_bytes });
+
+        try rows.append(allocator, .{
+            .role = "defeat",
+            .bank = saturn_audio.BankKind.bgm_oneshot.filename(),
+            .track_index = 6,
+            .file = "defeat.wav",
+            .sample_rate = saturn_audio.sample_rate,
+            .frames = frames,
+            .sha256 = sha,
+            .proof = "boot '0' song[0x4C] -> CDBGM_1S[6] (16.3s); called in boot '0' + FUKU.PCK; r=0.912 vs PS1 XA1 ch2",
+        });
+    }
+
+    // Battle / Boss / Victory (`audio/battle.zon`): Red Book CD-DA Tracks 2, 3, 4.
+    if (cue_text) |cue| {
+        if (image.geometry.isRaw2352()) {
+            const total_sectors = image.size / disc.raw_sector_bytes;
+            const cue_tracks = try saturn_cue.parseCue(allocator, cue);
+            defer allocator.free(cue_tracks);
+            const spans = try saturn_cue.audioSpans(allocator, cue_tracks, total_sectors);
+            defer allocator.free(spans);
+
+            const CddaRole = struct {
+                id: BattleTrackId,
+                role: []const u8,
+                file: []const u8,
+                track_number: u8,
+                proof: []const u8,
+            };
+            const cdda_roles = [3]CddaRole{
+                .{ .id = .battle, .role = "battle", .file = "battle.wav", .track_number = 2, .proof = "boot '0' song[0x0B] -> CD-DA Track 2 (44.1kHz stereo); r=0.971 lag=0 vs PS1 BATTLE1.8" },
+                .{ .id = .boss, .role = "boss", .file = "boss.wav", .track_number = 3, .proof = "boot '0' song[0xBF] -> CD-DA Track 3 (44.1kHz stereo); r=0.977 lag=0 vs PS1 BATTLE2.8" },
+                .{ .id = .victory, .role = "victory", .file = "victory.wav", .track_number = 4, .proof = "boot '0' song[0x0C] -> CD-DA Track 4 (44.1kHz stereo); r=0.852 lag=0 vs PS1 WIN1.8" },
+            };
+
+            var battle_tracks: [3]BattleTrackZon = undefined;
+            var found_count: usize = 0;
+            for (cdda_roles, 0..) |cr, ri| {
+                for (spans) |sp| {
+                    if (sp.number != cr.track_number) continue;
+                    const pcm = try image.extractRawSectors(io, allocator, sp.start_lba, sp.sector_count);
+                    defer allocator.free(pcm);
+                    var wav: std.ArrayList(u8) = .empty;
+                    defer wav.deinit(allocator);
+                    try audio.writeWav(allocator, &wav, saturn_cue.cdda_sample_rate, pcm);
+                    try audio_dir.writeFile(io, .{ .sub_path = cr.file, .data = wav.items });
+                    const sha = try allocator.dupe(u8, &catalog.sha256Hex(wav.items));
+                    const frames: u32 = @intCast(pcm.len / 4);
+                    battle_tracks[ri] = .{
+                        .id = cr.id,
+                        .path = cr.file,
+                        .sample_rate = saturn_cue.cdda_sample_rate,
+                        .frames = frames,
+                        .loop_start_frame = 0,
+                        .volume = 127,
+                        .sha256 = sha,
+                    };
+                    try rows.append(allocator, .{
+                        .role = cr.role,
+                        .bank = "CD-DA",
+                        .track_index = cr.track_number,
+                        .file = cr.file,
+                        .sample_rate = saturn_cue.cdda_sample_rate,
+                        .frames = frames,
+                        .sha256 = sha,
+                        .proof = cr.proof,
+                    });
+                    found_count += 1;
+                    break;
+                }
+            }
+            if (found_count == 3) {
+                const battle_bytes = try zon.stringifyAlloc(allocator, BattleAudioZon{
+                    .schema = "suikoden-battle-audio/1",
+                    .tracks = battle_tracks,
+                });
+                defer allocator.free(battle_bytes);
+                try audio_dir.writeFile(io, .{ .sub_path = "battle.zon", .data = battle_bytes });
+            }
+        }
+    }
+
     const manifest_bytes = try zon.stringifyAlloc(allocator, ProvenManifest{
         .schema = "suikoden-saturn-proven-audio/1",
         .release = release_name,
         .boot_sha256 = boot_sha256,
-        .tracks = rows,
+        .tracks = rows.items,
     });
     defer allocator.free(manifest_bytes);
     try audio_dir.writeFile(io, .{ .sub_path = "saturn_tracks.zon", .data = manifest_bytes });
 
-    return proven_tracks.len;
+    return rows.items.len;
 }
 
 pub const PackSummary = struct {
@@ -467,6 +608,7 @@ pub const PackSummary = struct {
     portraits: usize,
     stills: usize,
     world_regions: usize,
+    war_scenes: usize,
     duel_atlas_w: u32,
     duel_atlas_h: u32,
     proven_audio_tracks: usize,
@@ -553,7 +695,7 @@ pub fn buildEnginePack(
     defer allocator.free(chars_bytes);
     try chars_dir.writeFile(io, .{ .sub_path = "characters.zon", .data = chars_bytes });
 
-    // 3. Stills (15 VDP2 screens including 4 Saturn-exclusive bathhouses)
+    // 3. Stills (17 VDP2 screens including 4 bathhouses, WALL.BIN, and TM_LOGO.BIN)
     try out_dir.createDirPath(io, "stills");
     var stills_dir = try out_dir.openDir(io, "stills", .{});
     defer stills_dir.close(io);
@@ -565,19 +707,19 @@ pub fn buildEnginePack(
     defer world_dir.close(io);
     const worlds = try saturn_world.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, world_dir);
 
-    // 5. Engine-loadable Duel presentation (`duel/atlas.png` + `duel/presentation.zon`)
+    // 5. War Battle dual-layer scenes (`W_DATA.BIN`, 9 battlefields + skies + composites)
+    try out_dir.createDirPath(io, "war");
+    var war_dir = try out_dir.openDir(io, "war", .{});
+    defer war_dir.close(io);
+    const war_scenes = try saturn_war.exportAll(io, allocator, image, iso_entries, release_name, boot_sha256, war_dir);
+
+    // 6. Engine-loadable Duel presentation (`duel/atlas.png` + `duel/presentation.zon`)
     const duel_res = try buildDuelPack(io, allocator, image, iso_entries, vfs, out_dir);
 
-    // 6. Engine-loadable Audio (`audio/dice.zon` + 10 proven BGM tracks) + optional CD-DA
-    const audio_cnt = try buildAudioPack(io, allocator, image, iso_entries, boot, release_name, boot_sha256, out_dir);
-    if (cue_text) |cue| {
-        try out_dir.createDirPath(io, "audio/cdda");
-        var cdda_dir = try out_dir.openDir(io, "audio/cdda", .{});
-        defer cdda_dir.close(io);
-        _ = try saturn_cue.exportAudioTracks(io, allocator, image, cue, cdda_dir);
-    }
+    // 7. Engine-loadable Audio (`audio/dice.zon`, `audio/defeat.zon`, `audio/battle.zon` + proven BGM)
+    const audio_cnt = try buildAudioPack(io, allocator, image, iso_entries, boot, release_name, boot_sha256, cue_text, out_dir);
 
-    // 7. Top-level vendor-neutral pack manifest (`pack.zon`)
+    // 8. Top-level vendor-neutral pack manifest (`pack.zon`)
     const PackManifest = struct {
         schema: []const u8,
         platform: []const u8,
@@ -590,6 +732,7 @@ pub fn buildEnginePack(
         portraits_exported: usize,
         stills_exported: usize,
         world_regions_exported: usize,
+        war_scenes_exported: usize,
         proven_audio_tracks: usize,
     };
     const pack_bytes = try zon.stringifyAlloc(allocator, PackManifest{
@@ -604,6 +747,7 @@ pub fn buildEnginePack(
         .portraits_exported = portraits.len,
         .stills_exported = stills.len,
         .world_regions_exported = worlds.len,
+        .war_scenes_exported = war_scenes.len,
         .proven_audio_tracks = audio_cnt,
     });
     defer allocator.free(pack_bytes);
@@ -614,6 +758,7 @@ pub fn buildEnginePack(
         .portraits = portraits.len,
         .stills = stills.len,
         .world_regions = worlds.len,
+        .war_scenes = war_scenes.len,
         .duel_atlas_w = duel_res.atlas_w,
         .duel_atlas_h = duel_res.atlas_h,
         .proven_audio_tracks = audio_cnt,
