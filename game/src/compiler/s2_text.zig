@@ -56,6 +56,12 @@ fn iconTag(b: u8) ?[]const u8 {
     };
 }
 
+/// 8008D57C..750. F0/F1 consume a bit index that can be zero and
+/// are not character names. Keep their behavior separate from visible text.
+pub fn auxCommand(raw: []const u8) bool {
+    return raw.len >= 2 and raw[0] == 5 and (raw[1] == 0xf0 or raw[1] == 0xf1);
+}
+
 /// Decode a Suikoden II single-byte string into a UTF-8/ASCII buffer.
 pub fn decodeAlloc(allocator: std.mem.Allocator, raw: []const u8, options: Options) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
@@ -81,6 +87,9 @@ pub fn decodeAlloc(allocator: std.mem.Allocator, raw: []const u8, options: Optio
             try out.append(allocator, '\n');
         } else if (options.dialogue_controls and b == 0x0D) {
             try out.appendSlice(allocator, "\n---\n");
+        } else if (options.dialogue_controls and auxCommand(raw[i - 1 ..])) {
+            if (raw.len - i < 2) break;
+            i += 2;
         } else if (options.dialogue_controls and b == 0x05) {
             const arg: u8 = if (i < raw.len) blk: {
                 const v = raw[i];

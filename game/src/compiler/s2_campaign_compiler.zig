@@ -318,40 +318,18 @@ pub fn extractSlusAreaRegistry(
     return out.toOwnedSlice(arena);
 }
 
-/// Extract all dialogue banks (`hdr+0x00 -> ptr0 -> *(ptr0+4) -> banks[b][i]`,
-/// hardware-verified at `SLUS_009.58 @ 0x800A3380..0x800A33B0`) from any `V*.BIN`.
-pub fn extractAreaDialogueBanks(
-    arena: std.mem.Allocator,
-    data: []const u8,
-) ![]const []const []const u8 {
-    const base = try s2_area.detectLoadBase(data);
-    const hdr_ram = std.mem.readInt(u32, data[0..4], .little);
-    const ptr0 = readU32(data, base, hdr_ram + 0) orelse return &.{};
-    const banks_ram = readU32(data, base, ptr0 + 4) orelse return &.{};
-
-    var banks: std.ArrayList([]const []const u8) = .empty;
-    var bi: usize = 0;
-    while (bi < 16) : (bi += 1) {
-        const bank_ptr = readU32(data, base, banks_ram + @as(u32, @intCast(bi * 4))) orelse break;
-        const bank_off = ramToOff(data, base, bank_ptr) orelse break;
-        // Stop if the bank's first pointer is not a valid in-file RAM pointer.
-        if (bank_off + 4 > data.len) break;
-        const first_str = std.mem.readInt(u32, data[bank_off..][0..4], .little);
-        if (ramToOff(data, base, first_str) == null) break;
-
-        var strings: std.ArrayList([]const u8) = .empty;
-        var si: usize = 0;
-        while (si < 128) : (si += 1) {
-            const sp = readU32(data, base, bank_ptr + @as(u32, @intCast(si * 4))) orelse break;
-            const so = ramToOff(data, base, sp) orelse break;
-            // Detect bank boundary (when next pointer jumps back into a table or invalid string).
-            if (si > 0 and sp < first_str and first_str - sp > 0x4000) break;
-            const raw = try s2_text.decodeAlloc(arena, data[so..@min(data.len, so + 512)], .{ .dialogue_controls = true });
-            try strings.append(arena, raw);
-        }
-        try banks.append(arena, try strings.toOwnedSlice(arena));
+/// Extract the original field's physical, two-level dialogue table. Repeat
+/// aliased bank slots; never use an area id, a fixed bank count, or a callback
+/// pattern to decide which original text exists.
+pub fn extractAreaDialogueBanks(arena: std.mem.Allocator, data: []const u8) ![]const []const []const u8 {
+    const mapped = try @import("s2_dialogue_source.zig").read(arena, data, try s2_area.detectLoadBase(data));
+    const decoded = try arena.alloc([]const []const u8, mapped.len);
+    for (mapped, decoded) |bank, *result| {
+        const lines = try arena.alloc([]const u8, bank.len);
+        for (bank, lines) |source, *line| line.* = if (source) |bytes| try s2_text.decodeAlloc(arena, bytes, .{ .dialogue_controls = true }) else "";
+        result.* = lines;
     }
-    return banks.toOwnedSlice(arena);
+    return decoded;
 }
 
 /// Extract all `room_scenes` (actors + events + direct `0x0C` room warp zones)
