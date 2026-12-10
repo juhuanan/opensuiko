@@ -245,6 +245,7 @@ pub fn build(b: *std.Build) !void {
         .{ "preparation_content", "src/content/preparation.zig", &.{"item_tables_content"} },
         .{ "validation", "src/validation.zig", &.{} },
         .{ "content_identity", "src/content_identity.zig", &.{} },
+        .{ "s2_war_plan", "src/war/s2_deployment.zig", &.{"content_identity"} },
         .{ "zon_load", "src/zon_load.zig", &.{"content_identity"} },
         .{ "battle_camera_content", "src/content/battle_camera.zig", &.{"zon_load"} },
         .{ "battle_rules", "src/battle/battle_rules.zig", &.{ "validation", "zon_load" } },
@@ -266,7 +267,7 @@ pub fn build(b: *std.Build) !void {
         .{ "battle_camera", "src/battle/battle_camera.zig", &.{ "battle_camera_content", "battle_sin_cos_data", "fixed_q12" } },
         .{ "hq_state", "src/hq_state.zig", &.{} },
         .{ "campaign_state", "src/campaign_state.zig", &.{} },
-        .{ "war", "src/war/war.zig", &.{ "zon_load", "war_sound" } },
+        .{ "war", "src/war/war.zig", &.{ "zon_load", "war_sound", "s2_war_plan" } },
         .{ "field_dialogue", "src/field/field_dialogue.zig", &.{"field_motion"} },
         .{ "field_movement", "src/field/field_movement.zig", &.{} },
         .{ "field_services", "src/field/field_services.zig", &.{} },
@@ -763,7 +764,7 @@ pub fn build(b: *std.Build) !void {
     }, &.{}, false);
     compiler_tests.dependOn(pc_tests);
 
-    _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{});
+    _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{"s2_war_plan"});
     const s2_tests = b.step("test-s2", "Run Suikoden II release, LZSS, text, table, play art, and area extractor tests");
     r.addTests(s2_tests, &.{
         "src/compiler/s2_release.zig",
@@ -781,7 +782,9 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/s2_campaign_compiler.zig",
         "src/compiler/s2_field_package.zig",
         "src/compiler/s2_campaign_export.zig",
-    }, &.{}, false);
+    }, &.{"s2_war_plan"}, false);
+    _ = r.addTest(s2_tests, "src/war/s2_deployment.zig", &.{"content_identity"}, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2_war_scenarios.zig", &.{ "s2_war_plan", "war" }, false);
     compiler_tests.dependOn(s2_tests);
 
     const s2_slice_tests = b.step("test-s2-slice", "Run live OpenSuiko runtime vertical-slice replay on compiled Suikoden II VA01 field package");

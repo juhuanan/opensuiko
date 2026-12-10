@@ -108,6 +108,38 @@ pub const Packet = struct {
 
 pub const ParsedPacket = zon_load.Parsed(Packet);
 
+pub const s2 = @import("s2_war_plan");
+pub const ParsedScenarios = union(enum) {
+    s1: ParsedPacket,
+    s2: zon_load.Parsed(s2.Packet),
+
+    pub fn deinit(self: ParsedScenarios) void {
+        switch (self) {
+            inline else => |packet| packet.deinit(),
+        }
+    }
+};
+
+/// Explicit opt-in for the same war/scenarios.zon file in either game.
+/// Existing S1 gameplay continues to use load(). A schema-less S2 stub is
+/// not an empty arm, and a caller expecting S2 may never fall through to S1.
+pub fn loadScenarios(allocator: std.mem.Allocator, bytes: []const u8, expected_s2: ?s2.Hash) !ParsedScenarios {
+    if (bytes.len > max_json_bytes) return error.WarContentTooLarge;
+    const header = try zon_load.parseWire(struct { schema: ?[]const u8 = null }, allocator, bytes, .{ .ignore_unknown_fields = true });
+    defer header.deinit();
+    const tag = header.value.schema orelse return error.MissingWarScenarioSchema;
+    if (std.mem.eql(u8, tag, schema)) {
+        if (expected_s2 != null) return error.UnexpectedWarScenarioSchema;
+        return .{ .s1 = try load(allocator, bytes) };
+    }
+    if (!std.mem.eql(u8, tag, s2.schema)) return error.UnexpectedWarScenarioSchema;
+    const expected = expected_s2 orelse return error.MissingS2WarFingerprint;
+    const packet = try zon_load.parseWire(s2.Packet, allocator, bytes, .{});
+    errdefer packet.deinit();
+    try packet.value.validate(expected);
+    return .{ .s2 = packet };
+}
+
 pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !ParsedPacket {
     if (bytes.len > max_json_bytes) return error.WarContentTooLarge;
     const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{ .ignore_unknown_fields = true });
