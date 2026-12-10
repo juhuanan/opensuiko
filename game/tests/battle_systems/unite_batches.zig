@@ -153,7 +153,7 @@ test "Elf Unite runs member and arrow programs without flattened tracks for ever
         var draws = tape.init();
         if (owner == 0) {
             var refused = combat;
-            var graphics: [64]battle.UniteGraphic = undefined;
+            var graphics: [256]battle.UniteGraphic = undefined;
             @memcpy(graphics[0..content.unite_graphics.len], content.unite_graphics);
             var poses: [256]battle.UniteGraphicPose = undefined;
             for (graphics[0..content.unite_graphics.len]) |*graphic| if (std.mem.eql(u8, graphic.id, "kirkis")) {
@@ -251,7 +251,7 @@ test "Wild Arrow scenes bind source profiles group damage fans and returns for e
         var draws = tape.init();
         if (record == 2 and owner == 0) for ([_]u16{ 4, 10 }) |missing_pose| {
             var refused = combat;
-            var graphics: [64]battle.UniteGraphic = undefined;
+            var graphics: [256]battle.UniteGraphic = undefined;
             @memcpy(graphics[0..content.unite_graphics.len], content.unite_graphics);
             var poses: [256]battle.UniteGraphicPose = undefined;
             for (graphics[0..content.unite_graphics.len]) |*graphic| if (std.mem.eql(u8, graphic.id, "sylvina")) {
@@ -384,7 +384,7 @@ test "Ninja full scene binds recipient assist member phases and independent targ
         var draws = tape.init();
         if (owner == 0) {
             var refused = combat;
-            var graphics: [64]battle.UniteGraphic = undefined;
+            var graphics: [256]battle.UniteGraphic = undefined;
             @memcpy(graphics[0..view.unite_graphics.len], view.unite_graphics);
             var phase_poses: [256]battle.UniteGraphicPose = undefined;
             for (graphics[0..view.unite_graphics.len]) |*graphic| if (std.mem.eql(u8, graphic.id, "fuma")) {

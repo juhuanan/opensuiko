@@ -55,14 +55,195 @@ pub fn loadItems(allocator: std.mem.Allocator) !field.items.ParsedRules {
     return cachedItems(allocator);
 }
 
-pub fn loadBattle(comptime file: []const u8, allocator: std.mem.Allocator) !battle.ParsedContent {
-    const Loader = struct {
-        fn load(a: std.mem.Allocator, raw: []const u8) !battle.ParsedContent {
-            const normalized = try canonical.normalizeSchemaPrefix(raw, "suikoden-battle-trial/", "46");
-            return battle.load(a, normalized);
+const parry_review_encounter = battle.Encounter{
+    .id = "parry_review",
+    .title = "Parry source actor review",
+    .enemies = &.{"kobold_type_1"},
+    .experience_per_member = 0,
+    .positions = &.{.{ .x = -128, .y = 0, .z = 0 }},
+    .enemy_rows = &.{.front},
+};
+
+fn filterAllowed(arena: std.mem.Allocator, content: battle.Content, members: []const []const u8) ![]const []const u8 {
+    var kept = std.ArrayList([]const u8).empty;
+    for (members) |id| if (content.partyProfile(id) != null) try kept.append(arena, id);
+    return kept.toOwnedSlice(arena);
+}
+
+pub fn restrictParty(arena: std.mem.Allocator, content: *battle.Content, party: []const battle.Profile) !void {
+    content.party = party;
+    content.medicine_timings = &.{};
+    content.party_attacks = &.{};
+    if (content.systems) |*rules| {
+        var runes = std.ArrayList(battle.systems.Rune).empty;
+        for (rules.runes) |rune| {
+            var copy = rune;
+            if (copy.allowed_members) |members| {
+                const kept = try filterAllowed(arena, content.*, members);
+                if (kept.len == 0) continue;
+                copy.allowed_members = kept;
+            }
+            try runes.append(arena, copy);
         }
-    };
-    return cachedLoad(Loader.load, "fixtures/" ++ file, allocator);
+        rules.runes = try runes.toOwnedSlice(arena);
+        var equipment = std.ArrayList(battle.systems.Equipment).empty;
+        for (rules.equipment) |gear| {
+            var copy = gear;
+            if (copy.allowed_members) |members| {
+                const kept = try filterAllowed(arena, content.*, members);
+                if (kept.len == 0) continue;
+                copy.allowed_members = kept;
+            }
+            try equipment.append(arena, copy);
+        }
+        rules.equipment = try equipment.toOwnedSlice(arena);
+        var unites = std.ArrayList(battle.systems.Unite).empty;
+        for (rules.additional_unites) |unite| {
+            if (content.partyProfile(unite.members[0]) != null and content.partyProfile(unite.members[1]) != null) {
+                try unites.append(arena, unite);
+            }
+        }
+        rules.additional_unites = try unites.toOwnedSlice(arena);
+    }
+}
+
+pub fn loadBattle(comptime file: []const u8, allocator: std.mem.Allocator) !battle.ParsedContent {
+    var parsed = try loadUnitesBattleAlloc(allocator);
+    const arena = parsed.arena.allocator();
+    if (comptime std.mem.eql(u8, file, "battle_trial.zon")) {
+        const party = try arena.dupe(battle.Profile, parsed.value.party[0..2]);
+        for (party) |*p| {
+            p.item_art = null;
+            p.rune = null;
+        }
+        const enemies = try arena.dupe(battle.Profile, parsed.value.enemies[0..2]);
+        for (enemies) |*e| e.action_policy = .attack;
+        parsed.value.enemies = enemies;
+        parsed.value.initial_party = null;
+        parsed.value.party_positions = parsed.value.party_positions[0..2];
+        parsed.value.encounters = parsed.value.encounters[0..3];
+        parsed.value.systems = null;
+        parsed.value.unite_graphics = &.{};
+        try restrictParty(arena, &parsed.value, party);
+    } else if (comptime std.mem.eql(u8, file, "demo_batch.zon")) {
+        const ids = [_][]const u8{ "hero", "gremio", "pahn", "viktor", "camille", "tai_ho" };
+        const party = try arena.alloc(battle.Profile, ids.len);
+        for (ids, 0..) |id, i| {
+            party[i] = parsed.value.partyProfile(id).?;
+            party[i].item_art = null;
+            party[i].weapon = null;
+            party[i].rune_locked = false;
+            if (i != 2) party[i].rune = null;
+            if (i == 0) party[i].stats.magic = 35;
+            if (i == 4) {
+                party[i].level = 5;
+                party[i].max_hp = 105;
+                party[i].stats = .{ .attack = 33, .defense = 24, .skill = 29, .speed = 26, .magic = 33, .luck = 20 };
+            }
+        }
+        const enemies = try arena.dupe(battle.Profile, parsed.value.enemies[0..2]);
+        for (enemies) |*e| e.action_policy = .attack;
+        parsed.value.enemies = enemies;
+        parsed.value.initial_party = null;
+        parsed.value.encounters = parsed.value.encounters[0..9];
+        parsed.value.unite_graphics = &.{};
+        try restrictParty(arena, &parsed.value, party);
+        if (parsed.value.systems) |*rules| {
+            const spell_ids = [_][]const u8{ "spell_1", "spell_2", "spell_9", "spell_11", "spell_30", "spell_15", "spell_13" };
+            const old_spells = rules.spells;
+            const demo_spells = try arena.alloc(battle.systems.Spell, spell_ids.len);
+            for (spell_ids, 0..) |id, i| {
+                demo_spells[i] = for (old_spells) |s| {
+                    if (std.mem.eql(u8, s.id, id)) break s;
+                } else unreachable;
+                demo_spells[i].full_heal = false;
+                demo_spells[i].clear_status = false;
+                demo_spells[i].sleep_failure_percent = null;
+            }
+            demo_spells[2].power = 80;
+            demo_spells[3].power = 80;
+            demo_spells[4].group = false;
+            demo_spells[4].power = 50;
+            demo_spells[5].power = 80;
+            const demo_runes = try arena.dupe(battle.systems.Rune, rules.runes);
+            for (demo_runes) |*rune| {
+                rune.allowed_members = null;
+                for (&rune.spells) |*slot| {
+                    if (slot.*) |old_idx| {
+                        const old_id = old_spells[old_idx].id;
+                        slot.* = for (spell_ids, 0..) |id, ni| {
+                            if (std.mem.eql(u8, old_id, id)) break ni;
+                        } else null;
+                    }
+                }
+            }
+            const equip_ids = [_][]const u8{ "bandanna", "headband" };
+            const demo_equip = try arena.alloc(battle.systems.Equipment, equip_ids.len);
+            for (equip_ids, 0..) |id, i| {
+                demo_equip[i] = for (rules.equipment) |eq| {
+                    if (std.mem.eql(u8, eq.id, id)) break eq;
+                } else unreachable;
+                demo_equip[i].allowed_members = null;
+            }
+            rules.spells = demo_spells;
+            rules.runes = demo_runes;
+            rules.equipment = demo_equip;
+        }
+    } else if (comptime std.mem.eql(u8, file, "parry_battle.zon")) {
+        parsed.value.encounters = &.{parry_review_encounter};
+    } else if (comptime std.mem.eql(u8, file, "journey_unites_battle.zon")) {
+        // Canonical trial.zon unchanged.
+    } else {
+        const is_unite_review = comptime blk: {
+            if (std.mem.eql(u8, file, "blacksmith_battle.zon")) break :blk true;
+            if (std.mem.eql(u8, file, "beat_battle.zon")) break :blk true;
+            if (std.mem.eql(u8, file, "couple_battle.zon")) break :blk true;
+            if (std.mem.eql(u8, file, "flash_battle.zon")) break :blk true;
+            if (std.mem.eql(u8, file, "lepant_family_battle.zon")) break :blk true;
+            if (std.mem.eql(u8, file, "martial_battle.zon")) break :blk true;
+            if (std.mem.eql(u8, file, "master_pupil_battle.zon")) break :blk true;
+            if (std.mem.eql(u8, file, "trick_battle.zon")) break :blk true;
+            if (std.mem.eql(u8, file, "warriors_battle.zon")) break :blk true;
+            break :blk false;
+        };
+        if (comptime std.mem.eql(u8, file, "blacksmith_battle.zon")) {
+            parsed.value.initial_party = &.{ "maas", "moose", "meese", "mace", "hero", "gremio" };
+        } else if (comptime std.mem.eql(u8, file, "beat_battle.zon")) {
+            parsed.value.initial_party = &.{ "pahn", "ronnie", "hero", "gremio", "viktor", "yam_koo" };
+        } else if (comptime std.mem.eql(u8, file, "couple_battle.zon")) {
+            parsed.value.initial_party = &.{ "eileen", "lepant", "hero", "gremio", "pahn", "viktor" };
+        } else if (comptime std.mem.eql(u8, file, "flash_battle.zon")) {
+            parsed.value.initial_party = &.{ "liukan", "fukien", "kai", "hero", "gremio", "pahn" };
+        } else if (comptime std.mem.eql(u8, file, "lepant_family_battle.zon")) {
+            parsed.value.initial_party = &.{ "lepant", "eileen", "sheena", "hero", "gremio", "pahn" };
+        } else if (comptime std.mem.eql(u8, file, "martial_battle.zon")) {
+            parsed.value.initial_party = &.{ "eikei", "pahn", "morgan", "hero", "gremio", "viktor" };
+        } else if (comptime std.mem.eql(u8, file, "master_pupil_battle.zon")) {
+            parsed.value.initial_party = &.{ "hero", "kai", "gremio", "pahn", "viktor", "yam_koo" };
+        } else if (comptime std.mem.eql(u8, file, "trick_battle.zon")) {
+            parsed.value.initial_party = &.{ "meg", "juppo", "hero", "gremio", "pahn", "viktor" };
+        } else if (comptime std.mem.eql(u8, file, "warriors_battle.zon")) {
+            parsed.value.initial_party = &.{ "tengaar", "hix", "hero", "gremio", "pahn", "viktor" };
+        } else if (comptime !std.mem.eql(u8, file, "journey_battle.zon") and
+            !std.mem.eql(u8, file, "battle_canonical.zon"))
+        {
+            @compileError("unexpected loadBattle fixture: " ++ file);
+        }
+        if (parsed.value.systems) |*rules| rules.sleep_recovery_percent = 50;
+        const enemies = try arena.dupe(battle.Profile, parsed.value.enemies);
+        for (enemies) |*e| {
+            if (e.action_policy == .source_melee) {
+                if (std.mem.eql(u8, e.id, "red_soldier_ant")) {
+                    e.action_policy = .ant_double_strike;
+                } else {
+                    e.action_policy = .attack;
+                }
+            }
+            if (is_unite_review and std.mem.eql(u8, e.id, "bonbon")) e.max_hp = 5000;
+        }
+        parsed.value.enemies = enemies;
+    }
+    return parsed;
 }
 
 pub fn loadCounter(comptime file: []const u8, allocator: std.mem.Allocator) !@typeInfo(@typeInfo(@TypeOf(battle.counter.load)).@"fn".return_type.?).error_union.payload {

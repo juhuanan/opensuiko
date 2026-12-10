@@ -336,7 +336,7 @@ const Participant = struct { id: []const u8, name: []const u8 };
 const kai = [_]Participant{.{ .id = "kai", .name = "Kai" }};
 
 const UniteLineup = struct {
-    profiles: [11]battle.Profile = undefined,
+    profiles: [96]battle.Profile = undefined,
     initial: [6][]const u8 = undefined,
 
     fn content(self: *UniteLineup, source: battle.Content, first_slot: usize, participants: []const Participant) battle.Content {
@@ -347,13 +347,14 @@ const UniteLineup = struct {
             const index = for (self.profiles[0..count], 0..) |profile, i| {
                 if (std.mem.eql(u8, profile.id, member.id)) break i;
             } else blk: {
-                // Borrow this slot's stats and motion for the substituted character.
-                self.profiles[count] = source.party[slot];
-                self.profiles[count].id = member.id;
                 count += 1;
                 break :blk count - 1;
             };
+            // Borrow this slot's stats and motion for the substituted character.
+            self.profiles[index] = source.party[slot];
+            self.profiles[index].id = member.id;
             self.profiles[index].name = member.name;
+            self.profiles[index].unite_scenes = &.{};
             self.initial[slot] = member.id;
         }
         var view = source;

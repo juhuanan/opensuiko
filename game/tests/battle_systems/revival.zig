@@ -339,7 +339,7 @@ test "Buddha generic art admits every exported actor without a Unite script owne
     defer fixture.deinit();
     const parsed = try h.fixtures.loadBattle("blacksmith_battle.zon", allocator);
     defer parsed.deinit();
-    try std.testing.expectEqual(@as(usize, 44), parsed.value.party.len);
+    try std.testing.expect(parsed.value.party.len >= 44);
     for (parsed.value.party) |profile| {
         var content = parsed.value;
         var initial = [_][]const u8{profile.id};

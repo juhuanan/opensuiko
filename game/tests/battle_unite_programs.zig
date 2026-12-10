@@ -4,6 +4,11 @@ const battle = @import("battle");
 const field = @import("field");
 const allocator = std.testing.allocator;
 
+fn findReaction(packet: battle.spell_scene.Packet, record: u8, variant: u8) battle.spell_scene.UniteReaction {
+    for (packet.unite_reactions) |r| if (r.record == record and r.variant == variant) return r;
+    unreachable;
+}
+
 test "Martial arts reaction sounds reach battle queue once in source order" {
     const content = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer content.deinit();
@@ -11,11 +16,12 @@ test "Martial arts reaction sounds reach battle queue once in source order" {
     defer items.deinit();
     const library = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer library.deinit();
-    const Fixture = struct { programs: []const battle.spell_scene.UniteReaction };
-    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/martial_recipients.zon"), .{ .ignore_unknown_fields = true });
-    defer fixture.deinit();
+    const martial_reactions = [_]battle.spell_scene.UniteReaction{
+        findReaction(library.value, 29, 1),
+        findReaction(library.value, 29, 2),
+    };
     var packet = library.value;
-    packet.unite_reactions = fixture.value.programs;
+    packet.unite_reactions = &martial_reactions;
     try packet.validate(4096, 4096);
     var invalid = packet;
     var reactions = [_]battle.spell_scene.UniteReaction{packet.unite_reactions[0]};
@@ -59,9 +65,14 @@ test "Martial arts reaction sounds reach battle queue once in source order" {
 
 test "Martial arts controller drives source actors through target queue and delayed finish" {
     const controller = battle.unite_martial;
-    const Fixture = struct { programs: battle.actor_program.Packet, animations: battle.actor_host.Resources, bindings: [3]controller.Binding };
-    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/martial_actors.zon"), .{ .ignore_unknown_fields = true });
-    defer parsed.deinit();
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
+    defer bundle.deinit();
+    const unite = bundle.value.find(29).?;
+    const bindings = [3]controller.Binding{
+        .{ .id = unite.members[0].id, .setup = unite.members[0].entry_program.?, .strike = unite.members[0].loop_program.?, .@"return" = unite.return_program.? },
+        .{ .id = unite.members[1].id, .setup = unite.members[1].entry_program.?, .strike = unite.members[1].loop_program.?, .@"return" = unite.return_program.? },
+        .{ .id = unite.members[2].id, .setup = unite.members[2].entry_program.?, .strike = unite.members[2].loop_program.?, .@"return" = unite.return_program.? },
+    };
     const timing = try @import("zon_load").document.parse(battle.unite_queue.Timing, allocator, @embedFile("fixtures/synthetic/martial_queue_timing.zon"), .{});
     defer timing.deinit();
     const Observer = struct {
@@ -77,16 +88,16 @@ test "Martial arts controller drives source actors through target queue and dela
     };
     for ([_][6]bool{ @splat(true), .{ false, true, false, false, true, false }, @splat(false) }) |pending| {
         var actors: [9]battle.actor_host.Actor = undefined;
-        for (0..3) |i| actors[i] = try battle.actor_host.Actor.init(parsed.value.animations.find(parsed.value.bindings[i].id).?, .{ 0, @as(i32, @intCast(i)) * 50 * 4096, 0 });
+        for (0..3) |i| actors[i] = try battle.actor_host.Actor.init(bundle.value.animations.find(bindings[i].id).?, .{ 0, @as(i32, @intCast(i)) * 50 * 4096, 0 });
         for (3..9) |i| actors[i] = battle.actor_host.Actor.anchor(.{ 120 * 4096, @as(i32, @intCast(i)) * 20 * 4096, 0 }, .{ 120 * 4096, 0, 0 }, .{ 0, 0 });
         var children: [10]?battle.actor_host.Actor = @splat(null);
         var observer: u8 = 0;
         var camera = try @import("battle_camera").ActorController.init(@import("battle_camera").settled_pan);
-        var runtime = battle.actor_host.Runtime{ .actors = &actors, .auxiliary = &children, .camera_controller = &camera, .library = .{ .programs = parsed.value.programs, .resources = parsed.value.animations }, .external = .{ .context = &observer, .command = Observer.command, .previous_screen_position = Observer.previous } };
-        var playback = try controller.State.init(&runtime, parsed.value.bindings, .{ 0, 1, 2 }, .{ 3, 4, 5, 6, 7, 8 }, pending, timing.value);
-        try std.testing.expectError(error.InvalidActorBinding, controller.State.init(&runtime, parsed.value.bindings, .{ 0, 0, 2 }, .{ 3, 4, 5, 6, 7, 8 }, pending, timing.value));
-        try std.testing.expectError(error.InvalidActorBinding, controller.State.init(&runtime, parsed.value.bindings, .{ 0, 1, 2 }, .{ 3, 3, 5, 6, 7, 8 }, pending, timing.value));
-        try std.testing.expectError(error.InvalidActorBinding, controller.State.init(&runtime, parsed.value.bindings, .{ 0, 1, 2 }, @splat(null), @splat(true), timing.value));
+        var runtime = battle.actor_host.Runtime{ .actors = &actors, .auxiliary = &children, .camera_controller = &camera, .library = bundle.value.library(), .external = .{ .context = &observer, .command = Observer.command, .previous_screen_position = Observer.previous } };
+        var playback = try controller.State.init(&runtime, bindings, .{ 0, 1, 2 }, .{ 3, 4, 5, 6, 7, 8 }, pending, timing.value);
+        try std.testing.expectError(error.InvalidActorBinding, controller.State.init(&runtime, bindings, .{ 0, 0, 2 }, .{ 3, 4, 5, 6, 7, 8 }, pending, timing.value));
+        try std.testing.expectError(error.InvalidActorBinding, controller.State.init(&runtime, bindings, .{ 0, 1, 2 }, .{ 3, 3, 5, 6, 7, 8 }, pending, timing.value));
+        try std.testing.expectError(error.InvalidActorBinding, controller.State.init(&runtime, bindings, .{ 0, 1, 2 }, @splat(null), @splat(true), timing.value));
         try std.testing.expectError(error.InvalidActorPlayback, playback.advance(&runtime));
         try playback.start(&runtime);
         try std.testing.expectError(error.ActorAlreadyOwned, playback.start(&runtime));
@@ -132,14 +143,11 @@ test "Martial arts controller drives source actors through target queue and dela
 }
 
 test "Martial arts shared strike runs against all three member resources" {
-    const Binding = struct { id: []const u8, setup: []const u8, strike: []const u8, @"return": []const u8 };
-    const Fixture = struct { programs: battle.actor_program.Packet, animations: battle.actor_host.Resources, bindings: []const Binding };
-    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/martial_actors.zon"), .{ .ignore_unknown_fields = true });
-    defer parsed.deinit();
-    var martial_programs = parsed.value.programs;
-    martial_programs.schema = battle.actor_program.Packet.current_schema;
-    try martial_programs.validate();
-    try parsed.value.animations.validate();
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
+    defer bundle.deinit();
+    try bundle.value.programs.validate();
+    try bundle.value.animations.validate();
+    const unite = bundle.value.find(29).?;
     const Observer = struct {
         sounds: usize = 0,
         fn command(raw: *anyopaque, _: u16, request: battle.actor_program.Command, _: bool) !bool {
@@ -152,16 +160,16 @@ test "Martial arts shared strike runs against all three member resources" {
             return .{ .x = 0, .y = 0, .depth = 1024 };
         }
     };
-    for (parsed.value.bindings) |binding| {
+    for (unite.members) |member| {
         var actors = [_]battle.actor_host.Actor{
-            try battle.actor_host.Actor.init(parsed.value.animations.find(binding.id).?, .{ 0, 0, 0 }),
+            try battle.actor_host.Actor.init(bundle.value.animations.find(member.id).?, .{ 0, 0, 0 }),
             battle.actor_host.Actor.anchor(.{ 120 * 4096, 0, 0 }, .{ 120 * 4096, 0, 0 }, .{ 0, 0 }),
         };
         var children: [8]?battle.actor_host.Actor = @splat(null);
         var observer = Observer{};
         var camera = try @import("battle_camera").ActorController.init(@import("battle_camera").settled_pan);
-        var runtime = battle.actor_host.Runtime{ .actors = &actors, .auxiliary = &children, .camera_controller = &camera, .library = .{ .programs = parsed.value.programs, .resources = parsed.value.animations }, .external = .{ .context = &observer, .command = Observer.command, .previous_screen_position = Observer.previous } };
-        try runtime.dispatch(0, 1, parsed.value.programs.find(binding.strike).?);
+        var runtime = battle.actor_host.Runtime{ .actors = &actors, .auxiliary = &children, .camera_controller = &camera, .library = bundle.value.library(), .external = .{ .context = &observer, .command = Observer.command, .previous_screen_position = Observer.previous } };
+        try runtime.dispatch(0, 1, bundle.value.programs.find(member.loop_program.?).?);
         var saw_animation = false;
         for (0..500) |_| {
             runtime.beginUpdate();
@@ -213,11 +221,12 @@ test "Martial arts target claims precede reactions and finish clock follows retu
 test "Martial arts recipient launch and return retain source fixed point motion" {
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
-    const Fixture = struct { programs: []const battle.spell_scene.UniteReaction };
-    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/martial_recipients.zon"), .{ .ignore_unknown_fields = true });
-    defer fixture.deinit();
+    const martial_reactions = [_]battle.spell_scene.UniteReaction{
+        findReaction(parsed.value, 29, 1),
+        findReaction(parsed.value, 29, 2),
+    };
     var packet = parsed.value;
-    packet.unite_reactions = fixture.value.programs;
+    packet.unite_reactions = &martial_reactions;
     try packet.validate(4096, 4096);
     const first = packet.unite_reactions[0];
     const second = packet.unite_reactions[1];
@@ -269,14 +278,13 @@ test "Martial arts recipient launch and return retain source fixed point motion"
 }
 
 test "Warriors source scene and recipient use the shared players" {
-    const Fixture = struct { scene: battle.spell_scene.Spell, reaction: battle.spell_scene.UniteReaction };
-    const fixture = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/unite_warriors_scene.zon"), .{});
-    defer fixture.deinit();
     const parsed = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer parsed.deinit();
+    const warriors_scene = parsed.value.unite_scenes[parsed.value.uniteIndexOf("warriors").?];
+    const warriors_reaction = findReaction(parsed.value, 15, 1);
     var packet = parsed.value;
-    const scenes = [_]battle.spell_scene.Spell{fixture.value.scene};
-    const reactions = [_]battle.spell_scene.UniteReaction{fixture.value.reaction};
+    const scenes = [_]battle.spell_scene.Spell{warriors_scene};
+    const reactions = [_]battle.spell_scene.UniteReaction{warriors_reaction};
     packet.unite_scenes = &scenes;
     packet.unite_reactions = &reactions;
     try packet.validate(4096, 4096);
@@ -294,7 +302,7 @@ test "Warriors source scene and recipient use the shared players" {
         try std.testing.expectEqual(boundary.commands, battle.spell_scene.frameAt(&packet, &instance, boundary.update).count);
     }
     try std.testing.expectEqual(@as(usize, 0), draws.cursor);
-    const reaction = fixture.value.reaction;
+    const reaction = warriors_reaction;
     const pose = for (packet.hurt_poses) |value| {
         if (std.mem.eql(u8, value.id, "bonbon")) break value;
     } else unreachable;
@@ -370,14 +378,17 @@ test "Beauty shared scene replays deterministically with canonical camera and dr
 
 test "Beat em up source actors follow callback order and keep the child after controller cleanup" {
     const beat = battle.unite_beat;
-    const Expected = struct { first_reaction: u16, transition: u16, child: u16, damage: u16, cleanup: u16, child_hidden: u16, child_retired: u16, pahn_complete: u16 };
-    const Fixture = struct { programs: battle.actor_program.Packet, animations: battle.actor_host.Resources, members: [2]beat.Binding, child: battle.actor_program.Child, expected: Expected };
-    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/beat_actors.zon"), .{ .ignore_unknown_fields = true });
-    defer parsed.deinit();
-    var beat_programs = parsed.value.programs;
-    beat_programs.schema = battle.actor_program.Packet.current_schema;
-    try beat_programs.validate();
-    try parsed.value.animations.validate();
+    const expected = .{ .first_reaction = @as(u16, 61), .transition = @as(u16, 262), .child = @as(u16, 298), .damage = @as(u16, 329), .cleanup = @as(u16, 342), .child_hidden = @as(u16, 389), .child_retired = @as(u16, 390), .pahn_complete = @as(u16, 395) };
+    const bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
+    defer bundle.deinit();
+    try bundle.value.programs.validate();
+    try bundle.value.animations.validate();
+    const unite = bundle.value.find(27).?;
+    const beat_members = [2]beat.Binding{
+        .{ .id = unite.members[0].id, .entry = unite.members[0].entry_program.? },
+        .{ .id = unite.members[1].id, .entry = unite.members[1].entry_program.?, .followup = unite.members[1].programs[1] },
+    };
+    const beat_child = unite.beat_child.?;
     const Observer = struct {
         age: u16 = 0,
         recovery_at: ?u16 = null,
@@ -399,17 +410,17 @@ test "Beat em up source actors follow callback order and keep the child after co
     };
     for ([_][2]u16{ .{ 0, 1 }, .{ 1, 0 } }) |members| {
         var actors: [3]battle.actor_host.Actor = undefined;
-        for (members, parsed.value.members, 0..) |actor, binding, i| actors[actor] = try battle.actor_host.Actor.init(parsed.value.animations.find(binding.id).?, .{ 0, @as(i32, @intCast(i)) * 40 * 4096, 0 });
+        for (members, beat_members, 0..) |actor, binding, i| actors[actor] = try battle.actor_host.Actor.init(bundle.value.animations.find(binding.id).?, .{ 0, @as(i32, @intCast(i)) * 40 * 4096, 0 });
         actors[2] = battle.actor_host.Actor.anchor(.{ 120 * 4096, 25 * 4096, 0 }, .{ 120 * 4096, 25 * 4096, 0 }, .{ 7, -11 });
         var children: [4]?battle.actor_host.Actor = @splat(null);
         var observer = Observer{};
-        var runtime = battle.actor_host.Runtime{ .actors = &actors, .auxiliary = &children, .library = .{ .programs = parsed.value.programs, .resources = parsed.value.animations }, .external = .{ .context = &observer, .command = Observer.command, .previous_screen_position = Observer.previous } };
-        try std.testing.expectError(error.InvalidActorBinding, beat.State.init(&runtime, parsed.value.members, .{ members[0], members[0] }, 2, parsed.value.child));
-        try std.testing.expectError(error.InvalidActorBinding, beat.State.init(&runtime, parsed.value.members, members, members[0], parsed.value.child));
-        var invalid_child = parsed.value.child;
-        invalid_child.resource = parsed.value.members[0].id;
-        try std.testing.expectError(error.InvalidActorBinding, beat.State.init(&runtime, parsed.value.members, members, 2, invalid_child));
-        var state = try beat.State.init(&runtime, parsed.value.members, members, 2, parsed.value.child);
+        var runtime = battle.actor_host.Runtime{ .actors = &actors, .auxiliary = &children, .library = bundle.value.library(), .external = .{ .context = &observer, .command = Observer.command, .previous_screen_position = Observer.previous } };
+        try std.testing.expectError(error.InvalidActorBinding, beat.State.init(&runtime, beat_members, .{ members[0], members[0] }, 2, beat_child));
+        try std.testing.expectError(error.InvalidActorBinding, beat.State.init(&runtime, beat_members, members, members[0], beat_child));
+        var invalid_child = beat_child;
+        invalid_child.resource = beat_members[0].id;
+        try std.testing.expectError(error.InvalidActorBinding, beat.State.init(&runtime, beat_members, members, 2, invalid_child));
+        var state = try beat.State.init(&runtime, beat_members, members, 2, beat_child);
         try std.testing.expectError(error.InvalidActorPlayback, state.advance(&runtime));
         try state.start(&runtime);
         try std.testing.expectError(error.ActorAlreadyOwned, state.start(&runtime));
@@ -420,7 +431,7 @@ test "Beat em up source actors follow callback order and keep the child after co
             observer.age = @intCast(age);
             const parent_position = actors[members[1]].position_q12;
             runtime.beginUpdate();
-            if (age == parsed.value.expected.child) {
+            if (age == expected.child) {
                 for (&children) |*slot| slot.* = battle.actor_host.Actor.anchor(.{ 0, 0, 0 }, .{ 0, 0, 0 }, null);
                 const before = state;
                 const signals = actors[members[0]].signals;
@@ -432,15 +443,15 @@ test "Beat em up source actors follow callback order and keep the child after co
             }
             const events = try state.advance(&runtime);
             if (events.first_reaction) {
-                try std.testing.expectEqual(parsed.value.expected.first_reaction, age);
+                try std.testing.expectEqual(expected.first_reaction, age);
                 events_seen |= 1;
             }
             if (events.transition) {
-                try std.testing.expectEqual(parsed.value.expected.transition, age);
+                try std.testing.expectEqual(expected.transition, age);
                 events_seen |= 2;
             }
             if (events.child) {
-                try std.testing.expectEqual(parsed.value.expected.child, age);
+                try std.testing.expectEqual(expected.child, age);
                 try std.testing.expect(children[3] != null);
                 const child = children[3].?;
                 try std.testing.expectEqualDeep([3]i32{ parent_position[0] - 10 * 4096, parent_position[1], parent_position[2] - 20 * 4096 }, child.position_q12);
@@ -454,42 +465,43 @@ test "Beat em up source actors follow callback order and keep the child after co
                 events_seen |= 4;
             }
             if (events.damage) {
-                try std.testing.expectEqual(parsed.value.expected.damage, age);
+                try std.testing.expectEqual(expected.damage, age);
                 events_seen |= 8;
             }
             if (events.cleanup) {
-                try std.testing.expectEqual(parsed.value.expected.cleanup, age);
+                try std.testing.expectEqual(expected.cleanup, age);
                 try std.testing.expect(children[3] != null);
                 try std.testing.expect(!actors[members[0]].machine.?.halted);
                 events_seen |= 16;
             }
             for (0..3) |actor| try runtime.stepActor(@intCast(actor));
             for (0..children.len) |i| if (children[i] != null) try runtime.stepActor(@intCast(actors.len + i));
-            if (age == parsed.value.expected.child_hidden) {
+            if (age == expected.child_hidden) {
                 try std.testing.expect(children[3] != null);
                 try std.testing.expect(!children[3].?.visible);
             }
             if (child_age != null and child_retired == null and children[3] == null) child_retired = @intCast(age);
         }
         try std.testing.expectEqual(@as(u5, 31), events_seen);
-        try std.testing.expectEqual(parsed.value.expected.child_retired, child_retired.?);
-        try std.testing.expectEqual(parsed.value.expected.pahn_complete, observer.recovery_at.?);
+        try std.testing.expectEqual(expected.child_retired, child_retired.?);
+        try std.testing.expectEqual(expected.pahn_complete, observer.recovery_at.?);
         try std.testing.expect(state.finished and actors[members[0]].released and actors[members[1]].released);
         try std.testing.expect(actors[members[0]].machine.?.halted and actors[members[1]].machine.?.halted);
     }
 }
 
 test "Beat em up recipient prefix retains the target until the damage stage replaces it" {
-    const Fixture = struct { programs: []const battle.spell_scene.UniteReaction };
-    const parsed = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/beat_recipients.zon"), .{ .ignore_unknown_fields = true });
-    defer parsed.deinit();
     const library = try battle_fixtures.loadSpellScenesAlloc(allocator);
     defer library.deinit();
+    const beat_reactions = [_]battle.spell_scene.UniteReaction{
+        findReaction(library.value, 27, 1),
+        findReaction(library.value, 27, 0),
+    };
     var packet = library.value;
-    packet.unite_reactions = parsed.value.programs;
+    packet.unite_reactions = &beat_reactions;
     try packet.validate(4096, 4096);
-    const prefix = parsed.value.programs[0];
-    const final = parsed.value.programs[1];
+    const prefix = beat_reactions[0];
+    const final = beat_reactions[1];
     const pose = packet.hurt_poses[0];
     try std.testing.expect(prefix.retain_lock and prefix.locks_target);
     try std.testing.expect(final.locks_target and !final.retain_lock);

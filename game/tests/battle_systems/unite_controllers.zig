@@ -59,25 +59,8 @@ test "Martial arts battle host retains returned members until delayed group dama
     defer items.deinit();
     const timing = try @import("zon_load").parseFromSlice(battle.unite_queue.Timing, allocator, @embedFile("../fixtures/synthetic/martial_queue_timing.zon"), .{});
     defer timing.deinit();
-    // Synthetic stats isolate the real battle HP/lifecycle host from actor-art admission.
-    const profiles = try allocator.alloc(battle.Profile, parsed.value.party.len + 2);
-    defer allocator.free(profiles);
-    @memcpy(profiles[0..parsed.value.party.len], parsed.value.party);
-    profiles[profiles.len - 2] = profiles[0];
-    profiles[profiles.len - 2].id = "eikei";
-    profiles[profiles.len - 1] = profiles[1];
-    profiles[profiles.len - 1].id = "morgan";
     const names = [_][]const u8{ "eikei", "pahn", "morgan" };
     var view = parsed.value;
-    view.party = profiles;
-    const timings = try allocator.alloc(@TypeOf(view.medicine_timings[0]), view.medicine_timings.len + 2);
-    defer allocator.free(timings);
-    @memcpy(timings[0..view.medicine_timings.len], view.medicine_timings);
-    timings[timings.len - 2] = timings[0];
-    timings[timings.len - 2].id = "eikei";
-    timings[timings.len - 1] = timings[0];
-    timings[timings.len - 1].id = "morgan";
-    view.medicine_timings = timings;
     view.initial_party = &names;
     view.party_positions = view.party_positions[0..names.len];
     var encounters = [_]battle.Encounter{view.encounters[0]};

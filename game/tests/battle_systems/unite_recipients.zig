@@ -102,7 +102,7 @@ test "Bumpy and Fatal Unite recipients preserve damage, reactions and independen
         var draws = tape.init();
         if (owner == 0) {
             var refused = combat;
-            var graphics: [64]battle.UniteGraphic = undefined;
+            var graphics: [256]battle.UniteGraphic = undefined;
             @memcpy(graphics[0..view.unite_graphics.len], view.unite_graphics);
             var poses: [256]battle.UniteGraphicPose = undefined;
             for (graphics[0..view.unite_graphics.len]) |*graphic| if (std.mem.eql(u8, graphic.id, case.leads[0])) {

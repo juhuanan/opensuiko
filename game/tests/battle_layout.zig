@@ -121,6 +121,7 @@ test "optional enemy attack poses must also fit the actual atlas" {
     @memcpy(&enemies, content.enemies);
     content.enemies = &enemies;
     var attack = [_]battle.Frame{.{ .pose = .{ .rect = .{ .x = 2040, .y = 0, .w = 16, .h = 8 }, .anchor_x = 8, .anchor_y = 8 }, .ticks = 1 }};
+    enemies[0].motion = null;
     enemies[0].attack = &attack;
     try content.validate();
     try std.testing.expectError(error.InvalidBattleAssets, content.validateAtlas(2048, 4096));

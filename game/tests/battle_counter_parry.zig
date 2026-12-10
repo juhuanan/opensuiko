@@ -60,7 +60,7 @@ test "Parry completes a queued party turn and Kobold counters through its own se
                 try std.testing.expectEqual(if (scenario == 0) counter.Kind.parry else counter.Kind.counter, playback.kind);
                 saw_reaction = true;
             };
-            if (combat.phase != .resolving) break;
+            if (combat.phase != .resolving and !combat.unite_vm.hasActors()) break;
         }
         try std.testing.expect(saw_reaction and combat.phase == .battle_menu and combat.round == 2);
         try std.testing.expect(!combat.unite_vm.hasActors());

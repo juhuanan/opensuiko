@@ -176,7 +176,7 @@ test "Blacksmith delayed members and early returns retain all five source clock 
     var fixture = try Fixture.open(.{ .id = "bonbon", .max_hp = 5000 });
     defer fixture.deinit();
     var profiles: [11]battle.Profile = undefined;
-    @memcpy(profiles[0..7], fixture.view.party);
+    @memcpy(profiles[0..6], fixture.view.party[0..6]);
     const ids = [_][]const u8{ "maas", "moose", "meese", "mace", "mose" };
     const cases = [_]struct { record: u8, members: [4]usize }{
         .{ .record = 5, .members = .{ 0, 1, 2, 3 } },
@@ -218,7 +218,8 @@ test "Blacksmith delayed members and early returns retain all five source clock 
         }
         for (&profiles) |*profile| profile.item_art = null;
         fixture.view.unite_graphics = &.{};
-        fixture.view.party = &profiles;
+        fixture.view.presentation_ready = false;
+        try h.fixtures.restrictParty(fixture.content.arena.allocator(), &fixture.view, &profiles);
         fixture.view.initial_party = &initial;
         try fixture.view.validate();
         const impact: u16 = if (case.record == 21) 206 else 208;

@@ -9,12 +9,11 @@ const TrialBattle = @import("battle_fixtures.zig").TrialBattle;
 test "Flash source columns and screen wash render on their source clocks" {
     const library = try fixtures.loadSpellScenes();
     defer library.deinit();
-    const source = try @import("zon_load").document.parse(battle.spell_scene.Program, allocator, @embedFile("fixtures/flash_scene_program.zon"), .{});
-    defer source.deinit();
+    const source_program = library.value.unite_scenes[library.value.uniteIndexOf("flash").?].program.?;
     var packet = fixtures.spellOnlyFixture(library.value);
-    const meshes = try allocator.dupe(battle.spell_scene.Mesh, source.value.meshes);
+    const meshes = try allocator.dupe(battle.spell_scene.Mesh, source_program.meshes);
     defer allocator.free(meshes);
-    var program = source.value;
+    var program = source_program;
     program.meshes = meshes;
     const spells = [_]battle.spell_scene.Spell{.{ .id = "flash", .name = "Flash", .program = program }};
     packet.spells = &spells;
@@ -30,7 +29,7 @@ test "Flash source columns and screen wash render on their source clocks" {
         }
         const fixed = battle.spell_scene.frameAt(&packet, &instance, update);
         try std.testing.expectEqualDeep(fixed.commands[0..fixed.count], animated.commands[0..animated.count]);
-        for (meshes, source.value.meshes) |*mesh, original| {
+        for (meshes, source_program.meshes) |*mesh, original| {
             mesh.segment_gap = 0;
             mesh.segment_gaps = original.segment_gaps;
         }

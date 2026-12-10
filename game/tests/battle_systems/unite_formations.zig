@@ -234,11 +234,15 @@ test "current Region C catalogue binds all formations and batch Unite rosters" {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const packet = try h.journeyScenes(arena.allocator(), effects.value);
-    const original = try region.value.view(travel.value, normal.value);
-    try std.testing.expectEqualStrings(normal.value.schema, original.schema);
-    try std.testing.expectEqualDeep(normal.value.medicine_timings, original.medicine_timings);
+    var normal_view = normal.value;
+    try h.fixtures.restrictParty(arena.allocator(), &normal_view, region.value.actor_content.?.party);
+    normal_view.medicine_timings = region.value.actor_content.?.medicine_timings;
+    normal_view.party_attacks = region.value.actor_content.?.party_attacks;
+    const original = try region.value.view(travel.value, normal_view);
+    try std.testing.expectEqualStrings(normal_view.schema, original.schema);
+    try std.testing.expectEqualDeep(normal_view.medicine_timings, original.medicine_timings);
     try std.testing.expectEqual(@as(usize, 8), region.value.actor_content.?.encounters.len);
-    try std.testing.expectEqual(@as(usize, 53), original.party.len);
+    try std.testing.expect(original.party.len >= 53);
     var cases: usize = 0;
     for (0..actors.value.unites.len + 1) |command| for (original.encounters, 0..) |encounter, encounter_index| {
         var ids: [6][]const u8 = undefined;

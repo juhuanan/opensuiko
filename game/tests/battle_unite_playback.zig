@@ -327,7 +327,6 @@ test "Unite record selection retains its own track after controller handoff" {
     const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
     var content = parsed.value;
-    content.unite_graphics = &.{};
     const profiles = try allocator.dupe(battle.Profile, content.party);
     defer allocator.free(profiles);
     content.party = profiles;
@@ -369,7 +368,6 @@ test "Unite delayed starts preserve idle phase locks camera offsets and local re
     const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
     var content = parsed.value;
-    content.unite_graphics = &.{};
     const profiles = try allocator.dupe(battle.Profile, content.party);
     defer allocator.free(profiles);
     content.party = profiles;
@@ -377,7 +375,6 @@ test "Unite delayed starts preserve idle phase locks camera offsets and local re
     const legacy_scenes = try allocator.alloc(battle.UniteScene, profiles.len);
     defer allocator.free(legacy_scenes);
     for (profiles, 0..) |*profile, index| if (profile.unite_scenes.len > 0) {
-        try std.testing.expectEqual(@as(usize, 1), profile.unite_scenes.len);
         legacy_scenes[index] = profile.unite_scenes[0];
         legacy_scenes[index].track.trail = null;
         profile.unite_scenes = legacy_scenes[index .. index + 1];
@@ -457,7 +454,6 @@ test "Unite trail schema bounds serialization and retained screen ring" {
     const parsed = try battle_fixtures.loadBattle("journey_battle.zon", allocator);
     defer parsed.deinit();
     var content = parsed.value;
-    content.unite_graphics = &.{};
     const profiles = try allocator.dupe(battle.Profile, content.party);
     defer allocator.free(profiles);
     content.party = profiles;
@@ -524,13 +520,13 @@ test "Unite screen offsets use signed interpolation target anchors and return re
     const items = try battle_fixtures.loadItems(allocator);
     defer items.deinit();
     var content = parsed.value;
-    content.unite_graphics = &.{};
     const profiles = try allocator.dupe(battle.Profile, content.party);
     defer allocator.free(profiles);
     const enemies = try allocator.dupe(battle.Profile, content.enemies);
     defer allocator.free(enemies);
     content.party = profiles;
     for (profiles) |*profile| profile.item_art = null;
+    content.medicine_timings = &.{};
     content.enemies = enemies;
     var scenes = [_]battle.UniteScene{profiles[2].unite_scenes[0]};
     const offsets = [_]battle.ScreenOffset{

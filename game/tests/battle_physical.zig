@@ -82,10 +82,11 @@ test "Physical rune ordinary auxiliary sprites impacts and frozen trails share n
     try std.testing.expect(battle.layout.uniteTrail(combat, combat.unite_vm.actors.len + combat.unite_vm.auxiliary.len) == null);
     const pieces = [_]battle.Pose{ sprite, .{ .rect = .{ .x = 20, .y = 40, .w = 8, .h = 12 }, .anchor_x = -4, .anchor_y = 7 } };
     poses[0].pieces = &pieces;
-    const legacy_profiles = try allocator.dupe(battle.Profile, combat.content.party);
+    const legacy_profiles = try allocator.dupe(battle.Profile, combat.content.party[0..6]);
     defer allocator.free(legacy_profiles);
     for (legacy_profiles) |*profile| profile.item_art = null;
-    combat.content.party = legacy_profiles;
+    combat.content.presentation_ready = false;
+    try battle_fixtures.restrictParty(f.content.arena.allocator(), &combat.content, legacy_profiles);
     try combat.content.validate();
     combat.content.schema = "suikoden-battle-trial/27";
     try std.testing.expectError(error.UnsupportedBattleSchema, combat.content.validate());
@@ -209,18 +210,6 @@ test "Physical rune overlapping source controllers share the current damage nume
     var f = try battle_fixtures.ActorFixture.initWith(allocator, "journey_battle.zon", "battle_actor_library.zon", "spell_scene_library.zon");
     defer f.deinit();
     var content = f.content.value;
-    const profiles = try allocator.alloc(battle.Profile, content.party.len + 1);
-    defer allocator.free(profiles);
-    @memcpy(profiles[0..content.party.len], content.party);
-    const original_count = content.party.len;
-    content.party = profiles[0..original_count];
-    content.medicine_timings = &.{};
-    for (profiles[0..original_count]) |*profile| profile.item_art = null;
-    // Diagnostic stats; Valeria's actor frames and graphical bindings remain disc-derived.
-    profiles[content.party.len] = content.party[0];
-    profiles[content.party.len].id = "valeria";
-    profiles[content.party.len].weapon = null;
-    content.party = profiles;
     var ids: [6][]const u8 = undefined;
     for (&ids, 0..) |*id, index| id.* = f.content.value.initialProfile(index).id;
     ids[0] = "valeria";
@@ -357,7 +346,10 @@ test "Queued Unite waits for physical rune locks before source dispatch and both
     var content = f.content.value;
     const enemies = try allocator.dupe(battle.Profile, content.enemies);
     defer allocator.free(enemies);
-    for (enemies) |*enemy| enemy.max_hp = 5000;
+    for (enemies) |*enemy| {
+        enemy.max_hp = 5000;
+        enemy.action_policy = .attack;
+    }
     content.enemies = enemies;
     var members: [6]battle.Member = undefined;
     var combat = try battle.State.init(content, f.items.value, &members, 17);
@@ -468,25 +460,10 @@ test "Physical rune live battle uses source owner and recipient clocks without o
         for (0..3) |mode| {
             var content = f.content.value;
             content.presentation_ready = true;
-            const profiles = try allocator.alloc(battle.Profile, content.party.len + 1);
-            defer allocator.free(profiles);
-            @memcpy(profiles[0..content.party.len], content.party);
-            const original_count = content.party.len;
-            content.party = profiles[0..original_count];
-            content.medicine_timings = &.{};
-            for (profiles[0..original_count]) |*profile| profile.item_art = null;
             var ids: [6][]const u8 = undefined;
             for (&ids, 0..) |*id, index| id.* = content.initialProfile(index).id;
-            if (content.partyProfile(case.owner) == null) {
-                // Deliberate headless stats/rect fixture; actor programs and F records use the real owner.
-                profiles[content.party.len] = content.party[0];
-                profiles[content.party.len].id = case.owner;
-                profiles[content.party.len].name = case.owner;
-                profiles[content.party.len].weapon = null;
-                content.party = profiles;
-                ids[case.member] = case.owner;
-                content.initial_party = &ids;
-            }
+            ids[case.member] = case.owner;
+            content.initial_party = &ids;
             const enemies = try allocator.dupe(battle.Profile, content.enemies);
             defer allocator.free(enemies);
             for (enemies) |*enemy| {

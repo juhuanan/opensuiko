@@ -23,12 +23,9 @@ test "Warriors owners play the orbit reaction and source damage clock" {
     defer journey_library.deinit();
     const effects = try loadSpellScenes();
     defer effects.deinit();
-    const SceneFixture = struct { scene: battle.spell_scene.Spell, reaction: battle.spell_scene.UniteReaction };
-    const fixture = try @import("zon_load").document.parse(SceneFixture, allocator, @embedFile("fixtures/unite_warriors_scene.zon"), .{});
-    defer fixture.deinit();
     const items = try h.fixtures.loadItems(allocator);
     defer items.deinit();
-    const packet = try scene_fixtures.withArt(effects, .{ .spell = fixture.value.scene, .reaction = fixture.value.reaction });
+    const packet = effects.value;
     try library.value.validate();
     try packet.validate(4096, 4096);
     const bindings = try allocator.dupe(battle.actor_host.UniteBinding, library.value.unites);
@@ -183,7 +180,7 @@ test "Couple owners play the source handoff palette cycle and target impact" {
         const hp = combat.enemy_hp[0];
         if (owner == 0) {
             var refused = combat;
-            var graphics: [64]battle.UniteGraphic = undefined;
+            var graphics: [256]battle.UniteGraphic = undefined;
             @memcpy(graphics[0..content.value.unite_graphics.len], content.value.unite_graphics);
             var poses: [256]battle.UniteGraphicPose = undefined;
             for (graphics[0..content.value.unite_graphics.len]) |*graphic| if (std.mem.eql(u8, graphic.id, "lepant")) {
