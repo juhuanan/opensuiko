@@ -5,6 +5,7 @@ const collision = @import("../field_collision.zig");
 const items = @import("../items.zig");
 const region = @import("../region.zig");
 const world_points = @import("../world_points.zig");
+const ps1 = @import("../ps1_release.zig");
 const field_ast = @import("../field_ast.zig");
 const command_builder = @import("../field_command_builder.zig");
 const CommandBuilder = command_builder.Builder;
@@ -137,7 +138,7 @@ pub fn localWarpPrefix(raw: []const u8, main_body: []const u8) ?usize {
     if (std.mem.startsWith(u8, raw, &.{ 0x11, 0x80, 0, 0x0E, 0x0A, 2, 3, 16, 23, 23, 0xFD })) return 6;
     if (std.mem.startsWith(u8, raw, &.{ 0x41, 0x18, 0x41, 7, 3, 17, 23, 28, 0xFD }) and
         reviewedWarpRequest(main_body, 7) and
-        (catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x18) catch return null) == 0x00A0) return 4;
+        (common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x18) catch return null) == 0x00A0) return 4;
     if (std.mem.startsWith(u8, raw, &.{ 0x41, 6, 3, 17, 23, 28, 0xFD }) and reviewedWarpRequest(main_body, 6)) return 2;
     if (std.mem.startsWith(u8, raw, &.{ 0x41, 0x39, 0x0A, 5, 3, 0, 79, 37, 0xFD }) and
         reviewedWarpRequest(main_body, 0x39)) return 4;
@@ -147,8 +148,7 @@ pub fn localWarpPrefix(raw: []const u8, main_body: []const u8) ?usize {
     // The reference keeps the timer, but not that request.
     if (std.mem.startsWith(u8, raw, &.{ 0x41, 0x34, 0x11, 0x80, 0, 0x42, 0x16, 0x0E, 0x0A, 5, 3, 1, 47, 90, 0xFD }) and
         reviewedWarpRequest(main_body, 0x34) and
-        (catalog_reader.vword(main_body, items.main_base, 0x800C1B18) catch return null) == 0x80141B88 and
-        callbackWords(main_body, 0x80141B88 - items.main_base, &.{
+        common_mod.mainDispatchWords(main_body, 0x800C1B18, 0x80141B88, &.{
             0x3C038018, 0x8C63DB24, 0, 0x906201B6, 0, 0x34420020, 0x08050713, 0xA06201B6,
         })) return 10;
     if (raw[0] == 0x11) {
@@ -203,7 +203,7 @@ pub fn reviewedWarpRequest(main_body: []const u8, selector: u8) bool {
         0xAE => 0x0547,
         else => return false,
     };
-    return (catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * @as(u32, selector)) catch return false) == expected;
+    return (common_mod.mainHalf(main_body, 0x80171C2C + 2 * @as(u32, selector)) catch return false) == expected;
 }
 
 pub fn crossAreaSource(dirs: world_points.Directories, file: []const u8, point: u8) ?catalog_reader.CatalogEntry {
@@ -267,7 +267,7 @@ pub fn prefixedCrossExit(data: []const u8, main_body: []const u8, entity: region
     var flag: ?[2]u8 = null;
     if (std.mem.startsWith(u8, raw, &.{9})) {
         if (raw.len < 12 or raw[2] == 0 or !std.mem.eql(u8, raw[3..5], &.{ 0x41, 0x18 }) or
-            (catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x18) catch return null) != 0x00A0) return null;
+            (common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x18) catch return null) != 0x00A0) return null;
         flag = raw[1..3].*;
         raw = raw[5..];
     }
@@ -350,9 +350,9 @@ pub fn chestVectorExit(data: []const u8, main_body: []const u8, entity: region.E
         !std.mem.eql(u8, raw[3..12], &.{ 0x33, 0x41, 0xDB, 0x2A, 3, 13, 24, 33, 0xFD }) or
         guard.len < 10 or !std.mem.startsWith(u8, guard, &.{ 8, 13, 8, 0x0B }) or
         guard[6] != 0x0C or guard[9] != 6 or !isDirectWarpPredicate(guard) or
-        (catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0xDB) catch return null) != 0x0807 or
-        (catalog_reader.vword(main_body, items.main_base, 0x801716DC) catch return null) != 0xFE000200 or
-        (catalog_reader.vword(main_body, items.main_base, 0x801716E0) catch return null) != 0x000200FE) return null;
+        (common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0xDB) catch return null) != 0x0807 or
+        (common_mod.mainWord(main_body, 0x801716DC) catch return null) != 0xFE000200 or
+        (common_mod.mainWord(main_body, 0x801716E0) catch return null) != 0x000200FE) return null;
     return .{ .room = raw[8], .x = raw[9], .y = raw[10], .local_prefix = 7 };
 }
 
@@ -366,7 +366,7 @@ pub fn graphStagedWarp(data: []const u8, main_body: []const u8, entity: region.E
         raw[2] != 0x10 or raw[3] != entity.x_half or entity.y_half == 0 or raw[4] != entity.y_half - 1 or
         !std.mem.eql(u8, raw[5..8], &.{ 0x41, 0x61, 3 }) or raw[8] >= 0x80 or raw[11] != 0xFD)
         return null;
-    if ((catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x61) catch return null) != 0x043A) return null;
+    if ((common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x61) catch return null) != 0x043A) return null;
     return .{ .room = raw[8], .x = raw[9], .y = raw[10], .local_prefix = 7 };
 }
 
@@ -438,7 +438,7 @@ pub fn scriptedArrival(data: []const u8, main_body: []const u8, allocator: std.m
         result = .{ .warp_pc = row.pc, .point = point };
     }
     if (scene and (cast == null or cast.?.release_pc == 0 or
-        (catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x73) catch return null) != 0x0506)) return null;
+        (common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x73) catch return null) != 0x0506)) return null;
     if (result) |*arrival| arrival.cast = cast;
     return result;
 }
@@ -514,9 +514,10 @@ pub fn hydraArrival(io: std.Io, allocator: std.mem.Allocator, image: anytype, en
     } else return null;
     const overlay = try image.extract(io, allocator, source.lba, source.size);
     defer allocator.free(overlay);
-    for ([_]usize{ 0x1D8, 0x1EC, 0x1F8, 0x200, 0x204, 0x208, 0x20C, 0x214, 0x220, 0x22C, 0x2C4, 0x2C8 }, [_]u32{ 0x3C05801B, 0x34A58000, 0x3402000B, 0xA0228002, 0x34020008, 0xA0A20000, 0x34020009, 0xA0228001, 0xA4228004, 0xA4228006, 0x3C038003, 0x246394D8 }) |pc, instruction| {
+    for ([_]usize{ 0x1D8, 0x1EC, 0x1F8, 0x200, 0x204, 0x208, 0x20C, 0x214, 0x220, 0x22C, 0x2C4 }, [_]u32{ 0x3C05801B, 0x34A58000, 0x3402000B, 0xA0228002, 0x34020008, 0xA0A20000, 0x34020009, 0xA0228001, 0xA4228004, 0xA4228006, 0x3C038003 }) |pc, instruction| {
         if (!callbackWords(overlay, pc, &.{instruction})) return null;
     }
+    if ((try readU32(overlay, 0x2C8)) >> 16 != 0x2463) return null;
     if (room != 9) return null;
     const x = try readU32(overlay, 0x218);
     const y = try readU32(overlay, 0x224);
@@ -663,8 +664,8 @@ pub fn applyDirectWarpApproach(spec: RoomSpec, index: usize, event: Predicate) !
 
 pub fn resolveBoatTarget(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog: []const catalog_reader.CatalogEntry, main_body: []const u8, menu: BoatChoice) !?MenuTarget {
     if (menu.world_index >= 12) return null;
-    const descriptor = try catalog_reader.vword(main_body, items.main_base, 0x8016F3B4 + 4 * @as(u32, menu.world_index));
-    const source = try world_points.resolveMasterDescriptor(main_body, catalog, descriptor);
+    const descriptor = try common_mod.mainWord(main_body, 0x8016F3B4 + 4 * @as(u32, menu.world_index));
+    const source = try world_points.resolveMasterDescriptorForLayout(main_body, catalog, descriptor, try ps1.RoomLayout.forRelease(common_mod.main_layout.id));
     // Lake Toran is the proven ordinary boat region for this source form.
     if (!std.mem.eql(u8, source.path, world_maps.Region.j.sourcePath())) return null;
     const bytes = try image.extract(io, allocator, source.lba, source.size);
@@ -784,7 +785,7 @@ pub fn castleMusterWithoutArt(data: []const u8, entity: region.Entity) bool {
 
 pub fn resolveCastleTier(io: std.Io, allocator: std.mem.Allocator, image: anytype, directories: world_points.Directories, rooms: []const region.RoomRef, main_body: []const u8, pc: usize, operands: []const u8) !?[]const GraphHandoff {
     if (operands.len != 5 or operands[0] != 0xFD) return null;
-    const bases = try catalog_reader.vword(main_body, items.main_base, 0x801716D8);
+    const bases = try common_mod.mainWord(main_body, 0x801716D8);
     var routes: std.ArrayList(GraphHandoff) = .empty;
     for ([_]u5{ 0, 8, 16 }) |shift| {
         const point = std.math.add(u8, @truncate(bases >> shift), operands[1]) catch return null;
@@ -827,7 +828,7 @@ fn warReturnOperands(data: []const u8) ?[6]u8 {
             0x0D, 0x0F, 0x23 => {
                 if (reg == 0) return null;
                 const value = literals[base];
-                state_pointer[reg] = op == 0x23 and value == 0x80180000 and imm == 0xDB24;
+                state_pointer[reg] = op == 0x23 and value == 0x80180000 and (imm == 0xDB24 or imm == 0x1B18);
                 literals[reg] = switch (op) {
                     0x0D => (value orelse return null) | imm,
                     0x0F => @as(u32, imm) << 16,

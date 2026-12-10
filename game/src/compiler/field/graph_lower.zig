@@ -247,9 +247,12 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const palace_audience = palace and
         graph.instructions[0].row.op == 0x10 and std.mem.eql(u8, graph.instructions[0].row.operands, &.{ 62, 78 }) and
         graph.hasInstruction(5, &.{ 0, 2, 1 }) and graph.hasInstruction(9, &.{ 0, 0x40 });
-    const tea = room_graph.has(.night_inn) and std.mem.eql(u8, room, "va8_room_10") and
-        region.saradyTeaContinuation(data, 0x22A90, 0x22BFC) != null;
-    const tea_scene = tea and (index == 3 or index == 5 or index == 6) and data.len >= 0x22FBD;
+    const tea_start = if (room_graph.has(.night_inn) and std.mem.eql(u8, room, "va8_room_10"))
+        region.findSaradyTeaStart(data)
+    else
+        null;
+    const tea = tea_start != null;
+    const tea_scene = tea and (index == 3 or index == 5 or index == 6) and data.len >= tea_start.? + 0x52D;
     const keyaki = room_graph.has(.keyaki);
     const keyaki_night = keyaki and index == 11;
     const inn = keyaki_night or graphHasInn(graph) or entry_features.contains(.counter_menu) or (room_graph.has(.night_inn) and for (graph.instructions) |inst| {
@@ -554,7 +557,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
         }) continue;
         if (motion != null and std.mem.eql(u8, room, "vb6_room_0") and !is_target and
             row.op == 0x41 and row.pc == 0x348BC and std.mem.startsWith(u8, data[row.pc..], &.{ 0x41, 0x6C, 3, 1, 3, 30, 0xFD }) and
-            (try catalog_reader.vhalf(motion.?.main_body, items.main_base, 0x80171C2C + 2 * 0x6C)) == 0x0445) continue;
+            (try common_mod.mainHalf(motion.?.main_body, 0x80171C2C + 2 * 0x6C)) == 0x0445) continue;
         if ((room_graph.scenery_scene == .vault_entrance and owner != null) or callback_scene == .warriors_tengaar) {
             const ctx = motion.?;
             if (row.op == 0x32) {
@@ -1110,7 +1113,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try cmds.append(allocator, partyJoin(try partyMember(room_graph.party_ids, args[1]), args[2]));
                     continue;
                 }
-                if (founding_council and (row.pc == 0x4004C or row.pc == 0x40199) and std.mem.eql(u8, args, &.{ 0, 4, 14 })) {
+                if (founding_council and std.mem.eql(u8, args, &.{ 0, 4, 14 })) {
                     try cmds.append(allocator, partyJoin("kirkis", args[2]));
                     continue;
                 }
@@ -1305,7 +1308,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try cmds.append(allocator, command(.party_restore));
                     continue;
                 }
-                if (tea_scene and index == 6 and row.pc == 0x22FB3 and std.mem.eql(u8, args, &.{ 2, 255 })) {
+                if (tea_scene and index == 6 and row.pc == tea_start.? + 0x523 and std.mem.eql(u8, args, &.{ 2, 255 })) {
                     try cmds.append(allocator, command(.party_restore));
                     continue;
                 }
@@ -1498,7 +1501,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 if (try text_writer.choice(args[1], if (inn) .inn else .ordinary)) |count| {
                     // These scenes display a choice without a subsequent script switch.
                     if (callback_scene != .castle_battle and !(room_graph.scenery_scene == .castle_relocation and index == 4) and
-                        !(seika_school and row.pc == 0x21014)) last_choice = count;
+                        !(seika_school and index == 11)) last_choice = count;
                 }
             },
             0x2F => {
@@ -1618,7 +1621,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 // The field audio dispatcher reads a request halfword from MAIN.
                 // The audio pipeline handles stop, XA, stream, voice and timed effects.
                 const selector = args[0];
-                const request = catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + @as(u32, selector) * 2) catch 0;
+                const request = common_mod.mainHalf(main_body, 0x80171C2C + @as(u32, selector) * 2) catch 0;
                 switch (request) {
                     0x14, 0x15, 0x301...0x306, 0x401...0x445, 0x501...0x5FF, 0x801...0x825 => continue,
                     else => {},
@@ -1807,7 +1810,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try cmds.append(allocator, command(.soul_eater_advance));
                     continue;
                 }
-                if (founding_council and index == 19 and row.pc == 0x40046 and std.mem.eql(u8, args, &.{6})) {
+                if (founding_council and index == 19 and std.mem.eql(u8, args, &.{6})) {
                     var selector = command(.party_select);
                     selector.set(.parameter, 5);
                     try cmds.append(allocator, selector);
@@ -2016,9 +2019,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 }
                 if (founding_council) {
                     if (index == 29 and std.mem.eql(u8, args, &.{ 0x80, 3 })) continue;
-                    if ((row.pc == 0x3FE8B or row.pc == 0x3FEB5) and std.mem.eql(u8, args, &.{ 0xFF, 44 }) and
-                        (try graphCallback(data, 44)) == 0x371C and partySelectorCallback(data, 44))
-                    {
+                    if (index == 13 and std.mem.eql(u8, args, &.{ 0xFF, 44 }) and partySelectorCallback(data, 44)) {
                         try cmds.append(allocator, command(.party_select));
                         continue;
                     }
@@ -2095,7 +2096,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 }
                 if (seek_landing) {
                     const ctx = motion orelse return error.UnsupportedScript;
-                    const table = try catalog_reader.vword(ctx.main_body, items.main_base, 0x80170064 + 4 * 5);
+                    const table = try common_mod.mainWord(ctx.main_body, 0x80170064 + 4 * 5);
                     if (try catalog_reader.vword(ctx.main_body, items.main_base, table + 14) != 0x000E0000 or
                         try catalog_reader.vword(ctx.main_body, items.main_base, table + 18) != 0x0A13003E) return error.UnsupportedScript;
                     const landing = ctx.grid.nearestWalkable(19, 10) orelse return error.UnsupportedRoom;

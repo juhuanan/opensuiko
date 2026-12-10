@@ -2,9 +2,11 @@
 //! original instructions or lower the phase bodies. Forward CFG joins retain
 //! only agreed facts; recursion and loop backedges are outside this slice.
 const std = @import("std");
+const ps1 = @import("ps1_release.zig");
 
 const Image = struct {
     body: []const u8,
+    layout: ps1.MainLayout = .reference,
     const base: u32 = 0x800C0800;
 
     fn word(self: Image, address: u32) !u32 {
@@ -215,7 +217,7 @@ const Flow = struct {
                 r[rt] = switch (a) {
                     .literal => |addr| if (op == 35) .{ .global_load = addr +% @as(u32, @bitCast(imm)) } else unknown,
                     .stack => |offset| if (op == 35) .{ .stack_load = .{ .offset = offset +% imm, .node = index } } else unknown,
-                    .global_load => |addr| if (addr >= 0x80179F00 and addr < 0x8017A100)
+                    .global_load => |addr| if (addr >= 0x80179F00 + image.layout.bss_shift and addr < 0x8017A100 + image.layout.bss_shift)
                         .{ .state_field = .{ .root = addr, .offset = imm } }
                     else
                         unknown,
@@ -235,7 +237,7 @@ const Flow = struct {
                         .value = if (op == 43) b else unknown,
                     };
                 }
-                if (op == 43 and a == .global_load and a.global_load == battle_context_pointer and imm == 20 and b == .literal) {
+                if (op == 43 and a == .global_load and a.global_load == image.layout.battle_context_pointer and imm == 20 and b == .literal) {
                     const callback = b.literal;
                     if (callback >= self.end and callback - self.end < 0x2000) {
                         if (self.installed) |previous| self.multiple_installs = self.multiple_installs or previous != callback;
@@ -361,9 +363,11 @@ fn constantBranch(op: u32, rt: u5, a: Value, b: Value) ?bool {
 }
 
 fn collect(flow: Flow, scratch: std.mem.Allocator, arena: std.mem.Allocator, image: Image, bindings: *std.ArrayList(Binding)) !void {
+    const anim_ctor = image.layout.battleCode(animation_ctor);
+    const wave_c = image.layout.battleCode(wave_ctor);
     for (flow.nodes, 0..) |node, index| {
         const call = node.call orelse continue;
-        if (call.target != animation_ctor and call.target != wave_ctor) continue;
+        if (call.target != anim_ctor and call.target != wave_c) continue;
         const owner = if (call.a0 == .stack_load)
             try flow.stackOwner(scratch, call.a0.stack_load.node, call.a0.stack_load.offset)
         else
@@ -371,8 +375,8 @@ fn collect(flow: Flow, scratch: std.mem.Allocator, arena: std.mem.Allocator, ima
         if (owner != .global_load or owner.global_load < archive_base + 4 or
             owner.global_load >= archive_base + 8 * 4 or owner.global_load % 4 != 0)
             return error.UnresolvedSpellSection;
-        const resource: @FieldType(Binding, "resource") = if (call.target == wave_ctor) blk: {
-            if (try image.word(0x80122B10) != 0x34050002) return error.ScreenWavePieceChanged;
+        const resource: @FieldType(Binding, "resource") = if (call.target == wave_c) blk: {
+            if (try image.word(image.layout.battleCode(0x80122B10)) != 0x34050002) return error.ScreenWavePieceChanged;
             break :blk .{ .wave_piece = 2 };
         } else .{ .animation = if (call.a1 == .literal) std.math.cast(u8, call.a1.literal) orelse
             return error.InvalidSpellAnimation else null };
@@ -423,19 +427,24 @@ test "owner requires a dominating word spill without overlapping stores" {
 /// Input is the headerless MAIN.EXE body. Returned records belong to arena;
 /// per-function CFG state does not outlive its spell.
 pub fn compile(arena: std.mem.Allocator, body: []const u8) ![33]Spell {
-    const image: Image = .{ .body = body };
+    return compileForLayout(arena, body, .reference);
+}
+
+pub fn compileForLayout(arena: std.mem.Allocator, body: []const u8, layout: ps1.MainLayout) ![33]Spell {
+    const image: Image = .{ .body = body, .layout = layout };
+    const setup_target = layout.battleCode(setup_installer);
     var spells: [33]Spell = undefined;
     for (&spells, 1..) |*spell, id| {
         var temp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer temp.deinit();
         const scratch = temp.allocator();
-        const descriptor = try image.word(descriptor_table + @as(u32, @intCast(id * 4)));
+        const descriptor = try image.word(layout.data(descriptor_table) + @as(u32, @intCast(id * 4)));
         const wrapper = try image.word(try std.math.add(u32, descriptor, 0x1C));
         const wrapper_flow = try Flow.analyze(scratch, image, wrapper);
         var initializer: ?u32 = null;
         for (wrapper_flow.nodes) |node| {
             const call = node.call orelse continue;
-            if (call.target != setup_installer) continue;
+            if (call.target != setup_target) continue;
             if (initializer != null or call.a0 != .literal) return error.AmbiguousSpellInitializer;
             initializer = call.a0.literal;
         }

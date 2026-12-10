@@ -141,7 +141,7 @@ pub fn thunderProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
     const decoded = try source.constructors(arena, image, res.facts, .{});
     const duration: usize = 485;
     const end_u: usize = 484;
-    const origin = [3]i32{ fx.signedWord(image.body, 0x8016B814), fx.signedWord(image.body, 0x8016B818), 0 };
+    const origin = [3]i32{ fx.signedWord(image, 0x8016B814), fx.signedWord(image, 0x8016B818), 0 };
     var g0: std.ArrayList(source.ConstructorObject) = .empty;
     var g9: std.ArrayList(source.ConstructorObject) = .empty;
     var g8: std.ArrayList(source.ConstructorObject) = .empty;
@@ -233,7 +233,7 @@ pub fn thunderProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
     for (g9.items, 0..) |r, i| spawn_at[i] = @intCast(177 + r.delay.?);
 
     const starts = [_]usize{ 357, 393 };
-    const react = try reactions.buildRestartedReaction(arena, image.body, 0x8016F150, 357, &starts, .{ .active_samples = true, .stop_at = .release });
+    const react = try reactions.buildRestartedReaction(arena, image, 0x8016F150, 357, &starts, .{ .active_samples = true, .stop_at = .release });
 
     const ems = try arena.alloc(assets.Emitter, 2);
     ems[0] = .{
@@ -287,7 +287,7 @@ pub fn thunderProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
         .initial_draws = 96,
         .tracks = try clo.tracks.toOwnedSlice(arena),
         .objects = try clo.bindings.toOwnedSlice(arena),
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .meshes = &.{},
         .wash = wash,
         .wash_blend = .subtractive,
@@ -394,7 +394,7 @@ fn lightningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
     const impact: u16 = @intCast(dmg_p.start.? + if (repeating) 1 else dmg_p.updates.?);
     const clone_limit = source.sx16(try image.word(if (repeating) 0x8010D4A4 else 0x8010C7B0));
     const clone_turn = source.sx16(try image.word(if (repeating) 0x8010CFF0 else 0x8010C52C));
-    const w_orig: ?[3]i32 = if (repeating) .{ fx.signedWord(image.body, 0x8016B814), fx.signedWord(image.body, 0x8016B818), 0 } else null;
+    const w_orig: ?[3]i32 = if (repeating) .{ fx.signedWord(image, 0x8016B814), fx.signedWord(image, 0x8016B818), 0 } else null;
     const w_anch: assets.Anchor = if (repeating) .world else .target;
     const w_until: ?u16 = if (repeating) @intCast(strike) else null;
 
@@ -449,7 +449,7 @@ fn lightningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
     const spark_life_min: u16 = if (repeating) @intCast(stored(dstores, try source.member(arena, try source.member(arena, root, g10.items[0].slot.?), 36))) else @intCast((try image.word(0x8010C8D8)) & 0xFFFF);
     const spark_life_range: u16 = if (repeating) 0 else @as(u16, 1) << @intCast(((try image.word(0x8010C8C4)) >> 6) & 31);
     const f_kick: i32 = @intCast((try image.word(if (repeating) 0x8010D600 else 0x8010C930)) & 0xFFFF);
-    const cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{});
+    const cameras = try fx.sourceCameras(arena, image, res.facts, &.{});
     const focus = try arena.alloc(?[3]i32, duration);
     @memset(focus, null);
     const col_age: usize = @intCast(@divFloor(l_height, (l_speed >> 12)) + 1);
@@ -481,7 +481,7 @@ fn lightningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
         focus[land] = cam_p;
     }
 
-    const r_raw = try reactions.reactionTrack(arena, image.body, resp_addr);
+    const r_raw = try reactions.reactionTrack(arena, image, resp_addr);
     const r_start: u16 = if (repeating) @intCast(strike) else @intCast(flight_p.start.? + source.sx16(try image.word(0x8010C62C)) + 1);
 
     return .{
@@ -598,7 +598,7 @@ fn arrangedLightningProgram(spell: *source.SpellSource, in: fx.SpellInput, init_
     _ = try source.screenFlashes(spell, unres.items);
     var cams: std.ArrayList(assets.CameraEvent) = .empty;
     for (res.facts.camera_schedule) |c| {
-        const t_obj = try @import("../battle_unites.zig").readInterpretedCameraBlock(image.body, c.block);
+        const t_obj = try @import("../battle_unites.zig").readInterpretedCameraBlock(image.body, image.layout.data(c.block));
         if (c.at) |v| {
             try cams.append(arena, .{ .at = @intCast(v), .updates = @intCast(c.updates), .target = fx.cameraTarget(t_obj) });
         } else {
@@ -608,7 +608,7 @@ fn arrangedLightningProgram(spell: *source.SpellSource, in: fx.SpellInput, init_
         }
     }
 
-    const r_raw = try reactions.reactionTrack(arena, image.body, 0x8016F150);
+    const r_raw = try reactions.reactionTrack(arena, image, 0x8016F150);
     return .{
         .group = false,
         .impact = impact,
@@ -767,7 +767,7 @@ fn contractingLightningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?
     var ru: usize = @intCast(phases[3].start.? + 1);
     const p3_end: usize = @intCast(phases[3].start.? + phases[3].updates.? + 1);
     while (ru < p3_end) : (ru += r_per) try restarts.append(arena, ru);
-    const react = try reactions.buildRestartedReaction(arena, image.body, 0x8016F150, @intCast(restarts.items[0]), restarts.items, .{ .active_samples = true });
+    const react = try reactions.buildRestartedReaction(arena, image, 0x8016F150, @intCast(restarts.items[0]), restarts.items, .{ .active_samples = true });
     const tracks = first_bolt orelse return error.MissingLightningHead;
 
     return .{
@@ -777,7 +777,7 @@ fn contractingLightningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?
         .initial_draws = 0,
         .tracks = try clo.tracks.toOwnedSlice(arena),
         .objects = try clo.bindings.toOwnedSlice(arena),
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .meshes = meshes,
         .wash = wash,
         .wash_blend = .subtractive,

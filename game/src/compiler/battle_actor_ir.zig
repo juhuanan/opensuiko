@@ -9,6 +9,7 @@ const std = @import("std");
 const actor_script = @import("actor_script.zig");
 const battle_art = @import("battle_art.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const ps1 = @import("ps1_release.zig");
 const sort = @import("sort.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -241,6 +242,18 @@ pub fn auxiliaryScripts(
     table_va_opt: ?u32,
     base: u32,
 ) ![]AuxScript {
+    return auxiliaryScriptsForLayout(allocator, data, main_body, primary, table_va_opt, base, .reference);
+}
+
+pub fn auxiliaryScriptsForLayout(
+    allocator: std.mem.Allocator,
+    data: []const u8,
+    main_body: []const u8,
+    primary: []const RootScript,
+    table_va_opt: ?u32,
+    base: u32,
+    layout: ps1.MainLayout,
+) ![]AuxScript {
     const Pending = struct {
         identifier: []const u8,
         resource: []const u8,
@@ -279,7 +292,7 @@ pub fn auxiliaryScripts(
         const is_member = std.mem.eql(u8, item.resource, "member");
         const src_data = if (is_member) data else main_body;
         const src_base = if (is_member) base else main_base;
-        const src_table = if (is_member) member_table else shared_aux_table_va;
+        const src_table = if (is_member) member_table else layout.data(shared_aux_table_va);
         if (src_table < src_base) return error.InvalidAuxTable;
         const ptr_off: usize = @as(usize, @intCast(src_table - src_base)) + 4 * item.index;
         const cursor_va = try readU32(src_data, ptr_off);

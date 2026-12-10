@@ -2,7 +2,16 @@
 const std = @import("std");
 const actor_script = @import("actor_script.zig");
 const assets = @import("battle_spells/packet.zig");
+const mips = @import("battle_spells/mips.zig");
+const ps1 = @import("ps1_release.zig");
 const main_base = @import("items.zig").main_base;
+
+fn bodyAndLayout(src: anytype) struct { body: []const u8, layout: ps1.MainLayout } {
+    return if (@TypeOf(src) == mips.Image)
+        .{ .body = src.body, .layout = src.layout }
+    else
+        .{ .body = src, .layout = .reference };
+}
 
 fn readI16(main_body: []const u8, addr: u32) i16 {
     const off: usize = @intCast(addr - main_base);
@@ -24,8 +33,10 @@ pub const RawReactionTrack = struct {
     }
 };
 
-pub fn reactionTrack(arena: std.mem.Allocator, main_body: []const u8, address: u32) !RawReactionTrack {
-    var cursor = address;
+pub fn reactionTrack(arena: std.mem.Allocator, src: anytype, address: u32) !RawReactionTrack {
+    const info = bodyAndLayout(src);
+    const main_body = info.body;
+    var cursor = info.layout.data(address);
     var offset = [2]i16{ 0, 0 };
     var result: std.ArrayList([2]i16) = .empty;
     var flash_start: ?usize = null;
@@ -109,8 +120,10 @@ pub fn reactionTrack(arena: std.mem.Allocator, main_body: []const u8, address: u
     return error.UnterminatedMagicReaction;
 }
 
-pub fn fogTrack(arena: std.mem.Allocator, main_body: []const u8) !RawReactionTrack {
-    var cursor: u32 = 0x8016F1CC;
+pub fn fogTrack(arena: std.mem.Allocator, src: anytype) !RawReactionTrack {
+    const info = bodyAndLayout(src);
+    const main_body = info.body;
+    var cursor: u32 = info.layout.data(0x8016F1CC);
     var offsets: std.ArrayList([2]i16) = .empty;
     var frames: std.ArrayList(?u8) = .empty;
     var offset = [2]i16{ 0, 0 };
@@ -156,8 +169,10 @@ const SupportTrack = struct {
     flashes: []const ?u8,
 };
 
-fn supportTrack(arena: std.mem.Allocator, main_body: []const u8) !SupportTrack {
-    var cursor: u32 = 0x8016F234;
+fn supportTrack(arena: std.mem.Allocator, src: anytype) !SupportTrack {
+    const info = bodyAndLayout(src);
+    const main_body = info.body;
+    var cursor: u32 = info.layout.data(0x8016F234);
     var colors: std.ArrayList(assets.ReactionTint) = .empty;
     var flashes: std.ArrayList(?u8) = .empty;
     var white = false;
@@ -206,13 +221,13 @@ fn ageSinceRestart(frame: usize, restarts: []const usize) usize {
     return frame - latest;
 }
 
-pub fn supportReaction(arena: std.mem.Allocator, main_body: []const u8, start: u16, duration: usize) !assets.SpellReaction {
-    return supportRestarts(arena, main_body, start, duration, &.{start});
+pub fn supportReaction(arena: std.mem.Allocator, src: anytype, start: u16, duration: usize) !assets.SpellReaction {
+    return supportRestarts(arena, src, start, duration, &.{start});
 }
 
 /// A scene end pads with neutral samples. Without one the last restart plays to completion.
-pub fn supportRestarts(arena: std.mem.Allocator, main_body: []const u8, start: u16, scene_end: ?usize, restarts: []const usize) !assets.SpellReaction {
-    const base = try supportTrack(arena, main_body);
+pub fn supportRestarts(arena: std.mem.Allocator, src: anytype, start: u16, scene_end: ?usize, restarts: []const usize) !assets.SpellReaction {
+    const base = try supportTrack(arena, src);
     const last = restarts[restarts.len - 1];
     const stop = scene_end orelse last + base.tints.len;
     const span = stop - start;
@@ -243,13 +258,13 @@ pub const RestartOptions = struct {
 
 pub fn buildRestartedReaction(
     arena: std.mem.Allocator,
-    main_body: []const u8,
+    src: anytype,
     addr: u32,
     start: u16,
     restarts: []const usize,
     options: RestartOptions,
 ) !assets.SpellReaction {
-    const base = try reactionTrack(arena, main_body, addr);
+    const base = try reactionTrack(arena, src, addr);
     const last = restarts[restarts.len - 1];
     const stop = last + switch (options.stop_at) {
         .track_end => base.offsets.len,
@@ -276,8 +291,10 @@ pub fn buildRestartedReaction(
     };
 }
 
-pub fn windReaction(arena: std.mem.Allocator, main_body: []const u8, start: u16) !assets.SpellReaction {
-    var cursor: u32 = 0x8016F088;
+pub fn windReaction(arena: std.mem.Allocator, src: anytype, start: u16) !assets.SpellReaction {
+    const info = bodyAndLayout(src);
+    const main_body = info.body;
+    var cursor: u32 = info.layout.data(0x8016F088);
     var offset = [2]i16{ 0, 0 };
     var color = assets.ReactionTint{ 128, 128, 128 };
     var white = false;

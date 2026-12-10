@@ -17,6 +17,7 @@ const catalog = @import("catalog.zig");
 const char_content = @import("character_content");
 const disc = @import("disc.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const ps1 = @import("ps1_release.zig");
 const ir = @import("battle_actor_ir.zig");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
@@ -227,11 +228,22 @@ const readI16 = ps1_reader.i16Le;
 
 /// Port of `export_spell_scenes.effect_sine`.
 pub fn effectSine(main_body: []const u8, angle_in: i32) i32 {
+    return effectSineForLayout(main_body, angle_in, .reference);
+}
+
+pub fn effectSineForLayout(main_body: []const u8, angle_in: i32, layout: ps1.MainLayout) i32 {
     var angle = angle_in & 4095;
+    if (layout.id == .north_america_1_0) {
+        const sign: i32 = if (angle >= 2048) -1 else 1;
+        if (angle >= 2048) angle -= 2048;
+        const index: usize = @intCast(if (angle < 1024) angle else 2047 - angle);
+        const off: usize = @intCast(layout.sineData(sine_table_va) - main_base + 2 * @as(u32, @intCast(index)));
+        return sign * @as(i32, readI16(main_body, off));
+    }
     const sign: i32 = if (angle > 2048) -1 else 1;
     if (angle > 2048) angle -= 2048;
     const index: usize = @intCast(if (angle <= 1024) angle else 2048 - angle);
-    const off: usize = @intCast(sine_table_va - main_base + 2 * @as(u32, @intCast(index)));
+    const off: usize = @intCast(layout.sineData(sine_table_va) - main_base + 2 * @as(u32, @intCast(index)));
     return sign * @as(i32, readI16(main_body, off));
 }
 
@@ -298,7 +310,19 @@ pub fn buildUnites(
     battle_bin: []const u8,
     lib: *ir.ActorLibrary,
 ) ![]UniteRecord {
-    const tables = (try item_tables.compileFromMainBody(arena, main_body)).tables;
+    return buildUnitesForLayout(arena, main_body, roster, files, battle_bin, lib, .reference);
+}
+
+pub fn buildUnitesForLayout(
+    arena: std.mem.Allocator,
+    main_body: []const u8,
+    roster: []const char_content.SourceTemplate,
+    files: *battle_combat.DiscFileCache,
+    battle_bin: []const u8,
+    lib: *ir.ActorLibrary,
+    layout: ps1.MainLayout,
+) ![]UniteRecord {
+    const tables = (try item_tables.compileForLayout(arena, main_body, try ps1.PartyLayout.forRelease(layout.id))).tables;
 
     var chars = std.AutoHashMap(u8, CharEntry).init(arena);
     for (roster) |rec| {
@@ -316,7 +340,7 @@ pub fn buildUnites(
         const table_rec = tables.unites[r_idx];
 
         // Cross-check disc action handler & member IDs against recovered table.
-        const action_off: usize = @intCast(unite_action_table_va + 4 * @as(u32, table_rec.unite_id) - main_base);
+        const action_off: usize = @intCast(layout.data(unite_action_table_va) + 4 * @as(u32, table_rec.unite_id) - main_base);
         if (readU32(main_body, action_off) < main_base) return error.InvalidUniteActionHandler;
         if (table_rec.members.len != spec.members.len) return error.UniteMemberCountMismatch;
         for (table_rec.members, spec.members) |tm, sm| {
@@ -358,7 +382,7 @@ pub fn buildUnites(
                 try primary_ids.append(arena, pid);
             }
 
-            const aux_list = try ir.auxiliaryScripts(arena, raw, main_body, roots.items, null, 0);
+            const aux_list = try ir.auxiliaryScriptsForLayout(arena, raw, main_body, roots.items, null, 0, layout);
             for (aux_list) |ch| {
                 const is_member = std.mem.eql(u8, ch.resource, "member");
                 if (is_member) {
@@ -379,7 +403,7 @@ pub fn buildUnites(
         }
 
         if (returnVa(spec.return_kind)) |rva| {
-            const ret_ops = try ir.scriptAt(arena, main_body, @intCast(rva - main_base));
+            const ret_ops = try ir.scriptAt(arena, main_body, @intCast(layout.data(rva) - main_base));
             for (spec.members) |mspec| {
                 for (ret_ops) |row| {
                     if (row.op == 4) {
@@ -399,8 +423,8 @@ pub fn buildUnites(
 
     // Common return programs (`common/unite_return`, `common/fisherman_return`).
     for ([2]struct { va: u32, id: []const u8 }{
-        .{ .va = common_unite_return_va, .id = "common/unite_return" },
-        .{ .va = common_fisherman_return_va, .id = "common/fisherman_return" },
+        .{ .va = layout.data(common_unite_return_va), .id = "common/unite_return" },
+        .{ .va = layout.data(common_fisherman_return_va), .id = "common/fisherman_return" },
     }) |ret_item| {
         const ops = try ir.scriptAt(arena, main_body, @intCast(ret_item.va - main_base));
         const comp = try ir.compileOperations(arena, ops, null, &.{}, null);
@@ -411,12 +435,12 @@ pub fn buildUnites(
     // Precompute Beauty (128 rolls), Warriors (32 heights), and Trick (50 heights) tables.
     const beauty_rolls = try arena.alloc(i32, 128);
     for (0..128) |age| {
-        beauty_rolls[age] = @divTrunc(effectSine(main_body, @as(i32, @intCast(age)) * 64), 16);
+        beauty_rolls[age] = @divTrunc(effectSineForLayout(main_body, @as(i32, @intCast(age)) * 64, layout), 16);
     }
 
     const trick_heights = try arena.alloc(i32, 50);
     for (0..50) |i| {
-        const s = @as(i32, @intCast(@abs(effectSine(main_body, @as(i32, @intCast(i)) * 128))));
+        const s = @as(i32, @intCast(@abs(effectSineForLayout(main_body, @as(i32, @intCast(i)) * 128, layout))));
         trick_heights[i] = -@divTrunc(s * 30, 4096);
     }
 
@@ -634,7 +658,7 @@ pub fn buildUnites(
         u.members[0].reaction_on_hit = true;
         u.members[0].reaction_variant = 1;
         u.members[0].hit_camera = .{
-            .target = try readInterpretedCameraBlock(main_body, bandit_hit_camera_va),
+            .target = try readInterpretedCameraBlock(main_body, layout.data(bandit_hit_camera_va)),
             .updates = 30,
         };
         u.members[1].entry_program = "sydonia/unite_10";
@@ -845,11 +869,12 @@ fn buildUnitePacket(
     roster: []const char_content.SourceTemplate,
     files: *battle_combat.DiscFileCache,
     battle_bin: []const u8,
+    layout: ps1.MainLayout,
 ) !Phase2b2aPacket {
     var lib = ir.ActorLibrary.init(arena);
     defer lib.deinit();
 
-    const unites_slice = try buildUnites(arena, main_body, roster, files, battle_bin, &lib);
+    const unites_slice = try buildUnitesForLayout(arena, main_body, roster, files, battle_bin, &lib, layout);
     const progs = try lib.sortedPrograms();
     const res = try lib.sortedResources();
     const prog_schema = try ir.programSchema(arena, progs, 8);

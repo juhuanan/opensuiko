@@ -71,7 +71,7 @@ pub fn scoldingProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Sc
     const tracks = try arena.alloc([]const assets.CompactSample, 2);
     tracks[0] = caster;
     tracks[1] = head;
-    const react = (try reactions.fogTrack(arena, image.body)).at(160);
+    const react = (try reactions.fogTrack(arena, image)).at(160);
 
     return .{
         .group = false,
@@ -80,7 +80,7 @@ pub fn scoldingProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Sc
         .initial_draws = 0,
         .tracks = tracks,
         .objects = try objs.toOwnedSlice(arena),
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{97}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{97}),
         .meshes = &.{},
         .wash = wash,
         .wash_blend = .subtractive,
@@ -142,7 +142,7 @@ pub fn soundProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
     const split: usize = @intCast(res.facts.phases[4].start.? + 1);
     const stop_u: usize = @intCast(res.facts.phases[5].start.?);
     const caster = try in.casterTrack(spell, duration, 96, -60);
-    const cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{});
+    const cameras = try fx.sourceCameras(arena, image, res.facts, &.{});
 
     const anim_id: usize = if (is_group) 2 else 1;
     const g_piece_idx = in.section.animations[anim_id].frames[0].piece;
@@ -155,14 +155,14 @@ pub fn soundProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
 
     const glyph_samples = try arena.alloc(?assets.ScreenSample, duration);
     const split_samples = try arena.alloc(?assets.ScreenSample, duration);
-    const initial_camera = fx.cameraTarget(try battle_unites.readInterpretedCameraBlock(image.body, fx.base_cam_block_va));
+    const initial_camera = fx.cameraTarget(try battle_unites.readInterpretedCameraBlock(image.body, image.layout.data(fx.base_cam_block_va)));
     var last_quad: [4][2]i16 = undefined;
 
     for (0..duration) |u| {
         if (u > 96 and u < split) {
             const pose = camera.spellCameraAt(cameras, @intCast(u), initial_camera);
             const scale = fx.truncDiv(fx.truncDiv(pose.scale[0] << 10, pose.translation[2]) * g_scale_samps[u], 4096);
-            const r = fx.scaleMatrix(fx.rotMatrix(image.body, .{ 0, 0, g_ang_samps[u] }), .{ scale, scale, scale });
+            const r = fx.scaleMatrix(fx.rotMatrix(image, .{ 0, 0, g_ang_samps[u] }), .{ scale, scale, scale });
             const corners = [4][2]i32{
                 .{ gx, gy },
                 .{ gx + gw, gy },
@@ -229,7 +229,7 @@ pub fn soundProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
     tracks[1] = col_tr;
     tracks[2] = pulse_tr;
 
-    const world_orig: ?[3]i32 = if (is_group) .{ fx.signedWord(image.body, 0x8016B80C), fx.signedWord(image.body, 0x8016B810), 0 } else null;
+    const world_orig: ?[3]i32 = if (is_group) .{ fx.signedWord(image, 0x8016B80C), fx.signedWord(image, 0x8016B810), 0 } else null;
     const anchor: assets.Anchor = if (is_group) .world else .target;
 
     var objects = try arena.alloc(assets.SceneObject, 1 + pulse_list.items.len);
@@ -267,7 +267,7 @@ pub fn soundProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
     s_layers[1] = .{ .entries = try arena.dupe(u16, &.{ split_e[1], split_e[2] }), .samples = split_samples, .copies = 1, .blend = .@"opaque" };
 
     const react: assets.SpellReaction = if (is_group)
-        try reactions.supportReaction(arena, image.body, 177, duration)
+        try reactions.supportReaction(arena, image, 177, duration)
     else blk: {
         const zoffs = try arena.alloc([2]i16, duration - 177);
         @memset(zoffs, .{ 0, 0 });
@@ -343,7 +343,7 @@ pub fn charmProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Scene
     const objects = try arena.alloc(assets.SceneObject, 2);
     objects[0] = .{ .anchor = .caster, .track = 0 };
     objects[1] = .{ .anchor = .screen, .track = 1, .screen_depth = 6, .blend = .@"opaque" };
-    const react = (try reactions.fogTrack(arena, image.body)).at(176);
+    const react = (try reactions.fogTrack(arena, image)).at(176);
     return .{
         .group = true,
         .center_after_reaction = false,
@@ -352,7 +352,7 @@ pub fn charmProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Scene
         .initial_draws = 0,
         .tracks = tracks,
         .objects = objects,
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .meshes = &.{},
         .wash = wash,
         .wash_blend = .additive,

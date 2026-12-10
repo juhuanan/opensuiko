@@ -3,6 +3,7 @@
 //! actors (`export_counter_actors.py`), and party ranged/melee attackers
 //! (`export_party_ranged_actors.py`).
 const std = @import("std");
+const area_art = @import("area_art.zig");
 const battle_ground = @import("battle_ground.zig");
 const battle_sections = @import("battle_sections.zig");
 const catalog = @import("catalog.zig");
@@ -13,6 +14,7 @@ const ir = @import("battle_actor_ir.zig");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const ps1 = @import("ps1_release.zig");
 const sort = @import("sort.zig");
 const zon = @import("zon_fmt.zig");
 const preparation = @import("preparation.zig");
@@ -24,11 +26,17 @@ pub const battle_bin_base: u32 = 0x800AA000;
 pub const RocklandPatrol = struct {
     pub const path = "DATA/01_AREA.A/VA2.BIN";
     pub const base: u32 = 0x80010000;
-    pub const directory_offset: usize = 0x80050604 - base;
     pub const ids = [_][]const u8{ "empire_soldier_1", "empire_soldier_2", "empire_soldier_3" };
 
+    pub fn directoryOffset(room: []const u8) !usize {
+        const rec = area_art.roomRecord(room, 0) orelse return error.MissingPatrolRoom;
+        const sec = area_art.sectionOffset(room, rec.section) orelse return error.MissingPatrolSection;
+        return battle_ground.scriptedDirectory(room, sec, 0, base);
+    }
+
     pub fn records(room: []const u8) ![ids.len]usize {
-        const table = try battle_ground.ptr(room, directory_offset + 12, base);
+        const dir_off = try directoryOffset(room);
+        const table = try battle_ground.ptr(room, dir_off + 12, base);
         var offsets: [ids.len]usize = undefined;
         for (&offsets, 1..) |*offset, local_id| offset.* = try battle_ground.ptr(room, table + 4 * local_id, base);
         return offsets;
@@ -391,6 +399,7 @@ fn buildPhysicalRunes(
     enemies: []const ResolvedEnemy,
     battle_bin: []const u8,
     lib: *ir.ActorLibrary,
+    layout: ps1.MainLayout,
 ) ![]const PhysicalTechnique {
     const TechSpec = struct {
         id: PhysicalTechniqueId,
@@ -441,7 +450,7 @@ fn buildPhysicalRunes(
     var techniques = try arena.alloc(PhysicalTechnique, tech_specs.len);
 
     for (tech_specs, 0..) |ts, ti| {
-        const num_word = try catalog.vword(main_body, main_base, ts.mult_va);
+        const num_word = try catalog.vword(main_body, main_base, layout.battleCode(ts.mult_va));
         const prefix = try std.fmt.allocPrint(arena, "physical/{s}", .{@tagName(ts.id)});
 
         var src_raw: []const u8 = undefined;
@@ -454,7 +463,7 @@ fn buildPhysicalRunes(
             src_raw = main_body;
             base = main_base;
             table_off_opt = null;
-            offsets = .{ 0x8016C83C - main_base, 0x8016C908 - main_base };
+            offsets = .{ layout.data(0x8016C83C) - main_base, layout.data(0x8016C908) - main_base };
             members = roster;
         } else {
             const member = by_rune.get(ts.rune).?;
@@ -475,7 +484,7 @@ fn buildPhysicalRunes(
         const recip_ops = try addPhysProg(arena, &local_progs, lib, recip_id, src_raw, offsets[1], table_off_opt, prefix, base);
 
         const roots = [_]ir.RootScript{ .{ .operations = owner_ops }, .{ .operations = recip_ops } };
-        const children = try ir.auxiliaryScripts(arena, src_raw, main_body, &roots, if (table_off_opt) |t| @as(u32, @intCast(t)) else null, base);
+        const children = try ir.auxiliaryScriptsForLayout(arena, src_raw, main_body, &roots, if (table_off_opt) |t| @as(u32, @intCast(t)) else null, base, layout);
         for (children) |ch| {
             const clean_key = try replaceColonWithUnderscore(arena, ch.id);
             const child_id = try std.fmt.allocPrint(arena, "{s}/auxiliary/{s}", .{ prefix, clean_key });
@@ -545,8 +554,8 @@ fn buildPhysicalRunes(
         const init_cam: ?PhysicalInitialCamera = if (ts.id == .shrike or ts.id == .trick)
             null
         else if (ts.id == .hate) blk: {
-            const target = try CriticalCameraTarget.read(main_body, 0x8016C9DC - main_base, 0);
-            const upd_w = try catalog.vword(main_body, main_base, 0x800F8D44);
+            const target = try CriticalCameraTarget.read(main_body, layout.data(0x8016C9DC) - main_base, 0);
+            const upd_w = try catalog.vword(main_body, main_base, layout.battleCode(0x800F8D44));
             break :blk .{
                 .updates = upd_w & 65535,
                 .binding = .absolute,
@@ -556,7 +565,7 @@ fn buildPhysicalRunes(
                 .scale_q12 = target.scale,
             };
         } else blk: {
-            const upd_w = try catalog.vword(main_body, main_base, 0x800F896C);
+            const upd_w = try catalog.vword(main_body, main_base, layout.battleCode(0x800F896C));
             break :blk .{
                 .updates = upd_w & 65535,
                 .binding = .recipient,
@@ -609,7 +618,7 @@ fn buildPhysicalRunes(
 
     // common/decoy_response
     {
-        const ops = try ir.stream(arena, main_body, 0x8016C448 - main_base, null, main_base);
+        const ops = try ir.stream(arena, main_body, layout.data(0x8016C448) - main_base, null, main_base);
         const comp = try ir.compileOperations(arena, ops, "physical/trick", &.{}, null);
         if (comp.has_unsupported or comp.instructions == null) return error.UnloweredDecoyResponse;
         try lib.addProgram(.{ .id = "common/decoy_response", .instructions = comp.instructions.? });
@@ -645,8 +654,9 @@ fn addAuxChildren(
     member_res_opt: ?[]const u8,
     lib: *ir.ActorLibrary,
     out_progs: *std.ArrayList(ir.Program),
+    layout: ps1.MainLayout,
 ) !void {
-    const deps = try ir.auxiliaryScripts(arena, raw, main_body, roots, table_va_opt, base);
+    const deps = try ir.auxiliaryScriptsForLayout(arena, raw, main_body, roots, table_va_opt, base, layout);
     for (deps) |ch| {
         const clean_key = try replaceColonWithUnderscore(arena, ch.id);
         const ident = try std.fmt.allocPrint(arena, "{s}/auxiliary/{s}", .{ prefix, clean_key });
@@ -672,6 +682,7 @@ fn buildCounterActors(
     enemies: []const ResolvedEnemy,
     battle_bin: []const u8,
     lib: *ir.ActorLibrary,
+    layout: ps1.MainLayout,
 ) !struct {
     defenders: []const CounterDefender,
     enemies: []const CounterEnemy,
@@ -687,7 +698,7 @@ fn buildCounterActors(
         .{ .key = "cover/return", .addr = 0x8016C2B4 },
     };
     for (cover_specs) |cs| {
-        const ops = try ir.stream(arena, main_body, cs.addr - main_base, null, main_base);
+        const ops = try ir.stream(arena, main_body, layout.data(cs.addr) - main_base, null, main_base);
         const comp = try ir.compileOperations(arena, ops, "cover", &.{}, null);
         if (comp.has_unsupported or comp.instructions == null) return error.UnloweredCoverProgram;
         try lib.addProgram(.{ .id = cs.key, .instructions = comp.instructions.? });
@@ -704,7 +715,7 @@ fn buildCounterActors(
     var party_reactions: std.ArrayList(PartyReaction) = .empty;
 
     for (roster) |rec| {
-        const weapon_va = try catalog.vword(main_body, main_base, 0x80165890 + 4 * @as(u32, rec.weapon_id));
+        const weapon_va = try catalog.vword(main_body, main_base, layout.data(0x80165890) + 4 * @as(u32, rec.weapon_id));
         const weapon_off = try catalog.toOffset(main_base, weapon_va, main_body.len);
         const w_range = main_body[weapon_off + 0x56];
         const id = try items.stableId(arena, rec.name.?);
@@ -755,7 +766,7 @@ fn buildCounterActors(
                 .hurt_program = hrt_key,
             });
         }
-        try addAuxChildren(arena, main_body, raw, def_roots.items, prefix, null, 0, &.{}, id, lib, &local_progs);
+        try addAuxChildren(arena, main_body, raw, def_roots.items, prefix, null, 0, &.{}, id, lib, &local_progs, layout);
 
         if ((w_range & 1) != 0) {
             var atk_roots: [2]ir.RootScript = undefined;
@@ -777,7 +788,7 @@ fn buildCounterActors(
             try local_progs.append(arena, p_ret_prog);
             atk_roots[1] = .{ .operations = p_ret_ops };
 
-            try addAuxChildren(arena, main_body, raw, &atk_roots, parry_prefix, null, 0, &.{}, id, lib, &local_progs);
+            try addAuxChildren(arena, main_body, raw, &atk_roots, parry_prefix, null, 0, &.{}, id, lib, &local_progs, layout);
             try parry_attackers.append(arena, .{
                 .id = id,
                 .attack_program = p_atk_key,
@@ -834,13 +845,14 @@ fn buildCounterActors(
         const can_parry = (feat & 2) != 0;
         const cb = readU32(e.raw, e.record_off + 48);
 
-        var ordinary_melee = (e.spec.region == 'c' and (cb == 0x80080018 or cb == 0x80080490 or cb == 0x8008018C)) or
-            (e.spec.region == 'a' and
-                ((std.mem.eql(u8, eid, "bonbon") and cb == 0x80080004) or
-                    (std.mem.eql(u8, eid, "mosquito") and cb == 0x80080004) or
-                    (std.mem.eql(u8, eid, "wild_boar") and cb == 0x80080760) or
-                    (std.mem.eql(u8, eid, "crow") and cb == 0x80080604) or
-                    (std.mem.eql(u8, eid, "red_soldier_ant") and cb == 0x80080ADC)));
+        const in_area_code = e.base == area_base and cb >= area_base and cb < area_base + e.raw.len;
+        var ordinary_melee = (e.spec.region == 'c' and in_area_code) or
+            (e.spec.region == 'a' and in_area_code and
+                (std.mem.eql(u8, eid, "bonbon") or
+                    std.mem.eql(u8, eid, "mosquito") or
+                    std.mem.eql(u8, eid, "wild_boar") or
+                    std.mem.eql(u8, eid, "crow") or
+                    std.mem.eql(u8, eid, "red_soldier_ant")));
         if (e.spec.is_later) ordinary_melee = true;
 
         const local_eff: []const ir.LocalEffect = if (std.mem.eql(u8, eid, "strong_arm"))
@@ -926,7 +938,7 @@ fn buildCounterActors(
                     try p_roots.append(arena, .{ .operations = ops });
                     try all_roots.append(arena, .{ .operations = ops });
                 }
-                try addAuxChildren(arena, main_body, e.raw, p_roots.items, p_prefix, tab_va, e.base, &.{}, eid, lib, &enemy_progs);
+                try addAuxChildren(arena, main_body, e.raw, p_roots.items, p_prefix, tab_va, e.base, &.{}, eid, lib, &enemy_progs, layout);
                 try parry_defenders.append(arena, .{
                     .id = eid,
                     .response_program = p_resp,
@@ -971,13 +983,15 @@ fn buildCounterActors(
 
                 var special_opt: ?EnemySpecial = null;
                 if (std.mem.eql(u8, eid, "red_soldier_ant")) {
+                    const a_shift: isize = @as(isize, @intCast((try battle_ground.areaDirectory(e.raw, area_base)).directory)) - 0x16650;
                     const sp_atk = try std.fmt.allocPrint(arena, "{s}/special_attack", .{melee_prefix});
                     const sp_hrt = try std.fmt.allocPrint(arena, "{s}/special_hurt", .{melee_prefix});
                     for ([2]struct { addr: u32, key: []const u8 }{
                         .{ .addr = 0x800A5460, .key = sp_atk },
                         .{ .addr = 0x800A5550, .key = sp_hrt },
                     }) |item| {
-                        const ops = try ir.stream(arena, e.raw, item.addr - area_base, tab_off, area_base);
+                        const off: usize = @intCast(@as(isize, @intCast(item.addr - area_base)) + a_shift);
+                        const ops = try ir.stream(arena, e.raw, off, tab_off, area_base);
                         const comp = try ir.compileOperations(arena, ops, melee_prefix, local_eff, eid);
                         if (comp.has_unsupported or comp.instructions == null) return error.UnloweredAntSpecial;
                         const prog: ir.Program = .{ .id = item.key, .instructions = comp.instructions.? };
@@ -989,6 +1003,7 @@ fn buildCounterActors(
                 }
 
                 if (std.mem.eql(u8, eid, "strong_arm")) {
+                    const c_shift: isize = @as(isize, @intCast((try battle_ground.areaDirectory(e.raw, area_base)).directory)) - 0x16DC4;
                     const fb_k = try std.fmt.allocPrint(arena, "{s}/fallback", .{melee_prefix});
                     const ap_k = try std.fmt.allocPrint(arena, "{s}/approach", .{melee_prefix});
                     const lf_k = try std.fmt.allocPrint(arena, "{s}/lift", .{melee_prefix});
@@ -999,7 +1014,8 @@ fn buildCounterActors(
                         .{ .addr = 0x800A555C, .key = lf_k },
                         .{ .addr = 0x800A5578, .key = ln_k },
                     }) |item| {
-                        const ops = try ir.stream(arena, e.raw, item.addr - area_base, tab_off, area_base);
+                        const off: usize = @intCast(@as(isize, @intCast(item.addr - area_base)) + c_shift);
+                        const ops = try ir.stream(arena, e.raw, off, tab_off, area_base);
                         const comp = try ir.compileOperations(arena, ops, melee_prefix, local_eff, eid);
                         if (comp.has_unsupported or comp.instructions == null) return error.UnloweredStrongArmCoop;
                         const prog: ir.Program = .{ .id = item.key, .instructions = comp.instructions.? };
@@ -1017,7 +1033,7 @@ fn buildCounterActors(
                     };
                 }
 
-                try addAuxChildren(arena, main_body, e.raw, m_roots.items, melee_prefix, tab_va, area_base, local_eff, eid, lib, &enemy_progs);
+                try addAuxChildren(arena, main_body, e.raw, m_roots.items, melee_prefix, tab_va, area_base, local_eff, eid, lib, &enemy_progs, layout);
                 try all_roots.appendSlice(arena, m_roots.items);
                 try melee_enemies.append(arena, .{
                     .id = eid,
@@ -1096,13 +1112,13 @@ fn buildCounterActors(
     };
 }
 
-fn readCriticalCamera(main_body: []const u8) !CriticalCamera {
-    const off: usize = @intCast(0x8016C7E4 - main_base);
+fn readCriticalCamera(main_body: []const u8, layout: ps1.MainLayout) !CriticalCamera {
+    const off: usize = @intCast(layout.data(0x8016C7E4) - main_base);
     var target = try CriticalCameraTarget.read(main_body, off, 0);
-    const z_hi = try catalog.vword(main_body, main_base, 0x800F6314) & 65535;
-    const z_lo = try catalog.vword(main_body, main_base, 0x800F6318) & 65535;
+    const z_hi = try catalog.vword(main_body, main_base, layout.battleCode(0x800F6314)) & 65535;
+    const z_lo = try catalog.vword(main_body, main_base, layout.battleCode(0x800F6318)) & 65535;
     target.focus[2] = @bitCast((z_hi << 16) | z_lo);
-    const upd_w = try catalog.vword(main_body, main_base, 0x800F6330);
+    const upd_w = try catalog.vword(main_body, main_base, layout.battleCode(0x800F6330));
     return .{ .updates = upd_w & 65535, .target = target };
 }
 
@@ -1116,12 +1132,13 @@ fn buildPartyRangedOrMelee(
     melee: bool,
     include_later: bool,
     lib: *ir.ActorLibrary,
+    layout: ps1.MainLayout,
 ) !AttackerFamily {
     var bindings: std.ArrayList(AttackerBinding) = .empty;
     var local_progs: std.ArrayList(ir.Program) = .empty;
 
     for (roster) |rec| {
-        const weapon_va = try catalog.vword(main_body, main_base, 0x80165890 + 4 * @as(u32, rec.weapon_id));
+        const weapon_va = try catalog.vword(main_body, main_base, layout.data(0x80165890) + 4 * @as(u32, rec.weapon_id));
         const weapon_off = try catalog.toOffset(main_base, weapon_va, main_body.len);
         const w_range = main_body[weapon_off + 0x56];
         if (!melee and w_range != 2) continue;
@@ -1148,7 +1165,7 @@ fn buildPartyRangedOrMelee(
             atk_roots[item.idx] = .{ .operations = ops };
         }
 
-        const atk_children = try ir.auxiliaryScripts(arena, raw, main_body, &atk_roots, null, 0);
+        const atk_children = try ir.auxiliaryScriptsForLayout(arena, raw, main_body, &atk_roots, null, 0, layout);
         var has_member_child = false;
         for (atk_children) |ch| {
             if (std.mem.eql(u8, ch.resource, "member")) {
@@ -1183,7 +1200,7 @@ fn buildPartyRangedOrMelee(
         }
         if (!supported_reactions) continue;
 
-        const all_children = try ir.auxiliaryScripts(arena, raw, main_body, all_roots.items, null, 0);
+        const all_children = try ir.auxiliaryScriptsForLayout(arena, raw, main_body, all_roots.items, null, 0, layout);
         for (all_children) |ch| {
             const clean_key = try replaceColonWithUnderscore(arena, ch.id);
             const child_id = try std.fmt.allocPrint(arena, "{s}/auxiliary/{s}", .{ prefix, clean_key });
@@ -1248,7 +1265,7 @@ fn buildPartyRangedOrMelee(
 
         if (melee) {
             const d_roots = [_]ir.RootScript{.{ .operations = ops }};
-            try addAuxChildren(arena, main_body, e.raw, &d_roots, key, tab_va, area_base, &.{}, eid, lib, &local_progs);
+            try addAuxChildren(arena, main_body, e.raw, &d_roots, key, tab_va, area_base, &.{}, eid, lib, &local_progs, layout);
         }
 
         var selected: std.ArrayList(usize) = .empty;
@@ -1290,7 +1307,7 @@ fn buildPartyRangedOrMelee(
     return .{
         .attackers = try bindings.toOwnedSlice(arena),
         .dodges = try dodges.toOwnedSlice(arena),
-        .critical_camera = try readCriticalCamera(main_body),
+        .critical_camera = try readCriticalCamera(main_body, layout),
     };
 }
 
@@ -1307,11 +1324,23 @@ pub fn buildPhase2b1(
     battle_bin: []const u8,
     lib: *ir.ActorLibrary,
 ) !Phase2b1Result {
+    return buildPhase2b1ForLayout(arena, main_body, roster, files, battle_bin, lib, .reference);
+}
+
+pub fn buildPhase2b1ForLayout(
+    arena: std.mem.Allocator,
+    main_body: []const u8,
+    roster: []const char_content.SourceTemplate,
+    files: *DiscFileCache,
+    battle_bin: []const u8,
+    lib: *ir.ActorLibrary,
+    layout: ps1.MainLayout,
+) !Phase2b1Result {
     const enemies = try resolveRecipientEnemies(arena, files);
-    const physical = try buildPhysicalRunes(arena, main_body, roster, files, enemies, battle_bin, lib);
-    const ctr = try buildCounterActors(arena, main_body, roster, files, enemies, battle_bin, lib);
-    const ranged = try buildPartyRangedOrMelee(arena, main_body, roster, files, enemies, battle_bin, false, false, lib);
-    const party_melee = try buildPartyRangedOrMelee(arena, main_body, roster, files, enemies, battle_bin, true, true, lib);
+    const physical = try buildPhysicalRunes(arena, main_body, roster, files, enemies, battle_bin, lib, layout);
+    const ctr = try buildCounterActors(arena, main_body, roster, files, enemies, battle_bin, lib, layout);
+    const ranged = try buildPartyRangedOrMelee(arena, main_body, roster, files, enemies, battle_bin, false, false, lib, layout);
+    const party_melee = try buildPartyRangedOrMelee(arena, main_body, roster, files, enemies, battle_bin, true, true, lib, layout);
 
     var return_map = std.StringHashMap([]const u8).init(arena);
     for (ranged.attackers) |a| try return_map.put(a.id, a.return_program);
@@ -1369,17 +1398,18 @@ pub fn writeActorPacket(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const slus = try catalog.loadSlus(io, arena, image, entries);
-    const main = try catalog.loadMain(io, arena, image, entries);
-    const play_resources = try catalog.loadPlayResources(io, arena, image, entries);
-    const char_out = try characters.compileFromImages(arena, slus, main.body, play_resources);
+    const exe = try ps1.executables(io, arena, image, entries);
+    defer exe.deinit(arena);
+    const layout = try ps1.MainLayout.forRelease(exe.profile.id);
+    const play_resources = try catalog.loadPlayResourcesForRelease(io, arena, image, entries, exe.profile.id);
+    const char_out = try characters.compileForRelease(arena, exe, play_resources);
 
     var files = DiscFileCache.init(io, gpa, image, entries);
     defer files.deinit();
 
     const battle_bin = try files.get("DATA/00_INIT/BATTLE.BIN");
 
-    const packet = try buildPacket(arena, main.body, char_out.templates.templates, &files, battle_bin);
+    const packet = try buildPacket(arena, exe.main.body, char_out.templates.templates, &files, battle_bin, layout);
     const zon_bytes = try zon.stringifyAlloc(gpa, packet);
     defer gpa.free(zon_bytes);
 
@@ -1394,11 +1424,12 @@ fn buildPhysicalPacket(
     roster: []const char_content.SourceTemplate,
     files: *DiscFileCache,
     battle_bin: []const u8,
+    layout: ps1.MainLayout,
 ) !Phase2b1Packet {
     var lib = ir.ActorLibrary.init(arena);
     defer lib.deinit();
 
-    const built = try buildPhase2b1(arena, main_body, roster, files, battle_bin, &lib);
+    const built = try buildPhase2b1ForLayout(arena, main_body, roster, files, battle_bin, &lib, layout);
 
     const progs = try lib.sortedPrograms();
     const res = try lib.sortedResources();

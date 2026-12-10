@@ -875,12 +875,24 @@ pub fn palaceFlightProjection(data: []const u8, start: usize, pc: usize) bool {
 /// initializer and continuation into one program rather than loading a room
 /// at the sentinel coordinate.
 pub fn saradyTeaContinuation(data: []const u8, start: usize, pc: usize) ?usize {
-    if (start != 0x22A90 or pc != 0x22BFC or data.len < 0x22C3F) return null;
+    if (start < 0x8C or pc != start + 0x16C or start + 0x1AF > data.len) return null;
     if (!std.mem.startsWith(u8, data[start..], &.{ 0x32, 4, 2, 17, 1, 3, 5, 0x33, 0x0A, 5 }) or
         !std.mem.eql(u8, data[pc - 3 .. pc + 5], &.{ 0x24, 0x0A, 20, 3, 10, 255, 28, 0xFD }) or
-        !std.mem.eql(u8, data[0x22A04..0x22A0E], &.{ 0x0B, 255, 255, 0x0C, 28, 28, 8, 8, 8, 6 }) or
-        !std.mem.startsWith(u8, data[0x22C30..], &.{ 0x11, 4, 2, 0x0B, 4, 0x12, 0, 78, 0x1C, 0, 0, 0x25 })) return null;
-    return 0x22C30;
+        !std.mem.eql(u8, data[start - 0x8C ..][0..10], &.{ 0x0B, 255, 255, 0x0C, 28, 28, 8, 8, 8, 6 }) or
+        !std.mem.startsWith(u8, data[start + 0x1A0 ..], &.{ 0x11, 4, 2, 0x0B, 4, 0x12, 0, 78, 0x1C, 0, 0, 0x25 })) return null;
+    return start + 0x1A0;
+}
+
+pub fn findSaradyTeaStart(data: []const u8) ?usize {
+    const signature = [_]u8{ 0x32, 4, 2, 17, 1, 3, 5, 0x33, 0x0A, 5 };
+    var cursor: usize = 0x8C;
+    while (cursor < data.len) {
+        const rel = std.mem.indexOf(u8, data[cursor..], &signature) orelse return null;
+        const start = cursor + rel;
+        if (saradyTeaContinuation(data, start, start + 0x16C) != null) return start;
+        cursor = start + 1;
+    }
+    return null;
 }
 
 test "Sarady tea continuation requires the off-map guard and adjacent action" {

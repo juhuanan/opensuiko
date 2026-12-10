@@ -113,12 +113,16 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
     const executable = try ps1.executables(init.io, arena, &image, entries);
     defer executable.deinit(arena);
     const main_exe = executable.main;
-    if (executable.profile.id != .north_america_1_1 and
+    if (executable.profile.id == .japan_1_1 and
         (opts.all_dir != null or opts.growth_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.ledger_dir != null))
     {
-        std.log.err("Growth, preparation, magic and ledger still require the NA 1.1 executable layout. Selected {t}.", .{executable.profile.id});
+        std.log.err("Growth, preparation, magic and ledger do not yet support {t}.", .{executable.profile.id});
         return error.UnsupportedGameplayLayout;
     }
+    const main_layout: ?ps1.MainLayout = if (executable.profile.id != .japan_1_1)
+        try ps1.MainLayout.forRelease(executable.profile.id)
+    else
+        null;
 
     // Lazy shared stages compiled once per invocation as required.
     const play_resources = if (opts.all_dir != null or opts.characters_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.party_catalogue_dir != null)
@@ -138,7 +142,7 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
     const tables_out = if (table_layout) |layout| try item_tables.compileForLayout(arena, main_exe.body, layout) else null;
 
     const prep_data = if (opts.all_dir != null or opts.preparation_dir != null or opts.magic_dir != null)
-        try preparation.compile(arena, main_exe.body, roster_out.?.templates, tables_out.?, play_resources.?)
+        try preparation.compileForLayout(arena, main_exe.body, roster_out.?.templates, tables_out.?, play_resources.?, main_layout.?)
     else
         null;
 
@@ -156,7 +160,7 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
 
     // C3: Growth and progression tables
     if (opts.growth_dir orelse opts.all_dir) |out_dir| {
-        const g_tables = try growth.compile(init.io, arena, &image, entries);
+        const g_tables = try growth.compileForLayout(main_exe.body, executable.boot.body, main_layout.?);
         try writeCandidate(init.io, out_dir, "growth_rules.zon", try growth.emitGrowthZon(arena, g_tables));
         try writeCandidate(init.io, out_dir, "exp_award.zon", try growth.emitExpAwardZon(arena, g_tables));
     }
@@ -170,7 +174,7 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
     // C5: Magic and rune definitions
     if (opts.magic_dir orelse opts.all_dir) |out_dir| {
         const magic_bytes = try readCwdFile(init.io, arena, opts.magic_catalogue_path, 4 * 1024 * 1024);
-        const m_out = try magic.compile(arena, main_exe, tables_out.?, prep_data.?.runes, magic_bytes);
+        const m_out = try magic.compileForLayout(arena, main_exe, tables_out.?, prep_data.?.runes, magic_bytes, main_layout.?);
         try writeCandidate(init.io, out_dir, "spell_rules.zon", try magic.emitSpellRulesZon(arena, m_out));
         try writeCandidate(init.io, out_dir, "crystals.zon", try magic.emitCrystalsZon(arena, m_out));
     }

@@ -19,6 +19,7 @@ const items = @import("items.zig");
 const item_tables = @import("item_tables.zig");
 const magic = @import("magic.zig");
 const prep_content = @import("preparation_content");
+const ps1 = @import("ps1_release.zig");
 
 pub const main_base: u32 = items.main_base;
 
@@ -186,7 +187,21 @@ pub fn buildSystems(
     party_order_0_52: []const []const u8,
     late_members: []const LateMemberInfo,
 ) !Systems {
-    const growth_tables = try growth.compileFromImages(main_body, slus_body);
+    return buildSystemsForLayout(allocator, main_body, slus_body, tables, magic_out, prep, party_order_0_52, late_members, .reference);
+}
+
+pub fn buildSystemsForLayout(
+    allocator: std.mem.Allocator,
+    main_body: []const u8,
+    slus_body: []const u8,
+    tables: item_tables.Output,
+    magic_out: magic.Output,
+    prep: prep_content.PreparationData,
+    party_order_0_52: []const []const u8,
+    late_members: []const LateMemberInfo,
+    layout: ps1.MainLayout,
+) !Systems {
+    const growth_tables = try growth.compileForLayout(main_body, slus_body, layout);
 
     const DamageSpec = struct { native: u8, element: Element, power: u16 };
     const damage_specs = [_]DamageSpec{
@@ -207,9 +222,10 @@ pub fn buildSystems(
     var spell_list: std.ArrayList(SystemSpell) = .empty;
     var index_by_native: [256]?usize = @splat(null);
 
+    const spell_ptr_table = layout.data(magic.spell_ptr_va);
     const fieldUseBit = struct {
-        fn get(body: []const u8, native_id: u8) !bool {
-            const ptr = try catalog.vword(body, main_base, magic.spell_ptr_va + 4 * @as(u32, native_id));
+        fn get(body: []const u8, table_va: u32, native_id: u8) !bool {
+            const ptr = try catalog.vword(body, main_base, table_va + 4 * @as(u32, native_id));
             const off = try catalog.toOffset(main_base, ptr, body.len);
             return body[off + magic.flags_off] & 8 != 0;
         }
@@ -241,13 +257,13 @@ pub fn buildSystems(
             .full_heal = sp.full_heal,
             .clear_status = sp.clear_status,
             .sleep_failure_percent = sp.sleep_fail,
-            .field_use = try fieldUseBit(main_body, sp.native),
+            .field_use = try fieldUseBit(main_body, spell_ptr_table, sp.native),
         });
     }
 
     // journey_magic DAMAGE overwrites 1..2 in-place and appends rest in insertion order
     for (damage_specs) |ds| {
-        const ptr = try catalog.vword(main_body, main_base, magic.spell_ptr_va + 4 * @as(u32, ds.native));
+        const ptr = try catalog.vword(main_body, main_base, spell_ptr_table + 4 * @as(u32, ds.native));
         const off = try catalog.toOffset(main_base, ptr, main_body.len);
         const flags = main_body[off + magic.flags_off];
         const obj: SystemSpell = .{
@@ -278,7 +294,7 @@ pub fn buildSystems(
         .group = true,
         .power = 300,
         .clear_status = true,
-        .field_use = try fieldUseBit(main_body, 12),
+        .field_use = try fieldUseBit(main_body, spell_ptr_table, 12),
     });
     for ([3]struct { n: u8, kind: SpellKind, allies: bool, group: bool, power: u16 }{
         .{ .n = 10, .kind = .skill_bonus_scale, .allies = false, .group = true, .power = 80 },
@@ -293,7 +309,7 @@ pub fn buildSystems(
             .allies = sp.allies,
             .group = sp.group,
             .power = sp.power,
-            .field_use = try fieldUseBit(main_body, sp.n),
+            .field_use = try fieldUseBit(main_body, spell_ptr_table, sp.n),
         });
     }
 
@@ -309,7 +325,7 @@ pub fn buildSystems(
             .allies = std.mem.eql(u8, sr.target_side, "ally"),
             .group = !std.mem.eql(u8, sr.selection, "single"),
             .power = 1,
-            .field_use = try fieldUseBit(main_body, sr.native_id),
+            .field_use = try fieldUseBit(main_body, spell_ptr_table, sr.native_id),
         });
     }
 
@@ -396,7 +412,7 @@ pub fn buildSystems(
     });
 
     // Soul Eater (Hero)
-    const se_rec = try catalog.vword(main_body, main_base, item_tables.rune_name_ptr_va);
+    const se_rec = try catalog.vword(main_body, main_base, layout.data(item_tables.rune_name_ptr_va));
     const se_name = (try catalog.nameAt(allocator, main_body, main_base, se_rec, 0x14)) orelse return error.SoulEaterNameMissing;
     var se_spell_names: [4][]const u8 = undefined;
     var se_spells: [4]?usize = undefined;
@@ -463,7 +479,7 @@ pub fn buildSystems(
     var magic_thresholds: [4][9]u16 = undefined;
     for (0..4) |tier| {
         for (0..9) |k| {
-            magic_thresholds[tier][k] = try catalog.vbyte(main_body, main_base, magic.thresholds_va + @as(u32, @intCast(tier * 9 + k)));
+            magic_thresholds[tier][k] = try catalog.vbyte(main_body, main_base, layout.data(magic.thresholds_va) + @as(u32, @intCast(tier * 9 + k)));
         }
     }
 
@@ -506,6 +522,17 @@ pub fn buildProtection(
     roster: []const char_content.SourceTemplate,
     play_resources: []const catalog.PlayResource,
 ) !Protection {
+    return buildProtectionForLayout(allocator, main_body, b_data, roster, play_resources, .reference);
+}
+
+pub fn buildProtectionForLayout(
+    allocator: std.mem.Allocator,
+    main_body: []const u8,
+    b_data: []const u8,
+    roster: []const char_content.SourceTemplate,
+    play_resources: []const catalog.PlayResource,
+    layout: ps1.MainLayout,
+) !Protection {
     var play_by_cid = std.AutoHashMap(u32, catalog.PlayResource).init(allocator);
     defer play_by_cid.deinit();
     for (play_resources) |r| try play_by_cid.put(r.character_id, r);
@@ -522,7 +549,7 @@ pub fn buildProtection(
     }
 
     var pairs: std.ArrayList(ProtectionPair) = .empty;
-    var off: usize = @intCast(0x8016C814 - main_base);
+    var off: usize = @intCast(layout.data(0x8016C814) - main_base);
     while (main_body[off] != 255) {
         const ward_id = main_body[off];
         const prot_id = main_body[off + 1];
@@ -534,12 +561,14 @@ pub fn buildProtection(
         if (pairs.items.len > 108) return error.UnterminatedProtectorTable;
     }
 
-    const d_base: u32 = 0x80080000;
-    const h0 = std.mem.readInt(u16, b_data[0x8009EFD2 - d_base ..][0..2], .little);
-    const h1 = std.mem.readInt(u16, b_data[0x8009EFE8 - d_base ..][0..2], .little);
-    const h2 = std.mem.readInt(u16, b_data[0x8009F06E - d_base ..][0..2], .little);
-    const h3 = std.mem.readInt(u16, b_data[0x8009F078 - d_base ..][0..2], .little);
-    const ward_dur = std.mem.readInt(u16, main_body[0x8016C2BE - main_base ..][0..2], .little);
+    const d_base: i64 = 0x80080000;
+    const b_dir: i64 = std.mem.readInt(u32, b_data[0..4], .little);
+    const b_shift: i64 = b_dir - 0x80081B84;
+    const h0 = std.mem.readInt(u16, b_data[@intCast(0x8009EFD2 - d_base + b_shift)..][0..2], .little);
+    const h1 = std.mem.readInt(u16, b_data[@intCast(0x8009EFE8 - d_base + b_shift)..][0..2], .little);
+    const h2 = std.mem.readInt(u16, b_data[@intCast(0x8009F06E - d_base + b_shift)..][0..2], .little);
+    const h3 = std.mem.readInt(u16, b_data[@intCast(0x8009F078 - d_base + b_shift)..][0..2], .little);
+    const ward_dur = std.mem.readInt(u16, main_body[layout.data(0x8016C2BE) - main_base ..][0..2], .little);
 
     return .{
         .characters = chars,
@@ -550,8 +579,12 @@ pub fn buildProtection(
 }
 
 pub fn buildRoundStart(main_body: []const u8) !RoundStart {
-    if (try catalog.vword(main_body, main_base, 0x800F70A0) != 0x34030003 or
-        try catalog.vword(main_body, main_base, 0x800F7288) != 0x3403001E)
+    return buildRoundStartForLayout(main_body, .reference);
+}
+
+pub fn buildRoundStartForLayout(main_body: []const u8, layout: ps1.MainLayout) !RoundStart {
+    if (try catalog.vword(main_body, main_base, layout.battleCode(0x800F70A0)) != 0x34030003 or
+        try catalog.vword(main_body, main_base, layout.battleCode(0x800F7288)) != 0x3403001E)
     {
         return error.RoundStartInstructionChanged;
     }

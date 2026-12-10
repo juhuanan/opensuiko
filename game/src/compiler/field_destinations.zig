@@ -393,13 +393,14 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
     var image = try disc.resolve(.{ .io = io, .allocator = arena, .environ = init.environ_map }, null);
     defer image.close(io);
     const entries = try catalog.readCatalog(io, arena, &image);
-    const release = try ps1.identify(io, init.gpa, &image, entries);
-    if (release.id != .north_america_1_1) return error.UnsupportedFieldRelease;
-    const executable = try catalog.loadMain(io, arena, &image, entries);
-    const bases = try catalog.vword(executable.body, @import("items.zig").main_base, 0x801716D8);
+    const exe = try ps1.executables(io, arena, &image, entries);
+    defer exe.deinit(arena);
+    const main_layout = try ps1.MainLayout.forRelease(exe.profile.id);
+    const room_layout = try ps1.RoomLayout.forRelease(exe.profile.id);
+    const bases = try catalog.vword(exe.main.body, @import("items.zig").main_base, main_layout.lateData(0x801716D8));
     var audit: Audit = .{
         .arena = arena,
-        .dirs = try world.decode(arena, executable.body, entries),
+        .dirs = try world.decodeForLayout(arena, exe.main.body, entries, room_layout),
         .areas = .init(arena),
         .rooms = .init(arena),
         .field = .init(arena),

@@ -3,6 +3,7 @@ const std = @import("std");
 const atlas = @import("atlas.zig");
 const fx = @import("scene_tools.zig");
 const packet = @import("packet.zig");
+const ps1 = @import("../ps1_release.zig");
 const spell_bindings = @import("../spell_bindings.zig");
 const spell_resources = @import("../spell_resources.zig");
 
@@ -17,7 +18,11 @@ pub const Banks = struct {
 };
 
 pub fn prepare(arena: std.mem.Allocator, main_body: []const u8, archive: *const spell_resources.Archive, names: []const ?[]const u8, packer: *atlas.SpellAtlasPacker) !Banks {
-    const compiled_spells = try spell_bindings.compile(arena, main_body);
+    return prepareForLayout(arena, main_body, archive, names, packer, .reference);
+}
+
+pub fn prepareForLayout(arena: std.mem.Allocator, main_body: []const u8, archive: *const spell_resources.Archive, names: []const ?[]const u8, packer: *atlas.SpellAtlasPacker, layout: ps1.MainLayout) !Banks {
+    const compiled_spells = try spell_bindings.compileForLayout(arena, main_body, layout);
     const palette_blob = archive.packed_palette.bytes;
     var pieces_list: std.ArrayList([]const u16) = .empty;
     var sec1_map: []const usize = &.{};
@@ -45,7 +50,7 @@ pub fn prepare(arena: std.mem.Allocator, main_body: []const u8, archive: *const 
         }
         var input = fx.SpellInput{
             .native = @intCast(idx + 1),
-            .initializer = compiled_spells[idx].initializer,
+            .initializer = compiled_spells[idx].initializer - layout.battle_code_shift,
             .section_id = sid,
             .section = sec,
             .mapping = mapping,

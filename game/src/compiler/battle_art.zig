@@ -600,7 +600,18 @@ pub fn castTrack(
     animations: [][]AnimPair,
     atlas: *SpriteAtlas,
 ) !struct { frames: []TimedPoseFrame, impact: u32 } {
-    const ops = try scriptAt(allocator, main_body, 0x8016C194 - main_base);
+    return castTrackAt(allocator, main_body, 0x8016C194 - main_base, poses, animations, atlas);
+}
+
+pub fn castTrackAt(
+    allocator: std.mem.Allocator,
+    main_body: []const u8,
+    cast_script_off: usize,
+    poses: []?DecodedPose,
+    animations: [][]AnimPair,
+    atlas: *SpriteAtlas,
+) !struct { frames: []TimedPoseFrame, impact: u32 } {
+    const ops = try scriptAt(allocator, main_body, cast_script_off);
     defer actor_script.freeOps(allocator, ops);
     var frames: std.ArrayList(TimedPoseFrame) = .empty;
     errdefer frames.deinit(allocator);

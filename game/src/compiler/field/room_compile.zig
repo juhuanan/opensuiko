@@ -5,6 +5,7 @@ const collision = @import("../field_collision.zig");
 const identity = @import("../identity.zig");
 const items = @import("../items.zig");
 const jukebox = @import("../jukebox.zig");
+const ps1 = @import("../ps1_release.zig");
 const region = @import("../region.zig");
 const world_points = @import("../world_points.zig");
 const field_art = @import("../field_art_input.zig");
@@ -677,7 +678,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                 const count_join = if (spec.graph.has(.count_join) and interaction) action.count_join else null;
                 const seifu = if (spec.graph.has(.seifu) and !interaction) for (graph.instructions) |inst| {
                     if (inst.row.op == 0x47 and inst.row.operands.len == 1)
-                        break try story_scenes.seifuBattle(data, section, inst.row.operands[0]);
+                        break try story_scenes.seifuBattle(data, section, spec.number, inst.row.operands[0]);
                 } else null else null;
                 const motion: ?GraphMotion = if (spec.graph.mode == .motion) .{
                     .room = &spec.graph,
@@ -730,7 +731,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
                     .trace = spec.trace,
                     .escape = if (!sentinel_arrival and (x != null or y != null) and !spec.graph.has(.hideout_raid) and !(spec.graph.has(.keyaki) and index == 15) and !(spec.graph.has(.rikon) and (index == 17 or index == 18)) and
                         !(spec.graph.scenery_scene == .castle_relocation and std.mem.eql(u8, spec.id, "vb5b4_room_3") and index >= 6 and index <= 8) and
-                        !(spec.graph.has(.night_inn) and (index == 3 or index == 5) and region.saradyTeaContinuation(data, 0x22A90, 0x22BFC) != null) and
+                        !(spec.graph.has(.night_inn) and (index == 3 or index == 5) and region.findSaradyTeaStart(data) != null) and
                         !callback_scenes.lorimarProjection(scenes[index]) and
                         scenes[index] != .village_return and
                         scenes[index] != .tigerwolf_terrace and
@@ -1095,7 +1096,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
         }
     }
 
-    if (spec.wheel) |media| try appendWheelActors(allocator, data, media, &actors, &content_actors);
+    if (spec.wheel) |media| try appendWheelActors(allocator, data, entities, media, &actors, &content_actors);
     if (spec.graph.has(.founding_council)) try initializers.addFoundingAuthored(allocator, data, section, spec, initialization_order, &recruit_dialogue, &anchors, &population_entities, &population_programs, &content_programs, &story_indices);
     if (spec.graph.has(.later_castle) or spec.founding_prison_grants) try story_scenes.addCastleRescue(allocator, data, spec.id, &content_texts, &anchors, &actors, &content_actors, &population_entities, &population_programs, &content_programs, &story_indices);
     const all_texts = try std.mem.concat(allocator, EventText, &.{ prefix_texts.items, content_texts.rows.items });
@@ -1270,7 +1271,13 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
     const clips = art.clips;
     const portraits = art.portraits;
     const bindings = try loadItemBindings(allocator, ledger_bytes);
-    const main_body = (try catalog_reader.loadMain(io, allocator, image, catalog)).body;
+    const exe = try ps1.executables(io, allocator, image, catalog);
+    defer exe.deinit(allocator);
+    const main_body = exe.main.body;
+    const prev_layout = common_mod.main_layout;
+    common_mod.main_layout = try ps1.MainLayout.forRelease(exe.profile.id);
+    defer common_mod.main_layout = prev_layout;
+    const room_layout = try ps1.RoomLayout.forRelease(exe.profile.id);
     const facilities = try loadGraphFacilities(io, allocator, image, catalog);
     const service_extents: ServiceExtents = .{
         .storage = try catalogSource(catalog, "DATA/03_SHIRO/AZUKARI.BIN"),
@@ -1290,12 +1297,12 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
     const directory_start = std.Io.Clock.awake.now(io);
     const discovered = try region.discoverAreaRooms(allocator, image, io, catalog);
     const directory_time = directory_start.durationTo(std.Io.Clock.awake.now(io));
-    const directories = try world_points.decode(allocator, main_body, catalog);
+    const directories = try world_points.decodeForLayout(allocator, main_body, catalog, room_layout);
     var party_ids: [256]?[]const u8 = @splat(null);
     {
         var scratch = std.heap.ArenaAllocator.init(allocator);
         defer scratch.deinit();
-        for (try catalog_reader.loadPlayResources(io, scratch.allocator(), image, catalog)) |member| {
+        for (try catalog_reader.loadPlayResourcesForRelease(io, scratch.allocator(), image, catalog, exe.profile.id)) |member| {
             if (member.character_id >= party_ids.len or party_ids[member.character_id] != null) continue;
             party_ids[member.character_id] = try items.stableId(allocator, member.name);
         }
@@ -1341,7 +1348,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
                 }
                 if (graphDepartureSource(data, entity, scenery_count)) |departure| {
                     if (!initializers.hasDepartureStage(data, entities, scenery_count, departure) or
-                        try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0xAF) != 0x0548) continue;
+                        try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0xAF) != 0x0548) continue;
                     for (discovered) |target| {
                         if (departure.destination == target.room and std.mem.eql(u8, spec.file, target.file)) break;
                     } else continue;

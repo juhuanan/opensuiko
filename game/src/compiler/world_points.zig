@@ -44,7 +44,11 @@ fn mainWord(body: []const u8, address: u32) !u32 {
 }
 
 pub fn resolveMasterDescriptor(body: []const u8, entries: []const catalog.CatalogEntry, address: u32) !catalog.CatalogEntry {
-    return resolveDescriptor(body, entries, address, (RoomLayout{}).master_table);
+    return resolveMasterDescriptorForLayout(body, entries, address, .{});
+}
+
+pub fn resolveMasterDescriptorForLayout(body: []const u8, entries: []const catalog.CatalogEntry, address: u32, layout: RoomLayout) !catalog.CatalogEntry {
+    return resolveDescriptor(body, entries, address, layout.master_table);
 }
 
 fn resolveDescriptor(body: []const u8, entries: []const catalog.CatalogEntry, address: u32, master_table: u32) !catalog.CatalogEntry {

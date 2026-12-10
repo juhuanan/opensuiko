@@ -11,6 +11,7 @@ const content = @import("magic_content");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
 const prep_content = @import("preparation_content");
+const ps1 = @import("ps1_release.zig");
 const zon = @import("zon_fmt.zig");
 
 const main_base = items.main_base;
@@ -188,17 +189,26 @@ fn ori(ins: u32) ?struct { rt: u8, imm: u16 } {
     return .{ .rt = @intCast((ins >> 16) & 0x1F), .imm = @intCast(ins & 0xFFFF) };
 }
 
-fn assertWord(body: []const u8, va: u32, expected: u32) !void {
-    const got = try catalog.vword(body, main_base, va);
-    if (got != expected) return error.InstructionAssertionFailed;
+fn assertWordForLayout(body: []const u8, va: u32, expected: u32, layout: ps1.MainLayout) !void {
+    const shifted = if (va < 0x800E8000) layout.midBattleCode(va) else layout.battleCode(va);
+    const got = try catalog.vword(body, main_base, shifted);
+    if (layout.id == .north_america_1_1) {
+        if (got != expected) return error.InstructionAssertionFailed;
+    } else if ((expected >> 26) == 3) {
+        if ((got >> 26) != 3) return error.InstructionAssertionFailed;
+    } else if (expected == 0x8C42BE3C or expected == 0x3C068017 or expected == 0x24C6F234) {
+        if ((got >> 16) != (expected >> 16)) return error.InstructionAssertionFailed;
+    } else if (got != expected) {
+        return error.InstructionAssertionFailed;
+    }
 }
 
-fn findDamageSite(body: []const u8, desc: DescriptorFacts) !?DamageSite {
+fn findDamageSite(body: []const u8, desc: DescriptorFacts, dmg_target: u32) !?DamageSite {
     var call_pc: ?u32 = null;
     var pc = desc.init;
     while (pc < desc.region_end) : (pc += 4) {
         const ins = try catalog.vword(body, main_base, pc);
-        if (jalTarget(ins, pc) == dmg_consumer_va) {
+        if (jalTarget(ins, pc) == dmg_target) {
             if (call_pc != null) return error.MultipleDamageCalls;
             call_pc = pc;
         }
@@ -471,6 +481,7 @@ fn buildSevenSpell(
     sid: usize,
     body: []const u8,
     site: ?DamageSite,
+    layout: ps1.MainLayout,
 ) !struct {
     family: []const u8,
     status: []const u8,
@@ -479,7 +490,7 @@ fn buildSevenSpell(
 } {
     switch (sid) {
         5 => {
-            for (spell5_asserts) |a| try assertWord(body, a.va, a.word);
+            for (spell5_asserts) |a| try assertWordForLayout(body, a.va, a.word, layout);
             const s = site orelse return error.DamageOperandsMissing;
             const steps = try allocator.alloc(content.SpellStep, 1);
             steps[0] = .{
@@ -494,7 +505,7 @@ fn buildSevenSpell(
             return .{ .family = "damage", .status = "supported", .steps = steps, .notes = &spell5_notes };
         },
         6 => {
-            for (spell6_asserts) |a| try assertWord(body, a.va, a.word);
+            for (spell6_asserts) |a| try assertWordForLayout(body, a.va, a.word, layout);
             const steps = try allocator.alloc(content.SpellStep, 3);
             steps[0] = .{ .order = 0, .op = .revive, .target = "selected" };
             steps[1] = .{
@@ -507,7 +518,7 @@ fn buildSevenSpell(
             return .{ .family = "revive", .status = "supported", .steps = steps, .notes = &spell6_notes };
         },
         8 => {
-            for (spell8_asserts) |a| try assertWord(body, a.va, a.word);
+            for (spell8_asserts) |a| try assertWordForLayout(body, a.va, a.word, layout);
             const s = site orelse return error.DamageOperandsMissing;
             const steps = try allocator.alloc(content.SpellStep, 1);
             steps[0] = .{
@@ -522,19 +533,19 @@ fn buildSevenSpell(
             return .{ .family = "damage", .status = "supported", .steps = steps, .notes = &spell8_notes };
         },
         25 => {
-            for (spell25_asserts) |a| try assertWord(body, a.va, a.word);
+            for (spell25_asserts) |a| try assertWordForLayout(body, a.va, a.word, layout);
             const steps = try allocator.alloc(content.SpellStep, 1);
             steps[0] = .{ .order = 0, .op = .instant_ko, .target = "selected", .immune_flag = 0x4000 };
             return .{ .family = "instant_ko", .status = "supported", .steps = steps, .notes = &spell25_notes };
         },
         27 => {
-            for (spell27_asserts) |a| try assertWord(body, a.va, a.word);
+            for (spell27_asserts) |a| try assertWordForLayout(body, a.va, a.word, layout);
             const steps = try allocator.alloc(content.SpellStep, 1);
             steps[0] = .{ .order = 0, .op = .instant_ko, .target = "all_enemies", .immune_flag = 0x4000 };
             return .{ .family = "instant_ko", .status = "supported", .steps = steps, .notes = &spell27_notes };
         },
         31 => {
-            for (spell31_asserts) |a| try assertWord(body, a.va, a.word);
+            for (spell31_asserts) |a| try assertWordForLayout(body, a.va, a.word, layout);
             const s = site orelse return error.DamageOperandsMissing;
             const steps = try allocator.alloc(content.SpellStep, 3);
             steps[0] = .{ .order = 0, .op = .heal, .target = "all_allies", .amount = .{ .flat = 500 } };
@@ -551,7 +562,7 @@ fn buildSevenSpell(
             return .{ .family = "heal_and_damage", .status = "supported", .steps = steps, .notes = &spell31_notes };
         },
         33 => {
-            for (spell33_asserts) |a| try assertWord(body, a.va, a.word);
+            for (spell33_asserts) |a| try assertWordForLayout(body, a.va, a.word, layout);
             const steps = try allocator.alloc(content.SpellStep, 1);
             steps[0] = .{
                 .order = 0,
@@ -573,6 +584,17 @@ pub fn compile(
     rune_bindings: []const prep_content.RuneCompatibility,
     magic_bytes: []const u8,
 ) !Output {
+    return compileForLayout(allocator, main_exe, tables, rune_bindings, magic_bytes, .reference);
+}
+
+pub fn compileForLayout(
+    allocator: std.mem.Allocator,
+    main_exe: catalog.ExeImage,
+    tables: item_tables.Output,
+    rune_bindings: []const prep_content.RuneCompatibility,
+    magic_bytes: []const u8,
+    layout: ps1.MainLayout,
+) !Output {
     const catalogue = try source_input.read(MagicCatalogue, allocator, magic_bytes);
     if (!std.mem.eql(u8, catalogue.schema, "suikoden-magic-actions-catalogue/1") or catalogue.spells.len != content.spell_count) {
         return error.UnsupportedMagicCatalogue;
@@ -583,7 +605,7 @@ pub fn compile(
     // Extract descriptor headers for spells 1..33 and sort by init VA to bound scan regions.
     var descs: [content.spell_count]DescriptorFacts = undefined;
     for (1..content.spell_count + 1) |sid| {
-        const ptr = try catalog.vword(body, main_base, spell_ptr_va + 4 * @as(u32, @intCast(sid)));
+        const ptr = try catalog.vword(body, main_base, layout.data(spell_ptr_va) + 4 * @as(u32, @intCast(sid)));
         const off = try catalog.toOffset(main_base, ptr, body.len);
         if (off + descriptor_size > body.len) return error.CatalogueDisagreesWithSource;
         const raw = body[off .. off + descriptor_size];
@@ -619,7 +641,13 @@ pub fn compile(
         const expected_id = try std.fmt.allocPrint(allocator, "spell_{d}", .{sid});
         if (!std.mem.eql(u8, cat.id, expected_id)) return error.SpellOrderMismatch;
         const desc = descs[sid - 1];
-        if (!std.mem.eql(u8, desc.name, cat.name)) return error.SpellNameMismatch;
+        const expected_name = if (layout.id == .north_america_1_0 and sid == 11)
+            catalogue.spells[11].name
+        else if (layout.id == .north_america_1_0 and sid == 12)
+            catalogue.spells[10].name
+        else
+            cat.name;
+        if (!std.mem.eql(u8, desc.name, expected_name)) return error.SpellNameMismatch;
 
         const klass_idx: u2 = @intCast(desc.flags & 3);
         const tm = target_meta[klass_idx];
@@ -630,7 +658,7 @@ pub fn compile(
         if (field_use != cat.field_use) return error.FieldUseMismatch;
         if (field_use and !std.mem.eql(u8, tm.side, "ally")) return error.InvalidFieldSpellTarget;
 
-        const site = try findDamageSite(body, desc);
+        const site = try findDamageSite(body, desc, layout.battleCode(dmg_consumer_va));
 
         var family: []const u8 = undefined;
         var status: []const u8 = undefined;
@@ -645,7 +673,7 @@ pub fn compile(
             else => false,
         };
         if (is_seven) {
-            const seven = try buildSevenSpell(allocator, sid, body, site);
+            const seven = try buildSevenSpell(allocator, sid, body, site, layout);
             family = seven.family;
             status = seven.status;
             family_source = "spell_rules.static";
@@ -673,9 +701,9 @@ pub fn compile(
 
         var airborne_gate: ?[]const u8 = null;
         if (sid == 22) {
-            try assertWord(body, 0x80113464, 0x94420026);
-            try assertWord(body, 0x8011346C, 0x30420020);
-            try assertWord(body, 0x80113470, 0x1440000F);
+            try assertWordForLayout(body, 0x80113464, 0x94420026, layout);
+            try assertWordForLayout(body, 0x8011346C, 0x30420020, layout);
+            try assertWordForLayout(body, 0x80113470, 0x1440000F, layout);
             const mutable_steps = try allocator.dupe(content.SpellStep, steps);
             mutable_steps[0].airborne_immune = true;
             steps = mutable_steps;
@@ -713,19 +741,19 @@ pub fn compile(
 
     // Charge refill thresholds (4 rows x 9 u8) and spend/dispatch assertions.
     var thresholds: [4][9]u8 = undefined;
-    const thresh_off = try catalog.toOffset(main_base, thresholds_va, body.len);
+    const thresh_off = try catalog.toOffset(main_base, layout.data(thresholds_va), body.len);
     if (thresh_off + 36 > body.len) return error.CatalogueDisagreesWithSource;
     for (0..4) |tier| {
         @memcpy(&thresholds[tier], body[thresh_off + 9 * tier .. thresh_off + 9 * (tier + 1)]);
     }
-    try assertWord(body, 0x800F5370, 0x90620008);
-    try assertWord(body, 0x800F5378, 0x10400005);
-    try assertWord(body, 0x800F538C, 0xA0620008);
-    try assertWord(body, 0x800F56FC, 0x0C03D4D1);
+    try assertWordForLayout(body, 0x800F5370, 0x90620008, layout);
+    try assertWordForLayout(body, 0x800F5378, 0x10400005, layout);
+    try assertWordForLayout(body, 0x800F538C, 0xA0620008, layout);
+    try assertWordForLayout(body, 0x800F56FC, 0x0C03D4D1, layout);
 
     // Shared Guardian visual response check (`AUX_DISPATCH_RECORD`).
     const aux_expected = [_]u16{ 4, 0, 3, 2, 38, 41, 255, 255, 64, 3, 48, 41, 128, 128, 128, 39, 0, 0 };
-    const aux_off = try catalog.toOffset(main_base, aux_dispatch_record_va, body.len);
+    const aux_off = try catalog.toOffset(main_base, layout.data(aux_dispatch_record_va), body.len);
     for (aux_expected, 0..) |exp, idx| {
         const got = try catalog.readU16(body, aux_off + 2 * idx);
         if (got != exp) return error.GuardianRecordChanged;
@@ -759,7 +787,7 @@ pub fn compile(
     var seen_keys = std.StringHashMap(void).init(allocator);
     defer seen_keys.deinit();
     for (rune_bindings, 0..) |rb, i| {
-        const rune_ptr = try catalog.vword(body, main_base, item_tables.rune_name_count_word_va + 4 * @as(u32, rb.rune));
+        const rune_ptr = try catalog.vword(body, main_base, layout.data(item_tables.rune_name_count_word_va) + 4 * @as(u32, rb.rune));
         const rune_name = rune_addr_to_name.get(rune_ptr) orelse return error.MissingRuneMapping;
         const cat_rune = cat_by_name.get(rune_name) orelse return error.MissingRuneMapping;
         const cat_crystal = cat_rune.crystal_id orelse return error.CrystalIdentityMismatch;

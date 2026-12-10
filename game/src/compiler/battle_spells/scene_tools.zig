@@ -4,6 +4,7 @@ const assets = @import("packet.zig");
 const source = @import("../battle_spell_source.zig");
 const items = @import("../items.zig");
 const battle_unites = @import("../battle_unites.zig");
+const ps1 = @import("../ps1_release.zig");
 const spell_resources = @import("../spell_resources.zig");
 
 pub const main_base = items.main_base;
@@ -109,9 +110,17 @@ pub const SpellInput = struct {
     }
 };
 
-pub fn signedWord(main_body: []const u8, addr: u32) i32 {
-    const off: usize = @intCast(addr - main_base);
-    return std.mem.readInt(i32, main_body[off..][0..4], .little);
+fn bodyAndLayout(src: anytype) struct { body: []const u8, layout: ps1.MainLayout } {
+    return if (@TypeOf(src) == source.Image)
+        .{ .body = src.body, .layout = src.layout }
+    else
+        .{ .body = src, .layout = .reference };
+}
+
+pub fn signedWord(src: anytype, addr: u32) i32 {
+    const info = bodyAndLayout(src);
+    const off: usize = @intCast(info.layout.data(addr) - main_base);
+    return std.mem.readInt(i32, info.body[off..][0..4], .little);
 }
 
 pub fn truncDiv(value: i32, divisor: i32) i32 {
@@ -124,28 +133,30 @@ pub fn shortClamp(v: i32) i32 {
     return s;
 }
 
-pub fn effectSine(main_body: []const u8, angle: i32) i32 {
-    return battle_unites.effectSine(main_body, angle);
+pub fn effectSine(src: anytype, angle: i32) i32 {
+    const info = bodyAndLayout(src);
+    return battle_unites.effectSineForLayout(info.body, angle, info.layout);
 }
 
-pub fn sinCosLookup(main_body: []const u8, theta: i32) struct { s: i32, c: i32 } {
-    const off_base: usize = @intCast(sin_cos_table_va - main_base);
+pub fn sinCosLookup(src: anytype, theta: i32) struct { s: i32, c: i32 } {
+    const info = bodyAndLayout(src);
+    const off_base: usize = @intCast(info.layout.sin_cos_table - main_base);
     if (theta >= 0) {
         const idx: usize = @intCast(theta & 0xFFF);
-        const s = std.mem.readInt(i16, main_body[off_base + idx * 4 ..][0..2], .little);
-        const c = std.mem.readInt(i16, main_body[off_base + idx * 4 + 2 ..][0..2], .little);
+        const s = std.mem.readInt(i16, info.body[off_base + idx * 4 ..][0..2], .little);
+        const c = std.mem.readInt(i16, info.body[off_base + idx * 4 + 2 ..][0..2], .little);
         return .{ .s = s, .c = c };
     }
     const idx: usize = @intCast((-theta) & 0xFFF);
-    const s = std.mem.readInt(i16, main_body[off_base + idx * 4 ..][0..2], .little);
-    const c = std.mem.readInt(i16, main_body[off_base + idx * 4 + 2 ..][0..2], .little);
+    const s = std.mem.readInt(i16, info.body[off_base + idx * 4 ..][0..2], .little);
+    const c = std.mem.readInt(i16, info.body[off_base + idx * 4 + 2 ..][0..2], .little);
     return .{ .s = -s, .c = c };
 }
 
-pub fn rotMatrix(main_body: []const u8, angles: [3]i32) [9]i32 {
-    const sc0 = sinCosLookup(main_body, angles[0]);
-    const sc1 = sinCosLookup(main_body, angles[1]);
-    const sc2 = sinCosLookup(main_body, angles[2]);
+pub fn rotMatrix(src: anytype, angles: [3]i32) [9]i32 {
+    const sc0 = sinCosLookup(src, angles[0]);
+    const sc1 = sinCosLookup(src, angles[1]);
+    const sc2 = sinCosLookup(src, angles[2]);
     const t3 = sc0.s;
     const t0 = sc0.c;
     const t6 = sc1.s;
@@ -178,8 +189,8 @@ pub fn scaleMatrix(m: [9]i32, d: [3]i32) [9]i32 {
     return out;
 }
 
-pub fn transformPoint(main_body: []const u8, point: [3]i32, angles: [3]i32, scale: [3]i32, translation: [3]i32) [3]i32 {
-    const r = scaleMatrix(rotMatrix(main_body, angles), scale);
+pub fn transformPoint(src: anytype, point: [3]i32, angles: [3]i32, scale: [3]i32, translation: [3]i32) [3]i32 {
+    const r = scaleMatrix(rotMatrix(src, angles), scale);
     var out: [3]i32 = undefined;
     for (0..3) |i| {
         const sum: i64 = @as(i64, r[3 * i + 0]) * @as(i64, point[0]) +
@@ -192,7 +203,7 @@ pub fn transformPoint(main_body: []const u8, point: [3]i32, angles: [3]i32, scal
 }
 
 pub fn checkWord(image: source.Image, pc: u32, expected: u32) !void {
-    if ((try image.word(pc)) != expected) return error.SpellSourceWordMismatch;
+    if (!(try image.matchesWord(pc, expected))) return error.SpellSourceWordMismatch;
 }
 
 pub fn sectionPiece(sec: spell_resources.Section, anim_idx: usize, age_in: usize, mapping: []const usize, loop: bool) !?u16 {
@@ -218,7 +229,8 @@ pub fn animTotalTicks(sec: spell_resources.Section, anim_idx: usize) usize {
     return total;
 }
 
-pub fn sourceCameras(arena: std.mem.Allocator, main_body: []const u8, facts: source.SourceFacts, unresolved: []const u16) ![]assets.CameraEvent {
+pub fn sourceCameras(arena: std.mem.Allocator, src: anytype, facts: source.SourceFacts, unresolved: []const u16) ![]assets.CameraEvent {
+    const info = bodyAndLayout(src);
     var out = try arena.alloc(assets.CameraEvent, facts.camera_schedule.len);
     var ui: usize = 0;
     for (facts.camera_schedule, 0..) |c, i| {
@@ -231,7 +243,7 @@ pub fn sourceCameras(arena: std.mem.Allocator, main_body: []const u8, facts: sou
         out[i] = .{
             .at = at,
             .updates = @intCast(c.updates),
-            .target = cameraTarget(try battle_unites.readInterpretedCameraBlock(main_body, c.block)),
+            .target = cameraTarget(try battle_unites.readInterpretedCameraBlock(info.body, info.layout.data(c.block))),
         };
     }
     if (ui != unresolved.len) return error.UnusedCameraTiming;
@@ -250,7 +262,7 @@ pub const RingGeometry = struct {
 
 pub fn ringVertices(
     arena: std.mem.Allocator,
-    main_body: []const u8,
+    src: anytype,
     segments: usize,
     radii: [3]i32,
     scale: i32,
@@ -270,9 +282,9 @@ pub fn ringVertices(
         const li: i32 = @intCast(layer);
         for (0..segments) |i| {
             const ii: i32 = @intCast(i);
-            uv_ring[i] = transformPoint(main_body, .{ 0, uv_radii[layer], 0 }, .{ 0, 0, -step * ii }, sc, origin);
+            uv_ring[i] = transformPoint(src, .{ 0, uv_radii[layer], 0 }, .{ 0, 0, -step * ii }, sc, origin);
             const rotated = [3]i32{ angles[0], angles[1], angles[2] - (2 - li) * twist - step * ii };
-            dst_ring[i] = transformPoint(main_body, .{ 0, radii[layer], 0 }, rotated, sc, origin);
+            dst_ring[i] = transformPoint(src, .{ 0, radii[layer], 0 }, rotated, sc, origin);
         }
         uv[layer] = uv_ring;
         dest[layer] = dst_ring;
@@ -320,15 +332,15 @@ pub fn flattenRingWarp(arena: std.mem.Allocator, g: RingGeometry, segments: usiz
 
 pub const HemisphereBand = struct { lower: [2]i32, upper: [2]i32 };
 
-pub fn hemisphere(arena: std.mem.Allocator, main_body: []const u8, radius: i32, count: usize) ![]HemisphereBand {
+pub fn hemisphere(arena: std.mem.Allocator, src: anytype, radius: i32, count: usize) ![]HemisphereBand {
     const out = try arena.alloc(HemisphereBand, count);
     var r: i32 = 0;
     var z: i32 = -radius;
     const ci: i32 = @intCast(count);
     for (0..count) |i| {
         const angle = @divFloor((@as(i32, @intCast(i)) + 1) * 1024, ci);
-        const next_r = -truncDiv(radius * effectSine(main_body, angle), 4096);
-        const next_z = -truncDiv(radius * effectSine(main_body, angle + 1024), 4096);
+        const next_r = -truncDiv(radius * effectSine(src, angle), 4096);
+        const next_z = -truncDiv(radius * effectSine(src, angle + 1024), 4096);
         out[i] = .{ .lower = .{ r, z }, .upper = .{ next_r, next_z } };
         r = next_r;
         z = next_z;

@@ -53,7 +53,7 @@ pub fn flamingProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Sce
     tracks[1] = try in.animationTrack(arena, 8, 4096);
     tracks[2] = try in.animationTrack(arena, 7, 8192);
 
-    const raw_react = try reactions.reactionTrack(arena, image.body, 0x8016F0D0);
+    const raw_react = try reactions.reactionTrack(arena, image, 0x8016F0D0);
     return .{
         .group = false,
         .impact = 294,
@@ -61,7 +61,7 @@ pub fn flamingProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Sce
         .initial_draws = 0,
         .tracks = tracks,
         .objects = try objects.toOwnedSlice(arena),
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .meshes = &.{},
         .wash = wash,
         .wash_blend = .subtractive,
@@ -198,7 +198,7 @@ pub fn firestormProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.S
     focus[258] = .{ -163, 0, 5 };
     focus[337] = .{ -160, 0, 5 };
 
-    const raw_react = try reactions.reactionTrack(arena, image.body, 0x8016F0D0);
+    const raw_react = try reactions.reactionTrack(arena, image, 0x8016F0D0);
     return .{
         .group = true,
         .center_after_reaction = false,
@@ -207,7 +207,7 @@ pub fn firestormProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.S
         .initial_draws = 0,
         .tracks = try tracks.toOwnedSlice(arena),
         .objects = try objects.toOwnedSlice(arena),
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{306}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{306}),
         .focus_samples = focus,
         .meshes = &.{},
         .wash = wash,
@@ -228,7 +228,7 @@ pub fn finalFlameProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});
     const duration: usize = 586;
-    const field = [3]i32{ fx.signedWord(image.body, 0x8016B814), fx.signedWord(image.body, 0x8016B818), 0 };
+    const field = [3]i32{ fx.signedWord(image, 0x8016B814), fx.signedWord(image, 0x8016B818), 0 };
     const flight = [3]i32{ field[0] + 150, field[1], -300 };
     const caster = try in.casterTrack(spell, duration, 98, -60);
 
@@ -295,8 +295,8 @@ pub fn finalFlameProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
     var prev_h: i32 = -200;
     for (0..5) |i| {
         const angle = @divFloor(1024 * (@as(i32, @intCast(i)) + 1), 5);
-        const rad = -fx.truncDiv(200 * fx.effectSine(image.body, angle), 4096);
-        const ht = -fx.truncDiv(200 * fx.effectSine(image.body, angle + 1024), 4096);
+        const rad = -fx.truncDiv(200 * fx.effectSine(image, angle), 4096);
+        const ht = -fx.truncDiv(200 * fx.effectSine(image, angle + 1024), 4096);
         const bh = try arena.alloc(i32, duration);
         @memset(bh, prev_h);
         const hh = try arena.alloc(i32, duration);
@@ -336,7 +336,7 @@ pub fn finalFlameProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
         .depth = 379,
     };
 
-    const raw_cams = try fx.sourceCameras(arena, image.body, res.facts, &.{ 129, 393, 393 });
+    const raw_cams = try fx.sourceCameras(arena, image, res.facts, &.{ 129, 393, 393 });
     var cams_list: std.ArrayList(assets.CameraEvent) = .empty;
     for (raw_cams, 0..) |c, i| {
         if (i + 1 == raw_cams.len or raw_cams[i + 1].at != c.at) try cams_list.append(arena, c);
@@ -350,7 +350,7 @@ pub fn finalFlameProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
     }
 
     const starts = [_]usize{ 229, 265, 301, 337, 373, 409, 445, 481 };
-    const react = try reactions.buildRestartedReaction(arena, image.body, 0x8016F0D0, 229, &starts, .{ .active_samples = true });
+    const react = try reactions.buildRestartedReaction(arena, image, 0x8016F0D0, 229, &starts, .{ .active_samples = true });
 
     const ems = try arena.alloc(assets.Emitter, 4);
     ems[0] = .{
@@ -458,7 +458,7 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
     const scl_map = try source.sampleScalarChannels(arena, plan, null, &.{176});
     const scales = scl_map.get(176).?;
     const caster = try in.casterTrack(spell, duration, 96, -70);
-    const origin = [3]i32{ fx.signedWord(image.body, 0x8016B814), fx.signedWord(image.body, 0x8016B818), 0 };
+    const origin = [3]i32{ fx.signedWord(image, 0x8016B814), fx.signedWord(image, 0x8016B818), 0 };
 
     var tracks: std.ArrayList([]const assets.CompactSample) = .empty;
     var bindings: std.ArrayList(assets.SceneObject) = .empty;
@@ -589,7 +589,7 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
     }
 
     const starts = [_]usize{ 238, 274, 310, 346, 382, 418 };
-    const react = try reactions.buildRestartedReaction(arena, image.body, 0x8016F0D0, 238, &starts, .{ .active_samples = true });
+    const react = try reactions.buildRestartedReaction(arena, image, 0x8016F0D0, 238, &starts, .{ .active_samples = true });
 
     const wash = try arena.alloc([3]u16, duration);
     const steps3 = [3]i32{ 2048, 4096, 4096 };
@@ -611,7 +611,7 @@ pub fn dancingProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
         .initial_draws = 30,
         .tracks = try tracks.toOwnedSlice(arena),
         .objects = try bindings.toOwnedSlice(arena),
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{338}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{338}),
         .focus_samples = focus,
         .meshes = &.{},
         .wash = wash,
@@ -641,7 +641,7 @@ pub fn explosionProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.
 
     const res = try spell.analyze();
     const duration: usize = 449;
-    const origin = [3]i32{ fx.signedWord(image.body, 0x8016B814), fx.signedWord(image.body, 0x8016B818), 0 };
+    const origin = [3]i32{ fx.signedWord(image, 0x8016B814), fx.signedWord(image, 0x8016B818), 0 };
     const caster = try in.casterTrack(spell, duration, 96, -70);
     const model = try arena.alloc(assets.CompactSample, duration);
     const wash = try arena.alloc([3]u16, duration);
@@ -673,8 +673,8 @@ pub fn explosionProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.
     var prev_h: i32 = -150;
     for (0..6) |index| {
         const angle = @divFloor(1024 * (@as(i32, @intCast(index)) + 1), 6);
-        const rad = -fx.truncDiv(150 * fx.effectSine(image.body, angle), 4096);
-        const ht = -fx.truncDiv(150 * fx.effectSine(image.body, angle + 1024), 4096);
+        const rad = -fx.truncDiv(150 * fx.effectSine(image, angle), 4096);
+        const ht = -fx.truncDiv(150 * fx.effectSine(image, angle + 1024), 4096);
         const bh = try arena.alloc(i32, duration);
         @memset(bh, prev_h);
         const hh = try arena.alloc(i32, duration);
@@ -716,7 +716,7 @@ pub fn explosionProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.
     };
 
     const restarts = [_]usize{ 257, 293 };
-    const react = try reactions.buildRestartedReaction(arena, image.body, 0x8016F0D0, 257, &restarts, .{ .active_samples = true });
+    const react = try reactions.buildRestartedReaction(arena, image, 0x8016F0D0, 257, &restarts, .{ .active_samples = true });
 
     const ems = try arena.alloc(assets.Emitter, 3);
     ems[0] = .{
@@ -780,7 +780,7 @@ pub fn explosionProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.
         .tracks = tracks,
         .objects = try bindings.toOwnedSlice(arena),
         .meshes = meshes,
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{129}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{129}),
         .wash = wash,
         .wash_blend = .additive,
         .reaction = react,

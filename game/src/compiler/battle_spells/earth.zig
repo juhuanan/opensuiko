@@ -78,7 +78,7 @@ pub fn scheduledColumnsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?
         clocks[u] = if (u >= start_u and u < p4s) @intCast(u - p3s) else if (u >= p4s) @intCast(u - p4s) else 0;
     }
 
-    const origin = [3]i32{ fx.signedWord(image.body, 0x8016B80C), fx.signedWord(image.body, 0x8016B810), 0 };
+    const origin = [3]i32{ fx.signedWord(image, 0x8016B80C), fx.signedWord(image, 0x8016B810), 0 };
     const h300 = try arena.alloc(i32, duration);
     @memset(h300, -300);
     var meshes = try arena.alloc(assets.SceneMesh, 6);
@@ -117,11 +117,11 @@ pub fn scheduledColumnsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?
         .center_after_reaction = false,
         .tracks = tracks,
         .objects = objects,
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .meshes = meshes,
         .wash = wash,
         .wash_blend = .subtractive,
-        .reaction = try reactions.supportRestarts(arena, image.body, @intCast(start_u), duration, restarts.items),
+        .reaction = try reactions.supportRestarts(arena, image, @intCast(start_u), duration, restarts.items),
         .emitter = .{
             .kind = .scheduled_sprites,
             .start = @intCast(start_u),
@@ -215,11 +215,11 @@ pub fn risingColumnProgram(spell: *source.SpellSource, in: fx.SpellInput) !?asse
         .center_after_reaction = false,
         .tracks = tracks,
         .objects = objects,
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .meshes = meshes,
         .wash = wash,
         .wash_blend = .subtractive,
-        .reaction = try reactions.supportRestarts(arena, image.body, impact, duration, restarts.items),
+        .reaction = try reactions.supportRestarts(arena, image, impact, duration, restarts.items),
         .emitter = .{
             .kind = .rising_sprites,
             .start = impact,
@@ -249,7 +249,7 @@ pub fn earthquakeProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
     const res = try spell.analyze();
     const decoded = try source.constructors(arena, image, res.facts, .{});
     const duration: usize = 321;
-    const origin = [3]i32{ fx.signedWord(image.body, 0x8016B80C), fx.signedWord(image.body, 0x8016B810), 0 };
+    const origin = [3]i32{ fx.signedWord(image, 0x8016B80C), fx.signedWord(image, 0x8016B810), 0 };
     const tints = try source.sourceTints(spell, duration);
     const caster = try arena.alloc(assets.CompactSample, duration);
     const rock = try arena.alloc(assets.CompactSample, duration);
@@ -306,7 +306,7 @@ pub fn earthquakeProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
     tracks[0] = caster;
     tracks[1] = rock;
     tracks[2] = burst;
-    const react = (try reactions.fogTrack(arena, image.body)).at(159);
+    const react = (try reactions.fogTrack(arena, image)).at(159);
 
     return .{
         .group = true,
@@ -317,7 +317,7 @@ pub fn earthquakeProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets
         .tracks = tracks,
         .objects = try bindings.toOwnedSlice(arena),
         .meshes = &.{},
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .wash = wash,
         .wash_blend = .subtractive,
         .reaction = react,
@@ -353,7 +353,7 @@ pub fn voiceProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
     if (in.initializer != 0x80112AB4) return null;
 
     const res = try spell.analyze();
-    const cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{});
+    const cameras = try fx.sourceCameras(arena, image, res.facts, &.{});
     const cam_focus = cameras[cameras.len - 1].target.focus;
     const len: usize = 323;
     const caster = try arena.alloc(assets.CompactSample, len);
@@ -379,8 +379,8 @@ pub fn voiceProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
         if (u >= 193) {
             const cnt: i32 = @min(ui - 192, 64);
             radii = .{
-                40 + fx.truncDiv(20 * fx.effectSine(image.body, cnt * 64), 4096),
-                80 + fx.truncDiv(20 * fx.effectSine(image.body, (cnt + 32) * 64), 4096),
+                40 + fx.truncDiv(20 * fx.effectSine(image, cnt * 64), 4096),
+                80 + fx.truncDiv(20 * fx.effectSine(image, (cnt + 32) * 64), 4096),
                 120,
             };
             if (u >= 257) {
@@ -415,7 +415,7 @@ pub fn voiceProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scen
             warp_samps[u] = null;
         } else {
             const wsc = if (u >= 129 and u <= 192) phase_scale >> 12 else 4096;
-            const rg = try fx.ringVertices(arena, image.body, 24, radii, wsc, origin, .{ 0, 0, 0 }, 0);
+            const rg = try fx.ringVertices(arena, image, 24, radii, wsc, origin, .{ 0, 0, 0 }, 0);
             warp_samps[u] = try fx.flattenRingWarp(arena, rg, 24);
         }
     }

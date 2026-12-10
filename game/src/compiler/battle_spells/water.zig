@@ -225,7 +225,7 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     const radius = fan_call.event.call.args[2].int_lit;
     const top_radius = shape_args[1].int_lit;
     const anchor: assets.Anchor = if (per_party) .world else .target;
-    const origin: ?[3]i32 = if (per_party) .{ fx.signedWord(image.body, 0x8016B80C), fx.signedWord(image.body, 0x8016B810), 0 } else null;
+    const origin: ?[3]i32 = if (per_party) .{ fx.signedWord(image, 0x8016B80C), fx.signedWord(image, 0x8016B810), 0 } else null;
     const f_in = try fx.stackColor(arena, init_a, fan_call.pc, 32);
     const f_out = try fx.stackColor(arena, init_a, fan_call.pc, 44);
     const c_in = try fx.stackColor(arena, init_a, column_call.pc, 28);
@@ -296,7 +296,7 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         for (spl_tr) |*row| row.node_angles = .{ na0, 0, na2 };
         const tid: u16 = @intCast(tracks.items.len);
         try tracks.append(arena, spl_tr);
-        const f_orig = [3]i32{ fx.signedWord(image.body, 0x8016B80C), fx.signedWord(image.body, 0x8016B810), 0 };
+        const f_orig = [3]i32{ fx.signedWord(image, 0x8016B80C), fx.signedWord(image, 0x8016B810), 0 };
         for (0..rain_cnt) |i| try objects.append(arena, .{ .anchor = .world, .origin = f_orig, .track = tid, .particle_index = @intCast(i) });
 
         const mw1 = try image.word(0x80123EEC);
@@ -322,9 +322,9 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     }
 
     const react: ?assets.SpellReaction = if (rainfall)
-        try reactions.supportReaction(arena, image.body, @intCast(facts.phases[4].start.? + 1), duration)
+        try reactions.supportReaction(arena, image, @intCast(facts.phases[4].start.? + 1), duration)
     else if (per_party)
-        try reactions.supportReaction(arena, image.body, impact, duration)
+        try reactions.supportReaction(arena, image, impact, duration)
     else
         null;
 
@@ -336,7 +336,7 @@ pub fn healingOrbitsProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         .initial_draws = if (per_party) 0 else @intCast(count * 3),
         .tracks = try tracks.toOwnedSlice(arena),
         .objects = try objects.toOwnedSlice(arena),
-        .cameras = try fx.sourceCameras(arena, image.body, facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, facts, &.{}),
         .meshes = meshes,
         .wash = wash,
         .wash_blend = if (wash_source.event.call.args[0].int_lit == 1) .additive else .subtractive,
@@ -396,8 +396,8 @@ pub fn fogProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.ScenePr
             const verts = try arena.alloc([4][2]i16, 64);
             for (0..64) |r| {
                 const ri: i32 = @intCast(r);
-                const top = (fx.effectSine(image.body, @divFloor((4 * ri + phase) << 12, @as(i32, @intCast(lc.period)))) * amplitude) >> 12;
-                const bot = (fx.effectSine(image.body, @divFloor((4 * ri + phase + 3) << 12, @as(i32, @intCast(lc.period)))) * amplitude) >> 12;
+                const top = (fx.effectSine(image, @divFloor((4 * ri + phase) << 12, @as(i32, @intCast(lc.period)))) * amplitude) >> 12;
+                const bot = (fx.effectSine(image, @divFloor((4 * ri + phase + 3) << 12, @as(i32, @intCast(lc.period)))) * amplitude) >> 12;
                 verts[r] = .{
                     .{ @intCast(top - 2 * amplitude), @intCast(ri * 4) },
                     .{ @intCast(top + 320 + 2 * amplitude), @intCast(ri * 4) },
@@ -421,11 +421,11 @@ pub fn fogProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.ScenePr
         .initial_draws = 0,
         .tracks = tracks,
         .objects = objects,
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .meshes = &.{},
         .wash = wash,
         .wash_blend = .subtractive,
-        .reaction = (try reactions.fogTrack(arena, image.body)).at(223),
+        .reaction = (try reactions.fogTrack(arena, image)).at(223),
         .screen_layers = layers,
     };
 }

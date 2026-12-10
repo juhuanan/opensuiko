@@ -130,7 +130,7 @@ pub fn wheelAcquired(a: std.mem.Allocator, main_body: []const u8, room: []const 
     try cmds.append(a, wheelText(0, text_id));
 }
 
-pub fn appendWheelActors(a: std.mem.Allocator, data: []const u8, media: WheelMedia, actors: *ActorList, content: *EventActors) !void {
+pub fn appendWheelActors(a: std.mem.Allocator, data: []const u8, entities: []const region.Entity, media: WheelMedia, actors: *ActorList, content: *EventActors) !void {
     var poses: @FieldType(RoomActor, "poses") = undefined;
     const clips = media.clips;
     for (clips, [_]@FieldType(RoomActor, "facing"){ .down, .up, .left, .right }, &poses) |clip, direction, *pose| {
@@ -138,9 +138,12 @@ pub fn appendWheelActors(a: std.mem.Allocator, data: []const u8, media: WheelMed
         pose.* = clip.frames[clip.idle_frame];
     }
     for ([_]usize{ 3, 2, 4 }) |index| {
+        if (index >= entities.len) return error.UnsupportedScript;
         const source = wheel_sources[index - 2];
+        const first = entities[index].stream_offsets[2] orelse return error.UnsupportedScript;
+        if (first + 9 > data.len) return error.UnsupportedScript;
         // First alignment, then the single dynamic Hero constructor.
-        const spawn = data[source.first + 3 ..][0..6];
+        const spawn = data[first + 3 ..][0..6];
         if (!std.mem.startsWith(u8, spawn, &.{ 0x34, 1, 8, 0 })) return error.UnsupportedScript;
         try actors.append(a, .{
             .id = source.actor,
@@ -155,10 +158,12 @@ pub fn appendWheelActors(a: std.mem.Allocator, data: []const u8, media: WheelMed
 
 pub fn compileWheelScene(a: std.mem.Allocator, data: []const u8, main_body: []const u8, record: region.RoomRecord, spec: RoomSpec, index: usize, entity: region.Entity, program_id: []const u8, conditions: []const Term, selection: []const field_ast.Selection, bindings: *const ItemBindings, texts: *TextList, tracks: *EventTracks, half_width: usize, half_height: usize) !Compiled {
     const source = wheel_sources[index - 2];
-    if (entity.stream_offsets[2] != source.first) return error.UnsupportedScript;
-    const rows = try region.decodeStream(a, data[0..source.end], source.first, source.rows + 1);
+    const first = entity.stream_offsets[2] orelse return error.UnsupportedScript;
+    const expected_len = source.end - source.first;
+    if (first + expected_len > data.len) return error.UnsupportedScript;
+    const rows = try region.decodeStream(a, data[0 .. first + expected_len], first, source.rows + 1);
     defer a.free(rows);
-    if (rows.len != source.rows or rows[rows.len - 1].pc + 1 != source.end or rows[0].op != 0x10) return error.UnsupportedScript;
+    if (rows.len != source.rows or rows[rows.len - 1].pc + 1 != first + expected_len or rows[0].op != 0x10) return error.UnsupportedScript;
 
     const returning = index == 3;
     const proxy: []const u8 = source.actor;
@@ -215,8 +220,8 @@ pub fn compileWheelScene(a: std.mem.Allocator, data: []const u8, main_body: []co
             0x08 => {
                 if (args[0] >= 4) return error.UnsupportedScript;
                 cmd = command(.pan);
-                cmd.set(.dx, @intCast(@as(i32, @bitCast(try catalog_reader.vword(main_body, items.main_base, 0x80171860 + @as(u32, args[0]) * 4)))));
-                cmd.set(.dy, @intCast(@as(i32, @bitCast(try catalog_reader.vword(main_body, items.main_base, 0x80171870 + @as(u32, args[0]) * 4)))));
+                cmd.set(.dx, @intCast(@as(i32, @bitCast(try common_mod.mainWord(main_body, 0x80171860 + @as(u32, args[0]) * 4)))));
+                cmd.set(.dy, @intCast(@as(i32, @bitCast(try common_mod.mainWord(main_body, 0x80171870 + @as(u32, args[0]) * 4)))));
                 cmd.set(.updates, @intCast(@as(i64, args[1]) * 4));
                 var wait = WaitBuilder.from(.{ .kind = .pan });
                 wait.set(.id, "pan");
@@ -234,7 +239,7 @@ pub fn compileWheelScene(a: std.mem.Allocator, data: []const u8, main_body: []co
                 if (args[1] > 3) return error.UnsupportedScript;
                 cmd = command(.actor_transition);
                 cmd.set(.actor, try wheelActor(args[0], proxy));
-                cmd.set(.transition, @intCast(try catalog_reader.vword(main_body, items.main_base, 0x80171B98 + @as(u32, args[1]) * 4)));
+                cmd.set(.transition, @intCast(try common_mod.mainWord(main_body, 0x80171B98 + @as(u32, args[1]) * 4)));
             },
             0x1C => cmd = wheelText(args[0], try bodyText(a, data, record, (try messages.Reference.fromRow(row)).overlay, spec.id, texts)),
             0x22 => {
@@ -288,7 +293,7 @@ pub fn compileWheelScene(a: std.mem.Allocator, data: []const u8, main_body: []co
                 cmd = command(.hide_hero);
             },
             0x41 => {
-                const cue = try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + @as(u32, args[0]) * 2);
+                const cue = try common_mod.mainHalf(main_body, 0x80171C2C + @as(u32, args[0]) * 2);
                 const cue_index = std.mem.indexOfScalar(u16, &wheel_cues, cue) orelse return error.UnsupportedScript;
                 const available = spec.wheel.?.cues[cue_index];
                 // Preserve the source command's slot for branch offsets when

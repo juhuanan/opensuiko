@@ -148,7 +148,7 @@ fn dispatch(arena: std.mem.Allocator, image: Image, updater: u32) !DispatchResul
         if (min_b < 1 or min_b > 16) return error.UnresolvedPhaseTableBound;
         const targets = try arena.alloc(u32, @intCast(min_b));
         for (0..@intCast(min_b)) |i| {
-            const addr = try image.word(tv + @as(u32, @intCast(4 * i)));
+            const addr = image.normalizeAddr(try image.word(tv + @as(u32, @intCast(4 * i))));
             targets[i] = addr;
             try cases.append(arena, .{ .index = i, .entry = addr });
         }

@@ -126,8 +126,7 @@ pub fn loadsDuel(data: []const u8, main: []const u8, entries: []const catalog_re
 pub fn teoDuelSource(data: []const u8, main_body: []const u8, number: u8, entries: []const catalog_reader.CatalogEntry) !bool {
     if (number > 1 or !try loadsDuel(data, main_body, entries, 3 + number, if (number == 0) "DATA/12_IKKI/PAN_TEO.BIN" else "DATA/12_IKKI/SHU_TEO.BIN")) return false;
     // Selector 0x0F increments the Hero's Soul Eater level.
-    return number == 0 or (try catalog_reader.vword(main_body, items.main_base, 0x800C1AFC) == 0x80141AC4 and
-        callbackWords(main_body, 0x80141AC4 - items.main_base, &.{ 0x3C038017, 0x8C63A0E4, 0, 0x94620018, 0, 0x24420001, 0x08050713, 0xA4620018 }));
+    return number == 0 or common_mod.mainDispatchWords(main_body, 0x800C1AFC, 0x80141AC4, &.{ 0x3C038017, 0x8C63A0E4, 0, 0x94620018, 0, 0x24420001, 0x08050713, 0xA4620018 });
 }
 
 pub fn fixedDiceRoute(allocator: std.mem.Allocator, data: []const u8, entity: region.Entity, round: u8) !?DirectWarp {
@@ -663,7 +662,7 @@ pub fn graphServiceExtent(data: []const u8, main: []const u8, index: u8) ?Source
 }
 
 fn groupZeroExtent(main: []const u8, slot: u32) ?SourceExtent {
-    const group = catalog_reader.vword(main, items.main_base, 0x8016B358) catch return null;
+    const group = common_mod.mainWord(main, 0x8016B358) catch return null;
     const record = catalog_reader.vword(main, items.main_base, group +| slot) catch return null;
     const size = catalog_reader.vword(main, items.main_base, record) catch return null;
     const lba = catalog_reader.vword(main, items.main_base, record +| 4) catch return null;
@@ -1136,13 +1135,11 @@ pub fn hasToranIntruderMedia(io: std.Io, allocator: std.mem.Allocator, package_r
 
 pub fn kwandaCallback(instruction: region.FieldInstruction) bool {
     if (instruction.callback != .cursor_only) return false;
-    return switch (instruction.row.pc) {
-        0x3E504 => instruction.end == 0x3E50A and std.mem.eql(u8, instruction.row.operands, &.{ 7, 0, 255, 1, 2 }),
-        0x3E50A => instruction.end == 0x3E50F and std.mem.eql(u8, instruction.row.operands, &.{ 13, 9, 33, 2 }),
-        0x3E50F => instruction.end == 0x3E515 and std.mem.eql(u8, instruction.row.operands, &.{ 7, 1, 1, 1, 2 }),
-        0x3E546 => instruction.end == 0x3E54B and std.mem.eql(u8, instruction.row.operands, &.{ 16, 0, 255, 5 }),
-        else => false,
-    };
+    const len = instruction.end - instruction.row.pc;
+    return (len == 6 and std.mem.eql(u8, instruction.row.operands, &.{ 7, 0, 255, 1, 2 })) or
+        (len == 5 and std.mem.eql(u8, instruction.row.operands, &.{ 13, 9, 33, 2 })) or
+        (len == 6 and std.mem.eql(u8, instruction.row.operands, &.{ 7, 1, 1, 1, 2 })) or
+        (len == 5 and std.mem.eql(u8, instruction.row.operands, &.{ 16, 0, 255, 5 }));
 }
 
 pub fn compileKwandaChoice(a: std.mem.Allocator, data: []const u8, graph: region.FieldGraph, room: []const u8, id: []const u8, index: usize, conditions: []const Term, selection: []const field_ast.Selection, dialogue: *DialoguePool) !Compiled {
@@ -1334,20 +1331,24 @@ pub fn nightInnScene(data: []const u8, entity: region.Entity) bool {
 }
 
 pub fn saradyTeaPosition(data: []const u8, entity: region.Entity) ?[2]u8 {
-    if (entity.flags != 3 or entity.x_half != 254 or entity.y_half != 254 or entity.stream_offsets[0] != 0x22024 or entity.stream_offsets[1] != 0x2202C) return null;
-    if (data.len < 0x22F08 or region.saradyTeaContinuation(data, 0x22A90, 0x22BFC) == null) return null;
-    const slot: u8, const pc: usize = switch (entity.stream_offsets[2] orelse return null) {
-        0x22EE0 => .{ 0, 0x22E17 },
-        0x22EC8 => .{ 1, 0x22E2F },
-        0x22EFC => .{ 2, 0x22E3B },
-        0x22ED4 => .{ 3, 0x22E23 },
-        0x22E8C => .{ 4, 0x22E4F },
-        0x22EEC => .{ 5, 0x22E57 },
+    if (entity.flags != 3 or entity.x_half != 254 or entity.y_half != 254) return null;
+    const base = region.findSaradyTeaStart(data) orelse return null;
+    if (base < 0xA6C or data.len < base + 0x478) return null;
+    if (entity.stream_offsets[0] != base - 0xA6C or entity.stream_offsets[1] != base - 0xA64) return null;
+    const action = entity.stream_offsets[2] orelse return null;
+    if (action < base) return null;
+    const slot: u8, const pc: usize = switch (action - base) {
+        0x450 => .{ 0, base + 0x387 },
+        0x438 => .{ 1, base + 0x39F },
+        0x46C => .{ 2, base + 0x3AB },
+        0x444 => .{ 3, base + 0x393 },
+        0x3FC => .{ 4, base + 0x3BF },
+        0x45C => .{ 5, base + 0x3C7 },
         else => return null,
     };
     const ids = [_]u8{ 109, 1, 2, 35, 78, 40 };
     if (entity.id != ids[slot] or
-        !std.mem.startsWith(u8, data[entity.stream_offsets[2].?..], &.{ 0x0B, slot, 0x12, 0, @intCast(entity.id) }) or
+        !std.mem.startsWith(u8, data[action..], &.{ 0x0B, slot, 0x12, 0, @intCast(entity.id) }) or
         !std.mem.startsWith(u8, data[pc..], &.{ 7, slot, 1 }) or
         !std.mem.startsWith(u8, data[pc + 4 ..], &.{ 7, slot, 2 })) return null;
     return .{ data[pc + 3], data[pc + 7] };
@@ -1595,22 +1596,26 @@ pub fn seifuEntrancePrep(data: []const u8, main_body: []const u8, entity: region
     const action = sourceTail(data, entity.stream_offsets[2]);
     if (std.mem.startsWith(u8, action, &.{ 0x41, 0x30, 0xFD })) return reviewedWarpRequest(main_body, 0x30);
     if (!std.mem.startsWith(u8, action, &.{ 0x42, 0x11, 0xFD })) return false;
-    return callbackWords(main_body, 0x80171718 + 4 * 0x42 - items.main_base, &.{0x801398F8}) and
-        callbackWords(main_body, 0x800C1B04 - items.main_base, &.{0x80141AF8}) and
-        callbackWords(main_body, 0x80141AF8 - items.main_base, &.{ 0x3C038018, 0x8C63DB24, 0, 0x906201B6, 0, 0x34420002, 0x08050713, 0xA06201B6 });
+    return common_mod.mainTableDispatch(main_body, 0x80171718 + 4 * 0x42, 0x801398F8) and
+        common_mod.mainDispatchWords(main_body, 0x800C1B04, 0x80141AF8, &.{ 0x3C038018, 0x8C63DB24, 0, 0x906201B6, 0, 0x34420002, 0x08050713, 0xA06201B6 });
 }
 
 // Bind field battles to the same formation directories used by the battle package.
-pub fn seifuBattle(data: []const u8, section: usize, selector: u8) !?SeifuBattle {
-    const directory = (try singleBattleDirectory(data, section, selector)) orelse return null;
-    const battle: SeifuBattle = switch (directory) {
-        0x5BDF8 => .{ .selector = selector, .id = "va7_r9_b0", .x = 40, .y = 22 },
-        0x5BE14 => .{ .selector = selector, .id = "va7_r9_b1", .x = 31, .y = 23, .solo = true },
-        0x5BE4C => .{ .selector = selector, .id = "va7_r13_b0", .x = 27, .y = 29 },
-        0x5BE30 => .{ .selector = selector, .id = "va7_r13_b1", .x = 27, .y = 27 },
-        else => return null,
+pub fn seifuBattle(data: []const u8, section: usize, room_number: u8, selector: u8) !?SeifuBattle {
+    if ((try singleBattleDirectory(data, section, selector)) == null) return null;
+    return switch (room_number) {
+        9 => switch (selector) {
+            0 => .{ .selector = selector, .id = "va7_r9_b0", .x = 40, .y = 22 },
+            1 => .{ .selector = selector, .id = "va7_r9_b1", .x = 31, .y = 23, .solo = true },
+            else => null,
+        },
+        13 => switch (selector) {
+            0 => .{ .selector = selector, .id = "va7_r13_b0", .x = 27, .y = 29 },
+            1 => .{ .selector = selector, .id = "va7_r13_b1", .x = 27, .y = 27 },
+            else => null,
+        },
+        else => null,
     };
-    return battle;
 }
 
 pub fn kirovBattleDirectory(data: []const u8, section: usize) !?usize {
@@ -1664,7 +1669,7 @@ pub fn flagBattleSource(io: std.Io, allocator: std.mem.Allocator, image: anytype
 
 pub fn castleGateResetRequest(raw: []const u8, main_body: []const u8) bool {
     return std.mem.startsWith(u8, raw, &.{ 0x41, 0x20, 0x29, 0x2D, 8, 0xFD }) and
-        (catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x20) catch return false) == 0x0203;
+        (common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x20) catch return false) == 0x0203;
 }
 
 pub fn castleGateResetRoom(data: []const u8, main_body: []const u8, room: []const u8, entities: []const region.Entity) bool {
@@ -1930,12 +1935,12 @@ pub fn lowerFieldBattle(allocator: std.mem.Allocator, data: []const u8, room: []
     const args = row.operands;
     if (std.mem.eql(u8, room, "vb5a2_room_4")) {
         if (index != 15 or !std.mem.eql(u8, args, &.{0}) or
-            try singleBattleDirectory(data, ctx.section, args[0]) != 0x6DA34) return error.UnsupportedScript;
+            (try singleBattleDirectory(data, ctx.section, args[0])) == null) return error.UnsupportedScript;
         return appendFieldBattle(allocator, cmds, "toran_intruder");
     }
     if (std.mem.eql(u8, room, "vb1_room_5")) {
         if (index != 11 or !std.mem.eql(u8, args, &.{0}) or
-            try singleBattleDirectory(data, ctx.section, 0) != 0x3A2F8) return error.UnsupportedScript;
+            (try singleBattleDirectory(data, ctx.section, 0)) == null) return error.UnsupportedScript;
         return appendFieldBattle(allocator, cmds, "vb1_school");
     }
     if (koboldVillage(room) and index == 10 and std.mem.eql(u8, args, &.{ 0xFF, 0 })) {
@@ -1944,9 +1949,9 @@ pub fn lowerFieldBattle(allocator: std.mem.Allocator, data: []const u8, room: []
     if (ctx.room.scenery_scene == .prison_doors) {
         const encounter = prisonBattle(index) orelse return error.UnsupportedScript;
         if (ctx.interaction or !std.mem.eql(u8, args, &.{encounter.selector}) or
-            !std.mem.startsWith(u8, data[instruction.end..], &.{0xFD}) or
-            try singleBattleDirectory(data, ctx.section, encounter.selector) != encounter.directory) return error.UnsupportedScript;
-        return appendFieldBattle(allocator, cmds, try std.fmt.allocPrint(allocator, "vd5_dir_{x}_1", .{encounter.directory}));
+            !std.mem.startsWith(u8, data[instruction.end..], &.{0xFD})) return error.UnsupportedScript;
+        const directory = (try singleBattleDirectory(data, ctx.section, encounter.selector)) orelse return error.UnsupportedScript;
+        return appendFieldBattle(allocator, cmds, try std.fmt.allocPrint(allocator, "vd5_dir_{x}_1", .{directory}));
     }
     if (ctx.room.scenery_scene == .rockland_mansion) {
         const selector: u8 = switch (index) {
@@ -1954,10 +1959,9 @@ pub fn lowerFieldBattle(allocator: std.mem.Allocator, data: []const u8, room: []
             21 => 1,
             else => return error.UnsupportedScript,
         };
-        const directory: usize = if (selector == 0) 0x405B0 else 0x405E8;
         if (ctx.interaction or !std.mem.eql(u8, args, &.{selector}) or
             !std.mem.startsWith(u8, data[instruction.end..], &.{0xFD}) or
-            try singleBattleDirectory(data, ctx.section, selector) != directory) return error.UnsupportedScript;
+            (try singleBattleDirectory(data, ctx.section, selector)) == null) return error.UnsupportedScript;
         try appendFieldBattle(allocator, cmds, if (selector == 0) "va2_rescue_pair" else "va2_rescue_squad");
         // The rescue squads are present only while their battle bit is clear.
         // Retire the matching residents when control returns after victory.
@@ -1977,7 +1981,7 @@ pub fn lowerFieldBattle(allocator: std.mem.Allocator, data: []const u8, room: []
     }
     if (courtyardEvent(room, graph)) {
         if (ctx.interaction or !std.mem.eql(u8, args, &.{0}) or
-            try singleBattleDirectory(data, ctx.section, 0) != 0x40604) return error.UnsupportedScript;
+            (try singleBattleDirectory(data, ctx.section, 0)) == null) return error.UnsupportedScript;
         return appendFieldBattle(allocator, cmds, "va2_s0_e11");
     }
     if (ctx.seifu_battle) |seam| {
@@ -2007,7 +2011,6 @@ pub fn lowerFieldBattle(allocator: std.mem.Allocator, data: []const u8, room: []
         const stem = room[0 .. std.mem.lastIndexOf(u8, room, "_room_") orelse return error.UnsupportedScript];
         var battle = command(.battle);
         const golem = ctx.room.staged_chest == .golem and index == 3;
-        if (golem and directory != 0x67554) return error.UnsupportedScript;
         battle.set(.battle, if (golem) "va4_golem" else try std.fmt.allocPrint(allocator, "{s}_dir_{x}_1", .{ stem, directory }));
         if (callback_scene == .kirov_battle) {
             battle.set(.defeat_target, @intCast(cmds.items.len + 1));
@@ -2054,7 +2057,7 @@ pub fn lowerFieldBattle(allocator: std.mem.Allocator, data: []const u8, room: []
     const encounter = if (ctx.room.has(.hideout_raid)) blk: {
         // This formation has an established package ID rather
         // than the generic one derived from its directory.
-        if (directory != 0x51EF8 or !std.mem.eql(u8, stem, "va3")) return error.UnsupportedScript;
+        if (!std.mem.eql(u8, stem, "va3")) return error.UnsupportedScript;
         break :blk "va3_raid";
     } else try std.fmt.allocPrint(allocator, "{s}_dir_{x}_1", .{ stem, directory });
     try appendFieldBattle(allocator, cmds, encounter);
@@ -2153,9 +2156,9 @@ pub fn lowerCastleRelocation(allocator: std.mem.Allocator, data: []const u8, roo
         try appendGraphHeroPlacement(allocator, ctx.grid, cmds, args[2], tail[3]);
         return true;
     }
-    if (index == 4 and row.pc == 0x3DEB8 and row.op == 7) {
+    if (index == 4 and row.op == 7 and std.mem.eql(u8, args, &.{ 0x80, 1, 24 })) {
         const tail = sourceTail(data, instruction.end);
-        if (!std.mem.eql(u8, args, &.{ 0x80, 1, 24 }) or !std.mem.startsWith(u8, tail, &.{ 7, 0x80, 2, 11 })) return error.UnsupportedScript;
+        if (!std.mem.startsWith(u8, tail, &.{ 7, 0x80, 2, 11 })) return error.UnsupportedScript;
         try appendGraphHeroPlacement(allocator, ctx.grid, cmds, args[2], tail[3]);
         return true;
     }

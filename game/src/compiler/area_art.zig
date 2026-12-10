@@ -880,11 +880,10 @@ pub fn roomRelocations(allocator: std.mem.Allocator, data: []const u8, room_inde
     const rec = try region.roomRecord(data, room_index) orelse return &.{};
     const entities = try region.roomEntities(allocator, data, rec);
     defer if (entities.len > 0) allocator.free(entities);
-    if (entities.len <= 4 or entities[4].stream_offsets[2] != 0x5BEF8) return &.{};
+    if (entities.len <= 4) return &.{};
+    const action = entities[4].stream_offsets[2] orelse return &.{};
     const expected = [_]u8{ 0x30, 0x40, 0xFE, 0x01, 0x14, 0x02, 0x0F, 0x00, 0x31, 0xFD };
-    if (0x5BEF8 + expected.len > data.len or !std.mem.eql(u8, data[0x5BEF8..][0..expected.len], &expected)) {
-        return error.AlternateDoorwayInitializerChanged;
-    }
+    if (action + expected.len > data.len or !std.mem.eql(u8, data[action..][0..expected.len], &expected)) return &.{};
     const out = try allocator.alloc(Relocation, 1);
     out[0] = .{ .index = expected[3], .x = expected[4], .y = expected[5] };
     return out;

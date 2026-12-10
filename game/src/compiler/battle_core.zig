@@ -21,6 +21,7 @@ const char_content = @import("character_content");
 const disc = @import("disc.zig");
 const items = @import("items.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const ps1 = @import("ps1_release.zig");
 const item_tables = @import("item_tables.zig");
 const item_ids = @import("item_ids.zig");
 const magic = @import("magic.zig");
@@ -431,6 +432,39 @@ fn buildAffinities(raw_rec: []const u8) Affinities {
     };
 }
 
+const DirSource = union(enum) {
+    scripted: struct { room: u8, selector: u8 },
+    random: u8,
+    world,
+    vzv,
+};
+
+fn resolveDirOff(raw: []const u8, source: DirSource) !usize {
+    return switch (source) {
+        .scripted => |s| blk: {
+            const rec = area_art.roomRecord(raw, s.room) orelse return error.MissingBattleRoom;
+            const sec = area_art.sectionOffset(raw, rec.section) orelse return error.MissingBattleSection;
+            break :blk try battle_ground.scriptedDirectory(raw, sec, s.selector, room_base);
+        },
+        .random => |room_num| blk: {
+            const rec = area_art.roomRecord(raw, room_num) orelse return error.MissingBattleRoom;
+            const sec = area_art.sectionOffset(raw, rec.section) orelse return error.MissingBattleSection;
+            const cfg_off = try battle_ground.ptr(raw, sec + 0x38, room_base);
+            break :blk try battle_ground.ptr(raw, cfg_off + 4, room_base);
+        },
+        .world => (try battle_ground.areaDirectory(raw, area_base)).directory,
+        .vzv => blk: {
+            const root = try battle_ground.ptr(raw, 0, room_base);
+            const off = root + 0x106A0;
+            if (off + 16 > raw.len or readU32(raw, off + 4) != 0) return error.MissingVzvDirectory;
+            _ = try battle_ground.ptr(raw, off, room_base);
+            _ = try battle_ground.ptr(raw, off + 8, room_base);
+            _ = try battle_ground.ptr(raw, off + 12, room_base);
+            break :blk off;
+        },
+    };
+}
+
 const EnemySpec = struct {
     area_path: []const u8,
     base: u32,
@@ -440,34 +474,43 @@ const EnemySpec = struct {
     target_policy: TargetPolicy = .front_first,
 };
 
+const RouteEnemySpec = struct {
+    area_path: []const u8,
+    source: DirSource,
+    local_id: u8,
+    stable_id: []const u8,
+    anim_indices: ?[]const usize = null,
+    target_policy: TargetPolicy = .front_first,
+};
+
 const AreaEnemySpecList = struct {
     const holly_boy_anims = [_]usize{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12 };
 
-    const route_specs = [_]EnemySpec{
-        .{ .area_path = "DATA/02_AREA.B/VB1.BIN", .base = room_base, .rec_va = 0x80051F50, .stable_id = "vb1_soldier_1" },
-        .{ .area_path = "DATA/02_AREA.B/VB1.BIN", .base = room_base, .rec_va = 0x800530F0, .stable_id = "vb1_soldier_2" },
-        .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .base = room_base, .rec_va = 0x800699B4, .stable_id = "va3_soldier_1" },
-        .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .base = room_base, .rec_va = 0x8006AE08, .stable_id = "va3_soldier_2" },
-        .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .base = room_base, .rec_va = 0x8006BFA8, .stable_id = "va3_soldier_3" },
-        .{ .area_path = "DATA/01_AREA.A/VA8.BIN", .base = room_base, .rec_va = 0x8004A5C4, .stable_id = "va8_slasher_rabbit" },
-        .{ .area_path = "DATA/01_AREA.A/VA8.BIN", .base = room_base, .rec_va = 0x8004BDE4, .stable_id = "va8_giant_snail" },
-        .{ .area_path = "DATA/01_AREA.A/VA8.BIN", .base = room_base, .rec_va = 0x80048CC8, .stable_id = "va8_killer_slime" },
-        .{ .area_path = "DATA/01_AREA.A/VA2.BIN", .base = room_base, .rec_va = 0x8005D220, .stable_id = "va2_captain" },
-        .{ .area_path = "DATA/01_AREA.A/VA4.BIN", .base = room_base, .rec_va = 0x80076588, .stable_id = "va4_holly_boy", .anim_indices = &holly_boy_anims },
-        .{ .area_path = "DATA/01_AREA.A/VA4.BIN", .base = room_base, .rec_va = 0x80074A24, .stable_id = "va4_furfur" },
-        .{ .area_path = "DATA/01_AREA.A/VA4.BIN", .base = room_base, .rec_va = 0x800775DC, .stable_id = "va4_golem" },
-        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .base = room_base, .rec_va = 0x8006500C, .stable_id = "va7_soldier_ant" },
-        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .base = room_base, .rec_va = 0x8006632C, .stable_id = "va7_bandit_lv5a" },
-        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .base = room_base, .rec_va = 0x80067578, .stable_id = "va7_bandit_lv7" },
-        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .base = room_base, .rec_va = 0x80068A78, .stable_id = "va7_bandit_lv5b" },
-        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .base = room_base, .rec_va = 0x80069E8C, .stable_id = "va7_black_wild_boar" },
-        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .base = room_base, .rec_va = 0x8006BE68, .stable_id = "va7_queen_ant" },
-        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .base = room_base, .rec_va = 0x8006ED18, .stable_id = "va7_varkas" },
-        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .base = room_base, .rec_va = 0x8007005C, .stable_id = "va7_sydonia" },
-        .{ .area_path = "DATA/02_AREA.B/VB6.BIN", .base = room_base, .rec_va = 0x8006F3FC, .stable_id = "vb6_holly_spirit", .target_policy = .any_row },
-        .{ .area_path = "DATA/02_AREA.B/VB6.BIN", .base = room_base, .rec_va = 0x800716E0, .stable_id = "vb6_holly_boy", .anim_indices = &holly_boy_anims },
-        .{ .area_path = "DATA/02_AREA.B/VB3.BIN", .base = room_base, .rec_va = 0x80071FB4, .stable_id = "vb3_robot_soldier_1" },
-        .{ .area_path = "DATA/02_AREA.B/VB3.BIN", .base = room_base, .rec_va = 0x800734EC, .stable_id = "vb3_robot_soldier_2" },
+    const route_specs = [_]RouteEnemySpec{
+        .{ .area_path = "DATA/02_AREA.B/VB1.BIN", .source = .{ .scripted = .{ .room = 5, .selector = 0 } }, .local_id = 1, .stable_id = "vb1_soldier_1" },
+        .{ .area_path = "DATA/02_AREA.B/VB1.BIN", .source = .{ .scripted = .{ .room = 5, .selector = 0 } }, .local_id = 2, .stable_id = "vb1_soldier_2" },
+        .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .source = .{ .scripted = .{ .room = 1, .selector = 0 } }, .local_id = 1, .stable_id = "va3_soldier_1" },
+        .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .source = .{ .scripted = .{ .room = 1, .selector = 0 } }, .local_id = 2, .stable_id = "va3_soldier_2" },
+        .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .source = .{ .scripted = .{ .room = 1, .selector = 0 } }, .local_id = 3, .stable_id = "va3_soldier_3" },
+        .{ .area_path = "DATA/01_AREA.A/VA8.BIN", .source = .{ .random = 0 }, .local_id = 1, .stable_id = "va8_slasher_rabbit" },
+        .{ .area_path = "DATA/01_AREA.A/VA8.BIN", .source = .{ .random = 0 }, .local_id = 2, .stable_id = "va8_giant_snail" },
+        .{ .area_path = "DATA/01_AREA.A/VA8.BIN", .source = .{ .random = 0 }, .local_id = 3, .stable_id = "va8_killer_slime" },
+        .{ .area_path = "DATA/01_AREA.A/VA2.BIN", .source = .{ .scripted = .{ .room = 3, .selector = 0 } }, .local_id = 4, .stable_id = "va2_captain" },
+        .{ .area_path = "DATA/01_AREA.A/VA4.BIN", .source = .{ .random = 1 }, .local_id = 1, .stable_id = "va4_holly_boy", .anim_indices = &holly_boy_anims },
+        .{ .area_path = "DATA/01_AREA.A/VA4.BIN", .source = .{ .random = 1 }, .local_id = 2, .stable_id = "va4_furfur" },
+        .{ .area_path = "DATA/01_AREA.A/VA4.BIN", .source = .{ .scripted = .{ .room = 3, .selector = 0 } }, .local_id = 1, .stable_id = "va4_golem" },
+        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .random = 0 }, .local_id = 1, .stable_id = "va7_soldier_ant" },
+        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .random = 0 }, .local_id = 2, .stable_id = "va7_bandit_lv5a" },
+        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .random = 0 }, .local_id = 3, .stable_id = "va7_bandit_lv7" },
+        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .random = 0 }, .local_id = 4, .stable_id = "va7_bandit_lv5b" },
+        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .random = 0 }, .local_id = 5, .stable_id = "va7_black_wild_boar" },
+        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .scripted = .{ .room = 9, .selector = 0 } }, .local_id = 1, .stable_id = "va7_queen_ant" },
+        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .scripted = .{ .room = 13, .selector = 1 } }, .local_id = 3, .stable_id = "va7_varkas" },
+        .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .scripted = .{ .room = 13, .selector = 1 } }, .local_id = 4, .stable_id = "va7_sydonia" },
+        .{ .area_path = "DATA/02_AREA.B/VB6.BIN", .source = .{ .random = 1 }, .local_id = 3, .stable_id = "vb6_holly_spirit", .target_policy = .any_row },
+        .{ .area_path = "DATA/02_AREA.B/VB6.BIN", .source = .{ .random = 1 }, .local_id = 4, .stable_id = "vb6_holly_boy", .anim_indices = &holly_boy_anims },
+        .{ .area_path = "DATA/02_AREA.B/VB3.BIN", .source = .{ .scripted = .{ .room = 28, .selector = 0 } }, .local_id = 1, .stable_id = "vb3_robot_soldier_1" },
+        .{ .area_path = "DATA/02_AREA.B/VB3.BIN", .source = .{ .scripted = .{ .room = 28, .selector = 0 } }, .local_id = 2, .stable_id = "vb3_robot_soldier_2" },
     };
 };
 
@@ -480,18 +523,27 @@ const BattlefieldSpec = struct {
     fix_va4: bool = false,
 };
 
-const fixed_battlefields = [_]BattlefieldSpec{
-    .{ .id = "vb1_school", .area_path = "DATA/02_AREA.B/VB1.BIN", .dir_off = 0x3A2F8, .base = room_base },
-    .{ .id = "va3_raid", .area_path = "DATA/01_AREA.A/VA3.BIN", .dir_off = 0x51EF8, .base = room_base },
-    .{ .id = "va8_ord", .area_path = "DATA/01_AREA.A/VA8.BIN", .dir_off = 0x2A8DC, .base = room_base },
-    .{ .id = "va2_rescue", .area_path = "DATA/01_AREA.A/VA2.BIN", .dir_off = 0x405B0, .base = room_base },
-    .{ .id = "world_b", .area_path = "DATA/02_AREA.B/B_DATA.BIN", .dir_off = 0x16B0C, .base = area_base, .has_scenery = true },
-    .{ .id = "va4_ord", .area_path = "DATA/01_AREA.A/VA4.BIN", .dir_off = 0x5B5A8, .base = room_base, .has_scenery = true, .fix_va4 = true },
-    .{ .id = "va7_ord1", .area_path = "DATA/01_AREA.A/VA7.BIN", .dir_off = 0x3422C, .base = room_base },
-    .{ .id = "va7_ord2", .area_path = "DATA/01_AREA.A/VA7.BIN", .dir_off = 0x34248, .base = room_base },
-    .{ .id = "va7_r9", .area_path = "DATA/01_AREA.A/VA7.BIN", .dir_off = 0x5BDF8, .base = room_base },
-    .{ .id = "vb6_ord", .area_path = "DATA/02_AREA.B/VB6.BIN", .dir_off = 0x63D1C, .base = room_base },
-    .{ .id = "vb3_wheel", .area_path = "DATA/02_AREA.B/VB3.BIN", .dir_off = 0x67DC0, .base = room_base },
+const FixedBattlefieldSpec = struct {
+    id: []const u8,
+    area_path: []const u8,
+    source: DirSource,
+    base: u32,
+    has_scenery: bool = false,
+    fix_va4: bool = false,
+};
+
+const fixed_battlefields = [_]FixedBattlefieldSpec{
+    .{ .id = "vb1_school", .area_path = "DATA/02_AREA.B/VB1.BIN", .source = .{ .scripted = .{ .room = 5, .selector = 0 } }, .base = room_base },
+    .{ .id = "va3_raid", .area_path = "DATA/01_AREA.A/VA3.BIN", .source = .{ .scripted = .{ .room = 1, .selector = 0 } }, .base = room_base },
+    .{ .id = "va8_ord", .area_path = "DATA/01_AREA.A/VA8.BIN", .source = .{ .random = 0 }, .base = room_base },
+    .{ .id = "va2_rescue", .area_path = "DATA/01_AREA.A/VA2.BIN", .source = .{ .scripted = .{ .room = 3, .selector = 0 } }, .base = room_base },
+    .{ .id = "world_b", .area_path = "DATA/02_AREA.B/B_DATA.BIN", .source = .world, .base = area_base, .has_scenery = true },
+    .{ .id = "va4_ord", .area_path = "DATA/01_AREA.A/VA4.BIN", .source = .{ .random = 1 }, .base = room_base, .has_scenery = true, .fix_va4 = true },
+    .{ .id = "va7_ord1", .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .random = 0 }, .base = room_base },
+    .{ .id = "va7_ord2", .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .random = 1 }, .base = room_base },
+    .{ .id = "va7_r9", .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .scripted = .{ .room = 9, .selector = 0 } }, .base = room_base },
+    .{ .id = "vb6_ord", .area_path = "DATA/02_AREA.B/VB6.BIN", .source = .{ .random = 1 }, .base = room_base },
+    .{ .id = "vb3_wheel", .area_path = "DATA/02_AREA.B/VB3.BIN", .source = .{ .scripted = .{ .room = 28, .selector = 0 } }, .base = room_base },
 };
 
 const world_data_files = [_]struct { letter: u8, id: []const u8, path: []const u8 }{
@@ -518,7 +570,7 @@ fn recipientMap(comptime area: u8, comptime later_only: bool) []const LocalMapEn
 
 const EncounterBatchSpec = struct {
     area_path: []const u8,
-    dir_off: usize,
+    source: DirSource,
     bf_id: []const u8,
     id_prefix: []const u8,
     local_map: []const LocalMapEntry,
@@ -526,6 +578,11 @@ const EncounterBatchSpec = struct {
     extra_title: ?[]const u8 = null,
     extra_no_reward: bool = false,
     extra_finish: ?ScriptedFinish = null,
+};
+
+const ResolvedEncounterBatch = struct {
+    spec: EncounterBatchSpec,
+    dir_off: usize,
 };
 
 const vb1_map = [_]LocalMapEntry{ .{ .local = 1, .id = "vb1_soldier_1" }, .{ .local = 2, .id = "vb1_soldier_2" } };
@@ -543,21 +600,21 @@ const vb6_map = [_]LocalMapEntry{ .{ .local = 1, .id = "kobold_type_1" }, .{ .lo
 const vb3_map = [_]LocalMapEntry{ .{ .local = 1, .id = "vb3_robot_soldier_1" }, .{ .local = 2, .id = "vb3_robot_soldier_2" } };
 
 const route_encounter_batches = [_]EncounterBatchSpec{
-    .{ .area_path = "DATA/02_AREA.B/VB1.BIN", .dir_off = 0x3A2F8, .bf_id = "vb1_school", .id_prefix = "vb1_school", .local_map = &vb1_map },
-    .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .dir_off = 0x51EF8, .bf_id = "va3_raid", .id_prefix = "va3_raid", .local_map = &va3_map },
-    .{ .area_path = "DATA/01_AREA.A/VA8.BIN", .dir_off = 0x2A8DC, .bf_id = "va8_ord", .id_prefix = "va8_ord_", .local_map = &va8_map },
-    .{ .area_path = "DATA/01_AREA.A/VA2.BIN", .dir_off = 0x405B0, .bf_id = "va2_rescue", .id_prefix = "va2_rescue_pair", .local_map = &va2_map },
-    .{ .area_path = "DATA/01_AREA.A/VA2.BIN", .dir_off = 0x405E8, .bf_id = "va2_rescue", .id_prefix = "va2_rescue_squad", .local_map = &va2_map },
-    .{ .area_path = "DATA/01_AREA.A/VA4.BIN", .dir_off = 0x5B5A8, .bf_id = "va4_ord", .id_prefix = "va4_ord_", .local_map = &va4_map1 },
-    .{ .area_path = "DATA/01_AREA.A/VA4.BIN", .dir_off = 0x67554, .bf_id = "va4_ord", .id_prefix = "va4_golem", .local_map = &va4_map2, .extra_idx = 1, .extra_title = "Golem" },
-    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .dir_off = 0x3422C, .bf_id = "va7_ord1", .id_prefix = "va7_ord_r0_", .local_map = &va7_map1 },
-    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .dir_off = 0x34248, .bf_id = "va7_ord2", .id_prefix = "va7_ord_", .local_map = &va7_map1 },
-    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .dir_off = 0x5BDF8, .bf_id = "va7_r9", .id_prefix = "va7_r9_b0", .local_map = &va7_map2, .extra_idx = 1, .extra_title = "Queen Ant", .extra_no_reward = true, .extra_finish = .{ .after_round = 2, .wait_ticks = 12 } },
-    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .dir_off = 0x5BE14, .bf_id = "va7_r9", .id_prefix = "va7_r9_b1", .local_map = &va7_map3, .extra_idx = 1, .extra_title = "Queen Ant (Soul Eater)", .extra_no_reward = true, .extra_finish = .{ .after_round = 1, .wait_ticks = 60 } },
-    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .dir_off = 0x5BE4C, .bf_id = "va7_ord1", .id_prefix = "va7_r13_b0", .local_map = &va7_map4, .extra_idx = 1, .extra_title = "Mountain Bandits" },
-    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .dir_off = 0x5BE30, .bf_id = "va7_ord1", .id_prefix = "va7_r13_b1", .local_map = &va7_map5, .extra_idx = 1, .extra_title = "Varkas & Sydonia" },
-    .{ .area_path = "DATA/02_AREA.B/VB6.BIN", .dir_off = 0x63D1C, .bf_id = "vb6_ord", .id_prefix = "vb6_ord_", .local_map = &vb6_map },
-    .{ .area_path = "DATA/02_AREA.B/VB3.BIN", .dir_off = 0x67DC0, .bf_id = "vb3_wheel", .id_prefix = "vb3_wheel_monster", .local_map = &vb3_map },
+    .{ .area_path = "DATA/02_AREA.B/VB1.BIN", .source = .{ .scripted = .{ .room = 5, .selector = 0 } }, .bf_id = "vb1_school", .id_prefix = "vb1_school", .local_map = &vb1_map },
+    .{ .area_path = "DATA/01_AREA.A/VA3.BIN", .source = .{ .scripted = .{ .room = 1, .selector = 0 } }, .bf_id = "va3_raid", .id_prefix = "va3_raid", .local_map = &va3_map },
+    .{ .area_path = "DATA/01_AREA.A/VA8.BIN", .source = .{ .random = 0 }, .bf_id = "va8_ord", .id_prefix = "va8_ord_", .local_map = &va8_map },
+    .{ .area_path = "DATA/01_AREA.A/VA2.BIN", .source = .{ .scripted = .{ .room = 3, .selector = 0 } }, .bf_id = "va2_rescue", .id_prefix = "va2_rescue_pair", .local_map = &va2_map },
+    .{ .area_path = "DATA/01_AREA.A/VA2.BIN", .source = .{ .scripted = .{ .room = 3, .selector = 1 } }, .bf_id = "va2_rescue", .id_prefix = "va2_rescue_squad", .local_map = &va2_map },
+    .{ .area_path = "DATA/01_AREA.A/VA4.BIN", .source = .{ .random = 1 }, .bf_id = "va4_ord", .id_prefix = "va4_ord_", .local_map = &va4_map1 },
+    .{ .area_path = "DATA/01_AREA.A/VA4.BIN", .source = .{ .scripted = .{ .room = 3, .selector = 0 } }, .bf_id = "va4_ord", .id_prefix = "va4_golem", .local_map = &va4_map2, .extra_idx = 1, .extra_title = "Golem" },
+    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .random = 0 }, .bf_id = "va7_ord1", .id_prefix = "va7_ord_r0_", .local_map = &va7_map1 },
+    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .random = 1 }, .bf_id = "va7_ord2", .id_prefix = "va7_ord_", .local_map = &va7_map1 },
+    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .scripted = .{ .room = 9, .selector = 0 } }, .bf_id = "va7_r9", .id_prefix = "va7_r9_b0", .local_map = &va7_map2, .extra_idx = 1, .extra_title = "Queen Ant", .extra_no_reward = true, .extra_finish = .{ .after_round = 2, .wait_ticks = 12 } },
+    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .scripted = .{ .room = 9, .selector = 1 } }, .bf_id = "va7_r9", .id_prefix = "va7_r9_b1", .local_map = &va7_map3, .extra_idx = 1, .extra_title = "Queen Ant (Soul Eater)", .extra_no_reward = true, .extra_finish = .{ .after_round = 1, .wait_ticks = 60 } },
+    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .scripted = .{ .room = 13, .selector = 0 } }, .bf_id = "va7_ord1", .id_prefix = "va7_r13_b0", .local_map = &va7_map4, .extra_idx = 1, .extra_title = "Mountain Bandits" },
+    .{ .area_path = "DATA/01_AREA.A/VA7.BIN", .source = .{ .scripted = .{ .room = 13, .selector = 1 } }, .bf_id = "va7_ord1", .id_prefix = "va7_r13_b1", .local_map = &va7_map5, .extra_idx = 1, .extra_title = "Varkas & Sydonia" },
+    .{ .area_path = "DATA/02_AREA.B/VB6.BIN", .source = .{ .random = 1 }, .bf_id = "vb6_ord", .id_prefix = "vb6_ord_", .local_map = &vb6_map },
+    .{ .area_path = "DATA/02_AREA.B/VB3.BIN", .source = .{ .scripted = .{ .room = 28, .selector = 0 } }, .bf_id = "vb3_wheel", .id_prefix = "vb3_wheel_monster", .local_map = &vb3_map },
 };
 
 const EnemyOpts = struct {
@@ -727,14 +784,18 @@ fn compileBattleToDir(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const slus = try catalog.loadSlus(io, arena, image, entries);
-    const main = try catalog.loadMain(io, arena, image, entries);
+    const exe = try ps1.executables(io, arena, image, entries);
+    defer exe.deinit(arena);
+    const slus = exe.boot;
+    const main = exe.main;
+    const layout = try ps1.MainLayout.forRelease(exe.profile.id);
+    const party_layout = try ps1.PartyLayout.forRelease(exe.profile.id);
 
-    const tables = try item_tables.compileFromMainBody(arena, main.body);
-    const play_resources = try catalog.loadPlayResources(io, arena, image, entries);
-    const char_out = try characters.compileFromImages(arena, slus, main.body, play_resources);
-    const prep_data = try preparation.compile(arena, main.body, char_out.templates, tables, play_resources);
-    const magic_out = try magic.compile(arena, main, tables, prep_data.runes, magic_catalogue_bytes);
+    const tables = try item_tables.compileForLayout(arena, main.body, party_layout);
+    const play_resources = try catalog.loadPlayResourcesForRelease(io, arena, image, entries, exe.profile.id);
+    const char_out = try characters.compileForRelease(arena, exe, play_resources);
+    const prep_data = try preparation.compileForLayout(arena, main.body, char_out.templates, tables, play_resources, layout);
+    const magic_out = try magic.compileForLayout(arena, main, tables, prep_data.runes, magic_catalogue_bytes, layout);
 
     var files = DiscFileCache.init(io, gpa, image, entries);
     defer files.deinit();
@@ -780,7 +841,7 @@ fn compileBattleToDir(
     var cat_seeds: std.ArrayList(CatSeed) = .empty;
     var cat_by_id = std.StringHashMap(CatSeed).init(arena);
     {
-        const facts = try party_catalogue.build(arena, main.body, char_out.templates, tables, play_resources, .reference);
+        const facts = try party_catalogue.build(arena, main.body, char_out.templates, tables, play_resources, party_layout);
         for (facts) |ch| {
             var eq_ids: std.ArrayList([]const u8) = .empty;
             for (ch.seed.inventory) |entry| {
@@ -849,7 +910,7 @@ fn compileBattleToDir(
     }
 
     // Systems, Protection, RoundStart
-    var systems = try battle_systems.buildSystems(
+    var systems = try battle_systems.buildSystemsForLayout(
         arena,
         main.body,
         slus.body,
@@ -858,10 +919,11 @@ fn compileBattleToDir(
         prep_data,
         early_ids.items,
         late_infos.items,
+        layout,
     );
     const b_data_init = try files.get("DATA/02_AREA.B/B_DATA.BIN");
-    const protection = try battle_systems.buildProtection(arena, main.body, b_data_init, char_out.templates.templates, play_resources);
-    const round_start = try battle_systems.buildRoundStart(main.body);
+    const protection = try battle_systems.buildProtectionForLayout(arena, main.body, b_data_init, char_out.templates.templates, play_resources, layout);
+    const round_start = try battle_systems.buildRoundStartForLayout(main.body, layout);
 
     // Build rune_id -> slug lookup from systems.runes + table
     var rune_slug_by_name = std.StringHashMap([]const u8).init(arena);
@@ -903,7 +965,7 @@ fn compileBattleToDir(
     }.get;
 
     // Shared cast script selected animation indices (avoids broken unused F-records)
-    const cast_ops = try battle_art.scriptAt(arena, main.body, 0x8016C194 - battle_systems.main_base);
+    const cast_ops = try battle_art.scriptAt(arena, main.body, layout.data(0x8016C194) - battle_systems.main_base);
 
     for (early_ids.items, 0..) |id, idx| {
         var scratch = std.heap.ArenaAllocator.init(gpa);
@@ -963,7 +1025,7 @@ fn compileBattleToDir(
             motion = sched.motion;
         }
 
-        const cast_res = try battle_art.castTrack(sa, main.body, battle_systems.main_base, full_art.poses, full_art.animations, &actor_atlas);
+        const cast_res = try battle_art.castTrackAt(sa, main.body, layout.data(0x8016C194) - battle_systems.main_base, full_art.poses, full_art.animations, &actor_atlas);
         const cast_frames = try toFrames(arena, cast_res.frames);
 
         const named = try battle_art.decodePlayNamedArts(arena, raw, &actor_atlas);
@@ -1136,7 +1198,7 @@ fn compileBattleToDir(
     const a_data = try files.get("DATA/01_AREA.A/A_DATA.BIN");
     const a_dir = try battle_ground.areaDirectory(a_data, area_base);
     const world_a_g = try battle_ground.buildWorldAGround(arena, a_data, a_dir.directory, area_base);
-    const floor_img = try battle_ground.renderFloor(arena, world_a_g.image, world_a_g.mesh, main.body, battle_ground.proj_h_base * 0.576, 24.0, 38.0);
+    const floor_img = try battle_ground.renderFloorForLayout(arena, world_a_g.image, world_a_g.mesh, main.body, battle_ground.proj_h_base * 0.576, 24.0, 38.0, layout);
     {
         const floor_png = try png.encode(gpa, floor_img.width, floor_img.height, floor_img.pixels);
         defer gpa.free(floor_png);
@@ -1267,7 +1329,7 @@ fn compileBattleToDir(
     // 3e. VA2 Imperial Soldiers (32..34)
     const patrol = battle_combat.RocklandPatrol;
     const va2_data = try files.get(patrol.path);
-    const va2_dir_off = patrol.directory_offset;
+    const va2_dir_off = try patrol.directoryOffset(va2_data);
     var va2_hurt_sources: [3]battle_spell_assets.HurtEnemySource = undefined;
     for (patrol.ids, try patrol.records(va2_data), 0..) |id, rec_off, va2_idx| {
         va2_hurt_sources[va2_idx] = .{
@@ -1364,28 +1426,58 @@ fn compileBattleToDir(
             try room_entries.append(arena, .{ .id = ref.id, .rate = rate, .thr = thr, .dir_key = map_k });
         }
     }
-    try dir_paths.put("VZV.BIN:0x194d8", .{ .key = .{ .bname = "VZV.BIN", .dir_off = 0x194D8 }, .path = "DATA/15_AREA.Z/VZV.BIN" });
+    const vzv_raw = try files.get("DATA/15_AREA.Z/VZV.BIN");
+    const vzv_dir = try resolveDirOff(vzv_raw, .vzv);
+    const vzv_key = try std.fmt.allocPrint(arena, "VZV.BIN:0x{x}", .{vzv_dir});
+    try dir_paths.put(vzv_key, .{ .key = .{ .bname = "VZV.BIN", .dir_off = vzv_dir }, .path = "DATA/15_AREA.Z/VZV.BIN" });
 
+    var resolved_route_specs: [AreaEnemySpecList.route_specs.len]EnemySpec = undefined;
     var spec_enemy_map = std.StringHashMap([]const u8).init(arena);
-    for (AreaEnemySpecList.route_specs) |sp| {
+    for (AreaEnemySpecList.route_specs, &resolved_route_specs) |sp, *dst| {
+        const raw = try files.get(sp.area_path);
+        const dir_off = try resolveDirOff(raw, sp.source);
+        const enemy_table = try battle_ground.ptr(raw, dir_off + 12, room_base);
+        const rec_off = try battle_ground.ptr(raw, enemy_table + 4 * @as(usize, sp.local_id), room_base);
+        dst.* = .{
+            .area_path = sp.area_path,
+            .base = room_base,
+            .rec_va = room_base + @as(u32, @intCast(rec_off)),
+            .stable_id = sp.stable_id,
+            .anim_indices = sp.anim_indices,
+            .target_policy = sp.target_policy,
+        };
         const bn = std.fs.path.basename(sp.area_path);
-        const k = try std.fmt.allocPrint(arena, "{s}:0x{x}", .{ bn, sp.rec_va - sp.base });
+        const k = try std.fmt.allocPrint(arena, "{s}:0x{x}", .{ bn, rec_off });
         try spec_enemy_map.put(k, sp.stable_id);
     }
 
+    var resolved_fixed_bfs: [fixed_battlefields.len]BattlefieldSpec = undefined;
     var spec_bf_by_ground = std.StringHashMap([]const u8).init(arena);
-    for (fixed_battlefields) |bf| {
+    for (fixed_battlefields, &resolved_fixed_bfs) |bf, *dst| {
         const raw = try files.get(bf.area_path);
+        const dir_off = try resolveDirOff(raw, bf.source);
+        dst.* = .{
+            .id = bf.id,
+            .area_path = bf.area_path,
+            .dir_off = dir_off,
+            .base = bf.base,
+            .has_scenery = bf.has_scenery,
+            .fix_va4 = bf.fix_va4,
+        };
         const bn = std.fs.path.basename(bf.area_path);
-        const g_sec: usize = @intCast(readU32(raw, bf.dir_off) - bf.base);
+        const g_sec: usize = @intCast(readU32(raw, dir_off) - bf.base);
         const gk = try std.fmt.allocPrint(arena, "{s}:0x{x}", .{ bn, g_sec });
         if (!spec_bf_by_ground.contains(gk)) try spec_bf_by_ground.put(gk, bf.id);
     }
 
+    var resolved_route_batches: [route_encounter_batches.len]ResolvedEncounterBatch = undefined;
     var route_batch_keys = std.StringHashMap(void).init(arena);
-    for (route_encounter_batches) |rb| {
+    for (route_encounter_batches, &resolved_route_batches) |rb, *dst| {
+        const raw = try files.get(rb.area_path);
+        const dir_off = try resolveDirOff(raw, rb.source);
+        dst.* = .{ .spec = rb, .dir_off = dir_off };
         const bn = std.fs.path.basename(rb.area_path);
-        const rk = try std.fmt.allocPrint(arena, "{s}:0x{x}", .{ bn, rb.dir_off });
+        const rk = try std.fmt.allocPrint(arena, "{s}:0x{x}", .{ bn, dir_off });
         try route_batch_keys.put(rk, {});
     }
 
@@ -1543,7 +1635,10 @@ fn compileBattleToDir(
             }
         }
 
-        const prefix = try std.fmt.allocPrint(arena, "{s}_dir_{x}_", .{ stem, doff });
+        const prefix = if (std.mem.eql(u8, stem, "vzv"))
+            "vzv_dir_194d8_"
+        else
+            try std.fmt.allocPrint(arena, "{s}_dir_{x}_", .{ stem, doff });
         try disc_batches.append(arena, .{
             .area_path = dir_item.path,
             .dir_off = doff,
@@ -1555,7 +1650,7 @@ fn compileBattleToDir(
 
     // Build all remaining route + discovered enemies (35..133)
     var all_route_specs: std.ArrayList(EnemySpec) = .empty;
-    try all_route_specs.appendSlice(arena, &AreaEnemySpecList.route_specs);
+    try all_route_specs.appendSlice(arena, &resolved_route_specs);
     try all_route_specs.appendSlice(arena, disc_enemies_specs.items);
 
     for (all_route_specs.items) |spec| {
@@ -1602,7 +1697,7 @@ fn compileBattleToDir(
     });
 
     var rem_bf_specs: std.ArrayList(BattlefieldSpec) = .empty;
-    try rem_bf_specs.appendSlice(arena, &fixed_battlefields);
+    try rem_bf_specs.appendSlice(arena, &resolved_fixed_bfs);
     for (world_data_files) |w| {
         if (w.letter == 'a' or w.letter == 'b') continue;
         const raw = try files.get(w.path);
@@ -1944,17 +2039,18 @@ fn compileBattleToDir(
         }
     }.run;
 
-    for (route_encounter_batches) |rb| {
+    for (resolved_route_batches) |entry| {
+        const rb = entry.spec;
         const raw = try files.get(rb.area_path);
         var lmap = std.AutoHashMap(u8, []const u8).init(arena);
         for (rb.local_map) |m| try lmap.put(m.local, m.id);
-        try appendAreaEncBatch(arena, raw, rb.dir_off, rb.bf_id, rb.id_prefix, false, &lmap, rb.extra_idx, rb.extra_title, rb.extra_no_reward, rb.extra_finish, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids);
-        const raw_encs = try battle_ground.directoryEncounters(arena, raw, rb.dir_off, room_base);
+        try appendAreaEncBatch(arena, raw, entry.dir_off, rb.bf_id, rb.id_prefix, false, &lmap, rb.extra_idx, rb.extra_title, rb.extra_no_reward, rb.extra_finish, &systems.experience, &enemy_by_id, &encounters_list, &seen_enc_ids);
+        const raw_encs = try battle_ground.directoryEncounters(arena, raw, entry.dir_off, room_base);
         const enc_ids = try arena.alloc([]const u8, raw_encs.len);
         for (raw_encs, 0..) |re, idx| {
             enc_ids[idx] = if (raw_encs.len == 1) rb.id_prefix else try std.fmt.allocPrint(arena, "{s}{d}", .{ rb.id_prefix, re.index });
         }
-        const bk = try std.fmt.allocPrint(arena, "{s}:0x{x}", .{ std.fs.path.basename(rb.area_path), rb.dir_off });
+        const bk = try std.fmt.allocPrint(arena, "{s}:0x{x}", .{ std.fs.path.basename(rb.area_path), entry.dir_off });
         try dir_enc_ids.put(bk, enc_ids);
     }
 
@@ -1973,7 +2069,10 @@ fn compileBattleToDir(
 
     // 5k. toran_intruder (133, last encounter 422)
     {
-        const donor = enemy_by_id.get("vh1_ninja_63074").?;
+        const donor = enemy_by_id.get("vh1_ninja_63074") orelse blk: {
+            for (enemies_list.items) |e| if (std.mem.startsWith(u8, e.id, "vh1_ninja_")) break :blk e;
+            return error.MissingDonorEnemy;
+        };
         const formations = try battle_ground.directoryEncounters(arena, vb5a2, intruder_directory, room_base);
         const slot = formations[0].slots[0];
         const off = slot.stats_offset;
@@ -2025,24 +2124,25 @@ fn compileBattleToDir(
 
     if (full) {
         const battle_bin = try files.get("DATA/00_INIT/BATTLE.BIN");
-        const unites_pkt = try battle_enemy_specials.compileFullUnites(arena, main.body, char_out.templates.templates, &files, battle_bin);
+        const unites_pkt = try battle_enemy_specials.compileFullUnitesForLayout(arena, main.body, char_out.templates.templates, &files, battle_bin, layout);
         const unites_zon = try zon.stringifyCompactAlloc(gpa, unites_pkt);
         defer gpa.free(unites_zon);
         try out_dir.writeFile(io, .{ .sub_path = "unites.zon", .data = unites_zon });
 
-        var scenes_map = try battle_trial_graphics.buildPartyUniteScenes(
+        var scenes_map = try battle_trial_graphics.buildPartyUniteScenesForLayout(
             arena,
             main.body,
             char_out.templates.templates,
             &files,
             unites_pkt.unites,
             &actor_atlas,
+            layout,
         );
         for (party_list.items) |*p| {
             if (scenes_map.get(p.id)) |scs| p.unite_scenes = scs;
         }
 
-        unite_graphics = try battle_trial_graphics.buildUniteGraphics(
+        unite_graphics = try battle_trial_graphics.buildUniteGraphicsForLayout(
             arena,
             main.body,
             char_out.templates.templates,
@@ -2051,6 +2151,7 @@ fn compileBattleToDir(
             &files,
             unites_pkt,
             &actor_atlas,
+            layout,
         );
 
         var pose_ptrs: std.ArrayList(*battle_art.PackedPose) = .empty;
@@ -2098,13 +2199,14 @@ fn compileBattleToDir(
                 .anim_indices = spec.anim_indices,
             });
         }
-        const spells_pkt = try battle_spell_assets.buildSpellsPackage(
+        const spells_pkt = try battle_spell_assets.buildSpellsPackageForLayout(
             arena,
             main.body,
             char_out.templates.templates,
             &files,
             &va2_hurt_sources,
             route_disc_hurt_sources.items,
+            layout,
         );
         try out_dir.writeFile(io, .{ .sub_path = "spells.zon", .data = spells_pkt.spells_zon });
         try out_dir.writeFile(io, .{ .sub_path = "spell_effects.png", .data = spells_pkt.spell_effects_png });
@@ -2185,9 +2287,9 @@ fn compileBattleToDir(
     }
 
     // 7. Write trial.zon (full) or trial_core.zon
-    const party_pos = try battle_ground.partyWorldPositions(main.body);
-    const cam = try battle_ground.canonicalCamera(main.body);
-    const sprite_scale = try battle_ground.canonicalSpriteScale(main.body);
+    const party_pos = try battle_ground.partyWorldPositionsForLayout(main.body, layout);
+    const cam = try battle_ground.canonicalCameraForLayout(main.body, layout);
+    const sprite_scale = try battle_ground.canonicalSpriteScaleForLayout(main.body, layout);
     const doc = TrialDocument{
         .schema = "suikoden-battle-trial/46",
         .atlas = "actors.png",

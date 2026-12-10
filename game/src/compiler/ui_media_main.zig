@@ -111,8 +111,9 @@ fn writePortraits(io: std.Io, allocator: std.mem.Allocator, output: []const u8, 
     var root = try cli_paths.createCandidateDir(std.Io.Dir.cwd(), io, output);
     defer root.close(io);
     if (faces_only) {
-        const body = (try catalog.loadMain(io, allocator, image, entries)).body;
-        const names = try characters.readMainCharacterNames(allocator, body);
+        const exe = try ps1.executables(io, allocator, image, entries);
+        defer exe.deinit(allocator);
+        const names = try characters.characterNamesForLayout(allocator, exe.main.body, try ps1.PartyLayout.forRelease(exe.profile.id));
         const faces = try portraits.compileFace(io, allocator, image, entries, names);
         try root.createDir(io, "faces", .default_dir);
         var rows: [108]struct {

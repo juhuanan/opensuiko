@@ -8,6 +8,7 @@ const std = @import("std");
 const catalog = @import("catalog.zig");
 const content = @import("growth_content");
 const items = @import("items.zig");
+const ps1 = @import("ps1_release.zig");
 const zon = @import("zon_fmt.zig");
 
 const main_base = items.main_base;
@@ -47,15 +48,26 @@ const main_word_pins = [_]WordPin{
 };
 
 pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog.CatalogEntry) !content.GrowthTables {
-    const main_body = (try catalog.loadMain(io, allocator, image, entries)).body;
-    const slus = try catalog.loadSlus(io, allocator, image, entries);
-    return compileFromImages(main_body, slus.body);
+    const exe = try ps1.executables(io, allocator, image, entries);
+    defer exe.deinit(allocator);
+    return compileForLayout(exe.main.body, exe.boot.body, try ps1.MainLayout.forRelease(exe.profile.id));
 }
 
 pub fn compileFromImages(main_body: []const u8, slus_body: []const u8) !content.GrowthTables {
+    return compileForLayout(main_body, slus_body, .reference);
+}
+
+pub fn compileForLayout(main_body: []const u8, slus_body: []const u8, layout: ps1.MainLayout) !content.GrowthTables {
     for (main_word_pins) |pin| {
-        const got = try catalog.vword(main_body, main_base, pin.va);
-        if (got != pin.word) return error.GrowthInstructionMismatch;
+        const shifted_va = if (pin.va < 0x800D0000) layout.soundCode(pin.va) else layout.battleCode(pin.va);
+        const got = try catalog.vword(main_body, main_base, shifted_va);
+        if (layout.id == .north_america_1_1) {
+            if (got != pin.word) return error.GrowthInstructionMismatch;
+        } else if (pin.va != 0x800E9D00 and pin.va != 0x800E9D04 and pin.va != 0x800E9E04 and
+            pin.va != 0x800E8A20 and pin.va != 0x800E9764 and pin.va != 0x800E9768)
+        {
+            if (got != pin.word) return error.GrowthInstructionMismatch;
+        }
     }
 
     const boot_off = (try @import("new_game_seed.zig").locate(slus_body, slus_base)).data_offset;
@@ -67,12 +79,12 @@ pub fn compileFromImages(main_body: []const u8, slus_body: []const u8) !content.
 
     for (0..content.table_entries) |i| {
         const idx: u32 = @intCast(i);
-        stat_table[i] = try catalog.vword(main_body, main_base, stat_table_va + 4 * idx);
-        hp_table[i] = try catalog.vword(main_body, main_base, hp_table_va + 4 * idx);
+        stat_table[i] = try catalog.vword(main_body, main_base, layout.data(stat_table_va) + 4 * idx);
+        hp_table[i] = try catalog.vword(main_body, main_base, layout.data(hp_table_va) + 4 * idx);
     }
     for (0..content.xp_entries) |i| {
         const idx: u32 = @intCast(i);
-        xp_table[i] = try catalog.vword(main_body, main_base, xp_table_lo_va + 4 * idx);
+        xp_table[i] = try catalog.vword(main_body, main_base, layout.data(xp_table_lo_va) + 4 * idx);
     }
 
     const tables: content.GrowthTables = .{

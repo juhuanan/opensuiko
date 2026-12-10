@@ -329,7 +329,7 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
     }
 
     const anchor: assets.Anchor = if (per_party) .world else .target;
-    const world_orig: ?[3]i32 = if (per_party) .{ fx.signedWord(image.body, 0x8016B80C), fx.signedWord(image.body, 0x8016B810), 0 } else null;
+    const world_orig: ?[3]i32 = if (per_party) .{ fx.signedWord(image, 0x8016B80C), fx.signedWord(image, 0x8016B810), 0 } else null;
     const fan_stop: u16 = if (fan_off) |fo| @intCast(facts.phases[fo].start.? + facts.phases[fo].updates.?) else @intCast(end_u);
     const fan_start: u16 = if (per_party) 1 else @intCast(facts.phases[band_on].start.? + 1);
     const band_start: u16 = @intCast(facts.phases[band_on].start.? + 1);
@@ -427,7 +427,7 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
                 .random_size = .{ .draw = @intCast(3 * i), .modulus = @intCast(orb_p.size_mod), .bias = orb_p.size_bias },
             });
         }
-        react = try reactions.supportReaction(arena, image.body, @intCast(vis_u + 1), duration);
+        react = try reactions.supportReaction(arena, image, @intCast(vis_u + 1), duration);
     } else {
         for (parts_list.items) |row| {
             var tr = try arena.alloc(assets.CompactSample, duration);
@@ -462,7 +462,7 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         var ru: usize = impact;
         const per_u: usize = @intCast(period);
         while (ru < imp_end_u) : (ru += per_u) try restarts.append(arena, ru);
-        react = try reactions.supportRestarts(arena, image.body, impact, duration, restarts.items);
+        react = try reactions.supportRestarts(arena, image, impact, duration, restarts.items);
     }
 
     return .{
@@ -474,7 +474,7 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
         .center_after_reaction = false,
         .tracks = try tracks.toOwnedSlice(arena),
         .objects = try bindings.toOwnedSlice(arena),
-        .cameras = try fx.sourceCameras(arena, image.body, facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, facts, &.{}),
         .meshes = meshes,
         .wash = wash,
         .wash_blend = if (wash_call.event.call.args[0].int_lit == 1) .additive else .subtractive,

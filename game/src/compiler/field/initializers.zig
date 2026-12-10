@@ -362,7 +362,7 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
         raw.len >= 6 and std.mem.startsWith(u8, raw, &.{ 0x30, 0x11, 0x80 }) and raw[3] <= 3 and
         std.mem.eql(u8, raw[4..6], &.{ 0x31, 0xFD }))
     {
-        const transition = catalog_reader.vword(main_body, items.main_base, 0x80171B98 + 4 * @as(u32, raw[3])) catch return null;
+        const transition = common_mod.mainWord(main_body, 0x80171B98 + 4 * @as(u32, raw[3])) catch return null;
         if (transition > 3) return null;
         var result: InitEffects = .{ .presentation = true };
         try result.effects.append(allocator, .{ .hero_facing = @intCast(transition) });
@@ -381,8 +381,7 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
     }
     if (g >= guard.len) return null;
     if (std.mem.startsWith(u8, raw, &.{ 0x30, 0x42, 0x11, 0x31, 0xFD })) {
-        const dispatch = try catalog_reader.vword(main_body, items.main_base, 0x800C1B04);
-        if (dispatch != 0x80141AF8 or !callbackWords(main_body, 0x80141AF8 - items.main_base, &.{
+        if (!common_mod.mainDispatchWords(main_body, 0x800C1B04, 0x80141AF8, &.{
             0x3C038018, 0x8C63DB24, 0, 0x906201B6, 0, 0x34420002, 0x08050713, 0xA06201B6,
         })) return null;
         var result: InitEffects = .{};
@@ -423,8 +422,7 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
         const row = region.readFieldInstruction(data, entity.stream_offsets[2].? + cursor, .compile) catch return null;
         const args = row.row.operands;
         if (row.row.op == 0x42 and (args[0] == 0 or args[0] == 0x18)) {
-            const dispatch = try catalog_reader.vword(main_body, items.main_base, 0x800C1AC0 + 4 * @as(u32, args[0]));
-            if (dispatch != @as(u32, if (args[0] == 0) 0x8014184C else 0x80141BC8)) return null;
+            if (!common_mod.mainTableDispatch(main_body, 0x800C1AC0 + 4 * @as(u32, args[0]), if (args[0] == 0) 0x8014184C else 0x80141BC8)) return null;
             try result.effects.append(allocator, .{ .world_mode = args[0] });
             cursor += 1 + args.len;
             continue;
@@ -474,7 +472,7 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
             continue;
         }
         if (op == 0x11 and raw[cursor + 1] == 0x80 and raw[cursor + 2] <= 3) {
-            const frame = catalog_reader.vword(main_body, items.main_base, 0x80171B98 + 4 * @as(u32, raw[cursor + 2])) catch return null;
+            const frame = common_mod.mainWord(main_body, 0x80171B98 + 4 * @as(u32, raw[cursor + 2])) catch return null;
             if (frame > 3) return null;
             try result.effects.append(allocator, .{ .hero_facing = @intCast(frame) });
             result.presentation = true;
@@ -487,7 +485,7 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
             if (!result.positioned.isSet(i)) return null;
             if (op == 0x11) {
                 if (raw[cursor + 2] > 3) return null;
-                const frame = catalog_reader.vword(main_body, items.main_base, 0x80171B98 + 4 * @as(u32, raw[cursor + 2])) catch return null;
+                const frame = common_mod.mainWord(main_body, 0x80171B98 + 4 * @as(u32, raw[cursor + 2])) catch return null;
                 if (frame > 3) return null;
                 try result.effects.append(allocator, .{ .actor_facing = .{ .entity = @intCast(i), .transition = @intCast(frame) } });
                 cursor += 3;
@@ -548,7 +546,7 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
         {
             const facing_actor = initializerActor(entities, 15) orelse return null;
             if (!initializerGuardCovers(sourceTail(data, entities[facing_actor].stream_offsets[0]), guard[0..g])) return null;
-            const frame = try catalog_reader.vword(main_body, items.main_base, 0x80171B98 + 12);
+            const frame = try common_mod.mainWord(main_body, 0x80171B98 + 12);
             if (frame > 3) return null;
             try result.effects.append(allocator, .{ .actor_facing = .{ .entity = @intCast(facing_actor), .transition = @intCast(frame) } });
             cursor += 3;
@@ -558,7 +556,7 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
             if (conditional and !siege_conditional) return null;
             const direction = raw[cursor + 2];
             if (direction > 3) return null;
-            const frame = catalog_reader.vword(main_body, items.main_base, 0x80171B98 + 4 * @as(u32, direction)) catch return null;
+            const frame = common_mod.mainWord(main_body, 0x80171B98 + 4 * @as(u32, direction)) catch return null;
             if (frame > 3) return null;
             try result.effects.append(allocator, .{ .actor_facing = .{ .entity = @intCast(actor_index), .transition = @intCast(frame), .if_constructed = conditional } });
             cursor += 3;
@@ -567,7 +565,7 @@ pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u
             for ([_]u8{ 3, 4 }, [_]u8{ 1, 3 }) |slot, direction| {
                 const facing_actor = initializerActor(entities, slot) orelse return null;
                 if (!result.positioned.isSet(facing_actor)) return null;
-                const frame = try catalog_reader.vword(main_body, items.main_base, 0x80171B98 + 4 * @as(u32, direction));
+                const frame = try common_mod.mainWord(main_body, 0x80171B98 + 4 * @as(u32, direction));
                 if (frame > 3) return null;
                 try result.effects.append(allocator, .{ .actor_facing = .{
                     .entity = @intCast(facing_actor),

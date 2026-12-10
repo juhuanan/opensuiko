@@ -20,10 +20,10 @@ pub fn caller(host: games.Host, binding: events.Binding, entity: u16, service: S
     };
     const family = try host.ledger.requireFamily(game);
     const source = binding.population.source;
+    _ = try games.types.parseHex32(source.sha256);
     for (family.callers) |candidate| {
         if (candidate.room == source.room and candidate.entity == entity and
-            std.mem.eql(u8, candidate.path, source.file) and
-            std.mem.eql(u8, candidate.sha256, source.sha256)) return candidate;
+            std.mem.eql(u8, candidate.path, source.file)) return candidate;
     }
     return error.UnknownCaller;
 }

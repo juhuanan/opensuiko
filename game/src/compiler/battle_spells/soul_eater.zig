@@ -98,7 +98,7 @@ pub fn deadlyProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sce
         bheights[u] = -300 + 5 * @as(i32, @min(@max(ui - 176, 0), 60));
         p_shapes[u] = .{ .radius = 100, .top_radius = 100, .base_height = -5, .height = 0, .inner = .{ tint, tint, tint }, .outer = .{ 0, 0, 0 } };
         geoms[u] = if (u >= 97 and u < 306) blk: {
-            const g = try fx.ringVertices(arena, image.body, 48, .{ 100, 130, 160 }, root, .{ 0, 0, 0 }, .{ 0, 0, 0 }, 0);
+            const g = try fx.ringVertices(arena, image, 48, .{ 100, 130, 160 }, root, .{ 0, 0, 0 }, .{ 0, 0, 0 }, 0);
             break :blk try fx.flattenRingWarp(arena, g, 48);
         } else null;
     }
@@ -121,7 +121,7 @@ pub fn deadlyProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sce
 
     const objs = try arena.alloc(assets.SceneObject, 1);
     objs[0] = .{ .anchor = .caster, .track = 0 };
-    const raw_react = try reactions.reactionTrack(arena, image.body, 0x8016F1CC);
+    const raw_react = try reactions.reactionTrack(arena, image, 0x8016F1CC);
     const warps = try arena.alloc(assets.BackgroundWarp, 1);
     warps[0] = .{ .anchor = .target, .depth = 380, .samples = geoms, .faces = try fx.warpFaces(arena, 48) };
 
@@ -134,7 +134,7 @@ pub fn deadlyProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sce
         .tracks = tracks,
         .objects = objs,
         .meshes = meshes,
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{306}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{306}),
         .wash = wash,
         .wash_blend = .additive,
         .reaction = raw_react.at(246),
@@ -187,7 +187,7 @@ pub fn shadowProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sce
         main_tr[u] = .{ .scale = .{ sc, sc, sc }, .visible = mvis };
         sub_tr[u] = .{ .visible = (u >= 97 and u < 128), .angles = .{ 0, 0, @as(i32, 96) * @as(i32, @min(@max(ui - 96, 0), 31)) } };
         geoms[u] = if (mvis) blk: {
-            const g = try fx.ringVertices(arena, image.body, 36, .{ 200, 230, 260 }, sc, origin, .{ 0, 0, 0 }, 0);
+            const g = try fx.ringVertices(arena, image, 36, .{ 200, 230, 260 }, sc, origin, .{ 0, 0, 0 }, 0);
             break :blk try fx.flattenRingWarp(arena, g, 36);
         } else null;
     }
@@ -197,7 +197,7 @@ pub fn shadowProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sce
     tracks[1] = main_tr;
     tracks[2] = sub_tr;
 
-    const bands = try fx.hemisphere(arena, image.body, 200, 6);
+    const bands = try fx.hemisphere(arena, image, 200, 6);
     var meshes = try arena.alloc(assets.SceneMesh, 8);
     for (bands, 0..) |b, i| {
         const ss = try arena.alloc(assets.ColumnShape, len);
@@ -217,7 +217,7 @@ pub fn shadowProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sce
     meshes[6] = .{ .kind = .column, .anchor = .world, .origin = origin, .track = 2, .start = 97, .stop = 128, .radius = 800, .segments = 10, .segment_gap = 330, .animated_angles = true, .inner = .{ 80, 80, 80 }, .outer = .{ 32, 32, 32 }, .shape_samples = sub_ss, .blend = .subtractive, .depth = 1 };
     meshes[7] = .{ .kind = .fan, .anchor = .world, .origin = origin, .track = 1, .start = 97, .stop = 250, .radius = 205, .segments = 36, .angles = .{ 0, 0, 1024 }, .inner = .{ 0, 0, 0 }, .outer = .{ 127, 127, 127 }, .depth = 380, .blend = .subtractive };
 
-    const base_r = try reactions.reactionTrack(arena, image.body, 0x8016F1CC);
+    const base_r = try reactions.reactionTrack(arena, image, 0x8016F1CC);
     const d_offs = try arena.alloc([2]i16, base_r.offsets.len * 2);
     @memcpy(d_offs[0..base_r.offsets.len], base_r.offsets);
     @memcpy(d_offs[base_r.offsets.len..], base_r.offsets);
@@ -245,7 +245,7 @@ pub fn shadowProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sce
         .tracks = tracks,
         .objects = objs,
         .meshes = meshes,
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{250}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{250}),
         .wash = wash,
         .wash_blend = .additive,
         .screen_washes = sws,
@@ -317,7 +317,7 @@ pub fn hellProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scene
         t1[u] = .{ .scale = .{ sc, sc, sc } };
         t2[u] = .{ .visible = u >= 97 and u < 146, .angles = .{ 0, 0, sub_angle } };
         geoms[u] = if (u >= 97 and u < 436) blk: {
-            const g = try fx.ringVertices(arena, image.body, 36, radii, sc, origin, .{ 0, 0, 0 }, twist);
+            const g = try fx.ringVertices(arena, image, 36, radii, sc, origin, .{ 0, 0, 0 }, twist);
             break :blk try fx.flattenRingWarp(arena, g, 36);
         } else null;
         flash[u] = if (u < 377 or u == 497) null else blk: {
@@ -326,7 +326,7 @@ pub fn hellProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scene
         };
     }
 
-    const bands = try fx.hemisphere(arena, image.body, 180, 6);
+    const bands = try fx.hemisphere(arena, image, 180, 6);
     var col_len: usize = 0;
     for (bands) |b| col_len += @intCast(@max(1, @divFloor((b.upper[1] - b.lower[1]) + 1, 2)));
     const CollapseState = struct { en: bool, first: usize, shapes: [6]assets.ColumnShape };
@@ -441,7 +441,7 @@ pub fn hellProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Scene
         .tracks = try tracks.toOwnedSlice(arena),
         .objects = objs,
         .meshes = try meshes.toOwnedSlice(arena),
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .wash = wash,
         .wash_blend = .additive,
         .screen_washes = sws,
@@ -510,7 +510,7 @@ pub fn judgmentProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.S
                 continue;
             }
             const ui: i32 = @intCast(u);
-            const z = if (u < 225) -160 * 4096 + @as(i32, 6400) * @as(i32, @min(@max(ui - 160, 0), 64)) else -60 * 4096 + 50 * fx.effectSine(image.body, 32 * (ui - 224));
+            const z = if (u < 225) -160 * 4096 + @as(i32, 6400) * @as(i32, @min(@max(ui - 160, 0), 64)) else -60 * 4096 + 50 * fx.effectSine(image, 32 * (ui - 224));
             const color: u16 = @intCast(((@as(i32, 8128) * @as(i32, @min(@max(ui - 160, 0), 64))) >> 12) & 255);
             t[u] = .{
                 .piece = p,
@@ -549,7 +549,7 @@ pub fn judgmentProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.S
                 const ui: i32 = @intCast(u);
                 t[u] = .{
                     .piece = p1,
-                    .position = .{ 110 * 4096, 0, -80 * 4096 + 50 * fx.effectSine(image.body, 32 * @max(0, ui - 224)) },
+                    .position = .{ 110 * 4096, 0, -80 * 4096 + 50 * fx.effectSine(image, 32 * @max(0, ui - 224)) },
                     .scale = .{ scales[u], scales[u], 4096 },
                     .angles = .{ 0, 0, 1024 * (ii + 1) },
                     .size = @min(4096, 1 + 256 * @max(0, ui - 224)),
@@ -631,7 +631,7 @@ pub fn judgmentProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.S
     });
 
     const j_restarts = [_]usize{ 303, 318, 333, 348, 363, 378, 393 };
-    const react = try reactions.buildRestartedReaction(arena, image.body, 0x8016F1CC, 303, &j_restarts, .{});
+    const react = try reactions.buildRestartedReaction(arena, image, 0x8016F1CC, 303, &j_restarts, .{});
 
     const wash = try arena.alloc([3]u16, duration);
     for (0..duration) |u| {
@@ -683,7 +683,7 @@ pub fn judgmentProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.S
         .center_after_reaction = false,
         .tracks = try tracks.toOwnedSlice(arena),
         .objects = try bindings.toOwnedSlice(arena),
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{444}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{444}),
         .meshes = try meshes.toOwnedSlice(arena),
         .wash = wash,
         .wash_blend = .subtractive,

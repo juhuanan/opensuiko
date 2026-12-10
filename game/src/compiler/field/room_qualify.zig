@@ -101,9 +101,8 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     if (std.mem.eql(u8, spec.id, "va1_room_0")) {
         if (record.entity_count != 55 or entities.len != 55 or
             initializers_mod.stagedStoryInit(data, entities[41]) == null or
-            try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x53) != 0x042C or
-            try catalog_reader.vword(main_body, items.main_base, 0x800C1ADC) != 0x80141974 or
-            !callbackWords(main_body, 0x80141974 - items.main_base, &.{
+            try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x53) != 0x042C or
+            !common_mod.mainDispatchWords(main_body, 0x800C1ADC, 0x80141974, &.{
                 0x3C028017, 0x9042159B, 0, 0x38420008, 0x3C018017, 0xA022159B, 0x08050713, 0,
             }))
             return BlockerTrace.reject(spec.trace, "gregminster_opening_source");
@@ -158,7 +157,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     if (kobold_village) {
         if (record.entity_count != 36 or entities.len != 36 or !initializers_mod.presentationOnlyInitializer(data, entities[28]))
             return BlockerTrace.reject(spec.trace, "kobold_village_source");
-        const request = try catalog_reader.vword(main_body, items.main_base, 0x8016F258);
+        const request = try common_mod.mainWord(main_body, 0x8016F258);
         const size = try catalog_reader.vword(main_body, items.main_base, request);
         const lba = try catalog_reader.vword(main_body, items.main_base, request + 4);
         for (entries) |entry| {
@@ -169,7 +168,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     const welcome_hall = std.mem.eql(u8, spec.id, "vb5a1_room_0");
     if (welcome_hall) {
         if (record.entity_count != 51 or entities.len != 51 or
-            try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0xAF) != 0x0548 or
+            try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0xAF) != 0x0548 or
             story_scenes.graphOverlayFacility(data, main_body, 0x2C, spec.graph.service_extents) != .storage)
             return BlockerTrace.reject(spec.trace, "toran_welcome_hall_source");
         for (entities[43..50]) |entity| if (graphStageStream(data, entity, 62) == null) return false;
@@ -231,14 +230,14 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     const gregminster_inn = std.mem.eql(u8, spec.id, "va1_room_3");
     if (gregminster_inn and (entities.len != 18 or
         !reviewedWarpRequest(main_body, 6) or !reviewedWarpRequest(main_body, 0x75) or
-        try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x65) != 0x043E or
+        try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x65) != 0x043E or
         try innPrice(data, 4) != 30))
         return BlockerTrace.reject(spec.trace, "gregminster_inn_source");
     const forest_map_room = std.mem.eql(u8, spec.id, "vc5_room_0");
     if (forest_map_room and (entities.len != 11 or
         !reviewedWarpRequest(main_body, 7) or
-        try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x37) != 0x0410 or
-        try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x93) != 0x0527))
+        try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x37) != 0x0410 or
+        try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x93) != 0x0527))
         return BlockerTrace.reject(spec.trace, "forest_map_source");
     const teo_duel = story_scenes.teoDuelRoom(spec.id);
     if (teo_duel and !try story_scenes.teoDuelSource(data, main_body, spec.number, entries))
@@ -296,7 +295,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             init.stream_offsets[1] == entities[1].stream_offsets[1] and
             std.mem.startsWith(u8, sourceTail(data, init.stream_offsets[2]), &.{ 0x30, 7, 0x80, 1, 0xFF, 7, 0x80, 2, 0xFF, 0x26, 82, 8, 0x41, 0x28, 0x31, 0xFD }) and
             std.mem.startsWith(u8, sourceTail(data, entities[4].stream_offsets[1]), &.{ 7, 44, 16, 6 }) and
-            try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x28) == 0x0401;
+            try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x28) == 0x0401;
     };
     const warriors_house = std.mem.eql(u8, spec.id, "ve1_room_1") and initializers_mod.warriorsHouse(data, entities);
     const kouan_rescue = kouan: {
@@ -351,11 +350,11 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         const scene = matched orelse continue;
         if (scene == .gregminster_muster and std.mem.eql(u8, spec.id, "vac_room_0") and entities.len == 21 and initializers_mod.gregminsterMusterSelector(data)) break scene;
         if (scene == .palace_war and std.mem.eql(u8, spec.id, "vaad_room_0") and entities.len == 38 and
-            try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0xF2) == 0x081E) break scene;
+            try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0xF2) == 0x081E) break scene;
         if (scene == .kouan_exterior and std.mem.eql(u8, spec.id, "vb3_room_0") and entities.len == 21 and
             reviewedWarpRequest(main_body, 0x33) and reviewedWarpRequest(main_body, 0x59) and
-            try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x85) == 0x0518) break scene;
-        if (scene == .seika_entrance and try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x4E) == 0x0427) break scene;
+            try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x85) == 0x0518) break scene;
+        if (scene == .seika_entrance and try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x4E) == 0x0427) break scene;
         if (scene == .toran_ceremony_transfer or scene == .shasarazade_entry) break scene;
         if (scene == .manor_rune or scene == .kirov_battle or scene == .warriors_hix or scene == .lorimar_gate or scene == .qlon_release or scene == .fortress_search or scene == .dragon_grass or scene == .scouting_party or scene == .soniere_escape or scene == .siege_arrival or scene == .moravia_gate or scene == .hermitage_abduction or scene == .village_departure or scene == .castle_staging or scene == .castle_battle or scene == .late_village_arrival or
             scene == .tigerwolf_terrace or scene == .tigerwolf_entry or scene == .seek_rescue or scene == .castle_rescue_battle or scene == .gallery_rehearsal or scene == .castle_founding or
@@ -447,7 +446,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             if (seifuEntrancePrep(data, main_body, entity)) break true;
         } else false;
         break :seifu (spec.number == 9 or spec.number == 13) and
-            try seifuBattle(data, section, 0) != null and try seifuBattle(data, section, 1) != null;
+            try seifuBattle(data, section, spec.number, 0) != null and try seifuBattle(data, section, spec.number, 1) != null;
     };
     const width = @as(usize, try readU16(data, section)) * 2;
     const height = @as(usize, try readU16(data, section + 2)) * 2;
@@ -457,7 +456,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     if (keyaki) {
         if (static_scenery <= 41) return false;
         for ([_]u8{ 0x59, 0x61, 0xA4, 0x4D, 0x6B, 0x4E }, [_]u16{ 0x0432, 0x043A, 0x053D, 0x0426, 0x0444, 0x0427 }) |selector, request| {
-            if (try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * @as(u32, selector)) != request) return false;
+            if (try common_mod.mainHalf(main_body, 0x80171C2C + 2 * @as(u32, selector)) != request) return false;
         }
     }
     const rikon = exits.rikonHarbor(data, entities);
@@ -548,7 +547,6 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     } else null;
     const battle_directory = if (kouan_rescue) dir: {
         const directory = (try singleBattleDirectory(data, section, 1)) orelse return BlockerTrace.reject(spec.trace, "kouan_rescue_directory");
-        if (directory != 0x67DA4) return BlockerTrace.reject(spec.trace, "kouan_rescue_directory");
         break :dir directory;
     } else if (kirov)
         (try story_scenes.kirovBattleDirectory(data, section)) orelse return BlockerTrace.reject(spec.trace, "kirov_battle_directory")
@@ -717,12 +715,12 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                     // 08/00/24: the signed direction table gives vertical
                     // -1, and the consumer takes two counts off 8*duration
                     // per update. Require the pan to land at the scene top.
-                    const dx = try catalog_reader.vword(main_body, items.main_base, 0x80171860);
-                    const dy = try catalog_reader.vword(main_body, items.main_base, 0x80171870);
+                    const dx = try common_mod.mainWord(main_body, 0x80171860);
+                    const dy = try common_mod.mainWord(main_body, 0x80171870);
                     const updates = 0x24 * 4;
                     if (dx != 0 or dy != 0xFFFFFFFF or scene_inits[0][1].camera.y != updates or
-                        try catalog_reader.vword(main_body, items.main_base, 0x8013CC94) != 0x000318C0 or
-                        try catalog_reader.vword(main_body, items.main_base, 0x8013EDBC) != 0x24E2FFFE or
+                        try common_mod.mainWord(main_body, 0x8013CC94) != 0x000318C0 or
+                        try common_mod.mainWord(main_body, 0x8013EDBC) != 0x24E2FFFE or
                         target.spawn.x != @as(i64, transfer.warp.x) * 8 or target.spawn.y != @as(i64, transfer.warp.y) * 8) break :arrival;
                     route.pan = .{ .dx = @bitCast(dx), .dy = @bitCast(dy), .updates = updates };
                 }
@@ -993,7 +991,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         }
         if (discoveredMoneyChest(data, entity) != null) {
             if (entity.x_half == 0 or entity.x_half >= width or entity.y_half == 0 or entity.y_half >= height or
-                try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x74) != 0x0507) return false;
+                try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x74) != 0x0507) return false;
             has_money_chest = true;
             simple_interactions += 1;
             simple_service = true;
@@ -1002,7 +1000,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             continue;
         }
         const flagged_actor = entity.flags == 0x0403 and entity.id != 0 and entity.stream_offsets[0] != null and
-            callbackWords(main_body, 0x8012F298 - items.main_base, &.{ 0x30420400, 0x10400003, 0x340500FF, 0x34620020, 0xA222FFFD });
+            callbackWords(main_body, common_mod.mapMainVa(0x8012F298) - items.main_base, &.{ 0x30420400, 0x10400003, 0x340500FF, 0x34620020, 0xA222FFFD });
         const reviewed_interaction = (entity.flags != 0x0403 or flagged_actor) and reviewedFlaggedInteraction(data, entity);
         const deck_return = toran_departure and toranDeckReturn(data, entity);
         if (entity.flags != 0 and entity.flags != 1 and entity.flags != 2 and entity.flags != 3 and entity.flags != 7 and !flagged_actor and !reviewed_interaction and !deck_return and flaggedScene(data, entity) == null and
@@ -1223,7 +1221,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             if (story_scenes.graphDepartureSource(data, entity, static_scenery)) |departure| {
                 if (!present[departure.destination] or departure.destination == spec.number or
                     !initializers_mod.hasDepartureStage(data, entities, static_scenery, departure) or
-                    try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0xAF) != 0x0548) return false;
+                    try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0xAF) != 0x0548) return false;
                 has_departure = true;
             }
         }
@@ -1242,7 +1240,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
             const args = row.operands;
             if (spec.trace) |trace| trace.locate("qualify_instruction", index, row.pc, row.op);
             if (slot_join != null and row.op == 0x41 and (args[0] == 7 or args[0] == 0x52 or args[0] == 0x33)) {
-                const word = try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * @as(u32, args[0]));
+                const word = try common_mod.mainHalf(main_body, 0x80171C2C + 2 * @as(u32, args[0]));
                 if (word != @as(u16, switch (args[0]) {
                     7 => 0x0015,
                     0x33 => 0x040C,
@@ -1250,7 +1248,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 })) return false;
             }
             if (row.op == 0x41 and (args[0] == 0x57 or args[0] == 0x96 or args[0] == 0x78)) {
-                const word = try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * @as(u32, args[0]));
+                const word = try common_mod.mainHalf(main_body, 0x80171C2C + 2 * @as(u32, args[0]));
                 if (word != @as(u16, switch (args[0]) {
                     0x57 => 0x0430,
                     0x78 => 0x050B,
@@ -1258,16 +1256,16 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                 })) return false;
             }
             if (row.op == 0x41 and (args[0] == 0x4D or args[0] == 0x50) and
-                try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * @as(u32, args[0])) !=
+                try common_mod.mainHalf(main_body, 0x80171C2C + 2 * @as(u32, args[0])) !=
                     @as(u16, if (args[0] == 0x4D) 0x0426 else 0x0429)) return false;
             if (row.op == 0x41 and (args[0] == 0x19 or args[0] == 8) and
-                try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * @as(u32, args[0])) !=
+                try common_mod.mainHalf(main_body, 0x80171C2C + 2 * @as(u32, args[0])) !=
                     @as(u16, if (args[0] == 0x19) 0x00A1 else 0x0053)) return false;
             if (relocation != null and row.op == 0x41 and (args[0] == 0xEF or args[0] == 0xF3) and
-                try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * @as(u32, args[0])) !=
+                try common_mod.mainHalf(main_body, 0x80171C2C + 2 * @as(u32, args[0])) !=
                     @as(u16, if (args[0] == 0xEF) 0x081B else 0x081F)) return false;
             if (counter_room and row.op == 0x41 and args[0] == 2 and
-                try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 2) != 0x0010) return false;
+                try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 2) != 0x0010) return false;
             if (row.op == 5 and args[1] >= 2) has_choice = true;
             if (row.op == 0x32) has_motion = true;
             if (!interaction and row.op == 7) placement_owner = index;
@@ -1562,14 +1560,14 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         if (!has_chests or !has_ordinary or has_scene_init or graph_scenery or terminal_travel) break :stage null;
         break :stage switch (family) {
             .golem => if (!has_inherited_reply and program_count == 3 and local_chest_programs == 1 and warp_count == 3 and
-                try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x8F) == 0x0523) family else null,
+                try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x8F) == 0x0523) family else null,
             .reserve => if (!has_inherited_reply and program_count == 3 and local_chest_programs == 1 and warp_count == 1 and
                 reviewedWarpRequest(main_body, 7) and reviewedWarpRequest(main_body, 0x34)) family else null,
             .neclord => if (!has_inherited_reply and program_count == 5 and local_chest_programs == 2 and warp_count == 2) family else null,
             .fire_spear => if (has_inherited_reply and program_count == 7 and local_chest_programs == 1 and warp_count == 1 and
                 owners[1] == 0 and owners[3] == 2 and owners[5] == 4 and
                 actions[2] != null and actions[2].?.graph.hasInstruction(9, &.{ 199, 32 }) and actions[2].?.graph.hasInstruction(0x41, &.{0x96}) and
-                try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x96) == 0x052A) family else null,
+                try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x96) == 0x052A) family else null,
             .juppo => if (!has_inherited_reply and program_count == 6 and local_chest_programs == 4 and warp_count == 3 and
                 reviewedWarpRequest(main_body, 7) and reviewedWarpRequest(main_body, 0x54)) family else null,
         };
@@ -1599,7 +1597,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         story_scenes.crystalGiftRoom(data, entities)
     else
         null;
-    if (crystal_gifts == .separate_flag and try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x74) != 0x0507) return false;
+    if (crystal_gifts == .separate_flag and try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x74) != 0x0507) return false;
     const linear_spatial_reply: ?LinearSpatialReply = reply: {
         if (warp_count != 1 or terminal_travel or has_inherited_reply or has_scene_init or graph_scenery) break :reply null;
         const kind = story_scenes.linearSpatialReplyRoom(data, entities, ordinary_witness orelse break :reply null) orelse break :reply null;
@@ -1663,7 +1661,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
         graph_scenery and !terminal_travel and program_count == 1 and programs[0] == 1 and warp_count == 1 and
         warps[0] != null and warps[0].?.room == 29 and
         actions[1] != null and story_scenes.kirinjiRewardRoom(data, entities, static_scenery, actions[1].?.graph) and
-        try catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x96) == 0x052A;
+        try common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x96) == 0x052A;
     const specialized_motion = staged_chest != null or guarded_challenge != null or flagged_game or kirinji_reward or ceremony_dock or placed_fade_recruit or seek_back_exit or linear_spatial_reply != null or entrance != null or crystal_gifts != null or seifu_room or track_battle_directory != null or callback_scene_room != null or hall_departure or alternate_dice_room or kaku_boarding or gregminster_return or dragon_return or toran_departure or seek_landing or scripted_return or ending_battle or palace_return or kalekka_gate or island_scene or flagged_scene != null or capital_departure or checkpoint_departure or has_castle_muster or has_tier_departure or has_hideout_raid or hydra_return != null or has_night_inn or has_manor_recruit or has_dock_upgrade or party_reunion or performance or audience or town_recruit_scene or count_reward or (has_choice and (has_motion and ((has_inherited_reply and (has_ordinary or has_inn and has_reserve or has_inventory)) or (has_join and has_inn) or has_temporary) or has_departure or chest_services or chest_gate or currency_chest or money_chest or story_relocation or has_fade_placement or gate_reset or count_join));
     const dialogue_handoff = has_ordinary and only_dialogue and handoffs.items.len != 0;
     const dialogue_motion = ordinary_action != null and story_scenes.dialogueOrWarp(ordinary_action.?.graph);

@@ -12,6 +12,7 @@ const wind = @import("battle_spells/wind.zig");
 const soul_eater = @import("battle_spells/soul_eater.zig");
 const fire = @import("battle_spells/fire.zig");
 const sound_and_charm = @import("battle_spells/sound_and_charm.zig");
+const ps1 = @import("ps1_release.zig");
 
 fn recognize(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const preferred: ?assets.SceneProgram = switch (in.native) {
@@ -34,7 +35,11 @@ fn recognize(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgra
 }
 
 pub fn buildSpellProgram(arena: std.mem.Allocator, main_body: []const u8, in: fx.SpellInput) !?assets.SceneProgram {
-    var analysis = source.SpellSource{ .arena = arena, .image = .{ .body = main_body }, .initializer = in.initializer };
+    return buildSpellProgramForLayout(arena, main_body, in, .reference);
+}
+
+pub fn buildSpellProgramForLayout(arena: std.mem.Allocator, main_body: []const u8, in: fx.SpellInput, layout: ps1.MainLayout) !?assets.SceneProgram {
+    var analysis = source.SpellSource{ .arena = arena, .image = .{ .body = main_body, .layout = layout }, .initializer = in.initializer };
     const spell = &analysis;
     const recognized = try recognize(spell, in);
     // These ID-specific generators take precedence even when a source pattern matched.

@@ -82,11 +82,11 @@ pub fn stormAndShreddingProgram(spell: *source.SpellSource, in: fx.SpellInput) !
     }
 
     const origin: [3]i32 = if (storm)
-        .{ fx.signedWord(image.body, 0x8016B80C), fx.signedWord(image.body, 0x8016B810), -60 }
+        .{ fx.signedWord(image, 0x8016B80C), fx.signedWord(image, 0x8016B810), -60 }
     else
         .{ 0, 0, -60 };
     if (storm) {
-        const delta: i32 = (fx.signedWord(image.body, 0x8016B814) - origin[0]) * 4096;
+        const delta: i32 = (fx.signedWord(image, 0x8016B814) - origin[0]) * 4096;
         const amp0: i32 = @bitCast((((try image.word(0x8010AA3C)) & 0xFFFF) << 16) | ((try image.word(0x8010AA44)) & 0xFFFF));
         const rw0: i32 = @bitCast((((try image.word(0x8010AA4C)) & 0xFFFF) << 16) | ((try image.word(0x8010AA50)) & 0xFFFF));
 
@@ -147,7 +147,7 @@ pub fn stormAndShreddingProgram(spell: *source.SpellSource, in: fx.SpellInput) !
                     for (0..2) |i| if (history[i] != null) {
                         const sgn: i32 = if (i == 0) -1 else 1;
                         history[i] = .{
-                            .pos = .{ 0, sgn * 60 * fx.effectSine(image.body, clock * 128), 30 * fx.effectSine(image.body, clock * 64) },
+                            .pos = .{ 0, sgn * 60 * fx.effectSine(image, clock * 128), 30 * fx.effectSine(image, clock * 64) },
                             .tw = .{ 256 * (clock + 1), 256 * (clock + 1), 0 },
                         };
                     };
@@ -185,12 +185,12 @@ pub fn stormAndShreddingProgram(spell: *source.SpellSource, in: fx.SpellInput) !
         .center_after_reaction = false,
         .tracks = tracks,
         .objects = objs,
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .meshes = meshes,
         .wash = wash,
         .wash_blend = .additive,
         .screen_washes = sws,
-        .reaction = try reactions.windReaction(arena, image.body, if (storm) 171 else 163),
+        .reaction = try reactions.windReaction(arena, image, if (storm) 171 else 163),
     };
 }
 
@@ -298,12 +298,12 @@ pub fn healingTrailProgram(spell: *source.SpellSource, in: fx.SpellInput) !?asse
         .center_after_reaction = false,
         .tracks = tracks,
         .objects = objs,
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .meshes = meshes,
         .wash = wash,
         .wash_blend = .additive,
         .screen_washes = sws,
-        .reaction = try reactions.supportReaction(arena, image.body, 193, duration),
+        .reaction = try reactions.supportReaction(arena, image, 193, duration),
     };
 }
 
@@ -355,8 +355,8 @@ pub fn sleepProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Scene
         const verts = try arena.alloc([4][2]i16, 64);
         for (0..64) |r| {
             const ri: i32 = @intCast(r);
-            const a = (fx.effectSine(image.body, @divFloor((4 * ri + phase) << 12, 200)) * 50) >> 12;
-            const b = (fx.effectSine(image.body, @divFloor((4 * ri + phase + 3) << 12, 200)) * 50) >> 12;
+            const a = (fx.effectSine(image, @divFloor((4 * ri + phase) << 12, 200)) * 50) >> 12;
+            const b = (fx.effectSine(image, @divFloor((4 * ri + phase + 3) << 12, 200)) * 50) >> 12;
             verts[r] = .{
                 .{ @intCast(a - 100), @intCast(ri * 4) },
                 .{ @intCast(a + 420), @intCast(ri * 4) },
@@ -385,7 +385,7 @@ pub fn sleepProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Scene
     @memset(r_act[0..167], true);
     r_act[167] = false;
 
-    const origin = [3]i32{ fx.signedWord(image.body, 0x8016B814), fx.signedWord(image.body, 0x8016B818), 0 };
+    const origin = [3]i32{ fx.signedWord(image, 0x8016B814), fx.signedWord(image, 0x8016B818), 0 };
     var objs = try arena.alloc(assets.SceneObject, 51);
     objs[0] = .{ .anchor = .caster, .track = 0 };
     for (0..50) |i| {
@@ -415,7 +415,7 @@ pub fn sleepProgram(spell: *source.SpellSource, in: fx.SpellInput) !assets.Scene
         .center_after_reaction = false,
         .tracks = tracks,
         .objects = objs,
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{}),
         .meshes = &.{},
         .wash = wash,
         .wash_blend = .additive,
@@ -506,8 +506,8 @@ pub fn shiningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
     }
 
     const restarts = [_]usize{ 161, 197, 233, 269, 305 };
-    const react = try reactions.buildRestartedReaction(arena, image.body, 0x8016F1CC, 161, &restarts, .{ .active_samples = true });
-    const ally = try reactions.supportRestarts(arena, image.body, 161, null, &restarts);
+    const react = try reactions.buildRestartedReaction(arena, image, 0x8016F1CC, 161, &restarts, .{ .active_samples = true });
+    const ally = try reactions.supportRestarts(arena, image, 161, null, &restarts);
 
     var g1_delays: std.ArrayList(usize) = .empty;
     var g3_spawn: std.ArrayList(u16) = .empty;
@@ -531,7 +531,7 @@ pub fn shiningProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.Sc
         .tracks = tracks,
         .objects = try bindings.toOwnedSlice(arena),
         .meshes = meshes,
-        .cameras = try fx.sourceCameras(arena, image.body, res.facts, &.{64}),
+        .cameras = try fx.sourceCameras(arena, image, res.facts, &.{64}),
         .wash = wash,
         .wash_blend = .additive,
         .reaction = react,

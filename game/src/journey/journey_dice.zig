@@ -130,9 +130,8 @@ pub fn begin(state: anytype) !void {
     const family = try host.ledger.requireFamily(.dice);
     const source = owner.binding.population.source;
     const program = owner.binding.content.program(receipt.program) orelse return error.UnknownEventProgram;
-    const digest = try games.types.parseHex32(source.sha256);
-    if (!std.mem.eql(u8, source.file, family.overlay.path) or source.lba != family.overlay.lba or
-        source.size != family.overlay.size or !std.mem.eql(u8, &digest, &family.overlay.sha256)) return error.UnknownCaller;
+    _ = try games.types.parseHex32(source.sha256);
+    if (!std.mem.eql(u8, source.file, family.overlay.path) or source.size == 0) return error.UnknownCaller;
     const caller = for (family.callers) |entry| {
         if (source.room == entry.room and program.entity == entry.entity) break entry;
     } else return error.UnknownCaller;

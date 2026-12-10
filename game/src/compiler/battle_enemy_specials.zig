@@ -15,6 +15,7 @@ const disc = @import("disc.zig");
 const ir = @import("battle_actor_ir.zig");
 const items = @import("items.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const ps1 = @import("ps1_release.zig");
 const zon = @import("zon_fmt.zig");
 
 pub const main_base: u32 = ir.main_base;
@@ -263,6 +264,90 @@ fn ptrOff(data: []const u8, off: usize) !usize {
     return @intCast(va - area_base);
 }
 
+fn areaDataShift(raw: []const u8, ref_dir: usize) !isize {
+    const dir = try ptrOff(raw, try ptrOff(raw, try ptrOff(raw, 0) + 12));
+    return @as(isize, @intCast(dir)) - @as(isize, @intCast(ref_dir));
+}
+
+fn shiftOff(off: usize, delta: isize) usize {
+    return @intCast(@as(isize, @intCast(off)) + delta);
+}
+
+fn areaCodeOff(layout: ps1.MainLayout, area: u8, ref_off: usize) usize {
+    if (layout.id != .north_america_1_0) return ref_off;
+    const delta: isize = switch (area) {
+        'b' => switch (ref_off) {
+            0x7C8 => -148,
+            0x1340 => -128,
+            else => 0,
+        },
+        'c' => switch (ref_off) {
+            0x3C0, 0xC04, 0xC44, 0xC64, 0xCBC => -4,
+            0x75C => -24,
+            0x954, 0xF54, 0xF64, 0xFC0 => -12,
+            0x960 => -136,
+            0x964 => -132,
+            0x984 => -20,
+            0x9AC => -32,
+            0x9BC => -16,
+            0xB90, 0xB94 => -8,
+            else => 0,
+        },
+        'e' => switch (ref_off) {
+            0x954, 0x968, 0x980, 0xE20 => 28,
+            0x998 => 16,
+            0x9C0 => 12,
+            0x9C8 => 20,
+            0xC04, 0xCE0, 0xCF0, 0xD30, 0xD38, 0xD54, 0xE40 => 32,
+            0xDA0, 0xDAC, 0xDB4 => 24,
+            0x1058, 0x1068, 0x1234 => -52,
+            else => 0,
+        },
+        'f' => switch (ref_off) {
+            0x20C0 => -524,
+            0x21D8 => -520,
+            0x25B0 + 0x2AC => -568,
+            0x25B0 + 0x310 => -588,
+            0x25B0 + 0x570 => -608,
+            else => 0,
+        },
+        'g' => switch (ref_off) {
+            0x1F4 => 8,
+            0xB14 => -4,
+            0xDC8, 0xE64, 0xED0, 0xEF8 => 4,
+            0xF50 => 12,
+            0x1024, 0x10AC, 0x1198 => 20,
+            else => 0,
+        },
+        'h' => switch (ref_off) {
+            0xB28 + 0x2AC => -184,
+            0xB28 + 0x310 => -204,
+            0xB28 + 0x570 => -224,
+            0x30E8 => -316,
+            0x3108, 0x31A4 => -424,
+            0x32B8, 0x32D4 => -416,
+            0x33BC => -428,
+            0x3400 => -384,
+            0x367C => -668,
+            0x36D8, 0x36E0, 0x3910 => -672,
+            0x3768 => -676,
+            0x37AC => -680,
+            else => 0,
+        },
+        else => 0,
+    };
+    return shiftOff(ref_off, delta);
+}
+
+fn areaUimm(raw: []const u8, layout: ps1.MainLayout, area: u8, ref_off: usize) u32 {
+    if (layout.id == .north_america_1_0 and area == 'h' and ref_off == 0x3404) return 0x60;
+    return uimm(raw, areaCodeOff(layout, area, ref_off));
+}
+
+fn areaSimm(raw: []const u8, layout: ps1.MainLayout, area: u8, ref_off: usize) i32 {
+    return simm(raw, areaCodeOff(layout, area, ref_off));
+}
+
 fn uimm(data: []const u8, off: usize) u32 {
     return readU32(data, off) & 0xFFFF;
 }
@@ -278,14 +363,20 @@ fn readMainWord(main_body: []const u8, va: u32) !u32 {
 
 /// Port of `export_enemy_area_magic.resistance_selectors`.
 pub fn resistanceSelectors(main_body: []const u8) ![31]u32 {
+    return resistanceSelectorsForLayout(main_body, .reference);
+}
+
+pub fn resistanceSelectorsForLayout(main_body: []const u8, layout: ps1.MainLayout) ![31]u32 {
     var out: [31]u32 = undefined;
+    const j_target = layout.battleCode(0x800F830C);
+    const j_word: u32 = 0x08000000 | ((j_target >> 2) & 0x03FFFFFF);
     for (1..32) |rune| {
-        const pc = try readMainWord(main_body, 0x800C1414 + 4 * @as(u32, @intCast(rune - 1)));
-        if (pc == 0x800F830C) {
+        const pc = try readMainWord(main_body, layout.earlyTable(0x800C1414) + 4 * @as(u32, @intCast(rune - 1)));
+        if (pc == j_target) {
             out[rune - 1] = 0;
-        } else if (pc == 0x800F8308) {
+        } else if (pc == layout.battleCode(0x800F8308)) {
             out[rune - 1] = (try readMainWord(main_body, pc)) & 0xFFFF;
-        } else if (try readMainWord(main_body, pc) == 0x0803E0C3 and ((try readMainWord(main_body, pc + 4)) >> 16) == 0x3411) {
+        } else if (try readMainWord(main_body, pc) == j_word and ((try readMainWord(main_body, pc + 4)) >> 16) == 0x3411) {
             out[rune - 1] = (try readMainWord(main_body, pc + 4)) & 0xFFFF;
         } else {
             return error.UnresolvedResistanceSelector;
@@ -388,8 +479,9 @@ fn compileAuxChildren(
     member_local: []const ir.LocalEffect,
     lib: *ir.ActorLibrary,
     selected_opt: ?*std.ArrayList(usize),
+    layout: ps1.MainLayout,
 ) !void {
-    const children = try ir.auxiliaryScripts(arena, raw, main_body, roots, tab_va, area_base);
+    const children = try ir.auxiliaryScriptsForLayout(arena, raw, main_body, roots, tab_va, area_base, layout);
     for (children) |ch| {
         const is_member = std.mem.eql(u8, ch.resource, "member");
         const cname = try std.mem.replaceOwned(u8, arena, ch.id, ":", "_");
@@ -423,31 +515,33 @@ fn buildEnemyMagic(
     battle_bin: []const u8,
     lib: *ir.ActorLibrary,
     selectors: [31]u32,
+    layout: ps1.MainLayout,
 ) !EnemyMagicBinding {
     const raw_c = try files.get("DATA/06_AREA.C/C_DATA.BIN");
+    const c_shift = try areaDataShift(raw_c, 0x16DC4);
     const dir = try ptrOff(raw_c, try ptrOff(raw_c, try ptrOff(raw_c, 0) + 12));
     const rec = try ptrOff(raw_c, (try ptrOff(raw_c, dir + 12)) + 3 * 4);
     const sec_c = try ptrOff(raw_c, rec + 44);
 
     const owner_eff = [_]ir.LocalEffect{.{ .mode = 1, .slot = 6, .id = "kobold_magic" }};
-    _ = try compileAndAddProgram(arena, raw_c, 0x800A3E84 - area_base, null, "kobold_type_3/magic_owner", null, &owner_eff, null, lib, null, true);
-    _ = try compileAndAddProgram(arena, raw_c, 0x800A10CC - area_base, null, "kobold_type_3/magic_recipient", null, &.{}, null, lib, null, true);
+    _ = try compileAndAddProgram(arena, raw_c, shiftOff(0x800A3E84 - area_base, c_shift), null, "kobold_type_3/magic_owner", null, &owner_eff, null, lib, null, true);
+    _ = try compileAndAddProgram(arena, raw_c, shiftOff(0x800A10CC - area_base, c_shift), null, "kobold_type_3/magic_recipient", null, &.{}, null, lib, null, true);
 
     const k_res = try ir.animationResource(arena, "kobold_type_3", raw_c, &.{ 0, 1, 3, 13, 14, 15 }, sec_c, area_base, null, null);
     try lib.mergeResource(k_res);
 
     const eff1_off = try catalog.toOffset(battle_bin_base, readU32(battle_bin, 4), battle_bin.len);
-    const count = uimm(raw_c, 0x800809BC - area_base);
-    const first = uimm(raw_c, 0x80080964 - area_base);
-    const spacing = uimm(raw_c, 0x800809AC - area_base);
-    const flight = uimm(raw_c, 0x80080F64 - area_base);
-    const dmg_upd = uimm(raw_c, 0x80080CBC - area_base);
+    const count = areaUimm(raw_c, layout, 'c', 0x800809BC - area_base);
+    const first = areaUimm(raw_c, layout, 'c', 0x80080964 - area_base);
+    const spacing = areaUimm(raw_c, layout, 'c', 0x800809AC - area_base);
+    const flight = areaUimm(raw_c, layout, 'c', 0x80080F64 - area_base);
+    const dmg_upd = areaUimm(raw_c, layout, 'c', 0x80080CBC - area_base);
 
     const projectiles = try arena.alloc(UpdateWindow, count);
     const flares = try arena.alloc(FlareWindow, count);
     const sounds = try arena.alloc(TimedSound, count + 1);
-    sounds[0] = .{ .update = 1, .id = uimm(raw_c, 0x80080C04 - area_base) };
-    const shot_snd = uimm(raw_c, 0x80080C44 - area_base);
+    sounds[0] = .{ .update = 1, .id = areaUimm(raw_c, layout, 'c', 0x80080C04 - area_base) };
+    const shot_snd = areaUimm(raw_c, layout, 'c', 0x80080C44 - area_base);
     for (0..count) |i| {
         const iu: u32 = @intCast(i);
         projectiles[i] = .{ .launch_update = first + 1 + spacing * iu, .contact_update = first + spacing * iu + flight };
@@ -455,39 +549,39 @@ fn buildEnemyMagic(
         sounds[i + 1] = .{ .update = first + 1 + spacing * iu, .id = shot_snd };
     }
 
-    const flight_hi = uimm(raw_c, 0x80080B90 - area_base);
-    const flight_lo = uimm(raw_c, 0x80080B94 - area_base);
+    const flight_hi = areaUimm(raw_c, layout, 'c', 0x80080B90 - area_base);
+    const flight_lo = areaUimm(raw_c, layout, 'c', 0x80080B94 - area_base);
     const flight_x_q12: i32 = @bitCast((flight_hi << 16) | flight_lo);
-    const shrink_lo: u16 = @truncate(try readMainWord(main_body, 0x80120844));
+    const shrink_lo: u16 = @truncate(try readMainWord(main_body, layout.battleCode(0x80120844)));
     const shrink_val: i32 = -@as(i32, @as(i16, @bitCast(shrink_lo)));
 
     return .{
         .id = "kobold_type_3",
         .owner_program = "kobold_type_3/magic_owner",
         .recipient_program = "kobold_type_3/magic_recipient",
-        .selection_delay = uimm(raw_c, 0x8008075C - area_base),
+        .selection_delay = areaUimm(raw_c, layout, 'c', 0x8008075C - area_base),
         .effect = .{
-            .owner_wait_updates = uimm(raw_c, 0x800803C0 - area_base),
+            .owner_wait_updates = areaUimm(raw_c, layout, 'c', 0x800803C0 - area_base),
             .art_prepare_updates = battle_bin[eff1_off + 4],
-            .origin_offset = .{ @intCast(uimm(raw_c, 0x80080954 - area_base)), 0, simm(raw_c, 0x80080984 - area_base) },
+            .origin_offset = .{ @intCast(areaUimm(raw_c, layout, 'c', 0x80080954 - area_base)), 0, areaSimm(raw_c, layout, 'c', 0x80080984 - area_base) },
             .flight_offset_q12 = .{ flight_x_q12, 0, 0 },
-            .projectile_size = uimm(raw_c, 0x80080960 - area_base),
-            .projectile_growth = uimm(raw_c, 0x80080F54 - area_base),
+            .projectile_size = areaUimm(raw_c, layout, 'c', 0x80080960 - area_base),
+            .projectile_growth = areaUimm(raw_c, layout, 'c', 0x80080F54 - area_base),
             .flight_updates = flight,
-            .flare_updates = uimm(raw_c, 0x80080C64 - area_base),
-            .flare_grow_until = ((try readMainWord(main_body, 0x80120814)) & 0xFFFF) - 1,
-            .flare_growth = (try readMainWord(main_body, 0x80120830)) & 0xFFFF,
+            .flare_updates = areaUimm(raw_c, layout, 'c', 0x80080C64 - area_base),
+            .flare_grow_until = ((try readMainWord(main_body, layout.battleCode(0x80120814))) & 0xFFFF) - 1,
+            .flare_growth = (try readMainWord(main_body, layout.battleCode(0x80120830))) & 0xFFFF,
             .flare_shrink = shrink_val,
             .projectiles = projectiles,
             .flares = flares,
             .damage_update = dmg_upd,
             .cleanup_update = dmg_upd + 1,
             .reaction_update = first + flight,
-            .shock_size = uimm(raw_c, 0x80080FC0 - area_base),
+            .shock_size = areaUimm(raw_c, layout, 'c', 0x80080FC0 - area_base),
             .shock_updates = 1,
             .sounds = sounds,
         },
-        .element = uimm(raw_c, 0x80080CDC - area_base),
+        .element = areaUimm(raw_c, layout, 'c', 0x80080CDC - area_base),
         .target_rune_elements = selectors,
         .fallback_element = 0,
     };
@@ -498,9 +592,11 @@ fn buildCommander(
     main_body: []const u8,
     files: *battle_combat.DiscFileCache,
     lib: *ir.ActorLibrary,
+    layout: ps1.MainLayout,
 ) !CommanderBinding {
     const raw_b = try files.get("DATA/02_AREA.B/B_DATA.BIN");
-    const rec: usize = 0x22208;
+    const b_shift = try areaDataShift(raw_b, 0x16B0C);
+    const rec: usize = shiftOff(0x22208, b_shift);
     const tab = try ptrOff(raw_b, rec + 40);
     const sec = try ptrOff(raw_b, rec + 44);
     const prefix = "commander/beast_commander";
@@ -510,14 +606,14 @@ fn buildCommander(
 
     const ops_order = try compileAndAddProgram(arena, raw_b, try ptrOff(raw_b, tab + 4), tab, "commander/beast_commander/order", prefix, &.{}, "beast_commander", lib, &selected, true);
     const ops_recip = try compileAndAddProgram(arena, raw_b, try ptrOff(raw_b, tab + 8), tab, "commander/beast_commander/recipient", prefix, &.{}, "beast_commander", lib, &selected, true);
-    const ops_solo = try compileAndAddProgram(arena, raw_b, 0x22374, tab, "commander/beast_commander/solo", prefix, &.{}, "beast_commander", lib, &selected, true);
+    const ops_solo = try compileAndAddProgram(arena, raw_b, shiftOff(0x22374, b_shift), tab, "commander/beast_commander/solo", prefix, &.{}, "beast_commander", lib, &selected, true);
 
     const roots = [_]ir.RootScript{
         .{ .operations = ops_order },
         .{ .operations = ops_recip },
         .{ .operations = ops_solo },
     };
-    try compileAuxChildren(arena, main_body, raw_b, &roots, prefix, @intCast(tab + area_base), "beast_commander", &.{}, lib, &selected);
+    try compileAuxChildren(arena, main_body, raw_b, &roots, prefix, @intCast(tab + area_base), "beast_commander", &.{}, lib, &selected, layout);
 
     const res = try ir.animationResource(arena, "beast_commander", raw_b, selected.items, sec, area_base, null, null);
     try lib.mergeResource(res);
@@ -527,7 +623,7 @@ fn buildCommander(
         .order_program = "commander/beast_commander/order",
         .solo_program = "commander/beast_commander/solo",
         .recipient_program = "commander/beast_commander/recipient",
-        .selection_delay = uimm(raw_b, 0x1340),
+        .selection_delay = areaUimm(raw_b, layout, 'b', 0x1340),
     };
 }
 
@@ -545,9 +641,11 @@ fn buildRabbit(
     files: *battle_combat.DiscFileCache,
     lib: *ir.ActorLibrary,
     lists: *AppendLists,
+    layout: ps1.MainLayout,
 ) !void {
     const raw_b = try files.get("DATA/02_AREA.B/B_DATA.BIN");
-    const rec: usize = 0x1F748;
+    const b_shift = try areaDataShift(raw_b, 0x16B0C);
+    const rec: usize = shiftOff(0x1F748, b_shift);
     const tab = try ptrOff(raw_b, rec + 40);
     const sec = try ptrOff(raw_b, rec + 44);
     const prefix = "melee/killer_rabbit";
@@ -561,11 +659,11 @@ fn buildRabbit(
     const ops_atk = try compileAndAddProgram(arena, raw_b, try ptrOff(raw_b, tab + 4), tab, "melee/killer_rabbit/attack", prefix, &eff_ret, null, lib, &selected, true);
     const ops_hrt = try compileAndAddProgram(arena, raw_b, try ptrOff(raw_b, tab + 8), tab, "melee/killer_rabbit/hurt", prefix, &eff_ret, null, lib, &selected, true);
     const ops_ret = try compileAndAddProgram(arena, raw_b, try ptrOff(raw_b, tab + 16), tab, "melee/killer_rabbit/return", prefix, &eff_ret, null, lib, &selected, true);
-    _ = try compileAndAddProgram(arena, raw_b, 0x1F8F0, tab, "melee/killer_rabbit/projectile_owner", prefix, &eff_proj, null, lib, &selected, true);
-    _ = try compileAndAddProgram(arena, raw_b, 0x1F92C, tab, "melee/killer_rabbit/projectile_child", prefix, &eff_proj, null, lib, &selected, true);
+    _ = try compileAndAddProgram(arena, raw_b, shiftOff(0x1F8F0, b_shift), tab, "melee/killer_rabbit/projectile_owner", prefix, &eff_proj, null, lib, &selected, true);
+    _ = try compileAndAddProgram(arena, raw_b, shiftOff(0x1F92C, b_shift), tab, "melee/killer_rabbit/projectile_child", prefix, &eff_proj, null, lib, &selected, true);
 
     const roots = [_]ir.RootScript{ .{ .operations = ops_atk }, .{ .operations = ops_hrt }, .{ .operations = ops_ret } };
-    try compileAuxChildren(arena, main_body, raw_b, &roots, prefix, @intCast(tab + area_base), null, &.{}, lib, null);
+    try compileAuxChildren(arena, main_body, raw_b, &roots, prefix, @intCast(tab + area_base), null, &.{}, lib, null, layout);
 
     const res = try ir.animationResource(arena, "killer_rabbit", raw_b, selected.items, sec, area_base, null, null);
     try lib.mergeResource(res);
@@ -580,7 +678,7 @@ fn buildRabbit(
             .child_program = "melee/killer_rabbit/projectile_child",
             .animation = 16,
             .position_z_q12 = -81920,
-            .camera = .{ .updates = uimm(raw_b, 0x7C8), .target = try battle_combat.CriticalCameraTarget.read(raw_b, 0x1F8C0, 0) },
+            .camera = .{ .updates = areaUimm(raw_b, layout, 'b', 0x7C8), .target = try battle_combat.CriticalCameraTarget.read(raw_b, shiftOff(0x1F8C0, b_shift), 0) },
         },
     });
 }
@@ -603,6 +701,7 @@ fn compileMeleeActor(
     lib: *ir.ActorLibrary,
     source: MeleeActorSource,
     scripts: []const RoleScript,
+    layout: ps1.MainLayout,
 ) !void {
     const prefix = try std.fmt.allocPrint(arena, "melee/{s}", .{source.id});
     var selected: std.ArrayList(usize) = .empty;
@@ -612,7 +711,7 @@ fn compileMeleeActor(
         const id = try std.fmt.allocPrint(arena, "{s}/{s}", .{ prefix, script.role });
         root.* = .{ .operations = try compileAndAddProgram(arena, raw, script.off, source.table, id, prefix, source.effects, source.id, lib, &selected, true) };
     }
-    try compileAuxChildren(arena, main_body, raw, roots, prefix, @intCast(source.table + area_base), source.id, &.{}, lib, if (source.include_child_animations) &selected else null);
+    try compileAuxChildren(arena, main_body, raw, roots, prefix, @intCast(source.table + area_base), source.id, &.{}, lib, if (source.include_child_animations) &selected else null, layout);
     const resource = try ir.animationResource(arena, source.id, raw, selected.items, source.section, area_base, null, source.animation_table_end);
     try lib.mergeResource(resource);
 }
@@ -623,9 +722,11 @@ fn buildNinjaMaster(
     files: *battle_combat.DiscFileCache,
     lib: *ir.ActorLibrary,
     lists: *AppendLists,
+    layout: ps1.MainLayout,
 ) !void {
     const raw_z = try files.get("DATA/15_AREA.Z/Z_DATA.BIN");
-    const rec: usize = 0x20788;
+    const z_shift = try areaDataShift(raw_z, 0x15D4C);
+    const rec: usize = shiftOff(0x20788, z_shift);
     const tab = try ptrOff(raw_z, rec + 40);
     const sec = try ptrOff(raw_z, rec + 44);
     try compileMeleeActor(arena, main_body, raw_z, lib, .{
@@ -638,12 +739,12 @@ fn buildNinjaMaster(
         .{ .role = "ordinary/attack", .off = try ptrOff(raw_z, tab + 4) },
         .{ .role = "ordinary/hurt", .off = try ptrOff(raw_z, tab + 8) },
         .{ .role = "ordinary/return", .off = try ptrOff(raw_z, tab + 16) },
-        .{ .role = "special/owner", .off = 0x207E8 },
-        .{ .role = "special/recipient", .off = 0x208D4 },
-        .{ .role = "special/return", .off = 0x20A9C },
+        .{ .role = "special/owner", .off = shiftOff(0x207E8, z_shift) },
+        .{ .role = "special/recipient", .off = shiftOff(0x208D4, z_shift) },
+        .{ .role = "special/return", .off = shiftOff(0x20A9C, z_shift) },
         .{ .role = "defense/response", .off = try ptrOff(raw_z, tab + 12) },
         .{ .role = "defense/strike", .off = try ptrOff(raw_z, tab + 20) },
-    });
+    }, layout);
 
     try lists.enemies.append(arena, .{ .id = "ninja_master", .counterable = false, .attack_program = null, .return_program = null });
     try lists.melee_enemies.append(arena, .{
@@ -675,9 +776,11 @@ fn buildDagon(
     files: *battle_combat.DiscFileCache,
     lib: *ir.ActorLibrary,
     lists: *AppendLists,
+    layout: ps1.MainLayout,
 ) !void {
     const raw_g = try files.get("DATA/10_AREA.G/G_DATA.BIN");
-    const rec: usize = 0x1E420;
+    const g_shift = try areaDataShift(raw_g, 0x1574C);
+    const rec: usize = shiftOff(0x1E420, g_shift);
     const tab = try ptrOff(raw_g, rec + 40);
     const sec = try ptrOff(raw_g, rec + 44);
     try compileMeleeActor(arena, main_body, raw_g, lib, .{
@@ -691,9 +794,9 @@ fn buildDagon(
         .{ .role = "ordinary/hurt", .off = try ptrOff(raw_g, tab + 8) },
         .{ .role = "ordinary/return", .off = try ptrOff(raw_g, tab + 16) },
         .{ .role = "dodge/response", .off = try ptrOff(raw_g, tab + 12) },
-        .{ .role = "special/owner", .off = 0x1E548 },
-        .{ .role = "special/recipient", .off = 0x1E63C },
-    });
+        .{ .role = "special/owner", .off = shiftOff(0x1E548, g_shift) },
+        .{ .role = "special/recipient", .off = shiftOff(0x1E63C, g_shift) },
+    }, layout);
 
     try lists.enemies.append(arena, .{
         .id = "dagon",
@@ -713,7 +816,7 @@ fn buildDagon(
             .damage_numerator = 1,
             .damage_denominator = 2,
             .clear_contact_signal = false,
-            .return_camera = .{ .updates = uimm(raw_g, 0x1F4), .target = try battle_combat.CriticalCameraTarget.read(raw_g, 0x1E60C, 0) },
+            .return_camera = .{ .updates = areaUimm(raw_g, layout, 'g', 0x1F4), .target = try battle_combat.CriticalCameraTarget.read(raw_g, shiftOff(0x1E60C, g_shift), 0) },
         },
     });
     try lists.ranged_dodges.append(arena, .{ .id = "dagon", .response_program = "melee/dagon/dodge/response" });
@@ -726,9 +829,11 @@ fn buildWhipWolf(
     files: *battle_combat.DiscFileCache,
     lib: *ir.ActorLibrary,
     lists: *AppendLists,
+    layout: ps1.MainLayout,
 ) ![]const CommanderBinding {
     const raw_e = try files.get("DATA/08_AREA.E/E_DATA.BIN");
-    const rec: usize = 0x1EC7C;
+    const e_shift = try areaDataShift(raw_e, 0x161B8);
+    const rec: usize = shiftOff(0x1EC7C, e_shift);
     const tab = try ptrOff(raw_e, rec + 40);
     const sec = try ptrOff(raw_e, rec + 44);
     try compileMeleeActor(arena, main_body, raw_e, lib, .{
@@ -741,8 +846,8 @@ fn buildWhipWolf(
         .{ .role = "hurt", .off = try ptrOff(raw_e, tab + 8) },
         .{ .role = "return", .off = try ptrOff(raw_e, tab + 16) },
         .{ .role = "dodge", .off = try ptrOff(raw_e, tab + 12) },
-        .{ .role = "order", .off = 0x1ED74 },
-    });
+        .{ .role = "order", .off = shiftOff(0x1ED74, e_shift) },
+    }, layout);
 
     try lists.enemies.append(arena, .{ .id = "whip_wolf", .counterable = false, .attack_program = null, .return_program = null });
     try lists.melee_enemies.append(arena, .{
@@ -771,9 +876,11 @@ fn buildHollyFairy(
     files: *battle_combat.DiscFileCache,
     lib: *ir.ActorLibrary,
     lists: *AppendLists,
+    layout: ps1.MainLayout,
 ) !EnemyWaveBinding {
     const raw_d = try files.get("DATA/07_AREA.D/D_DATA.BIN");
-    const rec: usize = 0x207E0;
+    const d_shift = try areaDataShift(raw_d, 0x17D1C);
+    const rec: usize = shiftOff(0x207E0, d_shift);
     const tab = try ptrOff(raw_d, rec + 40);
     const sec = try ptrOff(raw_d, rec + 44);
     try compileMeleeActor(arena, main_body, raw_d, lib, .{
@@ -788,8 +895,8 @@ fn buildHollyFairy(
         .{ .role = "parry_response", .off = try ptrOff(raw_d, tab + 12) },
         .{ .role = "return", .off = try ptrOff(raw_d, tab + 16) },
         .{ .role = "parry_strike", .off = try ptrOff(raw_d, tab + 20) },
-        .{ .role = "wave_owner", .off = 0x20938 },
-    });
+        .{ .role = "wave_owner", .off = shiftOff(0x20938, d_shift) },
+    }, layout);
 
     try lists.enemies.append(arena, .{
         .id = "holly_fairy",
@@ -821,10 +928,12 @@ fn buildAreaMagic(
     lib: *ir.ActorLibrary,
     selectors: [31]u32,
     lists: *AppendLists,
+    layout: ps1.MainLayout,
 ) ![]const EnemyAreaMagicBinding {
     const AreaSpec = struct {
         id: []const u8,
         path: []const u8,
+        ref_dir: usize,
         record: usize,
         table: usize,
         section: usize,
@@ -834,14 +943,18 @@ fn buildAreaMagic(
         group: bool,
     };
     const specs = [_]AreaSpec{
-        .{ .id = "sorcerer", .path = "DATA/08_AREA.E/E_DATA.BIN", .record = 0x2240c, .table = 0x2268c, .section = 0x22aa0, .special = 0x226f8, .slot = 6, .thresh = 51, .group = false },
-        .{ .id = "siren", .path = "DATA/10_AREA.G/G_DATA.BIN", .record = 0x20e40, .table = 0x210c0, .section = 0x216c8, .special = 0x212e8, .slot = 10, .thresh = 51, .group = true },
-        .{ .id = "earth_golem", .path = "DATA/11_AREA.H/H_DATA.BIN", .record = 0x236f4, .table = 0x23974, .section = 0x23d4c, .special = 0x23b4c, .slot = 8, .thresh = 71, .group = true },
+        .{ .id = "sorcerer", .path = "DATA/08_AREA.E/E_DATA.BIN", .ref_dir = 0x161B8, .record = 0x2240c, .table = 0x2268c, .section = 0x22aa0, .special = 0x226f8, .slot = 6, .thresh = 51, .group = false },
+        .{ .id = "siren", .path = "DATA/10_AREA.G/G_DATA.BIN", .ref_dir = 0x1574C, .record = 0x20e40, .table = 0x210c0, .section = 0x216c8, .special = 0x212e8, .slot = 10, .thresh = 51, .group = true },
+        .{ .id = "earth_golem", .path = "DATA/11_AREA.H/H_DATA.BIN", .ref_dir = 0x17D6C, .record = 0x236f4, .table = 0x23974, .section = 0x23d4c, .special = 0x23b4c, .slot = 8, .thresh = 71, .group = true },
     };
 
     const out = try arena.alloc(EnemyAreaMagicBinding, specs.len);
     for (specs, 0..) |sp, idx| {
         const raw = try files.get(sp.path);
+        const shift = try areaDataShift(raw, sp.ref_dir);
+        const sp_table = shiftOff(sp.table, shift);
+        const sp_section = shiftOff(sp.section, shift);
+        const sp_special = shiftOff(sp.special, shift);
         const prefix = try std.fmt.allocPrint(arena, "melee/{s}", .{sp.id});
 
         var local_arr: [3]ir.LocalEffect = undefined;
@@ -862,33 +975,33 @@ fn buildAreaMagic(
         if (std.mem.eql(u8, sp.id, "siren")) try selected.appendSlice(arena, &.{ 13, 14, 15, 16 });
 
         const root_roles = [_]struct { role: []const u8, off: usize }{
-            .{ .role = "idle", .off = try ptrOff(raw, sp.table) },
-            .{ .role = "attack", .off = try ptrOff(raw, sp.table + 4) },
-            .{ .role = "hurt", .off = try ptrOff(raw, sp.table + 8) },
-            .{ .role = "dodge", .off = try ptrOff(raw, sp.table + 12) },
-            .{ .role = "return", .off = try ptrOff(raw, sp.table + 16) },
-            .{ .role = "special", .off = sp.special },
+            .{ .role = "idle", .off = try ptrOff(raw, sp_table) },
+            .{ .role = "attack", .off = try ptrOff(raw, sp_table + 4) },
+            .{ .role = "hurt", .off = try ptrOff(raw, sp_table + 8) },
+            .{ .role = "dodge", .off = try ptrOff(raw, sp_table + 12) },
+            .{ .role = "return", .off = try ptrOff(raw, sp_table + 16) },
+            .{ .role = "special", .off = sp_special },
         };
         var roots: [6]ir.RootScript = undefined;
         for (root_roles, 0..) |rr, ri| {
             const pname = try std.fmt.allocPrint(arena, "{s}/{s}", .{ prefix, rr.role });
-            const ops = try compileAndAddProgram(arena, raw, rr.off, sp.table, pname, prefix, local, sp.id, lib, &selected, true);
+            const ops = try compileAndAddProgram(arena, raw, rr.off, sp_table, pname, prefix, local, sp.id, lib, &selected, true);
             roots[ri] = .{ .operations = ops };
         }
         const special_ops = roots[5].operations;
 
         if (std.mem.eql(u8, sp.id, "siren")) {
-            _ = try compileAndAddProgram(arena, raw, 0x212d0, sp.table, "melee/siren/recipient_1", prefix, &.{}, null, lib, null, true);
-            _ = try compileAndAddProgram(arena, raw, 0x21344, sp.table, "melee/siren/recipient_2", prefix, &.{}, null, lib, null, true);
+            _ = try compileAndAddProgram(arena, raw, shiftOff(0x212d0, shift), sp_table, "melee/siren/recipient_1", prefix, &.{}, null, lib, null, true);
+            _ = try compileAndAddProgram(arena, raw, shiftOff(0x21344, shift), sp_table, "melee/siren/recipient_2", prefix, &.{}, null, lib, null, true);
         } else if (std.mem.eql(u8, sp.id, "sorcerer")) {
-            _ = try compileAndAddProgram(arena, raw, 0x1e934, sp.table, "melee/sorcerer/recipient", prefix, &.{}, null, lib, null, true);
+            _ = try compileAndAddProgram(arena, raw, shiftOff(0x1e934, shift), sp_table, "melee/sorcerer/recipient", prefix, &.{}, null, lib, null, true);
         } else {
-            _ = try compileAndAddProgram(arena, raw, 0x1f4f0, sp.table, "melee/earth_golem/recipient", prefix, &.{}, null, lib, null, true);
+            _ = try compileAndAddProgram(arena, raw, shiftOff(0x1f4f0, shift), sp_table, "melee/earth_golem/recipient", prefix, &.{}, null, lib, null, true);
         }
 
-        try compileAuxChildren(arena, main_body, raw, &roots, prefix, @intCast(sp.table + area_base), sp.id, local, lib, &selected);
+        try compileAuxChildren(arena, main_body, raw, &roots, prefix, @intCast(sp_table + area_base), sp.id, local, lib, &selected, layout);
 
-        const res = try ir.animationResource(arena, sp.id, raw, selected.items, sp.section, area_base, null, null);
+        const res = try ir.animationResource(arena, sp.id, raw, selected.items, sp_section, area_base, null, null);
         try lib.mergeResource(res);
 
         const first_cb = try scriptDurationUntilOp35(res, special_ops);
@@ -899,41 +1012,41 @@ fn buildAreaMagic(
         var fallback_by_slot: bool = undefined;
 
         if (std.mem.eql(u8, sp.id, "sorcerer")) {
-            const phase_0 = uimm(raw, 0xd54);
-            const flight = uimm(raw, 0xdac);
-            const phase_1 = uimm(raw, 0xdb4);
-            const phase_2 = uimm(raw, 0xe20);
+            const phase_0 = areaUimm(raw, layout, 'e', 0xd54);
+            const flight = areaUimm(raw, layout, 'e', 0xdac);
+            const phase_1 = areaUimm(raw, layout, 'e', 0xdb4);
+            const phase_2 = areaUimm(raw, layout, 'e', 0xe20);
             const dmg_upd = phase_0 + phase_2;
             const bank1_off = try catalog.toOffset(battle_bin_base, readU32(battle_bin, 4), battle_bin.len);
             const snds = try arena.alloc(TimedSound, 2);
-            snds[0] = .{ .update = 1, .id = uimm(raw, 0xce0) };
-            snds[1] = .{ .update = phase_0 + 1, .id = uimm(raw, 0xda0) };
+            snds[0] = .{ .update = 1, .id = areaUimm(raw, layout, 'e', 0xce0) };
+            snds[1] = .{ .update = phase_0 + 1, .id = areaUimm(raw, layout, 'e', 0xda0) };
             worker = .{
-                .origin_offset = .{ simm(raw, 0x954), simm(raw, 0x968), simm(raw, 0x980) },
-                .target_z_offset = simm(raw, 0xc04),
+                .origin_offset = .{ areaSimm(raw, layout, 'e', 0x954), areaSimm(raw, layout, 'e', 0x968), areaSimm(raw, layout, 'e', 0x980) },
+                .target_z_offset = areaSimm(raw, layout, 'e', 0xc04),
                 .art_prepare_updates = battle_bin[bank1_off + 4],
                 .damage_update = dmg_upd,
                 .cleanup_update = dmg_upd + 1,
                 .sounds = snds,
                 .line_pool = .{
-                    .count = uimm(raw, 0xd38),
-                    .spawn_until = uimm(raw, 0xcf0),
-                    .radius = uimm(raw, 0xd30),
-                    .speed_base = uimm(raw, 0x9c8),
+                    .count = areaUimm(raw, layout, 'e', 0xd38),
+                    .spawn_until = areaUimm(raw, layout, 'e', 0xcf0),
+                    .radius = areaUimm(raw, layout, 'e', 0xd30),
+                    .speed_base = areaUimm(raw, layout, 'e', 0x9c8),
                     .speed_mod = 64,
-                    .life_mod = uimm(raw, 0xd30),
+                    .life_mod = areaUimm(raw, layout, 'e', 0xd30),
                     .tail_frames = 5,
-                    .stop_abs_x = uimm(raw, 0x1234),
+                    .stop_abs_x = areaUimm(raw, layout, 'e', 0x1234),
                     .angle_y = -1024,
                     .color = .{ 255, 64, 0 },
                 },
                 .beam = .{
-                    .count = uimm(raw, 0x9c0),
+                    .count = areaUimm(raw, layout, 'e', 0x9c0),
                     .clip = .projectile,
                     .clip_period = 48,
                     .grow_until = 64,
-                    .max_size = uimm(raw, 0x1068),
-                    .size_step = uimm(raw, 0x1058),
+                    .max_size = areaUimm(raw, layout, 'e', 0x1068),
+                    .size_step = areaUimm(raw, layout, 'e', 0x1058),
                     .flight_start = phase_0 + 1,
                     .flight_updates = flight,
                     .reaction_update = phase_1 + 1,
@@ -941,18 +1054,18 @@ fn buildAreaMagic(
                     .impact_period = 30,
                     .impact_loop_clear_update = phase_0 + phase_1 + 1,
                     .impact_end_update = 239,
-                    .impact_size = uimm(raw, 0x998),
+                    .impact_size = areaUimm(raw, layout, 'e', 0x998),
                 },
             };
-            element = uimm(raw, 0xe40);
+            element = areaUimm(raw, layout, 'e', 0xe40);
             fallback_element = 1;
             fallback_by_slot = false;
         } else if (std.mem.eql(u8, sp.id, "siren")) {
-            const active_until = uimm(raw, 0xed0);
-            const phase_1 = uimm(raw, 0xef8);
+            const active_until = areaUimm(raw, layout, 'g', 0xed0);
+            const phase_1 = areaUimm(raw, layout, 'g', 0xef8);
             const dmg_upd = active_until + phase_1;
             worker = .{
-                .origin_offset = .{ 0, 0, simm(raw, 0xb14) },
+                .origin_offset = .{ 0, 0, areaSimm(raw, layout, 'g', 0xb14) },
                 .target_z_offset = 0,
                 .art_prepare_updates = 0,
                 .damage_update = dmg_upd,
@@ -961,63 +1074,63 @@ fn buildAreaMagic(
                 .waves = .{
                     .active_until = active_until,
                     .cycle_updates = 65,
-                    .scale_step = uimm(raw, 0x1024),
-                    .column_count = uimm(raw, 0xdc8),
+                    .scale_step = areaUimm(raw, layout, 'g', 0x1024),
+                    .column_count = areaUimm(raw, layout, 'g', 0xdc8),
                     .column_delay_step = 16,
-                    .reaction_scale = uimm(raw, 0x1198),
+                    .reaction_scale = areaUimm(raw, layout, 'g', 0x1198),
                     .reaction_updates = .{ 47, 63, 79, 95, 112, 128, 144, 160 },
                     .lower = .{ .radius = 180, .height = -300, .color = .{ 100, 144, 0 } },
                     .upper = .{ .radius = 120, .height = -200, .color = .{ 0, 0, 0 } },
                     .segments = 24,
                     .angle_y = -1024,
-                    .note_count = uimm(raw, 0xe64),
+                    .note_count = areaUimm(raw, layout, 'g', 0xe64),
                     .note_delay_step = 4,
-                    .note_turn_step = uimm(raw, 0x10ac),
+                    .note_turn_step = areaUimm(raw, layout, 'g', 0x10ac),
                     .note_local = .{ 180, 0, -300 },
                     .note_poses = .{ 14, 15, 16, 17 },
                     .note_size = 4096,
                 },
             };
-            element = uimm(raw, 0xf50);
+            element = areaUimm(raw, layout, 'g', 0xf50);
             fallback_element = 0;
             fallback_by_slot = false;
         } else {
-            const phase_0 = uimm(raw, 0x32d4);
-            const phase_1 = uimm(raw, 0x3768);
-            const flight = uimm(raw, 0x3400);
+            const phase_0 = areaUimm(raw, layout, 'h', 0x32d4);
+            const phase_1 = areaUimm(raw, layout, 'h', 0x3768);
+            const flight = areaUimm(raw, layout, 'h', 0x3400);
             const dmg_upd = phase_0 + phase_1;
             const bank6_off = try catalog.toOffset(battle_bin_base, readU32(battle_bin, 6 * 4), battle_bin.len);
             const snds = try arena.alloc(TimedSound, 2);
-            snds[0] = .{ .update = 1, .id = uimm(raw, 0x32b8) };
-            snds[1] = .{ .update = phase_0 + uimm(raw, 0x36d8) + 1, .id = uimm(raw, 0x36e0) };
+            snds[0] = .{ .update = 1, .id = areaUimm(raw, layout, 'h', 0x32b8) };
+            snds[1] = .{ .update = phase_0 + areaUimm(raw, layout, 'h', 0x36d8) + 1, .id = areaUimm(raw, layout, 'h', 0x36e0) };
             worker = .{
-                .origin_offset = .{ 0, 0, simm(raw, 0x3108) },
-                .target_z_offset = simm(raw, 0x33bc),
+                .origin_offset = .{ 0, 0, areaSimm(raw, layout, 'h', 0x3108) },
+                .target_z_offset = areaSimm(raw, layout, 'h', 0x33bc),
                 .art_prepare_updates = battle_bin[bank6_off + 4],
                 .damage_update = dmg_upd,
                 .cleanup_update = dmg_upd + 2,
                 .sounds = snds,
                 .rocks = .{
                     .camera_pulse_until = dmg_upd - 1,
-                    .camera_pulse_z_q12 = uimm(raw, 0x31a4),
+                    .camera_pulse_z_q12 = areaUimm(raw, layout, 'h', 0x31a4),
                     .launch_update = phase_0 + 1,
                     .flight_updates = flight,
                     .active_until = dmg_upd,
                     .draw_until = dmg_upd + 1,
-                    .sine_divisor = uimm(raw, 0x3404),
+                    .sine_divisor = areaUimm(raw, layout, 'h', 0x3404),
                     .flight_arc = 20,
                     .bounce_arc = 60,
-                    .spin_step = uimm(raw, 0x3910),
-                    .impact_enable_update = phase_0 + uimm(raw, 0x367c) + 1,
-                    .reaction_update = phase_0 + uimm(raw, 0x36d8) + 1,
+                    .spin_step = areaUimm(raw, layout, 'h', 0x3910),
+                    .impact_enable_update = phase_0 + areaUimm(raw, layout, 'h', 0x367c) + 1,
+                    .reaction_update = phase_0 + areaUimm(raw, layout, 'h', 0x36d8) + 1,
                     .impact_end_update = 147,
                     .rock_clip = .golem_rock,
                     .impact_clip = .golem_impact,
                     .impact_duration = 36,
-                    .size = uimm(raw, 0x30e8),
+                    .size = areaUimm(raw, layout, 'h', 0x30e8),
                 },
             };
-            element = uimm(raw, 0x37ac);
+            element = areaUimm(raw, layout, 'h', 0x37ac);
             fallback_element = 0;
             fallback_by_slot = true;
         }
@@ -1063,17 +1176,21 @@ fn buildRegional(
     files: *battle_combat.DiscFileCache,
     lib: *ir.ActorLibrary,
     lists: *AppendLists,
+    layout: ps1.MainLayout,
 ) ![]const EnemyRegionalBinding {
     const raw_d = try files.get("DATA/07_AREA.D/D_DATA.BIN");
     const raw_f = try files.get("DATA/09_AREA.F/F_DATA.BIN");
     const raw_h = try files.get("DATA/11_AREA.H/H_DATA.BIN");
+    const d_shift = try areaDataShift(raw_d, 0x17D1C);
+    const f_shift = try areaDataShift(raw_f, 0x183D8);
+    const h_shift = try areaDataShift(raw_h, 0x17D6C);
 
     var regional_out = try arena.alloc(EnemyRegionalBinding, 4);
 
     // 1. D3 Creeper
     {
-        const tab: usize = 0x24384;
-        const sec: usize = 0x24894;
+        const tab: usize = shiftOff(0x24384, d_shift);
+        const sec: usize = shiftOff(0x24894, d_shift);
         try compileMeleeActor(arena, main_body, raw_d, lib, .{
             .id = "creeper",
             .table = tab,
@@ -1085,10 +1202,10 @@ fn buildRegional(
             .{ .role = "hurt", .off = try ptrOff(raw_d, tab + 8) },
             .{ .role = "dodge", .off = try ptrOff(raw_d, tab + 12) },
             .{ .role = "return", .off = try ptrOff(raw_d, tab + 16) },
-            .{ .role = "special", .off = 0x2447C },
-            .{ .role = "special_hurt", .off = 0x24578 },
-            .{ .role = "special_return", .off = 0x24598 },
-        });
+            .{ .role = "special", .off = shiftOff(0x2447C, d_shift) },
+            .{ .role = "special_hurt", .off = shiftOff(0x24578, d_shift) },
+            .{ .role = "special_return", .off = shiftOff(0x24598, d_shift) },
+        }, layout);
 
         try lists.enemies.append(arena, .{
             .id = "creeper",
@@ -1124,8 +1241,8 @@ fn buildRegional(
 
     // 2. F2 Shadow Man
     {
-        const tab: usize = 0x22B18;
-        const sec: usize = 0x22E78;
+        const tab: usize = shiftOff(0x22B18, f_shift);
+        const sec: usize = shiftOff(0x22E78, f_shift);
         const prefix = "melee/shadow_man";
         var selected: std.ArrayList(usize) = .empty;
         try selected.appendSlice(arena, &.{ 0, 1 });
@@ -1146,7 +1263,7 @@ fn buildRegional(
             .{ .operations = ops_ret },
             .{ .operations = ops_hrt },
         };
-        try compileAuxChildren(arena, main_body, raw_f, &roots, prefix, @intCast(tab + area_base), "shadow_man", &.{}, lib, null);
+        try compileAuxChildren(arena, main_body, raw_f, &roots, prefix, @intCast(tab + area_base), "shadow_man", &.{}, lib, null, layout);
 
         const res = try ir.animationResource(arena, "shadow_man", raw_f, selected.items, sec, area_base, null, null);
         try lib.mergeResource(res);
@@ -1161,8 +1278,8 @@ fn buildRegional(
         try lists.ranged_dodges.append(arena, .{ .id = "shadow_man", .response_program = "melee/shadow_man/dodge" });
         try lists.party_melee_dodges.append(arena, .{ .id = "shadow_man", .response_program = "melee/shadow_man/dodge" });
 
-        const step_q12 = uimm(raw_f, 0x21D8);
-        const radial_start = uimm(raw_f, 0x20C0);
+        const step_q12 = areaUimm(raw_f, layout, 'f', 0x21D8);
+        const radial_start = areaUimm(raw_f, layout, 'f', 0x20C0);
         regional_out[1] = .{
             .id = "shadow_man",
             .target_row = .front,
@@ -1190,6 +1307,7 @@ fn buildRegional(
     // 3 & 4. F3 Mirage & H2 Mirage
     const mirage_specs = [_]struct {
         id: []const u8,
+        area: u8,
         raw: []const u8,
         tab: usize,
         sec: usize,
@@ -1198,8 +1316,8 @@ fn buildRegional(
         vanish_start: usize,
         wait_100: bool,
     }{
-        .{ .id = "mirage_f", .raw = raw_f, .tab = 0x24B8C, .sec = 0x24F7C, .special_off = 0x24C40, .special_hurt_off = 0x24C98, .vanish_start = 0x25B0, .wait_100 = true },
-        .{ .id = "mirage_h", .raw = raw_h, .tab = 0x21698, .sec = 0x21A84, .special_off = 0x21748, .special_hurt_off = 0x217A0, .vanish_start = 0xB28, .wait_100 = false },
+        .{ .id = "mirage_f", .area = 'f', .raw = raw_f, .tab = shiftOff(0x24B8C, f_shift), .sec = shiftOff(0x24F7C, f_shift), .special_off = shiftOff(0x24C40, f_shift), .special_hurt_off = shiftOff(0x24C98, f_shift), .vanish_start = 0x25B0, .wait_100 = true },
+        .{ .id = "mirage_h", .area = 'h', .raw = raw_h, .tab = shiftOff(0x21698, h_shift), .sec = shiftOff(0x21A84, h_shift), .special_off = shiftOff(0x21748, h_shift), .special_hurt_off = shiftOff(0x217A0, h_shift), .vanish_start = 0xB28, .wait_100 = false },
     };
 
     const mirage_eff = [_]ir.LocalEffect{
@@ -1223,7 +1341,7 @@ fn buildRegional(
             .{ .role = "return", .off = try ptrOff(ms.raw, ms.tab + 16) },
             .{ .role = "special", .off = ms.special_off },
             .{ .role = "special_hurt", .off = ms.special_hurt_off },
-        });
+        }, layout);
 
         const atk_p = try std.fmt.allocPrint(arena, "{s}/attack", .{prefix});
         const hrt_p = try std.fmt.allocPrint(arena, "{s}/hurt", .{prefix});
@@ -1255,9 +1373,9 @@ fn buildRegional(
             .mirage_visual = .{
                 .pose = 0,
                 .crop = .{ ms.raw[pose0 + 8], ms.raw[pose0 + 9], ms.raw[pose0 + 12], ms.raw[pose0 + 13] },
-                .copies = uimm(ms.raw, ms.vanish_start + 0x2AC),
-                .modulation = uimm(ms.raw, ms.vanish_start + 0x310),
-                .spread_step_q12 = uimm(ms.raw, ms.vanish_start + 0x570),
+                .copies = areaUimm(ms.raw, layout, ms.area, ms.vanish_start + 0x2AC),
+                .modulation = areaUimm(ms.raw, layout, ms.area, ms.vanish_start + 0x310),
+                .spread_step_q12 = areaUimm(ms.raw, layout, ms.area, ms.vanish_start + 0x570),
             },
             .wait_100 = ms.wait_100,
         };
@@ -1283,11 +1401,22 @@ pub fn compileFullUnites(
     files: *battle_combat.DiscFileCache,
     battle_bin: []const u8,
 ) !FullUnitesPacket {
+    return compileFullUnitesForLayout(arena, main_body, roster, files, battle_bin, .reference);
+}
+
+pub fn compileFullUnitesForLayout(
+    arena: std.mem.Allocator,
+    main_body: []const u8,
+    roster: []const char_content.SourceTemplate,
+    files: *battle_combat.DiscFileCache,
+    battle_bin: []const u8,
+    layout: ps1.MainLayout,
+) !FullUnitesPacket {
     var lib = ir.ActorLibrary.init(arena);
     errdefer lib.deinit();
 
-    const unites_slice = try battle_unites.buildUnites(arena, main_body, roster, files, battle_bin, &lib);
-    const p2b1 = try battle_combat.buildPhase2b1(arena, main_body, roster, files, battle_bin, &lib);
+    const unites_slice = try battle_unites.buildUnitesForLayout(arena, main_body, roster, files, battle_bin, &lib, layout);
+    const p2b1 = try battle_combat.buildPhase2b1ForLayout(arena, main_body, roster, files, battle_bin, &lib, layout);
 
     var enemies_list: std.ArrayList(battle_combat.CounterEnemy) = .empty;
     try enemies_list.appendSlice(arena, p2b1.counter.enemies);
@@ -1308,16 +1437,16 @@ pub fn compileFullUnites(
         .party_melee_dodges = &party_melee_dodges_list,
     };
 
-    const selectors = try resistanceSelectors(main_body);
-    const enemy_magic = try buildEnemyMagic(arena, main_body, files, battle_bin, &lib, selectors);
-    const commander = try buildCommander(arena, main_body, files, &lib);
-    try buildRabbit(arena, main_body, files, &lib, &lists);
-    try buildNinjaMaster(arena, main_body, files, &lib, &lists);
-    try buildDagon(arena, main_body, files, &lib, &lists);
-    const group_orders = try buildWhipWolf(arena, main_body, files, &lib, &lists);
-    const enemy_wave = try buildHollyFairy(arena, main_body, files, &lib, &lists);
-    const enemy_area_magic = try buildAreaMagic(arena, main_body, files, battle_bin, &lib, selectors, &lists);
-    const enemy_regional = try buildRegional(arena, main_body, roster, files, &lib, &lists);
+    const selectors = try resistanceSelectorsForLayout(main_body, layout);
+    const enemy_magic = try buildEnemyMagic(arena, main_body, files, battle_bin, &lib, selectors, layout);
+    const commander = try buildCommander(arena, main_body, files, &lib, layout);
+    try buildRabbit(arena, main_body, files, &lib, &lists, layout);
+    try buildNinjaMaster(arena, main_body, files, &lib, &lists, layout);
+    try buildDagon(arena, main_body, files, &lib, &lists, layout);
+    const group_orders = try buildWhipWolf(arena, main_body, files, &lib, &lists, layout);
+    const enemy_wave = try buildHollyFairy(arena, main_body, files, &lib, &lists, layout);
+    const enemy_area_magic = try buildAreaMagic(arena, main_body, files, battle_bin, &lib, selectors, &lists, layout);
+    const enemy_regional = try buildRegional(arena, main_body, roster, files, &lib, &lists, layout);
 
     const progs = try lib.sortedPrograms();
     const res = try lib.sortedResources();
@@ -1353,7 +1482,7 @@ pub fn compileFullUnitesToDir(
     entries: []const catalog.CatalogEntry,
     out_dir_path: []const u8,
 ) !void {
-    return battle_combat.writeActorPacket(io, gpa, image, entries, out_dir_path, "unites.zon", compileFullUnites);
+    return battle_combat.writeActorPacket(io, gpa, image, entries, out_dir_path, "unites.zon", compileFullUnitesForLayout);
 }
 
 test "CommanderBinding and EnemyAreaMagicBinding preserve explicit nulls in ZON" {

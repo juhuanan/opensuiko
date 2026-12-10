@@ -19,6 +19,7 @@ const char_content = @import("character_content");
 const items = @import("items.zig");
 const preparation = @import("preparation.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const ps1 = @import("ps1_release.zig");
 const sort = @import("sort.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -461,11 +462,12 @@ fn buildMemberTrack(
     play_raw: []const u8,
     rec: u32,
     atlas: *battle_art.SpriteAtlas,
+    layout: ps1.MainLayout,
 ) !UniteTrack {
     const sec_off = readU32(play_raw, 36);
     const table_off = readU32(play_raw, 32);
     const ops9 = try battle_art.scriptAt(arena, play_raw, readU32(play_raw, table_off + 9 * 4));
-    const ret_va: u32 = if (rec == 1) battle_unites.common_fisherman_return_va else battle_unites.common_unite_return_va;
+    const ret_va: u32 = layout.data(if (rec == 1) battle_unites.common_fisherman_return_va else battle_unites.common_unite_return_va);
     const ret_ops = try battle_art.scriptAt(arena, main_body, @intCast(ret_va - main_base));
 
     var selected: std.ArrayList(usize) = .empty;
@@ -541,6 +543,18 @@ pub fn buildPartyUniteScenes(
     unites: []const battle_unites.UniteRecord,
     atlas: *battle_art.SpriteAtlas,
 ) !std.StringHashMap([]UniteScene) {
+    return buildPartyUniteScenesForLayout(arena, main_body, templates, files, unites, atlas, .reference);
+}
+
+pub fn buildPartyUniteScenesForLayout(
+    arena: std.mem.Allocator,
+    main_body: []const u8,
+    templates: []const char_content.SourceTemplate,
+    files: *battle_combat.DiscFileCache,
+    unites: []const battle_unites.UniteRecord,
+    atlas: *battle_art.SpriteAtlas,
+    layout: ps1.MainLayout,
+) !std.StringHashMap([]UniteScene) {
     var play_by_id = std.StringHashMap([]const u8).init(arena);
     for (templates) |tpl| {
         const sid = try items.stableId(arena, tpl.name.?);
@@ -561,7 +575,7 @@ pub fn buildPartyUniteScenes(
             });
             const base_track = if (track_cache.get(cache_key)) |cached| cached else blk: {
                 const raw = try files.get(play_by_id.get(m.id).?);
-                const t = try buildMemberTrack(arena, main_body, raw, u.record, atlas);
+                const t = try buildMemberTrack(arena, main_body, raw, u.record, atlas, layout);
                 try track_cache.put(cache_key, t);
                 break :blk t;
             };
@@ -588,6 +602,7 @@ const EnemyArtSource = struct {
     path: []const u8,
     native_id: ?u8 = null,
     fixed_sec: ?usize = null,
+    ref_dir: usize = 0,
     has_extent: bool = false,
     is_special_13: bool = false,
     has_special_white_hurt: bool = false,
@@ -610,20 +625,20 @@ const enemy_art_sources = [_]EnemyArtSource{
     .{ .id = "strong_arm", .path = "DATA/06_AREA.C/C_DATA.BIN", .native_id = 4 },
     .{ .id = "holly_fairy", .path = "DATA/07_AREA.D/D_DATA.BIN", .native_id = 1, .is_special_13 = true, .has_special_white_hurt = true },
     .{ .id = "mad_ivy", .path = "DATA/07_AREA.D/D_DATA.BIN", .native_id = 2, .inclusive_anims_10_12 = true },
-    .{ .id = "creeper", .path = "DATA/07_AREA.D/D_DATA.BIN", .fixed_sec = 0x24894, .has_extent = true, .is_special_13 = true },
+    .{ .id = "creeper", .path = "DATA/07_AREA.D/D_DATA.BIN", .fixed_sec = 0x24894, .ref_dir = 0x17D1C, .has_extent = true, .is_special_13 = true },
     .{ .id = "whip_wolf", .path = "DATA/08_AREA.E/E_DATA.BIN", .native_id = 1, .is_special_13 = true, .has_special_white_hurt = true },
-    .{ .id = "sorcerer", .path = "DATA/08_AREA.E/E_DATA.BIN", .fixed_sec = 0x22AA0, .is_special_13 = true, .has_special_white_hurt = true },
+    .{ .id = "sorcerer", .path = "DATA/08_AREA.E/E_DATA.BIN", .fixed_sec = 0x22AA0, .ref_dir = 0x161B8, .is_special_13 = true, .has_special_white_hurt = true },
     .{ .id = "hell_hound", .path = "DATA/08_AREA.E/E_DATA.BIN", .native_id = 3 },
     .{ .id = "grave_master", .path = "DATA/08_AREA.E/E_DATA.BIN", .native_id = 4 },
     .{ .id = "ivy", .path = "DATA/09_AREA.F/F_DATA.BIN", .native_id = 1, .inclusive_anims_10_12 = true },
-    .{ .id = "shadow_man", .path = "DATA/09_AREA.F/F_DATA.BIN", .fixed_sec = 0x22E78, .is_special_13 = true },
-    .{ .id = "mirage_f", .path = "DATA/09_AREA.F/F_DATA.BIN", .fixed_sec = 0x24F7C, .is_special_13 = true },
+    .{ .id = "shadow_man", .path = "DATA/09_AREA.F/F_DATA.BIN", .fixed_sec = 0x22E78, .ref_dir = 0x183D8, .is_special_13 = true },
+    .{ .id = "mirage_f", .path = "DATA/09_AREA.F/F_DATA.BIN", .fixed_sec = 0x24F7C, .ref_dir = 0x183D8, .is_special_13 = true },
     .{ .id = "dagon", .path = "DATA/10_AREA.G/G_DATA.BIN", .native_id = 1, .is_special_13 = true, .has_special_white_hurt = true },
     .{ .id = "grizzly_bear", .path = "DATA/10_AREA.G/G_DATA.BIN", .native_id = 2 },
-    .{ .id = "siren", .path = "DATA/10_AREA.G/G_DATA.BIN", .fixed_sec = 0x216C8, .is_special_13 = true, .has_special_white_hurt = true },
+    .{ .id = "siren", .path = "DATA/10_AREA.G/G_DATA.BIN", .fixed_sec = 0x216C8, .ref_dir = 0x1574C, .is_special_13 = true, .has_special_white_hurt = true },
     .{ .id = "rabbit_bird", .path = "DATA/11_AREA.H/H_DATA.BIN", .native_id = 1, .has_extent = true },
-    .{ .id = "mirage_h", .path = "DATA/11_AREA.H/H_DATA.BIN", .fixed_sec = 0x21A84, .is_special_13 = true },
-    .{ .id = "earth_golem", .path = "DATA/11_AREA.H/H_DATA.BIN", .fixed_sec = 0x23D4C, .is_special_13 = true, .has_special_white_hurt = true },
+    .{ .id = "mirage_h", .path = "DATA/11_AREA.H/H_DATA.BIN", .fixed_sec = 0x21A84, .ref_dir = 0x17D6C, .is_special_13 = true },
+    .{ .id = "earth_golem", .path = "DATA/11_AREA.H/H_DATA.BIN", .fixed_sec = 0x23D4C, .ref_dir = 0x17D6C, .is_special_13 = true, .has_special_white_hurt = true },
     .{ .id = "ninja_master", .path = "DATA/15_AREA.Z/Z_DATA.BIN", .native_id = 1, .is_special_13 = true, .has_special_white_hurt = true },
     .{ .id = "simurgh", .path = "DATA/15_AREA.Z/Z_DATA.BIN", .native_id = 2 },
     .{ .id = "orc", .path = "DATA/15_AREA.Z/Z_DATA.BIN", .native_id = 3 },
@@ -1025,8 +1040,22 @@ pub fn buildUniteGraphics(
     packet: battle_enemy_specials.FullUnitesPacket,
     atlas: *battle_art.SpriteAtlas,
 ) ![]UniteGraphic {
+    return buildUniteGraphicsForLayout(arena, main_body, templates, early_ids, late_ids, files, packet, atlas, .reference);
+}
+
+pub fn buildUniteGraphicsForLayout(
+    arena: std.mem.Allocator,
+    main_body: []const u8,
+    templates: []const char_content.SourceTemplate,
+    early_ids: []const []const u8,
+    late_ids: []const []const u8,
+    files: *battle_combat.DiscFileCache,
+    packet: battle_enemy_specials.FullUnitesPacket,
+    atlas: *battle_art.SpriteAtlas,
+    main_layout: ps1.MainLayout,
+) ![]UniteGraphic {
     // 1. Read white palette & flash rows 1..3 from MAIN.EXE
-    const pal_base: usize = @intCast(white_palette_va - main_base);
+    const pal_base: usize = @intCast(main_layout.data(white_palette_va) - main_base);
     var white_pal: [32]u16 = undefined;
     var flash_pals: [3][32]u16 = undefined;
     for (0..32) |i| {
@@ -1061,7 +1090,11 @@ pub fn buildUniteGraphics(
     var special_13_set = std.StringHashMap(void).init(arena);
     for (enemy_art_sources) |es| {
         const raw = try files.get(es.path);
-        const sec = if (es.fixed_sec) |fs| fs else blk: {
+        const sec = if (es.fixed_sec) |fs| blk: {
+            const dir = try battle_ground.areaDirectory(raw, area_base);
+            const shift: isize = @as(isize, @intCast(dir.directory)) - @as(isize, @intCast(es.ref_dir));
+            break :blk @as(usize, @intCast(@as(isize, @intCast(fs)) + shift));
+        } else blk: {
             const dir = try battle_ground.areaDirectory(raw, area_base);
             const rec_off = try battle_ground.ptr(raw, dir.enemy_table + 4 * @as(usize, es.native_id.?), area_base);
             break :blk try battle_ground.ptr(raw, rec_off + 44, area_base);
@@ -1312,9 +1345,9 @@ pub fn buildUniteGraphics(
     }
 
     // Precompute shared cast ops & common return ops so ActorCache knows every valid selected animation.
-    const cast_ops = try battle_art.scriptAt(arena, main_body, @intCast(cast_script_va - main_base));
-    const ret_unite_ops = try battle_art.scriptAt(arena, main_body, @intCast(battle_unites.common_unite_return_va - main_base));
-    const ret_fish_ops = try battle_art.scriptAt(arena, main_body, @intCast(battle_unites.common_fisherman_return_va - main_base));
+    const cast_ops = try battle_art.scriptAt(arena, main_body, @intCast(main_layout.data(cast_script_va) - main_base));
+    const ret_unite_ops = try battle_art.scriptAt(arena, main_body, @intCast(main_layout.data(battle_unites.common_unite_return_va) - main_base));
+    const ret_fish_ops = try battle_art.scriptAt(arena, main_body, @intCast(main_layout.data(battle_unites.common_fisherman_return_va) - main_base));
 
     var caches = std.StringHashMap(*ActorCache).init(arena);
     const getCache = struct {

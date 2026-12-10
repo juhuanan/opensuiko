@@ -6,6 +6,7 @@ const battle_unites = @import("../battle_unites.zig");
 const catalog = @import("../catalog.zig");
 const fx = @import("scene_tools.zig");
 const packet = @import("packet.zig");
+const ps1 = @import("../ps1_release.zig");
 
 const battle_bin_base = battle_combat.battle_bin_base;
 const beauty_camera_va: u32 = 0x8016CC1C;
@@ -341,6 +342,19 @@ pub fn buildUniteScenes(
     sec1_map: []const usize,
     sec7_map: []const usize,
 ) ![]packet.SceneEntry {
+    return buildUniteScenesForLayout(arena, main_body, battle_bin, wave_rows, pieces, sec1_map, sec7_map, .reference);
+}
+
+pub fn buildUniteScenesForLayout(
+    arena: std.mem.Allocator,
+    main_body: []const u8,
+    battle_bin: []const u8,
+    wave_rows: []const u16,
+    pieces: []const []const u16,
+    sec1_map: []const usize,
+    sec7_map: []const usize,
+    layout: ps1.MainLayout,
+) ![]packet.SceneEntry {
     // 1. Beauty Attack
     const beauty_prog = blk: {
         const sec7_off = try catalog.readU32(battle_bin, 7 * 4) - battle_bin_base;
@@ -378,8 +392,8 @@ pub fn buildUniteScenes(
             const verts = try arena.alloc([4][2]i16, 64);
             for (0..64) |li| {
                 const l: i32 = @intCast(li);
-                const top = (battle_unites.effectSine(main_body, @divTrunc((4 * l + phase) << 12, 200)) * 50) >> 12;
-                const bottom = (battle_unites.effectSine(main_body, @divTrunc((4 * l + phase + 3) << 12, 200)) * 50) >> 12;
+                const top = (battle_unites.effectSineForLayout(main_body, @divTrunc((4 * l + phase) << 12, 200), layout) * 50) >> 12;
+                const bottom = (battle_unites.effectSineForLayout(main_body, @divTrunc((4 * l + phase + 3) << 12, 200), layout) * 50) >> 12;
                 verts[li] = .{
                     .{ @intCast(top - 100), @intCast(l * 4) },
                     .{ @intCast(top + 420), @intCast(l * 4) },
@@ -408,8 +422,8 @@ pub fn buildUniteScenes(
             };
         }
         const osc = try arena.alloc(i32, 128);
-        for (0..128) |i| osc[i] = 30 * battle_unites.effectSine(main_body, @intCast(32 * i));
-        const b_cam = try battle_unites.readInterpretedCameraBlock(main_body, beauty_camera_va);
+        for (0..128) |i| osc[i] = 30 * battle_unites.effectSineForLayout(main_body, @intCast(32 * i), layout);
+        const b_cam = try battle_unites.readInterpretedCameraBlock(main_body, layout.data(beauty_camera_va));
         const tracks = try arena.alloc([]const packet.CompactSample, 2);
         tracks[0] = transforms;
         tracks[1] = try heart_seq.toOwnedSlice(arena);

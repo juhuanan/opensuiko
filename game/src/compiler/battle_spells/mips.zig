@@ -1,6 +1,7 @@
 //! Symbolic MIPS values, instructions and control flow used by spell callback analysis.
 const std = @import("std");
 const items = @import("../items.zig");
+const ps1 = @import("../ps1_release.zig");
 const main_base = items.main_base;
 
 const caller_saved = [_]u5{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 24, 25, 31 };
@@ -8,10 +9,58 @@ const caller_saved = [_]u5{ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 2
 pub const Image = struct {
     body: []const u8,
     base: u32 = main_base,
+    layout: ps1.MainLayout = .reference,
+
+    pub fn mapReadVa(self: Image, address: u32) u32 {
+        if (self.layout.id == .north_america_1_1) return address;
+        if (address >= 0x800E8000 and address < 0x8012B000) return self.layout.battleCode(address);
+        if (address >= 0x80140000 and address < 0x80163A00) return self.layout.lateCode(address);
+        if (address >= 0x800E0000 and address < 0x800E8000) return self.layout.midBattleCode(address);
+        if (address >= 0x800C0800 and address < 0x800C3000) return self.layout.earlyTable(address);
+        if (address >= 0x80163A00 and address < 0x80171100) return self.layout.data(address);
+        if (address >= 0x80171400 and address < 0x80172000) return self.layout.lateData(address);
+        if (address >= 0x80172000 and address < 0x80177000) return self.layout.sineData(address);
+        return address;
+    }
+
+    pub fn normalizeAddr(self: Image, real: u32) u32 {
+        if (self.layout.id == .north_america_1_1) return real;
+        if (real == self.layout.battle_context_pointer) return 0x8017BE3C;
+        const bss_lo = 0x80178400 + self.layout.bss_shift;
+        const bss_hi = 0x8017B800 + self.layout.bss_shift;
+        if (real >= bss_lo and real < bss_hi) return real - self.layout.bss_shift;
+        const data_lo = 0x80163A00 + self.layout.data_shift;
+        const data_hi = 0x80171100 + self.layout.data_shift;
+        if (real >= data_lo and real < data_hi) return real - self.layout.data_shift;
+        const battle_lo = 0x800E8000 + self.layout.battle_code_shift;
+        const battle_hi = 0x8012B000 + self.layout.battle_code_shift;
+        if (real >= battle_lo and real < battle_hi) return real - self.layout.battle_code_shift;
+        const mid_lo = 0x800E0000 + self.layout.mid_battle_code_shift;
+        const mid_hi = 0x800E8000 + self.layout.mid_battle_code_shift;
+        if (real >= mid_lo and real < mid_hi) return real - self.layout.mid_battle_code_shift;
+        const sound_lo = 0x800C2000 + self.layout.sound_code_shift;
+        const sound_hi = 0x800CA000 + self.layout.sound_code_shift;
+        if (real >= sound_lo and real < sound_hi) return real - self.layout.sound_code_shift;
+        const early_lo: u32 = @intCast(@as(i64, 0x800C0800) + self.layout.early_table_shift);
+        const early_hi: u32 = @intCast(@as(i64, 0x800C2000) + self.layout.early_table_shift);
+        if (real >= early_lo and real < early_hi) return @intCast(@as(i64, real) - self.layout.early_table_shift);
+        return real;
+    }
+
+    pub fn matchesWord(self: Image, address: u32, expected: u32) !bool {
+        const got = try self.word(address);
+        if (self.layout.id == .north_america_1_1) return got == expected;
+        if ((expected >> 26) == 3) {
+            if ((got >> 26) != 3) return false;
+            return self.normalizeAddr(jumpTarget(self.mapReadVa(address), got)) == jumpTarget(address, expected);
+        }
+        return got == expected;
+    }
 
     pub fn word(self: Image, address: u32) !u32 {
-        if (address < self.base or address % 4 != 0) return error.InvalidMainAddress;
-        const offset: usize = address - self.base;
+        const real = self.mapReadVa(address);
+        if (real < self.base or real % 4 != 0) return error.InvalidMainAddress;
+        const offset: usize = real - self.base;
         if (offset > self.body.len or self.body.len - offset < 4) return error.InvalidMainAddress;
         return std.mem.readInt(u32, self.body[offset..][0..4], .little);
     }
@@ -450,12 +499,12 @@ pub const Analysis = struct {
                         out_edge_len = 2;
                     }
                 } else if (op == 2) {
-                    out_edges[0] = jumpTarget(pc, w);
+                    out_edges[0] = image.normalizeAddr(jumpTarget(image.mapReadVa(pc), w));
                     out_edge_len = 1;
                 } else if (op == 3 or (op == 0 and fn_code == 9)) {
-                    const target_addr = if (op == 3) jumpTarget(pc, w) else blk: {
+                    const target_addr = if (op == 3) image.normalizeAddr(jumpTarget(image.mapReadVa(pc), w)) else blk: {
                         const tv = state[rs];
-                        break :blk if (tv == .int_lit) @as(u32, @bitCast(tv.int_lit)) else null;
+                        break :blk if (tv == .int_lit) image.normalizeAddr(@as(u32, @bitCast(tv.int_lit))) else null;
                     };
                     if (target_addr) |taddr| {
                         try events.append(arena, .{ .call = .{
@@ -600,9 +649,18 @@ pub const Analysis = struct {
             };
             const rhs: i32 = if (op >= 12) @intCast(w & 0xFFFF) else im;
             val = try operation(arena, kind, a, .{ .int_lit = rhs });
+            if (self.image.layout.id != .north_america_1_1 and (op == 9 or op == 13) and val == .int_lit) {
+                const raw_addr: u32 = @bitCast(val.int_lit);
+                if (raw_addr >= 0x800C0800 and raw_addr < 0x80186000) {
+                    val = .{ .int_lit = @bitCast(self.image.normalizeAddr(raw_addr)) };
+                }
+            }
         } else if (op == 32 or op == 33 or op == 35 or op == 36 or op == 37) {
             dest = rt;
             val = try member(arena, a, im);
+            if (self.image.layout.id != .north_america_1_1 and val == .global_addr) {
+                val = .{ .global_addr = self.image.normalizeAddr(val.global_addr) };
+            }
             const in_scalar_root = if (self.scalar_root) |sr|
                 (field(val, sr)) != null and self.hasScalarOffset(field(val, sr).?)
             else
@@ -613,7 +671,11 @@ pub const Analysis = struct {
                 val = .{ .read = rp };
             }
         } else if (op == 40 or op == 41 or op == 43) {
-            try events.append(arena, .{ .store = .{ .dest = try member(arena, a, im), .value = b } });
+            var store_dest = try member(arena, a, im);
+            if (self.image.layout.id != .north_america_1_1 and store_dest == .global_addr) {
+                store_dest = .{ .global_addr = self.image.normalizeAddr(store_dest.global_addr) };
+            }
+            try events.append(arena, .{ .store = .{ .dest = store_dest, .value = b } });
         } else if (op == 0) {
             switch (fn_code) {
                 32, 33, 34, 35, 36, 37, 38, 42, 43 => {

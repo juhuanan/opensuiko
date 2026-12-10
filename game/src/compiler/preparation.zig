@@ -10,6 +10,7 @@ const char_content = @import("character_content");
 const content = @import("preparation_content");
 const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
+const ps1 = @import("ps1_release.zig");
 const zon = @import("zon_fmt.zig");
 
 const main_base = items.main_base;
@@ -67,8 +68,19 @@ pub fn compile(
     tables: item_tables.Output,
     play_resources: []const catalog.PlayResource,
 ) !content.PreparationData {
+    return compileForLayout(allocator, main_body, roster, tables, play_resources, .reference);
+}
+
+pub fn compileForLayout(
+    allocator: std.mem.Allocator,
+    main_body: []const u8,
+    roster: char_content.RosterTemplates,
+    tables: item_tables.Output,
+    play_resources: []const catalog.PlayResource,
+    layout: ps1.MainLayout,
+) !content.PreparationData {
     // Verify the source instruction words for rune restriction check (0x800D8E68).
-    const restriction_word = try catalog.vword(main_body, main_base, 0x800D8E68);
+    const restriction_word = try catalog.vword(main_body, main_base, layout.shopCode(0x800D8E68));
     if ((restriction_word & 0xFFFF) != 0x8000) return error.RuneRestrictedCheckChanged;
 
     var res_by_cid = std.AutoHashMap(u32, catalog.PlayResource).init(allocator);
@@ -98,7 +110,7 @@ pub fn compile(
             .allowed_restricted_runes = allowed_runes,
         };
 
-        const weapon_ptr = try catalog.vword(main_body, main_base, item_tables.weapon_blacksmith_ptr_va + 4 * @as(u32, tpl.weapon_id));
+        const weapon_ptr = try catalog.vword(main_body, main_base, layout.data(item_tables.weapon_blacksmith_ptr_va) + 4 * @as(u32, tpl.weapon_id));
         const weapon_off = try catalog.toOffset(main_base, weapon_ptr, main_body.len);
         if (weapon_off + 0x58 > main_body.len) return error.SourceShort;
         const first = main_body[weapon_off + 0x15];
@@ -128,7 +140,7 @@ pub fn compile(
             const level: u8 = @intCast(idx + 1);
             const tier_idx: usize = if (level < first) 0 else if (level < second) 1 else 2;
             level_names[idx] = tier_names[tier_idx];
-            level_powers[idx] = try catalog.vhalf(main_body, main_base, item_tables.sharpen_bonus_va + 32 * @as(u32, curve) + 2 * @as(u32, @intCast(idx)));
+            level_powers[idx] = try catalog.vhalf(main_body, main_base, layout.data(item_tables.sharpen_bonus_va) + 32 * @as(u32, curve) + 2 * @as(u32, @intCast(idx)));
         }
 
         const initial_power = level_powers[tpl.weapon_level - 1];
@@ -196,11 +208,11 @@ pub fn compile(
 
     var rune_list: std.ArrayList(content.RuneCompatibility) = .empty;
     for (1..30) |row_idx| {
-        const map_va = rune_mapping_table_va + 4 * @as(u32, @intCast(row_idx));
+        const map_va = layout.data(rune_mapping_table_va) + 4 * @as(u32, @intCast(row_idx));
         const rune_id = try catalog.vhalf(main_body, main_base, map_va);
         const crystal_id = try catalog.vhalf(main_body, main_base, map_va + 2);
-        const rune_ptr = try catalog.vword(main_body, main_base, rune_pointer_table_va + 4 * @as(u32, rune_id));
-        const item_ptr = try catalog.vword(main_body, main_base, item_ptr_table_va + 4 * @as(u32, crystal_id));
+        const rune_ptr = try catalog.vword(main_body, main_base, layout.data(rune_pointer_table_va) + 4 * @as(u32, rune_id));
+        const item_ptr = try catalog.vword(main_body, main_base, layout.data(item_ptr_table_va) + 4 * @as(u32, crystal_id));
         const name = (try catalog.nameAt(allocator, main_body, main_base, item_ptr, 24)) orelse return error.NameNotText;
         const restricted = ((try catalog.vhalf(main_body, main_base, rune_ptr + 22)) & 0x8000) != 0;
         var allowed: std.ArrayList([]const u8) = .empty;

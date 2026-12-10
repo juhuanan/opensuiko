@@ -11,6 +11,7 @@ const area_art = @import("area_art.zig");
 const lzss = @import("lzss.zig");
 const ps1_color = @import("ps1_color.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const ps1 = @import("ps1_release.zig");
 
 pub const main_base: u32 = 0x800C0800;
 pub const area_base: u32 = 0x80080000;
@@ -80,7 +81,11 @@ pub fn ptrOpt(data: []const u8, off: usize, base: u32) !?usize {
 
 /// 12-bit-turn (sin, cos) lookup reproducing 0x8014FCB4's even/odd fold.
 pub fn sinCosLookup(main_body: []const u8, theta: i32) !struct { sin: i32, cos: i32 } {
-    const base_off: usize = @intCast(sin_cos_table_va - main_base);
+    return sinCosLookupForLayout(main_body, theta, .reference);
+}
+
+pub fn sinCosLookupForLayout(main_body: []const u8, theta: i32, layout: ps1.MainLayout) !struct { sin: i32, cos: i32 } {
+    const base_off: usize = @intCast(layout.sin_cos_table - main_base);
     if (theta >= 0) {
         const idx: usize = @intCast(theta & 0xFFF);
         const s = try readI16(main_body, base_off + idx * 4);
@@ -95,9 +100,13 @@ pub fn sinCosLookup(main_body: []const u8, theta: i32) !struct { sin: i32, cos: 
 
 /// Port of 0x8014FCB4(angles, matrix): 3 angles -> 9 Q12 matrix elements.
 pub fn rotMatrix(main_body: []const u8, angles: [3]i32) ![9]i32 {
-    const sc0 = try sinCosLookup(main_body, angles[0]);
-    const sc1 = try sinCosLookup(main_body, angles[1]);
-    const sc2 = try sinCosLookup(main_body, angles[2]);
+    return rotMatrixForLayout(main_body, angles, .reference);
+}
+
+pub fn rotMatrixForLayout(main_body: []const u8, angles: [3]i32, layout: ps1.MainLayout) ![9]i32 {
+    const sc0 = try sinCosLookupForLayout(main_body, angles[0], layout);
+    const sc1 = try sinCosLookupForLayout(main_body, angles[1], layout);
+    const sc2 = try sinCosLookupForLayout(main_body, angles[2], layout);
     const s0: i64 = sc0.sin;
     const c0: i64 = sc0.cos;
     const s1: i64 = sc1.sin;
@@ -142,13 +151,21 @@ pub fn cameraBlock(main_body: []const u8, va: u32) ![12]i32 {
 }
 
 pub fn battleCamera(main_body: []const u8) !struct { r: [9]i32, tr: [3]i32, block: [12]i32 } {
-    const b = try cameraBlock(main_body, battle_cam_state2_va);
-    const r = scaleMatrix(try rotMatrix(main_body, .{ b[3], b[4], b[5] }), .{ b[9], b[10], b[11] });
+    return battleCameraForLayout(main_body, .reference);
+}
+
+pub fn battleCameraForLayout(main_body: []const u8, layout: ps1.MainLayout) !struct { r: [9]i32, tr: [3]i32, block: [12]i32 } {
+    const b = try cameraBlock(main_body, layout.data(battle_cam_state2_va));
+    const r = scaleMatrix(try rotMatrixForLayout(main_body, .{ b[3], b[4], b[5] }, layout), .{ b[9], b[10], b[11] });
     return .{ .r = r, .tr = .{ b[6], b[7], b[8] }, .block = b };
 }
 
 pub fn canonicalCamera(main_body: []const u8) !Camera {
-    const cam = try battleCamera(main_body);
+    return canonicalCameraForLayout(main_body, .reference);
+}
+
+pub fn canonicalCameraForLayout(main_body: []const u8, layout: ps1.MainLayout) !Camera {
+    const cam = try battleCameraForLayout(main_body, layout);
     var transform: [3][4]f64 = undefined;
     for (0..3) |i| {
         for (0..3) |j| {
@@ -165,7 +182,11 @@ pub fn canonicalCamera(main_body: []const u8) !Camera {
 }
 
 pub fn canonicalSpriteScale(main_body: []const u8) !f64 {
-    const b = try cameraBlock(main_body, battle_cam_state2_va);
+    return canonicalSpriteScaleForLayout(main_body, .reference);
+}
+
+pub fn canonicalSpriteScaleForLayout(main_body: []const u8, layout: ps1.MainLayout) !f64 {
+    const b = try cameraBlock(main_body, layout.data(battle_cam_state2_va));
     const scale_q12 = @divTrunc(b[9] << 10, b[8]);
     return ((@as(f64, @floatFromInt(scale_q12)) / 4096.0 * 1.6) * 0.9) * 0.8;
 }
@@ -190,10 +211,14 @@ pub fn projectPoint(r: [9]i32, tr: [3]i32, p: WorldVec, proj_h: f64, width: u16,
 }
 
 pub fn partyWorldPositions(main_body: []const u8) ![6]WorldVec {
-    const orig_off: usize = @intCast(party_origin_va - main_base);
+    return partyWorldPositionsForLayout(main_body, .reference);
+}
+
+pub fn partyWorldPositionsForLayout(main_body: []const u8, layout: ps1.MainLayout) ![6]WorldVec {
+    const orig_off: usize = @intCast(layout.data(party_origin_va) - main_base);
     const ox = try readI32(main_body, orig_off);
     const oy = try readI32(main_body, orig_off + 4);
-    const tab_off: usize = @intCast(party_offsets_va - main_base);
+    const tab_off: usize = @intCast(layout.data(party_offsets_va) - main_base);
     var out: [6]WorldVec = undefined;
     for (1..7) |actor| {
         const tx = try readI16(main_body, tab_off + actor * 6);
@@ -527,7 +552,20 @@ pub fn renderFloor(
     off_x: f64,
     off_y: f64,
 ) !area_art.RgbaImage {
-    const cam = try battleCamera(main_body);
+    return renderFloorForLayout(allocator, terrain, mesh, main_body, proj_h, off_x, off_y, .reference);
+}
+
+pub fn renderFloorForLayout(
+    allocator: std.mem.Allocator,
+    terrain: area_art.RgbaImage,
+    mesh: GroundMesh,
+    main_body: []const u8,
+    proj_h: f64,
+    off_x: f64,
+    off_y: f64,
+    layout: ps1.MainLayout,
+) !area_art.RgbaImage {
+    const cam = try battleCameraForLayout(main_body, layout);
     var out = try area_art.RgbaImage.init(allocator, screen_w, screen_h, .{ 0, 0, 0, 255 });
     errdefer out.deinit(allocator);
     const zbuf = try allocator.alloc(f64, @as(usize, screen_w) * screen_h);

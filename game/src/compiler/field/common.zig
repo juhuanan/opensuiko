@@ -4,6 +4,7 @@ const zon_load = @import("zon_load");
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
 const items = @import("../items.zig");
+const ps1 = @import("../ps1_release.zig");
 const ps1_reader = @import("../ps1_reader.zig");
 const region = @import("../region.zig");
 const text = @import("../text.zig");
@@ -553,6 +554,59 @@ pub fn graphChestRecruit(data: []const u8, entity: region.Entity, graph: region.
     return false;
 }
 
+pub threadlocal var main_layout: ps1.MainLayout = .reference;
+
+pub fn mapMainVa(va: u32) u32 {
+    if (main_layout.id == .north_america_1_1) return va;
+    if (va >= 0x800C1800 and va < 0x800C3000) return main_layout.fieldTable(va);
+    if (va >= 0x800C0800 and va < 0x800C1800) return main_layout.earlyTable(va);
+    if (va >= 0x8012F000 and va < 0x80134000) return main_layout.fieldEarlyCode(va);
+    if (va >= 0x80134000 and va < 0x80141000) return main_layout.fieldCode(va);
+    if (va >= 0x80163A00 and va < 0x80171100) return main_layout.data(va);
+    if (va >= 0x80171400 and va < 0x80172000) return main_layout.lateData(va);
+    return va;
+}
+
+pub fn mainWord(body: []const u8, va: u32) !u32 {
+    return catalog_reader.vword(body, items.main_base, mapMainVa(va));
+}
+
+pub fn mainHalf(body: []const u8, va: u32) !u16 {
+    return catalog_reader.vhalf(body, items.main_base, mapMainVa(va));
+}
+
+pub fn mainOffset(body: []const u8, va: u32) !usize {
+    return catalog_reader.toOffset(items.main_base, mapMainVa(va), body.len);
+}
+
+pub fn mainTableDispatch(body: []const u8, table_va: u32, expected_na11: u32) bool {
+    const dispatch = mainWord(body, table_va) catch return false;
+    if (main_layout.id == .north_america_1_1) return dispatch == expected_na11;
+    if (expected_na11 >= 0x80134000 and expected_na11 < 0x80141000) return dispatch == main_layout.fieldCode(expected_na11);
+    return dispatch >= items.main_base and dispatch < items.main_base + body.len;
+}
+
+pub fn mainDispatchWords(body: []const u8, table_va: u32, expected_na11: u32, expected_words: []const u32) bool {
+    const dispatch = mainWord(body, table_va) catch return false;
+    if (main_layout.id == .north_america_1_1) {
+        return dispatch == expected_na11 and callbackWords(body, expected_na11 - items.main_base, expected_words);
+    }
+    if (dispatch < items.main_base or (dispatch - items.main_base) + expected_words.len * 4 > body.len) return false;
+    const base_off: usize = dispatch - items.main_base;
+    for (expected_words, 0..) |exp, i| {
+        const got = readU32(body, base_off + i * 4) catch return false;
+        const op = exp >> 26;
+        if (op == 2) {
+            if ((got >> 26) != 2) return false;
+        } else if (op == 15 or op == 35 or ((op == 36 or op == 40) and (exp & 0xFFFF) >= 0x1000)) {
+            if ((got >> 16) != (exp >> 16)) return false;
+        } else if (got != exp) {
+            return false;
+        }
+    }
+    return true;
+}
+
 pub fn mainString(body: []const u8, va: u32) ![]const u8 {
     const off = try catalog_reader.toOffset(items.main_base, va, body.len);
     const len = std.mem.indexOfScalar(u8, body[off..], 0) orelse return error.InvalidText;
@@ -563,10 +617,10 @@ pub fn mainString(body: []const u8, va: u32) ![]const u8 {
 /// antique message. Keep glyph/control bytes intact until token decoding.
 pub fn acquisitionTokens(allocator: std.mem.Allocator, body: []const u8, id: u8) ![]const field_ast.Token {
     if (id == 0 or id > last_item_id) return error.InvalidText;
-    const record = try catalog_reader.vword(body, items.main_base, 0x80167658 + 4 * @as(u32, id));
-    if (record < 0x801686CC or record >= 0x8016A0E0) return error.InvalidText;
+    const record = try mainWord(body, 0x80167658 + 4 * @as(u32, id));
+    if (record < mapMainVa(0x801686CC) or record >= mapMainVa(0x8016A0E0)) return error.InvalidText;
     const class = try catalog_reader.vhalf(body, items.main_base, record + 0x1C);
-    const pointer = try catalog_reader.vword(body, items.main_base, if (class & 0x7000 != 0) 0x80171C20 else 0x80171C1C);
+    const pointer = try mainWord(body, if (class & 0x7000 != 0) 0x80171C20 else 0x80171C1C);
     const message = try mainString(body, pointer);
     const name = if (class & 0x7000 == 0) blk: {
         const offset = try catalog_reader.toOffset(items.main_base, record, body.len);
@@ -1198,7 +1252,7 @@ pub fn toranNightActorName(allocator: std.mem.Allocator, room: []const u8, entit
 
 pub fn toranFacing(main_body: []const u8, direction: u8) !u2 {
     if (direction > 3) return error.UnsupportedScript;
-    const transition = try catalog_reader.vword(main_body, items.main_base, 0x80171B98 + 4 * @as(u32, direction));
+    const transition = try mainWord(main_body, 0x80171B98 + 4 * @as(u32, direction));
     return std.math.cast(u2, transition) orelse error.UnsupportedScript;
 }
 
@@ -1343,10 +1397,10 @@ pub fn cameraPushSource(data: []const u8, main_body: []const u8, entity: region.
         guard[7] > 3 or guard[8] != 6 or guard[1] > guard[2] or guard[4] > guard[5] or
         raw.len < 7 or !std.mem.startsWith(u8, raw, &.{ 0x11, 0x80 }) or raw[2] > 3 or
         raw[3] != 0x21 or raw[4] >= 8 or raw[6] != 0xFD) return null;
-    const transition = catalog_reader.vword(main_body, items.main_base, 0x80171B98 + 4 * @as(u32, raw[2])) catch return null;
+    const transition = mainWord(main_body, 0x80171B98 + 4 * @as(u32, raw[2])) catch return null;
     const directions = [_]u32{ 1, 3, 0, 2 };
     if (transition != directions[raw[2]]) return null;
-    const start = catalog_reader.toOffset(items.main_base, 0x801718D4 + 5 * @as(u32, raw[4]), main_body.len) catch return null;
+    const start = mainOffset(main_body, 0x801718D4 + 5 * @as(u32, raw[4])) catch return null;
     if (main_body.len - start < 5) return null;
     const profile = main_body[start..][0..5];
     const dx = @as(i64, @as(i8, @bitCast(profile[0]))) * 8;

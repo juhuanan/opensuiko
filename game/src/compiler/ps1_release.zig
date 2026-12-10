@@ -79,19 +79,36 @@ pub const RoomLayout = struct {
 /// 0x80171400..0x80171FFF.
 pub const MainLayout = struct {
     id: Id = .north_america_1_1,
+    early_table_shift: i32 = 0,
+    field_table_shift: i32 = 0,
     data_shift: u32 = 0,
     late_data_shift: u32 = 0,
+    sine_table_shift: u32 = 0,
     sound_code_shift: u32 = 0,
     sound_loader_shift: u32 = 0,
     refill_code_shift: u32 = 0,
     shop_code_shift: u32 = 0,
     mid_battle_code_shift: u32 = 0,
     battle_code_shift: u32 = 0,
+    field_early_code_shift: i32 = 0,
+    field_code_shift: i32 = 0,
+    late_code_shift: i32 = 0,
     gameover_request_offset: u32 = 0x14E8,
     gameover_dispatch_lo: u16 = 0x4FE0,
     spu_pitch_table: u32 = 0x80178424,
+    sin_cos_table: u32 = 0x801725BC,
+    bss_shift: u32 = 0,
+    battle_context_pointer: u32 = 0x8017BE3C,
 
     pub const reference: MainLayout = .{};
+
+    pub fn earlyTable(self: MainLayout, reference_address: u32) u32 {
+        return @intCast(@as(i64, reference_address) + self.early_table_shift);
+    }
+
+    pub fn fieldTable(self: MainLayout, reference_address: u32) u32 {
+        return @intCast(@as(i64, reference_address) + self.field_table_shift);
+    }
 
     pub fn data(self: MainLayout, reference_address: u32) u32 {
         return reference_address + self.data_shift;
@@ -101,8 +118,40 @@ pub const MainLayout = struct {
         return reference_address + self.late_data_shift;
     }
 
+    pub fn sineData(self: MainLayout, reference_address: u32) u32 {
+        return reference_address + self.sine_table_shift;
+    }
+
+    pub fn soundCode(self: MainLayout, reference_address: u32) u32 {
+        return reference_address + self.sound_code_shift;
+    }
+
+    pub fn refillCode(self: MainLayout, reference_address: u32) u32 {
+        return reference_address + self.refill_code_shift;
+    }
+
+    pub fn shopCode(self: MainLayout, reference_address: u32) u32 {
+        return reference_address + self.shop_code_shift;
+    }
+
+    pub fn midBattleCode(self: MainLayout, reference_address: u32) u32 {
+        return reference_address + self.mid_battle_code_shift;
+    }
+
     pub fn battleCode(self: MainLayout, reference_address: u32) u32 {
         return reference_address + self.battle_code_shift;
+    }
+
+    pub fn fieldEarlyCode(self: MainLayout, reference_address: u32) u32 {
+        return @intCast(@as(i64, reference_address) + self.field_early_code_shift);
+    }
+
+    pub fn fieldCode(self: MainLayout, reference_address: u32) u32 {
+        return @intCast(@as(i64, reference_address) + self.field_code_shift);
+    }
+
+    pub fn lateCode(self: MainLayout, reference_address: u32) u32 {
+        return @intCast(@as(i64, reference_address) + self.late_code_shift);
     }
 
     pub fn forRelease(id: Id) !MainLayout {
@@ -110,31 +159,49 @@ pub const MainLayout = struct {
             .north_america_1_1 => reference,
             .europe => .{
                 .id = .europe,
+                .early_table_shift = -4,
+                .field_table_shift = -4,
                 .data_shift = 0x34,
                 .late_data_shift = 0x34,
+                .sine_table_shift = 0x34,
                 .sound_code_shift = 0x30,
                 .sound_loader_shift = 0x68,
                 .refill_code_shift = 0x68,
                 .shop_code_shift = 0x68,
                 .mid_battle_code_shift = 0x68,
                 .battle_code_shift = 0x68,
+                .field_early_code_shift = 0x34,
+                .field_code_shift = 0x34,
+                .late_code_shift = 0x34,
                 .gameover_request_offset = 0x14E0,
                 .gameover_dispatch_lo = 0x5010,
                 .spu_pitch_table = 0x80178458,
+                .sin_cos_table = 0x801725F0,
+                .bss_shift = 0x34,
+                .battle_context_pointer = 0x8017BE70,
             },
             .north_america_1_0 => .{
                 .id = .north_america_1_0,
+                .early_table_shift = 0,
+                .field_table_shift = -0x18,
                 .data_shift = 0x45A4,
                 .late_data_shift = 0x4574,
+                .sine_table_shift = 0x4680,
                 .sound_code_shift = 0x1EC,
                 .sound_loader_shift = 0x1EC,
                 .refill_code_shift = 0x1E4,
                 .shop_code_shift = 0x1CC,
                 .mid_battle_code_shift = 0x1C8,
                 .battle_code_shift = 0x1B0,
+                .field_early_code_shift = -0x560,
+                .field_code_shift = -0x5AC,
+                .late_code_shift = -0x600,
                 .gameover_request_offset = 0x14D0,
                 .gameover_dispatch_lo = 0x51CC,
                 .spu_pitch_table = 0x8017B970,
+                .sin_cos_table = 0x80176C3C,
+                .bss_shift = 0x354C,
+                .battle_context_pointer = 0x8018157C,
             },
             .japan_1_1 => error.UnsupportedJapaneseMainLayout,
         };

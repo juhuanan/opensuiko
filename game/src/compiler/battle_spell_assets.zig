@@ -23,6 +23,7 @@ const item_tables = @import("item_tables.zig");
 const items = @import("items.zig");
 const png = @import("rgba_png.zig");
 const ps1_reader = @import("ps1_reader.zig");
+const ps1 = @import("ps1_release.zig");
 const banks = @import("battle_spells/banks.zig");
 const atlas = @import("battle_spells/atlas.zig");
 const SpellAtlasPacker = atlas.SpellAtlasPacker;
@@ -51,8 +52,12 @@ const readU16 = ps1_reader.u16Le;
 const readU32 = ps1_reader.u32Le;
 
 pub fn reactionPalettes(main_body: []const u8, rows: [3]usize) [3][32]u16 {
+    return reactionPalettesForLayout(main_body, rows, .reference);
+}
+
+pub fn reactionPalettesForLayout(main_body: []const u8, rows: [3]usize, layout: ps1.MainLayout) [3][32]u16 {
     var out: [3][32]u16 = undefined;
-    const base_off: usize = @intCast(white_palette_va - main_base);
+    const base_off: usize = @intCast(layout.data(white_palette_va) - main_base);
     for (rows, 0..) |r, ri| {
         const off = base_off + 64 * r;
         for (0..32) |i| {
@@ -63,8 +68,12 @@ pub fn reactionPalettes(main_body: []const u8, rows: [3]usize) [3][32]u16 {
 }
 
 pub fn whitePalette(main_body: []const u8) [32]u16 {
+    return whitePaletteForLayout(main_body, .reference);
+}
+
+pub fn whitePaletteForLayout(main_body: []const u8, layout: ps1.MainLayout) [32]u16 {
     var out: [32]u16 = undefined;
-    const base_off: usize = @intCast(white_palette_va - main_base);
+    const base_off: usize = @intCast(layout.data(white_palette_va) - main_base);
     for (0..32) |i| out[i] = readU16(main_body, base_off + i * 2);
     return out;
 }
@@ -353,10 +362,11 @@ const StatusArt = struct {
 };
 
 fn statusAnimation(image: Image, target: u32) !usize {
-    // The animation ID is in the delay slot of the jump to the status sprite routine.
+    // The animation ID is in the delay slot of the jump to the status sprite routine (0x800E0624).
+    const jump_word: u32 = 0x08000000 | ((image.layout.midBattleCode(0x800E0624) >> 2) & 0x03FFFFFF);
     for (0..16) |index| {
         const pc = std.math.add(u32, target, @intCast(4 * index)) catch return error.InvalidMainAddress;
-        if (try image.word(pc) == 0x08038189) {
+        if (try image.word(pc) == jump_word) {
             const delay_slot = std.math.add(u32, pc, 4) catch return error.InvalidMainAddress;
             return (try image.word(delay_slot)) & 0xffff;
         }
@@ -372,11 +382,12 @@ fn buildStatusArt(
     sec0_off: usize,
     templates: []const char_content.SourceTemplate,
     files: *battle_combat.DiscFileCache,
+    layout: ps1.MainLayout,
 ) !StatusArt {
-    const image = Image{ .body = main_body };
+    const image = Image{ .body = main_body, .layout = layout };
     var status_selected: [8]usize = undefined;
     for (&status_selected, 0..) |*animation, index| {
-        const target = try image.word(0x800C11B4 + @as(u32, @intCast(4 * index)));
+        const target = image.normalizeAddr(try image.word(0x800C11B4 + @as(u32, @intCast(4 * index))));
         animation.* = statusAnimation(image, target) catch |err| {
             std.log.err("status icon {d}, callback 0x{X}: {s}", .{ index, target, @errorName(err) });
             return err;
@@ -482,16 +493,28 @@ pub fn buildSpellsPackage(
     va2_sources: []const HurtEnemySource,
     route_disc_sources: []const HurtEnemySource,
 ) !SpellsPackage {
+    return buildSpellsPackageForLayout(arena, main_body, templates, files, va2_sources, route_disc_sources, .reference);
+}
+
+pub fn buildSpellsPackageForLayout(
+    arena: std.mem.Allocator,
+    main_body: []const u8,
+    templates: []const char_content.SourceTemplate,
+    files: *battle_combat.DiscFileCache,
+    va2_sources: []const HurtEnemySource,
+    route_disc_sources: []const HurtEnemySource,
+    layout: ps1.MainLayout,
+) !SpellsPackage {
     const battle_bin = try files.get("DATA/00_INIT/BATTLE.BIN");
     const archive = try spell_resources.decode(arena, battle_bin);
-    const item_out = try item_tables.compileFromMainBody(arena, main_body);
+    const item_out = try item_tables.compileForLayout(arena, main_body, try ps1.PartyLayout.forRelease(layout.id));
     var packer = SpellAtlasPacker{ .arena = arena };
-    const spell_banks = try banks.prepare(arena, main_body, &archive, &item_out.tables.spell_names, &packer);
+    const spell_banks = try banks.prepareForLayout(arena, main_body, &archive, &item_out.tables.spell_names, &packer, layout);
 
     // Hurt poses (`32` initial enemies, deferring idle_flash) + `7` support party members
-    const flash_pals = reactionPalettes(main_body, .{ 1, 2, 3 });
-    const shock_pals = reactionPalettes(main_body, .{ 4, 5, 6 });
-    const white_pal = whitePalette(main_body);
+    const flash_pals = reactionPalettesForLayout(main_body, .{ 1, 2, 3 }, layout);
+    const shock_pals = reactionPalettesForLayout(main_body, .{ 4, 5, 6 }, layout);
+    const white_pal = whitePaletteForLayout(main_body, layout);
 
     var hurt_list: std.ArrayList(packet.HurtPose) = .empty;
     var deferred_idle: std.ArrayList(IdleFlashDeferred) = .empty;
@@ -592,7 +615,7 @@ pub fn buildSpellsPackage(
         phys_white[i] = .{ .id = pw.id, .entry = eid };
     }
 
-    const status = try buildStatusArt(arena, &packer, main_body, battle_bin, sec0_off, templates, files);
+    const status = try buildStatusArt(arena, &packer, main_body, battle_bin, sec0_off, templates, files, layout);
     const enemy_magic_art = try buildEnemyMagic(arena, &packer, &archive, &spell_banks, status.magic_anchors);
 
     // Initial 32 enemies `idle_flash` entries (placed right after `enemy_magic_art`!)
@@ -630,7 +653,15 @@ pub fn buildSpellsPackage(
         try hurt_by_id.put(src.id, hurt_list.items.len);
         try buildEnemyHurtPose(arena, &packer, raw, src.id, src.base, src.rec_off, src.anim_indices, flash_pals, white_pal, shock_pals, true, null, &hurt_list);
     }
-    if (hurt_by_id.get("vh1_ninja_63074")) |donor_idx| {
+    const ninja_donor_idx: ?usize = blk: {
+        if (hurt_by_id.get("vh1_ninja_63074")) |idx| break :blk idx;
+        var it = hurt_by_id.iterator();
+        while (it.next()) |entry| {
+            if (std.mem.startsWith(u8, entry.key_ptr.*, "vh1_ninja_")) break :blk entry.value_ptr.*;
+        }
+        break :blk null;
+    };
+    if (ninja_donor_idx) |donor_idx| {
         var intr = hurt_list.items[donor_idx];
         intr.id = "toran_intruder";
         try hurt_list.append(arena, intr);
@@ -638,10 +669,10 @@ pub fn buildSpellsPackage(
 
     // Unite reactions (42 records) & 11. Unite scenes (beauty, flash, warriors)
     const reactions = try unites.buildUniteReactions(arena, files);
-    const unite_scenes = try unites.buildUniteScenes(arena, main_body, battle_bin, &spell_banks.beauty_wave_rows, spell_banks.pieces, spell_banks.section1, spell_banks.section7);
+    const unite_scenes = try unites.buildUniteScenesForLayout(arena, main_body, battle_bin, &spell_banks.beauty_wave_rows, spell_banks.pieces, spell_banks.section1, spell_banks.section7, layout);
 
     for (&spell_banks.inputs, spell_banks.entries) |input, *entry| {
-        entry.program = try spell_scenes.buildSpellProgram(arena, main_body, input);
+        entry.program = try spell_scenes.buildSpellProgramForLayout(arena, main_body, input, layout);
         entry.blocker = if (entry.program != null) null else "object_choreography_not_exported";
     }
 
