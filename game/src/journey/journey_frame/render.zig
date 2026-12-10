@@ -320,19 +320,33 @@ fn prepareFieldCanvas(
     defer rl.endTextureMode();
     const hero_visible = if (state.field_event) |active| (if (active.session.instance) |instance| instance.heroVisible(active.binding.content) else true) else true;
     field_view.drawScene(context, state.field_state, package, res.atlas, res.scenery orelse res.atlas, collision, camera, extras[0..extra_count], hero, hero_visible, wheel_layer, res.wheel_shadow_shader);
-    if (state.s2_vm) |*vm| if (vm.active_dialogue) |dlg| {
-        context.window(12, 270, 488, 134);
-        const text_x: i32 = if (dlg.portrait != null) 98 else 24;
-        if (dlg.portrait) |rect| {
-            rl.drawRectangle(20, 280, rect.w + 4, rect.h + 4, .{ .r = 12, .g = 16, .b = 32, .a = 255 });
-            rl.drawRectangleLines(20, 280, rect.w + 4, rect.h + 4, .gold);
-            rl.drawTextureRec(res.atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = @floatFromInt(rect.w), .height = @floatFromInt(rect.h) }, .{ .x = 22, .y = 282 }, .white);
+    if (state.s2_vm) |*vm| {
+        if (vm.active_dialogue) |dlg| {
+            context.window(12, 270, 488, 134);
+            const text_x: i32 = if (dlg.portrait != null) 98 else 24;
+            if (dlg.portrait) |rect| {
+                rl.drawRectangle(20, 280, rect.w + 4, rect.h + 4, .{ .r = 12, .g = 16, .b = 32, .a = 255 });
+                rl.drawRectangleLines(20, 280, rect.w + 4, rect.h + 4, .gold);
+                rl.drawTextureRec(res.atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = @floatFromInt(rect.w), .height = @floatFromInt(rect.h) }, .{ .x = 22, .y = 282 }, .white);
+            }
+            if (dlg.speaker.len > 0) context.text(dlg.speaker, text_x, 278, 16, .gold);
+            const shown = dlg.text[0..dlg.revealedLength(state.field_state.scene_ticks)];
+            context.text(shown, text_x, 302, field.dialogueTextSize(dlg.text), .ray_white);
+            context.text("Z/Enter: continue    X: cancel", 268, 380, 10, .light_gray);
+        } else if (vm.active_choice) |choice| {
+            context.window(72, 240, 368, 36 + @as(i32, choice.count) * 28);
+            context.text("Choose:", 88, 250, 14, .gold);
+            for (0..choice.count) |ci| {
+                const y: i32 = 274 + @as(i32, @intCast(ci)) * 28;
+                const selected = ci == choice.cursor;
+                if (selected) {
+                    rl.drawRectangle(84, y - 3, 344, 24, .{ .r = 38, .g = 56, .b = 112, .a = 220 });
+                    context.text(">", 90, y, 16, .gold);
+                }
+                context.text(choice.options[ci], 108, y, 16, if (selected) .gold else .ray_white);
+            }
         }
-        if (dlg.speaker.len > 0) context.text(dlg.speaker, text_x, 278, 16, .gold);
-        const shown = dlg.text[0..dlg.revealedLength(state.field_state.scene_ticks)];
-        context.text(shown, text_x, 302, field.dialogueTextSize(dlg.text), .ray_white);
-        context.text("Z/Enter: continue    X: cancel", 268, 380, 10, .light_gray);
-    };
+    }
     if (res.scripted_dialogue) |list| drawDialogue(list, res.atlas, res.field_font, 8.0 / 5.0, 24.0);
     if (state.field_event) |active| if (active.session.fadeOverlay()) |fade| {
         // Subtract the overlay from the field colour and keep the canvas alpha.

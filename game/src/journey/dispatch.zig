@@ -113,6 +113,7 @@ fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: bat
                 .hero_x = state.field_state.x,
                 .hero_y = state.field_state.y,
                 .hero_facing = state.field_state.facing,
+                .direction = input.field.direction,
                 .action = input.field.action,
                 .cancel = input.field.cancel,
                 .scene_ticks = state.field_state.scene_ticks,
@@ -125,7 +126,7 @@ fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: bat
                     return .none;
                 }
             }
-            if (vm.active_dialogue != null or vm.controls_locked) {
+            if (vm.hasActiveModal()) {
                 state.field_state.scene_ticks +%= 1;
                 state.elapsed_ticks +|= 1;
                 return .none;

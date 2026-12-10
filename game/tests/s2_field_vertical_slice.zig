@@ -378,20 +378,25 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
     try std.testing.expectEqual(@as(i32, 0x13 * 8), tent_warp.x);
     try std.testing.expectEqual(@as(i32, 0x1D * 8), tent_warp.y);
 
-    // Verify the REAL Suikoden II opening cutscene (`VA01 Scene 1 ev[10]` + parallel `ev[11..14]`):
-    // tick through the entire 440-byte PS1 opening tent cutscene (Jowy walks in, speaks his opening
-    // dialogue lines with his 64x64 portrait, runs parallel sub-fibers, sets `story[0] |= 1`, and
-    // executes `0x3A` to hand free movement back to the player!).
+    // Verify BOTH interactive branches of the REAL Suikoden II opening cutscene (`VA01 Scene 1 ev[10]`):
+    // Path A: select Choice 0 ("Let's go outside....") -> sets `story[0] == 0x01`, unlocks controls!
     var jowy_lines: usize = 0;
     var saw_hurry_line = false;
+    var saw_opening_choice = false;
     for (0..600) |_| {
-        if (journey_state.s2_vm.?.active_dialogue) |dlg| {
+        if (journey_state.s2_vm.?.active_choice) |choice| {
+            try std.testing.expectEqual(@as(u8, 2), choice.count);
+            try std.testing.expect(std.mem.indexOf(u8, choice.options[0], "outside") != null);
+            try std.testing.expect(std.mem.indexOf(u8, choice.options[1], "sleep") != null);
+            saw_opening_choice = true;
+            // Confirm Choice 0 ("Let's go outside....").
+            _ = journey_state.tick(.{ .field = .{ .action = true } }, .{});
+        } else if (journey_state.s2_vm.?.active_dialogue) |dlg| {
             if (std.mem.eql(u8, dlg.speaker, "Jowy")) {
                 jowy_lines += 1;
                 try std.testing.expect(dlg.portrait != null);
                 if (std.mem.indexOf(u8, dlg.text, "hurry") != null) saw_hurry_line = true;
             }
-            // Confirm twice (reveal complete -> dismiss).
             _ = journey_state.tick(.{ .field = .{ .action = true } }, .{});
             _ = journey_state.tick(.{ .field = .{ .action = true } }, .{});
         } else {
@@ -400,9 +405,32 @@ test "live disc-compiled VA01 journey package loads through journey_content + jo
         }
     }
     try std.testing.expect(saw_hurry_line);
+    try std.testing.expect(saw_opening_choice);
     try std.testing.expect(jowy_lines >= 3);
-    try std.testing.expectEqual(@as(u8, 1), journey_state.s2_vm.?.story[0] & 1);
+    try std.testing.expectEqual(@as(u8, 0x01), journey_state.s2_vm.?.story[0]);
     try std.testing.expect(!journey_state.s2_vm.?.controls_locked);
+
+    // Path B: replay from fresh room state and pick Choice 1 ("I'm going to sleep.") via Down + Confirm!
+    // Verifies `op 0x29` jumps to label `0xFF 0x01`, Jowy says "Goodnight", and sets `story[0] == 0x21`!
+    var vm_sleep = journey.s2_event_runtime.State.init(s2_events);
+    vm_sleep.enterRoom("va01_room_1");
+    var saw_goodnight = false;
+    for (0..600) |step| {
+        const ticks: u32 = @intCast(step);
+        if (vm_sleep.active_choice != null) {
+            vm_sleep.tick(.{ .hero_x = 96, .hero_y = 136, .hero_facing = .down, .direction = .down, .scene_ticks = ticks });
+            vm_sleep.tick(.{ .hero_x = 96, .hero_y = 136, .hero_facing = .down, .action = true, .scene_ticks = ticks + 1 });
+        } else if (vm_sleep.active_dialogue) |dlg| {
+            if (std.mem.indexOf(u8, dlg.text, "Goodnight") != null) saw_goodnight = true;
+            vm_sleep.tick(.{ .hero_x = 96, .hero_y = 136, .hero_facing = .down, .action = true, .scene_ticks = ticks });
+            vm_sleep.tick(.{ .hero_x = 96, .hero_y = 136, .hero_facing = .down, .action = true, .scene_ticks = ticks + 1 });
+        } else {
+            vm_sleep.tick(.{ .hero_x = 96, .hero_y = 136, .hero_facing = .down, .scene_ticks = ticks });
+            if ((vm_sleep.story[0] & 0x20) != 0) break;
+        }
+    }
+    try std.testing.expect(saw_goodnight);
+    try std.testing.expectEqual(@as(u8, 0x21), vm_sleep.story[0]);
 
     // Trigger real PS1 `ev[13]` (hx=0x48, hy=0x58, facing=UP) -> `0x0C 01 3B 1D` -> automatically routes to `va01_tent_2`!
     vm.enterRoom("va01_room_0");

@@ -150,17 +150,68 @@ pub const LiveActor = struct {
 
 pub const LiveDialogue = struct {
     speaker: []const u8,
+    full_text: []const u8,
     text: []const u8,
+    next_offset: ?usize = null,
     portrait: ?field.Rect = null,
     opened_tick: u32 = 0,
     reveal_complete: bool = false,
     owner_fiber: u8 = 0,
+
+    pub fn fromFull(speaker: []const u8, full: []const u8, portrait: ?field.Rect, now: u32, owner: u8) LiveDialogue {
+        if (std.mem.indexOf(u8, full, "\n---\n")) |sep| {
+            return .{
+                .speaker = speaker,
+                .full_text = full,
+                .text = full[0..sep],
+                .next_offset = sep + 5,
+                .portrait = portrait,
+                .opened_tick = now,
+                .owner_fiber = owner,
+            };
+        }
+        return .{
+            .speaker = speaker,
+            .full_text = full,
+            .text = full,
+            .next_offset = null,
+            .portrait = portrait,
+            .opened_tick = now,
+            .owner_fiber = owner,
+        };
+    }
+
+    pub fn advancePage(self: *LiveDialogue, now: u32) bool {
+        const start = self.next_offset orelse return false;
+        if (start >= self.full_text.len) return false;
+        const rest = self.full_text[start..];
+        if (std.mem.indexOf(u8, rest, "\n---\n")) |sep| {
+            self.text = rest[0..sep];
+            self.next_offset = start + sep + 5;
+        } else {
+            self.text = rest;
+            self.next_offset = null;
+        }
+        self.opened_tick = now;
+        self.reveal_complete = false;
+        return true;
+    }
 
     pub fn revealedLength(self: LiveDialogue, now: u32) usize {
         if (self.reveal_complete) return self.text.len;
         const elapsed = now -| self.opened_tick;
         return @min(self.text.len, @as(usize, elapsed) * 2 + 1);
     }
+};
+
+pub const LiveChoice = struct {
+    speaker: []const u8 = "",
+    portrait: ?field.Rect = null,
+    options: [4][]const u8 = @splat(""),
+    count: u8 = 0,
+    cursor: u8 = 0,
+    owner_fiber: u8 = 0,
+    nav_cooldown: u8 = 0,
 };
 
 pub const WarpRequest = struct {
@@ -195,6 +246,7 @@ pub const TickInput = struct {
     hero_x: i32,
     hero_y: i32,
     hero_facing: field.Direction,
+    direction: ?field.Direction = null,
     action: bool = false,
     cancel: bool = false,
     scene_ticks: u32 = 0,
@@ -264,21 +316,30 @@ pub const State = struct {
     temp_flags: [256]u8 = @splat(0),
     local_flags: u8 = 0,
     aux_flags: u8 = 0,
+    last_choice: u8 = 0,
     controls_locked: bool = false,
     actors: [max_actors]LiveActor = @splat(.{}),
     fibers: [max_fibers]Fiber = @splat(.{}),
     active_dialogue: ?LiveDialogue = null,
+    active_choice: ?LiveChoice = null,
     pending_warp: ?WarpRequest = null,
+    pending_bgm: ?u16 = null,
     pending_battle: ?u16 = null,
+    pending_party_join: ?u16 = null,
 
     pub fn init(packet: *const Packet) State {
         return .{ .packet = packet };
+    }
+
+    pub fn hasActiveModal(self: State) bool {
+        return self.active_dialogue != null or self.active_choice != null or self.controls_locked;
     }
 
     pub fn enterRoom(self: *State, room_id: []const u8) void {
         self.local_flags = 0;
         self.controls_locked = false;
         self.active_dialogue = null;
+        self.active_choice = null;
         self.pending_warp = null;
         self.fibers = @splat(.{});
         self.actors = @splat(.{});
@@ -307,12 +368,37 @@ pub const State = struct {
     pub fn tick(self: *State, input: TickInput) void {
         if (self.current_room == null) return;
 
-        // 1. Handle active VM dialogue confirmation.
+        // 1. Handle active VM choice menu navigation & confirmation (`op 0x28`).
+        if (self.active_choice) |*choice| {
+            if (choice.nav_cooldown > 0) {
+                if (input.direction == null) choice.nav_cooldown = 0 else choice.nav_cooldown -= 1;
+            } else if (input.direction) |dir| {
+                if (choice.count > 1) {
+                    if (dir == .up or dir == .left) {
+                        choice.cursor = if (choice.cursor == 0) choice.count - 1 else choice.cursor - 1;
+                        choice.nav_cooldown = 10;
+                    } else if (dir == .down or dir == .right) {
+                        choice.cursor = (choice.cursor + 1) % choice.count;
+                        choice.nav_cooldown = 10;
+                    }
+                }
+            }
+            if (input.action) {
+                self.last_choice = choice.cursor;
+                self.active_choice = null;
+            } else if (input.cancel and choice.count > 0) {
+                self.last_choice = choice.count - 1;
+                self.active_choice = null;
+            }
+            return;
+        }
+
+        // 2. Handle active VM dialogue pagination & confirmation.
         if (self.active_dialogue) |*dlg| {
             if (input.action or input.cancel) {
                 if (!dlg.reveal_complete and dlg.revealedLength(input.scene_ticks) < dlg.text.len and !input.cancel) {
                     dlg.reveal_complete = true;
-                } else {
+                } else if (!dlg.advancePage(input.scene_ticks)) {
                     const owner = dlg.owner_fiber;
                     self.active_dialogue = null;
                     // Match `0x8009DD50`: if the owning fiber now sits on `0xFF 0xFE`, terminate it immediately.
@@ -340,6 +426,24 @@ pub const State = struct {
         const w = self.pending_warp;
         self.pending_warp = null;
         return w;
+    }
+
+    pub fn takeBgm(self: *State) ?u16 {
+        const b = self.pending_bgm;
+        self.pending_bgm = null;
+        return b;
+    }
+
+    pub fn takeBattle(self: *State) ?u16 {
+        const b = self.pending_battle;
+        self.pending_battle = null;
+        return b;
+    }
+
+    pub fn takePartyJoin(self: *State) ?u16 {
+        const p = self.pending_party_join;
+        self.pending_party_join = null;
+        return p;
     }
 
     fn evalPredicate(self: *const State, room: *const RoomEvents, pred: []const u8, input: TickInput, out_talker: *u8) bool {
@@ -490,7 +594,7 @@ pub const State = struct {
             while (safety < 256) : (safety += 1) {
                 var f = &self.fibers[fi];
                 if (!f.active or (f.trigger_mask & mask) == 0) break;
-                if (self.active_dialogue != null or self.pending_warp != null) return;
+                if (self.active_dialogue != null or self.active_choice != null or self.pending_warp != null) return;
                 if (f.wait_ticks > 0) {
                     f.wait_ticks -= 1;
                     break;
@@ -515,7 +619,7 @@ pub const State = struct {
                 const keep_running = self.execOpcode(room, @intCast(fi), input);
                 // Match `0x8009DD50..0x8009DD88`: check for `0xFF 0xFE` immediately after each opcode
                 // (unless dialogue opened and owns this fiber until dismissed).
-                if (f.active and self.active_dialogue == null and f.peekByte(f.pc) == 0xFF) {
+                if (f.active and self.active_dialogue == null and self.active_choice == null and f.peekByte(f.pc) == 0xFF) {
                     if (f.peekByte(f.pc + 1) == 0xFE) {
                         f.pc += 2;
                         if (f.fork_remaining > 0) {
@@ -533,7 +637,7 @@ pub const State = struct {
         }
         // Softlock guard: if controls were locked by an exclusive script fiber (`trigger_mask == 1`)
         // and no exclusive fiber remains active, release controls cleanly.
-        if (self.controls_locked and self.active_dialogue == null) {
+        if (self.controls_locked and self.active_dialogue == null and self.active_choice == null) {
             var any_exclusive = false;
             for (self.fibers) |fiber| {
                 if (fiber.active and fiber.trigger_mask == 1) {
@@ -571,13 +675,7 @@ pub const State = struct {
             speaker = self.actors[actor_slot].name;
             portrait = self.actors[actor_slot].portrait;
         }
-        self.active_dialogue = .{
-            .speaker = speaker,
-            .text = text,
-            .portrait = portrait,
-            .opened_tick = now,
-            .owner_fiber = fiber_idx,
-        };
+        self.active_dialogue = LiveDialogue.fromFull(speaker, text, portrait, now, fiber_idx);
     }
 
     fn execOpcode(self: *State, room: *const RoomEvents, fiber_idx: u8, input: TickInput) bool {
@@ -745,18 +843,51 @@ pub const State = struct {
                 const mask = readByte(f) orelse return false;
                 if (mask == 0xFE) self.local_flags = 0 else self.local_flags &= ~mask;
             },
-            0x28 => { // Dialogue choice menu (`slot`, `count`, `count` pairs of `(bank, idx)` + default)
+            0x28 => { // Interactive choice menu (`slot`, `hdr`, `count`, `count` pairs of `(bank, idx)`)
+                const slot = readByte(f) orelse return false;
                 _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
-                const n = readByte(f) orelse return false;
-                for (0..@as(usize, n) * 2) |_| _ = readByte(f) orelse return false;
+                const count = readByte(f) orelse return false;
+                var choice = LiveChoice{
+                    .count = @min(count, 4),
+                    .owner_fiber = fiber_idx,
+                };
+                if (slot < max_actors and self.actors[slot].present) {
+                    choice.speaker = self.actors[slot].name;
+                    choice.portrait = self.actors[slot].portrait;
+                }
+                for (0..count) |ci| {
+                    const bank = readByte(f) orelse return false;
+                    const idx = readByte(f) orelse return false;
+                    if (ci < 4) {
+                        if (bank < room.dialogue_banks.len and idx < room.dialogue_banks[bank].len) {
+                            choice.options[ci] = room.dialogue_banks[bank][idx];
+                        } else if (idx < room.dialogues.len) {
+                            choice.options[ci] = room.dialogues[idx];
+                        }
+                    }
+                }
+                if (choice.count > 0) {
+                    self.active_choice = choice;
+                    return false;
+                }
             },
-            0x29 => { // Branch jump table (`count`, `count` branch IDs, `0xFF`, then branch 0 ID byte)
+            0x29 => { // Branch jump table (`SLUS_009.58 @ 0x800A19D8`: `count`, `count` label IDs)
                 const n = readByte(f) orelse return false;
-                for (0..n) |_| _ = readByte(f) orelse return false;
-                if (f.peekByte(f.pc) == 0xFF) _ = readByte(f);
-                // Enter branch 0 cleanly (skip branch-0 marker byte `0x00`).
-                _ = readByte(f) orelse return false;
+                var target_label: u8 = 0;
+                const chosen = if (n > 0 and self.last_choice < n) self.last_choice else 0;
+                for (0..n) |bi| {
+                    const lbl = readByte(f) orelse return false;
+                    if (bi == chosen) target_label = lbl;
+                }
+                // Scan from byte 0 of this fiber's script for `0xFF <target_label>` and jump right after it.
+                const total = f.byteLen();
+                var scan: usize = 0;
+                while (scan + 1 < total) : (scan += 1) {
+                    if (f.peekByte(scan) == 0xFF and f.peekByte(scan + 1) == target_label) {
+                        f.pc = scan + 2;
+                        break;
+                    }
+                }
             },
             0x2C, 0x2D => {}, // Camera follow lock/unlock
             0x2E => f.fast_mode = true,
@@ -840,9 +971,10 @@ pub const State = struct {
                 const mask = readByte(f) orelse return false;
                 self.temp_flags[idx] &= ~mask;
             },
-            0x65 => { // Screen/BGM control (2 bytes)
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
+            0x65 => { // Screen/BGM control (`cmd`, `id`)
+                const cmd = readByte(f) orelse return false;
+                const id = readByte(f) orelse return false;
+                if (cmd == 0) self.pending_bgm = id;
             },
             0x68 => { // Actor layer/priority (3 bytes: mode, slot, val)
                 _ = readByte(f) orelse return false;

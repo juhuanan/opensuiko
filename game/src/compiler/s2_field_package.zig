@@ -1370,7 +1370,7 @@ pub fn exportVa01FieldPackage(
                 const out_strs = try a.alloc([]const u8, bank.len);
                 for (bank, out_strs) |raw, *dst_str| {
                     const cleaned = try cleanDialoguePages(a, &.{raw});
-                    dst_str.* = if (cleaned.len > 0) cleaned[0] else "";
+                    dst_str.* = if (cleaned.len > 0) try std.mem.join(a, "\n---\n", cleaned) else "";
                 }
                 dst_bank.* = out_strs;
             }
