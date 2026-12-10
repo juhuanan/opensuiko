@@ -1274,6 +1274,7 @@ fn emitRegionBgmAndSfx(
         note: u8 = 60,
         frames: u32,
         sha256: []const u8,
+        retrigger: bool = false,
         restore_stream: bool = false,
     };
     const sfx_specs = [_]struct { id: u16, src: []const u8, restore: bool }{
@@ -1297,8 +1298,10 @@ fn emitRegionBgmAndSfx(
         try cues.append(allocator, .{
             .id = sp.id,
             .path = fname,
+            .bank = if (sp.id == 0x5a1) 2 else 0,
             .frames = @max(@min(info.frames, 48000 * 29), 1),
             .sha256 = sha,
+            .retrigger = false,
             .restore_stream = sp.restore,
         });
     }

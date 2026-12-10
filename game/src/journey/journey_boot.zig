@@ -149,7 +149,17 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
         }
         if (check_journey_files) {
             try validateAudio(allocator, init.io, directory, diagnostic);
-            try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
+            if (!pc_profile) {
+                try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
+            } else if (directory.access(init.io, "video/movies.zon", .{})) |_| {
+                try journey_content.checkMovies(allocator, init.io, directory, diagnostic);
+            } else |err| switch (err) {
+                error.FileNotFound => {},
+                else => {
+                    diagnostic.* = .{ .path = "video/movies.zon", .cause = err };
+                    return err;
+                },
+            }
         }
     } else if (check_journey_files) {
         if (directory.access(init.io, "video/movies.zon", .{})) |_| {
