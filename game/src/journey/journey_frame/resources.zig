@@ -100,6 +100,7 @@ pub const Resources = struct {
     outgoing_canvas: rl.RenderTexture2D,
     field_canvas: rl.RenderTexture2D,
     war_renderer: WarRenderer,
+    utf8_font: ?rl.Font = null,
     party_background: ?party_view.Background = null,
     wheel_shadow_shader: ?rl.Shader = null,
     field_effect_half_shader: ?rl.Shader = null,
@@ -208,6 +209,7 @@ pub const Resources = struct {
         errdefer rl.unloadRenderTexture(field_canvas);
 
         const war_renderer = try WarRenderer.init(path);
+        const utf8_font = if (boot_state.bundle.ui) |ui_meta| (if (ui_meta.isUtf8()) loadUtf8Font(allocator, path, boot_state) else null) else null;
 
         return .{
             .allocator = allocator,
@@ -231,10 +233,12 @@ pub const Resources = struct {
             .outgoing_canvas = outgoing_canvas,
             .field_canvas = field_canvas,
             .war_renderer = war_renderer,
+            .utf8_font = utf8_font,
         };
     }
 
     pub fn deinit(self: *Resources) void {
+        if (self.utf8_font) |font| rl.unloadFont(font);
         if (self.field_effect_half_shader) |shader| rl.unloadShader(shader);
         if (self.wheel_shadow_shader) |shader| rl.unloadShader(shader);
         if (self.party_background) |background| background.deinit();
@@ -313,3 +317,66 @@ pub const Resources = struct {
         }
     }
 };
+
+fn collectUtf8Codepoints(allocator: std.mem.Allocator, boot_state: *const boot.Boot) ![]i32 {
+    var seen: std.AutoHashMapUnmanaged(i32, void) = .empty;
+    defer seen.deinit(allocator);
+    var list: std.ArrayList(i32) = .empty;
+    errdefer list.deinit(allocator);
+
+    const addText = struct {
+        fn run(alloc: std.mem.Allocator, map: *std.AutoHashMapUnmanaged(i32, void), out: *std.ArrayList(i32), text: []const u8) !void {
+            const view = std.unicode.Utf8View.init(text) catch return;
+            var it = view.iterator();
+            while (it.nextCodepoint()) |cp| {
+                const v: i32 = @intCast(cp);
+                if (!map.contains(v)) {
+                    try map.put(alloc, v, {});
+                    try out.append(alloc, v);
+                }
+            }
+        }
+    }.run;
+
+    for (32..127) |c| {
+        const v: i32 = @intCast(c);
+        try seen.put(allocator, v, {});
+        try list.append(allocator, v);
+    }
+    for (boot_state.bundle.package.rooms) |room| {
+        try addText(allocator, &seen, &list, room.title);
+        for (room.npcs) |npc| {
+            try addText(allocator, &seen, &list, npc.name);
+            for (npc.pages) |page| try addText(allocator, &seen, &list, page);
+        }
+    }
+    for (boot_state.bundle.combat.party) |member| try addText(allocator, &seen, &list, member.name);
+    for (boot_state.bundle.combat.enemies) |enemy| try addText(allocator, &seen, &list, enemy.name);
+    if (boot_state.seed) |seed| try addText(allocator, &seen, &list, seed.value.default_name);
+    return list.toOwnedSlice(allocator);
+}
+
+fn loadUtf8Font(allocator: std.mem.Allocator, content_root: []const u8, boot_state: *const boot.Boot) ?rl.Font {
+    const codepoints = collectUtf8Codepoints(allocator, boot_state) catch return null;
+    defer allocator.free(codepoints);
+
+    if (raylib_app.joinSentinelPath(allocator, content_root, "ui/font.ttf")) |packaged| {
+        defer allocator.free(packaged);
+        if (rl.loadFontEx(packaged, 24, codepoints)) |font| {
+            if (font.texture.id != 0) return font;
+        } else |_| {}
+    } else |_| {}
+
+    const fallbacks = [_][:0]const u8{
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    };
+    for (fallbacks) |candidate| {
+        if (rl.loadFontEx(candidate, 24, codepoints)) |font| {
+            if (font.texture.id != 0) return font;
+        } else |_| {}
+    }
+    return null;
+}

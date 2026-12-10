@@ -39,6 +39,7 @@ pub const Boot = struct {
         const state = try self.initialize(.{ .opening = .{ .hero = hero, .money = seed.money } });
         switch (seed.story_defaults) {
             .field_programs => if (state.field_state.progress.story.scenario == null) return error.MissingNewGameStoryDefaults,
+            .none => {},
         }
         if (self.hero_name_override) |old| self.allocator.free(old);
         self.hero_name_override = name;
@@ -125,9 +126,16 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
     };
     var directory = try std.Io.Dir.cwd().openDir(init.io, path, .{});
     defer directory.close(init.io);
-    for ([_][]const u8{ "room.zon", "journey.zon", "battle/trial.zon", "battle/field_events.zon" }) |artifact| {
+    const pc_profile = isPcSeed(allocator, init.io, directory);
+    for ([_][]const u8{ "room.zon", "journey.zon", "battle/trial.zon" }) |artifact| {
         directory.access(init.io, artifact, .{}) catch |err| {
             diagnostic.* = .{ .path = artifact, .cause = err };
+            return err;
+        };
+    }
+    if (!pc_profile) {
+        directory.access(init.io, "battle/field_events.zon", .{}) catch |err| {
+            diagnostic.* = .{ .path = "battle/field_events.zon", .cause = err };
             return err;
         };
     }
@@ -145,7 +153,7 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
     const members = try allocator.alloc(battle.Member, journey.roster_capacity);
     errdefer allocator.free(members);
     var party_diagnostic: party_content.Diagnostic = .{};
-    var party = party_content.load(allocator, init.io, directory, true, &party_diagnostic) catch |err| {
+    var party = party_content.load(allocator, init.io, directory, !seed.value.isPcProfile(), &party_diagnostic) catch |err| {
         if (party_diagnostic.path.len != 0) diagnostic.* = .{ .path = party_diagnostic.path, .cause = err };
         return err;
     };
@@ -162,11 +170,21 @@ pub fn load(init: std.process.Init, args: []const [:0]const u8, check_journey_fi
     return result;
 }
 
+fn isPcSeed(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir) bool {
+    const bytes = directory.readFileAlloc(io, new_game.Config.path, allocator, .limited(new_game.Config.max_bytes)) catch return false;
+    defer allocator.free(bytes);
+    return std.mem.indexOf(u8, bytes, "\"suikoden-new-game/pc-1\"") != null;
+}
+
 pub fn loadSeed(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, package: field.Package) !new_game.Parsed {
     const bytes = try directory.readFileAlloc(io, new_game.Config.path, allocator, .limited(new_game.Config.max_bytes));
     defer allocator.free(bytes);
-    try new_game.verifyCanonical(bytes);
-    return new_game.load(allocator, bytes, package);
+    const parsed = try new_game.load(allocator, bytes, package);
+    errdefer parsed.deinit();
+    if (!parsed.value.isPcProfile()) {
+        try new_game.verifyCanonical(bytes);
+    }
+    return parsed;
 }
 
 fn validateAudio(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, diagnostic: *journey_content.Diagnostic) !void {

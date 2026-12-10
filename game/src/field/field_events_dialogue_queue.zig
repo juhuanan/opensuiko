@@ -28,6 +28,7 @@ pub const DialogueData = struct {
     pub const room_portrait_schema = "suikoden-field-dialogue/8";
     pub const party_schema = "suikoden-field-dialogue/9";
     pub const interaction_schema = "suikoden-field-dialogue/10";
+    pub const pc_utf8_schema = "suikoden-field-dialogue/pc-1";
     const Prefix = struct { program: []const u8, command: u16, box: u8, text: ?u16 = null, absent_character: ?u8 = null, image: ?u8 = null };
 
     schema: []const u8,
@@ -58,9 +59,10 @@ pub const DialogueData = struct {
     }
 
     pub fn validate(self: DialogueData, content: runtime.Content) !void {
+        const pc_utf8 = std.mem.eql(u8, self.schema, pc_utf8_schema);
         const party = self.usesPartySchema();
         const room_portraits = party or std.mem.eql(u8, self.schema, room_portrait_schema);
-        const room_anchors = room_portraits or std.mem.eql(u8, self.schema, "suikoden-field-dialogue/7");
+        const room_anchors = pc_utf8 or room_portraits or std.mem.eql(u8, self.schema, "suikoden-field-dialogue/7");
         const extended = room_anchors or std.mem.eql(u8, self.schema, "suikoden-field-dialogue/6");
         if ((!extended and !std.mem.eql(u8, self.schema, "suikoden-field-dialogue/5")) or self.content_sha256.len != 64 or self.anchors.len > 1024 or self.texts.len > 1024 or self.prefixes.len > 1024 or self.images.len > 64 or self.descriptor_changes.len > 64) return error.InvalidFieldDialogue;
         if (!extended and (self.allow_pages or self.allow_substitution)) return error.InvalidFieldDialogue;

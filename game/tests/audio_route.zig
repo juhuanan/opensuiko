@@ -315,3 +315,17 @@ test "wheel field music requires audio6 and a complete unique stream set" {
     tracks[7] = tracks[6];
     try std.testing.expectError(error.InvalidFieldAudio, packet.validate());
 }
+
+test "PC-extracted field audio profile allows PC WAV rates while PS1 schemas stay strict" {
+    const sha = "0000000000000000000000000000000000000000000000000000000000000000";
+    const pc_tracks = [_]route.StreamTrack{
+        .{ .id = .area_b, .path = "area_b.wav", .sample_rate = 22050, .frames = 1000, .loop_start_frame = 0, .volume = 127, .sha256 = sha },
+        .{ .id = .founding, .path = "founding.wav", .sample_rate = 22050, .frames = 2000, .loop_start_frame = 0, .volume = 127, .sha256 = sha },
+    };
+    var packet: route.FieldContent = .{ .schema = "suikoden-field-audio/pc-1", .tracks = &pc_tracks };
+    try packet.validate();
+
+    // PS1 schema must still reject non-PS1 founding track parameters.
+    packet.schema = "suikoden-field-audio/6";
+    try std.testing.expectError(error.InvalidFieldAudio, packet.validate());
+}

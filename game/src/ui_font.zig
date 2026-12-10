@@ -16,6 +16,10 @@ pub const Font = struct {
     // its own texture; ASCII and window pieces continue to share the UI atlas.
     field_glyphs: []const Glyph = &.{},
 
+    pub fn isUtf8(self: Font) bool {
+        return std.mem.eql(u8, self.schema, "suikoden-ui-font/2");
+    }
+
     pub fn fieldGlyph(self: Font, ch: []const u8) ?Glyph {
         if (ch.len == 1) if (self.glyph(ch[0])) |g| return g;
         return self.localizedGlyph(ch);
@@ -42,7 +46,12 @@ pub const Font = struct {
     }
 
     pub fn validate(self: Font, atlas_width: i32, atlas_height: i32) !void {
-        if (!std.mem.eql(u8, self.schema, "suikoden-ui-font/1") or self.glyphs.len == 0 or self.glyphs.len > 128 or self.window.len != 9) return error.InvalidUiFont;
+        const utf8_mode = self.isUtf8();
+        if ((!utf8_mode and !std.mem.eql(u8, self.schema, "suikoden-ui-font/1")) or
+            (!utf8_mode and self.glyphs.len == 0) or self.glyphs.len > 128 or self.window.len != 9)
+        {
+            return error.InvalidUiFont;
+        }
         for (self.glyphs, 0..) |entry, index| {
             if (entry.field_font or entry.character.len != 1 or entry.character[0] < 32 or entry.character[0] > 126 or entry.advance < 1 or entry.advance > 8 or (entry.rect == null) != (entry.character[0] == ' ')) return error.InvalidUiFont;
             if (entry.rect) |rect| if (rect.x < 0 or rect.y < 0 or rect.w <= 0 or rect.h <= 0 or rect.x + rect.w > atlas_width or rect.y + rect.h > atlas_height) return error.InvalidUiFont;

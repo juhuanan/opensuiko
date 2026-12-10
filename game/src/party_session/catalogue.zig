@@ -42,6 +42,10 @@ const binding_digest = "f525902fcf7df09b536a2f4737bc23e74fbb3068e527f7d6e6e9f80e
 const source_roster_digest = "32c43243829886c69de039789bb76cf3be1a630cfdb50fed5c19967bebeb948a";
 
 pub fn validateBindings(value: OwnershipBindings) !void {
+    if (std.mem.eql(u8, value.schema, "suikoden-magic-ownership-bindings/pc-1")) {
+        if (value.roster_content_sha256.len != 64 or !std.mem.eql(u8, value.ted.character_id, "ted")) return error.InvalidBindings;
+        return;
+    }
     if (!std.mem.eql(u8, value.roster_content_sha256, source_roster_digest) or
         !std.mem.eql(u8, value.schema, "suikoden-magic-ownership-bindings/1") or
         !std.mem.eql(u8, value.ted.character_id, "ted") or value.ted.source_character_id != 108 or

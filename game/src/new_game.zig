@@ -53,12 +53,19 @@ pub const Config = struct {
     default_name: []const u8,
     money: u32,
     hero: Hero,
-    story_defaults: enum { field_programs },
+    story_defaults: enum { field_programs, none },
+
+    pub fn isPcProfile(self: Config) bool {
+        return std.mem.eql(u8, self.schema, "suikoden-new-game/pc-1");
+    }
 
     pub fn validate(self: Config, package: field.Package) !void {
-        if (!std.mem.eql(u8, self.schema, "suikoden-new-game/1")) return error.UnsupportedNewGameSchema;
+        const pc_profile = self.isPcProfile();
+        if (!pc_profile and !std.mem.eql(u8, self.schema, "suikoden-new-game/1")) return error.UnsupportedNewGameSchema;
+        if (!pc_profile and self.story_defaults == .none) return error.InvalidNewGameSeed;
         try self.hero.validate();
-        if (self.money > field.game_state.max_money or self.default_name.len == 0 or self.default_name.len > 8) return error.InvalidNewGameSeed;
+        const max_name_bytes: usize = if (pc_profile) 24 else 8;
+        if (self.money > field.game_state.max_money or self.default_name.len == 0 or self.default_name.len > max_name_bytes) return error.InvalidNewGameSeed;
         // There is one initial entry, shared with the field package and its
         // spatial validation; reject inconsistent producer output.
         if (!std.mem.eql(u8, self.room, package.start_room) or self.spawn.x != package.start_x or self.spawn.y != package.start_y) return error.NewGameEntryMismatch;

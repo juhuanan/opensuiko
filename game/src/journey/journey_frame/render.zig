@@ -580,6 +580,7 @@ pub const Presentation = struct {
         const scene = resolveScene(state, title);
         const context: ui.Context = .{
             .source = if (boot_state.bundle.ui) |*font| .{ .font = font, .atlas = res.atlas } else null,
+            .utf8_font = res.utf8_font,
             .appearance = if (scene != .title)
                 (if (state.field_state.progress.story.scenario) |story| story.window_appearance else .{})
             else

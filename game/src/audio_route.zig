@@ -38,6 +38,14 @@ pub const StreamTrack = struct {
         return true;
     }
     pub fn validate(self: StreamTrack) !void {
+        return self.validateInner(true);
+    }
+
+    pub fn validateRelaxedFounding(self: StreamTrack) !void {
+        return self.validateInner(false);
+    }
+
+    fn validateInner(self: StreamTrack, strict_ps1_founding: bool) !void {
         const expected = switch (self.id) {
             .battle => "battle.wav",
             .boss => "boss.wav",
@@ -55,7 +63,9 @@ pub const StreamTrack = struct {
             else => return error.InvalidBattleAudio,
         };
         if (self.id == .founding) {
-            if (self.restart_after_ticks != 7249 or self.loop_start_frame != 0 or self.sample_rate != 37800 or self.frames != 4632768 or self.volume != 127) return error.InvalidBattleAudio;
+            if (strict_ps1_founding) {
+                if (self.restart_after_ticks != 7249 or self.loop_start_frame != 0 or self.sample_rate != 37800 or self.frames != 4632768 or self.volume != 127) return error.InvalidBattleAudio;
+            }
         } else if (self.restart_after_ticks != null) return error.InvalidBattleAudio;
         if (!std.mem.eql(u8, self.path, expected) or self.sample_rate < 8000 or self.sample_rate > 48000 or self.frames == 0 or self.frames > 48000 * 600 or self.loop_start_frame >= self.frames or self.volume > 127 or self.sha256.len != 64) return error.InvalidBattleAudio;
         for (self.sha256) |char| if (!(char >= '0' and char <= '9') and !(char >= 'a' and char <= 'f')) return error.InvalidBattleAudio;
@@ -136,6 +146,14 @@ pub const FieldContent = struct {
     pub const current_schema = "suikoden-field-audio/6";
 
     pub fn validate(self: FieldContent) !void {
+        if (std.mem.eql(u8, self.schema, "suikoden-field-audio/pc-1")) {
+            if (self.tracks.len == 0 or self.tracks.len > 8) return error.InvalidFieldAudio;
+            for (self.tracks, 0..) |track, index| {
+                try track.validateRelaxedFounding();
+                for (self.tracks[0..index]) |prior| if (prior.id == track.id) return error.InvalidFieldAudio;
+            }
+            return;
+        }
         if (!std.mem.eql(u8, self.schema, current_schema) or self.tracks.len != 8 or
             self.get(.area_b) == null or self.get(.ruins) == null or self.get(.lakeshore) == null or
             self.get(.headquarters) == null or self.get(.founding) == null or self.get(.infiltration) == null or
@@ -277,6 +295,16 @@ pub const SoundContent = struct {
     }
 
     pub fn validate(self: SoundContent) !void {
+        if (std.mem.eql(u8, self.schema, "suikoden-battle-sfx/pc-1")) {
+            if (self.sample_rate < 8000 or self.sample_rate > 48000 or self.cues.len == 0 or self.cues.len > 256) return error.InvalidBattleSounds;
+            for (self.cues, 0..) |cue, index| {
+                const expected = cueFilename(cue.id);
+                if (cue.frames == 0 or cue.frames > 48000 * 30 or !std.mem.eql(u8, cue.path, &expected) or cue.sha256.len != 64) return error.InvalidBattleSounds;
+                for (cue.sha256) |char| if (!(char >= '0' and char <= '9') and !(char >= 'a' and char <= 'f')) return error.InvalidBattleSounds;
+                for (self.cues[0..index]) |previous| if (previous.id == cue.id) return error.InvalidBattleSounds;
+            }
+            return;
+        }
         const vault = std.mem.eql(u8, self.schema, "suikoden-battle-sfx/6");
         const founding = vault or std.mem.eql(u8, self.schema, "suikoden-battle-sfx/5");
         const restoration = founding or std.mem.eql(u8, self.schema, "suikoden-battle-sfx/4");

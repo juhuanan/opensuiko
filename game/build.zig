@@ -743,6 +743,23 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(saturn_tests, "tests/saturn_pack_conformance.zig", &.{ "audio_route", "zon_load", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "tests/saturn_package_boot.zig", &.{"saturn_package"}, false);
     compiler_tests.dependOn(saturn_tests);
+
+    _ = r.addHostTool("compile-pc", "Inspect, verify, and extract 1998 Windows Suikoden PC assets", "suikoden-pc-compiler", "src/compiler/pc_main.zig", &.{});
+    const pc_tests = b.step("test-pc", "Run pure-Zig Suikoden PC decoder and asset-pack tests");
+    r.addTests(pc_tests, &.{
+        "src/compiler/pc_szdd.zig",
+        "src/compiler/pc_z2.zig",
+        "src/compiler/pc_is3.zig",
+        "src/compiler/pc_iso.zig",
+        "src/compiler/pc_avi.zig",
+        "src/compiler/pc_text.zig",
+        "src/compiler/pc_dat.zig",
+        "src/compiler/pc_datadll.zig",
+        "src/compiler/pc_area_dll.zig",
+        "src/compiler/pc_world_map.zig",
+        "src/compiler/pc_pack.zig",
+    }, &.{}, false);
+    compiler_tests.dependOn(pc_tests);
     const hq_launch_test = b.step("test-hq-launch", "Check the production HQ context entry point");
     _ = r.addTest(hq_launch_test, "tests/hq/launch.zig", &.{"hq"}, false);
     b.step("test-hq-session", "Check the production HQ constructor").dependOn(hq_launch_test);

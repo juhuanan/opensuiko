@@ -6,10 +6,27 @@ const WindowAppearance = @import("field").game_state.event_runtime.WindowAppeara
 /// Borrows the content font and the renderer's atlas for one frame.
 pub const Context = struct {
     source: ?struct { font: *const ui_font.Font, atlas: rl.Texture2D } = null,
+    utf8_font: ?rl.Font = null,
     appearance: WindowAppearance = .{},
 
+    fn hasNonAscii(bytes: []const u8) bool {
+        for (bytes) |b| if (b >= 0x80) return true;
+        return false;
+    }
+
     pub fn text(self: *const Context, bytes: []const u8, x: i32, y: i32, size: i32, color: rl.Color) void {
-        if (self.source) |source| return drawSourceText(source.font, source.atlas, bytes, x, y, size, color);
+        const use_utf8 = self.utf8_font != null and (self.source == null or self.source.?.font.isUtf8() or hasNonAscii(bytes));
+        if (use_utf8) {
+            var buffer: [4097]u8 = undefined;
+            const length = @min(bytes.len, buffer.len - 1);
+            @memcpy(buffer[0..length], bytes[0..length]);
+            buffer[length] = 0;
+            rl.drawTextEx(self.utf8_font.?, buffer[0..length :0], .{ .x = @floatFromInt(x), .y = @floatFromInt(y) }, @floatFromInt(size), 1.0, color);
+            return;
+        }
+        if (self.source) |source| {
+            if (!source.font.isUtf8()) return drawSourceText(source.font, source.atlas, bytes, x, y, size, color);
+        }
         var buffer: [4097]u8 = undefined;
         const length = @min(bytes.len, buffer.len - 1);
         @memcpy(buffer[0..length], bytes[0..length]);

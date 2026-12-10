@@ -11,7 +11,7 @@ const ui_font = @import("ui_font");
 const audio_route = @import("audio_route");
 pub const BattleRooms = @import("field_events").BattleRooms;
 const optional_games = journey.dice.games;
-const dice_presentation = @import("dice_presentation");
+pub const dice_presentation = @import("dice_presentation");
 const world_view = @import("world_view");
 pub const duel_presentation = @import("duel_presentation");
 const title = @import("pause_menu").title;
@@ -257,14 +257,16 @@ pub const Bundle = struct {
             };
             if (binding.dialogue.anchors.len != 0 or binding.dialogue.texts.len != 0) {
                 const font = ui orelse return diagnostic.record(ui_path, error.MissingUiFont);
-                for (binding.dialogue.texts) |entry| for (entry.tokens) |token| {
-                    const text = if (token.kind == .player_name) name: {
-                        const hero = combat_value.partyProfile("hero") orelse return diagnostic.record(file_path, error.MissingSourcePartyIdentity);
-                        break :name hero.name;
-                    } else token.text orelse continue;
-                    var chars = (std.unicode.Utf8View.init(text) catch return diagnostic.record(ui_path, error.MissingOpeningGlyph)).iterator();
-                    while (chars.nextCodepointSlice()) |ch| if (font.fieldGlyph(ch) == null) return diagnostic.record(ui_path, error.MissingOpeningGlyph);
-                };
+                if (!font.isUtf8()) {
+                    for (binding.dialogue.texts) |entry| for (entry.tokens) |token| {
+                        const text = if (token.kind == .player_name) name: {
+                            const hero = combat_value.partyProfile("hero") orelse return diagnostic.record(file_path, error.MissingSourcePartyIdentity);
+                            break :name hero.name;
+                        } else token.text orelse continue;
+                        var chars = (std.unicode.Utf8View.init(text) catch return diagnostic.record(ui_path, error.MissingOpeningGlyph)).iterator();
+                        while (chars.nextCodepointSlice()) |ch| if (font.fieldGlyph(ch) == null) return diagnostic.record(ui_path, error.MissingOpeningGlyph);
+                    };
+                }
             }
         }
     }
@@ -368,7 +370,7 @@ pub const Bundle = struct {
             try journey.duel.load(backing, journey.duel.content_zon);
         defer rules.deinit();
         value.validate(rules.value) catch |err| return diagnostic.record(file.path, err);
-        if (ui) |font| for (rules.value.duels) |match| {
+        if (ui) |font| if (!font.isUtf8()) for (rules.value.duels) |match| {
             for (match.cues) |row| for (row) |cue| {
                 for (cue) |byte| if (byte != '\n' and font.glyph(byte) == null)
                     return diagnostic.record(ui_path, error.MissingDuelGlyph);

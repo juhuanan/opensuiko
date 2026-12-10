@@ -366,7 +366,7 @@ pub const Package = struct {
             if (room.scenery_atlas) |path| {
                 if (!validSceneryPath(path)) return error.InvalidSceneryAtlas;
             }
-            if (room.width < 16 or room.height < 16 or room.width > 2048 or room.height > 2048 or
+            if (room.width < 16 or room.height < 16 or room.width > 4096 or room.height > 4096 or
                 @mod(room.width, coordinates.half_cell_pixels) != 0 or @mod(room.height, coordinates.half_cell_pixels) != 0) return error.InvalidRoom;
             if (room.scenery_model) |model| {
                 try model.validate();
