@@ -346,3 +346,28 @@ test "journey bundle reports malformed Unite content at its source filename" {
     try std.testing.expectError(error.ParseZon, content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic));
     try std.testing.expectEqualStrings("battle/unites.zon", diagnostic.path);
 }
+
+test "retail start declaration binds the exact campaign and seed, not old demos or previews" {
+    const allocator = std.testing.allocator;
+    const data = "this exact generated Journey";
+    const seed_hash: [64]u8 = @splat('a');
+    const wrong_hash: [64]u8 = @splat('b');
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(data, &digest, .{});
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    for ([_]struct { schema: []const u8, release: []const u8, start: []const u8, allow: bool }{
+        .{ .schema = "suikoden2-campaign-package/1", .release = "north_america_1_0", .start = "retail_new_game", .allow = true },
+        .{ .schema = "suikoden2-campaign-package/1", .release = "north_america_1_0", .start = "selected_area_preview", .allow = false },
+        .{ .schema = "suikoden2-va01-field-package/4", .release = "north_america_1_0", .start = "retail_new_game", .allow = false },
+        .{ .schema = "suikoden2-campaign-package/1", .release = "other", .start = "retail_new_game", .allow = false },
+    }) |case| {
+        const bytes = try std.fmt.allocPrint(allocator, ".{{.schema=\"{s}\",.release=\"{s}\",.start_origin=.{s},.new_game_zon_sha256=\"{s}\",.journey_zon_sha256=\"{s}\",.scope=\"ignored\"}}", .{ case.schema, case.release, case.start, seed_hash, hex });
+        defer allocator.free(bytes);
+        try std.testing.expectEqual(case.allow, try content.matchesRetailTitleOrigin(allocator, bytes, data, &seed_hash));
+        try std.testing.expect(!try content.matchesRetailTitleOrigin(allocator, bytes, data, &wrong_hash));
+        try std.testing.expect(!try content.matchesRetailTitleOrigin(allocator, bytes, "other Journey", &seed_hash));
+    }
+    try std.testing.expect(!try content.matchesRetailTitleOrigin(allocator, ".{}", data, null));
+    try std.testing.expect(!try content.matchesRetailTitleOrigin(allocator, ".{}", data, &seed_hash));
+    try std.testing.expect(!try content.matchesRetailTitleOrigin(allocator, "invalid", data, &seed_hash));
+}

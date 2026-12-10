@@ -80,6 +80,9 @@ pub const Bundle = struct {
     unite_actors: ?*const battle.actor_host.Bundle = null,
     room_battles: ?*BattleRooms = null,
     s2_events: ?*const s2_event_runtime.Packet = null,
+    // Advisory statement from a consistent Journey/seed export, not an
+    // authentication signature or authority to synthesize title/gameplay.
+    s2_retail_start_origin: bool = false,
     dice_host: ?*optional_games.Host = null,
     teleport_catalogue: ?*const journey.travel.teleport.catalogue.Loaded = null,
     dice_model: ?*const dice_presentation.Packet = null,
@@ -483,9 +486,11 @@ pub const Bundle = struct {
             ptr.* = parsed.value;
             break :blk ptr;
         } else null;
+        const retail_origin = data.value.isSuikoden2() and
+            try readRetailStartOrigin(content_allocator, io, directory, journey_file.bytes, data.value.new_game_sha256);
         const save_hashes = try content_allocator.create(journey.SaveContentHashes);
         save_hashes.* = .{ .spells = .{ .packet = spell_scenes }, .unites = .{ .packet = unite_actors } };
-        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
+        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items.value, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .s2_retail_start_origin = retail_origin, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
     }
 
     pub fn allocator(self: *const Bundle) std.mem.Allocator {
@@ -514,6 +519,42 @@ pub const Bundle = struct {
         self.* = undefined;
     }
 };
+
+const S2StartOrigin = struct {
+    schema: []const u8 = "",
+    release: []const u8 = "",
+    start_origin: ?enum { retail_new_game, selected_area_preview } = null,
+    new_game_zon_sha256: []const u8 = "",
+    journey_zon_sha256: []const u8 = "",
+};
+
+pub fn matchesRetailTitleOrigin(allocator: std.mem.Allocator, provenance: []const u8, journey_bytes: []const u8, seed_sha: ?[]const u8) !bool {
+    const expected_seed = seed_sha orelse return false;
+    if (expected_seed.len != 64) return false;
+    const row = zon_load.parseFromSlice(S2StartOrigin, allocator, provenance, .{ .ignore_unknown_fields = true }) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return false,
+    };
+    defer row.deinit();
+    const value = row.value;
+    if (!std.mem.eql(u8, value.schema, "suikoden2-campaign-package/1") or
+        !std.mem.eql(u8, value.release, "north_america_1_0") or
+        value.start_origin != .retail_new_game or
+        !std.mem.eql(u8, value.new_game_zon_sha256, expected_seed)) return false;
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(journey_bytes, &digest, .{});
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    return std.mem.eql(u8, value.journey_zon_sha256, &hex);
+}
+
+fn readRetailStartOrigin(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, journey_bytes: []const u8, seed_sha: ?[]const u8) !bool {
+    const raw = readRaw(a, io, dir, "s2_provenance.zon", 32 * 1024) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return false,
+    };
+    defer a.free(raw);
+    return matchesRetailTitleOrigin(a, raw, journey_bytes, seed_sha);
+}
 
 fn readRaw(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir, path: []const u8, limit: usize) ![]u8 {
     // Zig's stream limit is exclusive; callers supply the maximum accepted file size.

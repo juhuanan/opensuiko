@@ -81,6 +81,18 @@ fn scopeIncludesArea(scope: CampaignScope, area: s2_campaign_compiler.AreaRegist
     };
 }
 
+// For the one supported disc, an explicit list excluding VA01 is only a
+// development preview. It must neither depend on a BOOT overlay nor claim
+// its authority. A canonical scope instead decodes the actual source tuple.
+fn requestsRetailStart(scope: CampaignScope) bool {
+    return switch (scope) {
+        .area_list => |ids| for (ids) |id| {
+            if (std.ascii.eqlIgnoreCase(id, "VA01")) break true;
+        } else false,
+        .opening, .chapter1, .all => true,
+    };
+}
+
 /// 2D shelf atlas packer strictly bounded to `4096 x 4096`.
 const ShelfAtlas = struct {
     const max_dim: u32 = 4096;
@@ -138,6 +150,7 @@ pub const CampaignExportSummary = struct {
     schema: []const u8 = "suikoden2-campaign-package/1",
     release: []const u8,
     scope: []const u8,
+    start_origin: enum { retail_new_game, selected_area_preview },
     atlas_width: u32,
     atlas_height: u32,
     areas_exported: usize,
@@ -160,6 +173,13 @@ fn psxDirToField(code: u8) Direction {
         2 => .left,
         else => .right,
     };
+}
+
+fn requireCanonicalAnchor(room: Room, start: Point) !void {
+    if (start.x < 0 or start.y < 0 or start.x >= room.width or start.y >= room.height or @mod(start.x, 8) != 0 or @mod(start.y, 8) != 0)
+        return error.InvalidCanonicalStart;
+    const cell: usize = @intCast(@divExact(start.y, 8) * @divExact(room.width, 8) + @divExact(start.x, 8));
+    if (cell >= room.walkable.len or room.walkable[cell] != '1') return error.CanonicalStartBlocked;
 }
 
 fn clampWalkableSpot(walkable: []const u8, w: i32, h: i32, want_x: i32, want_y: i32) Point {
@@ -294,6 +314,18 @@ pub fn exportCampaignPackage(
     const slus_bytes = try image.extract(io, arena, slus_entry.lba, slus_entry.size);
     const area_registry = try s2_campaign_compiler.extractSlusAreaRegistry(arena, slus_bytes, entries);
 
+    const retail = @import("s2_retail_start.zig");
+    const native_start: ?retail.Start = if (requestsRetailStart(scope)) request: {
+        const boot_file = try catalog.findEntry(entries, "CDROM/270_BOOT/BOOT.BIN");
+        const start = try retail.decode(try image.extract(io, arena, boot_file.lba, boot_file.size));
+        const boot_area = for (area_registry) |row| {
+            if (row.region == start.region and row.area == start.area) break row;
+        } else return error.CanonicalStartAreaMissing;
+        if (!scopeIncludesArea(scope, boot_area)) return error.CanonicalStartAreaMissing;
+        break :request start;
+    } else null;
+    var retail_room: ?usize = null;
+
     var field_dir = try out_dir.createDirPathOpen(io, "field", .{});
     defer field_dir.close(io);
 
@@ -364,7 +396,18 @@ pub fn exportCampaignPackage(
 
         const disc_entry = catalog.findEntry(entries, area_entry.disc_path) catch continue;
         const area_bytes = image.extract(io, aa, disc_entry.lba, disc_entry.size) catch continue;
+        const canonical_area = if (native_start) |start| start.region == area_entry.region and start.area == area_entry.area else false;
+        // The release check authenticates SLUS, not the rest of the ISO.
+        // In a canonical scope the original opening terrain must be bound too.
+        if (canonical_area and !std.mem.eql(u8, &catalog.sha256Hex(area_bytes), "ce93b626e0c55e95aee4269cb6f11e8dd362283b205e9b1c4b0becd075ccb1ab"))
+            return error.UnsupportedCanonicalArea;
         const scenes = s2_campaign_compiler.extractAreaScenes(aa, area_bytes) catch &.{};
+        const start_graphics: ?u8 = if (canonical_area) resolve: {
+            for (scenes) |row| {
+                if (row.scene_index == native_start.?.scene) break :resolve row.room_idx;
+            }
+            return error.CanonicalStartRoomMissing;
+        } else null;
         const raw_banks = s2_campaign_compiler.extractAreaDialogueBanks(aa, area_bytes) catch &.{};
 
         // Clean dialogue banks into persistent `arena` (capped safely for `s2_events.zon` <= 64 MiB).
@@ -393,7 +436,16 @@ pub fn exportCampaignPackage(
         var area_added_any = false;
         for (0..room_count) |ri| {
             if (built_rooms.items.len >= 1980) break;
-            var render = s2_area.renderRoomByIndex(aa, area_bytes, ri) catch continue;
+            const start_descriptor = if (start_graphics) |index| ri == index else false;
+            // This tranche verifies the starting field, not the other
+            // scenes in an export. Keep all other rooms' prior projection.
+            var render = (if (start_descriptor)
+                s2_area.renderCampaignRoom(aa, area_bytes, ri)
+            else
+                s2_area.renderRoomByIndex(aa, area_bytes, ri)) catch |err| {
+                if (start_descriptor) return err;
+                continue;
+            };
             if (render.width < 16 or render.height < 16 or render.width > 4096 or render.height > 4096) continue;
             if ((render.width % 8) != 0 or (render.height % 8) != 0) continue;
 
@@ -430,6 +482,12 @@ pub fn exportCampaignPackage(
 
             for (scenes) |sc| {
                 if (sc.room_idx != ri) continue;
+                // Bind the very descriptor this package emits. Unsupported
+                // logical→graphics aliases must not counterfeit the native start.
+                if (start_descriptor) {
+                    if (sc.scene_index != native_start.?.scene or sc.scene_index != ri or retail_room != null) return error.InvalidCanonicalScene;
+                    retail_room = built_rooms.items.len;
+                }
                 for (sc.actors) |a| {
                     var aname: []const u8 = "";
                     var asprite: ?Frame = null;
@@ -669,15 +727,18 @@ pub fn exportCampaignPackage(
         }
     }
 
-    // Choose start room (`va01_room_0` if exported, otherwise first room).
-    var start_idx: usize = 0;
-    for (built_rooms.items, 0..) |br, idx| {
-        if (std.mem.eql(u8, br.room.id, "va01_room_0")) {
-            start_idx = idx;
-            break;
-        }
-    }
+    // In a scope including New Game the original scene is mandatory.
+    // Only an explicit non-opening area preview may keep its first area's spawn.
+    const start_idx = if (native_start != null)
+        retail_room orelse return error.CanonicalStartRoomMissing
+    else switch (scope) {
+        .area_list => @as(usize, 0),
+        else => return error.CanonicalStartAreaMissing,
+    };
     const start_room = built_rooms.items[start_idx];
+    if (start_room.is_world) return error.CanonicalStartAreaMissing;
+    const start: Point = if (native_start) |row| .{ .x = row.x, .y = row.y } else start_room.spawn;
+    if (native_start != null) try requireCanonicalAnchor(start_room.room, start);
 
     const final_rooms = try arena.alloc(Room, built_rooms.items.len);
     for (built_rooms.items, final_rooms) |*br, *dst| {
@@ -687,8 +748,8 @@ pub fn exportCampaignPackage(
 
     const room_zon = try zon_fmt.stringifyAlloc(arena, s2_field_package.FieldPackageZon{
         .start_room = start_room.room.id,
-        .start_x = start_room.spawn.x,
-        .start_y = start_room.spawn.y,
+        .start_x = start.x,
+        .start_y = start.y,
         .player_clips = player_clips,
         .rooms = final_rooms,
     });
@@ -702,9 +763,9 @@ pub fn exportCampaignPackage(
     const new_game_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden-new-game/1",
         .room = start_room.room.id,
-        .spawn = start_room.spawn,
+        .spawn = start,
         .default_name = "Riou",
-        .money = @as(u32, 0),
+        .money = if (native_start) |row| row.potch else @as(u32, 0),
         .hero = .{
             .member = .{
                 .id = "hero",
@@ -1097,6 +1158,7 @@ pub fn exportCampaignPackage(
     const summary = CampaignExportSummary{
         .release = @tagName(id.id),
         .scope = try out_arena.dupe(u8, scope_label),
+        .start_origin = if (native_start != null) .retail_new_game else .selected_area_preview,
         .atlas_width = atlas.used_w,
         .atlas_height = atlas.used_h,
         .areas_exported = areas_exported,
@@ -1147,4 +1209,10 @@ test "ShelfAtlas wraps rows cleanly within 4096x4096" {
     try std.testing.expectEqual(@as(i32, 64), r2.y);
     try std.testing.expectEqual(@as(u32, 4096), atlas.used_w);
     try std.testing.expectEqual(@as(u32, 128), atlas.used_h);
+}
+
+test "retail start is required for canonical scopes; other explicit scopes remain previews" {
+    for ([_]CampaignScope{ .opening, .chapter1, .all, .{ .area_list = &.{ "VA03", "va01" } } }) |scope|
+        try std.testing.expect(requestsRetailStart(scope));
+    try std.testing.expect(!requestsRetailStart(.{ .area_list = &.{"VA03"} }));
 }

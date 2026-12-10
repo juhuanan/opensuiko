@@ -796,6 +796,61 @@ pub fn renderRoomByIndex(
     data: []const u8,
     room_index: usize,
 ) !RoomRender {
+    return renderFieldRoom(arena, data, room_index, .diagnostic_tiles);
+}
+
+pub fn renderCampaignRoom(arena: std.mem.Allocator, data: []const u8, room_index: usize) !RoomRender {
+    return renderFieldRoom(arena, data, room_index, .default_hero);
+}
+
+const CollisionView = enum { diagnostic_tiles, default_hero };
+
+/// 0x80099858: 16px field tiles have four 8px quadrants. At the west room
+/// edge the second hero probe is x=-8: signed division selects map tile 0,
+/// with quadrant -1 in *that tile's atlas*, not a neighboring map tile.
+fn fieldWall(page: []const u8, tile: usize, qx: i32, qy: usize) bool {
+    const ax = @as(i32, @intCast(2 * (tile % 8))) + qx;
+    const ay = 2 * (tile / 8) + qy;
+    if (ax < 0) return false; // native byte >> 8 is zero
+    const x: usize = @intCast(ax);
+    const shift: u3 = @intCast(6 - (x % 4) * 2);
+    return (page[ay * 4 + x / 4] >> shift) & 1 != 0;
+}
+
+/// On the ordinary ground plane, the native type-1 hero tests BOTH shoe
+/// positions on the row eight pixels above the field anchor (0x8009a2bc..a3b4).
+/// Elevated/scripted actor-flag changes and dynamic actors are not this grid.
+fn fillHeroRow(out: []u8, raw: []const u8, west: u8) void {
+    for (out, 0..) |*cell, x| {
+        const left = if (x == 0) west else raw[x - 1];
+        cell.* = if (left == '1' and raw[x] == '1') '1' else '0';
+    }
+}
+
+fn heroAnchorGrid(allocator: std.mem.Allocator, ground: []const u8, columns: usize, west: []const u8) ![]u8 {
+    if (columns == 0 or ground.len % columns != 0 or west.len != ground.len / columns) return error.InvalidGroundDimensions;
+    const grid = try allocator.alloc(u8, ground.len);
+    for (0..west.len) |y| {
+        const row = y -| 1;
+        fillHeroRow(grid[y * columns ..][0..columns], ground[row * columns ..][0..columns], west[row]);
+    }
+    return grid;
+}
+
+test "field hero probes both shoes one row above, including signed west-edge tile quadrant" {
+    var page: [64]u8 = @splat(0);
+    page[0] = 0b00010000; // atlas quadrant 1: tile 1's west probe, not its quadrant 0
+    try std.testing.expect(fieldWall(&page, 1, -1, 0));
+    try std.testing.expect(!fieldWall(&page, 0, -1, 0));
+    try std.testing.expect(!fieldWall(&page, 1, 0, 0));
+    try std.testing.expectError(error.InvalidGroundDimensions, heroAnchorGrid(std.testing.allocator, "1111", 0, "1"));
+    try std.testing.expectError(error.InvalidGroundDimensions, heroAnchorGrid(std.testing.allocator, "1111", 2, "1"));
+    const anchors = try heroAnchorGrid(std.testing.allocator, "1011" ++ "1111" ++ "0000", 4, "011");
+    defer std.testing.allocator.free(anchors);
+    try std.testing.expectEqualStrings("0001" ++ "0001" ++ "1111", anchors);
+}
+
+fn renderFieldRoom(arena: std.mem.Allocator, data: []const u8, room_index: usize, view: CollisionView) !RoomRender {
     const base = try detectLoadBase(data);
     const hdr_ram = std.mem.readInt(u32, data[0..4], .little);
     const declared_rooms: usize = try readU32Ram(data, base, hdr_ram + 4);
@@ -875,6 +930,8 @@ pub fn renderRoomByIndex(
         const ltw: usize = if (lw > 0 and (lw % 16) == 0) lw / 16 else tw;
         const lth: usize = if (lh_px > 0 and (lh_px % 16) == 0) lh_px / 16 else th;
         const mode: u8 = data[lh_off + 9];
+        if (view == .default_hero and mode == 0 and li + 1 >= bg_split and
+            (data[lh_off + 8] != 0 or lw != width or lh_px != height)) return error.UnsupportedGroundLayer;
         const dec = try s2_lzss.decodeContainer(arena, data, try ramToOffset(data, base, ld_ram));
         if (dec.output.len != ltw * lth * 2) return error.UnexpectedLayerMapSize;
         const tiles = try arena.alloc(u16, ltw * lth);
@@ -890,9 +947,11 @@ pub fn renderRoomByIndex(
     const ch: usize = th * 2;
     const walkable = try arena.alloc(u8, cw * ch);
     @memset(walkable, '1');
+    const west = try arena.alloc(u8, if (view == .default_hero) ch else 0);
+    @memset(west, '1');
 
-    // First accumulate hardware-exact 2D half-cell collision across all layers
-    // (`SLUS_009.58 @ 0x80099858..0x80099B64`), then draw back-to-front (`L(n-1)..L0`):
+    // Source tile flags: 0x80099858. The ground-plane hero ignores foreground
+    // and parallax layers (0x8009a268..a2b4). Draw independently back-to-front:
     //   - `li + 1 < bg_split` (and `mode == 0`) -> overhead foreground (`fg_pixels`)
     //   - `li + 1 >= bg_split` (and `mode == 0`) -> ground background (`bg_pixels`)
     //   - `mode != 0` (parallax sky backdrop) -> skipped from foreground/ground
@@ -906,30 +965,23 @@ pub fn renderRoomByIndex(
         for (0..draw_th) |ty| {
             for (0..draw_tw) |tx| {
                 const tid = layer.tiles[ty * layer.tw + tx];
-                if (tid == 0) continue;
+                if (tid == 0 and view == .diagnostic_tiles) continue;
                 const is_coll_only = (tid & 0xF000) != 0;
                 const page_idx: usize = if (is_coll_only) npages else (tid >> 6);
                 const tile_in_page: usize = if (is_coll_only) ((tid & 0x0FFF) % 64) else (tid & 0x3F);
 
-                if (layer.mode == 0 and page_idx < coll_sels.items.len) {
+                if (layer.mode == 0 and (view == .diagnostic_tiles or !is_foreground) and page_idx < coll_sels.items.len) {
                     const cpage = coll_sels.items[page_idx];
-                    const tcol = tile_in_page & 7;
-                    const trow = (tile_in_page >> 3) & 7;
                     for (0..2) |qy| {
+                        const row = ty * 2 + qy;
+                        if (view == .default_hero and tx == 0 and fieldWall(cpage, tile_in_page, -1, qy)) west[row] = '0';
                         for (0..2) |qx| {
-                            const hx = tcol * 2 + qx;
-                            const hy = trow * 2 + qy;
-                            const cbyte = cpage[hy * 4 + (hx >> 2)];
-                            const shift: u3 = @intCast(6 - (hx & 3) * 2);
-                            // Bit 0 (value 1) = solid wall; bit 1 (value 2) = shadow/behind (walkable).
-                            if (((cbyte >> shift) & 0x01) != 0) {
-                                walkable[(ty * 2 + qy) * cw + (tx * 2 + qx)] = '0';
-                            }
+                            if (fieldWall(cpage, tile_in_page, @intCast(qx), qy)) walkable[row * cw + tx * 2 + qx] = '0';
                         }
                     }
                 }
 
-                if (is_coll_only or layer.mode != 0 or page_idx >= npages) continue;
+                if (tid == 0 or is_coll_only or layer.mode != 0 or page_idx >= npages) continue;
                 const page = pages[page_idx];
                 const abr = abrs[page_idx];
                 const clut_idx = clut_sels[page_idx][tile_in_page];
@@ -1148,7 +1200,7 @@ pub fn renderRoomByIndex(
         .height = height,
         .bg_pixels = bg_pixels,
         .fg_pixels = fg_pixels,
-        .walkable = walkable,
+        .walkable = if (view == .default_hero) try heroAnchorGrid(arena, walkable, cw, west) else walkable,
         .prop_pieces = prop_pieces,
         .props = try props_list.toOwnedSlice(arena),
     };
@@ -1176,4 +1228,29 @@ test "detectLoadBase distinguishes Buffer 1 and Buffer 2 S2 overlays" {
     var b2: [0x20]u8 = @splat(0);
     std.mem.writeInt(u32, b2[0..4], buffer2_base + 0x10, .little);
     try std.testing.expectEqual(buffer2_base, try detectLoadBase(&b2));
+}
+
+test "retail start ground admits both original shoes at the exact spawn but not one cell south" {
+    const a = std.testing.allocator;
+    const path = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_START_AREA") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer a.free(path);
+    var ar = std.heap.ArenaAllocator.init(a);
+    defer ar.deinit();
+    const b = ar.allocator();
+    const data = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, b, .limited(1024 * 1024));
+    var hash: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(data, &hash, .{});
+    try std.testing.expectEqualStrings("ce93b626e0c55e95aee4269cb6f11e8dd362283b205e9b1c4b0becd075ccb1ab", &std.fmt.bytesToHex(hash, .lower));
+    const room = try renderCampaignRoom(b, data, 0);
+    const old = try renderRoomByIndex(b, data, 0);
+    const columns: usize = room.width / 8;
+    const spawn: usize = (304 / 8) * columns + 392 / 8;
+    try std.testing.expectEqual(@as(u8, '0'), old.walkable[spawn]);
+    try std.testing.expectEqual(@as(u8, '1'), room.walkable[spawn]);
+    try std.testing.expectEqual(@as(u8, '0'), room.walkable[spawn + columns]);
+    std.crypto.hash.sha2.Sha256.hash(room.walkable, &hash, .{});
+    try std.testing.expectEqualStrings("e8cc63f7e7f1a008f8e990176e7fa13f1c8dff6e80e0fc6af65bf9286db95577", &std.fmt.bytesToHex(hash, .lower));
 }
