@@ -3,9 +3,11 @@ const std = @import("std");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const saturn_audio = @import("saturn_audio.zig");
+const saturn_battle_data = @import("saturn_battle_data.zig");
 const saturn_cue = @import("saturn_cue.zig");
 const saturn_duels = @import("saturn_duels.zig");
 const saturn_engine_pack = @import("saturn_engine_pack.zig");
+const saturn_field = @import("saturn_field.zig");
 const saturn_gameplay = @import("saturn_gameplay.zig");
 const saturn_ments = @import("saturn_ments.zig");
 const saturn_mura = @import("saturn_mura.zig");
@@ -15,6 +17,7 @@ const saturn_vdp2 = @import("saturn_vdp2.zig");
 const saturn_vfs = @import("saturn_vfs.zig");
 const saturn_video = @import("saturn_video.zig");
 const saturn_war = @import("saturn_war.zig");
+const saturn_war_rules = @import("saturn_war_rules.zig");
 const saturn_world = @import("saturn_world.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -77,6 +80,18 @@ pub fn main(init: std.process.Init) !void {
         if (args.len < 4) return usage();
         return cmdExtractGameplay(init, arena, args[2], args[3]);
     }
+    if (std.mem.eql(u8, args[1], "extract-field")) {
+        if (args.len < 4) return usage();
+        return cmdExtractField(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-war-rules")) {
+        if (args.len < 4) return usage();
+        return cmdExtractWarRules(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-battle-data")) {
+        if (args.len < 4) return usage();
+        return cmdExtractBattleData(init, arena, args[2], args[3]);
+    }
     if (std.mem.eql(u8, args[1], "build-engine-pack")) {
         if (args.len < 4) return usage();
         const cue_opt: ?[]const u8 = if (args.len >= 5) args[4] else null;
@@ -90,7 +105,7 @@ pub fn main(init: std.process.Init) !void {
 }
 
 fn usage() error{InvalidArguments} {
-    std.log.err("usage: suikoden-saturn-compiler <inspect|dump-vfs|extract-portraits|extract-stills|extract-sprites|extract-audio|extract-areas|extract-world|extract-duels|extract-war|extract-video|extract-gameplay|extract-cdda|extract-all|build-engine-pack> ...", .{});
+    std.log.err("usage: suikoden-saturn-compiler <inspect|dump-vfs|extract-portraits|extract-stills|extract-sprites|extract-audio|extract-areas|extract-world|extract-duels|extract-war|extract-video|extract-gameplay|extract-field|extract-war-rules|extract-battle-data|extract-cdda|extract-all|build-engine-pack> ...", .{});
     return error.InvalidArguments;
 }
 
@@ -648,6 +663,85 @@ fn cmdExtractGameplay(
     try w.print("  runes / spells:   {d} runes / {d} spells + 37B MP thresholds\n", .{ s.runes, s.spells });
     try w.print("  weapons:          {d} characters (3 tiers each)\n", .{s.weapons});
     try w.print("  names_jp:         {d} decoded Japanese character names\n", .{s.char_names_jp});
+    try w.flush();
+}
+
+fn cmdExtractField(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const s = try saturn_field.exportAll(init.io, arena, &image, entries, vfs, info.ip.trimmedProduct(), &info.boot_sha256, out_dir);
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported standalone Saturn field data to {s}: {d} sub-areas, {d} rooms, {d} entities ({d} scripted)\n", .{
+        out_dir_path, s.sub_areas, s.rooms, s.entities, s.entities_with_scripts,
+    });
+    try w.flush();
+}
+
+fn cmdExtractWarRules(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const s = try saturn_war_rules.exportAll(init.io, arena, &image, entries, info.ip.trimmedProduct(), &info.boot_sha256, out_dir);
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported standalone Saturn war rules to {s}: {d} stars, {d} scenarios, {d} enemy units\n", .{
+        out_dir_path, s.stars, s.scenarios, s.total_enemy_units,
+    });
+    try w.flush();
+}
+
+fn cmdExtractBattleData(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const s = try saturn_battle_data.exportAll(init.io, arena, &image, entries, vfs, info.ip.trimmedProduct(), &info.boot_sha256, out_dir);
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported standalone Saturn battle data to {s}: {d} unites, {d} encounter banks ({d} Saturn Coliseum MF_TOG)\n", .{
+        out_dir_path, s.unites, s.encounter_banks, s.coliseum_banks,
+    });
     try w.flush();
 }
 

@@ -100,6 +100,25 @@ pub fn decodeSaturnWideName(allocator: std.mem.Allocator, raw: []const u8) ![]co
         try std.fmt.allocPrint(allocator, "saturn_text_{x}", .{compact[0..@min(n, 8)]});
 }
 
+/// Decode a Saturn big-endian direct u16 glyph string (used by `WAR.BIN`
+/// commander names, where each u16 BE is a direct glyph cell index, terminated
+/// by 0x000F or 0x0000) by byte-swapping into `japanese_text`'s `.little_endian_u16`.
+pub fn decodeSaturnDirectU16Name(allocator: std.mem.Allocator, raw: []const u8) ![]const u8 {
+    var le: [64]u8 = undefined;
+    var n: usize = 0;
+    var i: usize = 0;
+    while (i + 1 < raw.len and n + 4 <= le.len) : (i += 2) {
+        const w = std.mem.readInt(u16, raw[i..][0..2], .big);
+        if (w == 0x000F or w == 0x0000) break;
+        std.mem.writeInt(u16, le[n..][0..2], w, .little);
+        n += 2;
+    }
+    le[n] = 0;
+    le[n + 1] = 0;
+    return japanese_text.decode(allocator, le[0 .. n + 2], .little_endian_u16) catch
+        try std.fmt.allocPrint(allocator, "saturn_u16_{x}", .{raw[0..@min(raw.len, 8)]});
+}
+
 /// Decode a Saturn compact byte string terminated by `0x0F` or `0x00`.
 pub fn decodeSaturnCompactName(allocator: std.mem.Allocator, raw: []const u8) ![]const u8 {
     var buf: [64]u8 = undefined;

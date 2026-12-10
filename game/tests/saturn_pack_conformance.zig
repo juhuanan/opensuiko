@@ -406,3 +406,62 @@ test "Saturn-extracted gameplay/{growth,roster_templates}.zon validate against e
     try std.testing.expectEqual(@as(u32, 2), roster.value.templates[1].id); // Gremio
     try std.testing.expectEqual(@as(u32, 6), roster.value.templates[2].id); // Pahn
 }
+
+test "Saturn-extracted war_rules, unites, encounters, and field_index validate standalone completeness" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    const cwd = std.Io.Dir.cwd();
+    const pack_dir = "../kit/work/build/saturn_pack";
+
+    const wr_bytes = cwd.readFileAlloc(io, pack_dir ++ "/gameplay/war_rules.zon", allocator, .limited(256 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    defer allocator.free(wr_bytes);
+    const WarUnit = struct { unit_type: u8, strength: u8, commander_id: u8, commander_name_jp: []const u8 };
+    const WarScen = struct { index: u8, id: []const u8, enemy_units: []const WarUnit, phase_bytes: []const u16 };
+    const WarRulesDoc = struct {
+        schema: []const u8,
+        star_character_ids: [108]u8,
+        star_abilities: [108]u8,
+        matchup_matrix: [28]u8,
+        scenarios: [9]WarScen,
+    };
+    const wr = try zon_load.parseWire(WarRulesDoc, allocator, wr_bytes, .{ .ignore_unknown_fields = true });
+    defer wr.deinit();
+    try std.testing.expectEqualStrings("suikoden-saturn-war-rules/1", wr.value.schema);
+    try std.testing.expectEqual(@as(u8, 8), wr.value.star_character_ids[0]); // Hero
+    try std.testing.expectEqual(@as(usize, 5), wr.value.scenarios[0].enemy_units.len);
+    try std.testing.expectEqual(@as(usize, 3), wr.value.scenarios[4].enemy_units.len); // Teo before fire spear
+    try std.testing.expectEqual(@as(u8, 30), wr.value.scenarios[4].enemy_units[0].strength);
+    try std.testing.expectEqual(@as(usize, 6), wr.value.scenarios[8].enemy_units.len); // Gregminster
+
+    const un_bytes = try cwd.readFileAlloc(io, pack_dir ++ "/gameplay/unites.zon", allocator, .limited(256 * 1024));
+    defer allocator.free(un_bytes);
+    const UniteRow = struct { slot: u8, unite_id: u8, name_jp: []const u8, target_flags: u16, participant_count: u8, participants: []const u16 };
+    const UnitesDoc = struct { schema: []const u8, unites: []const UniteRow };
+    const un = try zon_load.parseWire(UnitesDoc, allocator, un_bytes, .{ .ignore_unknown_fields = true });
+    defer un.deinit();
+    try std.testing.expectEqualStrings("suikoden-saturn-unites/1", un.value.schema);
+    try std.testing.expectEqual(@as(usize, 32), un.value.unites.len);
+
+    const enc_bytes = try cwd.readFileAlloc(io, pack_dir ++ "/gameplay/encounters.zon", allocator, .limited(256 * 1024));
+    defer allocator.free(enc_bytes);
+    const EncDoc = struct { schema: []const u8, total_banks: usize, coliseum_banks: usize };
+    const enc = try zon_load.parseWire(EncDoc, allocator, enc_bytes, .{ .ignore_unknown_fields = true });
+    defer enc.deinit();
+    try std.testing.expectEqualStrings("suikoden-saturn-encounters/1", enc.value.schema);
+    try std.testing.expectEqual(@as(usize, 54), enc.value.total_banks);
+    try std.testing.expectEqual(@as(usize, 6), enc.value.coliseum_banks);
+
+    const fld_bytes = try cwd.readFileAlloc(io, pack_dir ++ "/field/field_index.zon", allocator, .limited(256 * 1024));
+    defer allocator.free(fld_bytes);
+    const FieldIdxDoc = struct { schema: []const u8, sub_area_count: usize, total_rooms: usize, total_entities: usize, scripted_entities: usize };
+    const fld = try zon_load.parseWire(FieldIdxDoc, allocator, fld_bytes, .{ .ignore_unknown_fields = true });
+    defer fld.deinit();
+    try std.testing.expectEqualStrings("suikoden-saturn-field-index/1", fld.value.schema);
+    try std.testing.expectEqual(@as(usize, 89), fld.value.sub_area_count);
+    try std.testing.expectEqual(@as(usize, 1148), fld.value.total_rooms);
+    try std.testing.expect(fld.value.total_entities >= 5000);
+    try std.testing.expect(fld.value.scripted_entities >= 4000);
+}

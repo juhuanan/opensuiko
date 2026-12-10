@@ -17,8 +17,10 @@ const character_ids = @import("character_ids");
 const disc = @import("disc.zig");
 const rgba_png = @import("rgba_png.zig");
 const saturn_audio = @import("saturn_audio.zig");
+const saturn_battle_data = @import("saturn_battle_data.zig");
 const saturn_cue = @import("saturn_cue.zig");
 const saturn_duels = @import("saturn_duels.zig");
+const saturn_field = @import("saturn_field.zig");
 const saturn_gameplay = @import("saturn_gameplay.zig");
 const saturn_ments = @import("saturn_ments.zig");
 const saturn_mura = @import("saturn_mura.zig");
@@ -27,6 +29,7 @@ const saturn_release = @import("saturn_release.zig");
 const saturn_vdp2 = @import("saturn_vdp2.zig");
 const saturn_vfs = @import("saturn_vfs.zig");
 const saturn_war = @import("saturn_war.zig");
+const saturn_war_rules = @import("saturn_war_rules.zig");
 const saturn_world = @import("saturn_world.zig");
 const zon = @import("zon_fmt.zig");
 
@@ -754,13 +757,21 @@ pub fn buildEnginePack(
     // 7. Engine-loadable Audio (`audio/dice.zon`, `audio/defeat.zon`, `audio/battle.zon` + proven BGM)
     const audio_cnt = try buildAudioPack(io, allocator, image, iso_entries, boot, release_name, boot_sha256, cue_text, out_dir);
 
-    // 8. Standalone Saturn RPG Gameplay Data (`gameplay/{growth,exp_award,roster_templates,items,magic,weapons,names_jp}.zon`)
+    // 8. Standalone Saturn RPG Gameplay Data (`gameplay/{growth,exp_award,roster_templates,items,magic,weapons,names_jp,duels,war_rules,unites,encounters}.zon`)
     try out_dir.createDirPath(io, "gameplay");
     var gameplay_dir = try out_dir.openDir(io, "gameplay", .{});
     defer gameplay_dir.close(io);
     _ = try saturn_gameplay.exportAll(io, allocator, image, iso_entries, boot, vfs, release_name, boot_sha256, gameplay_dir);
+    _ = try saturn_war_rules.exportAll(io, allocator, image, iso_entries, release_name, boot_sha256, gameplay_dir);
+    _ = try saturn_battle_data.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, gameplay_dir);
 
-    // 9. Top-level vendor-neutral pack manifest (`pack.zon`)
+    // 9. Standalone Saturn Field Sub-Areas, Rooms, Entities & Event Scripts (`field/field_index.zon` + 89 sub-area ZONs)
+    try out_dir.createDirPath(io, "field");
+    var field_dir = try out_dir.openDir(io, "field", .{});
+    defer field_dir.close(io);
+    _ = try saturn_field.exportAll(io, allocator, image, iso_entries, vfs, release_name, boot_sha256, field_dir);
+
+    // 10. Top-level vendor-neutral pack manifest (`pack.zon`)
     const PackManifest = struct {
         schema: []const u8,
         platform: []const u8,
