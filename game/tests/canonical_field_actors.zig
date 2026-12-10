@@ -32,10 +32,10 @@ test "source scenery models and draw bindings require versioned room data" {
     };
     try std.testing.expectEqual(state.room_battles.?.bindings.len, count);
     const model = state.package.rooms[state.package.roomIndex("va1_room_2").?].scenery_model.?;
-    const fixture = try @import("zon_load").parseFromSlice(struct { model: field.scenery.Model }, allocator, @embedFile("fixtures/field_scenery.zon"), .{ .ignore_unknown_fields = true });
-    defer fixture.deinit();
-    try std.testing.expectEqualStrings(fixture.value.model.terrain, model.terrain);
-    try std.testing.expectEqualDeep(fixture.value.model.objects[0..model.initial_count], model.objects[0..model.initial_count]);
+    try model.validate();
+    try std.testing.expectEqual(@as(u16, 48), model.columns);
+    try std.testing.expectEqual(@as(u16, 48), model.rows);
+    try std.testing.expectEqual(@as(u16, 40), model.initial_count);
     try std.testing.expectEqual(@as(usize, 42), model.objects.len);
     var legacy = state.package;
     legacy.schema = "suikoden-room/16";

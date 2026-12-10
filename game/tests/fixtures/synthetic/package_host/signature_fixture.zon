@@ -1,0 +1,1 @@
+.{ .algorithm = "hmac-sha256", .key_id = "bundle-check-fixture", .manifest_sha256 = "752c35cbfa97d62fffaebc888c4154e2e773575bd6ddd469a3b76e9444c80532", .schema = "suikoden-private-candidate-signature/1", .value = "b78eab07eea83b335952bf9e5f0f7542d1fcc9474b90c475c13b775c6f9507c0" }

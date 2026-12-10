@@ -74,9 +74,8 @@ test "ranged source programs deliver hits and begin dodges before contact" {
 }
 
 test "ranged attacks use the live battle scheduler for hit miss protection and knockout" {
-    const Fixture = struct { programs: vm.Packet, animations: host.Resources, bindings: []const counter.RangedAttacker, dodges: []const counter.PartyReaction, critical_camera: counter.RangedCamera };
-    const ranged = try @import("zon_load").document.parse(Fixture, allocator, @embedFile("fixtures/party_ranged_actor_library.zon"), .{ .ignore_unknown_fields = true });
-    defer ranged.deinit();
+    const parsed_bundle = try battle_fixtures.loadUnitesActorsAlloc(allocator);
+    defer parsed_bundle.deinit();
     const content = try battle_fixtures.loadBattle("parry_battle.zon", allocator);
     defer content.deinit();
     const items = try field.items.load(allocator, field.items.zon);
@@ -84,7 +83,7 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
     const scenes = try battle_fixtures.loadParrySpellScenesAlloc(allocator);
     defer scenes.deinit();
     const scene_packet = scenes.value;
-    const bundle = host.Bundle{ .schema = "suikoden-unite-actors/21", .programs = ranged.value.programs, .animations = ranged.value.animations, .unites = &.{}, .counter = .{ .defenders = &.{}, .enemies = &.{}, .ranged = .{ .attackers = ranged.value.bindings, .dodges = ranged.value.dodges, .critical_camera = ranged.value.critical_camera } } };
+    const bundle = parsed_bundle.value;
     const Case = struct {
         id: enum { fire_weakness, miss, protected, knockout, critical, repeat_hit, miss_then_hit, hit_then_miss, retarget, no_target },
         rolls: []const u15,
@@ -130,10 +129,10 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
         };
         combat.content.enemies = enemies;
         const piece = [_]battle.Pose{profiles[0].sprite};
-        const owner_poses = try allocator.alloc(battle.UniteGraphicPose, ranged.value.animations.find(name).?.pose_count);
+        const owner_poses = try allocator.alloc(battle.UniteGraphicPose, bundle.animations.find(name).?.pose_count);
         defer allocator.free(owner_poses);
         for (owner_poses, 0..) |*pose, index| pose.* = .{ .id = @intCast(index), .sprite = piece[0], .pieces = &piece };
-        const target_poses = try allocator.alloc(battle.UniteGraphicPose, ranged.value.animations.find("crow").?.pose_count);
+        const target_poses = try allocator.alloc(battle.UniteGraphicPose, bundle.animations.find("crow").?.pose_count);
         defer allocator.free(target_poses);
         for (target_poses, 0..) |*pose, index| pose.* = .{ .id = @intCast(index), .sprite = piece[0] };
         const graphics = [_]battle.UniteGraphic{ .{ .id = name, .poses = owner_poses }, .{ .id = "crow", .poses = target_poses } };
@@ -210,9 +209,9 @@ test "ranged attacks use the live battle scheduler for hit miss protection and k
                     if (!critical_camera) {
                         const anchor = battle.layout.worldPosition(&combat, combat.partyCount());
                         try std.testing.expectEqualDeep([3]i32{ @intFromFloat(@round(anchor.x * 4096)), @intFromFloat(@round(anchor.y * 4096)), -81920 }, camera_state.target[0]);
-                        try std.testing.expectEqualDeep(ranged.value.critical_camera.target.angles, camera_state.target[1]);
-                        try std.testing.expectEqualDeep(ranged.value.critical_camera.target.translation, camera_state.target[2]);
-                        try std.testing.expectEqualDeep(ranged.value.critical_camera.target.scale, camera_state.target[3]);
+                        try std.testing.expectEqualDeep(bundle.counter.?.ranged.?.critical_camera.?.target.angles, camera_state.target[1]);
+                        try std.testing.expectEqualDeep(bundle.counter.?.ranged.?.critical_camera.?.target.translation, camera_state.target[2]);
+                        try std.testing.expectEqualDeep(bundle.counter.?.ranged.?.critical_camera.?.target.scale, camera_state.target[3]);
                         try std.testing.expectEqualDeep([4]u16{ 19, 19, 19, 19 }, camera_state.remaining);
                         critical_camera = true;
                     }

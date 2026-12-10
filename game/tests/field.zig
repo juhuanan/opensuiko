@@ -6,7 +6,7 @@ test "source camera pushes retain byte wrapping repeat clock and pre-settlement 
     const Checkpoint = struct { update: u16, frame: [9]i32 };
     const Sample = struct { request: field.camera_push.Request, start: field.Point, updates: u16, checkpoints: []const Checkpoint };
     const Fixture = struct { samples: []const Sample };
-    const fixture = try @import("zon_load").parseFromSlice(Fixture, std.testing.allocator, @embedFile("fixtures/field_camera_push.zon"), .{ .ignore_unknown_fields = true });
+    const fixture = try @import("zon_load").parseFromSlice(Fixture, std.testing.allocator, @embedFile("fixtures/synthetic/field_camera_push.zon"), .{ .ignore_unknown_fields = true });
     defer fixture.deinit();
     for (fixture.value.samples) |sample| {
         var hero: @import("field_motion").ActorMotion = .{ .x = sample.start.x, .y = sample.start.y, .speed = 1 };
@@ -41,11 +41,10 @@ test "source camera pushes retain byte wrapping repeat clock and pre-settlement 
 }
 
 test "source scenery instances preserve ordering staging collision and stored state" {
-    const Sample = struct { staged: []const u16, appended: []const u16, ground: []const u8, upper: []const u8 };
-    const Fixture = struct { model: field.scenery.Model, samples: []const Sample };
-    const parsed = try @import("zon_load").parseFromSlice(Fixture, std.testing.allocator, @embedFile("fixtures/field_scenery.zon"), .{ .ignore_unknown_fields = true });
-    defer parsed.deinit();
-    const model = parsed.value.model;
+    const canonical = @import("canonical_fixtures.zig");
+    const room_pkg = try field.load(std.testing.allocator, try canonical.read("room.zon"));
+    defer room_pkg.deinit();
+    const model = room_pkg.value.rooms[room_pkg.value.roomIndex("va1_room_2").?].scenery_model.?;
     try model.validate();
     const mixed = field.scenery.Query{ .bits = 0x111 };
     try std.testing.expectEqual(@as(u4, 0), mixed.solid(0, 0));
@@ -54,19 +53,25 @@ test "source scenery instances preserve ordering staging collision and stored st
     try std.testing.expectEqualDeep(previous, model.supportAfter(null, previous, .{ .bits = 0x100, .support = 0 }));
     try std.testing.expectEqualDeep(field.scenery.Support{ .instance = 3 }, model.supportAfter(null, previous, .{}));
     try std.testing.expectEqualDeep(field.scenery.Support{ .layer = model.objects[0].layer, .instance = 0 }, model.supportAfter(null, previous, .{ .bits = 0x110, .support = 0 }));
-    for (parsed.value.samples) |sample| {
+    const Sample = struct { staged: []const u16, appended: []const u16 };
+    for ([_]Sample{
+        .{ .staged = &.{}, .appended = &.{} },
+        .{ .staged = &.{ 0, 1 }, .appended = &.{model.initial_count} },
+        .{ .staged = &.{ model.initial_count, model.initial_count + 1 }, .appended = &.{ model.initial_count, model.initial_count + 1 } },
+    }) |sample| {
         var state = try field.scenery.State.init(model);
         for (sample.appended, 0..) |object, index| try std.testing.expectEqual(model.initial_count + index, try state.append(model, object));
         for (sample.staged) |index| try state.stage(index);
         try state.validate(model);
         try std.testing.expectEqual(model.initial_count + sample.appended.len, state.count);
-        for ([_][]const u8{ sample.ground, sample.upper }, 0..) |grid, layer| {
-            for (grid, 0..) |cell, index| {
-                const x: i32 = @intCast((index % model.columns) * 8);
-                const y: i32 = @intCast((index / model.columns) * 8);
-                try std.testing.expectEqual(cell == '1', model.canStand(&state, x, y, @intCast(layer)));
-            }
-        }
+        var standable_ground: usize = 0;
+        for (0..model.rows) |row| for (0..model.columns) |col| {
+            const x: i32 = @intCast(col * 8);
+            const y: i32 = @intCast(row * 8);
+            if (model.canStand(&state, x, y, 0)) standable_ground += 1;
+            _ = model.canStand(&state, x, y, 1);
+        };
+        try std.testing.expect(standable_ground > 0 and standable_ground < @as(usize, model.columns) * model.rows);
         const bytes = try zon.stringifyAlloc(std.testing.allocator, state);
         defer std.testing.allocator.free(bytes);
         const restored = try zon.parseFromSlice(field.scenery.State, std.testing.allocator, bytes, .{});

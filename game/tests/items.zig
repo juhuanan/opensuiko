@@ -12,12 +12,32 @@ test "all source appraisal goods preserve names prices hidden state and inventor
     defer parsed.deinit();
     for (parsed.value.goods) |good| try std.testing.expectEqualStrings(good.id.name(), good.name);
     try parsed.value.validate();
-    const Proof = struct { appraisal_items: []const struct { id: field.items.Id, unidentified_name: []const u8 } };
-    const proof = try @import("zon_load").document.parse(Proof, allocator, @embedFile("fixtures/appraisal_names.zon"), .{ .ignore_unknown_fields = true });
-    defer proof.deinit();
+    const expected_appraisals = [_]struct { id: field.items.Id, unidentified_name: []const u8 }{
+        .{ .id = .failure_urn, .unidentified_name = "? pot" },
+        .{ .id = .octopus_urn, .unidentified_name = "? pot" },
+        .{ .id = .vase, .unidentified_name = "? pot" },
+        .{ .id = .wide_urn, .unidentified_name = "? pot" },
+        .{ .id = .persian_lamp, .unidentified_name = "? pot" },
+        .{ .id = .blue_dragon_urn, .unidentified_name = "? pot" },
+        .{ .id = .celadon_urn, .unidentified_name = "? pot" },
+        .{ .id = .black_urn, .unidentified_name = "? pot" },
+        .{ .id = .fine_bone_china, .unidentified_name = "? pot" },
+        .{ .id = .hex_doll, .unidentified_name = "? ornament" },
+        .{ .id = .japanese_dish, .unidentified_name = "? ornament" },
+        .{ .id = .chinese_dish, .unidentified_name = "? ornament" },
+        .{ .id = .peeing_boy, .unidentified_name = "? ornament" },
+        .{ .id = .bonsai, .unidentified_name = "? ornament" },
+        .{ .id = .knight_statue, .unidentified_name = "? ornament" },
+        .{ .id = .goddess_statue, .unidentified_name = "? ornament" },
+        .{ .id = .graffiti, .unidentified_name = "? painting" },
+        .{ .id = .flower_painting, .unidentified_name = "? painting" },
+        .{ .id = .lover_s_garden, .unidentified_name = "? painting" },
+        .{ .id = .landscape_painting, .unidentified_name = "? painting" },
+        .{ .id = .beauties_of_nature, .unidentified_name = "? painting" },
+        .{ .id = .junk, .unidentified_name = "? painting" },
+    };
     try std.testing.expectEqual(@as(usize, 22), parsed.value.appraisals.len);
-    try std.testing.expectEqual(parsed.value.appraisals.len, proof.value.appraisal_items.len);
-    for (parsed.value.appraisals, proof.value.appraisal_items) |entry, witness| {
+    for (parsed.value.appraisals, expected_appraisals) |entry, witness| {
         const id = entry.id;
         const price = entry.price;
         try std.testing.expectEqual(witness.id, id);

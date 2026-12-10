@@ -16,9 +16,9 @@ const state = bundle.state;
 const io = std.testing.io;
 const allocator = std.testing.allocator;
 
-const fixture_manifest = @embedFile("../fixtures/package_host/manifest_fixture.zon");
-const fixture_signature = @embedFile("../fixtures/package_host/signature_fixture.zon");
-const fixture_vectors = @embedFile("../fixtures/package_host/port_vectors.zon");
+const fixture_manifest = @embedFile("../fixtures/synthetic/package_host/manifest_fixture.zon");
+const fixture_signature = @embedFile("../fixtures/synthetic/package_host/signature_fixture.zon");
+const fixture_vectors = @embedFile("../fixtures/synthetic/package_host/port_vectors.zon");
 
 const VectorFile = struct {
     path: []const u8,
