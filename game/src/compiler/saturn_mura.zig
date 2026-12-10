@@ -29,6 +29,7 @@ const zon = @import("zon_fmt.zig");
 pub const area_count: usize = 13;
 pub const area_m1_dir_va: u32 = 0x0605B63C;
 pub const area_m2_dir_va: u32 = 0x0605B670;
+pub const area_m3_dir_va: u32 = 0x0605B6A4;
 pub const area_pal_dir_va: u32 = 0x0605CB6C;
 pub const overlay_base: u32 = 0x00200000;
 
@@ -42,6 +43,7 @@ pub const AreaSubBinding = struct {
     vil_pal_index: u8,
     m1_vfs: saturn_vfs.Entry,
     m2_vfs: saturn_vfs.Entry,
+    m3_vfs: ?saturn_vfs.Entry = null,
 };
 
 fn vfsIndexFromPtr(va: u32) ?usize {
@@ -50,7 +52,7 @@ fn vfsIndexFromPtr(va: u32) ?usize {
     return @intCast((va - saturn_vfs.table_va) / saturn_vfs.record_stride);
 }
 
-/// Enumerate all `(MURA_*1, MURA_*2)` sub-area bindings for a single area index (0..12).
+/// Enumerate all `(MURA_*1, MURA_*2, MURA_*3)` sub-area bindings for a single area index (0..12).
 pub fn parseAreaBindings(
     allocator: std.mem.Allocator,
     boot: []const u8,
@@ -61,9 +63,11 @@ pub fn parseAreaBindings(
     const base = saturn_release.japan_1_006_profile.boot_load_addr;
     const p1_va = std.mem.readInt(u32, boot[@intCast(area_m1_dir_va - base + area_index * 4)..][0..4], .big);
     const p2_va = std.mem.readInt(u32, boot[@intCast(area_m2_dir_va - base + area_index * 4)..][0..4], .big);
+    const p3_va = std.mem.readInt(u32, boot[@intCast(area_m3_dir_va - base + area_index * 4)..][0..4], .big);
     const pp_va = std.mem.readInt(u32, boot[@intCast(area_pal_dir_va - base + area_index * 4)..][0..4], .big);
     const p1_off: usize = @intCast(p1_va - base);
     const p2_off: usize = @intCast(p2_va - base);
+    const p3_off: usize = @intCast(p3_va - base);
     const pp_off: usize = @intCast(pp_va - base);
 
     var out: std.ArrayList(AreaSubBinding) = .empty;
@@ -79,6 +83,14 @@ pub fn parseAreaBindings(
         const e1 = vfs[idx1];
         const e2 = vfs[idx2];
         if (!std.mem.endsWith(u8, e1.container, "1.BIN") or !std.mem.endsWith(u8, e2.container, "2.BIN")) break;
+        var m3_entry: ?saturn_vfs.Entry = null;
+        if (p3_off + (sub + 1) * 4 <= boot.len) {
+            const v3 = std.mem.readInt(u32, boot[p3_off + sub * 4 ..][0..4], .big);
+            if (vfsIndexFromPtr(v3)) |idx3| {
+                const e3 = vfs[idx3];
+                if (std.mem.endsWith(u8, e3.container, "3.BIN")) m3_entry = e3;
+            }
+        }
         const pal_idx: u8 = if (pp_off + sub < boot.len) boot[pp_off + sub] else 0;
         try out.append(allocator, .{
             .area_index = @intCast(area_index),
@@ -86,6 +98,7 @@ pub fn parseAreaBindings(
             .vil_pal_index = pal_idx,
             .m1_vfs = e1,
             .m2_vfs = e2,
+            .m3_vfs = m3_entry,
         });
     }
     return out.toOwnedSlice(allocator);

@@ -13,9 +13,15 @@
 //!       table at 0x0601EE6C (16 i16 BE: -1,-1,-1,-1,2,4,6,8 repeated).
 //!     * Predictor initializes to 0 and clamps to [-32768, 32767]; step index initializes
 //!       to 0 and clamps to [0, 88].
-//! - SCSP PCM stream parameters (0x0601FBC0..0x0601FC1E):
-//!     * Stereo 16-bit PCM, SCSP pitch 0x7800 (OCT = -1, FNS = 0) = 22,050 Hz,
-//!       16 KiB per channel ring buffers at 0x25A78000 (L) and 0x25A7C000 (R).
+//! - SCSP PCM stream parameters (0x0601FF94..0x0601FFC8):
+//!     * Stereo 16-bit PCM, per-track 8-byte metadata tables via pointer table 0x0605DD7C:
+//!         - CDBGM_1S.BIN:  7 x 8 B at 0x0605DB54
+//!         - CDBGM_LP.BIN: 51 x 8 B at 0x0605DB8C
+//!         - CDSE_LP.BIN:  11 x 8 B at 0x0605DD24
+//!       Each 8-byte record: `+0` volume (u8), `+2..+3` SCSP OCT/FNS pitch (u16 BE),
+//!       `+4..+5` loop sector span (u16 BE).
+//!       Default fallback rate is 0x7800 (OCT = -1, FNS = 0) = 22,050 Hz; actual tracks
+//!       typically run at ~28,000..30,000 Hz (e.g. 0x7967 -> 29,780 Hz).
 const std = @import("std");
 const audio = @import("audio.zig");
 const catalog = @import("catalog.zig");
@@ -58,6 +64,14 @@ pub const BankKind = enum {
             .se_loop => .{ .start_va = 0x0605DADC, .end_va = 0x0605DB34 },
         };
     }
+
+    pub fn metaTableVa(self: BankKind) u32 {
+        return switch (self) {
+            .bgm_oneshot => 0x0605DB54,
+            .bgm_loop => 0x0605DB8C,
+            .se_loop => 0x0605DD24,
+        };
+    }
 };
 
 pub const TrackEntry = struct {
@@ -65,6 +79,50 @@ pub const TrackEntry = struct {
     sector_offset: u32,
     byte_size: u32,
 };
+
+pub const TrackMeta = struct {
+    volume: u8,
+    pitch_word: u16,
+    sample_rate: u32,
+    loop_sectors: u16,
+};
+
+/// Convert a Sega Saturn SCSP `OCT/FNS` pitch register word (bits 14..11 signed
+/// 4-bit octave, bits 9..0 fractional step `FNS`) to exact PCM sample rate in Hz:
+/// `44100 * 2^oct * (1024 + fns) / 1024`.
+pub fn scspPitchToSampleRate(pitch: u16) u32 {
+    const oct_u4: u4 = @truncate(pitch >> 11);
+    const oct: i4 = @bitCast(oct_u4);
+    const fns: u32 = pitch & 0x03FF;
+    const scale = std.math.pow(f64, 2.0, @as(f64, @floatFromInt(oct)));
+    const rate = 44100.0 * scale * (@as(f64, @floatFromInt(1024 + fns)) / 1024.0);
+    return @intFromFloat(@round(std.math.clamp(rate, 8000.0, 48000.0)));
+}
+
+pub fn parseTrackMeta(boot: []const u8, bank: BankKind, index: usize) !TrackMeta {
+    const base = saturn_release.japan_1_006_profile.boot_load_addr;
+    const range = bank.tableRange();
+    const count = (range.end_va - range.start_va) / 8;
+    if (index >= count) return error.InvalidSaturnTrackIndex;
+    const off: usize = @intCast(bank.metaTableVa() - base + index * 8);
+    if (off + 8 > boot.len) return error.BootBinaryTooShort;
+    const rec = boot[off..][0..8];
+    const pitch = std.mem.readInt(u16, rec[2..4], .big);
+    return .{
+        .volume = rec[0],
+        .pitch_word = pitch,
+        .sample_rate = scspPitchToSampleRate(pitch),
+        .loop_sectors = std.mem.readInt(u16, rec[4..6], .big),
+    };
+}
+
+/// Compute the PCM loop-start frame from Saturn's per-track sector loop span.
+/// Each 2048-byte sector holds 4 stereo 512-byte IMA blocks = 2048 stereo PCM frames.
+pub fn loopStartFrame(entry: TrackEntry, meta: TrackMeta) u32 {
+    const total_sectors = entry.byte_size / 2048;
+    if (meta.loop_sectors == 0 or meta.loop_sectors >= total_sectors) return 0;
+    return (total_sectors - meta.loop_sectors) * 2048;
+}
 
 pub const DecoderTables = struct {
     deltas: [step_count][16]i32,
@@ -162,6 +220,8 @@ pub const ExportedStream = struct {
     index: u16,
     sector_offset: u32,
     source_bytes: u32,
+    sample_rate: u32,
+    loop_start_frame: u32,
     duration_ms: u64,
     peak_abs: u16,
     file: []const u8,
@@ -189,6 +249,8 @@ pub fn exportBanks(
         defer allocator.free(tracks);
 
         for (tracks) |track| {
+            const meta = try parseTrackMeta(boot, bank, track.index);
+            const rate = meta.sample_rate;
             const raw = try image.extract(io, allocator, container.lba + track.sector_offset, track.byte_size);
             defer allocator.free(raw);
             const pcm = try decodeStereoIma(allocator, &tables, raw);
@@ -204,18 +266,21 @@ pub fn exportBanks(
 
             var wav: std.ArrayList(u8) = .empty;
             defer wav.deinit(allocator);
-            try audio.writeWav(allocator, &wav, sample_rate, pcm);
+            try audio.writeWav(allocator, &wav, rate, pcm);
 
             const fname = try std.fmt.allocPrint(allocator, "{s}_{d:0>2}.wav", .{ bank.prefix(), track.index });
             try out_dir.writeFile(io, .{ .sub_path = fname, .data = wav.items });
 
-            const frames = pcm.len / 4;
+            const frames: u32 = @intCast(pcm.len / 4);
+            const loop_start = @min(loopStartFrame(track, meta), if (frames > 0) frames - 1 else 0);
             try results.append(allocator, .{
                 .bank = bank.filename(),
                 .index = track.index,
                 .sector_offset = track.sector_offset,
                 .source_bytes = track.byte_size,
-                .duration_ms = @intCast((@as(u64, frames) * 1000) / sample_rate),
+                .sample_rate = rate,
+                .loop_start_frame = loop_start,
+                .duration_ms = @intCast((@as(u64, frames) * 1000) / rate),
                 .peak_abs = peak,
                 .file = fname,
                 .wav_sha256 = catalog.sha256Hex(wav.items),
@@ -229,6 +294,7 @@ pub fn exportBanks(
         sector_offset: u32,
         source_bytes: u32,
         sample_rate: u32,
+        loop_start_frame: u32,
         duration_ms: u64,
         peak_abs: u16,
         file: []const u8,
@@ -239,7 +305,6 @@ pub fn exportBanks(
         release: []const u8,
         boot_sha256: []const u8,
         codec: []const u8,
-        sample_rate: u32,
         tracks: []const ManifestTrack,
     };
     const mtracks = try allocator.alloc(ManifestTrack, results.items.len);
@@ -250,7 +315,8 @@ pub fn exportBanks(
             .index = r.index,
             .sector_offset = r.sector_offset,
             .source_bytes = r.source_bytes,
-            .sample_rate = sample_rate,
+            .sample_rate = r.sample_rate,
+            .loop_start_frame = r.loop_start_frame,
             .duration_ms = r.duration_ms,
             .peak_abs = r.peak_abs,
             .file = r.file,
@@ -258,17 +324,39 @@ pub fn exportBanks(
         };
     }
     const manifest_bytes = try zon.stringifyAlloc(allocator, Manifest{
-        .schema = "suikoden-saturn-stream-audio/1",
+        .schema = "suikoden-saturn-stream-audio/2",
         .release = release_name,
         .boot_sha256 = boot_sha256,
         .codec = "saturn-ima-4bit-stereo-256b/low-first",
-        .sample_rate = sample_rate,
         .tracks = mtracks,
     });
     defer allocator.free(manifest_bytes);
     try out_dir.writeFile(io, .{ .sub_path = "streams.zon", .data = manifest_bytes });
 
     return results.toOwnedSlice(allocator);
+}
+
+test "scspPitchToSampleRate and loopStartFrame match Saturn boot0 metadata" {
+    try std.testing.expectEqual(@as(u32, 22050), scspPitchToSampleRate(0x7800));
+    try std.testing.expectEqual(@as(u32, 29780), scspPitchToSampleRate(0x7967));
+    try std.testing.expectEqual(@as(u32, 29996), scspPitchToSampleRate(0x7971));
+    try std.testing.expectEqual(@as(u32, 36047), scspPitchToSampleRate(0x7A8A));
+
+    const entry_full: TrackEntry = .{ .index = 3, .sector_offset = 2736, .byte_size = 1232 * 2048 };
+    try std.testing.expectEqual(@as(u32, 0), loopStartFrame(entry_full, .{
+        .volume = 6,
+        .pitch_word = 0x7967,
+        .sample_rate = 29780,
+        .loop_sectors = 1232,
+    }));
+
+    const entry_intro: TrackEntry = .{ .index = 19, .sector_offset = 27440, .byte_size = 1120 * 2048 };
+    try std.testing.expectEqual(@as(u32, 240 * 2048), loopStartFrame(entry_intro, .{
+        .volume = 6,
+        .pitch_word = 0x7967,
+        .sample_rate = 29780,
+        .loop_sectors = 880,
+    }));
 }
 
 test "decodeStereoIma decodes 512-byte stereo block low-nibble-first with predictor clamp" {

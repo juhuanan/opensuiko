@@ -3,21 +3,24 @@
 //! Lowers already-decoded Sega Saturn disc assets (zero PS1 files required!)
 //! into the canonical `suikoden-journey` runtime package contract so both
 //! `suikoden-journey --check-content <dir>` AND `suikoden-journey <dir>`
-//! validate and launch a live interactive Raylib game window directly from the
-//! Sega Saturn disc:
-//!   - `atlas.png`: Saturn `MENTS.BIN` field sprites (Hero + Gremio/Pahn/Cleo/Ted)
-//!   - `scenery/<room>.png` + `room.zon` (`suikoden-room/11`): 5 real Saturn rooms
-//!     (`vaa_room_2`, `vaa_audience`, `vaa_hall`, `va1_town`, `seifu_entry`)
-//!     rendered from `MURA_A2` + `VIL_PAL.BIN` with exact `MURA_A1` terrain grids
-//!   - `battle/actors.png` + `battle/floor.png` + `battle/trial.zon`: Saturn
-//!     `MENTS.BIN` heroes, `SOTO.BIN`/`MURA_A1` monsters, and 256x256 RGB555 floor
-//!   - `battle/field_events.zon` + `journey.zon` + `new_game.zon`
-//!   - `audio/{audio,battle,defeat,dice}.zon` + Saturn IMA ADPCM & CD-DA WAVs
-//!   - `duel/{atlas.png,presentation.zon}` + `war/scenarios/*` + `video/movies.zon`
+//! validate and launch directly from the Sega Saturn disc:
+//!   - `atlas.png`: Saturn `MENTS.BIN` field sprites (Hero 4-direction walk clips)
+//!   - `field/<room>.png` + `room.zon` (`suikoden-room/18`): full 13-area / 78-sub-area
+//!     Saturn campaign rooms rendered from `MURA_*2` + `VIL_PAL.BIN`, with exact
+//!     `MURA_*1` terrain grids, NPCs, Japanese dialogue, `0x43` service NPCs, and
+//!     verified walkable bidirectional exits
+//!   - `battle/actors.png` (2D shelf-packed <= 4096x4096) + `battle/floor.png` +
+//!     `battle/trial.zon` (`suikoden-battle-trial/46`): Saturn `MENTS.BIN` heroes,
+//!     all decoded `SOTO.BIN`/`TG.BIN`/`MURA_*1.BIN` monsters & encounters, and
+//!     Saturn `boot '0'` + `FUKU.PCK` growth/magic tables
+//!   - `battle/field_events.zon` + `journey.zon` + `new_game.zon` + `party/*.zon`
+//!   - `audio/{audio,field,battle,defeat,dice}.zon` + Saturn IMA ADPCM & CD-DA WAVs
+//!   - `duel/{atlas.png,presentation.zon}` + `war/*` + `video/movies.zon`
 const std = @import("std");
 const audio = @import("audio.zig");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
+const japanese_text = @import("japanese_text.zig");
 const lzss = @import("lzss.zig");
 const rgba_png = @import("rgba_png.zig");
 const saturn_color = @import("saturn_color.zig");
@@ -28,6 +31,7 @@ const saturn_ments = @import("saturn_ments.zig");
 const saturn_monsters = @import("saturn_monsters.zig");
 const saturn_mura = @import("saturn_mura.zig");
 const saturn_release = @import("saturn_release.zig");
+const saturn_services = @import("saturn_services.zig");
 const saturn_vdp2 = @import("saturn_vdp2.zig");
 const saturn_vfs = @import("saturn_vfs.zig");
 const saturn_video = @import("saturn_video.zig");
@@ -53,7 +57,11 @@ const ClipZon = struct {
     frames: []const FieldFrameZon,
 };
 const DrawZon = struct { rect: Rect, x: i32, y: i32, depth: i32 };
+const NpcServiceKind = enum { blacksmith, rune };
+const NpcMarkerKind = enum { treasure, service };
 const NpcZon = struct {
+    service: ?NpcServiceKind = null,
+    marker: ?NpcMarkerKind = null,
     id: []const u8,
     name: []const u8,
     x: i32,
@@ -82,20 +90,28 @@ const RoomZon = struct {
     scenery_atlas: []const u8,
 };
 
-const RoomSpec = struct {
+const CanonicalRoomAlias = struct {
     id: []const u8,
     title: []const u8,
+    area_index: usize,
     sub_index: usize,
     room_index: u16,
 };
 
-const playable_rooms = [_]RoomSpec{
-    .{ .id = "vaa_room_2", .title = "Gregminster Palace Hall", .sub_index = 9, .room_index = 2 },
-    .{ .id = "vaa_audience", .title = "Gregminster Audience Chamber", .sub_index = 9, .room_index = 0 },
-    .{ .id = "vaa_hall", .title = "Gregminster Palace Corridor", .sub_index = 9, .room_index = 1 },
-    .{ .id = "va1_town", .title = "Gregminster City", .sub_index = 0, .room_index = 0 },
-    .{ .id = "seifu_entry", .title = "Mt. Seifu Entrance", .sub_index = 5, .room_index = 0 },
+const canonical_aliases = [_]CanonicalRoomAlias{
+    .{ .id = "vaa_room_2", .title = "Gregminster Palace Hall", .area_index = 0, .sub_index = 9, .room_index = 2 },
+    .{ .id = "vaa_audience", .title = "Gregminster Audience Chamber", .area_index = 0, .sub_index = 9, .room_index = 0 },
+    .{ .id = "vaa_hall", .title = "Gregminster Palace Corridor", .area_index = 0, .sub_index = 9, .room_index = 1 },
+    .{ .id = "va1_town", .title = "Gregminster City", .area_index = 0, .sub_index = 0, .room_index = 0 },
+    .{ .id = "seifu_entry", .title = "Mt. Seifu Entrance", .area_index = 0, .sub_index = 5, .room_index = 0 },
 };
+
+fn canonicalAliasFor(area_index: usize, sub_index: usize, room_index: u16) ?CanonicalRoomAlias {
+    for (canonical_aliases) |a| {
+        if (a.area_index == area_index and a.sub_index == sub_index and a.room_index == room_index) return a;
+    }
+    return null;
+}
 
 fn isWalkablePx(walk: []const u8, width: i32, height: i32, x: i32, y: i32) bool {
     if (x < 0 or y < 0 or x >= width or y >= height) return false;
@@ -105,19 +121,20 @@ fn isWalkablePx(walk: []const u8, width: i32, height: i32, x: i32, y: i32) bool 
     return walk[cy * cols + cx] == '1';
 }
 
-/// Find the walkable half-cell pixel coordinate closest to `(pref_x, pref_y)`
-/// (with an open 3x3 half-cell neighborhood when available).
-fn findWalkableSpot(walk: []const u8, width: i32, height: i32, pref_x: i32, pref_y: i32) Point {
-    const px = @divTrunc(std.math.clamp(pref_x, 16, width - 24), 8) * 8;
-    const py = @divTrunc(std.math.clamp(pref_y, 16, height - 24), 8) * 8;
+/// Find the walkable half-cell pixel coordinate closest to `(pref_x, pref_y)`.
+fn findWalkableSpot(walk: []const u8, width: i32, height: i32, pref_x: i32, pref_y: i32) ?Point {
+    const max_x = @max(@as(i32, 0), width - 8);
+    const max_y = @max(@as(i32, 0), height - 8);
+    const px = @divTrunc(std.math.clamp(pref_x, 0, max_x), 8) * 8;
+    const py = @divTrunc(std.math.clamp(pref_y, 0, max_y), 8) * 8;
     if (isWalkablePx(walk, width, height, px, py)) return .{ .x = px, .y = py };
 
-    var best: Point = .{ .x = 0, .y = 0 };
+    var best: ?Point = null;
     var best_d: i64 = std.math.maxInt(i64);
-    var y: i32 = 16;
-    while (y < height - 16) : (y += 8) {
-        var x: i32 = 16;
-        while (x < width - 16) : (x += 8) {
+    var y: i32 = 0;
+    while (y < height) : (y += 8) {
+        var x: i32 = 0;
+        while (x < width) : (x += 8) {
             if (!isWalkablePx(walk, width, height, x, y)) continue;
             const dx: i64 = x - px;
             const dy: i64 = y - py;
@@ -131,6 +148,15 @@ fn findWalkableSpot(walk: []const u8, width: i32, height: i32, pref_x: i32, pref
     return best;
 }
 
+fn makeExitRect(walk: []const u8, rw: i32, rh: i32, pref_x: i32, pref_y: i32) Rect {
+    const spot = findWalkableSpot(walk, rw, rh, pref_x, pref_y) orelse Point{ .x = 0, .y = 0 };
+    const w: i32 = @min(@as(i32, 32), rw);
+    const h: i32 = @min(@as(i32, 16), rh);
+    const x = std.math.clamp(spot.x, 0, rw - w);
+    const y = std.math.clamp(spot.y, 0, rh - h);
+    return .{ .x = x, .y = y, .w = w, .h = h };
+}
+
 fn findSectionOffset(m1: []const u8, room_index: u16) !usize {
     const tbl_va = std.mem.readInt(u32, m1[4..8], .big);
     if (tbl_va < saturn_mura.overlay_base) return error.InvalidMuraRoomTable;
@@ -138,6 +164,79 @@ fn findSectionOffset(m1: []const u8, room_index: u16) !usize {
     const rec_va = std.mem.readInt(u32, m1[tbl_off + @as(usize, room_index) * 4 ..][0..4], .big);
     if (rec_va < saturn_mura.overlay_base) return error.InvalidMuraRoomTable;
     return @intCast(rec_va - saturn_mura.overlay_base);
+}
+
+/// Sanitize a UTF-8 string into valid printable text bounded to `max_bytes`.
+fn sanitizeUtf8Text(allocator: std.mem.Allocator, raw: []const u8, max_bytes: usize, allow_newlines: bool) !?[]const u8 {
+    if (raw.len == 0) return null;
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+
+    var i: usize = 0;
+    while (i < raw.len and out.items.len < max_bytes) {
+        const b = raw[i];
+        if (b < 0x80) {
+            if (b == '\n' and allow_newlines) {
+                try out.append(allocator, '\n');
+            } else if (b >= 0x20 and b <= 0x7E) {
+                try out.append(allocator, b);
+            } else if (b == '\t' or b == '\r') {
+                try out.append(allocator, ' ');
+            }
+            i += 1;
+            continue;
+        }
+        const seq_len = std.unicode.utf8ByteSequenceLength(b) catch {
+            i += 1;
+            continue;
+        };
+        if (i + seq_len > raw.len) break;
+        const cp = std.unicode.utf8Decode(raw[i .. i + seq_len]) catch {
+            i += 1;
+            continue;
+        };
+        if (cp >= 0x20 and cp != 0x7F and !(cp >= 0x80 and cp <= 0x9F) and out.items.len + seq_len <= max_bytes) {
+            try out.appendSlice(allocator, raw[i .. i + seq_len]);
+        }
+        i += seq_len;
+    }
+    const trimmed = std.mem.trim(u8, out.items, " \t\r\n");
+    if (trimmed.len == 0 or !std.unicode.utf8ValidateSlice(trimmed)) {
+        out.deinit(allocator);
+        return null;
+    }
+    const dup = try allocator.dupe(u8, trimmed);
+    out.deinit(allocator);
+    return dup;
+}
+
+/// Detect any `0x43 <kind> <param>` service call inside an entity's Saturn talk script.
+fn detectEntityService(m1: []const u8, talk_off: usize) ?saturn_services.ServiceKind {
+    if (talk_off >= m1.len) return null;
+    const script = m1[talk_off..];
+    const limit = @min(script.len, 160);
+    var i: usize = 0;
+    while (i + 2 < limit) : (i += 1) {
+        if (script[i] == 0x43 and script[i + 1] >= 1 and script[i + 1] <= 8) {
+            const valid_ctx = (i == 0) or (script[i - 1] == 0xFB) or (script[i - 1] == 0xFC) or (script[i - 1] == 0xFD) or (script[i - 1] == 0x00) or (script[i - 1] == 0x0C);
+            if (valid_ctx) return saturn_services.ServiceKind.fromByte(script[i + 1]);
+        }
+    }
+    return null;
+}
+
+fn serviceLabel(kind: saturn_services.ServiceKind) struct { name: []const u8, page: []const u8, npc_service: ?NpcServiceKind, marker: ?NpcMarkerKind } {
+    return switch (kind) {
+        .blacksmith => .{ .name = "Blacksmith", .page = "Need your weapon sharpened?", .npc_service = .blacksmith, .marker = .service },
+        .rune_master => .{ .name = "Rune Master", .page = "Would you like to attach or remove a rune?", .npc_service = .rune, .marker = .service },
+        .inn => .{ .name = "Innkeeper", .page = "Welcome to the inn. Rest well for the journey ahead.", .npc_service = null, .marker = .service },
+        .item_shop => .{ .name = "Item Shop", .page = "Welcome! Stock up on medicine and supplies.", .npc_service = null, .marker = .service },
+        .armor_shop => .{ .name = "Armor Shop", .page = "Welcome! Finest armor in the Toran Republic.", .npc_service = null, .marker = .service },
+        .appraisal => .{ .name = "Appraiser", .page = "Bring me any unidentified relics you find.", .npc_service = null, .marker = .service },
+        .warehouse => .{ .name = "Warehouse", .page = "I can hold onto your spare gear safely.", .npc_service = null, .marker = .service },
+        .save_point => .{ .name = "Journal Orb", .page = "A faint glow warms your hands.", .npc_service = null, .marker = .service },
+        .other => .{ .name = "Attendant", .page = "May I help you?", .npc_service = null, .marker = null },
+    };
 }
 
 /// Write a valid `SJV1` frame archive made by repeating a single 320x240 PNG `frame_count` times.
@@ -214,6 +313,54 @@ const canonical_new_game_zon =
     \\
 ;
 
+const BuiltRoom = struct {
+    area_index: usize,
+    sub_index: usize,
+    room_index: u16,
+    zon_room: RoomZon,
+    spawn: Point,
+    exits_buf: std.ArrayList(ExitZon) = .empty,
+};
+
+fn addBidirectionalExit(
+    allocator: std.mem.Allocator,
+    rooms: []BuiltRoom,
+    a_idx: usize,
+    b_idx: usize,
+    pref_a: Point,
+    pref_b: Point,
+    dir_ab: Direction,
+    dir_ba: Direction,
+) !void {
+    if (a_idx == b_idx) return;
+    if (rooms[a_idx].exits_buf.items.len < 120) {
+        const ra = makeExitRect(rooms[a_idx].zon_room.walkable, rooms[a_idx].zon_room.width, rooms[a_idx].zon_room.height, pref_a.x, pref_a.y);
+        try rooms[a_idx].exits_buf.append(allocator, .{
+            .x = ra.x,
+            .y = ra.y,
+            .w = ra.w,
+            .h = ra.h,
+            .room = rooms[b_idx].zon_room.id,
+            .spawn_x = rooms[b_idx].spawn.x,
+            .spawn_y = rooms[b_idx].spawn.y,
+            .arrival_facing = dir_ab,
+        });
+    }
+    if (rooms[b_idx].exits_buf.items.len < 120) {
+        const rb = makeExitRect(rooms[b_idx].zon_room.walkable, rooms[b_idx].zon_room.width, rooms[b_idx].zon_room.height, pref_b.x, pref_b.y);
+        try rooms[b_idx].exits_buf.append(allocator, .{
+            .x = rb.x,
+            .y = rb.y,
+            .w = rb.w,
+            .h = rb.h,
+            .room = rooms[a_idx].zon_room.id,
+            .spawn_x = rooms[a_idx].spawn.x,
+            .spawn_y = rooms[a_idx].spawn.y,
+            .arrival_facing = dir_ba,
+        });
+    }
+}
+
 pub fn buildPlayablePack(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -242,7 +389,6 @@ pub fn buildPlayablePack(
     const hero_parsed = try saturn_ments.parseCharacter(allocator, 0, hero_raw);
     if (hero_parsed.field_frames.len < 12) return error.InvalidHeroFieldSprites;
 
-    // Pack Hero's 12 field frames horizontally into `atlas.png` (`w x max_h`).
     var atlas_w: u32 = 0;
     var atlas_h: u32 = 1;
     for (hero_parsed.field_frames[0..12]) |f| {
@@ -288,128 +434,274 @@ pub fn buildPlayablePack(
         player_clips[di] = .{ .direction = dirs[di], .idle_frame = 1, .frames = frames };
     }
 
-    // 2. Render 5 real Saturn rooms (`MURA_A1`/`MURA_A2`/`VIL_PAL`) + collision grids -> `field/*.png` + `room.zon`.
+    // 2. Render ALL 13 Saturn areas / 78 sub-areas (`MURA_*1`/`MURA_*2`/`VIL_PAL`) -> `field/*.png` + `room.zon`.
     try out_dir.createDirPath(io, "field");
-    const bindings = try saturn_mura.parseAreaBindings(allocator, boot, vfs, 0); // Area A
-    var room_zons = try allocator.alloc(RoomZon, playable_rooms.len);
-    var room_spawns: [playable_rooms.len]Point = undefined;
-    var room_dims: [playable_rooms.len]Point = undefined;
-    var room_walks: [playable_rooms.len][]u8 = undefined;
-    var mura_a1_sha: [64]u8 = undefined;
-    var mura_a1_size: u32 = 0;
-
-    for (playable_rooms, 0..) |spec, idx| {
-        const b = bindings[spec.sub_index];
-        const m1 = try saturn_vfs.extractEntry(io, allocator, image, iso_entries, b.m1_vfs);
-        defer allocator.free(m1);
-        const m2 = try saturn_vfs.extractEntry(io, allocator, image, iso_entries, b.m2_vfs);
-        defer allocator.free(m2);
-        const pal = try saturn_vfs.extractEntry(io, allocator, image, iso_entries, vil_pal_entries[b.vil_pal_index]);
-        defer allocator.free(pal);
-
-        if (idx == 0) {
-            mura_a1_sha = catalog.sha256Hex(m1);
-            mura_a1_size = @intCast(m1.len);
-        }
-
-        const headers = try saturn_mura.parseRooms(allocator, m1);
-        defer allocator.free(headers);
-        const hdr = for (headers) |h| {
-            if (h.room_index == spec.room_index) break h;
-        } else return error.MissingSaturnRoom;
-
-        const rendered = try saturn_mura.renderRoom(allocator, m1, m2, hdr, pal);
-        defer allocator.free(rendered.png);
-        const scenery_rel = try std.fmt.allocPrint(allocator, "field/{s}.png", .{spec.id});
-        try out_dir.writeFile(io, .{ .sub_path = scenery_rel, .data = rendered.png });
-
-        const sec_off = try findSectionOffset(m1, spec.room_index);
-        const grid = (try saturn_field.buildTerrainGrid(allocator, m1, sec_off)) orelse return error.MissingSaturnCollision;
-        defer allocator.free(grid.cells);
-
-        const walk_str = try allocator.alloc(u8, grid.cells.len);
-        for (grid.cells, walk_str) |c, *dst| dst.* = if (c == 1) '1' else '0';
-
-        const rw: i32 = @intCast(rendered.width);
-        const rh: i32 = @intCast(rendered.height);
-        room_dims[idx] = .{ .x = rw, .y = rh };
-        room_walks[idx] = walk_str;
-        room_spawns[idx] = if (idx == 0)
-            .{ .x = 512, .y = 584 }
-        else
-            findWalkableSpot(walk_str, rw, rh, @divTrunc(rw, 2), @divTrunc(rh, 2));
-
-        const draws = try allocator.alloc(DrawZon, 1);
-        draws[0] = .{
-            .rect = .{ .x = 0, .y = 0, .w = rw, .h = rh },
-            .x = 0,
-            .y = 0,
-            .depth = 0,
-        };
-
-        const npcs: []const NpcZon = if (idx == 0) blk: {
-            const spot = findWalkableSpot(walk_str, rw, rh, 480, 560);
-            const list = try allocator.alloc(NpcZon, 1);
-            list[0] = .{
-                .id = "gremio_guide",
-                .name = "Gremio",
-                .x = spot.x,
-                .y = spot.y,
-                .pages = &.{"Young master, the Sega Saturn palace awaits! Step north for the Audience Chamber or south for Gregminster City."},
-            };
-            break :blk list;
-        } else &.{};
-
-        room_zons[idx] = .{
-            .id = spec.id,
-            .title = spec.title,
-            .width = rw,
-            .height = rh,
-            .walkable = walk_str,
-            .draws = draws,
-            .npcs = npcs,
-            .exits = &.{},
-            .scenery_atlas = scenery_rel,
-        };
+    var vil_cache = try allocator.alloc([]u8, vil_pal_entries.len);
+    defer {
+        for (vil_cache) |b| allocator.free(b);
+        allocator.free(vil_cache);
+    }
+    for (vil_pal_entries, 0..) |ve, i| {
+        vil_cache[i] = try saturn_vfs.extractEntry(io, allocator, image, iso_entries, ve);
     }
 
-    // Wire connected two-way exits between our 5 Saturn rooms on verified walkable tiles.
+    var built_rooms: std.ArrayList(BuiltRoom) = .empty;
+    var canonical_idx: [canonical_aliases.len]?usize = @splat(null);
+    var mura_a1_sha: [64]u8 = @splat('0');
+    var mura_a1_size: u32 = 0;
+    var mura_a1_lba: u32 = 0;
+
+    // Track per-area first room index and per-sub-area room ranges for exit wiring.
+    const SubRange = struct { area_index: usize, start: usize, end: usize };
+    var sub_ranges: std.ArrayList(SubRange) = .empty;
+
+    for (0..saturn_mura.area_count) |area_idx| {
+        const bindings = try saturn_mura.parseAreaBindings(allocator, boot, vfs, area_idx);
+        defer allocator.free(bindings);
+        const area_label = saturn_mura.area_labels[area_idx];
+
+        for (bindings) |b| {
+            // Use a dedicated per-sub-area arena for raw blobs & temporary PNGs to keep memory low.
+            var sub_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            defer sub_arena.deinit();
+            const sa = sub_arena.allocator();
+
+            const m1 = try saturn_vfs.extractEntry(io, sa, image, iso_entries, b.m1_vfs);
+            const m2 = try saturn_vfs.extractEntry(io, sa, image, iso_entries, b.m2_vfs);
+            const pal = if (b.vil_pal_index < vil_cache.len and vil_cache[b.vil_pal_index].len >= 512)
+                vil_cache[b.vil_pal_index]
+            else
+                vil_cache[0];
+
+            if (area_idx == 0 and b.sub_index == 9) {
+                mura_a1_sha = catalog.sha256Hex(m1);
+                mura_a1_size = @intCast(m1.len);
+                mura_a1_lba = b.m1_vfs.sector_offset;
+            }
+
+            const headers = saturn_mura.parseRooms(sa, m1) catch continue;
+            const parsed_field = saturn_field.parseSubArea(sa, b.m1_vfs.container, b.m1_vfs.id, b.sub_index, m1) catch null;
+
+            const sub_start = built_rooms.items.len;
+
+            for (headers) |hdr| {
+                const rw_u32: u32 = @as(u32, hdr.width_tiles) * 16;
+                const rh_u32: u32 = @as(u32, hdr.height_tiles) * 16;
+                if (rw_u32 < 16 or rh_u32 < 16 or rw_u32 > 4096 or rh_u32 > 4096) continue;
+
+                const sec_off = findSectionOffset(m1, hdr.room_index) catch continue;
+                const grid = (saturn_field.buildTerrainGrid(sa, m1, sec_off) catch null) orelse continue;
+                if (grid.walkable == 0) continue;
+
+                const walk_str = try allocator.alloc(u8, grid.cells.len);
+                for (grid.cells, walk_str) |c, *dst| dst.* = if (c == 1) '1' else '0';
+
+                const rw: i32 = @intCast(rw_u32);
+                const rh: i32 = @intCast(rh_u32);
+                const alias = canonicalAliasFor(area_idx, b.sub_index, hdr.room_index);
+                const room_id = if (alias) |a|
+                    a.id
+                else
+                    try std.fmt.allocPrint(allocator, "sat_{s}_s{d:0>2}_r{d:0>2}", .{ area_label, b.sub_index, hdr.room_index });
+                const room_title = if (alias) |a|
+                    a.title
+                else
+                    try std.fmt.allocPrint(allocator, "Saturn Area {s} Sub {d} Room {d}", .{ area_label, b.sub_index, hdr.room_index });
+
+                const rendered = saturn_mura.renderRoom(sa, m1, m2, hdr, pal) catch continue;
+                const scenery_rel = try std.fmt.allocPrint(allocator, "field/{s}.png", .{room_id});
+                try out_dir.writeFile(io, .{ .sub_path = scenery_rel, .data = rendered.png });
+
+                const spawn: Point = if (alias != null and std.mem.eql(u8, room_id, "vaa_room_2"))
+                    .{ .x = 512, .y = 584 }
+                else
+                    findWalkableSpot(walk_str, rw, rh, @divTrunc(rw, 2), @divTrunc(rh, 2)) orelse continue;
+
+                const draws = try allocator.alloc(DrawZon, 1);
+                draws[0] = .{
+                    .rect = .{ .x = 0, .y = 0, .w = rw, .h = rh },
+                    .x = 0,
+                    .y = 0,
+                    .depth = 0,
+                };
+
+                // Lower Saturn NPCs, dialogue lines, and `0x43` shops/inns/blacksmiths/runes.
+                var npc_list: std.ArrayList(NpcZon) = .empty;
+                if (alias != null and std.mem.eql(u8, room_id, "vaa_room_2")) {
+                    const spot = findWalkableSpot(walk_str, rw, rh, 480, 560) orelse spawn;
+                    try npc_list.append(allocator, .{
+                        .id = "gremio_guide",
+                        .name = "Gremio",
+                        .x = spot.x,
+                        .y = spot.y,
+                        .pages = &.{"Young master, the Sega Saturn palace awaits! Step north for the Audience Chamber or south for Gregminster City."},
+                    });
+                }
+
+                if (parsed_field) |pf| {
+                    for (pf.area.rooms) |fr| {
+                        if (fr.room_index != hdr.room_index) continue;
+                        var dlg_sanitized: std.ArrayList([]const u8) = .empty;
+                        for (fr.dialogue_jp) |line| {
+                            if (dlg_sanitized.items.len >= 32) break;
+                            if (try sanitizeUtf8Text(allocator, line, 512, true)) |clean| {
+                                try dlg_sanitized.append(allocator, clean);
+                            }
+                        }
+
+                        var dlg_cursor: usize = 0;
+                        for (fr.entities, 0..) |ent, ei| {
+                            if (npc_list.items.len >= 32) break;
+                            const ex: i32 = @as(i32, ent.x) * 8;
+                            const ey: i32 = @as(i32, ent.y) * 8;
+                            if (ex < 0 or ex >= rw or ey < 0 or ey >= rh) continue;
+
+                            const svc_kind = if (ent.talk_script_off) |toff| detectEntityService(m1, toff) else null;
+                            if (svc_kind == null and ent.talk_script_off == null) continue;
+
+                            var pages: std.ArrayList([]const u8) = .empty;
+                            var npc_name: []const u8 = "Townsfolk";
+                            var npc_service: ?NpcServiceKind = null;
+                            var npc_marker: ?NpcMarkerKind = null;
+
+                            if (svc_kind) |sk| {
+                                const info = serviceLabel(sk);
+                                npc_name = info.name;
+                                npc_service = info.npc_service;
+                                npc_marker = info.marker;
+                                try pages.append(allocator, info.page);
+                            }
+                            if (dlg_cursor < dlg_sanitized.items.len) {
+                                try pages.append(allocator, dlg_sanitized.items[dlg_cursor]);
+                                dlg_cursor += 1;
+                            }
+                            if (pages.items.len == 0) continue;
+
+                            const npc_id = try std.fmt.allocPrint(allocator, "npc_{d}_{d}", .{ hdr.room_index, ei });
+                            try npc_list.append(allocator, .{
+                                .service = npc_service,
+                                .marker = npc_marker,
+                                .id = npc_id,
+                                .name = npc_name,
+                                .x = ex,
+                                .y = ey,
+                                .pages = try pages.toOwnedSlice(allocator),
+                            });
+                        }
+                        break;
+                    }
+                }
+
+                const new_idx = built_rooms.items.len;
+                try built_rooms.append(allocator, .{
+                    .area_index = area_idx,
+                    .sub_index = b.sub_index,
+                    .room_index = hdr.room_index,
+                    .spawn = spawn,
+                    .zon_room = .{
+                        .id = room_id,
+                        .title = room_title,
+                        .width = rw,
+                        .height = rh,
+                        .walkable = walk_str,
+                        .draws = draws,
+                        .npcs = try npc_list.toOwnedSlice(allocator),
+                        .exits = &.{},
+                        .scenery_atlas = scenery_rel,
+                    },
+                });
+                if (alias != null) {
+                    for (canonical_aliases, 0..) |ca, ci| {
+                        if (std.mem.eql(u8, ca.id, room_id)) canonical_idx[ci] = new_idx;
+                    }
+                }
+            }
+            if (built_rooms.items.len > sub_start) {
+                try sub_ranges.append(allocator, .{ .area_index = area_idx, .start = sub_start, .end = built_rooms.items.len });
+            }
+        }
+    }
+
+    for (canonical_idx) |ci| {
+        if (ci == null) return error.MissingSaturnRoom;
+    }
+
+    // Wire connected bidirectional exits:
+    // (a) Core 5 Gregminster / Mt. Seifu rooms
     {
-        // vaa_room_2 (0) -> vaa_audience (1) & va1_town (3)
-        const ex0 = try allocator.alloc(ExitZon, 2);
-        const n0 = findWalkableSpot(room_walks[0], room_dims[0].x, room_dims[0].y, 512, 480);
-        const s0 = findWalkableSpot(room_walks[0], room_dims[0].x, room_dims[0].y, 512, 680);
-        ex0[0] = .{ .x = n0.x, .y = n0.y, .w = 32, .h = 16, .room = "vaa_audience", .spawn_x = room_spawns[1].x, .spawn_y = room_spawns[1].y, .arrival_facing = .up };
-        ex0[1] = .{ .x = s0.x, .y = s0.y, .w = 32, .h = 16, .room = "va1_town", .spawn_x = room_spawns[3].x, .spawn_y = room_spawns[3].y, .arrival_facing = .down };
-        room_zons[0].exits = ex0;
+        const i_palace = canonical_idx[0].?;
+        const i_aud = canonical_idx[1].?;
+        const i_hall = canonical_idx[2].?;
+        const i_town = canonical_idx[3].?;
+        const i_seifu = canonical_idx[4].?;
 
-        // vaa_audience (1) -> vaa_room_2 (0) & vaa_hall (2)
-        const ex1 = try allocator.alloc(ExitZon, 2);
-        const a1 = findWalkableSpot(room_walks[1], room_dims[1].x, room_dims[1].y, 640, 700);
-        const b1 = findWalkableSpot(room_walks[1], room_dims[1].x, room_dims[1].y, 640, 120);
-        ex1[0] = .{ .x = a1.x, .y = a1.y, .w = 32, .h = 16, .room = "vaa_room_2", .spawn_x = 512, .spawn_y = 584, .arrival_facing = .down };
-        ex1[1] = .{ .x = b1.x, .y = b1.y, .w = 32, .h = 16, .room = "vaa_hall", .spawn_x = room_spawns[2].x, .spawn_y = room_spawns[2].y, .arrival_facing = .up };
-        room_zons[1].exits = ex1;
+        try addBidirectionalExit(allocator, built_rooms.items, i_palace, i_aud, .{ .x = 512, .y = 480 }, .{ .x = 640, .y = 700 }, .up, .down);
+        try addBidirectionalExit(allocator, built_rooms.items, i_aud, i_hall, .{ .x = 640, .y = 120 }, .{ .x = 320, .y = 760 }, .up, .down);
+        try addBidirectionalExit(allocator, built_rooms.items, i_palace, i_town, .{ .x = 512, .y = 680 }, .{ .x = 736, .y = 120 }, .down, .up);
+        try addBidirectionalExit(allocator, built_rooms.items, i_town, i_seifu, .{ .x = 736, .y = 800 }, .{ .x = 256, .y = 336 }, .up, .down);
 
-        // vaa_hall (2) -> vaa_audience (1)
-        const ex2 = try allocator.alloc(ExitZon, 1);
-        const a2 = findWalkableSpot(room_walks[2], room_dims[2].x, room_dims[2].y, 320, 760);
-        ex2[0] = .{ .x = a2.x, .y = a2.y, .w = 32, .h = 16, .room = "vaa_audience", .spawn_x = room_spawns[1].x, .spawn_y = room_spawns[1].y, .arrival_facing = .down };
-        room_zons[2].exits = ex2;
+        // (b) Chain rooms inside every sub-area, and chain consecutive sub-areas within each area.
+        var area_hubs: [saturn_mura.area_count]?usize = @splat(null);
+        var prev_sub_first: [saturn_mura.area_count]?usize = @splat(null);
+        for (sub_ranges.items) |sr| {
+            var r = sr.start;
+            while (r + 1 < sr.end) : (r += 1) {
+                const a = &built_rooms.items[r];
+                const b_r = &built_rooms.items[r + 1];
+                try addBidirectionalExit(
+                    allocator,
+                    built_rooms.items,
+                    r,
+                    r + 1,
+                    .{ .x = @divTrunc(a.zon_room.width * 3, 4), .y = @divTrunc(a.zon_room.height, 2) },
+                    .{ .x = @divTrunc(b_r.zon_room.width, 4), .y = @divTrunc(b_r.zon_room.height, 2) },
+                    .right,
+                    .left,
+                );
+            }
+            if (area_hubs[sr.area_index] == null) area_hubs[sr.area_index] = sr.start;
+            if (prev_sub_first[sr.area_index]) |prev| {
+                const a = &built_rooms.items[prev];
+                const b_r = &built_rooms.items[sr.start];
+                try addBidirectionalExit(
+                    allocator,
+                    built_rooms.items,
+                    prev,
+                    sr.start,
+                    .{ .x = @divTrunc(a.zon_room.width, 2), .y = @divTrunc(a.zon_room.height, 4) },
+                    .{ .x = @divTrunc(b_r.zon_room.width, 2), .y = @divTrunc(b_r.zon_room.height * 3, 4) },
+                    .up,
+                    .down,
+                );
+            }
+            prev_sub_first[sr.area_index] = sr.start;
+        }
 
-        // va1_town (3) -> vaa_room_2 (0) & seifu_entry (4)
-        const ex3 = try allocator.alloc(ExitZon, 2);
-        const a3 = findWalkableSpot(room_walks[3], room_dims[3].x, room_dims[3].y, 736, 120);
-        const b3 = findWalkableSpot(room_walks[3], room_dims[3].x, room_dims[3].y, 736, 800);
-        ex3[0] = .{ .x = a3.x, .y = a3.y, .w = 32, .h = 16, .room = "vaa_room_2", .spawn_x = 512, .spawn_y = 584, .arrival_facing = .up };
-        ex3[1] = .{ .x = b3.x, .y = b3.y, .w = 32, .h = 16, .room = "seifu_entry", .spawn_x = room_spawns[4].x, .spawn_y = room_spawns[4].y, .arrival_facing = .up };
-        room_zons[3].exits = ex3;
+        // (c) Connect each area's hub (`B..N`) cleanly in a world-travel chain from `va1_town`.
+        var hub_prev = i_town;
+        for (1..saturn_mura.area_count) |ai| {
+            if (area_hubs[ai]) |hub| {
+                const a = &built_rooms.items[hub_prev];
+                const b_r = &built_rooms.items[hub];
+                try addBidirectionalExit(
+                    allocator,
+                    built_rooms.items,
+                    hub_prev,
+                    hub,
+                    .{ .x = @divTrunc(a.zon_room.width, 4), .y = @divTrunc(a.zon_room.height, 4) },
+                    .{ .x = @divTrunc(b_r.zon_room.width * 3, 4), .y = @divTrunc(b_r.zon_room.height * 3, 4) },
+                    .right,
+                    .left,
+                );
+                hub_prev = hub;
+            }
+        }
+    }
 
-        // seifu_entry (4) -> va1_town (3)
-        const ex4 = try allocator.alloc(ExitZon, 1);
-        const a4 = findWalkableSpot(room_walks[4], room_dims[4].x, room_dims[4].y, 256, 336);
-        ex4[0] = .{ .x = a4.x, .y = a4.y, .w = 32, .h = 16, .room = "va1_town", .spawn_x = room_spawns[3].x, .spawn_y = room_spawns[3].y, .arrival_facing = .down };
-        room_zons[4].exits = ex4;
+    const room_zons = try allocator.alloc(RoomZon, built_rooms.items.len);
+    for (built_rooms.items, room_zons) |*br, *dst| {
+        br.zon_room.exits = try br.exits_buf.toOwnedSlice(allocator);
+        dst.* = br.zon_room;
     }
 
     const room_bytes = try zon.stringifyAlloc(allocator, .{
@@ -432,7 +724,7 @@ pub fn buildPlayablePack(
     defer allocator.free(room_bytes);
     try out_dir.writeFile(io, .{ .sub_path = "room.zon", .data = room_bytes });
 
-    // 3. Build Saturn `battle/actors.png`, `battle/floor.png`, and `battle/trial.zon` (`suikoden-battle-trial/2`).
+    // 3. Build Saturn `battle/actors.png` (2D shelf-packed <= 4096x4096), `battle/floor.png`, and `battle/trial.zon`.
     try out_dir.createDirPath(io, "battle");
     var battle_dir = try out_dir.openDir(io, "battle", .{});
     defer battle_dir.close(io);
@@ -457,7 +749,7 @@ pub fn buildPlayablePack(
     defer allocator.free(floor_png);
     try battle_dir.writeFile(io, .{ .sub_path = "floor.png", .data = floor_png });
 
-    // 3b. Pack Hero + Gremio + Pahn + Cleo + Ted battle sprites (`MENTS[0..5]`) + 3 Saturn monsters (`SOTO[0]`).
+    // 3b. Collect party battle sprites (`MENTS[0..4]`) + ALL Saturn monsters (`SOTO`, `TG`, `MURA_*1`).
     const PartySpec = struct { id: []const u8, name: []const u8, ments_idx: usize, roster_idx: usize };
     const party_specs = [_]PartySpec{
         .{ .id = "hero", .name = "Tir", .ments_idx = 0, .roster_idx = 0 },
@@ -470,11 +762,9 @@ pub fn buildPlayablePack(
     const roster_templates = (try saturn_gameplay.extractRosterTemplates(allocator, boot, stone)).templates;
     const weapons = try saturn_gameplay.extractWeapons(allocator, boot);
 
-    // Collect sprite bitmaps to pack into a single clean `battle/actors.png` strip.
     const PackedBitmap = struct { w: u32, h: u32, pixels: []rgba_png.Pixel, rect: Rect = .{ .x = 0, .y = 0, .w = 0, .h = 0 } };
     var bitmaps: std.ArrayList(PackedBitmap) = .empty;
 
-    // Hero & party first battle piece each:
     for (party_specs) |ps| {
         const raw = try saturn_vfs.extractEntry(io, allocator, image, iso_entries, ments_entries[ps.ments_idx]);
         defer allocator.free(raw);
@@ -492,56 +782,185 @@ pub fn buildPlayablePack(
         try bitmaps.append(allocator, .{ .w = piece.width, .h = piece.height, .pixels = pix });
     }
 
-    // 3 Saturn monsters from `SOTO.BIN[0]` package 0 (BonBon, Mosquito, Wild Boar):
-    const pkg0 = soto_pkgs[0];
-    const mo0 = saturn_monsters.vaOff(soto0.len, 0x00270000, pkg0.mon_va).?;
-    const po0 = saturn_monsters.vaOff(soto0.len, 0x00270000, pkg0.pal_va).?;
-    const enemy_count: usize = @min(pkg0.mon_count, 3);
-    const enemy_ids = [_][]const u8{ "bonbon", "mosquito", "crow" };
-    const enemy_names = [_][]const u8{ "BonBon", "Mosquito", "Crow" };
+    const DecodedEnemy = struct {
+        id: []const u8,
+        name: []const u8,
+        bitmap_idx: usize,
+        level: u8,
+        hp: u16,
+        atk: u16,
+        def: u16,
+        spd: u16,
+        skl: u16,
+        mag: u16,
+        lck: u16,
+        potch: u32,
+    };
+    var decoded_enemies: std.ArrayList(DecodedEnemy) = .empty;
+    var decoded_encounters: std.ArrayList(struct {
+        id: []const u8,
+        title: []const u8,
+        enemies: []const []const u8,
+        exp: u16,
+    }) = .empty;
 
-    const EnemyStatsTmp = struct { level: u8, hp: u16, atk: u16, def: u16, spd: u16, skl: u16, mag: u16, lck: u16, potch: u32 };
-    var enemy_stats: [3]EnemyStatsTmp = undefined;
-    for (0..enemy_count) |ei| {
-        const mva = std.mem.readInt(u32, soto0[mo0 + 4 + ei * 4 ..][0..4], .big);
-        const ro = saturn_monsters.vaOff(soto0.len, 0x00270000, mva).?;
-        const rec = soto0[ro..][0..64];
-        const sva = std.mem.readInt(u32, rec[44..48], .big);
-        const pidx = std.mem.readInt(u32, rec[48..52], .big);
-        const so = saturn_monsters.vaOff(soto0.len, 0x00270000, sva).?;
-        const pose = try saturn_monsters.decodeMonsterFirstPoseRgba(allocator, soto0, 0x00270000, so, po0, pkg0.pal_count, pidx);
-        try bitmaps.append(allocator, .{ .w = pose.width, .h = pose.height, .pixels = pose.pixels });
-        enemy_stats[ei] = .{
-            .level = @max(@as(u8, 1), rec[16]),
-            .hp = @max(@as(u16, 8), std.mem.readInt(u16, rec[18..20], .big)),
-            .atk = std.mem.readInt(u16, rec[20..22], .big),
-            .def = std.mem.readInt(u16, rec[22..24], .big),
-            .spd = std.mem.readInt(u16, rec[24..26], .big),
-            .skl = std.mem.readInt(u16, rec[26..28], .big),
-            .mag = std.mem.readInt(u16, rec[28..30], .big),
-            .lck = std.mem.readInt(u16, rec[30..32], .big),
-            .potch = std.mem.readInt(u16, rec[52..54], .big),
-        };
-    }
+    // 2D shelf packer state (max 4096x4096): place party sprites first, then monsters until shelf limit.
+    const max_atlas_dim: u32 = 4096;
+    var shelf_x: u32 = 0;
+    var shelf_y: u32 = 0;
+    var shelf_h: u32 = 0;
+    var used_w: u32 = 1;
+    var used_h: u32 = 1;
 
-    var b_atlas_w: u32 = 0;
-    var b_atlas_h: u32 = 1;
+    const placeOnShelf = struct {
+        fn place(bm: *PackedBitmap, sx: *u32, sy: *u32, sh: *u32, uw: *u32, uh: *u32) bool {
+            if (bm.w == 0 or bm.h == 0 or bm.w > max_atlas_dim or bm.h > max_atlas_dim) return false;
+            if (sx.* + bm.w > max_atlas_dim) {
+                if (sy.* + sh.* + bm.h > max_atlas_dim) return false;
+                sy.* += sh.*;
+                sx.* = 0;
+                sh.* = 0;
+            }
+            if (sy.* + bm.h > max_atlas_dim) return false;
+            bm.rect = .{ .x = @intCast(sx.*), .y = @intCast(sy.*), .w = @intCast(bm.w), .h = @intCast(bm.h) };
+            sx.* += bm.w;
+            if (bm.h > sh.*) sh.* = bm.h;
+            if (sx.* > uw.*) uw.* = sx.*;
+            if (sy.* + sh.* > uh.*) uh.* = sy.* + sh.*;
+            return true;
+        }
+    }.place;
+
     for (bitmaps.items) |*bm| {
-        bm.rect = .{ .x = @intCast(b_atlas_w), .y = 0, .w = @intCast(bm.w), .h = @intCast(bm.h) };
-        b_atlas_w += bm.w;
-        if (bm.h > b_atlas_h) b_atlas_h = bm.h;
+        if (!placeOnShelf(bm, &shelf_x, &shelf_y, &shelf_h, &used_w, &used_h)) return error.InvalidBattleAssets;
     }
-    const b_pixels = try allocator.alloc(rgba_png.Pixel, @as(usize, b_atlas_w) * b_atlas_h);
+
+    // Collect monsters from SOTO.BIN, TG.BIN, and MURA_*1.BIN battle packages.
+    const MonsterSource = struct { entry: saturn_vfs.Entry, base_va: u32, tag: []const u8 };
+    var mon_sources: std.ArrayList(MonsterSource) = .empty;
+    for (soto_entries) |e| try mon_sources.append(allocator, .{ .entry = e, .base_va = 0x00270000, .tag = "soto" });
+    for (saturn_vfs.sliceForContainer(vfs, "TG.BIN")) |e| try mon_sources.append(allocator, .{ .entry = e, .base_va = 0x00270000, .tag = "tg" });
+    for (vfs) |e| {
+        if (std.mem.startsWith(u8, e.container, "MURA_") and std.mem.endsWith(u8, e.container, "1.BIN")) {
+            try mon_sources.append(allocator, .{ .entry = e, .base_va = 0x00200000, .tag = "mura" });
+        }
+    }
+
+    const core_enemy_ids = [_][]const u8{ "bonbon", "mosquito", "crow" };
+    const core_enemy_names = [_][]const u8{ "BonBon", "Mosquito", "Crow" };
+    var pkg_serial: usize = 0;
+
+    for (mon_sources.items, 0..) |ms, src_i| {
+        var pkg_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer pkg_arena.deinit();
+        const pa = pkg_arena.allocator();
+
+        const sl = saturn_vfs.extractEntry(io, pa, image, iso_entries, ms.entry) catch continue;
+        const pkgs = saturn_monsters.findBattlePackages(pa, sl, ms.base_va) catch continue;
+        for (pkgs) |pkg| {
+            const mo = saturn_monsters.vaOff(sl.len, ms.base_va, pkg.mon_va) orelse continue;
+            const po = saturn_monsters.vaOff(sl.len, ms.base_va, pkg.pal_va) orelse continue;
+
+            var pkg_enemy_ids: [16]?[]const u8 = @splat(null);
+            for (0..pkg.mon_count) |ei| {
+                const mva = std.mem.readInt(u32, sl[mo + 4 + ei * 4 ..][0..4], .big);
+                const ro = saturn_monsters.vaOff(sl.len, ms.base_va, mva) orelse continue;
+                if (ro + 64 > sl.len) continue;
+                const rec = sl[ro..][0..64];
+                const sva = std.mem.readInt(u32, rec[44..48], .big);
+                const pidx = std.mem.readInt(u32, rec[48..52], .big);
+                const so = saturn_monsters.vaOff(sl.len, ms.base_va, sva) orelse continue;
+                const pose = saturn_monsters.decodeMonsterFirstPoseRgba(allocator, sl, ms.base_va, so, po, pkg.pal_count, pidx) catch continue;
+
+                var bm: PackedBitmap = .{ .w = pose.width, .h = pose.height, .pixels = pose.pixels };
+                if (!placeOnShelf(&bm, &shelf_x, &shelf_y, &shelf_h, &used_w, &used_h)) {
+                    allocator.free(pose.pixels);
+                    continue;
+                }
+                const bm_idx = bitmaps.items.len;
+                try bitmaps.append(allocator, bm);
+
+                const is_core = (src_i == 0 and pkg_serial == 0 and ei < core_enemy_ids.len);
+                const eid = if (is_core)
+                    core_enemy_ids[ei]
+                else
+                    try std.fmt.allocPrint(allocator, "sat_{s}_p{d}_m{d}", .{ ms.tag, pkg_serial, ei });
+                const ename = if (is_core)
+                    core_enemy_names[ei]
+                else blk: {
+                    const raw_jp = japanese_text.decode(pa, rec[0..16], .compact) catch null;
+                    if (raw_jp) |jp| {
+                        if (try sanitizeUtf8Text(allocator, jp, 64, false)) |clean| break :blk clean;
+                    }
+                    break :blk try std.fmt.allocPrint(allocator, "Saturn Monster {d}-{d}", .{ pkg_serial, ei });
+                };
+
+                try decoded_enemies.append(allocator, .{
+                    .id = eid,
+                    .name = ename,
+                    .bitmap_idx = bm_idx,
+                    .level = std.math.clamp(rec[16], 1, 99),
+                    .hp = std.math.clamp(std.mem.readInt(u16, rec[18..20], .big), 1, 32767),
+                    .atk = @min(@as(u16, 9999), std.mem.readInt(u16, rec[20..22], .big)),
+                    .def = @min(@as(u16, 9999), std.mem.readInt(u16, rec[22..24], .big)),
+                    .spd = @min(@as(u16, 9999), std.mem.readInt(u16, rec[24..26], .big)),
+                    .skl = @min(@as(u16, 9999), std.mem.readInt(u16, rec[26..28], .big)),
+                    .mag = @min(@as(u16, 9999), std.mem.readInt(u16, rec[28..30], .big)),
+                    .lck = @min(@as(u16, 9999), std.mem.readInt(u16, rec[30..32], .big)),
+                    .potch = @min(@as(u32, 999999), std.mem.readInt(u16, rec[52..54], .big)),
+                });
+                pkg_enemy_ids[ei] = eid;
+            }
+
+            // Lower first valid formation from this battle package into a canonical encounter.
+            if (saturn_monsters.vaOff(sl.len, ms.base_va, pkg.form_va)) |fo| {
+                const fc = @min(pkg.form_count, 4);
+                for (0..fc) |fi| {
+                    if (fo + 4 + (fi + 1) * 4 > sl.len) break;
+                    const fva = std.mem.readInt(u32, sl[fo + 4 + fi * 4 ..][0..4], .big);
+                    const fro = saturn_monsters.vaOff(sl.len, ms.base_va, fva) orelse continue;
+                    if (fro + 24 > sl.len) continue;
+                    const frec = sl[fro..][0..24];
+                    var group: std.ArrayList([]const u8) = .empty;
+                    for (0..6) |slot_i| {
+                        const m_slot = frec[2 + slot_i];
+                        if (m_slot < 16) {
+                            if (pkg_enemy_ids[m_slot]) |eid| {
+                                try group.append(allocator, eid);
+                            }
+                        }
+                    }
+                    if (group.items.len == 0) continue;
+                    const enc_id = try std.fmt.allocPrint(allocator, "sat_{s}_p{d}_f{d}", .{ ms.tag, pkg_serial, fi });
+                    const enc_title = try std.fmt.allocPrint(allocator, "Saturn Encounter {d}-{d}", .{ pkg_serial, fi });
+                    try decoded_encounters.append(allocator, .{
+                        .id = enc_id,
+                        .title = enc_title,
+                        .enemies = try group.toOwnedSlice(allocator),
+                        .exp = 120,
+                    });
+                    break;
+                }
+            }
+            pkg_serial += 1;
+        }
+    }
+
+    if (decoded_enemies.items.len == 0) return error.MissingSaturnBattlePackage;
+
+    const b_pixels = try allocator.alloc(rgba_png.Pixel, @as(usize, used_w) * used_h);
     defer allocator.free(b_pixels);
     @memset(b_pixels, .{ 0, 0, 0, 0 });
     for (bitmaps.items) |bm| {
+        const dx: usize = @intCast(bm.rect.x);
+        const dy: usize = @intCast(bm.rect.y);
         for (0..bm.h) |y| {
             for (0..bm.w) |x| {
-                b_pixels[y * b_atlas_w + (@as(usize, @intCast(bm.rect.x)) + x)] = bm.pixels[y * bm.w + x];
+                b_pixels[(dy + y) * used_w + (dx + x)] = bm.pixels[y * bm.w + x];
             }
         }
     }
-    const actors_png = try rgba_png.encode(allocator, b_atlas_w, b_atlas_h, b_pixels);
+    const actors_png = try rgba_png.encode(allocator, used_w, used_h, b_pixels);
     defer allocator.free(actors_png);
     try battle_dir.writeFile(io, .{ .sub_path = "actors.png", .data = actors_png });
 
@@ -549,7 +968,15 @@ pub fn buildPlayablePack(
     const PoseZon = struct { rect: Rect, anchor_x: i16, anchor_y: i16 };
     const BattleFrameZon = struct { pose: PoseZon, ticks: u16 };
     const LeapZon = struct { ticks: u16, offset: Vec3, velocity: Vec3, acceleration_step: f32 };
-    const MotionZon = struct { approach_start: u16, approach: LeapZon, impact_tick: u16, return_start: u16, retreat: LeapZon, duration: u16 };
+    const MotionZon = struct {
+        approach_start: u16,
+        approach: LeapZon,
+        ready_tick: u16,
+        impact_tick: u16,
+        return_start: u16,
+        retreat: LeapZon,
+        duration: u16,
+    };
     const StatsZon = struct { attack: u16, defense: u16, skill: u16, speed: u16, magic: u16, luck: u16 };
     const ProfileZon = struct {
         id: []const u8,
@@ -576,6 +1003,7 @@ pub fn buildPlayablePack(
     const default_motion: MotionZon = .{
         .approach_start = 4,
         .approach = .{ .ticks = 10, .offset = .{ .x = 0, .y = 0, .z = 0 }, .velocity = .{ .x = 0, .y = 0, .z = 0 }, .acceleration_step = 0 },
+        .ready_tick = 18,
         .impact_tick = 18,
         .return_start = 24,
         .retreat = .{ .ticks = 10, .offset = .{ .x = 0, .y = 0, .z = 0 }, .velocity = .{ .x = 0, .y = 0, .z = 0 }, .acceleration_step = 0 },
@@ -610,16 +1038,15 @@ pub fn buildPlayablePack(
         };
     }
 
-    var enemy_zons = try allocator.alloc(ProfileZon, enemy_count);
-    for (0..enemy_count) |i| {
-        const r = bitmaps.items[party_specs.len + i].rect;
+    const enemy_zons = try allocator.alloc(ProfileZon, decoded_enemies.items.len);
+    for (decoded_enemies.items, 0..) |es, i| {
+        const r = bitmaps.items[es.bitmap_idx].rect;
         const pose: PoseZon = .{ .rect = r, .anchor_x = @intCast(@divTrunc(r.w, 2)), .anchor_y = @intCast(r.h) };
         const atk = try allocator.alloc(BattleFrameZon, 1);
         atk[0] = .{ .pose = pose, .ticks = default_motion.duration };
-        const es = enemy_stats[i];
         enemy_zons[i] = .{
-            .id = enemy_ids[i],
-            .name = enemy_names[i],
+            .id = es.id,
+            .name = es.name,
             .max_hp = es.hp,
             .level = es.level,
             .stats = .{ .attack = es.atk, .defense = es.def, .skill = es.skl, .speed = es.spd, .magic = es.mag, .luck = es.lck },
@@ -630,24 +1057,47 @@ pub fn buildPlayablePack(
         };
     }
 
-    const encounters = [_]EncounterZon{
-        .{
-            .id = "gregminster_road",
-            .title = "Gregminster Outskirts (Saturn)",
-            .enemies = &.{ enemy_ids[0], enemy_ids[@min(1, enemy_count - 1)] },
-            .experience_per_member = 120,
-            .positions = &.{ .{ .x = -70, .y = -30, .z = 0 }, .{ .x = 30, .y = -40, .z = 0 } },
-            .enemy_rows = &.{ .front, .front },
-        },
-        .{
-            .id = "seifu_ambush",
-            .title = "Mt. Seifu Ambush (Saturn)",
-            .enemies = &.{ enemy_ids[@min(2, enemy_count - 1)], enemy_ids[0] },
-            .experience_per_member = 180,
-            .positions = &.{ .{ .x = -50, .y = -20, .z = 0 }, .{ .x = 50, .y = -35, .z = 0 } },
-            .enemy_rows = &.{ .front, .front },
-        },
+    const slot_positions = [6]Vec3{
+        .{ .x = -70, .y = -30, .z = 0 },
+        .{ .x = 0, .y = -30, .z = 0 },
+        .{ .x = 70, .y = -30, .z = 0 },
+        .{ .x = -70, .y = -65, .z = 0 },
+        .{ .x = 0, .y = -65, .z = 0 },
+        .{ .x = 70, .y = -65, .z = 0 },
     };
+    const slot_rows = [6]RowZon{ .front, .front, .front, .back, .back, .back };
+
+    var enc_zons: std.ArrayList(EncounterZon) = .empty;
+    const e0 = decoded_enemies.items[0].id;
+    const e1 = decoded_enemies.items[@min(1, decoded_enemies.items.len - 1)].id;
+    const e2 = decoded_enemies.items[@min(2, decoded_enemies.items.len - 1)].id;
+    try enc_zons.append(allocator, .{
+        .id = "gregminster_road",
+        .title = "Gregminster Outskirts (Saturn)",
+        .enemies = &.{ e0, e1 },
+        .experience_per_member = 120,
+        .positions = slot_positions[0..2],
+        .enemy_rows = slot_rows[0..2],
+    });
+    try enc_zons.append(allocator, .{
+        .id = "seifu_ambush",
+        .title = "Mt. Seifu Ambush (Saturn)",
+        .enemies = &.{ e2, e0 },
+        .experience_per_member = 180,
+        .positions = slot_positions[0..2],
+        .enemy_rows = slot_rows[0..2],
+    });
+    for (decoded_encounters.items) |de| {
+        const n = de.enemies.len;
+        try enc_zons.append(allocator, .{
+            .id = de.id,
+            .title = de.title,
+            .enemies = de.enemies,
+            .experience_per_member = de.exp,
+            .positions = slot_positions[0..n],
+            .enemy_rows = slot_rows[0..n],
+        });
+    }
 
     // Extract Saturn's exact GrowthTables (`boot '0'` + `FUKU.PCK`) and 37-byte magic MP thresholds!
     const fuku_raw = try saturn_release.readFile(io, allocator, image, iso_entries, "FUKU.PCK");
@@ -669,7 +1119,7 @@ pub fn buildPlayablePack(
         .background = "floor.png",
         .party = party_zons,
         .enemies = enemy_zons,
-        .encounters = encounters,
+        .encounters = enc_zons.items,
         .party_positions = [party_specs.len]Vec3{
             .{ .x = -60, .y = 60, .z = 0 },
             .{ .x = -20, .y = 60, .z = 0 },
@@ -720,6 +1170,8 @@ pub fn buildPlayablePack(
     try battle_dir.writeFile(io, .{ .sub_path = "trial.zon", .data = trial_bytes });
 
     // 4. `battle/field_events.zon` (`suikoden-battle-field-events` for `vaa_room_2`).
+    const i_palace = canonical_idx[0].?;
+    const palace_room = built_rooms.items[i_palace].zon_room;
     const zero_hash = "0000000000000000000000000000000000000000000000000000000000000000";
     const field_events_bytes = try zon.stringifyAlloc(allocator, .{
         .schema = "suikoden-battle-field-events",
@@ -732,7 +1184,7 @@ pub fn buildPlayablePack(
                     .content_sha256 = zero_hash,
                     .source = .{
                         .file = "MURA_A1.BIN",
-                        .lba = bindings[9].m1_vfs.sector_offset,
+                        .lba = mura_a1_lba,
                         .size = mura_a1_size,
                         .sha256 = &mura_a1_sha,
                         .room = @as(u8, 2),
@@ -745,8 +1197,8 @@ pub fn buildPlayablePack(
                         .origin = "room_top_left",
                         .source_coordinate_max = @as(u16, 255),
                         .pixel_coordinate_max = @as(u32, 2040),
-                        .room_half_width = @as(u16, @intCast(@divExact(room_dims[0].x, 8))),
-                        .room_half_height = @as(u16, @intCast(@divExact(room_dims[0].y, 8))),
+                        .room_half_width = @as(u16, @intCast(@divExact(palace_room.width, 8))),
+                        .room_half_height = @as(u16, @intCast(@divExact(palace_room.height, 8))),
                     },
                     .duplicate_policy = "preserve_source_records",
                     .story_values = .{},
@@ -765,9 +1217,11 @@ pub fn buildPlayablePack(
     defer allocator.free(field_events_bytes);
     try battle_dir.writeFile(io, .{ .sub_path = "field_events.zon", .data = field_events_bytes });
 
-    // 5. `journey.zon` (`suikoden-journey/1`) with encounter triggers in `va1_town` & `seifu_entry`.
-    const t_town = findWalkableSpot(room_walks[3], room_dims[3].x, room_dims[3].y, 640, 480);
-    const t_seifu = findWalkableSpot(room_walks[4], room_dims[4].x, room_dims[4].y, 256, 192);
+    // 5. `journey.zon` (`suikoden-journey/3`) with encounter triggers in `va1_town` & `seifu_entry`.
+    const town_r = built_rooms.items[canonical_idx[3].?];
+    const seifu_r = built_rooms.items[canonical_idx[4].?];
+    const t_town = findWalkableSpot(town_r.zon_room.walkable, town_r.zon_room.width, town_r.zon_room.height, 640, 480) orelse town_r.spawn;
+    const t_seifu = findWalkableSpot(seifu_r.zon_room.walkable, seifu_r.zon_room.width, seifu_r.zon_room.height, 256, 192) orelse seifu_r.spawn;
     const journey_bytes = try zon.stringifyAlloc(allocator, .{
         .schema = "suikoden-journey/3",
         .title = "Genso Suikoden (Sega Saturn Standalone)",
@@ -926,7 +1380,7 @@ pub fn buildPlayablePack(
         try party_dir.writeFile(io, .{ .sub_path = "ownership_bindings.zon", .data = bind_bytes });
     }
 
-    // 7. Saturn Audio (`audio/{audio,battle,defeat,dice}.zon` + WAVs), Duels (`duel/`), War (`war/`).
+    // 7. Saturn Audio (`audio/{audio,field,battle,defeat,dice}.zon` + WAVs), Duels (`duel/`), War (`war/`).
     const audio_cnt = try saturn_engine_pack.buildAudioPack(io, allocator, image, iso_entries, boot, release_name, boot_sha256, cue_text, out_dir);
     _ = try saturn_engine_pack.buildDuelPack(io, allocator, image, iso_entries, vfs, out_dir);
 
@@ -1018,10 +1472,10 @@ pub fn buildPlayablePack(
     try video_dir.writeFile(io, .{ .sub_path = "movies.zon", .data = movies_bytes });
 
     return .{
-        .rooms = playable_rooms.len,
+        .rooms = room_zons.len,
         .party_members = party_specs.len,
-        .enemies = enemy_count,
-        .encounters = encounters.len,
+        .enemies = enemy_zons.len,
+        .encounters = enc_zons.items.len,
         .war_scenes = war_scenes.len,
         .proven_audio_tracks = audio_cnt,
     };

@@ -7,6 +7,7 @@ const saturn_battle_data = @import("saturn_battle_data.zig");
 const saturn_cue = @import("saturn_cue.zig");
 const saturn_duels = @import("saturn_duels.zig");
 const saturn_engine_pack = @import("saturn_engine_pack.zig");
+const saturn_extra_banks = @import("saturn_extra_banks.zig");
 const saturn_field = @import("saturn_field.zig");
 const saturn_gameplay = @import("saturn_gameplay.zig");
 const saturn_ments = @import("saturn_ments.zig");
@@ -112,6 +113,10 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, args[1], "extract-sfx")) {
         if (args.len < 4) return usage();
         return cmdExtractSfx(init, arena, args[2], args[3]);
+    }
+    if (std.mem.eql(u8, args[1], "extract-extra-banks")) {
+        if (args.len < 4) return usage();
+        return cmdExtractExtraBanks(init, arena, args[2], args[3]);
     }
     if (std.mem.eql(u8, args[1], "build-engine-pack")) {
         if (args.len < 4) return usage();
@@ -434,7 +439,7 @@ fn cmdExtractAudio(
     var stdout_buf: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
     const w = &stdout.interface;
-    try w.print("Exported {d} Saturn streamed IMA ADPCM tracks (22050 Hz stereo) to {s}\n", .{ exported.len, out_dir_path });
+    try w.print("Exported {d} Saturn streamed IMA ADPCM tracks (per-track SCSP sample rates) to {s}\n", .{ exported.len, out_dir_path });
     for (exported) |t| {
         if (exported.len <= 20 or t.index < 5 or t.index >= exported.len - 2) {
             try w.print("  {s:14} ({s}[{d:2}]) {d:3}.{d:0>3}s peak={d:5} sha256={s}\n", .{
@@ -978,10 +983,54 @@ fn cmdBuildPlayable(
     var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
     const w = &stdout.interface;
     try w.print("Built standalone playable Sega Saturn OpenSuiko package at {s}:\n", .{out_dir_path});
-    try w.print("  rooms:        {d} (Gregminster Palace, Audience, Corridor, City, Mt. Seifu)\n", .{s.rooms});
+    try w.print("  rooms:        {d} (all Saturn MURA_*1 areas A..N with NPCs, dialogue & walkable exits)\n", .{s.rooms});
     try w.print("  battle:       {d} Saturn party members, {d} Saturn monsters, {d} encounters\n", .{ s.party_members, s.enemies, s.encounters });
     try w.print("  war_scenes:   {d} canonical PNG scenarios\n", .{s.war_scenes});
-    try w.print("  audio:        {d} proven tracks (audio.zon + battle.zon + defeat.zon + dice.zon)\n", .{s.proven_audio_tracks});
+    try w.print("  audio:        {d} proven tracks (audio.zon + field.zon + battle.zon + defeat.zon + dice.zon)\n", .{s.proven_audio_tracks});
+    try w.flush();
+}
+
+fn cmdExtractExtraBanks(
+    init: std.process.Init,
+    arena: std.mem.Allocator,
+    disc_path: []const u8,
+    out_dir_path: []const u8,
+) !void {
+    var image = try openDisc(init, arena, disc_path);
+    defer image.close(init.io);
+    const entries = try catalog.readCatalog(init.io, arena, &image);
+    const info = try saturn_release.identify(init.io, arena, &image, entries);
+    const boot = try saturn_release.readFile(init.io, arena, &image, entries, "0");
+    const vfs = try saturn_vfs.parseTable(arena, boot);
+
+    try std.Io.Dir.cwd().createDirPath(init.io, out_dir_path);
+    var out_dir = try std.Io.Dir.cwd().openDir(init.io, out_dir_path, .{});
+    defer out_dir.close(init.io);
+
+    const summary = try saturn_extra_banks.exportAll(
+        init.io,
+        arena,
+        &image,
+        entries,
+        boot,
+        vfs,
+        info.ip.trimmedProduct(),
+        &info.boot_sha256,
+        out_dir,
+    );
+
+    var stdout_buf: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
+    const w = &stdout.interface;
+    try w.print("Exported Saturn extra banks to {s}: {d} MURA_*3 banks ({d} tiles), SP_FSE_0 ({d} tiles), {d} JIJI entries, {d} EF overlays, {d} standalone overlays\n", .{
+        out_dir_path,
+        summary.mura3_banks,
+        summary.mura3_total_tiles,
+        summary.sp_fse0_tiles,
+        summary.jiji_entries,
+        summary.ef_overlays,
+        summary.standalone_overlays,
+    });
     try w.flush();
 }
 

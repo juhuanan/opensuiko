@@ -732,6 +732,7 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/saturn_field.zig",
         "src/compiler/saturn_services.zig",
         "src/compiler/saturn_sfx.zig",
+        "src/compiler/saturn_extra_banks.zig",
     }, &.{}, false);
     _ = r.addTest(saturn_tests, "src/compiler/saturn_gameplay.zig", &.{ "character_ids", "growth_content", "character_content" }, false);
     _ = r.addTest(saturn_tests, "src/compiler/saturn_war_rules.zig", &.{ "character_ids", "growth_content", "character_content" }, false);

@@ -44,8 +44,10 @@ pub const duel_atlas_w: u32 = duel_atlas_cols * duel_cell_w; // 1024
 pub const duel_stage_x = [2]i32{ 222, 394 };
 pub const duel_stage_y: i32 = 66;
 
-/// Statically proven Saturn BGM role mappings (boot `0` 0x0601F414 song table
-/// + overlay call sites). Unproven roles remain intentionally excluded.
+/// Statically proven Saturn BGM role mappings directly from boot `0`
+/// field-script opcode `0x41` (`0x060121CC`) -> table `0x0605D170[sel]` ->
+/// `sound_request(0x06021B80)` -> CD ADPCM bank router `0x0601FF10` (`0x0605DB34`),
+/// with per-track SCSP OCT/FNS sample rates and loop spans from `0x0605DD7C`.
 pub const ProvenTrack = struct {
     role: []const u8,
     bank: saturn_audio.BankKind,
@@ -54,16 +56,20 @@ pub const ProvenTrack = struct {
 };
 
 pub const proven_tracks = [_]ProvenTrack{
-    .{ .role = "area_b", .bank = .bgm_loop, .track_index = 6, .proof = "boot '0' 0x060307fe: sound_request(0x4060) -> song[0x60] -> CDBGM_LP[6] (83.2s)" },
-    .{ .role = "dice", .bank = .bgm_loop, .track_index = 46, .proof = "boot '0' song[0x4B] -> CDBGM_LP[46] (80.2s); matches PS1 dice request 0x4B & BGM.BIN +0x997a" },
-    .{ .role = "palace", .bank = .bgm_loop, .track_index = 17, .proof = "boot '0' song[0x8C]/song[0xB5] -> CDBGM_LP[17] (160.5s); matches PS1 SHIRO1.8 (161.5s)" },
-    .{ .role = "audience", .bank = .bgm_loop, .track_index = 29, .proof = "boot '0' song[0x3C] -> CDBGM_LP[29] (56.5s); matches BGM.BIN +0xb500 & PS1 AREAA_2.8" },
-    .{ .role = "duel", .bank = .bgm_loop, .track_index = 27, .proof = "IKKI.BIN 0x060c2f24: sound_request(0x403D) -> song[0x3D] -> CDBGM_LP[27] (101.1s)" },
-    .{ .role = "ruins", .bank = .bgm_loop, .track_index = 13, .proof = "boot '0' song[0x81] -> CDBGM_LP[13] (93.6s); matches PS1 DJ2.8 (94.8s)" },
-    .{ .role = "headquarters", .bank = .bgm_loop, .track_index = 47, .proof = "boot '0' song[0xBD] -> CDBGM_LP[47] (145.6s); matches PS1 PASS.8 (144.3s)" },
-    .{ .role = "mansion", .bank = .bgm_loop, .track_index = 21, .proof = "boot '0' song[0x4F] -> CDBGM_LP[21] (118.9s); matches OVER.BIN +0x100ec & PS1 mansion" },
-    .{ .role = "war_0", .bank = .bgm_loop, .track_index = 16, .proof = "WAR.BIN: sound_request(0x408B) -> song[0x8B] -> CDBGM_LP[16] (102.5s)" },
-    .{ .role = "war_1", .bank = .bgm_loop, .track_index = 15, .proof = "WAR.BIN: sound_request(0x408D) -> song[0x8D] -> CDBGM_LP[15] (139.7s)" },
+    .{ .role = "area_b", .bank = .bgm_loop, .track_index = 3, .proof = "boot '0' 0x0605D170[0x1D] -> 0x6103 -> CDBGM_LP[3] (pitch 0x7967 = 29780 Hz; PS1 AREAB_1.8 sel 0x33)" },
+    .{ .role = "ruins", .bank = .bgm_loop, .track_index = 18, .proof = "boot '0' 0x0605D170[0x1F] -> 0x6112 -> CDBGM_LP[18] (pitch 0x7964 = 29716 Hz; PS1 DJ2.8 sel 0x35)" },
+    .{ .role = "lakeshore", .bank = .se_loop, .track_index = 0, .proof = "boot '0' 0x0605D170[0x4A] -> 0x6300 -> CDSE_LP[0] (pitch 0x796A = 29845 Hz; PS1 CDSE1.8 sel 0x60)" },
+    .{ .role = "headquarters", .bank = .bgm_loop, .track_index = 43, .proof = "boot '0' 0x0605D170[0x14] -> 0x612B -> CDBGM_LP[43] (pitch 0x796C = 29888 Hz; PS1 PASS.8 sel 0x2A)" },
+    .{ .role = "founding", .bank = .bgm_loop, .track_index = 30, .proof = "boot '0' 0x0605D170[0x0F/0x40] -> 0x611E -> CDBGM_LP[30] (pitch 0x796E = 29931 Hz; PS1 EV12.8 sel 0x25/0x56)" },
+    .{ .role = "infiltration", .bank = .se_loop, .track_index = 3, .proof = "boot '0' 0x0605D170[0x4E] -> 0x6303 -> CDSE_LP[3] (pitch 0x795E = 29587 Hz; PS1 CDSE4.8 sel 0x64)" },
+    .{ .role = "mansion", .bank = .bgm_loop, .track_index = 17, .proof = "boot '0' 0x0605D170[0x1E] -> 0x6111 -> CDBGM_LP[17] (pitch 0x7964 = 29716 Hz; PS1 DJ1.8 sel 0x34)" },
+    .{ .role = "wheel", .bank = .bgm_loop, .track_index = 29, .proof = "boot '0' 0x0605D170[0x3E] -> 0x611D -> CDBGM_LP[29] (pitch 0x7945 = 29048 Hz; PS1 EV10.8 sel 0x54)" },
+    .{ .role = "palace", .bank = .bgm_loop, .track_index = 44, .proof = "boot '0' 0x0605D170[0x15] -> 0x612C -> CDBGM_LP[44] (pitch 0x7969 = 29823 Hz; PS1 SHIRO1.8 sel 0x2B)" },
+    .{ .role = "audience", .bank = .bgm_loop, .track_index = 19, .proof = "boot '0' 0x0605D170[0x33] -> 0x6113 -> CDBGM_LP[19] (pitch 0x7967 = 29780 Hz; PS1 EV1.8 sel 0x49)" },
+    .{ .role = "dice", .bank = .bgm_loop, .track_index = 27, .proof = "boot '0' 0x0605D170[0x3C] -> 0x611B -> CDBGM_LP[27] (pitch 0x796B = 29867 Hz; PS1 EV8.8 sel 0x52)" },
+    .{ .role = "duel", .bank = .bgm_loop, .track_index = 16, .proof = "boot '0' 0x0605D170[0x31] -> 0x6110 -> CDBGM_LP[16] (pitch 0x7968 = 29802 Hz; PS1 BATTLE3.8 sel 0x47)" },
+    .{ .role = "war_0", .bank = .bgm_loop, .track_index = 48, .proof = "boot '0' 0x0605D170[0x32] -> 0x6130 -> CDBGM_LP[48] (pitch 0x7963 = 29694 Hz; PS1 WAR3.8 sel 0x48)" },
+    .{ .role = "war_1", .bank = .bgm_loop, .track_index = 15, .proof = "boot '0' 0x0605D170[0x2C] -> 0x610F -> CDBGM_LP[15] (pitch 0x796F = 29953 Hz; PS1 AREAI_1.8 sel 0x42)" },
 };
 
 pub fn engineKeyForSourceId(source_id: u16) ?[]const u8 {
@@ -447,6 +453,9 @@ pub fn buildAudioPack(
     const os_tracks = try saturn_audio.parseBankTable(allocator, boot, .bgm_oneshot);
     defer allocator.free(os_tracks);
     const os_file = try catalog.findEntry(iso_entries, saturn_audio.BankKind.bgm_oneshot.filename());
+    const se_tracks = try saturn_audio.parseBankTable(allocator, boot, .se_loop);
+    defer allocator.free(se_tracks);
+    const se_file = try catalog.findEntry(iso_entries, saturn_audio.BankKind.se_loop.filename());
 
     const OpeningTrackId = enum { palace, audience };
     const OpeningTrackZon = struct {
@@ -473,6 +482,20 @@ pub fn buildAudioPack(
     const DiceAudioZon = struct {
         schema: []const u8,
         tracks: [2]DiceTrackZon,
+    };
+    const FieldTrackId = enum { area_b, ruins, lakeshore, headquarters, founding, infiltration, mansion, wheel };
+    const FieldTrackZon = struct {
+        id: FieldTrackId,
+        path: []const u8,
+        sample_rate: u32,
+        frames: u32,
+        loop_start_frame: u32,
+        volume: u8,
+        sha256: []const u8,
+    };
+    const FieldAudioZon = struct {
+        schema: []const u8,
+        tracks: [8]FieldTrackZon,
     };
     const BattleTrackId = enum { battle, boss, victory };
     const BattleTrackZon = struct {
@@ -505,6 +528,7 @@ pub fn buildAudioPack(
         file: []const u8,
         sample_rate: u32,
         frames: u32,
+        loop_start_frame: u32,
         sha256: []const u8,
         proof: []const u8,
     };
@@ -517,62 +541,89 @@ pub fn buildAudioPack(
 
     var opening_tracks: [2]OpeningTrackZon = undefined;
     var dice_tracks: [2]DiceTrackZon = undefined;
+    var field_tracks: [8]FieldTrackZon = undefined;
+    var field_filled: usize = 0;
     var rows: std.ArrayList(ProvenManifestRow) = .empty;
 
     for (proven_tracks) |pt| {
-        const entry = lp_tracks[pt.track_index];
-        const raw = try image.extract(io, allocator, lp_file.lba + entry.sector_offset, entry.byte_size);
+        const entry = switch (pt.bank) {
+            .bgm_loop => lp_tracks[pt.track_index],
+            .bgm_oneshot => os_tracks[pt.track_index],
+            .se_loop => se_tracks[pt.track_index],
+        };
+        const file_lba = switch (pt.bank) {
+            .bgm_loop => lp_file.lba,
+            .bgm_oneshot => os_file.lba,
+            .se_loop => se_file.lba,
+        };
+        const meta = try saturn_audio.parseTrackMeta(boot, pt.bank, pt.track_index);
+        const rate = meta.sample_rate;
+        const raw = try image.extract(io, allocator, file_lba + entry.sector_offset, entry.byte_size);
         defer allocator.free(raw);
         const pcm = try saturn_audio.decodeStereoIma(allocator, &tables, raw);
         defer allocator.free(pcm);
 
         var wav: std.ArrayList(u8) = .empty;
         defer wav.deinit(allocator);
-        try audio.writeWav(allocator, &wav, saturn_audio.sample_rate, pcm);
+        try audio.writeWav(allocator, &wav, rate, pcm);
 
         const fname = try std.fmt.allocPrint(allocator, "{s}.wav", .{pt.role});
         try audio_dir.writeFile(io, .{ .sub_path = fname, .data = wav.items });
         const sha = try allocator.dupe(u8, &catalog.sha256Hex(wav.items));
         const frames: u32 = @intCast(pcm.len / 4);
+        const loop_start = @min(saturn_audio.loopStartFrame(entry, meta), if (frames > 0) frames - 1 else 0);
 
         if (std.mem.eql(u8, pt.role, "palace")) {
             opening_tracks[0] = .{
                 .id = .palace,
                 .path = fname,
-                .sample_rate = saturn_audio.sample_rate,
+                .sample_rate = rate,
                 .frames = frames,
-                .loop_start_frame = 0,
+                .loop_start_frame = loop_start,
                 .volume = 127,
             };
         } else if (std.mem.eql(u8, pt.role, "audience")) {
             opening_tracks[1] = .{
                 .id = .audience,
                 .path = fname,
-                .sample_rate = saturn_audio.sample_rate,
+                .sample_rate = rate,
                 .frames = frames,
-                .loop_start_frame = 0,
+                .loop_start_frame = loop_start,
                 .volume = 127,
-            };
-        } else if (std.mem.eql(u8, pt.role, "area_b")) {
-            dice_tracks[0] = .{
-                .id = .area_b,
-                .path = fname,
-                .sample_rate = saturn_audio.sample_rate,
-                .frames = frames,
-                .loop_start_frame = 0,
-                .volume = 127,
-                .sha256 = sha,
             };
         } else if (std.mem.eql(u8, pt.role, "dice")) {
             dice_tracks[1] = .{
                 .id = .dice,
                 .path = fname,
-                .sample_rate = saturn_audio.sample_rate,
+                .sample_rate = rate,
                 .frames = frames,
-                .loop_start_frame = 0,
+                .loop_start_frame = loop_start,
                 .volume = 127,
                 .sha256 = sha,
             };
+        }
+        if (std.mem.eql(u8, pt.role, "area_b")) {
+            dice_tracks[0] = .{
+                .id = .area_b,
+                .path = fname,
+                .sample_rate = rate,
+                .frames = frames,
+                .loop_start_frame = loop_start,
+                .volume = 127,
+                .sha256 = sha,
+            };
+        }
+        if (std.meta.stringToEnum(FieldTrackId, pt.role)) |fid| {
+            field_tracks[field_filled] = .{
+                .id = fid,
+                .path = fname,
+                .sample_rate = rate,
+                .frames = frames,
+                .loop_start_frame = loop_start,
+                .volume = 127,
+                .sha256 = sha,
+            };
+            field_filled += 1;
         }
 
         try rows.append(allocator, .{
@@ -580,8 +631,9 @@ pub fn buildAudioPack(
             .bank = pt.bank.filename(),
             .track_index = pt.track_index,
             .file = fname,
-            .sample_rate = saturn_audio.sample_rate,
+            .sample_rate = rate,
             .frames = frames,
+            .loop_start_frame = loop_start,
             .sha256 = sha,
             .proof = pt.proof,
         });
@@ -601,9 +653,20 @@ pub fn buildAudioPack(
     defer allocator.free(dice_bytes);
     try audio_dir.writeFile(io, .{ .sub_path = "dice.zon", .data = dice_bytes });
 
-    // Defeat (`audio/defeat.zon`): CDBGM_1S[6] (song[0x4C], r=0.912 vs PS1 XA1 ch2).
+    if (field_filled == 8) {
+        const field_bytes = try zon.stringifyAlloc(allocator, FieldAudioZon{
+            .schema = "suikoden-field-audio/saturn-1",
+            .tracks = field_tracks,
+        });
+        defer allocator.free(field_bytes);
+        try audio_dir.writeFile(io, .{ .sub_path = "field.zon", .data = field_bytes });
+    }
+
+    // Defeat (`audio/defeat.zon`): CDBGM_1S[6] (boot '0' 0x0605D170[0x0E] -> 0x6206).
     {
         const entry = os_tracks[6];
+        const meta = try saturn_audio.parseTrackMeta(boot, .bgm_oneshot, 6);
+        const rate = meta.sample_rate;
         const raw = try image.extract(io, allocator, os_file.lba + entry.sector_offset, entry.byte_size);
         defer allocator.free(raw);
         const pcm = try saturn_audio.decodeStereoIma(allocator, &tables, raw);
@@ -611,7 +674,7 @@ pub fn buildAudioPack(
 
         var wav: std.ArrayList(u8) = .empty;
         defer wav.deinit(allocator);
-        try audio.writeWav(allocator, &wav, saturn_audio.sample_rate, pcm);
+        try audio.writeWav(allocator, &wav, rate, pcm);
 
         try audio_dir.writeFile(io, .{ .sub_path = "defeat.wav", .data = wav.items });
         const sha = try allocator.dupe(u8, &catalog.sha256Hex(wav.items));
@@ -621,7 +684,7 @@ pub fn buildAudioPack(
             .schema = "suikoden-defeat-audio/1",
             .id = .defeat,
             .path = "defeat.wav",
-            .sample_rate = saturn_audio.sample_rate,
+            .sample_rate = rate,
             .frames = frames,
             .volume = 127,
             .repeat = false,
@@ -635,10 +698,11 @@ pub fn buildAudioPack(
             .bank = saturn_audio.BankKind.bgm_oneshot.filename(),
             .track_index = 6,
             .file = "defeat.wav",
-            .sample_rate = saturn_audio.sample_rate,
+            .sample_rate = rate,
             .frames = frames,
+            .loop_start_frame = 0,
             .sha256 = sha,
-            .proof = "boot '0' song[0x4C] -> CDBGM_1S[6] (16.3s); called in boot '0' + FUKU.PCK; r=0.912 vs PS1 XA1 ch2",
+            .proof = "boot '0' 0x0605D170[0x0E] -> 0x6206 -> CDBGM_1S[6] (pitch 0x7971 = 29996 Hz)",
         });
     }
 
@@ -659,9 +723,9 @@ pub fn buildAudioPack(
                 proof: []const u8,
             };
             const cdda_roles = [3]CddaRole{
-                .{ .id = .battle, .role = "battle", .file = "battle.wav", .track_number = 2, .proof = "boot '0' song[0x0B] -> CD-DA Track 2 (44.1kHz stereo); r=0.971 lag=0 vs PS1 BATTLE1.8" },
-                .{ .id = .boss, .role = "boss", .file = "boss.wav", .track_number = 3, .proof = "boot '0' song[0xBF] -> CD-DA Track 3 (44.1kHz stereo); r=0.977 lag=0 vs PS1 BATTLE2.8" },
-                .{ .id = .victory, .role = "victory", .file = "victory.wav", .track_number = 4, .proof = "boot '0' song[0x0C] -> CD-DA Track 4 (44.1kHz stereo); r=0.852 lag=0 vs PS1 WIN1.8" },
+                .{ .id = .battle, .role = "battle", .file = "battle.wav", .track_number = 2, .proof = "boot '0' 0x0605D170[0x2E] -> 0x7000 -> 0x0601FBA4[0] CD-DA Track 2 (44.1kHz stereo; PS1 BATTLE1.8)" },
+                .{ .id = .boss, .role = "boss", .file = "boss.wav", .track_number = 3, .proof = "boot '0' 0x0605D170[0x2F] -> 0x7001 -> 0x0601FBA4[1] CD-DA Track 3 (44.1kHz stereo; PS1 BATTLE2.8)" },
+                .{ .id = .victory, .role = "victory", .file = "victory.wav", .track_number = 4, .proof = "boot '0' 0x0605D170[0x30] -> 0x7002 -> 0x0601FBA4[2] CD-DA Track 4 (44.1kHz stereo; PS1 WIN1.8)" },
             };
 
             var battle_tracks: [3]BattleTrackZon = undefined;
@@ -693,6 +757,7 @@ pub fn buildAudioPack(
                         .file = cr.file,
                         .sample_rate = saturn_cue.cdda_sample_rate,
                         .frames = frames,
+                        .loop_start_frame = 0,
                         .sha256 = sha,
                         .proof = cr.proof,
                     });
@@ -712,7 +777,7 @@ pub fn buildAudioPack(
     }
 
     const manifest_bytes = try zon.stringifyAlloc(allocator, ProvenManifest{
-        .schema = "suikoden-saturn-proven-audio/1",
+        .schema = "suikoden-saturn-proven-audio/2",
         .release = release_name,
         .boot_sha256 = boot_sha256,
         .tracks = rows.items,

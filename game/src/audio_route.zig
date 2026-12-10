@@ -146,7 +146,7 @@ pub const FieldContent = struct {
     pub const current_schema = "suikoden-field-audio/6";
 
     pub fn validate(self: FieldContent) !void {
-        if (std.mem.eql(u8, self.schema, "suikoden-field-audio/pc-1")) {
+        if (std.mem.eql(u8, self.schema, "suikoden-field-audio/pc-1") or std.mem.eql(u8, self.schema, "suikoden-field-audio/saturn-1")) {
             if (self.tracks.len == 0 or self.tracks.len > 8) return error.InvalidFieldAudio;
             for (self.tracks, 0..) |track, index| {
                 try track.validateRelaxedFounding();
