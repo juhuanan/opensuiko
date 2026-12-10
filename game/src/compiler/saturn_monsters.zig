@@ -60,6 +60,7 @@ pub const ExportedMonster = struct {
 
 pub const MonstersSummary = struct {
     packages: usize,
+    battlegrounds: usize,
     world_monsters: usize,
     coliseum_monsters: usize,
     dungeon_monsters: usize,
@@ -68,6 +69,7 @@ pub const MonstersSummary = struct {
 
 const FoundPackage = struct {
     off: usize,
+    bg_va: u32,
     form_va: u32,
     mon_va: u32,
     pal_va: u32,
@@ -135,6 +137,7 @@ fn findBattlePackages(allocator: std.mem.Allocator, sl: []const u8, base: u32) !
             try seen.put(m_va, {});
             try out.append(allocator, .{
                 .off = off,
+                .bg_va = std.mem.readInt(u32, sl[off..][0..4], .big),
                 .form_va = f_va,
                 .mon_va = m_va,
                 .pal_va = p_va,
@@ -226,6 +229,46 @@ fn renderMonsterStrip(
     };
 }
 
+/// Decode a Saturn battleground floor descriptor (`battle_pkg[+0x00]`):
+/// LZSS-compressed 16x16 direct RGB555 tiles (`512 B` each, count in `flg >> 24`)
+/// assembled via the 16x16 `u16 BE` tilemap at `+8` into a 256x256 arena PNG.
+fn renderBattleground(allocator: std.mem.Allocator, sl: []const u8, base: u32, bg_va: u32) !?[]u8 {
+    const bo = vaOff(sl.len, base, bg_va) orelse return null;
+    if (bo + 16 > sl.len) return null;
+    const lz_va = std.mem.readInt(u32, sl[bo..][0..4], .big);
+    const map_va = std.mem.readInt(u32, sl[bo + 8 ..][0..4], .big);
+    const flg = std.mem.readInt(u32, sl[bo + 12 ..][0..4], .big);
+    const tile_cnt: usize = flg >> 24;
+    if (tile_cnt == 0 or tile_cnt > 128) return null;
+    const lz_off = vaOff(sl.len, base, lz_va) orelse return null;
+    const map_off = vaOff(sl.len, base, map_va) orelse return null;
+    if (map_off + 256 * 2 > sl.len) return null;
+
+    const dec = lzss.decodeContainer(allocator, sl, lz_off) catch return null;
+    defer allocator.free(dec.output);
+    if (dec.output.len < tile_cnt * 512) return null;
+
+    const pixels = try allocator.alloc(rgba_png.Pixel, 256 * 256);
+    defer allocator.free(pixels);
+    @memset(pixels, .{ 0, 0, 0, 255 });
+
+    for (0..16) |ty| {
+        for (0..16) |tx| {
+            const idx_raw = std.mem.readInt(u16, sl[map_off + (ty * 16 + tx) * 2 ..][0..2], .big);
+            const ti: usize = idx_raw & 0xFF;
+            if (ti >= tile_cnt) continue;
+            const tile = dec.output[ti * 512 ..][0..512];
+            for (0..16) |y| {
+                for (0..16) |x| {
+                    const c = std.mem.readInt(u16, tile[(y * 16 + x) * 2 ..][0..2], .big);
+                    pixels[(ty * 16 + y) * 256 + (tx * 16 + x)] = saturn_color.vdp2Rgba(c, 1, false);
+                }
+            }
+        }
+    }
+    return try rgba_png.encode(allocator, 256, 256, pixels);
+}
+
 pub fn exportAll(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -238,6 +281,7 @@ pub fn exportAll(
 ) !MonstersSummary {
     var exported: std.ArrayList(ExportedMonster) = .empty;
     var pkg_idx: u16 = 0;
+    var bg_cnt: usize = 0;
     var world_cnt: usize = 0;
     var col_cnt: usize = 0;
     var dung_cnt: usize = 0;
@@ -261,6 +305,13 @@ pub fn exportAll(
         defer allocator.free(pkgs);
 
         for (pkgs) |pkg| {
+            if (try renderBattleground(allocator, raw, k.base, pkg.bg_va)) |bg_png| {
+                defer allocator.free(bg_png);
+                const bg_name = try std.fmt.allocPrint(allocator, "bg_{s}_p{d:0>2}.png", .{ k.label, pkg_idx });
+                defer allocator.free(bg_name);
+                try out_dir.writeFile(io, .{ .sub_path = bg_name, .data = bg_png });
+                bg_cnt += 1;
+            }
             const mo = vaOff(raw.len, k.base, pkg.mon_va).?;
             const po = vaOff(raw.len, k.base, pkg.pal_va).?;
             for (0..pkg.mon_count) |mi| {
@@ -325,6 +376,7 @@ pub fn exportAll(
         .release = release_name,
         .boot_sha256 = boot_sha256,
         .package_count = pkg_idx,
+        .battlegrounds_exported = bg_cnt,
         .world_monsters = world_cnt,
         .coliseum_monsters = col_cnt,
         .dungeon_monsters = dung_cnt,
@@ -336,6 +388,7 @@ pub fn exportAll(
 
     return .{
         .packages = pkg_idx,
+        .battlegrounds = bg_cnt,
         .world_monsters = world_cnt,
         .coliseum_monsters = col_cnt,
         .dungeon_monsters = dung_cnt,

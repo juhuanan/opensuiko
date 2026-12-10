@@ -840,8 +840,8 @@ fn cmdExtractMonsters(
     var stdout_buf: [4096]u8 = undefined;
     var stdout = std.Io.File.stdout().writer(init.io, &stdout_buf);
     const w = &stdout.interface;
-    try w.print("Exported standalone Saturn bestiary & sprites to {s}: {d} total monsters across {d} packages (world={d}, coliseum={d}, dungeon/boss={d})\n", .{
-        out_dir_path, s.total_monsters, s.packages, s.world_monsters, s.coliseum_monsters, s.dungeon_monsters,
+    try w.print("Exported standalone Saturn bestiary & sprites to {s}: {d} total monsters + {d} battlegrounds across {d} packages (world={d}, coliseum={d}, dungeon/boss={d})\n", .{
+        out_dir_path, s.total_monsters, s.battlegrounds, s.packages, s.world_monsters, s.coliseum_monsters, s.dungeon_monsters,
     });
     try w.flush();
 }

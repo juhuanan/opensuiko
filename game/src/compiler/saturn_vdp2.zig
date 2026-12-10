@@ -301,6 +301,11 @@ pub fn exportVerifiedStills(
         .{ .id = "name_entry_bg", .source_file = "NAME.BIN", .palette_source = "NAME.BIN+0x18DF0", .out_name = "name_entry_bg.png", .pnt_off = 0x051F0, .cells_off = 0x061F0, .pal_off = 0x18DF0, .tw = 20, .th = 15 },
         .{ .id = "gameover_save_bg", .source_file = "OVER.BIN", .palette_source = "OVER.BIN+0x1DAAC", .out_name = "gameover_save_bg.png", .pnt_off = 0x092AC, .cells_off = 0x0A2AC, .pal_off = 0x1DAAC, .tw = 20, .th = 15 },
         .{ .id = "warehouse_bg", .source_file = "SOKO.BIN", .palette_source = "SOKO.BIN+0x1E080", .out_name = "warehouse_bg.png", .pnt_off = 0x00480, .cells_off = 0x00C80, .pal_off = 0x1E080, .tw = 20, .th = 15 },
+        .{ .id = "coliseum_arena_bg", .source_file = "TOGI.BIN", .palette_source = "TOGI.BIN+0x13C40", .out_name = "togi_coliseum_bg.png", .pnt_off = 0x00040, .cells_off = 0x01040, .pal_off = 0x13C40, .tw = 20, .th = 15 },
+        .{ .id = "dice_bowl_bg", .source_file = "DICE.BIN", .palette_source = "DICE.BIN+0x05454", .out_name = "dice_bowl_bg.png", .pnt_off = 0x00654, .cells_off = 0x00E54, .pal_off = 0x05454, .tw = 20, .th = 15 },
+        .{ .id = "dice_tatami_bg", .source_file = "DICE.BIN", .palette_source = "DICE.BIN+0x06654", .out_name = "dice_tatami_bg.png", .pnt_off = 0x05654, .cells_off = 0x05E54, .pal_off = 0x06654, .tw = 20, .th = 15 },
+        .{ .id = "card_table_bg", .source_file = "CARD.BIN", .palette_source = "CARD.BIN+0x04314", .out_name = "card_table_bg.png", .pnt_off = 0x00714, .cells_off = 0x00F14, .pal_off = 0x04314, .tw = 20, .th = 15 },
+        .{ .id = "coin_table_bg", .source_file = "COIN.BIN", .palette_source = "COIN.BIN+0x083A0", .out_name = "coin_table_bg.png", .pnt_off = 0x047A0, .cells_off = 0x04FA0, .pal_off = 0x083A0, .tw = 20, .th = 15 },
     };
 
     const bath_ovl = try saturn_release.readFile(io, allocator, image, iso_entries, "BATH.BIN");
