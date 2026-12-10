@@ -78,6 +78,21 @@ pub fn normalizeSchemaPrefix(raw: []const u8, comptime prefix: []const u8, compt
     return out.toOwnedSlice(alloc);
 }
 
+pub fn ownershipBindingsSource() ![]const u8 {
+    const State = struct {
+        var cached: ?[]const u8 = null;
+    };
+    if (State.cached == null) {
+        const raw = try read("party/ownership_bindings.zon");
+        const marker = ".source = ";
+        const start = (std.mem.indexOf(u8, raw, marker) orelse return error.InvalidBindings) + marker.len;
+        const end = std.mem.lastIndexOf(u8, raw, " }") orelse return error.InvalidBindings;
+        const alloc = std.heap.page_allocator;
+        State.cached = try std.mem.concat(alloc, u8, &.{ raw[start..end], raw[end + 2 ..] });
+    }
+    return State.cached.?;
+}
+
 pub fn episodeRoom() ![]const u8 {
     return withSchema(@embedFile("fixtures/journey_room.zon"), "\"suikoden-room/7\"", "\"suikoden-room/18\"");
 }

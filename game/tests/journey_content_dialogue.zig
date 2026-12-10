@@ -291,7 +291,7 @@ test "package field battle choices wait for confirmation and select battle or fi
             const roster_data = @import("party_data").zon;
             var party_dir = try temp.dir.createDirPathOpen(io, "party", .{});
             defer party_dir.close(io);
-            try party_content.emit(std.testing.allocator, io, party_dir, roster_data, @embedFile("fixtures/party_session_ownership_bindings.zon"));
+            try party_content.emit(std.testing.allocator, io, party_dir, roster_data, try @import("canonical_fixtures.zig").ownershipBindingsSource());
             var party_diagnostic: party_content.Diagnostic = .{};
             boot.party = try party_content.load(std.testing.allocator, io, temp.dir, true, &party_diagnostic);
         }

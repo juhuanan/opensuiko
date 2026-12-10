@@ -175,10 +175,11 @@ test "journal replay validates selection, storage, restart and stale baseline" {
     defer rules.deinit();
     const facts = try party.catalogue.decode(allocator, @import("party_data").zon);
     defer facts.deinit();
-    const bindings = try party.catalogue.decodeBindings(allocator, @embedFile("../fixtures/party_session_ownership_bindings.zon"), @import("party_data").zon);
+    const bindings_bytes = try @import("../canonical_fixtures.zig").ownershipBindingsSource();
+    const bindings = try party.catalogue.decodeBindings(allocator, bindings_bytes, @import("party_data").zon);
     defer bindings.deinit();
     try std.testing.expectEqualStrings("masked_rune_32", bindings.value.ted.rune_id);
-    var tampered = try allocator.dupe(u8, @embedFile("../fixtures/party_session_ownership_bindings.zon"));
+    var tampered = try allocator.dupe(u8, bindings_bytes);
     defer allocator.free(tampered);
     tampered[0] ^= 1;
     try std.testing.expectError(error.InvalidBindings, party.catalogue.decodeBindings(allocator, tampered, @import("party_data").zon));
@@ -397,20 +398,20 @@ test "journal replay validates selection, storage, restart and stale baseline" {
 
 test "canonical Cleo and Ted profiles materialize with selector details and source rune binding" {
     const allocator = std.testing.allocator;
-    const content = try @import("../battle_fixtures.zig").loadBattle("opening_trial.zon", allocator);
+    const content = try @import("../battle_fixtures.zig").loadUnitesBattleAlloc(allocator);
     defer content.deinit();
     const rules = try field.items.load(allocator, field.items.zon);
     defer rules.deinit();
     const facts = try party.catalogue.decode(allocator, @import("party_data").zon);
     defer facts.deinit();
-    const bindings = try party.catalogue.decodeBindings(allocator, @embedFile("../fixtures/party_session_ownership_bindings.zon"), @import("party_data").zon);
+    const bindings = try party.catalogue.decodeBindings(allocator, try @import("../canonical_fixtures.zig").ownershipBindingsSource(), @import("party_data").zon);
     defer bindings.deinit();
     var members: [6]battle.Member = undefined;
     const combat = try battle.State.init(content.value, rules.value, &members, 17);
     const cleo = try party.catalogue.materialize(combat.content.characterRules(), facts.value, "cleo");
     try std.testing.expectEqual(@as(u16, 20), cleo.owned.member.max_hp);
-    try std.testing.expect(combat.content.partyProfile("cleo").?.attack.len > 0);
-    try std.testing.expect(combat.content.partyProfile("ted").?.attack.len > 0);
+    try std.testing.expect(combat.content.uniteGraphic("cleo", 0) != null);
+    try std.testing.expect(combat.content.uniteGraphic("ted", 0) != null);
     const ted = try party.catalogue.materializeBound(combat.content.characterRules(), facts.value, "ted", bindings.value);
     try std.testing.expectEqual(@as(u16, 18), ted.owned.member.max_hp);
     try std.testing.expect(ted.owned.rune != null);

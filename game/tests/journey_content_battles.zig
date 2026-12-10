@@ -245,7 +245,7 @@ test "journey Unite bundle reaches new battle state and saves refuse changed con
     defer temp.cleanup();
     const io = std.testing.io;
     try fixtures(io, temp.dir);
-    try temp.dir.writeFile(io, .{ .sub_path = "battle/unites.zon", .data = @embedFile("fixtures/battle_actor_library.zon") });
+    try temp.dir.writeFile(io, .{ .sub_path = "battle/unites.zon", .data = try @import("canonical_fixtures.zig").read("battle/unites.zon") });
     var diagnostic: content.Diagnostic = .{};
     var bundle = try content.Bundle.load(std.testing.allocator, io, temp.dir, &diagnostic);
     defer bundle.deinit();

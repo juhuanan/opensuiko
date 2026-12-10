@@ -18,7 +18,7 @@ test "selector fixed prompts use their own window and selection width" {
     const roster: selector.Roster = .{ .characters = &characters, .active = &.{ "hero", "gremio", "cleo" }, .forced = &.{"gremio"} };
     const catalogue = try @import("party_session").catalogue.decode(std.testing.allocator, @import("party_data").zon);
     defer catalogue.deinit();
-    const trial = try @import("battle_fixtures.zig").loadBattle("opening_trial.zon", std.testing.allocator);
+    const trial = try @import("battle_fixtures.zig").loadUnitesBattleAlloc(std.testing.allocator);
     defer trial.deinit();
     const names = journey.party_selector_view.Characters{ .characters = catalogue.value.characters, .hero = "Jaster", .profiles = trial.value.party, .portrait = .{ .x = 0, .y = 0, .w = 64, .h = 64 } };
     var windows: selector.Windows = .{};

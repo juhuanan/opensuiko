@@ -198,6 +198,7 @@ test "battlefields select ground atlas regions and scenery per encounter" {
     var encounters = parsed.value.encounters[0..3].*;
     encounters[0].battlefield = "plain";
     encounters[1].battlefield = "trees";
+    encounters[2].battlefield = null;
     var battlefields = [_]battle.Battlefield{
         .{ .id = "plain", .ground = ground, .ground_atlas = .{ .x = 0, .y = 0, .w = 512, .h = 512 } },
         .{ .id = "trees", .ground = ground, .ground_atlas = .{ .x = 512, .y = 0, .w = 512, .h = 512 }, .scenery = parsed.value.scenery[0..1] },

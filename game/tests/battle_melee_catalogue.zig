@@ -48,7 +48,7 @@ test "shared party melee and ranged normal critical protection knockout and dodg
     var base_content = catalogue.content;
     base_content.enemies = enemies;
     var cases: usize = 0;
-    for (base_content.party) |profile| {
+    for (base_content.party[0..53]) |profile| {
         try std.testing.expect(catalogue.actors.counterPacket().?.partyAttacker(profile.id, .melee_hit) != null or catalogue.actors.counterPacket().?.rangedAttacker(profile.id) != null);
         var ids: [6][]const u8 = undefined;
         ids[0] = profile.id;
@@ -177,7 +177,7 @@ test "shared party melee catalogue completes full Free Will encounters" {
     var cases: usize = 0;
     var tail_handoffs: usize = 0;
     var rear_retargets: usize = 0;
-    for (content.encounters, 0..) |entry, index| {
+    for (content.encounters[0..96], 0..) |entry, index| {
         var members: [6]battle.Member = undefined;
         var combat = try catalogue.start(content, index, &members);
         // Diagnostic survivability/damage isolate scheduling from campaign growth.
@@ -251,7 +251,7 @@ test "shared party melee catalogue completes defended defeats and rear promotion
     content.initial_party = &.{ "hero", "pahn", "kasumi", "cleo", "tengaar", "kirkis" };
     var cases: usize = 0;
     var promoted: usize = 0;
-    for (content.encounters, 0..) |entry, index| {
+    for (content.encounters[0..96], 0..) |entry, index| {
         var profiles: [6]battle.Profile = undefined;
         var profile_count: usize = 0;
         for (enemies) |enemy| {

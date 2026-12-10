@@ -221,7 +221,7 @@ test "current Region C catalogue binds all formations and batch Unite rosters" {
     defer region.deinit();
     const travel = try h.loadWorldRegion(.c);
     defer travel.deinit();
-    const normal = try h.fixtures.loadUnitesBattleAlloc(allocator);
+    const normal = try h.fixtures.loadBattle("journey_unites_battle.zon", allocator);
     defer normal.deinit();
     const actors = try h.fixtures.loadUnitesActorsAlloc(allocator);
     defer actors.deinit();

@@ -166,7 +166,7 @@ pub fn attachCachedSpellScenes(combat: *battle.State, packet: *const battle.spel
 }
 
 pub fn loadUnitesBattleAlloc(allocator: std.mem.Allocator) !battle.ParsedContent {
-    return loadBattle("journey_unites_battle.zon", allocator);
+    return cachedCanonical(battle.load, "battle/trial.zon", allocator);
 }
 
 pub fn loadUnitesBattle() !battle.ParsedContent {
