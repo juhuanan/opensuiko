@@ -5,6 +5,7 @@ const s2_event_runtime = @import("s2_event_runtime");
 const battle = @import("battle");
 const journey = @import("journey");
 const journey_battle = @import("journey_battle");
+const merchants = @import("s2_merchants");
 const s2_catalogue = @import("s2_item_catalogue");
 const shared_catalogue = @import("item_ledger").catalogue;
 const policies = @import("campaign_policies_data");
@@ -74,6 +75,7 @@ pub const Bundle = struct {
     items: field.items.Rules,
     // Original S1 UID catalogue; never used to address a native S2 bank.
     shared_item_catalogue: ?shared_catalogue.Packet,
+    s2_merchants: ?*const merchants.Packet = null,
     s2_item_catalogue: ?*const s2_catalogue.Packet = null,
     inn: field.inn.Rules,
     ui: ?ui_font.Font = null,
@@ -493,8 +495,14 @@ pub const Bundle = struct {
                     return diagnostic.record(region_path, error.MissingJukeboxPlaylist);
             };
         };
+        var merchant_events_hash: ?[64]u8 = null;
         const s2_events: ?*const s2_event_runtime.Packet = if (data.value.isSuikoden2()) blk: {
             const s2_file = (try readOptionalArtifact(content_allocator, io, directory, "s2_events", s2_event_runtime.max_bytes, diagnostic, format)) orelse break :blk null;
+            if (s2_origin.merchant_stamp != null) {
+                var digest: [32]u8 = undefined;
+                std.crypto.hash.sha2.Sha256.hash(s2_file.bytes, &digest, .{});
+                merchant_events_hash = std.fmt.bytesToHex(digest, .lower);
+            }
             const parsed = s2_event_runtime.load(content_allocator, s2_file.bytes) catch |err| return diagnostic.record(s2_file.path, err);
             const ptr = try content_allocator.create(s2_event_runtime.Packet);
             ptr.* = parsed.value;
@@ -516,9 +524,21 @@ pub const Bundle = struct {
             try loadS2ItemCatalogue(backing, content_allocator, io, directory, diagnostic, format, stamp, disc.?)
         else
             null;
+        const native_merchants = if (s2_origin.merchant_stamp) |stamp| blk: {
+            const item_catalogue = native_items orelse return diagnostic.record("s2_provenance.zon", error.S2MerchantsRequireNativeItems);
+            const ev = s2_events orelse return diagnostic.record("s2_events.zon", error.S2MerchantsRequireNativeField);
+            const file = try readArtifact(backing, io, directory, "services/s2_merchants", merchants.max_bytes, diagnostic, format);
+            defer backing.free(file.bytes);
+            const ledger = try readArtifact(backing, io, directory, "s2_scene_sources", merchants.scene_max, diagnostic, format);
+            defer backing.free(ledger.bytes);
+            const p = merchants.load(content_allocator, backing, file.bytes, &stamp, &disc.?, &merchant_events_hash.?, ledger.bytes, ev, item_catalogue) catch |err| return diagnostic.record(file.path, err);
+            const out = try content_allocator.create(merchants.Packet);
+            out.* = p.value;
+            break :blk out;
+        } else null;
         const save_hashes = try content_allocator.create(journey.SaveContentHashes);
         save_hashes.* = .{ .spells = .{ .packet = spell_scenes }, .unites = .{ .packet = unite_actors } };
-        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items, .s2_item_catalogue = native_items, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .s2_retail_start_origin = s2_origin.retail, .s2_war_plans = s2_war_plans, .s2_duel_programs = s2_duel_programs, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
+        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items, .s2_item_catalogue = native_items, .s2_merchants = native_merchants, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .s2_retail_start_origin = s2_origin.retail, .s2_war_plans = s2_war_plans, .s2_duel_programs = s2_duel_programs, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
     }
 
     pub fn allocator(self: *const Bundle) std.mem.Allocator {
@@ -575,7 +595,7 @@ pub fn matchesRetailTitleOrigin(allocator: std.mem.Allocator, provenance: []cons
     return std.mem.eql(u8, value.journey_zon_sha256, &hex);
 }
 
-const S2OriginEvidence = struct { retail: bool = false, war_stamp: ?journey.war.s2.Hash = null, duel_stamp: ?[]const u8 = null, item_stamp: ?[]const u8 = null };
+const S2OriginEvidence = struct { retail: bool = false, war_stamp: ?journey.war.s2.Hash = null, duel_stamp: ?[]const u8 = null, item_stamp: ?[]const u8 = null, merchant_stamp: ?[64]u8 = null };
 
 fn readS2Origin(
     allocator: std.mem.Allocator,
@@ -594,7 +614,7 @@ fn readS2Origin(
     if (!try matchesRetailTitleOrigin(allocator, bytes, journey_bytes, seed_sha)) return .{};
     // Only a matching retail package can opt in. A well-formed legacy
     // receipt has no field, not a claim that its placeholder is a scenario.
-    const Claim = struct { war_deployment_sha256: ?[]const u8 = null, duel_programs_sha256: ?[]const u8 = null, item_catalogue_sha256: ?[]const u8 = null };
+    const Claim = struct { war_deployment_sha256: ?[]const u8 = null, duel_programs_sha256: ?[]const u8 = null, item_catalogue_sha256: ?[]const u8 = null, merchant_calls_sha256: ?[]const u8 = null };
     const claim = zon_load.parseWire(Claim, allocator, bytes, .{ .ignore_unknown_fields = true }) catch |err| return diagnostic.record(path, err);
     defer claim.deinit();
     var out = S2OriginEvidence{ .retail = true };
@@ -610,6 +630,15 @@ fn readS2Origin(
     if (claim.value.item_catalogue_sha256) |stamp| {
         if (!std.mem.eql(u8, stamp, s2_catalogue.retail_stamp)) return diagnostic.record(path, error.S2ItemProvenanceMismatch);
         out.item_stamp = s2_catalogue.retail_stamp;
+    }
+    if (claim.value.merchant_calls_sha256) |stamp| {
+        if (out.item_stamp == null) return diagnostic.record(path, error.S2MerchantsRequireNativeItems);
+        if (stamp.len != 64) return diagnostic.record(path, error.InvalidS2MerchantHash);
+        var raw: [32]u8 = undefined;
+        _ = std.fmt.hexToBytes(&raw, stamp) catch return diagnostic.record(path, error.InvalidS2MerchantHash);
+        const canonical = std.fmt.bytesToHex(raw, .lower);
+        if (!std.mem.eql(u8, stamp, &canonical)) return diagnostic.record(path, error.InvalidS2MerchantHash);
+        out.merchant_stamp = canonical;
     }
     return out;
 }

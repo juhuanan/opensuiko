@@ -97,7 +97,11 @@ pub const Manifest = struct {
     opcodes: []const OpcodeRow,
 };
 
+pub const ModuleCall = struct { scene: u8, event: u16, script_offset: u32, pc: u32, bytes: u16, sha256: [64]u8 };
+
 pub const Audit = struct {
+    module_calls: std.ArrayList(ModuleCall) = .empty,
+    allocator: std.mem.Allocator,
     qualified: bool,
     totals: Totals = .{},
     loc: Location = .{},
@@ -106,13 +110,14 @@ pub const Audit = struct {
     rows: std.Io.Writer.Allocating,
 
     pub fn init(gpa: std.mem.Allocator, qualified: bool) !Audit {
-        var a = Audit{ .qualified = qualified, .rows = .init(gpa) };
+        var a = Audit{ .allocator = gpa, .qualified = qualified, .rows = .init(gpa) };
         errdefer a.deinit();
         try a.rows.writer.writeAll(tsv_header);
         return a;
     }
 
     pub fn deinit(a: *Audit) void {
+        a.module_calls.deinit(a.allocator);
         a.rows.deinit();
     }
 
@@ -120,6 +125,7 @@ pub const Audit = struct {
     /// each bound row to the actual normalized packet, not a reconstructed
     /// room name or an assumed subset. Never decode an unqualified release.
     pub fn observe(a: *Audit, scratch: std.mem.Allocator, overlay: anytype, original: anytype, packets: anytype) !void {
+        a.module_calls.clearRetainingCapacity();
         if (overlay.scenes.len != original.len) return error.OpcodeSceneMismatch;
         a.loc.overlay += 1;
         a.totals.overlays += 1;
@@ -222,6 +228,13 @@ const Sink = struct {
     }
 
     pub fn site(s: *Sink, pc: usize, w: grammar.Width, edge: walk.Edge, join: ?usize) !void {
+        // Only the bounded walk may mint a physical callsite, never the
+        // diagnostic-only budget/unknown fallback below. Keep no raw bytes.
+        if (s.ns == .action and s.bytes[pc] == 0x60 and w == .exact and edge == .flow_barrier) {
+            const n = 1 + w.exact;
+            if (n > s.bytes.len - pc) return error.OpcodeOutsideOwner;
+            try s.audit.module_calls.append(s.audit.allocator, .{ .scene = s.scene, .event = @intCast(s.event), .script_offset = @intCast(s.stream_offset), .pc = @intCast(pc), .bytes = @intCast(n), .sha256 = @import("catalog.zig").sha256Hex(s.bytes[pc..][0..n]) });
+        }
         return s.writeSite(pc, w, @tagName(edge), join);
     }
 
@@ -334,4 +347,20 @@ test "regular whole-disc compiler accounts for source, withheld and runtime-boun
         defer a.free(data);
         try std.testing.expectEqualStrings(expected, &identity.sha256Hex(data));
     }
+}
+
+test "module calls are exact bounded instruction starts, never byte-search hits or truncated headers" {
+    const gpa = std.testing.allocator;
+    var a = try Audit.init(gpa, true);
+    defer a.deinit();
+    const raw = [_]u8{ 0x60, 7, 8, 0x60, 0, 5, 0, 3, 0, 10, 2, 0xff, 0xfe };
+    var s = Sink{ .audit = &a, .overlay = "example", .scene = 2, .event = 41, .emitted = true, .ns = .action, .stream_offset = 804, .bytes = &raw };
+    try s.scan(gpa);
+    try std.testing.expectEqual(@as(usize, 1), a.module_calls.items.len);
+    const c = a.module_calls.items[0];
+    try std.testing.expect(c.pc == 0 and c.scene == 2 and c.event == 41 and c.script_offset == 804 and c.bytes == 11);
+    a.module_calls.clearRetainingCapacity();
+    s.bytes = raw[0..9];
+    try s.scan(gpa);
+    try std.testing.expectEqual(@as(usize, 0), a.module_calls.items.len);
 }
