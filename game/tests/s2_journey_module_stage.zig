@@ -9,7 +9,10 @@ const a = t.allocator;
 const io = t.io;
 
 fn withBoot(verify: anytype) !void {
-    const path = t.environ.getAlloc(a, "SUIKODEN_TEST_S2_STAGE_HOST") catch |err| switch (err) {
+    return withBootInput("SUIKODEN_TEST_S2_STAGE_HOST", verify);
+}
+pub fn withBootInput(key: []const u8, verify: anytype) !void {
+    const path = t.environ.getAlloc(a, key) catch |err| switch (err) {
         error.EnvironmentVariableMissing => return error.SkipZigTest,
         else => return err,
     };
@@ -141,7 +144,7 @@ fn verifyTent(_: std.process.Init, boot: *boot_host.Boot) !void {
     try t.expectError(error.GameBusy, vm.checkpoint("va01_room_1"));
 }
 
-fn openInput(key: []const u8) !std.Io.Dir {
+pub fn openInput(key: []const u8) !std.Io.Dir {
     const path = t.environ.getAlloc(a, key) catch |err| switch (err) {
         error.EnvironmentVariableMissing => return error.SkipZigTest,
         else => return err,
@@ -150,7 +153,7 @@ fn openInput(key: []const u8) !std.Io.Dir {
     return std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
 }
 
-fn linkOthers(source: std.Io.Dir, dest: std.Io.Dir, except: []const u8) !void {
+pub fn linkOthers(source: std.Io.Dir, dest: std.Io.Dir, except: []const u8) !void {
     var it = source.iterate();
     while (try it.next(io)) |entry| {
         if (std.mem.eql(u8, entry.name, except)) continue;
@@ -435,6 +438,9 @@ fn verifySleepHandoff(state: anytype, vm: anytype, issuing: anytype, visit: u64,
     try t.expect(published.read.bank == 1 and published.read.address.region == 13 and published.read.address.area == 28);
     try t.expect(published.returned.normalized.selector == 28);
 
+    if (vm.packet.actor_effects != null)
+        return verifySleepEffects(state, vm, issuing, visit, money, party, session, published, serial);
+
     var sleep_fork: ForkWitness = .{};
     var wake_fork: ForkWitness = .{};
     var reached_bed = false;
@@ -496,6 +502,144 @@ fn verifySleepHandoff(state: anytype, vm: anytype, issuing: anytype, visit: u64,
     try t.expect(vm.pendingProgram() == null and vm.pending_party_change == null and vm.pending_battle == null);
     try t.expectError(error.GameBusy, vm.checkpoint("va01_room_1"));
     std.debug.print("COLD VA01 Sleep: bed (128,128), e39 reused e13 PARTYIN2, child PC121 held; no A46\n", .{});
+}
+// The qualified A48 packet extends the same unmodified cold Sleep route.
+// The first observed terminal hold is e40/6. Require its original caller
+// after both releases, never execute the module or treat art as recruitment.
+fn verifySleepEffects(state: anytype, vm: anytype, issuing: anytype, visit: u64, money: anytype, party: usize, session: anytype, published: anytype, serial: u64) !void {
+    const room = vm.current_room.?;
+    const wake = room.events[37].script_hex;
+    try t.expectEqualStrings("48010003", wake[70 * 2 ..][0..8]);
+    try t.expectEqualStrings("48010802", wake[76 * 2 ..][0..8]);
+    try t.expectEqualStrings("480000", wake[80 * 2 ..][0..6]);
+    try t.expectEqualStrings("480008", wake[121 * 2 ..][0..6]);
+
+    // Before the Sleep choice, e10 has opened preset 8 on physical slot
+    // 10. This is the live prior that the chosen arm closes at PC423.
+    const sleep_npc = vm.effects[10].handle orelse return error.MissingS2SleepEffectPrior;
+    try t.expect(sleep_npc.preset == 8 and sleep_npc.issued != 0 and sleep_npc.key.visit == visit and sleep_npc.key.slot == 10);
+    try t.expectEqualStrings("48000a", room.events[10].script_hex[423 * 2 ..][0..6]);
+    var sleep_fork: ForkWitness = .{};
+    var wake_fork: ForkWitness = .{};
+    var reached_bed = false;
+    var tent_admitted = false;
+    var stage_cache = false;
+    var sleep_close = false;
+    var hero_issue: ?u64 = null;
+    var npc_issue: ?u64 = null;
+    var hero_close = false;
+    var child_close_slot: ?usize = null;
+    var child_closed = false;
+    var source_part = false;
+    var frames: usize = 0;
+    while (frames < 6144) : (frames += 1) {
+        _ = try state.advanceSimulation(.{ .menu = .{ .field = .{ .action = vm.active_dialogue != null } } });
+        try t.expect(vm.pending_battle == null and vm.pending_party_change == null and vm.room_visit == visit);
+        sleep_fork.observe(vm, 10, 321, .{ 323, 356 });
+        wake_fork.observe(vm, 37, 83, .{ 85, 104 });
+        if (!tent_admitted and state.field_state.x == 128 and state.field_state.y == 128 and state.field_state.facing == .down and
+            vm.story[0] == 0x21 and vm.story[1] == 0 and vm.local_flags == 0) reached_bed = true;
+        if (runningFiber(vm, 37) != null) {
+            try t.expect(reached_bed);
+            tent_admitted = true;
+        }
+        try t.expect(session.pending == null and session.serial == serial and std.meta.eql(published, session.banks[1].content.?));
+        if (runningFiber(vm, 39)) |i| {
+            if (vm.fibers[i].pc == 4 and vm.local_flags & 8 == 0) stage_cache = true;
+        }
+
+        if (vm.effects[10].handle) |h| {
+            try t.expect(!sleep_close and h.issued == sleep_npc.issued and std.meta.eql(h.key, sleep_npc.key));
+            if ((try vm.effectPart(10, 0)) != null) source_part = true;
+        } else if (!sleep_close) {
+            // The native close advances from PC423 to PC426 only after
+            // releasing this actor's paired effect handle.
+            try t.expect(issuing.event_index == 10 and issuing.pc >= 426);
+            sleep_close = true;
+        }
+        if (vm.effects[0].handle) |h| {
+            try t.expect(!hero_close and h.preset == 3 and h.key.slot == 0 and h.key.visit == visit);
+            if (hero_issue) |previous| try t.expectEqual(previous, h.issued);
+            hero_issue = h.issued;
+            if ((try vm.effectPart(0, 0)) != null) source_part = true;
+        } else if (hero_issue != null) hero_close = true;
+        if (vm.effects[8].handle) |h| {
+            try t.expect(!child_closed and h.preset == 2 and h.key.slot == 8 and h.key.visit == visit);
+            if (npc_issue) |previous| try t.expectEqual(previous, h.issued);
+            npc_issue = h.issued;
+            if ((try vm.effectPart(8, 0)) != null) source_part = true;
+        }
+        for (&vm.fibers, 0..) |*child, slot| {
+            if (child.child_of != 37 or child.event_index != 0xffff) continue;
+            if (child.pc == 121) {
+                if (child.actor_effect) |work| {
+                    try t.expect(work.site.event == 37 and work.site.pc == 121 and work.site.slot == 8 and work.site.mode == 0);
+                    try t.expect(npc_issue != null and vm.effects[8].handle != null and vm.effects[8].handle.?.issued == npc_issue.?);
+                    if (child_close_slot) |owner| try t.expectEqual(owner, slot);
+                    child_close_slot = slot;
+                }
+            }
+            if (child_close_slot == slot and child.pc == 124 and child.actor_effect == null and vm.effects[8].handle == null) child_closed = true;
+        }
+        if (sleep_fork.complete() and wake_fork.complete() and reached_bed and tent_admitted and stage_cache and sleep_close and
+            hero_close and child_close_slot != null and child_closed and source_part) break;
+        if (vm.pendingProgram() != null) break; // inspect, do not execute a pending callback
+    }
+    if (!(sleep_fork.complete() and wake_fork.complete() and reached_bed and tent_admitted and stage_cache and sleep_close and
+        hero_close and child_close_slot != null and child_closed and source_part))
+    {
+        std.debug.print("cold A48 frontier after {d}: bed={} e37={} e39-cache={} closes sleep/hero/child={}/{}/{} child issue={} draw={} pending-A46={} hold={?s} e10pc={d} local={x}\n", .{ frames, reached_bed, tent_admitted, stage_cache, sleep_close, hero_close, child_closed, child_close_slot != null, source_part, vm.pendingProgram() != null, if (vm.actor_hold) |err| @errorName(err) else null, issuing.pc, vm.local_flags });
+        for (&vm.fibers, 0..) |*f, slot| if (f.active) std.debug.print("  fiber {d}, descriptor {d}/{any}, PC {d}, byte {any}, hold={?s}\n", .{ slot, f.event_index, f.child_of, f.pc, f.peekByte(f.pc), if (f.actor_hold) |err| @errorName(err) else null });
+        return error.MissingS2SleepEffectFrontier;
+    }
+    try t.expectEqual(party, state.combat.partyCount());
+    try t.expectEqual(money, state.combat.progress.money);
+    try t.expect(state.mode == .field);
+    try t.expectError(error.GameBusy, vm.checkpoint("va01_room_1"));
+    std.debug.print("COLD VA01 Sleep: source effect part, e10/PC423 and e37 hero/child A48 released, e39 reused PARTYIN2\n", .{});
+    try verifySleepEffectHold(state, vm, visit, money, party, session, published, serial);
+}
+
+fn verifySleepEffectHold(state: anytype, vm: anytype, visit: u64, money: anytype, party: usize, session: anytype, published: anytype, serial: u64) !void {
+    const room = vm.current_room.?;
+    for (0..4096) |_| {
+        try t.expect(vm.current_room == room and vm.room_visit == visit and state.mode == .field);
+        try t.expect(vm.pending_party_change == null and vm.pending_battle == null);
+        try t.expectEqual(party, state.combat.partyCount());
+        try t.expectEqual(money, state.combat.progress.money);
+        if (vm.pendingProgram()) |call| {
+            const fi = vm.program_caller orelse return error.MissingS2SleepCallIssuer;
+            const f = &vm.fibers[fi];
+            const flags = vm.local_flags;
+            try t.expectEqualStrings(room.room_id, call.room_id);
+            try t.expect(call.event == 40 and call.pc == 6 and call.buffer == 2 and call.mode == 0 and flags & 0x10 != 0);
+            try t.expect(f.active and f.event_index == 40 and f.child_of == null and f.pc == 6);
+            try t.expectEqualStrings(room.events[40].script_hex, f.script_hex);
+            try t.expectEqualStrings("460200", f.script_hex[12..18]);
+            try t.expect(vm.program_hold == .unbound_callback and session.pending == null and session.serial == serial);
+            try t.expect(std.meta.eql(published, session.banks[1].content.?));
+            const resolved = try state.s2_program_stage.?.publishedFor(vm);
+            try t.expect(resolved.call == call and resolved.image.selector == 28);
+            _ = try state.advanceSimulation(.{});
+            try t.expect(vm.pendingProgram() == call and vm.program_caller == fi and vm.local_flags == flags);
+            try t.expect(f.active and f.event_index == 40 and f.pc == 6 and vm.room_visit == visit);
+            try t.expect(session.serial == serial and std.meta.eql(published, session.banks[1].content.?));
+            try t.expect(vm.pending_party_change == null and vm.pending_battle == null);
+            try t.expectEqual(party, state.combat.partyCount());
+            try t.expectEqual(money, state.combat.progress.money);
+            try t.expectError(error.GameBusy, vm.checkpoint(room.room_id));
+            std.debug.print("COLD VA01 Sleep terminal: e40/PC6 A46 460200, PARTYIN2 normalized selector28, unchanged on next Journey tick\n", .{});
+            return;
+        }
+
+        for (&vm.fibers, 0..) |*f, slot| if (f.active and (f.actor_hold != null or f.stage_block != null or f.camera_block != null)) {
+            std.debug.print("Unexpected hold before e40 A46: {s} fiber {d} source {d} PC {d} opcode {any}\n", .{ room.room_id, slot, f.child_of orelse f.event_index, f.pc, f.peekByte(f.pc) });
+            return error.UnexpectedS2SleepHold;
+        };
+        _ = try state.advanceSimulation(.{ .menu = .{ .field = .{ .action = vm.active_dialogue != null } } });
+    }
+    for (&vm.fibers, 0..) |*f, slot| if (f.active) std.debug.print("cold Sleep still live: fiber {d}, descriptor {d}/{any}, PC {d}, opcode {any}\n", .{ slot, f.event_index, f.child_of, f.pc, f.peekByte(f.pc) });
+    return error.MissingS2SleepTerminalHold;
 }
 
 test "normal VC05 source half-pixel hero path advances 336 post-pass samples before its tail" {

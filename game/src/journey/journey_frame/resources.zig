@@ -83,6 +83,7 @@ pub const Resources = struct {
     title_media: title_view.Media,
     atlas: rl.Texture2D,
     field_font: ?rl.Texture2D = null,
+    s2_actor_effect_atlas: ?rl.Texture2D = null,
     dice_atlas: ?rl.Texture2D = null,
     duel_atlas: ?rl.Texture2D = null,
     crossing_atlas: ?rl.Texture2D = null,
@@ -124,6 +125,23 @@ pub const Resources = struct {
 
         const atlas = try raylib_app.loadPointTexture(allocator, path, "atlas.png");
         errdefer rl.unloadTexture(atlas);
+
+        const s2_actor_effect_atlas: ?rl.Texture2D = if (boot_state.bundle.s2_effect_asset) |effect| textured: {
+            // Upload exactly the immutable PNG bytes already authenticated
+            // by Bundle; don't reopen a mutable path after validation.
+            const image = try rl.loadImageFromMemory(".png", effect.png);
+            defer rl.unloadImage(image);
+            if (image.width != effect.material.width or image.height != effect.material.height)
+                return error.InvalidS2ActorEffectTexture;
+            const texture = try rl.loadTextureFromImage(image);
+            errdefer rl.unloadTexture(texture);
+            if (texture.width != image.width or texture.height != image.height)
+                return error.InvalidS2ActorEffectTexture;
+            rl.setTextureFilter(texture, .point);
+            break :textured texture;
+        } else null;
+        errdefer if (s2_actor_effect_atlas) |texture| rl.unloadTexture(texture);
+
         try package.validateAtlas(atlas.width, atlas.height);
 
         const field_font = if (boot_state.bundle.field_locale) |pack| font: {
@@ -219,6 +237,7 @@ pub const Resources = struct {
             .title_media = title_media,
             .atlas = atlas,
             .field_font = field_font,
+            .s2_actor_effect_atlas = s2_actor_effect_atlas,
             .dice_atlas = dice_atlas,
             .duel_atlas = duel_atlas,
             .crossing_atlas = crossing_atlas,
@@ -260,6 +279,7 @@ pub const Resources = struct {
         if (self.duel_atlas) |texture| rl.unloadTexture(texture);
         if (self.dice_atlas) |texture| rl.unloadTexture(texture);
         if (self.field_font) |texture| rl.unloadTexture(texture);
+        if (self.s2_actor_effect_atlas) |texture| rl.unloadTexture(texture);
         rl.unloadTexture(self.atlas);
         self.title_media.deinit();
         self.movie_player.deinit();

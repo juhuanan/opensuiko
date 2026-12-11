@@ -490,10 +490,12 @@ pub fn exportCampaignPackage(
     const area_registry = try s2_campaign_compiler.extractSlusAreaRegistry(arena, slus_bytes, entries);
 
     const retail = @import("s2_retail_start.zig");
+    var original_boot: ?[]const u8 = null;
     var cold_party: ?@import("s2_start_party").Packet = null;
     const native_start: ?retail.Start = if (requestsRetailStart(scope)) request: {
         const boot_file = try catalog.findEntry(entries, "CDROM/270_BOOT/BOOT.BIN");
         const boot_bytes = try image.extract(io, arena, boot_file.lba, boot_file.size);
+        original_boot = boot_bytes;
         const start = try retail.decode(boot_bytes);
         cold_party = try @import("s2_start_party.zig").extract(io, arena, image, entries, slus_bytes, boot_file, boot_bytes);
         const boot_area = for (area_registry) |row| {
@@ -1079,6 +1081,12 @@ pub fn exportCampaignPackage(
             .setup_sha256 = program_wire.material.sha(&programs.setup),
         };
     } else null;
+    const effect_rows = opcode_audit.actor_effects.items;
+    const effect_art = if (original_boot != null and opcode_audit.qualified and effect_rows.len != 0) resource: {
+        const source = @import("s2_actor_effect_art.zig");
+        try source.verifyLoad(original_boot.?, slus_bytes);
+        break :resource (try source.acquire(io, arena, image, entries, field_dir)) orelse return error.MissingS2FieldEffectSource;
+    } else null;
     const s2_events_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden2-events/1",
         .areas = reg_zon.items,
@@ -1086,6 +1094,8 @@ pub fn exportCampaignPackage(
         .program_writes = if (opcode_audit.qualified) opcode_audit.program_writes.items else null,
         .program_calls = program_calls,
         .camera_pans = if (native_start != null and opcode_audit.qualified) opcode_audit.camera_pans.items else null,
+        .actor_effects = if (native_start != null and opcode_audit.qualified) effect_rows else null,
+        .effect_art = effect_art,
         .actor_paths = if (native_start != null and opcode_audit.qualified) opcode_audit.actor_paths.items else null,
     });
     try out_dir.writeFile(io, .{ .sub_path = "s2_events.zon", .data = s2_events_zon });

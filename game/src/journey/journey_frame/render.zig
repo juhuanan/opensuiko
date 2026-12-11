@@ -230,6 +230,33 @@ fn drawDialogue(list: *const dialogue_presentation.List, atlas: rl.Texture2D, fi
     };
 }
 
+const actor_effect_parts = 8; // strict source-piece bound in Material.validate
+
+fn effectRect(r: anytype) field.Rect {
+    return .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h };
+}
+
+fn sceneActorEffect(vm: *const journey.s2_event_runtime.State, slot: u8, texture: rl.Texture2D, camera: field.CameraOffset, crop_x: i32, buffer: *[actor_effect_parts]field_view.ActorEffectPart) !?field_view.ActorEffect {
+    var count: usize = 0;
+    var ground_y: ?i32 = null;
+    for (0..buffer.len + 1) |index| {
+        const d = (try vm.effectPart(slot, index)) orelse continue;
+        if (index == buffer.len or count == buffer.len) return error.S2ActorEffectPartCapacity;
+        if (ground_y != null and ground_y.? != d.ground_y) return error.UnboundS2ActorEffectDepth;
+        ground_y = d.ground_y;
+        buffer[count] = .{
+            .rect = effectRect(d.rect),
+            .additive = if (d.additive) |r| effectRect(r) else null,
+            .x = camera.x + @as(f32, @floatFromInt(d.x - crop_x)),
+            .y = camera.y + @as(f32, @floatFromInt(d.y)),
+            .width = @floatFromInt(d.width),
+            .height = @floatFromInt(d.height),
+        };
+        count += 1;
+    }
+    return if (count == 0) null else .{ .atlas = texture, .parts = buffer[0..count], .ground_y = ground_y.? };
+}
+
 fn prepareFieldCanvas(
     context: *const ui.Context,
     boot_state: *const boot.Boot,
@@ -289,19 +316,39 @@ fn prepareFieldCanvas(
         .depth = actor.depth,
     };
     var extra_count: usize = room_actors.len + party_actors.len;
+    var effect_parts: [journey.s2_event_runtime.max_actors][actor_effect_parts]field_view.ActorEffectPart = undefined;
+    var hero_effect: ?field_view.ActorEffect = null;
+    var native_hero_visible = true;
+    var native_scene = false;
     if (state.s2_vm) |*vm| {
+        const bound = if (vm.current_room) |rm| std.mem.eql(u8, rm.room_id, room.id) else false;
+        const effect_atlas = if (bound) res.s2_actor_effect_atlas else null;
+        native_scene = effect_atlas != null;
         const crop_x: i32 = if (vm.current_room) |rm| rm.crop_x else 0;
-        for (vm.actors) |actor| {
-            if (!actor.present or !actor.visible) continue;
-            const sprite_frame = actor.sprite orelse continue;
-            if (extra_count >= extras.len) break;
+        native_hero_visible = if (bound) vm.effect_hero_visible orelse true else true;
+        if (native_hero_visible) {
+            if (effect_atlas) |texture| hero_effect = try sceneActorEffect(vm, 0, texture, camera, crop_x, &effect_parts[0]);
+        }
+        for (vm.actors, 0..) |actor, slot| {
+            if (!actor.present or !actor.visible or (slot == 0 and effect_atlas != null)) continue;
+            const effect = if (effect_atlas) |texture|
+                try sceneActorEffect(vm, @intCast(slot), texture, camera, crop_x, &effect_parts[slot])
+            else
+                null;
+            if (actor.sprite == null and effect == null) continue;
+            if (!native_scene and extra_count >= field_view.legacy_extra_sprites) break;
+            if (extra_count >= extras.len) return error.S2ActorDrawCapacity;
+            const frame = actor.sprite;
             const ax = actor.x - crop_x;
             extras[extra_count] = .{
                 .atlas = res.atlas,
-                .rect = sprite_frame.rect,
-                .x = camera.x + @as(f32, @floatFromInt(ax - sprite_frame.anchor_x)),
-                .y = camera.y + @as(f32, @floatFromInt(actor.y - sprite_frame.anchor_y)),
-                .depth = @as(f32, @floatFromInt(vm.actorGroundY(actor))) / 8.0,
+                .rect = if (frame) |f| f.rect else .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+                .x = camera.x + @as(f32, @floatFromInt(ax - if (frame) |f| f.anchor_x else 0)),
+                .y = camera.y + @as(f32, @floatFromInt(actor.y - if (frame) |f| f.anchor_y else 0)),
+                .depth = @as(f32, @floatFromInt(if (frame == null) effect.?.ground_y else vm.actorGroundY(actor))) / 8.0,
+                .effect = effect,
+                .show_body = frame != null,
+                .native_slot = if (native_scene) @intCast(slot) else null,
             };
             extra_count += 1;
         }
@@ -319,7 +366,7 @@ fn prepareFieldCanvas(
     rl.beginTextureMode(res.field_canvas);
     defer rl.endTextureMode();
     const hero_visible = if (state.field_event) |active| (if (active.session.instance) |instance| instance.heroVisible(active.binding.content) else true) else true;
-    field_view.drawScene(context, state.field_state, package, res.atlas, res.scenery orelse res.atlas, collision, camera, extras[0..extra_count], hero, hero_visible, wheel_layer, res.wheel_shadow_shader);
+    field_view.drawScene(context, state.field_state, package, res.atlas, res.scenery orelse res.atlas, collision, camera, extras[0..extra_count], hero, hero_visible and native_hero_visible, hero_effect, native_scene, wheel_layer, res.wheel_shadow_shader);
     if (state.s2_vm) |*vm| {
         if (vm.active_dialogue) |dlg| {
             context.window(12, 270, 488, 134);

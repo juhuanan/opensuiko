@@ -39,8 +39,63 @@ fn sprite(atlas: rl.Texture2D, rect: field.Rect, x: f32, y: f32) void {
     rl.drawTextureRec(atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = @floatFromInt(rect.w), .height = @floatFromInt(rect.h) }, .{ .x = @round(x), .y = @round(y) }, .white);
 }
 
-pub const ExtraSprite = struct { atlas: rl.Texture2D, rect: field.Rect, x: f32, y: f32, depth: f32, shadow: ?field.ShadowDraw = null };
-pub const max_extra_sprites = 64 + 5;
+pub const ActorEffectPart = struct {
+    rect: field.Rect,
+    additive: ?field.Rect,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+};
+pub const ActorEffect = struct { atlas: rl.Texture2D, parts: []const ActorEffectPart, ground_y: i32 };
+pub const ExtraSprite = struct {
+    atlas: rl.Texture2D,
+    rect: field.Rect,
+    x: f32,
+    y: f32,
+    depth: f32,
+    shadow: ?field.ShadowDraw = null,
+    effect: ?ActorEffect = null,
+    show_body: bool = true,
+    native_slot: ?u8 = null,
+
+    fn tie(a: ExtraSprite) u16 {
+        return if (a.native_slot) |slot| 256 - @as(u16, slot) else 0;
+    }
+};
+pub const legacy_extra_sprites = 64 + 5;
+pub const max_extra_sprites = legacy_extra_sprites + 255; // shared room/party plus all possible S2 actor records
+
+fn drawEffectPart(atlas: rl.Texture2D, r: field.Rect, part: ActorEffectPart) void {
+    rl.drawTexturePro(atlas, .{
+        .x = @floatFromInt(r.x),
+        .y = @floatFromInt(r.y),
+        .width = @floatFromInt(r.w),
+        .height = @floatFromInt(r.h),
+    }, .{
+        .x = @round(part.x),
+        .y = @round(part.y),
+        .width = part.width,
+        .height = part.height,
+    }, .{ .x = 0, .y = 0 }, 0, .white);
+}
+
+fn drawActorEffect(effect: ActorEffect) void {
+    // Native emits Part[count-1..0], prepending each packet to its OT
+    // bucket (800784F0..78524, 80078D40..94). Traversal is source order,
+    // with this entire chain before the attached actor body.
+    for (effect.parts) |part| {
+        drawEffectPart(effect.atlas, part.rect, part);
+        if (part.additive) |r| {
+            // Only the independently exported STP plane gets source ABR1
+            // B+F. Binary source alpha masks empty GPU texels.
+            rl.gl.rlSetBlendFactorsSeparate(0x0302, 1, 0, 1, 0x8006, 0x8006);
+            rl.beginBlendMode(.custom_separate);
+            drawEffectPart(effect.atlas, r, part);
+            rl.endBlendMode();
+        }
+    }
+}
 pub const shadow_fragment =
     \\#version 330
     \\in vec2 fragTexCoord;
@@ -76,7 +131,8 @@ fn drawActor(actor: ExtraSprite, shadow_shader: ?rl.Shader) void {
         gl.rlEnableBackfaceCulling();
         rl.endShaderMode();
     }
-    sprite(actor.atlas, actor.rect, actor.x, actor.y);
+    if (actor.effect) |effect| drawActorEffect(effect);
+    if (actor.show_body) sprite(actor.atlas, actor.rect, actor.x, actor.y);
 }
 
 pub const WheelLayer = struct {
@@ -108,7 +164,7 @@ fn drawWheelMap(atlas: rl.Texture2D, rect: field.Rect, layer: WheelLayer) void {
     gl.rlSetTexture(0);
 }
 
-pub fn drawScene(context: *const ui.Context, state: field.State, package: field.Package, atlas: rl.Texture2D, scenery: rl.Texture2D, show_collision: bool, camera: field.CameraOffset, extras: []const ExtraSprite, hero: ?ExtraSprite, hero_visible: bool, wheel_layer: ?WheelLayer, shadow_shader: ?rl.Shader) void {
+pub fn drawScene(context: *const ui.Context, state: field.State, package: field.Package, atlas: rl.Texture2D, scenery: rl.Texture2D, show_collision: bool, camera: field.CameraOffset, extras: []const ExtraSprite, hero: ?ExtraSprite, hero_visible: bool, hero_effect: ?ActorEffect, native_scene: bool, wheel_layer: ?WheelLayer, shadow_shader: ?rl.Shader) void {
     std.debug.assert(extras.len <= max_extra_sprites);
     var draw_indices: [4096]usize = undefined;
     const room = package.rooms[state.room];
@@ -136,11 +192,16 @@ pub fn drawScene(context: *const ui.Context, state: field.State, package: field.
     var actor_count: usize = 0;
     if (hero_visible) {
         actors[actor_count] = hero orelse .{ .atlas = atlas, .rect = frame.rect, .x = ox + position.x - @as(f32, @floatFromInt(frame.anchor_x)), .y = oy + position.y - @as(f32, @floatFromInt(frame.anchor_y)), .depth = depth };
+        actors[actor_count].effect = hero_effect;
+        if (native_scene) actors[actor_count].native_slot = 0;
         actor_count += 1;
     }
     @memcpy(actors[actor_count..][0..extras.len], extras);
     actor_count += extras.len;
-    for (room.npcs) |npc| if (npc.sprite) |npc_frame| if (npc.visible(state.progress.story) and actor_count < actors.len) {
+    // Preserve the same 65 portable NPC admission cap as before expanding
+    // the shared array for native actors.
+    const npc_limit = if (native_scene) actor_count + @min(65, actors.len - actor_count) else legacy_extra_sprites + 65;
+    for (room.npcs) |npc| if (npc.sprite) |npc_frame| if (npc.visible(state.progress.story) and actor_count < npc_limit) {
         actors[actor_count] = .{
             .atlas = atlas,
             .rect = npc_frame.rect,
@@ -152,7 +213,10 @@ pub fn drawScene(context: *const ui.Context, state: field.State, package: field.
     };
     std.mem.sort(ExtraSprite, actors[0..actor_count], {}, struct {
         fn less(_: void, a: ExtraSprite, b: ExtraSprite) bool {
-            return a.depth < b.depth;
+            // Original 80098324..987FC submits physical slots ascending;
+            // prepending to the same native depth bucket draws later slots
+            // first. Old scene rows have no native tie and keep stable order.
+            return if (a.depth != b.depth) a.depth < b.depth else a.tie() < b.tie();
         }
     }.less);
     var next_actor: usize = 0;

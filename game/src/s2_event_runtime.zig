@@ -23,6 +23,22 @@ const validation = @import("validation");
 const zon_load = @import("zon_load");
 pub const program = @import("s2_program_args");
 const motion = @import("s2_scripted_motion.zig");
+const life = @import("s2_actor_effect_lifecycle.zig");
+const pose = @import("s2_actor_effect_pose.zig");
+pub const EffectAsset = struct {
+    material: *const program.effect_art.Material,
+    png: []const u8, // owned by the same Bundle arena as the verified material
+    pub fn bind(material: *const program.effect_art.Material, png: []const u8) !EffectAsset {
+        try material.verifyAtlas(png);
+        return .{ .material = material, .png = png };
+    }
+};
+const EffectSlot = struct {
+    handle: ?life.Handle = null,
+    playback: ?pose.Playback = null,
+    owner: ?*const State = null, // port attempt; a raw State copy is not a new sprite publication
+};
+const EffectWork = struct { visit: u64, site: *const program.effects.Site, op: life.Op };
 const paths = program.actor_paths;
 
 pub const schema_id = "suikoden2-events/1";
@@ -87,11 +103,18 @@ pub const Packet = struct {
     program_calls: ?program.calls.Registry = null,
     // Bounded, normalized A1C evidence. No table means no hosted pan.
     camera_pans: ?[]const program.pan.Site = null,
+    actor_effects: ?[]const program.effects.Site = null,
+    effect_art: ?program.effect_art.Material = null,
     actor_paths: ?[]const paths.Site = null,
 
     pub fn validate(self: Packet) !void {
         if (!std.mem.eql(u8, self.schema, schema_id)) return error.UnsupportedS2EventsSchema;
         if (self.rooms.len == 0 or self.rooms.len > 2048) return error.InvalidS2Events;
+        if (self.effect_art != null and (self.actor_effects == null or self.actor_effects.?.len == 0)) return error.S2ActorEffectMismatch;
+        if (self.actor_effects) |rows| {
+            if (self.actor_paths == null or (rows.len != 0 and self.effect_art == null)) return error.S2ActorEffectMismatch;
+            if (self.effect_art) |*m| try m.validate();
+        }
         for (self.rooms) |room| {
             if (!validation.isPrintableUtf8(room.room_id, 64)) return error.InvalidS2Events;
             if (!validation.isPrintableUtf8(room.area_id, 32)) return error.InvalidS2Events;
@@ -160,6 +183,7 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Pa
         try program.verifySites(allocator, parsed.value.rooms, rows, registry.sites);
     } else if (parsed.value.program_writes) |rows| try program.verify(allocator, parsed.value.rooms, rows);
     if (parsed.value.camera_pans) |rows| try program.pan.verify(allocator, parsed.value.rooms, rows);
+    if (parsed.value.actor_effects) |rows| try program.effects.verify(allocator, parsed.value.rooms, rows);
     if (parsed.value.actor_paths) |rows| try paths.verify(allocator, parsed.value.rooms, rows);
     return parsed;
 }
@@ -345,6 +369,7 @@ pub const Fiber = struct {
     native_child: ?NativeChild = null,
     native_child_wait: u8 = 0,
     fork: ?NativeFork = null,
+    actor_effect: ?EffectWork = null,
     actor_path: ?motion.Path = null,
     actor_hold: ?anyerror = null,
     camera_pan: ?CameraPan = null,
@@ -646,6 +671,9 @@ pub const CharacterStatus = struct {
 // program, or second party roster belong in the save.
 pub const Checkpoint = struct {
     pub const Actor = struct { char_id: u16, x: i32, y: i32, facing: field.Direction, visible: bool, script_speed: ?u8 = null };
+    // Non-null means a new port checkpoint positively observed *all* effect
+    // slots empty and this current hero visibility. An older file cannot prove it.
+    effect_hero_visible: ?bool = null,
     // The current port checkpoint, not retail memory card data. Missing on an
     // older save is unknown: never repopulate native actor speed from BOOT.
     hero_speed: ?u8 = null,
@@ -672,6 +700,7 @@ pub const Checkpoint = struct {
     }
 
     pub fn validate(self: *const Checkpoint, packet: *const Packet, room_id: []const u8) !void {
+        if (self.effect_hero_visible != null and (packet.actor_effects == null or packet.effect_art == null or !self.has_room_events)) return error.InvalidSave;
         if (self.camera_follow != null and (packet.camera_pans == null or !self.has_room_events)) return error.InvalidSave;
         if (self.character_status) |status| if (!status.valid()) return error.InvalidSave;
         const room = packet.findRoom(room_id);
@@ -730,6 +759,10 @@ pub const PendingBattle = struct {
 pub const State = struct {
     packet: *const Packet,
     room_visit: u64 = 0,
+    effect_asset: ?EffectAsset = null,
+    effects: [max_actors]EffectSlot = @splat(.{}),
+    effect_issue: u64 = 0,
+    effect_hero_visible: ?bool = null,
     portable_stages: bool = false, // installed by a qualified package host, not a save flag
     unsaved_stage: bool = false, // typed bank state has no disk/legacy representation
     current_room: ?*const RoomEvents = null,
@@ -819,6 +852,9 @@ pub const State = struct {
         // 80092D54 initializes the field slot count to one; 80092FE8
         // -> 800957D4 puts speed four in the new player field actor.
         if (self.packet.actor_paths != null) if (input.actor_port) |p| if (p.current(self.current_room.?) != null) {
+            // 800956D0..9572C clears attachment+4C; after initializing the
+            // reserved slots, 8009300C..18 enables the canonical field hero.
+            if (self.effectMaterial() != null) self.effect_hero_visible = true;
             self.hero_speed = 4;
             self.reserved_single = true;
         };
@@ -832,6 +868,9 @@ pub const State = struct {
         self.program_args = program.unknown; // change of scope, not a native zero fill
         self.program_hold = null;
         self.program_caller = null;
+        // Native scene release 80095294..52C4 frees the old actor attachments.
+        self.effects = @splat(.{});
+        self.effect_hero_visible = null;
         self.actor_hold = null;
         self.hero_speed = null;
         self.reserved_single = false;
@@ -876,20 +915,22 @@ pub const State = struct {
         if (self.current_room != self.packet.findRoom(room_id)) return error.InvalidSave;
         if (self.hasActiveModal() or self.pending_warp != null or self.pending_bgm != null or
             self.pending_battle != null or self.pending_service != null) return error.GameBusy;
+        for (&self.effects) |*slot| if (slot.handle != null or slot.playback != null) return error.GameBusy;
         for (&self.fibers) |f| if (f.active) return error.GameBusy;
         var actors: [max_actors]?Checkpoint.Actor = @splat(null);
         for (&self.actors, &actors) |a, *out| if (a.present) {
             out.* = .{ .char_id = a.char_id, .x = a.x, .y = a.y, .facing = a.facing, .visible = a.visible, .script_speed = a.script_speed };
         };
-        return .{ .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice };
+        return .{ .effect_hero_visible = self.effect_hero_visible, .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice };
     }
 
     pub fn restoreCheckpoint(self: *State, room_id: []const u8, saved: *const Checkpoint) !void {
         try saved.validate(self.packet, room_id);
         const packet = self.packet;
         const previous_visit = self.room_visit;
-        self.* = .{ .packet = packet, .room_visit = previous_visit, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
+        self.* = .{ .packet = packet, .room_visit = previous_visit, .effect_issue = self.effect_issue, .effect_asset = self.effect_asset, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
         self.bindRoom(room_id); // invalidate earlier diagnostic leases; do not run room-entry events
+        self.effect_hero_visible = if (self.effectMaterial() != null) saved.effect_hero_visible else null;
         self.hero_speed = saved.hero_speed;
         self.reserved_single = saved.reserved_single;
         if (saved.camera_follow) |scroll| self.camera = .{ .mode = .follow, .position = scroll };
@@ -908,7 +949,10 @@ pub const State = struct {
 
         // Native events issue velocities first. The separately owned field tail
         // moves each physical actor once after the VM, including a modal wait.
-        defer if (self.packet.actor_paths != null) self.afterScriptedActors(input);
+        defer if (self.packet.actor_paths != null) {
+            self.afterScriptedActors(input);
+            self.afterActorEffects(input); // 800937B8 after live actor position work
+        };
         // A new host frame may have run a native stat/UI owner. This is
         // evidence expiry, not an assertion that RAM was cleared. Adjacent
         // instructions in the same dispatch still share the exact prefix.
@@ -1197,6 +1241,11 @@ pub const State = struct {
                     return error.UnboundS2ForkChildOpcode;
             },
             8 => {},
+            0x48 => {
+                const rows = self.packet.actor_effects orelse return error.UnboundS2ForkChildOpcode;
+                const s = program.effects.lookup(rows, room.room_id, f.child_of.?, f.pc) orelse return error.UnboundS2ActorEffectSite;
+                if (s.after() > end or !s.matches(f.script_hex, room.room_id, f.child_of.?, f.pc)) return error.UnboundS2ActorEffectSite;
+            },
             0x49 => if (end - f.pc < 2) return error.UnboundS2ForkChildOpcode,
             else => return error.UnboundS2ForkChildOpcode,
         }
@@ -1516,6 +1565,122 @@ pub const State = struct {
         return true;
     }
 
+    fn effectMaterial(self: *const State) ?*const program.effect_art.Material {
+        const installed = self.effect_asset orelse return null;
+        const source = if (self.packet.effect_art) |*m| m else return null;
+        return if (installed.material == source) source else null;
+    }
+
+    fn effectKey(self: *State, port: ActorPort, slot: u8) !life.Key {
+        const room = self.current_room orelse return error.UnboundS2ActorRoom;
+        if (port.current(room) == null or self.effect_hero_visible == null) return error.UnboundS2EffectActor;
+        // Unlike A05, A48 dereferences the physical actor directly. Do not
+        // consume a missing reserved actor or substitute a CID with that number.
+        const owner = if (slot == 0) @intFromPtr(port.hero) else owner: {
+            if (slot < 8 or slot >= self.actors.len) return error.UnboundS2EffectActor;
+            const a = &self.actors[slot];
+            // 80098364..390 and 80098750..7E8: native kind 2 draws
+            // through its own main-body branch, then the SAME +4C attachment
+            // as kinds 1/3. Other kinds do not enter that verified tail.
+            const kind = a.kind orelse return error.UnboundS2EffectActor;
+            if (!a.present or a.slot != slot or (kind != 1 and kind != 2 and kind != 3)) return error.UnboundS2EffectActor;
+            break :owner @intFromPtr(a);
+        };
+        return .{ .visit = self.room_visit, .slot = slot, .owner = owner };
+    }
+
+    fn stepActorEffect(self: *State, room: *const RoomEvents, fi: u8, input: TickInput) !bool {
+        const f = &self.fibers[fi];
+        if (f.actor_hold != null) return false;
+        const eid = f.child_of orelse f.event_index;
+        if (self.current_room != room or self.packet.findRoom(room.room_id) != room or eid >= room.events.len or
+            !std.mem.eql(u8, f.script_hex, room.events[eid].script_hex)) return error.UnboundS2ActorEffectSite;
+        const rows = self.packet.actor_effects orelse return error.UnboundS2ActorEffectSite;
+        const s = program.effects.lookup(rows, room.room_id, eid, f.pc) orelse return error.UnboundS2ActorEffectSite;
+        if (!s.matches(f.script_hex, room.room_id, eid, f.pc)) return error.UnboundS2ActorEffectSite;
+        if (s.family == .unsupported_mode or s.family == .unsupported_effect) return error.UnboundS2EffectOperands;
+        const material = self.effectMaterial() orelse return error.UnboundS2EffectMaterial;
+        const port = input.actor_port orelse return error.UnboundS2ActorHost;
+        const key = try self.effectKey(port, s.slot);
+        const e = &self.effects[s.slot];
+        if (s.effect) |id| {
+            if (!material.spriteEligible(id)) return error.UnboundS2EffectGeometry;
+        }
+        if (e.handle) |h| {
+            if (e.owner != self or !std.meta.eql(key, h.key) or e.playback == null or e.playback.?.issued != h.issued) return error.StaleS2EffectOwner;
+        } else if (e.playback != null or e.owner != null) return error.StaleS2EffectOwner;
+        if (f.actor_effect == null) {
+            for (&self.fibers, 0..) |*other, i| if (i != fi and other.active) {
+                if (other.actor_effect) |w| if (w.visit == key.visit and w.op.key.slot == key.slot) return error.OverlappingS2ActorEffect;
+            };
+            if (self.effect_issue == std.math.maxInt(u64)) return error.ExhaustedS2EffectIssue;
+            const op = try life.Op.init(key, s.mode, s.effect, self.effect_issue + 1);
+            self.effect_issue = op.issued;
+            f.actor_effect = .{ .visit = self.room_visit, .site = s, .op = op };
+        }
+        const w = &f.actor_effect.?;
+        if (w.visit != key.visit or w.site != s or !std.meta.eql(w.op.key, key)) return error.StaleS2EffectOwner;
+        // Any missing material/track must leave both the actor and issuing
+        // fiber at their old states. The clock below is a separate field pass.
+        var op = w.op;
+        var handle = e.handle;
+        const done = try op.step(&handle, true);
+        if (e.handle == null and handle != null) {
+            e.playback = try pose.Playback.init(material, handle.?.preset, handle.?.issued);
+            e.owner = self;
+        } else if (e.handle != null and handle == null) e.* = .{};
+        e.handle = handle;
+        w.op = op;
+        if (done) {
+            f.actor_effect = null;
+            f.pc = s.after();
+        }
+        return done;
+    }
+
+    /// Resident visible-character pass (800982F0 → 80097FD0). The actual
+    /// motion step precedes this sample. A video redraw alone does not tick.
+    fn afterActorEffects(self: *State, input: TickInput) void {
+        const material = self.effectMaterial() orelse return;
+        if (self.pending_warp != null or self.pending_battle != null or self.pending_service != null or self.program_hold != null) return;
+        const port = input.actor_port orelse return;
+        const room = self.current_room orelse return;
+        if (port.current(room) == null) return;
+        for (&self.effects, 0..) |*e, i| {
+            const h = e.handle orelse continue;
+            const player = if (e.playback) |*p| p else continue;
+            const key = self.effectKey(port, @intCast(i)) catch continue;
+            if (e.owner != self or !std.meta.eql(h.key, key) or h.issued != player.issued) continue;
+            const anchor: ?pose.Anchor = if (i == 0) hero: {
+                if (self.effect_hero_visible != true) break :hero null;
+                const p = port.hero.position(port.package);
+                const x: i32 = @intFromFloat(@floor(p.x));
+                const y: i32 = @intFromFloat(@floor(p.y));
+                break :hero .{ .x = x, .y = y, .ground_y = y };
+            } else npc: {
+                const a = self.actors[i];
+                break :npc if (a.visible) .{ .x = a.x, .y = a.y, .ground_y = self.actorGroundY(a) } else null;
+            };
+            player.advance(material, anchor) catch |err| {
+                self.actor_hold = err;
+            };
+        }
+    }
+
+    /// Query already qualified, current sprite publication; no actor work,
+    /// animation, script PC or clock is mutated by observing the same frame.
+    pub fn effectPart(self: *const State, slot: u8, part: usize) !?pose.Draw {
+        if (slot >= self.effects.len) return null;
+        const e = &self.effects[slot];
+        const h = e.handle orelse return null;
+        const player = if (e.playback) |*p| p else return error.StaleS2EffectOwner;
+        if (e.owner != self or self.current_room == null or h.key.visit != self.room_visit or h.key.slot != slot or h.issued != player.issued)
+            return error.StaleS2EffectOwner;
+        if (slot >= 8 and h.key.owner != @intFromPtr(&self.actors[slot])) return error.StaleS2EffectOwner;
+        const material = self.effectMaterial() orelse return error.UnboundS2EffectMaterial;
+        return player.draw(material, h, part);
+    }
+
     fn afterScriptedActors(self: *State, input: TickInput) void {
         if (self.pending_warp != null or self.pending_battle != null or self.pending_service != null or self.program_hold != null) return;
         const port = input.actor_port orelse return;
@@ -1551,6 +1716,14 @@ pub const State = struct {
             0x09, 0x0a, 0x24, 0x25, 0x2e, 0x2f, 0x35, 0x36, 0x39, 0x3a, 0x46, 0x49, 0x70, 0x86 => {},
             else => self.program_args = program.unknown,
         }
+        if (op == 0x48 and self.packet.actor_effects != null) {
+            f.pc = opcode_pc;
+            return self.stepActorEffect(room, fiber_idx, input) catch |e| {
+                f.actor_hold = e;
+                self.actor_hold = e;
+                return false;
+            };
+        }
         if (self.packet.actor_paths != null) {
             switch (op) {
                 2, 3, 5, 0x31 => {
@@ -1580,10 +1753,12 @@ pub const State = struct {
         switch (op) {
             0x00 => { // Show actor
                 const slot = readByte(f) orelse return false;
+                if (slot == 0 and self.effect_hero_visible != null) self.effect_hero_visible = true;
                 if (slot < max_actors and self.actors[slot].present) self.actors[slot].visible = true;
             },
             0x01 => { // Hide actor
                 const slot = readByte(f) orelse return false;
+                if (slot == 0 and self.effect_hero_visible != null) self.effect_hero_visible = false;
                 if (slot < max_actors) self.actors[slot].visible = false;
             },
             0x02 => { // Place actor (slot, hx, hy)
@@ -1943,10 +2118,10 @@ pub const State = struct {
                 const mask = readByte(f) orelse return false;
                 if (mask == 0xFE) self.aux_flags = 0 else self.aux_flags &= ~mask;
             },
-            0x48 => { // Actor emote bubble (mode=0: slot; mode!=0: slot, emote_id)
+            0x48 => { // Legacy/unclaimed packet: byte consumption only.
                 const mode = readByte(f) orelse return false;
                 _ = readByte(f) orelse return false;
-                if (mode != 0) _ = readByte(f) orelse return false;
+                if (mode == 1) _ = readByte(f) orelse return false;
             },
             0x59 => { // Actor animation/pose (slot, mode[, val if mode != 5])
                 _ = readByte(f) orelse return false;

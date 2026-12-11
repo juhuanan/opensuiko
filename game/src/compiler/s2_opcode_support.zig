@@ -41,9 +41,9 @@ pub fn action(op: u8) Entry {
         // still-live child source. Legacy packages retain their old lower
         // fidelity projections. An issued path/fork does not prove an arrival.
         // 2A/53 record a typed request; never claim launched combat.
-        0x02, 0x03, 0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x1c, 0x1f, 0x23, 0x28...0x2a, 0x2c, 0x2d, 0x31, 0x3e, 0x42, 0x47, 0x53, 0x54, 0x65, 0x70, 0x71, 0x86 => .{ .status = .partial },
+        0x02, 0x03, 0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x1c, 0x1f, 0x23, 0x28...0x2a, 0x2c, 0x2d, 0x31, 0x3e, 0x42, 0x47, 0x48, 0x53, 0x54, 0x65, 0x70, 0x71, 0x86 => .{ .status = .partial },
         // Some have zero operands (15); none are native no-ops.
-        0x07, 0x0b, 0x14...0x16, 0x44, 0x45, 0x48, 0x59, 0x68, 0x73 => .{ .status = .consume_only },
+        0x07, 0x0b, 0x14...0x16, 0x44, 0x45, 0x59, 0x68, 0x73 => .{ .status = .consume_only },
         else => if (op <= 0x86) .{ .status = .unsupported } else .{ .native = .outside_dispatch, .status = .unsupported },
     };
 }
@@ -107,9 +107,17 @@ pub fn actionRoute(op: u8, operands: []const u8) ?Route {
         else
             .held_on_cache_miss,
         0x65 => if (first == 0 or first == 2) .hosted_subset else .consume_only,
-        // These cases are consume-only, and for these original operand forms
-        // the portable reader would also land at a different next byte.
-        0x48 => if (operands.len != 2 + @as(usize, @intFromBool(first != 0))) .runtime_width_mismatch else null,
+        // Static source shapes only. The shared host additionally requires
+        // a matching visit, actual actor, installed atlas and live close.
+        // Preset 7 has mirrored UV/edge geometry beyond this port draw.
+        0x48 => blk: {
+            const effects = @import("s2_program_args").effects;
+            const site = effects.decode("", 0, 0, operands) orelse break :blk .unsupported_mode;
+            if (site.family == .unsupported_mode or site.family == .unsupported_effect) break :blk .unsupported_mode;
+            if ((site.slot > 0 and site.slot < 8) or site.slot == 0xff or site.effect == 7) break :blk .held_request;
+            break :blk .hosted_subset;
+        },
+        // This consume-only handler can still land at the wrong next byte.
         0x59 => if (operands.len >= 2 and operands.len != 2 + @as(usize, @intFromBool(operands[1] != 5))) .runtime_width_mismatch else null,
         // Counted staging is modeled for the bounded 14-byte shared prefix.
         // A literal write does not run the next registered module.
@@ -194,7 +202,16 @@ test "portable read-count drift is diagnostic, not a native width or a new runti
     const eq = std.testing.expectEqual;
     try eq(Route.runtime_width_mismatch, actionRoute(0x59, &.{ 9, 0 }).?);
     try eq(@as(?Route, null), actionRoute(0x59, &.{ 9, 2, 7 }));
-    try eq(Route.runtime_width_mismatch, actionRoute(0x48, &.{ 2, 9 }).?);
+    try std.testing.expectEqual(Status.partial, action(0x48).status.?);
+    try eq(Route.unsupported_mode, actionRoute(0x48, &.{ 2, 9 }).?);
+    try eq(Route.unsupported_mode, actionRoute(0x48, &.{ 0, 9, 7 }).?);
+    try eq(Route.hosted_subset, actionRoute(0x48, &.{ 0, 9 }).?);
+    try eq(Route.hosted_subset, actionRoute(0x48, &.{ 1, 9, 6 }).?);
+    try eq(Route.hosted_subset, actionRoute(0x48, &.{ 1, 9, 2 }).?);
+    try eq(Route.hosted_subset, actionRoute(0x48, &.{ 1, 9, 5 }).?);
+    try eq(Route.held_request, actionRoute(0x48, &.{ 1, 9, 7 }).?);
+    try eq(Route.held_request, actionRoute(0x48, &.{ 0, 2 }).?);
+    try eq(Route.held_request, actionRoute(0x48, &.{ 1, 255, 0 }).?);
     try eq(Route.modeled_subset, actionRoute(0x70, &.{ 2, 4, 5 }).?);
     try eq(Route.modeled_subset, actionRoute(0x86, &.{ 1, 0 }).?);
     try eq(Route.unsupported_mode, actionRoute(0x86, &[_]u8{ 8, 0, 0, 0, 0, 0, 0, 0, 0 }).?);

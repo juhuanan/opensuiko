@@ -115,6 +115,7 @@ pub const Audit = struct {
     program_calls: std.ArrayList(program.calls.Call) = .empty,
     camera_pans: std.ArrayList(program.pan.Site) = .empty,
     actor_paths: std.ArrayList(program.actor_paths.Site) = .empty,
+    actor_effects: std.ArrayList(program.effects.Site) = .empty,
     allocator: std.mem.Allocator,
     qualified: bool,
     totals: Totals = .{},
@@ -139,6 +140,7 @@ pub const Audit = struct {
         a.camera_pans.deinit(a.allocator);
         for (a.actor_paths.items) |row| row.release(a.allocator);
         a.actor_paths.deinit(a.allocator);
+        a.actor_effects.deinit(a.allocator);
         a.rows.deinit();
     }
 
@@ -264,6 +266,9 @@ const Sink = struct {
                 if (try program.actor_paths.lower(s.audit.allocator, o.room, @intCast(s.event), o.script, s.bytes, pc, w, edge)) |row| {
                     errdefer row.release(s.audit.allocator);
                     try s.audit.actor_paths.append(s.audit.allocator, row);
+                }
+                if (program.effects.lower(o.room, @intCast(s.event), s.bytes, pc, w, edge)) |row| {
+                    try s.audit.actor_effects.append(s.audit.allocator, row);
                 }
             }
         }
@@ -487,6 +492,9 @@ test "whole retained emitted field scripts execute the actual A1C and actor path
     const Sha = std.crypto.hash.sha2.Sha256;
     var h = Sha.init(.{});
     var actors_h = Sha.init(.{});
+    var effects_h = Sha.init(.{});
+    var effects_by_family: [7]usize = @splat(0);
+    var direct_lifecycles: usize = 0;
     var actor_kinds: [4]usize = @splat(0);
     var actor_slot_zero: [3]usize = @splat(0);
     var directions: [4]usize = @splat(0);
@@ -507,17 +515,42 @@ test "whole retained emitted field scripts execute the actual A1C and actor path
             const tmp = scratch.allocator();
             const raw = try fromHex(tmp, e.script_hex);
             const actor_before = audit.actor_paths.items.len;
+            const effect_before = audit.actor_effects.items.len;
             const before = audit.camera_pans.items.len;
             var sink = Sink{ .audit = &audit, .overlay = r.area_id, .scene = r.scene_index, .event = i, .emitted = true, .ns = .action, .stream_offset = 0, .bytes = raw, .output = .{ .room = r.room_id, .script = e.script_hex } };
             try sink.scan(tmp);
             const new = audit.camera_pans.items[before..];
             const actor_new = audit.actor_paths.items[actor_before..];
-            if (new.len == 0 and actor_new.len == 0) continue;
+            const effect_new = audit.actor_effects.items[effect_before..];
+            if (new.len == 0 and actor_new.len == 0 and effect_new.len == 0) continue;
             var script_sha: [32]u8 = undefined;
             Sha.hash(raw, &script_sha, .{});
+            for (effect_new) |site| {
+                try t.expect(site.matches(e.script_hex, r.room_id, @intCast(i), site.pc));
+                effects_by_family[@backingInt(site.family)] += 1;
+                if (site.effect) |literal| {
+                    if (program.effects.directLifecycle(literal)) direct_lifecycles += 1;
+                }
+                effects_h.update(r.area_id);
+                effects_h.update(&.{0});
+                effects_h.update(r.room_id);
+                effects_h.update(&.{0});
+                var owner: [7]u8 = undefined;
+                owner[0] = r.scene_index;
+                std.mem.writeInt(u16, owner[1..3], site.event, .little);
+                std.mem.writeInt(u32, owner[3..7], site.pc, .little);
+                effects_h.update(&owner);
+                effects_h.update(&script_sha);
+                effects_h.update(raw[site.pc..site.after()]);
+            }
             for (actor_new) |site| {
                 try t.expect(site.matches(e.script_hex, r.room_id, @intCast(i), site.pc));
-                const kind: usize = switch (site.body) { .place => 0, .face => 1, .path => 2, .fork => 3 };
+                const kind: usize = switch (site.body) {
+                    .place => 0,
+                    .face => 1,
+                    .path => 2,
+                    .fork => 3,
+                };
                 actor_kinds[kind] += 1;
                 if (site.slot == 0) actor_slot_zero[kind] += 1;
                 actors_h.update(r.area_id);
@@ -577,6 +610,13 @@ test "whole retained emitted field scripts execute the actual A1C and actor path
     }
     try t.expectEqual(@as(usize, 21144), scripts);
     try t.expectEqual(@as(usize, 0), audit.totals.analysis_limited_streams);
+    try t.expectEqual(@as(usize, 2311), audit.actor_effects.items.len);
+    try t.expectEqual(@as(usize, 2311), audit.by_op[@backingInt(Namespace.action)][0x48].emitted.n.bounded_pcs);
+    try t.expectEqual([7]usize{ 1145, 956, 97, 87, 26, 0, 0 }, effects_by_family);
+    try t.expectEqual(@as(usize, 658), direct_lifecycles);
+    // Independently walked original owner/event/PC, full source script hash,
+    // and full A48 span. Earlier pan/path reference stamps stay unchanged.
+    try t.expectEqualStrings("d2c0a04bea0268bb42c8dfbc36b2365a02c75e345f423268b248482a42776fa7", &std.fmt.bytesToHex(effects_h.finalResult(), .lower));
     try t.expectEqual(@as(usize, 26933), audit.actor_paths.items.len);
     try t.expectEqual([4]usize{ 5249, 10274, 9746, 1664 }, actor_kinds);
     try t.expectEqual([3]usize{ 186, 1750, 2054 }, actor_slot_zero);
