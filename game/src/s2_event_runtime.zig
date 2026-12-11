@@ -557,8 +557,43 @@ pub const Checkpoint = struct {
     }
 };
 
+/// An A53 selector belongs to its physical area. The same number at A2A,
+/// a duel or the staged callback is not an ordinary formation.
+pub const BattleSite = struct {
+    visit: u64,
+    region: u8,
+    area: u8,
+    scene: u8,
+    event: u16,
+    pc: usize,
+    mode: ?u8, // null for A2A
+    selector: u8,
+    war_return: ?struct { region: u8, area: u8, scene: u8, hx: u8, hy: u8 } = null,
+
+    pub fn ordinary(s: BattleSite) bool {
+        return s.mode == 1 and s.selector != 0 and s.selector != 0xf0 and s.war_return == null;
+    }
+};
+
+pub const PendingBattle = struct {
+    site: BattleSite,
+    result: union(enum) {
+        requested,
+        other_route, // no duel, callback or war inherits a numbered formation
+        missing_catalog,
+        unknown_selector,
+        incomplete_selector,
+        needs_native_draw: u32, // descriptor offset, not a chosen ordinal
+        held_ordinal: Pick,
+        selected_source: Pick, // immutable data; never means battle has begun
+    } = .requested,
+
+    pub const Pick = struct { descriptor: u32, ordinal: u8, formation: ?u32 };
+};
+
 pub const State = struct {
     packet: *const Packet,
+    room_visit: u64 = 0,
     current_room: ?*const RoomEvents = null,
     character_status: ?CharacterStatus = null,
     // Keep unbound effects pending rather than continuing with fabricated state.
@@ -578,7 +613,7 @@ pub const State = struct {
     active_choice: ?LiveChoice = null,
     pending_warp: ?WarpRequest = null,
     pending_bgm: ?u16 = null,
-    pending_battle: ?u16 = null,
+    pending_battle: ?PendingBattle = null,
     pending_party_change: ?PartyChangeRequest = null,
     pending_service: ?ServiceRequest = null,
 
@@ -587,7 +622,7 @@ pub const State = struct {
     }
 
     pub fn hasActiveModal(self: *const State) bool {
-        return self.active_dialogue != null or self.active_choice != null or self.controls_locked or self.party_hold != null or self.pending_party_change != null;
+        return self.active_dialogue != null or self.active_choice != null or self.controls_locked or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null;
     }
 
     pub fn enterRoom(self: *State, room_id: []const u8) void {
@@ -595,6 +630,7 @@ pub const State = struct {
     }
 
     pub fn enterRoomAt(self: *State, room_id: []const u8, input: TickInput) void {
+        if (self.pending_battle != null) return; // a held field request owns this visit
         self.bindRoom(room_id);
         if (self.current_room == null) return;
         self.scanTriggers(0x02, input);
@@ -602,6 +638,7 @@ pub const State = struct {
     }
 
     fn bindRoom(self: *State, room_id: []const u8) void {
+        self.room_visit +%= 1;
         self.party_hold = null;
         self.local_flags = 0;
         self.controls_locked = false;
@@ -648,8 +685,9 @@ pub const State = struct {
     pub fn restoreCheckpoint(self: *State, room_id: []const u8, saved: *const Checkpoint) !void {
         try saved.validate(self.packet, room_id);
         const packet = self.packet;
-        self.* = .{ .packet = packet, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
-        self.bindRoom(room_id); // restoring is not a new room visit
+        const previous_visit = self.room_visit;
+        self.* = .{ .packet = packet, .room_visit = previous_visit, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
+        self.bindRoom(room_id); // invalidate earlier diagnostic leases; do not run room-entry events
         self.local_flags = saved.local_flags;
         for (&self.actors, &saved.actors) |*actor, entry| if (entry) |a| {
             actor.x = a.x;
@@ -660,7 +698,7 @@ pub const State = struct {
     }
 
     pub fn tick(self: *State, input: TickInput) void {
-        if (self.current_room == null or self.party_hold != null or self.pending_party_change != null) return;
+        if (self.current_room == null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null) return;
 
         // 1. Handle active VM choice menu navigation & confirmation (`op 0x28`).
         if (self.active_choice) |*choice| {
@@ -725,12 +763,6 @@ pub const State = struct {
     pub fn takeBgm(self: *State) ?u16 {
         const b = self.pending_bgm;
         self.pending_bgm = null;
-        return b;
-    }
-
-    pub fn takeBattle(self: *State) ?u16 {
-        const b = self.pending_battle;
-        self.pending_battle = null;
         return b;
     }
 
@@ -927,6 +959,7 @@ pub const State = struct {
                     continue;
                 }
                 const keep_running = self.execOpcode(room, @intCast(fi), input);
+                if (self.pending_battle != null) return; // even an immediately following FF FE is the suspended tail
                 // Match `0x8009DD50..0x8009DD88`: check for `0xFF 0xFE` immediately after each opcode
                 // (unless dialogue opened and owns this fiber until dismissed).
                 if (f.active and self.active_dialogue == null and self.active_choice == null and f.peekByte(f.pc) == 0xFF) {
@@ -988,8 +1021,22 @@ pub const State = struct {
         self.active_dialogue = LiveDialogue.fromFull(speaker, text, portrait, now, fiber_idx);
     }
 
+    fn pendBattle(self: *State, room: *const RoomEvents, fiber: *const Fiber, pc: usize, mode: ?u8, selector: u8) void {
+        self.pending_battle = .{ .site = .{
+            .visit = self.room_visit,
+            .region = room.region,
+            .area = room.area,
+            .scene = room.scene_index,
+            .event = fiber.event_index,
+            .pc = pc,
+            .mode = mode,
+            .selector = selector,
+        } };
+    }
+
     fn execOpcode(self: *State, room: *const RoomEvents, fiber_idx: u8, input: TickInput) bool {
         var f = &self.fibers[fiber_idx];
+        const opcode_pc = f.pc;
         const op = readByte(f) orelse return false;
         switch (op) {
             0x00 => { // Show actor
@@ -1199,12 +1246,15 @@ pub const State = struct {
                     }
                 }
             },
-            0x2A => { // Scripted battle transition (`SLUS_009.58 @ 0x8009F4D8`: battle_id, region, area, scene)
-                const battle_id = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
-                self.pending_battle = battle_id;
+            0x2A => { // 8009F614..F72C: six operands including return half-cell coordinates
+                const selector = readByte(f) orelse return false;
+                const region = readByte(f) orelse return false;
+                const area = readByte(f) orelse return false;
+                const scene = readByte(f) orelse return false;
+                const hx = readByte(f) orelse return false;
+                const hy = readByte(f) orelse return false;
+                self.pendBattle(room, f, opcode_pc, null, selector);
+                self.pending_battle.?.site.war_return = .{ .region = region, .area = area, .scene = scene, .hx = hx, .hy = hy };
                 return false;
             },
             0x2C, 0x2D => {}, // Camera follow lock/unlock
@@ -1266,13 +1316,11 @@ pub const State = struct {
                 self.pending_party_change = .{ .before = slots, .operation = .dismiss_non_hero };
                 return false;
             },
-            0x53 => { // Scripted encounter trigger (`SLUS_009.58 @ 0x8009F75C`: mode, battle_id)
+            0x53 => { // 8009F75C; mode 2 is duel, selector F0 otherwise uses the staged callback
                 const mode = readByte(f) orelse return false;
-                const battle_id = readByte(f) orelse return false;
-                if (mode == 1 and battle_id != 0xF0) {
-                    self.pending_battle = battle_id;
-                    return false;
-                }
+                const selector = readByte(f) orelse return false;
+                self.pendBattle(room, f, opcode_pc, mode, selector);
+                return false;
             },
             0x44 => { // Set actor tint/color (slot, mode, r, g, b)
                 _ = readByte(f) orelse return false;
@@ -1487,9 +1535,10 @@ test "S2 Event VM queues typed host hooks for battle, party removal, inn service
     vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 2 });
     const svc = vm.takeService().?;
     try std.testing.expectEqual(ServiceKind.inn, svc.kind);
-    try std.testing.expect(vm.takeBattle() == null);
+    try std.testing.expect(vm.pending_battle == null);
 
     // Tick 2 resumes after service cleared and yields at scripted battle 3 (0x53 01 03).
     vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 2 });
-    try std.testing.expectEqual(@as(?u16, 3), vm.takeBattle());
+    try std.testing.expectEqual(@as(u8, 3), vm.pending_battle.?.site.selector);
+    try std.testing.expect(vm.pending_battle.?.site.ordinary());
 }

@@ -1,7 +1,6 @@
 //! Explicit modal-priority policy and mode dispatch for journey simulation ticks.
 const std = @import("std");
 const battle = @import("battle");
-const battle_flow = @import("journey_battle");
 const field = @import("field");
 const pause = @import("pause_menu");
 const roster = @import("journey_roster");
@@ -52,6 +51,13 @@ pub const SimulationInput = struct {
     dice: journey.dice.Entry.Controls = .{},
     dice_music_ready: ?journey.dice.MusicRequest = null,
     party: ?journey.party_selection.selector.Sampler.Sample = null,
+    /// Explicit source diagnostic only, never supplied by normal UI. A
+    /// caller may lend its actual BIOS stream, not S1 random or a value tape.
+    s2_formation_draw: ?struct {
+        vm: *const s2_event_runtime.State,
+        site: s2_event_runtime.BattleSite,
+        cursor: *battle.systems.Draws,
+    } = null,
 };
 
 pub const SimulationStep = struct {
@@ -105,11 +111,13 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
             return .{};
         },
         .field_menu => return .{ .menu_effect = try tickCore(state, input, combat_input) },
-        .world_or_event => return .{ .menu_effect = try tickWorldOrEvent(state, input, combat_input) },
+        .world_or_event => return .{ .menu_effect = try tickWorldOrEvent(state, frame) },
     }
 }
 
-fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: battle.Input) !pause.Effect {
+fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect {
+    const input = frame.menu;
+    const combat_input = frame.combat;
     try events_host.initializeRoomVisit(state);
     if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null) {
         if (state.s2_vm) |*vm| {
@@ -158,8 +166,9 @@ fn tickWorldOrEvent(state: *journey.State, input: pause.Input, combat_input: bat
             if (vm.takeService()) |svc| {
                 return handleS2Service(state, svc);
             }
-            if (vm.takeBattle()) |battle_id| {
-                if (startS2Battle(state, battle_id)) return .none;
+            if (vm.pending_battle) |*request| {
+                try resolveS2Request(state, vm, request, frame);
+                return .none;
             }
             if (vm.hasActiveModal()) {
                 state.field_state.scene_ticks +%= 1;
@@ -262,21 +271,51 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
     }
 }
 
-fn startS2Battle(state: *journey.State, battle_id: u16) bool {
-    const encounters = state.combat.content.encounters;
-    if (encounters.len == 0) return false;
-    var enc_idx: usize = @as(usize, battle_id) % encounters.len;
-    var id_buf: [32]u8 = undefined;
-    const named = std.fmt.bufPrint(&id_buf, "s2_enc_{d}", .{battle_id}) catch "";
-    for (encounters, 0..) |enc, i| {
-        if (std.mem.eql(u8, enc.id, named)) {
-            enc_idx = i;
-            break;
-        }
+/// A compiled S2 formation is not a runnable shared battle. Keep its field
+/// fiber and save blocked until a future owner really enters and completes it.
+/// Never apply a global trial's ordinal, ID-only name, or S1 random here.
+fn resolveS2Request(state: *const journey.State, vm: *const s2_event_runtime.State, request: *s2_event_runtime.PendingBattle, frame: SimulationInput) !void {
+    const site = request.site;
+    if (frame.s2_formation_draw) |diagnostic| {
+        if (diagnostic.vm != vm or !std.meta.eql(site, diagnostic.site)) return error.StaleS2BattleDraw;
     }
-    battle_flow.beginCombat(state, enc_idx) catch |err| {
-        std.log.warn("S2 scripted battle {d} could not start: {s}", .{ battle_id, @errorName(err) });
-        return false;
+    if (request.result == .held_ordinal or request.result == .selected_source) return;
+    const before = std.meta.activeTag(request.result);
+    defer if (before != std.meta.activeTag(request.result))
+        std.log.warn("S2 field {d}/{d}/{d} event {d} PC {d}: selector {d} held ({s})", .{ site.region, site.area, site.scene, site.event, site.pc, site.selector, @tagName(request.result) });
+    if (!site.ordinary()) {
+        request.result = .other_route;
+        return;
+    }
+    const source = state.combat.content.s2_ordinary_formations orelse {
+        request.result = .missing_catalog;
+        return;
     };
-    return true;
+    const bound = source.findDiagnostic(site.region, site.area, site.selector) orelse {
+        request.result = .unknown_selector;
+        return;
+    };
+    const diagnostic = frame.s2_formation_draw orelse {
+        request.result = if (bound.encounter.ordinals != null) .incomplete_selector else .{ .needs_native_draw = bound.encounter.source_offset };
+        return;
+    };
+    const stream = diagnostic.cursor;
+    if (!stream.valid() or stream.bios_state == null) return error.UnboundS2NativeRandom;
+    var proposed = stream.*;
+    const ordinal = try bound.encounter.ordinalForDraw(try proposed.next());
+    const pick: s2_event_runtime.PendingBattle.Pick = .{ .descriptor = bound.encounter.source_offset, .ordinal = ordinal, .formation = null };
+    if (bound.encounter.at(ordinal)) |v| {
+        var chosen = pick;
+        chosen.formation = v.source_offset;
+        request.result = .{ .selected_source = chosen };
+    } else |err| switch (err) {
+        error.UnboundS2SelectedVariant => {
+            var held = pick;
+            held.formation = bound.encounter.ordinals.?[ordinal - 1].held.source_offset;
+            request.result = .{ .held_ordinal = held };
+        },
+        else => return err,
+    }
+    // Publish the draw exactly once, including an originally weighted hold.
+    stream.* = proposed;
 }

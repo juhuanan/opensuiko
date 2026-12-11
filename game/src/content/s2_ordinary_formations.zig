@@ -168,6 +168,14 @@ pub const Encounter = struct {
     pub fn weightCount(e: Encounter) usize {
         return if (e.ordinals) |rows| rows.len else e.variants.len;
     }
+    /// Native counted-table draw: every original pointer counts, even
+    /// repeated/unsupported pointers and the one-pointer case. Caller owns RNG.
+    pub fn ordinalForDraw(e: Encounter, value: u15) !u8 {
+        const n = e.weightCount();
+        if (n == 0 or n > 255) return error.InvalidS2OrdinaryWeights;
+        return @intCast(1 + ((@as(u32, value) * @as(u32, @intCast(n))) >> 15));
+    }
+
     pub fn at(e: *const Encounter, ordinal: u8) !*const Variant {
         if (ordinal == 0 or ordinal > e.weightCount()) return error.StaleS2Formation;
         const at_: u8 = if (e.ordinals) |rows| switch (rows[ordinal - 1]) {
