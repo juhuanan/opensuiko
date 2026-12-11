@@ -84,8 +84,8 @@ const Stream = struct {
         return .{ .word = draws.bios_state.?, .count = draws.cursor };
     }
 };
-pub const Ticket = struct { owner: *const Actions, generation: u64, index: usize, base: Stream };
-pub const Phase = enum { acting, list_exhausted, require_knockout_observer, checked_knockout, require_observer_effect, observer_recorded, no_living_enemies, disposed, awaiting_commands, second_prepared };
+pub const Ticket = struct { owner: *const Actions, generation: u64, round: u8 = 1, index: usize, base: Stream };
+pub const Phase = enum { acting, list_exhausted, require_knockout_observer, checked_knockout, require_observer_effect, observer_recorded, no_living_enemies, disposed, awaiting_commands, second_prepared, held_second_issuer };
 
 /// SLUS 800BDE94/800BDEEC: begin the issuer's P1. A hit's BE434 waits
 /// for object+128 bit 2 then reads the ISSUER's P8, performed by the
@@ -128,6 +128,7 @@ pub const Actions = struct {
     random_owner: *const anyopaque = undefined,
     base: Stream = undefined,
     generation: u64 = 0,
+    round: u8 = 1,
     b: form.Bound = undefined,
     flags: u32 = 0,
     context: order.Context = undefined,
@@ -211,7 +212,7 @@ pub const Actions = struct {
     pub fn ticket(self: *const Actions) !Ticket {
         if (self.anchor != self) return error.StaleS2ActionFrame;
         if (self.phase != .acting and self.phase != .checked_knockout and self.phase != .observer_recorded) return error.S2ActionListHeld;
-        return .{ .owner = self, .generation = self.generation, .index = self.count, .base = self.base };
+        return .{ .owner = self, .generation = self.generation, .round = self.round, .index = self.count, .base = self.base };
     }
 
     pub fn records(self: *const Actions) []const Node {
@@ -291,6 +292,79 @@ pub const Actions = struct {
         a.* = next;
     }
 
+    /// SEC C8D8 refreshes the CURRENT equipped party before installing CB30.
+    pub fn refreshMenuCombatants(a: *Actions) !void {
+        if (a.anchor != a or a.phase != .second_prepared or a.flags != 0 or a.round != 1) return error.StaleS2SecondCommands;
+        var next = a.*;
+        try next.refreshCombatants(next.context.party_defense_turns orelse return error.UnboundS2RoundDurations);
+        a.* = next;
+    }
+
+    /// SEC 3E68C reads *this* returned command buffer. Defend sets 29 here,
+    /// not when Fight/Defend is highlighted. The numeric phase follows on a
+    /// distinct main callback, after its actual resident actor updates.
+    pub fn prepareSubmitted(a: *Actions, q: anytype) !void {
+        if (a.anchor != a or a.playback_owner != @as(*const anyopaque, @ptrCast(q)) or q.source != a or
+            q.anchor != q or q.pass != .main or q.continuation == null or a.phase != .second_prepared or
+            a.count != 0 or a.round != 1 or a.flags != 0) return error.StaleS2SecondCommands;
+        const n = &q.continuation.?;
+        if (n.phase != .prepare_commands or n.round != 2 or n.status_released == null or n.menu == null or
+            n.menu.?.phase != .prepared or n.resource == null or n.read == null or !n.resource.?.isCompletedFor(&n.read.?, n.lease))
+            return error.StaleS2SecondCommands;
+        var next = a.*;
+        for (next.people[0..next.n], next.party_turns[0..next.n], 0..) |*m, *t, i| {
+            const d = &m.defender;
+            const pending = n.pending[i] orelse return error.WrongS2CommandFrame;
+            if (m.hp == 0 or d.actor.status != 0 or t.status != 0 or t.round_flags != 0 or m.cid != 1 and m.cid != 80 or
+                !plainEquipment(d.actor, false) or !std.mem.allEqual(u8, &d.actor.runes, 0) or d.offense == null or
+                d.offense.?.weapon_rune != 0 or next.choices[i] != null or n.menu.?.commands[i] != pending.command)
+                return error.UnboundS2SecondRoundStatus;
+            switch (pending.command) {
+                0 => {
+                    if (pending.target < next.n or pending.target >= next.n + next.m or n.menu.?.targets[i] != pending.target) return error.UnboundS2CommandTarget;
+                    const enemy = next.enemies[pending.target - next.n];
+                    if (enemy.hp == 0 or enemy.status != 0 or !std.meta.eql(try next.b.actorAt(enemy.ref.ordinal, enemy.ref.physical), enemy.ref) or
+                        (d.weapon_class != 1 or enemy.position > 3)) return error.UnboundS2CommandTarget;
+                    next.choices[i] = .{ .attack = enemy.ref };
+                    t.turn = .{ .limit = 1 };
+                },
+                1 => {
+                    // Defend does not consult (or write) a command target.
+                    if (pending.target != 255 or n.menu.?.targets[i] != null) return error.UnboundS2CommandTarget;
+                    next.choices[i] = .defend;
+                    t.turn.used = 0;
+                    t.turn.stopped = true;
+                    d.actor.status |= 0x08000000;
+                    t.status = d.actor.status;
+                },
+                else => return error.WrongS2CommandFrame,
+            }
+        }
+        next.targets = .{};
+        for (next.enemies[0..next.m], next.enemy_turns[0..next.m], 0..) |*e, *t, i| {
+            if (e.hp == 0 or e.status != 0 or t.status != 0 or t.turn.limit == 0 or next.stagger[i] != 0) return error.UnboundS2SecondRoundStatus;
+            e.times_targeted = 0;
+            t.turn.used = 0;
+            t.turn.stopped = false; // SEC 3EE64: keep +67 for the same original combatant.
+        }
+        try next.refreshCombatants(next.context.party_defense_turns orelse return error.UnboundS2RoundDurations);
+        next.round = n.round;
+        // Keep external stale tickets held across the callback boundary. A
+        // subsequent native idle selection still owes its live cursor draws.
+        a.* = next;
+    }
+
+    /// Enter the original synchronous SEC 3F054 numerical list. No render
+    /// tick is placed between 3F27C and its jump back to the next selector.
+    pub fn beginSubmittedList(a: *Actions, q: anytype) !void {
+        if (a.anchor != a or q.anchor != q or q.source != a or a.playback_owner != @as(*const anyopaque, @ptrCast(q)) or
+            q.pass != .main or q.continuation == null or q.continuation.?.phase != .issue_commands or
+            q.continuation.?.turn_prepared == null or q.ordinal != q.continuation.?.turn_prepared.? or
+            a.phase != .second_prepared or a.count != 0 or a.round != 2 or a.random_owner != @as(*const anyopaque, @ptrCast(q.draws))) return error.StaleS2SecondCommands;
+        a.base = try Stream.read(q.draws);
+        a.phase = .acting;
+    }
+
     fn vitals(a: *const Actions, raw: u8) Vitals {
         return if (raw < a.n) .{ .hp = a.people[raw].hp, .status = a.people[raw].defender.actor.status } else .{ .hp = a.enemies[raw - a.n].hp, .status = a.enemies[raw - a.n].status };
     }
@@ -301,7 +375,7 @@ pub const Actions = struct {
     /// Take its emitted value/epoch; a pointer alone could alias reused storage.
     pub fn observeKnockout(self: *Actions, cause: Record, draws: anytype) !form.KoRelations.Targets {
         if (self.anchor != self or self.phase != .require_knockout_observer or self.count == 0 or
-            cause.origin.owner != self or cause.origin.generation != self.generation or
+            cause.origin.owner != self or cause.origin.generation != self.generation or cause.origin.round != self.round or
             self.list[self.count - 1] != .contact or !std.meta.eql(cause, self.list[self.count - 1].contact) or self.random_owner != @as(*const anyopaque, @ptrCast(draws)) or
             !std.meta.eql(self.base, try Stream.read(draws))) return error.StaleS2Knockout;
         const victim = cause.affected;
@@ -334,7 +408,7 @@ pub const Actions = struct {
             !std.meta.eql(self.base, try Stream.read(draws))) return error.StaleS2Knockout;
         const held = self.last_observation orelse return error.StaleS2Knockout;
         const last = &self.list[self.count - 1];
-        if (last.* != .contact or held.cause != &last.contact or cause.origin.owner != self or cause.origin.generation != self.generation or
+        if (last.* != .contact or held.cause != &last.contact or cause.origin.owner != self or cause.origin.generation != self.generation or cause.origin.round != self.round or
             !std.meta.eql(cause, last.contact) or held.targets.len == 0 or held.targets.victim != cause.affected or
             !std.meta.eql(self.vitals(cause.affected), cause.after)) return error.StaleS2Knockout;
         var people: [6]form.KoRelations.Member = undefined;
@@ -345,6 +419,7 @@ pub const Actions = struct {
         var out = ObserverRecord{ .issuer = cause.affected, .cause = cause.origin, .origin = .{
             .owner = self,
             .generation = self.generation,
+            .round = self.round,
             .index = self.count,
             .base = self.base,
         } };
@@ -368,7 +443,7 @@ pub const Actions = struct {
     /// an entry can be inspected while later numerical actions are pending.
     /// There is no clock, mutable actor row, RNG or HP write here.
     pub fn incomingPrograms(self: *const Actions, t: Ticket) !Incoming {
-        if (self.anchor != self or t.owner != self or t.generation != self.generation or t.index >= self.count)
+        if (self.anchor != self or t.owner != self or t.generation != self.generation or t.round != self.round or t.index >= self.count)
             return error.StaleS2ActionFrame;
         const node = &self.list[t.index];
         if (node.* != .contact) return error.UnboundS2ContactProgram;
@@ -395,7 +470,7 @@ pub const Actions = struct {
 
     pub fn ownsObserver(self: *const Actions, event: ObserverRecord) bool {
         const i = event.origin.index;
-        return self.anchor == self and event.origin.owner == self and event.origin.generation == self.generation and i > 0 and i < self.count and
+        return self.anchor == self and event.origin.owner == self and event.origin.generation == self.generation and event.origin.round == self.round and i > 0 and i < self.count and
             self.list[i] == .observers and std.meta.eql(event, self.list[i].observers) and self.list[i - 1] == .contact and
             std.meta.eql(event.cause, self.list[i - 1].contact.origin);
     }
@@ -438,7 +513,7 @@ pub const Actions = struct {
                 const choice = a.choices[i] orelse return error.WrongS2CommandFrame;
                 if (choice != .attack) return error.WrongS2CommandFrame;
                 const ref = choice.attack;
-                const f = form.ActionFrame{ .attempt = self, .random_owner = draws, .generation = a.generation, .issue = @as(u64, a.count) + 1, .actor = .{ .compact = i, .cid = a.people[i].cid } };
+                const f = form.ActionFrame{ .attempt = self, .random_owner = draws, .generation = a.generation, .issue = @as(u64, a.round - 1) * a.list.len + a.count + 1, .actor = .{ .compact = i, .cid = a.people[i].cid } };
                 var pending: ?form.AttackCommand = .{ .frame = f, .command = 0, .raw_target = a.n + ref.compact, .target = ref };
                 try a.party_turns[i].turn.begin();
                 const hit = try a.b.resolvePlayerAttack(&pending, f, a.people[0..a.n], a.enemies[0..a.m], draws);

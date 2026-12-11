@@ -89,7 +89,7 @@ fn openingKotei(all: []const u8) ![]const u8 {
 
 /// Use the exporter-owned EXE and FST. This is normalized material for a
 /// real pending nonterminal transition, not an acknowledgement by the runtime.
-pub fn acquire(io: std.Io, scratch: std.mem.Allocator, image: anytype, rows: []const catalog.CatalogEntry, exe: []const u8, fst: anytype) !wire.Packet {
+pub fn acquire(io: std.Io, scratch: std.mem.Allocator, image: anytype, rows: []const catalog.CatalogEntry, exe: []const u8, fst: anytype, battle_dir: std.Io.Dir) !wire.Packet {
     const req = try source(exe, fst);
     const sec = try catalog.findEntry(rows, sector_path);
     const actors = try catalog.findEntry(rows, "CDROM/280_GAME/ALL.BIN");
@@ -99,7 +99,10 @@ pub fn acquire(io: std.Io, scratch: std.mem.Allocator, image: anytype, rows: []c
     const k = try openingKotei(all);
     const raw = try image.extract(io, scratch, sec.lba, sec.size);
     defer scratch.free(raw);
-    return decode(req, raw, k);
+    var packet = try decode(req, raw, k);
+    packet.command_rules = try @import("s2_battle_menu_source.zig").acquire(io, scratch, image, rows, raw, exe);
+    packet.status_sheet = try @import("s2_battle_status_sheet.zig").emit(io, scratch, battle_dir, raw, req.dest, exe);
+    return packet;
 }
 
 test "original SEC resource, class decay, and one-use physical read identity" {

@@ -247,6 +247,7 @@ pub fn build(b: *std.Build) !void {
         .{ "validation", "src/validation.zig", &.{} },
         .{ "content_identity", "src/content_identity.zig", &.{} },
         .{ "s2_war_plan", "src/war/s2_deployment.zig", &.{"content_identity"} },
+        .{ "s2_status_vram", "src/compiler/psx_vram.zig", &.{} },
         .{ "s2_ordinary_formations", "src/content/s2_ordinary_formations.zig", &.{} },
         .{ "zon_load", "src/zon_load.zig", &.{"content_identity"} },
         .{ "battle_camera_content", "src/content/battle_camera.zig", &.{"zon_load"} },
@@ -400,6 +401,7 @@ pub fn build(b: *std.Build) !void {
         .{ "campaign", "tests/support/campaign/root.zig", &.{ "zon_load", "campaign_content_zon", "opening_ledger", "middle_assets", "journey" } },
     };
     for (top_modules) |spec| r.add(spec[0], spec[1], spec[2]);
+    r.get("battle").addImport("party_session", r.get("party_session"));
     r.get("pause_menu").addImport("hq", r.get("hq"));
 
     const campaign_test = b.step("test-campaign", "Run consolidated campaign and domain integration tests");
@@ -775,6 +777,7 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/s2_battle_sources.zig",
         "src/compiler/s2_combat_feedback.zig",
         "src/compiler/s2_battle_continuation.zig",
+        "src/compiler/s2_battle_menu_source.zig",
         "src/compiler/s2_lzss.zig",
         "src/compiler/s2_text.zig",
         "src/compiler/s2_tables.zig",
@@ -797,7 +800,7 @@ pub fn build(b: *std.Build) !void {
 
     const s2_slice_tests = b.step("test-s2-slice", "Run live OpenSuiko runtime vertical-slice replay on compiled Suikoden II VA01 field package");
     _ = r.addTest(s2_slice_tests, "src/s2_event_runtime.zig", &.{ "field", "validation", "zon_load" }, false);
-    _ = r.addTest(s2_slice_tests, "tests/s2_ordinary_enemy_contact.zig", &.{ "battle", "s2_ordinary_formations" }, false);
+    _ = r.addTest(s2_slice_tests, "tests/s2_ordinary_enemy_contact.zig", &.{ "battle", "s2_ordinary_formations", "s2_status_vram" }, false);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_encounter_admission.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_battle", "journey_content", "journey_boot" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_campaign_state.zig", &.{ "field", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_vertical_slice.zig", &.{ "field", "new_game", "battle", "character", "s2_event_runtime", "journey", "journey_content", "journey_boot" }, true);

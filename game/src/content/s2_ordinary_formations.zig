@@ -291,6 +291,7 @@ pub const ActiveEnemy = struct {
 };
 pub const PartyTarget = struct {
     cid: u8,
+    level: ?u8 = null, // Current VARIA level, not weapon level or a default for command eligibility.
     hp: u16,
     max_hp: u16,
     defender: strike.Defender,

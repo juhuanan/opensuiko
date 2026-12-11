@@ -11,6 +11,8 @@ const vm = @import("battle_actor_program.zig");
 const host = @import("battle_actor_host.zig");
 const succ = @import("s2_round_successor.zig");
 pub const ContinueInput = succ.Control;
+pub const MenuInput = succ.MenuInput;
+pub const MenuPhase = @import("s2_second_menu.zig").Phase;
 const Draws = @import("battle_rules").Draws;
 const Cam = c.attachment.camera;
 const ko_bit: u32 = 0x800000;
@@ -138,6 +140,7 @@ shots: u32 = 0,
 drained_at: ?u32 = null,
 hold: ?anyerror = null,
 continuation: ?succ.Next = null,
+pad: ?u16 = null,
 pass: enum { outside, main, resource, after_sprites } = .outside,
 
 fn bindIdle(q: *const actions.Actions, id: u8) !Idle {
@@ -251,7 +254,7 @@ pub fn bind(q: *Controller, v: *ko.View, pool: *c.FixedPool, rng: *Draws, cam: *
 }
 fn check(q: *Controller) !void {
     const v = q.view;
-    if (q.pass != .outside or q.anchor != q or v.list != q.source or q.source.anchor != q.source or q.source.playback_owner != @as(*const anyopaque, @ptrCast(q)) or q.source.generation != q.generation or q.source.count != (if (q.continuation != null and q.continuation.?.freed != null) @as(u8, 0) else q.count) or
+    if (q.pass != .outside or q.anchor != q or v.list != q.source or q.source.anchor != q.source or q.source.playback_owner != @as(*const anyopaque, @ptrCast(q)) or q.source.generation != q.generation or q.source.count != (if (q.continuation) |n| (if (n.numbers) |r| r.len else if (n.freed != null) @as(u8, 0) else q.count) else q.count) or
         q.source.n != q.n or q.source.m != q.m or v.runtime != q.runtime or v.runtime.actors.ptr != q.body or v.rows.ptr != q.rows or v.rows.len != @as(usize, q.n) + q.m or v.runtime.actors.len != v.rows.len or
         v.particles != q.pool.cells or v.effect_banks != q.effects or !q.effects.live(q.source) or v.child_camera != q.cam or v.camera == null or v.return_camera == null or v.return_camera.?.owner != @as(*anyopaque, @ptrCast(q)) or
         v.list.random_owner != @as(*const anyopaque, @ptrCast(q.draws)) or q.draws.bios_state != q.expected_word or q.draws.cursor != q.expected_draw or !q.draws.valid()) return error.StaleS2ResidentList;
@@ -402,6 +405,29 @@ pub fn attachContinuation(q: *Controller, current: ContinueInput) !void {
     q.continuation = try succ.Next.issue(q, current);
 }
 
+/// One explicit port input sample per original main callback. The default
+/// commandless stepping API stays fail-closed on these post-ready states.
+pub fn attachMenu(q: *Controller, in: MenuInput) !void {
+    try q.check();
+    const n = if (q.continuation) |*v| v else return error.UnboundS2SecondPilot;
+    try n.attachMenu(q, in);
+}
+pub fn advanceMenu(q: *Controller, frame: u32, held: u16) !void {
+    if (q.anchor != q or q.pass != .outside or q.pad != null or q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1)
+        return error.StaleS2ResidentFrame;
+    try q.check();
+    const n = if (q.continuation) |*v| v else return error.UnboundS2SecondPilot;
+    if (q.stage != .successor or n.presentation == null) return error.UnboundS2SecondRoundPresentation;
+    switch (n.phase) {
+        .needs_menu_and_sheet, .menu_input, .prepare_commands, .issue_commands => {},
+        .numerical_end => return q.continuation.?.numbers.?.hold orelse error.UnboundS2SecondListPlayback,
+        else => return error.StaleS2SecondCommands,
+    }
+    q.pad = held;
+    defer q.pad = null;
+    try q.drive(frame);
+}
+
 fn canDispose(q: *Controller) !void {
     if (q.continuation == null or q.continuation.?.freed != null or q.stage != .before_disposal or q.delay != 1 or
         q.drained_at == null or q.ordinal - q.drained_at.? != 29 or q.next != q.count or q.count == 0 or
@@ -457,7 +483,11 @@ pub fn advance(q: *Controller, frame: u32) !void {
     if (q.anchor != q) return error.StaleS2ResidentList;
     try q.check();
     if (q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1 or q.stage == .held or q.stage == .before_disposal) return error.StaleS2ResidentFrame;
-    if (q.stage == .successor and q.continuation.?.phase == .needs_menu_and_sheet) return error.UnboundS2SecondRoundPresentation;
+    if (q.stage == .successor) switch (q.continuation.?.phase) {
+        .needs_menu_and_sheet, .menu_input, .prepare_commands, .issue_commands => return error.UnboundS2SecondRoundPresentation,
+        .numerical_end => return q.continuation.?.numbers.?.hold orelse error.UnboundS2SecondListPlayback,
+        else => {},
+    };
     try q.drive(frame);
 }
 fn drive(q: *Controller, frame: u32) !void {
@@ -517,6 +547,15 @@ fn perform(q: *Controller, frame: u32) !void {
     const bbd38 = q.stage == .successor and q.continuation.?.phase == .wait_pilot;
     q.pass = .main;
     try q.gate(frame);
+    if (q.continuation) |n| if (n.numbers) |r| if (r.frame == frame) {
+        // Freeze WITHIN SEC 3F054, either at an unimplemented numeric
+        // decision or before original outcome program and camera prepass.
+        // Nothing after main (sprites, graphics, idle clock) ran twice or
+        // was presumed to run. ordinal counts fully completed frames only.
+        q.expected_draw = q.draws.cursor;
+        q.expected_word = q.draws.bios_state.?;
+        return;
+    };
     q.pass = .resource;
     if (resident_poll or bbd38) if (q.continuation) |*n| try n.poll(q, frame);
 

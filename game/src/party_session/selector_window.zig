@@ -7,6 +7,7 @@ pub const Window = struct {
     target: field.Rect,
     phase: enum { closed, opening, open, closing } = .closed,
     remaining: u8 = 0,
+    duration: u8 = transition_updates,
 
     pub fn init(target: field.Rect) !Window {
         if (target.w < 1 or target.h < 1 or target.x < -32768 or target.y < -32768 or
@@ -16,15 +17,27 @@ pub const Window = struct {
     }
 
     pub fn open(self: *Window) void {
+        self.openFor(transition_updates);
+    }
+
+    /// The native caller owns the requested duration (the S1 selector uses
+    /// its unchanged default; the distinct S2 FST opener supplies twelve).
+    pub fn openFor(self: *Window, duration: u8) void {
         if (self.phase != .closed) return;
         self.phase = .opening;
-        self.remaining = transition_updates;
+        self.duration = duration;
+        self.remaining = duration;
     }
 
     pub fn close(self: *Window) void {
+        self.closeFor(transition_updates);
+    }
+
+    pub fn closeFor(self: *Window, duration: u8) void {
         if (self.phase != .open) return;
         self.phase = .closing;
-        self.remaining = transition_updates;
+        self.duration = duration;
+        self.remaining = duration;
     }
 
     pub fn ready(self: Window) bool {
@@ -46,11 +59,12 @@ pub const Window = struct {
     pub fn outline(self: Window) ?field.Rect {
         if (self.phase != .opening and self.phase != .closing) return null;
         const point: field.Rect = .{ .x = self.target.x + @divTrunc(self.target.w, 2), .y = self.target.y + @divTrunc(self.target.h, 2), .w = 1, .h = 1 };
-        const amount = if (self.phase == .opening) transition_updates - self.remaining else self.remaining;
-        return .{ .x = blend(point.x, self.target.x, amount), .y = blend(point.y, self.target.y, amount), .w = blend(point.w, self.target.w, amount), .h = blend(point.h, self.target.h, amount) };
+        if (self.duration == 0) return self.target;
+        const amount = if (self.phase == .opening) self.duration - self.remaining else self.remaining;
+        return .{ .x = self.blend(point.x, self.target.x, amount), .y = self.blend(point.y, self.target.y, amount), .w = self.blend(point.w, self.target.w, amount), .h = self.blend(point.h, self.target.h, amount) };
     }
 
-    fn blend(start: i32, end: i32, amount: u8) i32 {
-        return @divTrunc(start * @as(i32, transition_updates - amount) + end * @as(i32, amount), transition_updates);
+    fn blend(self: Window, start: i32, end: i32, amount: u8) i32 {
+        return @divTrunc(start * @as(i32, self.duration - amount) + end * @as(i32, amount), self.duration);
     }
 };
