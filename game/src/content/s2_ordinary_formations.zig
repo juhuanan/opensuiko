@@ -2,6 +2,7 @@
 //! This type does not simulate, schedule, start, retry or settle a fight.
 const std = @import("std");
 
+pub const actions = @import("s2_ordinary_actions.zig");
 pub const strike = @import("s2_battle_strike.zig");
 pub const Targeting = strike.target.Policy;
 pub const Kind = enum(u3) { item, armor, rune, farm, trade, key, dish };
@@ -254,7 +255,7 @@ pub const PartyTarget = struct {
     hp: u16,
     max_hp: u16,
     defender: strike.Defender,
-    fn validate(member: PartyTarget, ids: *std.StaticBitSet(85), positions: *std.StaticBitSet(7)) !void {
+    pub fn validate(member: PartyTarget, ids: *std.StaticBitSet(85), positions: *std.StaticBitSet(7)) !void {
         const a = member.defender.actor;
         if (member.cid == 0 or member.cid >= 85 or ids.isSet(member.cid) or a.formation_slot == 0 or a.formation_slot > 6 or positions.isSet(a.formation_slot) or member.max_hp == 0 or member.max_hp > std.math.maxInt(i16) or member.hp > member.max_hp or (member.hp == 0) != (a.status & 0x00800000 != 0)) return error.InvalidS2TargetParty;
         ids.set(member.cid);

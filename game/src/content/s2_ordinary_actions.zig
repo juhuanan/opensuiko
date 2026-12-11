@@ -1,0 +1,290 @@
+//! Numerical owner for one prepared, ordinary S2 round. The original chooses
+//! the next actor again after EACH action, writes working HP/status, then
+//! queues the effect. Playback must not deal the damage again. No controller,
+//! display, campaign HP, result, experience, drops, or save is advanced here.
+const std = @import("std");
+const form = @import("s2_ordinary_formations.zig");
+pub const order = @import("s2_battle_order.zig");
+const strike = form.strike;
+const knocked_out = 0x00800000;
+
+pub const Choice = union(enum) { attack: form.EnemyRef, defend };
+/// The already confirmed ordinary command and current armed actor. Rates come
+/// from the original actor's temperament and FST table, NOT their HP or level.
+pub const Input = struct {
+    member: form.PartyTarget,
+    chosen: Choice,
+    round_flags: u16,
+    rates: ?struct { cid: u8, base: u8, scale: u8 },
+};
+
+/// The clean release does not yet bind every held/armor passive. Admit
+/// independently checked neutral equipment (including empty/unequipped
+/// slots); never treat any other item as having only its stat adjustment.
+fn plainEquipment(a: strike.target.Actor) bool {
+    for (a.armor) |id| switch (id) {
+        0, 1, 13, 14 => {},
+        else => return false,
+    };
+    for (a.accessories) |item| {
+        if (item.item == 0 and item.item_type == 0) continue;
+        if ((item.item == 46 or item.item == 50) and item.item_type == 0x10) continue;
+        // First aid and Jizo: the latter must still hold at the lethal
+        // branch until its separate inventory/effect writer exists.
+        if ((item.item == 1 or item.item == 6 or item.item == 30) and item.item_type > 0 and item.item_type <= 15) continue;
+        return false;
+    }
+    return true;
+}
+
+pub const Vitals = struct { hp: u16, status: u32 };
+pub const KO = struct { enemy: form.EnemyRef, killer: i8 };
+pub const Record = struct {
+    origin: Ticket, // binds any later playback observation to this exact action
+    issuer: u8, // combined compact IDs, party first
+    target: u8, // original command target
+    affected: u8, // an immediate counter wounds the issuer
+    kind: enum { hit, critical, miss, counter },
+    amount: u16,
+    before: Vitals,
+    after: Vitals,
+    draws: struct { from: usize, to: usize },
+    defeat: ?KO = null, // in actual append order; no inferred credit for unhandled counters
+};
+const Stream = struct {
+    word: u32,
+    count: usize,
+    fn read(draws: anytype) !Stream {
+        if (!draws.valid() or draws.bios_state == null) return error.UnboundS2NativeRandom;
+        return .{ .word = draws.bios_state.?, .count = draws.cursor };
+    }
+};
+pub const Ticket = struct { owner: *const Actions, generation: u64, index: usize, base: Stream };
+pub const Phase = enum { acting, list_exhausted, require_knockout_observer, no_living_enemies };
+
+pub const Actions = struct {
+    anchor: ?*const Actions = null,
+    random_owner: *const anyopaque = undefined,
+    base: Stream = undefined,
+    generation: u64 = 0,
+    b: form.Bound = undefined,
+    flags: u32 = 0,
+    context: order.Context = undefined,
+    phase: Phase = .acting,
+    n: u8 = 0,
+    m: u8 = 0,
+    people: [6]form.PartyTarget = undefined,
+    enemies: [6]form.Opponent = undefined,
+    choices: [6]Choice = undefined,
+    party_turns: [6]order.Party = undefined,
+    enemy_turns: [6]order.Enemy = undefined,
+    uses: [6]?u8 = @splat(null),
+    luck: [6]?u16 = @splat(null),
+    rates: [6]@FieldType(Input, "rates") = @splat(null),
+    meters: [6]u8 = @splat(0),
+    stagger: [6]u8 = @splat(0),
+    targets: strike.target.Round = .{},
+    list: [24]Record = undefined, // 6 party + at most 3 per physical enemy
+    count: u8 = 0,
+
+    /// First-round FST entry only. C770C constructs clean reaction rows;
+    /// 3F520/F5E0 prepare the confirmed commands and clear targeted counts.
+    /// The live enemy slot-0 use bytes belong to FST move initialization.
+    /// Do not synthesize these or copy fresh BOOT gear into a continuing save.
+    pub fn start(self: *Actions, generation: u64, b: form.Bound, pick: anytype, party: []const Input, active: []const form.ActiveEnemy, context: order.Context, draws: anytype) !void {
+        if (self.anchor != null or generation == 0) return error.StaleS2ActionFrame;
+        const base = try Stream.read(draws);
+        const v = try b.encounter.at(pick.ordinal);
+        if (v.setup.turn_override != 0 or context.special_round or context.prioritize_party) return error.UnboundS2OrderOverride;
+        if (party.len == 0 or party.len > 6 or active.len != v.setup.declared_enemies or active.len == 0 or active.len > 6) return error.InvalidS2TurnParty;
+        var a = Actions{ .anchor = self, .random_owner = draws, .base = base, .generation = generation, .b = b, .flags = v.flags, .context = context, .n = @intCast(party.len), .m = @intCast(active.len) };
+        for (active, 0..) |p, i| {
+            const ref = try b.actorForPick(pick, p.ref.physical);
+            if (ref.compact != i or !std.meta.eql(ref, p.ref)) return error.StaleS2EnemyActor;
+            const src = b.area.enemies[v.slots[ref.physical].?.profile];
+            if (p.hp != src.max_hp or p.hp > std.math.maxInt(i16) or p.status != 0 or p.effective_luck != src.stats[6]) return error.UnboundS2OrdinaryEnemyState;
+            a.enemies[i] = .{ .ref = ref, .hp = p.hp, .position = ref.physical + 1, .status = 0, .times_targeted = 0, .effective = .{ .defense = src.stats[2], .evasion = src.stats[4], .speed = src.stats[5] } };
+            a.enemy_turns[i] = .{ .turn = order.Turn.enemy(src.combat_flags, 0), .effective_speed = src.stats[5], .status = 0 };
+            a.luck[i] = p.effective_luck;
+            a.uses[i] = p.slot_zero_uses;
+        }
+        var ids: std.StaticBitSet(85) = .empty;
+        var positions: std.StaticBitSet(7) = .empty;
+        for (party, 0..) |input, i| {
+            var m = input.member;
+            try m.validate(&ids, &positions);
+            const d = m.defender;
+            const o = d.offense orelse return error.MissingS2EffectiveStats;
+            if (o.cid != m.cid or (m.cid != 1 and m.cid != 80) or d.weapon_class != 1 or o.weapon_rune != 0 or d.defense == null or d.evasion == null or
+                d.actor.status != 0 or m.hp != m.max_hp or d.counter_state != 0 or input.round_flags != 0 or !std.mem.allEqual(u8, &d.actor.runes, 0))
+                return error.UnboundS2FirstRoundActor;
+            if (!plainEquipment(d.actor)) return error.UnboundS2RoundEquipment;
+            if (input.rates) |r| if (r.cid != m.cid) return error.StaleS2CommandActor;
+            switch (input.chosen) {
+                .attack => |ref| {
+                    if (ref.compact >= active.len or !std.meta.eql(ref, a.enemies[ref.compact].ref) or
+                        (a.flags & 0x02000000 == 0 and ref.physical >= 3)) return error.UnboundS2CommandTarget;
+                },
+                .defend => m.defender.actor.status = 0x08000000, // native status 29
+            }
+            a.people[i] = m;
+            a.choices[i] = input.chosen;
+            a.rates[i] = input.rates;
+            a.party_turns[i] = .{ .turn = .{ .limit = 1, .stopped = input.chosen == .defend }, .effective_speed = o.speed, .status = m.defender.actor.status, .round_flags = input.round_flags, .body_runes = d.actor.runes };
+        }
+        self.* = a;
+    }
+
+    pub fn ticket(self: *const Actions) !Ticket {
+        if (self.anchor != self) return error.StaleS2ActionFrame;
+        if (self.phase != .acting) return error.S2ActionListHeld;
+        return .{ .owner = self, .generation = self.generation, .index = self.count, .base = self.base };
+    }
+
+    pub fn records(self: *const Actions) []const Record {
+        return self.list[0..self.count];
+    }
+
+    fn vitals(a: *const Actions, raw: u8) Vitals {
+        return if (raw < a.n) .{ .hp = a.people[raw].hp, .status = a.people[raw].defender.actor.status } else .{ .hp = a.enemies[raw - a.n].hp, .status = a.enemies[raw - a.n].status };
+    }
+
+    /// The only mutable entry point. The landed player resolver checks the
+    /// actual stream pointer. Borrow it synchronously and restore even the
+    /// initiative/target draws if a later HP/status/KO writer cannot finish.
+    pub fn step(self: *Actions, t: Ticket, draws: anytype) !?Record {
+        if (!std.meta.eql(try self.ticket(), t) or self.random_owner != @as(*const anyopaque, @ptrCast(draws)) or !std.meta.eql(self.base, try Stream.read(draws))) return error.StaleS2ActionFrame;
+        const prior = draws.*;
+        errdefer draws.* = prior;
+        var a = self.*;
+        const action = try order.next(a.context, a.party_turns[0..a.n], a.enemy_turns[0..a.m], draws) orelse {
+            self.phase = .list_exhausted;
+            return null;
+        };
+        if (a.count == a.list.len) return error.InvalidS2TurnBudget;
+        var r: Record = .{ .origin = t, .issuer = 0, .target = 0, .affected = 0, .kind = .miss, .amount = 0, .before = undefined, .after = undefined, .draws = .{ .from = self.base.count, .to = undefined } };
+        switch (action.slot) {
+            .party => |i| {
+                const choice = a.choices[i];
+                if (choice != .attack) return error.WrongS2CommandFrame;
+                const ref = choice.attack;
+                const f = form.ActionFrame{ .attempt = self, .random_owner = draws, .generation = a.generation, .issue = @as(u64, a.count) + 1, .actor = .{ .compact = i, .cid = a.people[i].cid } };
+                var pending: ?form.AttackCommand = .{ .frame = f, .command = 0, .raw_target = a.n + ref.compact, .target = ref };
+                try a.party_turns[i].turn.begin();
+                const hit = try a.b.resolvePlayerAttack(&pending, f, a.people[0..a.n], a.enemies[0..a.m], draws);
+                const enemy = &a.enemies[ref.compact];
+                r.issuer = i;
+                r.target = a.n + ref.compact;
+                r.affected = r.target;
+                enemy.times_targeted = hit.targeted_after;
+                switch (hit.contact) {
+                    .evaded => {},
+                    .hit => |h| {
+                        r.kind = if (h.critical) .critical else .hit;
+                        r.amount = h.damage;
+                        enemy.hp = h.remaining_hp;
+                        enemy.status = h.status_after;
+                        a.enemy_turns[ref.compact].status = enemy.status;
+                        if (h.set_stagger_turns) |n| a.stagger[ref.compact] = n;
+                        if (hit.defeat) |k| {
+                            if (k.local_enemy_id != ref.local_id or k.killer != i or enemy.hp != 0) return error.StaleS2EnemyActor;
+                            a.enemy_turns[ref.compact].turn.stopped = true;
+                            r.defeat = .{ .enemy = ref, .killer = k.killer };
+                        }
+                    },
+                    .enemy_counter => |d| {
+                        r.kind = .counter;
+                        r.affected = i;
+                        r.amount = d;
+                        try a.partyDamage(i, d, hit.counter_hp.?);
+                    },
+                }
+            },
+            .enemy => |i| {
+                const e = &a.enemies[i];
+                try a.enemy_turns[i].turn.begin();
+                const hit = try a.b.measureEnemyAction(.{ .ref = e.ref, .hp = e.hp, .status = e.status, .effective_luck = a.luck[i], .slot_zero_uses = a.uses[i] }, a.people[0..a.n], &a.targets, draws);
+                r.issuer = a.n + i;
+                r.target = hit.target;
+                r.affected = r.target;
+                switch (hit.contact) {
+                    .miss => {},
+                    .hit => |h| {
+                        r.kind = if (h.critical) .critical else .hit;
+                        r.amount = h.damage;
+                        try a.partyDamage(hit.target, h.damage, hit.hp_branch.?);
+                    },
+                    .counter_required => {
+                        // Native frame owner remains this enemy. Do not guess
+                        // counter damage/FF credit or commit a partial miss.
+                        return error.UnboundS2PartyCounter;
+                    },
+                }
+            },
+        }
+        r.before = self.vitals(r.affected);
+        r.after = a.vitals(r.affected);
+        a.realign();
+        a.base = try Stream.read(draws);
+        r.draws.to = a.base.count;
+        a.list[a.count] = r;
+        a.count += 1;
+        self.* = a;
+        return r;
+    }
+
+    fn partyDamage(a: *Actions, i: u8, damage: u16, branch: strike.PartyHpBranch) !void {
+        const m = &a.people[i];
+        var status = m.defender.actor.status;
+        switch (branch) {
+            .held_revival => return error.UnboundS2HeldRevival,
+            .knockout => {
+                // FST 411B0/41298 sets 25 and stops the actor; it is NOT
+                // an entry in the enemy KO array. The next selection must
+                // first run the unbound 3D3D4 party observer (FCE8).
+                m.hp = 0;
+                status = knocked_out;
+                a.party_turns[i].turn.stopped = true;
+                a.party_turns[i].round_flags |= 0x40;
+                a.phase = .require_knockout_observer;
+            },
+            .surviving => |h| {
+                if (status & ~@as(u32, 0x08000000) != 0 or !std.mem.allEqual(u8, &m.defender.actor.runes, 0)) return error.UnboundS2PartyAftermath;
+                // Plain FST 4CF9C adds base + damage*scale/maxHP even
+                // when guarded down to zero. Status-11 promotion has a
+                // separate effect/timer owner and cannot be approximated.
+                const rates = a.rates[i] orelse return error.MissingS2HitMeterRates;
+                const meter = @as(u32, a.meters[i]) + rates.base + @as(u32, damage) * rates.scale / m.max_hp;
+                if (meter >= 100) return error.UnboundS2PartyAftermath;
+                a.meters[i] = @intCast(meter);
+                if (h.low_hp) status |= 0x01000000;
+                m.hp = h.hp;
+            },
+        }
+        m.defender.actor.status = status;
+        a.party_turns[i].status = status;
+    }
+
+    /// FST 40EA4: only a dead occupied front swaps with a live rear in the
+    /// same column. No compact IDs, source slots or action records move.
+    fn realign(a: *Actions) void {
+        if (a.flags & 0x02000000 == 0) for (a.enemies[0..a.m]) |*f| {
+            if (f.hp != 0 or f.position > 3) continue;
+            for (a.enemies[0..a.m]) |*rear| if (rear.hp != 0 and rear.position == f.position + 3) {
+                std.mem.swap(u8, &rear.position, &f.position);
+                break;
+            };
+        };
+        for (a.people[0..a.n]) |*f| {
+            if (f.hp != 0 or f.defender.actor.formation_slot > 3) continue;
+            for (a.people[0..a.n]) |*rear| if (rear.hp != 0 and rear.defender.actor.formation_slot == f.defender.actor.formation_slot + 3) {
+                std.mem.swap(u8, &rear.defender.actor.formation_slot, &f.defender.actor.formation_slot);
+                break;
+            };
+        }
+        for (a.enemies[0..a.m]) |e| if (e.hp != 0) return;
+        // No further ordinary target. Original post-list result, pending
+        // presentation/KO callbacks and settlement remain separate owners.
+        a.phase = .no_living_enemies;
+    }
+};

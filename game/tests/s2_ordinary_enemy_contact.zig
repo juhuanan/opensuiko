@@ -18,7 +18,7 @@ fn dir(a: A, key: []const u8) !std.Io.Dir {
 }
 
 fn original(a: A, d: std.Io.Dir, name: []const u8, digest: []const u8) ![]const u8 {
-    const s = try d.readFileAlloc(io, name, a, .limited(64 * 1024));
+    const s = try d.readFileAlloc(io, name, a, .limited(256 * 1024));
     var hash: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(s, &hash, .{});
     if (!std.mem.eql(u8, digest, &std.fmt.bytesToHex(hash, .lower))) return error.UnexpectedOriginalActorSource;
@@ -321,4 +321,175 @@ test "native ordinary player Attack: genuine formation, ordered credit and immed
     try std.testing.expectEqual(@as(usize, 3), vi.cursor.cursor);
     // No fake live battle start, field HP change or outcome settlement.
     try std.testing.expectEqual([2]u16{ 24, 20 }, [2]u16{ people[0].hp, people[1].hp });
+}
+
+const acts = forms.actions;
+
+fn prepareList(list: *acts.Actions, sample: *FightSample, choices: [2]?u8, people: [2]forms.PartyTarget, all: []const u8, fst: []const u8, omit_rates: bool) !void {
+    var p: [2]acts.Input = undefined;
+    // Verified normal FST actor-type lookup: BOOT KOTEI tag high nibble;
+    // FST's original signed lui/addiu at 4D000 points to its six rate rows.
+    const hi = std.mem.readInt(u32, fst[0x22000..][0..4], .little);
+    const lo = std.mem.readInt(u32, fst[0x22004..][0..4], .little);
+    if (hi >> 16 != 0x3c03 or lo >> 16 != 0x2463) return error.WrongBattleProgram;
+    const table: usize = @intCast((@as(i64, hi & 65535) << 16) + @as(i16, @bitCast(@as(u16, @truncate(lo)))) - 0x8002b000);
+    for (&p, people, choices) |*input, person, choice| {
+        const role = all[0x100 + @as(usize, person.cid) * 18 + 17] >> 4;
+        if (role >= 6) return error.WrongBattleProgram;
+        input.* = .{ .member = person, .chosen = if (choice) |j| .{ .attack = sample.live[j].ref } else .defend, .round_flags = 0, .rates = if (omit_rates) null else .{ .cid = person.cid, .base = fst[table + 12 + role], .scale = fst[table + 18 + role] } };
+    }
+    var active: [6]forms.ActiveEnemy = undefined;
+    const b = sample.bound;
+    const first = sample.live[0].ref;
+    const v = try b.encounter.at(first.ordinal);
+    for (active[0..sample.count], sample.live[0..sample.count]) |*dst, e| {
+        const profile = b.area.enemies[v.slots[e.ref.physical].?.profile];
+        // FST 3A69C initializes this already-certified unlimited slot to 80.
+        dst.* = .{ .ref = e.ref, .hp = e.hp, .status = e.status, .effective_luck = profile.stats[6], .slot_zero_uses = 0x80 };
+    }
+    try list.start(19, b, .{ .ordinal = first.ordinal, .descriptor = first.descriptor, .formation = @as(?u32, first.formation) }, &p, active[0..sample.count], .{ .special_round = false, .prioritize_party = false }, &sample.cursor);
+}
+
+test "one ordinary numbered action list owns current HP, physical KOs and working status across unlike original formations" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var package = try dir(a, "SUIKODEN_TEST_S2_FIELD_FORMATIONS");
+    defer package.close(io);
+    var actors = try dir(a, "SUIKODEN_TEST_S2_ORIGINAL_ACTOR_BANKS");
+    defer actors.close(io);
+    var programs = try dir(a, "SUIKODEN_TEST_S2_BATTLE_PROGRAMS");
+    defer programs.close(io);
+    var parsed = try battle.load(std.testing.allocator, try package.readFileAlloc(io, "battle/trial.zon", a, .limited(16 * 1024 * 1024)));
+    defer parsed.deinit();
+    const catalog = parsed.value.s2_ordinary_formations orelse return error.MissingOriginalEncounter;
+    const s = try Sources.read(a, actors);
+    const powers = try original(a, actors, "TABLE.BIN", "b6ad6f3e54b267a7702ece599e034396c9d51666bdca2d2393c0de75076d4d15");
+    const fst = try original(a, programs, "BP0_FST.BIN", "fa0153a38ccaec547a78e312a290b7259bb849d3cc7b95d65b2ee601407fe5a2");
+    const people = [2]forms.PartyTarget{ try armedHuman(&s, powers, 1, 1), try armedHuman(&s, powers, 80, 2) };
+
+    // No assumed enemy sequence: actual speeds reroll all pending foes,
+    // even the speed-6 rear. Stable party tie means Riou first, then Jowy.
+    var camp = try FightSample.init(catalog, 0, 0, 2, 1);
+    var list: acts.Actions = .{};
+    try prepareList(&list, &camp, .{ 2, 1 }, people, s.all, fst, false);
+    const first = try list.ticket();
+    var cloned_list = list;
+    try std.testing.expectError(error.StaleS2ActionFrame, cloned_list.step(first, &camp.cursor));
+    var other_stream = camp.cursor;
+    try std.testing.expectError(error.StaleS2ActionFrame, list.step(first, &other_stream));
+    const initial = camp.cursor;
+    _ = try camp.cursor.next();
+    try std.testing.expectError(error.StaleS2ActionFrame, list.step(first, &camp.cursor));
+    camp.cursor = initial;
+    const k = (try list.step(first, &camp.cursor)).?;
+    try std.testing.expect(std.meta.eql(k.origin, first));
+    try std.testing.expect(k.issuer == 0 and k.target == 4 and k.affected == 4 and k.kind == .hit and k.amount == 19 and
+        k.before.hp == 15 and k.after.hp == 0 and k.after.status == 0x800000 and k.defeat.?.enemy.physical == 2 and
+        k.defeat.?.enemy.local_id == 1 and k.defeat.?.killer == 0 and k.draws.from == 1 and k.draws.to == 8);
+    try std.testing.expect(list.enemy_turns[2].turn.stopped and list.enemy_turns[2].turn.used == 0 and list.enemies[2].times_targeted == 1);
+    try std.testing.expectError(error.StaleS2ActionFrame, list.step(first, &camp.cursor));
+    try std.testing.expect(list.records().len == 1 and camp.cursor.bios_state == 0x9cfbae39);
+    const j = (try list.step(try list.ticket(), &camp.cursor)).?;
+    try std.testing.expect(j.issuer == 1 and j.target == 3 and j.amount == 15 and j.defeat.?.enemy.physical == 1 and j.defeat.?.enemy.local_id == 2 and j.defeat.?.killer == 1 and
+        j.draws.from == 8 and j.draws.to == 14 and camp.cursor.bios_state == 0xaf1cf0fb);
+    // The dead front and live rear trade *position* only. Neither receives
+    // a second KO, and the eventual rear command still belongs to raw ID5.
+    try std.testing.expect(list.enemies[1].position == 5 and list.enemies[3].position == 2 and list.enemies[3].ref.physical == 4 and list.enemies[3].ref.profile == 0x40154);
+    const e = (try list.step(try list.ticket(), &camp.cursor)).?;
+    try std.testing.expect(e.issuer == 2 and e.target == 0 and e.affected == 0 and e.kind == .hit and e.amount == 3 and e.after.hp == 21 and
+        list.people[0].hp == 21 and list.meters[0] == 16 and e.draws.from == 14 and e.draws.to == 22 and camp.cursor.bios_state == 0x93728473);
+    const rear = (try list.step(try list.ticket(), &camp.cursor)).?;
+    try std.testing.expect(rear.issuer == 5 and rear.target == 1 and rear.kind == .miss and rear.before.hp == 20 and rear.after.hp == 20 and rear.defeat == null and
+        list.targets.times_targeted[0] == 1 and list.targets.times_targeted[1] == 1 and rear.draws.to == 27 and camp.cursor.bios_state == 0x42877e5c);
+    try std.testing.expect((try list.step(try list.ticket(), &camp.cursor)) == null);
+    try std.testing.expect(list.phase == .list_exhausted and list.records().len == 4 and list.enemies[0].hp == 15 and list.enemies[3].hp == 50 and camp.cursor.cursor == 27);
+    try std.testing.expectError(error.S2ActionListHeld, list.step(first, &camp.cursor));
+
+    // An actual current port gear projection may differ from BOOT. Remove
+    // Riou's helm and both held armor pieces in an in-memory actor-row copy;
+    // resolve the current stats again from the real armor/weapon catalogs.
+    var changed_src = s;
+    const live_rows = try a.dupe(u8, s.all);
+    live_rows[0x77a + 36 + 24] = 0;
+    @memset(live_rows[0x77a + 36 + 29 ..][0..4], 0);
+    changed_src.all = live_rows;
+    const changed = [2]forms.PartyTarget{ try armedHuman(&changed_src, powers, 1, 1), people[1] };
+    try std.testing.expect(changed[0].defender.defense == 14 and people[0].defender.defense == 20);
+    var equipped = try FightSample.init(catalog, 0, 0, 2, 1);
+    var eq: acts.Actions = .{};
+    try prepareList(&eq, &equipped, .{ 2, 1 }, changed, s.all, fst, false);
+    for (0..2) |_| _ = try eq.step(try eq.ticket(), &equipped.cursor);
+    const changed_hit = (try eq.step(try eq.ticket(), &equipped.cursor)).?;
+    try std.testing.expect(changed_hit.target == 0 and changed_hit.amount == 4 and e.amount == 3 and
+        changed_hit.after.hp == changed[0].hp - changed_hit.amount);
+    var unknown = people;
+    unknown[0].defender.actor.armor[2] = 87;
+    var unstarted: acts.Actions = .{};
+    try std.testing.expectError(error.UnboundS2RoundEquipment, prepareList(&unstarted, &equipped, .{ 2, 1 }, unknown, s.all, fst, false));
+    try std.testing.expect(unstarted.anchor == null);
+
+    // The second already-issued command cannot hit the same dead compact
+    // or silently substitute its identical-profile sibling. Native 41D74
+    // retargeting must run first; this owner neither spends its rolls nor
+    // rewrites an existing ordered KO when that branch is missing.
+    var repeated = try FightSample.init(catalog, 0, 0, 2, 1);
+    var retarget: acts.Actions = .{};
+    try prepareList(&retarget, &repeated, .{ 2, 2 }, people, s.all, fst, false);
+    _ = try retarget.step(try retarget.ticket(), &repeated.cursor);
+    const unchanged = repeated.cursor;
+    try std.testing.expectError(error.RequiresS2Retarget, retarget.step(try retarget.ticket(), &repeated.cursor));
+    try std.testing.expectEqualDeep(unchanged, repeated.cursor);
+    try std.testing.expect(retarget.records().len == 1 and retarget.enemies[0].hp == 15 and retarget.party_turns[1].turn.used == 0);
+
+    // Two different defeated compact slots with the SAME original ID and
+    // profile are not deduplicated by name, local ID or source record.
+    var equal = try FightSample.init(catalog, 0, 0, 2, 1);
+    var twins: acts.Actions = .{};
+    try prepareList(&twins, &equal, .{ 2, 0 }, people, s.all, fst, false);
+    _ = try twins.step(try twins.ticket(), &equal.cursor);
+    _ = try twins.step(try twins.ticket(), &equal.cursor);
+    const ks = twins.records();
+    try std.testing.expect(ks[0].defeat.?.enemy.profile == ks[1].defeat.?.enemy.profile and ks[0].defeat.?.enemy.local_id == 1 and ks[1].defeat.?.enemy.local_id == 1 and
+        ks[0].defeat.?.enemy.compact == 2 and ks[1].defeat.?.enemy.compact == 0 and ks[0].defeat.?.killer == 0 and ks[1].defeat.?.killer == 1);
+
+    // Either real foreign formation wins the speed check; an actual hit
+    // stops its *human* target, not an enemy slot or a victory. This is the
+    // original BOOT pair used as a stress input, not the VC/VI story party.
+    for ([_]struct { r: u8, area: u8, src: u32, raw: u8, who: u8, damage: u16, end: usize, word: u32 }{
+        .{ .r = 2, .area = 1, .src = 0x37f44, .raw = 2, .who = 0, .damage = 56, .end = 9, .word = 0xaf5aad71 },
+        .{ .r = 8, .area = 2, .src = 0x21c40, .raw = 5, .who = 1, .damage = 296, .end = 12, .word = 0x69acc4c4 },
+    }) |case| {
+        var other = try FightSample.init(catalog, case.r, case.area, 1, 0);
+        var q: acts.Actions = .{};
+        try prepareList(&q, &other, .{ 0, 0 }, people, s.all, fst, false);
+        const actual = (try q.step(try q.ticket(), &other.cursor)).?;
+        try std.testing.expect(q.enemies[actual.issuer - 2].ref.formation == case.src and actual.issuer == case.raw and actual.target == case.who and
+            actual.amount == case.damage and actual.draws.to == case.end and other.cursor.bios_state == case.word);
+        try std.testing.expect(actual.before.hp == people[case.who].hp and actual.after.hp == 0 and actual.after.status == 0x800000 and actual.defeat == null and
+            q.party_turns[case.who].turn.stopped and q.party_turns[case.who].round_flags & 0x40 != 0 and q.phase == .require_knockout_observer);
+        try std.testing.expectError(error.S2ActionListHeld, q.ticket());
+    }
+    try std.testing.expectEqual([2]u16{ 24, 20 }, [2]u16{ people[0].hp, people[1].hp });
+
+    // Atomic even when the late meter write has to hold: both earlier kills
+    // remain, but no new initiative, hit, targeting, HP, or record commits.
+    var missing = try FightSample.init(catalog, 0, 0, 2, 1);
+    var held: acts.Actions = .{};
+    try prepareList(&held, &missing, .{ 2, 1 }, people, s.all, fst, true);
+    _ = try held.step(try held.ticket(), &missing.cursor);
+    _ = try held.step(try held.ticket(), &missing.cursor);
+    const retry = try held.ticket();
+    for (0..2) |_| try std.testing.expectError(error.MissingS2HitMeterRates, held.step(retry, &missing.cursor));
+    try std.testing.expect(held.records().len == 2 and held.people[0].hp == 24 and held.targets.times_targeted[0] == 0 and
+        !held.enemy_turns[0].turn.stopped and held.enemy_turns[0].turn.used == 0 and missing.cursor.cursor == 14 and missing.cursor.bios_state == 0xaf1cf0fb);
+    // A natural missed enemy swing calls for a party counter. Not a generic
+    // miss, not an implicit FF KO: the incomplete reverse writer holds it.
+    var responding = try FightSample.init(catalog, 0, 0, 2, 77);
+    var guards: acts.Actions = .{};
+    try prepareList(&guards, &responding, .{ null, null }, people, s.all, fst, false);
+    const untouched = responding.cursor;
+    try std.testing.expectError(error.UnboundS2PartyCounter, guards.step(try guards.ticket(), &responding.cursor));
+    try std.testing.expectEqualDeep(untouched, responding.cursor);
+    try std.testing.expect(guards.records().len == 0 and guards.people[0].hp == 24 and guards.people[0].defender.actor.status == 0x08000000);
 }
