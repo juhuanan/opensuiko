@@ -22,6 +22,8 @@ const field = @import("field");
 const validation = @import("validation");
 const zon_load = @import("zon_load");
 pub const program = @import("s2_program_args");
+const names = @import("s2_actor_names");
+const NameRoster = @import("s2_roster").Packet;
 const motion = @import("s2_scripted_motion.zig");
 const life = @import("s2_actor_effect_lifecycle.zig");
 const pose = @import("s2_actor_effect_pose.zig");
@@ -54,6 +56,7 @@ pub const AreaEntry = struct {
     default_x: u16 = 0,
     default_y: u16 = 0,
     bgm_id: u16 = 0,
+    party_faces: ?program.party_faces.Area = null,
 };
 
 pub const ActorInit = struct {
@@ -89,11 +92,14 @@ pub const RoomEvents = struct {
     dialogues: []const []const u8 = &.{},
     dialogue_banks: []const []const []const u8 = &.{},
     actor_ground: ?paths.Ground = null,
+    /// Original logical field row +2. Zero is the encounter early-out only.
+    encounter_gate: ?u16 = null,
     actors: []const ActorInit,
     events: []const EventEntry,
 };
 
 pub const Packet = struct {
+    pub const faces = program.party_faces;
     schema: []const u8,
     areas: []const AreaEntry = &.{},
     rooms: []const RoomEvents,
@@ -110,6 +116,13 @@ pub const Packet = struct {
     pub fn validate(self: Packet) !void {
         if (!std.mem.eql(u8, self.schema, schema_id)) return error.UnsupportedS2EventsSchema;
         if (self.rooms.len == 0 or self.rooms.len > 2048) return error.InvalidS2Events;
+        for (self.areas, 0..) |origin, i| if (origin.party_faces) |f| {
+            try f.validate(origin.region, origin.area, origin.area_id);
+            for (self.areas, 0..) |other, j| {
+                if (i != j and ((origin.region == other.region and origin.area == other.area) or
+                    std.mem.eql(u8, origin.area_id, other.area_id))) return error.InvalidS2PartyFaceArea;
+            }
+        };
         if (self.effect_art != null and (self.actor_effects == null or self.actor_effects.?.len == 0)) return error.S2ActorEffectMismatch;
         if (self.actor_effects) |rows| {
             if (self.actor_paths == null or (rows.len != 0 and self.effect_art == null)) return error.S2ActorEffectMismatch;
@@ -139,6 +152,30 @@ pub const Packet = struct {
             if (std.mem.eql(u8, room.room_id, room_id)) return room;
         }
         return null;
+    }
+
+    pub fn facesFor(self: *const Packet, room: *const RoomEvents) ?*const program.party_faces.Table {
+        if (self.findRoom(room.room_id) != room) return null;
+        for (self.areas) |*a| if (a.region == room.region and a.area == room.area and
+            std.mem.eql(u8, a.area_id, room.area_id))
+        {
+            const evidence = if (a.party_faces) |*f| f else return null;
+            return &evidence.table;
+        };
+        return null;
+    }
+
+    /// Must bind against the package's already-authenticated route graph,
+    /// not a second copy of the values echoed by this event packet.
+    pub fn validateFaceSources(self: *const Packet, overlays: anytype) !void {
+        for (self.areas) |a| if (a.party_faces) |evidence| {
+            var matched = false;
+            for (overlays) |source| if (source.region == a.region and source.area == a.area) {
+                if (matched or !evidence.matchesSource(source)) return error.S2PartyFaceSourceMismatch;
+                matched = true;
+            };
+            if (!matched) return error.S2PartyFaceSourceMismatch;
+        };
     }
 
     pub fn findSceneTarget(self: *const Packet, region: u8, area: u8, scene_index: u8, hx_px: i32) ?*const RoomEvents {
@@ -310,6 +347,18 @@ pub const StagePort = struct {
     drive: *const fn (*anyopaque, *const State, u8, usize, [3]u8, ?StageToken) StageStep,
     ready: *const fn (*anyopaque, *const State) bool,
     invalidate: *const fn (*anyopaque, *const State) void,
+    /// Optional immutable read identity from the actual selected normal
+    /// stage. Older/unqualified providers do not get a cross-frame carry.
+    scratch: ?*const fn (*anyopaque, *const State, *const program.calls.Call) ?ScratchStage = null,
+};
+pub const ScratchStage = struct { owner: *const anyopaque, visit: u64, read: u64, revision: u64 };
+const Scratch = struct {
+    vm: *const State,
+    stage: ScratchStage,
+    fiber: u8,
+    writer: *const program.Write,
+    call: *const program.calls.Call,
+    phase: enum { written, sealed, next_frame, at_call },
 };
 /// Pixel origin in the native 320x240 field view. The shared renderer owns
 /// its larger portable viewport; it never acknowledges a source instruction.
@@ -770,12 +819,23 @@ pub const State = struct {
     reserved_single: bool = false,
     actor_hold: ?anyerror = null,
     camera: Camera = .{},
+    // Transient proof of the original eight physical +9465 slots, guests
+    // included. Only qualified New Game seeds it; shared roster padding,
+    // room actor projection and Checkpoint do not establish those bytes.
+    party_origin_slots: ?[8]u8 = null,
+    // The Bundle-owned dictionary survives restores; observed current values
+    // do not. Never use a retail default in place of a missing saved name.
+    name_table: ?*const NameRoster = null,
+    current_names: names.Current = .{},
+    // Per-field VM byte +9, NOT manager+9 used by A1F staging.
+    face_override: ?u8 = null,
     character_status: ?CharacterStatus = null,
     // Keep unbound effects pending rather than continuing with fabricated state.
     // A port observation of native shared scratch, never original card data.
     // Other routines may use +12CA, so an unobserved owner invalidates
     // knowledge (null), not physical memory (zero). No module is invoked.
     program_args: program.Bank = program.unknown,
+    party_args: ?Scratch = null,
     program_hold: ?enum { unbound_write, unbound_callback } = null,
     program_caller: ?u8 = null,
     party_hold: ?PartyHold = null,
@@ -801,6 +861,29 @@ pub const State = struct {
 
     pub fn init(packet: *const Packet) State {
         return .{ .packet = packet };
+    }
+
+    pub fn bindColdNames(self: *State, claim: names.Claim, roster: *const NameRoster, choice: ?[]const u8) !void {
+        if (self.room_visit != 0 or self.current_room != null or self.name_table != null)
+            return error.StaleS2ColdActorNames;
+        try claim.bind(roster);
+        self.name_table = roster;
+        self.current_names = names.Current.init(choice);
+    }
+    pub fn currentName(self: *const State, cid: u16) ?names.Sample {
+        return self.current_names.lookup(self.name_table orelse return null, cid);
+    }
+    pub fn currentFaceSource(self: *const State, cid: u16) program.party_faces.Resolution {
+        const room = self.current_room orelse return .unknown;
+        const table = self.packet.facesFor(room) orelse return .unknown;
+        // The actual resident PLAY pointers are not the saved party slots.
+        return program.party_faces.resolve(self.face_override, table.*, null, cid);
+    }
+
+    pub fn invalidatePartyOrigin(self: *State) void {
+        self.party_origin_slots = null;
+        self.current_names.invalidate();
+        self.face_override = null;
     }
 
     /// The original site of this still-held fiber, never a chosen module,
@@ -854,6 +937,10 @@ pub const State = struct {
         if (self.packet.actor_paths != null) if (input.actor_port) |p| if (p.current(self.current_room.?) != null) {
             // 800956D0..9572C clears attachment+4C; after initializing the
             // reserved slots, 8009300C..18 enables the canonical field hero.
+            // 80092D64 initializes the new VM's portrait override, before
+            // room-init fibers. The current area is independently bound.
+            if (self.name_table != null and self.packet.facesFor(self.current_room.?) != null)
+                self.face_override = 0xff;
             if (self.effectMaterial() != null) self.effect_hero_visible = true;
             self.hero_speed = 4;
             self.reserved_single = true;
@@ -863,8 +950,17 @@ pub const State = struct {
     }
 
     fn bindRoom(self: *State, room_id: []const u8) void {
+        const destination = self.packet.findRoom(room_id);
+        if (destination) |dest| {
+            if (dest.region >= 11) self.invalidatePartyOrigin();
+            if (self.current_room) |prior| {
+                if (prior.region != dest.region or prior.area != dest.area) self.invalidatePartyOrigin();
+            }
+        } else self.invalidatePartyOrigin();
         self.room_visit +%= 1;
+        self.face_override = null;
         self.camera = .{};
+        self.party_args = null;
         self.program_args = program.unknown; // change of scope, not a native zero fill
         self.program_hold = null;
         self.program_caller = null;
@@ -886,7 +982,7 @@ pub const State = struct {
         self.pending_service = null;
         self.fibers = @splat(.{});
         self.actors = @splat(.{});
-        self.current_room = self.packet.findRoom(room_id);
+        self.current_room = destination;
         const room = self.current_room orelse return;
         for (room.actors) |init_actor| {
             if (init_actor.slot >= max_actors) continue;
@@ -911,7 +1007,7 @@ pub const State = struct {
         // No part of +12CA is in the native card payload [80AE,9FFE).
         // Refuse a snapshot that would silently discard an observed prefix.
         if (self.camera.mode == .manual or self.camera.override or self.camera.unbound_writer) return error.GameBusy;
-        if (self.unsaved_stage or self.program_hold != null or !std.meta.eql(self.program_args, program.unknown)) return error.GameBusy;
+        if (self.unsaved_stage or self.program_hold != null or self.party_args != null or !std.meta.eql(self.program_args, program.unknown)) return error.GameBusy;
         if (self.current_room != self.packet.findRoom(room_id)) return error.InvalidSave;
         if (self.hasActiveModal() or self.pending_warp != null or self.pending_bgm != null or
             self.pending_battle != null or self.pending_service != null) return error.GameBusy;
@@ -928,7 +1024,9 @@ pub const State = struct {
         try saved.validate(self.packet, room_id);
         const packet = self.packet;
         const previous_visit = self.room_visit;
-        self.* = .{ .packet = packet, .room_visit = previous_visit, .effect_issue = self.effect_issue, .effect_asset = self.effect_asset, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
+        self.* = .{ .packet = packet, .name_table = self.name_table, .room_visit = previous_visit, .effect_issue = self.effect_issue, .effect_asset = self.effect_asset, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
+        // The full State reset above also intentionally drops the live-only
+        // physical occupancy witness even when restoring into the same room.
         self.bindRoom(room_id); // invalidate earlier diagnostic leases; do not run room-entry events
         self.effect_hero_visible = if (self.effectMaterial() != null) saved.effect_hero_visible else null;
         self.hero_speed = saved.hero_speed;
@@ -944,6 +1042,84 @@ pub const State = struct {
         };
     }
 
+    /// Retain no values here: the single shared bank is the only authority.
+    /// The first four bytes are known across at most one qualified ordinary
+    /// field frame, otherwise ordinary per-frame expiry is unchanged.
+    pub fn expirePartyArgs(self: *State) void {
+        if (self.party_args != null) self.program_args = program.unknown;
+        self.party_args = null;
+    }
+    fn plainPartyFrame(self: *const State) bool {
+        const room = self.current_room orelse return false;
+        // 80093B14's scene+2 zero bypasses the encounter/stat owner.
+        if (room.encounter_gate != @as(?u16, 0) or self.active_choice != null or self.active_dialogue != null or
+            self.pending_service != null or self.pending_warp != null or self.pending_battle != null or
+            self.pending_party_change != null or self.actor_hold != null or self.party_hold != null or self.camera.unbound_writer) return false;
+        for (self.effects) |fx| if (fx.handle != null) return false;
+        return true;
+    }
+    fn partyArgSource(self: *const State, fi: u8, writer: *const program.Write, input: TickInput) ?Scratch {
+        const stage = input.stage orelse return null;
+        const take = stage.scratch orelse return null;
+        const room = self.current_room orelse return null;
+        const reg = if (self.packet.program_calls) |*v| v else return null;
+        if (reg.party_in == null or !self.portable_stages or !self.plainPartyFrame() or writer.encoding != .bytes or writer.values_hex.len != 8 or
+            self.fibers[fi].native_child != null or self.fibers[fi].event_index != writer.event) return null;
+        const call = reg.at(room.room_id, writer.event, @intCast(writer.after())) orelse return null;
+        if (call.mode != 0 or !call.matches(self.fibers[fi].script_hex)) return null;
+        const stamp = take(stage.owner, self, call) orelse return null;
+        return .{ .vm = self, .fiber = fi, .writer = writer, .call = call, .stage = stamp, .phase = .written };
+    }
+    fn stillAdjacent(self: *const State, s: Scratch) bool {
+        if (s.vm != self or self.room_visit != s.stage.visit or !self.plainPartyFrame()) return false;
+        const f = &self.fibers[s.fiber];
+        return f.active and f.native_child == null and f.event_index == s.writer.event and f.pc == s.writer.after() and
+            f.pc == s.call.pc and s.call.matches(f.script_hex);
+    }
+    /// Called only after the actual ordinary Journey field step returns; a
+    /// VM tick alone or a modal/update on a different host cannot issue it.
+    pub fn finishPartyArgFrame(self: *State, visit: u64) void {
+        if (self.party_args) |*s| {
+            if (s.phase == .at_call) return;
+            if (s.phase != .written or self.room_visit != visit or !self.stillAdjacent(s.*)) {
+                self.expirePartyArgs();
+                return;
+            }
+            s.phase = .sealed;
+        }
+    }
+    pub fn partyArgsOwned(self: *const State, call: *const program.calls.Call, stage: ScratchStage, fi: u8) bool {
+        const s = self.party_args orelse return false;
+        return s.phase == .at_call and s.call == call and s.fiber == fi and self.stillAdjacent(s) and std.meta.eql(s.stage, stage);
+    }
+    fn nextPartyArgFrame(self: *State, input: TickInput) bool {
+        const s = if (self.party_args) |*v| v else return false;
+        const stage = input.stage orelse return false;
+        const take = stage.scratch orelse return false;
+        const stamp = take(stage.owner, self, s.call) orelse return false;
+        if (s.phase != .sealed or !self.stillAdjacent(s.*) or !std.meta.eql(stamp, s.stage)) return false;
+        s.phase = .next_frame;
+        return true;
+    }
+    /// Limit intervening actor operations to a currently bound ordinary
+    /// grounded wait/speed/cardinal path. Its failure revokes the carry.
+    fn quietPartyPath(self: *const State, room: *const RoomEvents, fi: u8, pc: usize, input: TickInput) bool {
+        if (self.party_args == null or self.packet.actor_paths == null or input.actor_port == null or
+            input.actor_port.?.current(room) == null) return false;
+        const f = &self.fibers[fi];
+        if (f.native_child != null or f.child_of != null or f.actor_hold != null) return false;
+        const site = paths.lookup(self.packet.actor_paths.?, room.room_id, f.event_index, pc) orelse return false;
+        if (site.body != .path or !site.matches(f.script_hex, room.room_id, f.event_index, pc)) return false;
+        const target = site.slot orelse return false;
+        if (target < 8 or target >= self.actors.len or self.actors[target].kind != 1) return false;
+        const path = site.body.path;
+        for (0..path.count()) |j| {
+            const step = path.step(j) orelse return false;
+            if (step.command > 5 or !step.hosted(target)) return false;
+        }
+        return true;
+    }
+
     pub fn tick(self: *State, input: TickInput) void {
         if (self.current_room == null or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null) return;
 
@@ -956,7 +1132,10 @@ pub const State = struct {
         // A new host frame may have run a native stat/UI owner. This is
         // evidence expiry, not an assertion that RAM was cleared. Adjacent
         // instructions in the same dispatch still share the exact prefix.
-        self.program_args = program.unknown;
+        if (!self.nextPartyArgFrame(input)) {
+            self.expirePartyArgs();
+            self.program_args = program.unknown;
+        }
 
         // 1. Handle active VM choice menu navigation & confirmation (`op 0x28`).
         if (self.active_choice) |*choice| {
@@ -1025,6 +1204,7 @@ pub const State = struct {
     }
 
     pub fn finishPartyRemoval(self: *State, before: [8]u8, after: [8]u8) void {
+        self.invalidatePartyOrigin();
         std.debug.assert(std.mem.eql(u8, &self.pending_party_change.?.before, &before));
         if (self.character_status) |*status| status.reconcile(before, after);
         self.pending_party_change = null;
@@ -1040,7 +1220,7 @@ pub const State = struct {
         return s;
     }
 
-    fn evalPredicate(self: *const State, room: *const RoomEvents, pred: []const u8, input: TickInput, out_talker: *u8) bool {
+    fn evalPredicate(self: *State, room: *const RoomEvents, pred: []const u8, input: TickInput, out_talker: *u8) bool {
         out_talker.* = 0xFF;
         const psx_hx: i32 = @divFloor(input.hero_x + room.crop_x, 8);
         const psx_hy: i32 = @divFloor(input.hero_y, 8);
@@ -1050,6 +1230,12 @@ pub const State = struct {
         while (pos < pred.len) {
             const op = pred[pos];
             if (op == 0xFF) return true;
+            if (self.party_args != null) switch (op) {
+                // Only the tested coordinate/facing and plain field bits.
+                0...4, 6, 7, 9 => {},
+                5 => if (input.action) self.expirePartyArgs(),
+                else => self.expirePartyArgs(),
+            };
             const n_args = predicateOperandLen(op);
             if (pos + 1 + n_args > pred.len) return false;
             const args = pred[pos + 1 .. pos + 1 + n_args];
@@ -1710,9 +1896,26 @@ pub const State = struct {
         var f = &self.fibers[fiber_idx];
         const opcode_pc = f.pc;
         const op = readByte(f) orelse return false;
+        switch (op) {
+            // These are physical-roster writers or leave the admitted
+            // ordinary field owner. A73 is different: VARIA stats only.
+            0x0d, 0x23, 0x2a, 0x3e, 0x53, 0x69, 0x71 => self.invalidatePartyOrigin(),
+            // 800A262C writes the *field VM* override. Its later indexed
+            // portrait branch isn't admitted; never borrow the old FF.
+            0x4e => self.face_override = null,
+            else => {},
+        }
         // These resident operations only touch field flags/fast mode/input
         // lock/wait. Other implemented or unknown paths may share scratch.
+        const quiet_path = op == 5 and self.quietPartyPath(room, fiber_idx, opcode_pc, input);
+        if (self.party_args) |s| {
+            const consumer = op == 0x46 and s.fiber == fiber_idx and s.call.event == f.event_index and s.call.pc == opcode_pc;
+            if (!consumer and !quiet_path) self.expirePartyArgs();
+        }
         switch (op) {
+            5 => if (!quiet_path) {
+                self.program_args = program.unknown;
+            },
             0x09, 0x0a, 0x24, 0x25, 0x2e, 0x2f, 0x35, 0x36, 0x39, 0x3a, 0x46, 0x49, 0x70, 0x86 => {},
             else => self.program_args = program.unknown,
         }
@@ -1730,6 +1933,7 @@ pub const State = struct {
                     f.pc = opcode_pc;
                     if (f.actor_hold != null) return false;
                     return self.scriptedActor(room, fiber_idx, input) catch |err| {
+                        self.expirePartyArgs();
                         f.actor_hold = err;
                         self.actor_hold = err; // diagnostic only; never a grant to another fiber
                         return false;
@@ -2208,6 +2412,7 @@ pub const State = struct {
                 if (row) |r| {
                     if (r.apply(&self.program_args, f.script_hex, room.room_id, f.event_index, opcode_pc)) |_| {
                         f.pc = r.after();
+                        self.party_args = self.partyArgSource(fiber_idx, r, input);
                         return true;
                     } else |_| {}
                 }
@@ -2230,6 +2435,16 @@ pub const State = struct {
                 f.stage_block = null;
                 self.program_hold = .unbound_callback;
                 self.program_caller = fiber_idx;
+                if (self.party_args) |*s| {
+                    if ((s.phase == .written or s.phase == .next_frame) and s.fiber == fiber_idx and self.stillAdjacent(s.*)) {
+                        s.phase = .at_call;
+                    } else self.expirePartyArgs();
+                }
+                // A request does not invoke the original overlay. Keep the
+                // witness only for an authentic pending site with the staged
+                // host; that host must still qualify the *resident worker*.
+                if (!self.portable_stages or input.stage == null or self.pendingProgram() == null)
+                    self.invalidatePartyOrigin();
                 return false;
             },
             0x7C => { // Area flag OR
@@ -2253,6 +2468,13 @@ pub const State = struct {
                 if (idx < self.recruit_flags.len) self.recruit_flags[idx] &= ~mask;
             },
             else => {
+                // 800A1128 and 800A1878 project/dispose scene actors;
+                // 800A7B50/800A809C place scene records, not save +9465.
+                // These dropped projections are not physical-roster facts.
+                switch (op) {
+                    0x21, 0x22, 0x40, 0x41 => {},
+                    else => self.invalidatePartyOrigin(),
+                }
                 // Unknown or area-specific auxiliary opcode: terminate this fiber cleanly
                 // rather than desyncing or stalling the frame loop.
                 f.active = false;
@@ -2725,4 +2947,99 @@ test "native parent can acknowledge prior departure while a later unsupported ch
     try t.expect(vm.fibers[0].pc == 9 and vm.fibers[0].actor_hold == null);
     vm.pumpFibers(0x80, input);
     try t.expect(vm.fibers[1].active and vm.fibers[1].pc == 3 and vm.fibers[1].actor_hold.? == @as(anyerror, error.UnboundS2ForkChildOpcode));
+}
+
+test "physical party proof is live-only, not derived from room or checkpoint" {
+    const t = std.testing;
+    const packet = Packet{ .schema = schema_id, .rooms = &.{
+        .{ .room_id = "field_a", .area_id = "VA01", .region = 0, .area = 0, .scene_index = 0, .actors = &.{}, .events = &.{} },
+        .{ .room_id = "field_b", .area_id = "VA01", .region = 0, .area = 0, .scene_index = 1, .actors = &.{}, .events = &.{} },
+        .{ .room_id = "other", .area_id = "VA02", .region = 0, .area = 1, .scene_index = 0, .actors = &.{}, .events = &.{} },
+    } };
+    var vm = State.init(&packet);
+    vm.enterRoom("field_a");
+    try t.expect(vm.party_origin_slots == null);
+    const original = [8]u8{ 1, 0, 0, 0, 0, 0, 0, 0 };
+    vm.party_origin_slots = original; // simulate qualified live BOOT only
+    vm.enterRoom("field_b");
+    try t.expectEqual(original, vm.party_origin_slots.?);
+    const saved = try vm.checkpoint("field_b");
+    try vm.restoreCheckpoint("field_b", &saved);
+    try t.expect(vm.party_origin_slots == null);
+    vm.party_origin_slots = original;
+    vm.enterRoom("other");
+    try t.expect(vm.party_origin_slots == null);
+}
+
+test "projection-only dropped commands preserve physical proof, unknown work does not" {
+    const t = std.testing;
+    const packet = Packet{ .schema = schema_id, .rooms = &.{
+        .{ .room_id = "field_a", .area_id = "VA01", .region = 0, .area = 0, .scene_index = 0, .actors = &.{}, .events = &.{} },
+    } };
+    const original = [8]u8{ 1, 0, 0, 0, 0, 0, 0, 0 };
+    const room = &packet.rooms[0];
+    for ([_][]const u8{ "21", "22", "40", "41", "4b", "730102" }) |script| {
+        var vm = State.init(&packet);
+        vm.party_origin_slots = original;
+        vm.fibers[0] = .{ .active = true, .script_hex = script };
+        _ = vm.execOpcode(room, 0, .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down });
+        try t.expectEqual(original, vm.party_origin_slots.?);
+    }
+    for ([_][]const u8{ "fe", "690000", "7100", "3e0050", "460200" }) |script| {
+        var vm = State.init(&packet);
+        vm.party_origin_slots = original;
+        vm.fibers[0] = .{ .active = true, .script_hex = script };
+        _ = vm.execOpcode(room, 0, .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down });
+        try t.expect(vm.party_origin_slots == null);
+    }
+}
+
+test "foreign A70 or A86 writer revokes caller even if the bytes match; new room cannot adopt a sealed borrow" {
+    const t = std.testing;
+    const a70 = "700401015001";
+    const issuer = a70 ++ "460200fffe";
+    const call: program.calls.Call = .{ .room_id = "r", .event = 0, .pc = 6, .buffer = 2, .mode = 0 };
+    const input = TickInput{ .hero_x = 0, .hero_y = 0, .hero_facing = .down };
+    const writes = [_]program.Write{
+        .{ .room_id = "r", .event = 0, .pc = 0, .encoding = .bytes, .values_hex = "01015001" },
+        .{ .room_id = "r", .event = 1, .pc = 0, .encoding = .bytes, .values_hex = "01015001" },
+        .{ .room_id = "r", .event = 2, .pc = 0, .encoding = .halfwords, .values_hex = "0203" },
+    };
+    const packet = Packet{ .schema = schema_id, .program_writes = &writes, .rooms = &.{.{
+        .room_id = "r",
+        .area_id = "A",
+        .region = 0,
+        .area = 0,
+        .scene_index = 0,
+        .encounter_gate = 0,
+        .actors = &.{},
+        .events = &.{
+            .{ .trigger_mask = 0, .predicate_hex = "ff", .script_hex = issuer },
+            .{ .trigger_mask = 0, .predicate_hex = "ff", .script_hex = a70 ++ "fffe" },
+            .{ .trigger_mask = 0, .predicate_hex = "ff", .script_hex = "86020203fffe" },
+        },
+    }} };
+    for ([_]u8{ 1, 2, 3 }) |later| {
+        var vm = State.init(&packet);
+        vm.bindRoom("r");
+        const room = vm.current_room.?;
+        vm.fibers[0] = .{ .active = true, .event_index = 0, .script_hex = issuer, .pc = 6 };
+        try writes[0].apply(&vm.program_args, issuer, "r", 0, 0);
+        // Inject prior provenance only as a rejection precondition: the
+        // normal production package test gets it from the actual cold A70.
+        const stamp = ScratchStage{ .owner = &packet, .visit = vm.room_visit, .revision = 1, .read = 1 };
+        vm.party_args = .{ .vm = &vm, .fiber = 0, .writer = &writes[0], .call = &call, .stage = stamp, .phase = .written };
+        vm.finishPartyArgFrame(vm.room_visit);
+        try t.expect(vm.party_args.?.phase == .sealed);
+        if (later < 3) {
+            vm.fibers[1] = .{ .active = true, .event_index = later, .script_hex = room.events[later].script_hex };
+            try t.expect(vm.execOpcode(room, 1, input));
+            const expected: [4]?u8 = if (later == 1) .{ 1, 1, 80, 1 } else .{ 2, 0, 3, 0 };
+            try t.expectEqual(expected, vm.program_args[0..4].*);
+        } else {
+            vm.bindRoom("r");
+            try t.expect(vm.room_visit != stamp.visit and std.meta.eql(vm.program_args, program.unknown));
+        }
+        try t.expect(vm.party_args == null and !vm.partyArgsOwned(&call, stamp, 0));
+    }
 }

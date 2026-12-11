@@ -11,6 +11,7 @@ pub const max_bytes = 160 * 1024;
 pub const Bag = forms.second_pilot.Bag;
 pub const Held = forms.strike.target.Accessory;
 pub const Source = roster.Source;
+pub const names = @import("s2_actor_names");
 const Sha = std.crypto.hash.sha2.Sha256;
 fn equal(x: []const u8, y: []const u8) bool {
     return std.mem.eql(u8, x, y);
@@ -64,6 +65,8 @@ pub const Packet = struct {
     executable_sha256: []const u8,
     shared_seed_sha256: []const u8,
     moment: enum { named_new_game_initialization },
+    // Optional for the previous packet schema. Absence is not a name lease.
+    name_copy: ?names.Claim = null,
     active_mask: u8,
     physical_slots: [8]u8,
     // The 30 shared slots are distinct from the three held pairs per actor.
@@ -99,6 +102,7 @@ pub const Packet = struct {
         }
         if (!equal(&std.fmt.bytesToHex(records.finalResult(), .lower), "c7b2eb24c81ce821700f24b933b4ac657272cbd7e60b00e1fd089b9aead11f6b") or
             !equal(&std.fmt.bytesToHex(classes.finalResult(), .lower), "61fbba598d6b85cb369d708b6567eb41a7f4e33adec8029d56801bcdd7bf3ce9")) return error.S2ColdActorMismatch;
+        if (p.name_copy) |copy| try copy.validate();
         try p.bag.validate();
         var ordered: [60]u8 = @splat(0);
         for (p.bag.slots, 0..) |slot, i| if (slot) |v| {
@@ -107,6 +111,7 @@ pub const Packet = struct {
         if (!equal(&roster.sha(&ordered), "de0602513f9a6362d0274980c6e98735a71a16d99e170f9704e5a8b55f3f3c5e")) return error.S2ColdBagMismatch;
     }
     pub fn bind(p: *const Packet, identities: *const roster.Packet, catalogue: *const items.Packet) !void {
+        if (p.name_copy) |copy| try copy.bind(identities);
         const dogu = catalogue.banks[0].source;
         if (!equal(p.executable_sha256, identities.executable_sha256) or !equal(p.executable_sha256, catalogue.executable_sha256) or !equal(dogu.sha256, p.source[2].sha256) or dogu.lba != p.source[2].lba) return error.S2ColdCatalogueMismatch;
         for (p.actors) |r| {

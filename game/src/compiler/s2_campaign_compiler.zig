@@ -122,6 +122,9 @@ pub const ExtractedScene = struct {
     declared_scene_count: u8,
     scene_index: u8,
     room_idx: u8,
+    /// Original field logical descriptor +2 (80093B14). World is a
+    /// different ABI even when its physical descriptor also has 24 bytes.
+    encounter_gate: ?u16 = null,
     actors: []const ExtractedActor,
     events: []const ExtractedEvent,
 };
@@ -357,15 +360,15 @@ pub fn extractAreaDialogueBanks(arena: std.mem.Allocator, data: []const u8) ![]c
 /// Extract all `room_scenes` (actors + events + direct `0x0C` room warp zones)
 /// from any `V*.BIN` area overlay using the exact `SLUS_009.58` layout.
 pub fn extractAreaScenes(arena: std.mem.Allocator, data: []const u8) ![]const ExtractedScene {
-    return extractScenes(arena, data, try s2_area.detectLoadBase(data), false);
+    return extractScenes(arena, data, try s2_area.detectLoadBase(data), false, true);
 }
 
 /// WA..WK use the same overlay layout except the relocated compact WF.
 pub fn extractWorldScenes(arena: std.mem.Allocator, data: []const u8) ![]const ExtractedScene {
     if (s2_area.detectLoadBase(data)) |base| {
-        return extractScenes(arena, data, base, false);
+        return extractScenes(arena, data, base, false, false);
     } else |_| {
-        return extractScenes(arena, data, 0x80179800, true);
+        return extractScenes(arena, data, 0x80179800, true, false);
     }
 }
 
@@ -413,7 +416,7 @@ fn nextObject(bounds: []const StreamMark, start: usize) usize {
     return bounds[lo].offset;
 }
 
-fn extractScenes(arena: std.mem.Allocator, data: []const u8, base: u32, compact: bool) ![]const ExtractedScene {
+fn extractScenes(arena: std.mem.Allocator, data: []const u8, base: u32, compact: bool, field: bool) ![]const ExtractedScene {
     if (data.len < 4) return error.InvalidFieldSceneHeader;
     const header = ramToOff(data, base, offWord(data, 0)) orelse return error.InvalidFieldSceneHeader;
     if (data.len - header < 12) return error.InvalidFieldSceneHeader;
@@ -512,6 +515,7 @@ fn extractScenes(arena: std.mem.Allocator, data: []const u8, base: u32, compact:
             .declared_scene_count = @intCast(declared),
             .scene_index = @intCast(si),
             .room_idx = data[row.start],
+            .encounter_gate = if (field) std.mem.readInt(u16, data[row.start + 2 ..][0..2], .little) else null,
             .actors = try actors.toOwnedSlice(arena),
             .events = events,
         };
@@ -694,6 +698,9 @@ test "native room events retain independent logical descriptors and long opaque 
     f.word(&buf, 80, base + 32);
     f.descriptor(&buf, 32, base + 84, 200, false);
     f.descriptor(&buf, 56, base + 96, 200, false);
+    // Same visual map, different logical descriptor gates (little endian).
+    std.mem.writeInt(u16, buf[34..36], 0x4321, .little);
+    std.mem.writeInt(u16, buf[58..60], 0, .little);
     f.event(&buf, 84, base + 108, base + 118);
     f.event(&buf, 96, base + 112, base + 4700);
     buf[32 + 8] = 1; // one authored resident, independent of event count
@@ -722,6 +729,10 @@ test "native room events retain independent logical descriptors and long opaque 
     try std.testing.expect(!scenes[0].actors[0].visible);
     try std.testing.expectEqual(ActorMotionSeed{ .kind = 1, .speed = 6, .facing = 3 }, scenes[0].actors[0].native_motion.?);
     try std.testing.expectEqual(scenes[0].room_idx, scenes[1].room_idx);
+    try std.testing.expectEqual(@as(?u16, 0x4321), scenes[0].encounter_gate);
+    try std.testing.expectEqual(@as(?u16, 0), scenes[1].encounter_gate);
+    const worlds = try extractWorldScenes(a, &buf); // ordinary world stride, not WF
+    try std.testing.expect(worlds[0].encounter_gate == null and worlds[1].encounter_gate == null);
     try std.testing.expectEqual(@as(u8, 1), scenes[1].scene_index);
     try std.testing.expectEqual(@as(usize, 56), scenes[1].source_offset);
     try std.testing.expectEqualStrings("27020803ff", scenes[0].events[0].predicate_hex);
@@ -751,6 +762,7 @@ test "WF compact world keeps real rows and rejects an unterminated nonempty scri
     defer allocator.deinit();
     const a = allocator.allocator();
     const scene = (try extractWorldScenes(a, &buf))[0];
+    try std.testing.expect(scene.encounter_gate == null);
     try std.testing.expectEqual(@as(usize, 0), scene.actors.len);
     try std.testing.expectEqual(@as(usize, 1), scene.events.len);
     try std.testing.expectEqualStrings("27000aff1eff", scene.events[0].predicate_hex);

@@ -171,6 +171,7 @@ fn setupImage(resource: *const calls.Resource, raw: []const u8) !material.Image 
 pub const Collection = struct {
     resources: []const calls.Resource,
     setup: [material.byte_len]u8,
+    party_in: calls.party_in.Packet,
 };
 
 /// Output borrows catalog paths. Retains only source facts, never original
@@ -180,6 +181,7 @@ pub fn collect(io: std.Io, a: std.mem.Allocator, image: *disc.Image, slus: []con
     const out = try a.alloc(calls.Resource, count);
     errdefer a.free(out);
     var setup: [2]material.Image = undefined;
+    var party_in: calls.party_in.Packet = undefined;
     for (out, 0..) |*r, i| {
         const selector: u8 = @intCast(i);
         const e = try table.file(entries, selector);
@@ -187,10 +189,14 @@ pub fn collect(io: std.Io, a: std.mem.Allocator, image: *disc.Image, slus: []con
         defer a.free(raw);
         const digest = catalog.sha256Hex(raw);
         r.* = .{ .selector = selector, .file = e.path, .lba = @intCast(e.lba), .size = @intCast(e.size), .sha256 = digest, .first_word = try at(raw, 0), .family = try party(raw, selector, &digest) };
-        if (selector == 27 or selector == 28) setup[selector - 27] = try setupImage(r, raw);
+        if (selector == 27 or selector == 28) {
+            setup[selector - 27] = try setupImage(r, raw);
+            party_in.workers[selector - 27] = try @import("s2_party_in_source.zig").project(a, r.*, raw);
+        }
     }
     try calls.validateResources(out);
-    return .{ .resources = out, .setup = try material.encode(setup) };
+    try party_in.validate(out);
+    return .{ .resources = out, .setup = try material.encode(setup), .party_in = party_in };
 }
 
 test "region 13 unique catalog extent and path, not just either one" {

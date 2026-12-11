@@ -87,7 +87,16 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
     const combat_input = frame.combat;
     const owner = modalOwner(state, input);
     // Another mode can reuse the native overlay banks without a room warp.
-    if (state.mode != .field) if (state.s2_program_stage) |*driver| driver.revoke();
+    const ordinary = owner == .world_or_event and state.mode == .field and state.menu.phase == .closed and state.field_event == null and state.field_state.dialogue == null;
+    if (!ordinary) if (state.s2_vm) |*vm| {
+        vm.expirePartyArgs();
+        // Other engines (including a field menu or party selection) do not
+        // supply independent observations of the two native guest slots.
+        vm.invalidatePartyOrigin();
+    };
+    if (state.mode != .field) {
+        if (state.s2_program_stage) |*driver| driver.revoke();
+    }
     if (owner != .dice and frame.dice_music_ready != null) return error.UnexpectedDiceMusicAcknowledgment;
     switch (owner) {
         .teleport => {
@@ -118,7 +127,13 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
             const effect = try tickWorldOrEvent(state, frame);
             // Same visit only, after the real event and shared movement owners.
             if (visit) |v| if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null) {
-                if (state.s2_vm) |*vm| if (vm.packet.camera_pans != null) vm.afterFieldFollow(v, state.s2FollowView());
+                if (state.s2_vm) |*vm| {
+                    if (vm.packet.camera_pans != null) vm.afterFieldFollow(v, state.s2FollowView());
+                    if (ordinary and state.field_event == null and modalOwner(state, input) == .world_or_event)
+                        vm.finishPartyArgFrame(v)
+                    else
+                        vm.expirePartyArgs();
+                }
             };
             return .{ .menu_effect = effect };
         },
@@ -144,7 +159,11 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                 .scene_ticks = state.field_state.scene_ticks,
                 .party_slots = s2_event_runtime.activePartySlots(&state.combat),
             });
-            if (stage != null) try state.s2_program_stage.?.receive(vm);
+            if (stage != null) {
+                const d = &state.s2_program_stage.?;
+                try d.receive(vm);
+                d.tickParty(vm, s2_event_runtime.activePartySlots(&state.combat));
+            }
             if (vm.party_hold != null) return error.UnboundS2PartyOperation;
             if (vm.pending_party_change) |request| {
                 const before = s2_event_runtime.activePartySlots(&state.combat) orelse return error.UnboundS2Formation;

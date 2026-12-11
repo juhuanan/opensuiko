@@ -36,7 +36,7 @@ pub const Boot = struct {
         errdefer if (name) |owned| self.allocator.free(owned);
         if (name) |owned| hero.member.name = owned;
         try hero.validate();
-        const state = try self.initialize(.{ .opening = .{ .hero = hero, .money = seed.money } }, self.bundle.s2_retail_start_origin);
+        const state = try self.initialize(.{ .opening = .{ .hero = hero, .money = seed.money } }, self.bundle.s2_retail_start_origin, name);
         switch (seed.story_defaults) {
             .field_programs => if (state.field_state.progress.story.scenario == null) return error.MissingNewGameStoryDefaults,
             .none => if (!self.bundle.data.isSuikoden2() and !seed.isPcProfile()) return error.MissingNewGameStoryDefaults,
@@ -52,10 +52,10 @@ pub const Boot = struct {
 
     pub fn newFixtureState(self: *Boot, start: engine.State.Start) !engine.State {
         if (!@import("builtin").is_test) @compileError("fixture starts are test-only");
-        return self.initialize(start, false);
+        return self.initialize(start, false, null);
     }
 
-    fn initialize(self: *Boot, start: engine.State.Start, retail_s2: bool) !engine.State {
+    fn initialize(self: *Boot, start: engine.State.Start, retail_s2: bool, choice: ?[]const u8) !engine.State {
         var state = try engine.State.init(self.bundle.package, self.bundle.data, self.bundle.combat, self.bundle.items, self.bundle.inn, self.members, start);
         state.save_content_hashes = self.bundle.save_content_hashes;
         if (self.bundle.battle_host) |host| state.combat.integration = .{ .host = host };
@@ -88,8 +88,24 @@ pub const Boot = struct {
             state.s2_vm = journey.s2_event_runtime.State.init(packet);
             state.s2_vm.?.effect_asset = if (retail_s2) self.bundle.s2_effect_asset else null;
             state.s2_vm.?.portable_stages = retail_s2 and self.bundle.s2_initial_party != null and self.bundle.s2_program_package != null;
+            if (retail_s2) if (self.bundle.s2_initial_party) |p| if (p.name_copy) |claim| {
+                try state.s2_vm.?.bindColdNames(claim, self.bundle.s2_roster orelse return error.UnboundS2ActorNames, choice);
+            };
             const slots = journey.s2_event_runtime.activePartySlots(&state.combat);
             if (retail_s2) state.s2_vm.?.character_status = try journey.s2_event_runtime.CharacterStatus.cold(slots);
+            const party_claim = if (state.s2_vm.?.portable_stages) blk: {
+                const reg = if (packet.program_calls) |*v| v else return error.UnboundS2ProgramRegistry;
+                break :blk reg.party_in != null;
+            } else false;
+            if (party_claim) {
+                const physical = self.bundle.s2_initial_party.?;
+                const shared = slots orelse return error.UnboundS2Formation;
+                if (!std.mem.eql(u8, shared[0..6], physical.physical_slots[0..6])) return error.UnboundS2Formation;
+                // BOOT clears save[12F0..A000], skips the PARTY.BIN restore
+                // and installs CID1 before field entry. Room-init fibers may
+                // revoke this witness; never repopulate it after their work.
+                state.s2_vm.?.party_origin_slots = physical.physical_slots;
+            }
             state.s2_vm.?.enterRoomAt(journey.roomId(state.package, state.field_state.room), .{
                 .entry_view = state.s2FollowView(),
                 .actor_port = if (state.field_event == null) .{ .hero = &state.field_state, .package = state.package } else null,
@@ -101,6 +117,8 @@ pub const Boot = struct {
             });
             if (state.s2_vm.?.portable_stages) {
                 state.s2_program_stage = try journey.program_stage.Driver.cold(self.bundle.s2_program_package.?, &state.s2_vm.?);
+                if (party_claim)
+                    state.s2_program_stage.?.party_source = .{ .seed = self.bundle.s2_initial_party.?, .identities = self.bundle.s2_roster orelse return error.UnboundS2PartyInIdentity };
             }
         }
         return state;

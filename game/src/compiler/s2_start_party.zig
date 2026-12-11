@@ -6,6 +6,7 @@ const disc = @import("disc.zig");
 const tables = @import("s2_tables.zig");
 const fmt = @import("zon_fmt.zig");
 const wire = @import("s2_start_party");
+const name_source = @import("s2_name_source.zig");
 const forms = @import("s2_ordinary_formations");
 const boot_base = 0x8015dc50;
 fn word(data: []const u8, k: usize) !u32 {
@@ -111,7 +112,7 @@ pub fn observe(a: std.mem.Allocator, exe: []const u8, boot_entry: catalog.Catalo
     const sections = try coldActorTables(all);
     const actors = try a.alloc(wire.Actor, 85);
     for (actors, 0..) |*r, cid| r.* = try actor(sections, @intCast(cid));
-    const result = wire.Packet{ .schema = wire.schema, .source = .{ boot_file, all_file, dogu_file }, .executable_sha256 = try a.dupe(u8, &catalog.sha256Hex(exe)), .shared_seed_sha256 = "", .moment = .named_new_game_initialization, .active_mask = first, .physical_slots = slots, .actors = actors, .bag = bag };
+    const result = wire.Packet{ .schema = wire.schema, .source = .{ boot_file, all_file, dogu_file }, .executable_sha256 = try a.dupe(u8, &catalog.sha256Hex(exe)), .shared_seed_sha256 = "", .moment = .named_new_game_initialization, .name_copy = try name_source.observe(exe, boot), .active_mask = first, .physical_slots = slots, .actors = actors, .bag = bag };
     try result.verifySource();
     return result;
 }
@@ -166,6 +167,14 @@ test "US cold load selects the indexed ALL extent, not the debug PARTY or standa
     const d = testEntry(wire.originals[2]);
     const p = try observe(a, slus, b, boot, f, all, d);
     try t.expect(p.actors.len == 85 and p.occupant(0).?.cid == 1 and p.occupant(1) == null);
+    const name_copy = p.name_copy orelse return error.MissingS2NameCopy;
+    try t.expectEqual(@as(u16, 0x7918), name_copy.table_offset);
+    try t.expectEqual(@as(u32, 0x271bc), name_copy.loader_descriptor_offset);
+    try t.expectEqual(@as(u32, 122147), name_copy.source_lba);
+    try t.expectEqual([2]u8{ 1, 153 }, name_copy.chosen_rows);
+    var prior = p;
+    prior.name_copy = null;
+    try prior.verifySource(); // legacy remains readable; no copy authority
     const native = try coldActorTables(all);
     var mismatched: usize = 0;
     for (native.actors, other) |x, y| mismatched += @intFromBool(x != y);

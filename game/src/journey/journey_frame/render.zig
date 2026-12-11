@@ -257,6 +257,19 @@ fn sceneActorEffect(vm: *const journey.s2_event_runtime.State, slot: u8, texture
     return if (count == 0) null else .{ .atlas = texture, .parts = buffer[0..count], .ground_y = ground_y.? };
 }
 
+// Native UI coordinates are centered on 320x240. The field canvas
+// presents UI at the shared 8/5 scale with a 24-pixel top letterbox.
+fn partyInCanvasRect(rect: field.Rect) field.Rect {
+    const x = @divTrunc((rect.x + 160) * 8, 5);
+    const y = @divTrunc((rect.y + 120) * 8, 5);
+    return .{
+        .x = x,
+        .y = y + 24,
+        .w = @divTrunc((rect.x + rect.w + 160) * 8, 5) - x,
+        .h = @divTrunc((rect.y + rect.h + 120) * 8, 5) - y,
+    };
+}
+
 fn prepareFieldCanvas(
     context: *const ui.Context,
     boot_state: *const boot.Boot,
@@ -408,6 +421,20 @@ fn prepareFieldCanvas(
         rl.endBlendMode();
     };
     if (state.field_event) |active| if (active.session.field_effect) |effect| field_view.drawEffect(effect.model, res.field_effect_half_shader);
+    if (state.mode == .field) if (state.s2_program_stage) |*d| if (state.s2_vm) |*vm| if (d.partyView(vm, journey.s2_event_runtime.activePartySlots(&state.combat))) |v| {
+        // Read the lines already published by the same worker. Shared UI
+        // font/layout only: no fabricated face, ready prompt or S2 sound.
+        const box = partyInCanvasRect(v.outline orelse v.rect);
+        if (v.outline != null) {
+            rl.drawRectangleLines(box.x, box.y, box.w, box.h, .light_gray);
+        } else {
+            context.window(box.x, box.y, box.w, box.h);
+            if (v.lines) |line| {
+                context.text(line.name.text.slice(), box.x + 5, box.y + 3, 14, .ray_white);
+                context.text(&line.role, box.x + 5, box.y + 22, 14, .ray_white);
+            }
+        }
+    };
     if (state.menu.phase != .closed) {
         const item_names: @TypeOf(state.shared_items) = if (state.menu.phase == .items or state.menu.phase == .shared_items)
             state.sharedItemNames()

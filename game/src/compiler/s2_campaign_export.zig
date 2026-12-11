@@ -249,6 +249,7 @@ const S2EventsAreaZon = struct {
     default_x: u16 = 0,
     default_y: u16 = 0,
     bgm_id: u16 = 0,
+    party_faces: ?@import("s2_program_args").party_faces.Area = null,
 };
 const S2EventsActorZon = struct {
     slot: u8,
@@ -276,6 +277,7 @@ const S2EventsRoomZon = struct {
     crop_x: i32 = 0,
     crop_w: i32 = 0,
     actor_ground: ?@import("s2_program_args").actor_paths.Ground = null,
+    encounter_gate: ?u16 = null,
     dialogues: []const []const u8 = &.{},
     dialogue_banks: []const []const []const u8 = &.{},
     actors: []const S2EventsActorZon,
@@ -381,6 +383,7 @@ const Collected = struct {
         try c.built.append(a, .{ .disc_region = disc_region, .region = overlay.region, .area = overlay.area, .scene_index = scene.scene_index, .is_world = is_world, .room = .{ .id = room_id, .title = title, .width = geometry.width, .height = geometry.height, .walkable = geometry.walkable, .draws = geometry.draws, .npcs = &.{}, .exits = &.{}, .scenery_atlas = geometry.atlas }, .spawn = clampWalkableSpot(geometry.walkable, geometry.width, geometry.height, @divTrunc(geometry.width, 2), @divTrunc(geometry.height, 2)), .warps = try wz.toOwnedSlice(a), .cross_warps = try cw.toOwnedSlice(a) });
         var room_events = try eventRoom(a, room_id, overlay, scene, art, banks, native);
         room_events.actor_ground = if (native and !is_world) geometry.actor_ground else null;
+        room_events.encounter_gate = if (native and !is_world) scene.encounter_gate else null;
         try c.packets.append(a, room_events);
     }
 };
@@ -546,7 +549,16 @@ pub fn exportCampaignPackage(
         const scenes = try s2_campaign_compiler.extractAreaScenes(aa, area_bytes);
         const registered = s2_campaign_compiler.loaderMatchesFile(slus_bytes, area_entry.region, area_entry.area, disc_entry);
         const evidence = try sources.overlay(arena, area_entry.area_id, disc_entry, area_bytes, area_entry.region, area_entry.area, registered, scenes);
-        if (registered) try reg_zon.append(arena, .{ .region = area_entry.region, .area = area_entry.area, .area_id = area_entry.area_id, .default_room = area_entry.default_room, .default_x = area_entry.default_x, .default_y = area_entry.default_y, .bgm_id = area_entry.bgm_id });
+        if (registered) try reg_zon.append(arena, .{
+            .region = area_entry.region,
+            .area = area_entry.area,
+            .area_id = area_entry.area_id,
+            .default_room = area_entry.default_room,
+            .default_x = area_entry.default_x,
+            .default_y = area_entry.default_y,
+            .bgm_id = area_entry.bgm_id,
+            .party_faces = if (native_start != null) try @import("s2_party_faces.zig").readRegistered(arena, area_bytes, evidence) else null,
+        });
         const start_graphics: ?u8 = if (canonical_area) resolve: {
             for (scenes) |row| {
                 if (row.scene_index == native_start.?.scene) break :resolve row.room_idx;
@@ -1079,6 +1091,7 @@ pub fn exportCampaignPackage(
             .sites = call_sites,
             .resources = programs.resources,
             .setup_sha256 = program_wire.material.sha(&programs.setup),
+            .party_in = if (native_start != null) programs.party_in else null,
         };
     } else null;
     const effect_rows = opcode_audit.actor_effects.items;

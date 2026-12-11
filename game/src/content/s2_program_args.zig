@@ -4,6 +4,7 @@
 //! +12D8. Preserve per-byte knowledge only within that first 14-byte prefix.
 const std = @import("std");
 const isa = @import("s2_field_isa");
+pub const party_faces = @import("s2_party_faces.zig");
 pub const calls = @import("s2_program_calls.zig");
 pub const pan = @import("s2_camera_pan.zig");
 pub const actor_paths = @import("s2_actor_paths.zig");

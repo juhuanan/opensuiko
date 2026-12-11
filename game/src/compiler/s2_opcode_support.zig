@@ -41,7 +41,7 @@ pub fn action(op: u8) Entry {
         // still-live child source. Legacy packages retain their old lower
         // fidelity projections. An issued path/fork does not prove an arrival.
         // 2A/53 record a typed request; never claim launched combat.
-        0x02, 0x03, 0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x1c, 0x1f, 0x23, 0x28...0x2a, 0x2c, 0x2d, 0x31, 0x3e, 0x42, 0x47, 0x48, 0x53, 0x54, 0x65, 0x70, 0x71, 0x86 => .{ .status = .partial },
+        0x02, 0x03, 0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x1c, 0x1f, 0x23, 0x28...0x2a, 0x2c, 0x2d, 0x31, 0x3e, 0x42, 0x46, 0x47, 0x48, 0x53, 0x54, 0x65, 0x70, 0x71, 0x86 => .{ .status = .partial },
         // Some have zero operands (15); none are native no-ops.
         0x07, 0x0b, 0x14...0x16, 0x44, 0x45, 0x59, 0x68, 0x73 => .{ .status = .consume_only },
         else => if (op <= 0x86) .{ .status = .unsupported } else .{ .native = .outside_dispatch, .status = .unsupported },
@@ -97,6 +97,9 @@ pub fn actionRoute(op: u8, operands: []const u8) ?Route {
         0x31 => if (operands.len == 1 and first > 0 and first <= 34) .hosted_subset else .unsupported_mode,
         0x0d, 0x23 => if (first == 5) .hosted_subset else .unsupported_mode,
         0x1c => if (@import("s2_program_args").pan.qualified(operands)) .hosted_subset else .unsupported_mode,
+        // Operands choose a buffer and outer mode, not the loaded program.
+        // Even PARTYIN's hosted opening window cannot complete this call.
+        0x46 => if (operands.len == 2 and first <= 2) .held_request else .unsupported_mode,
         // A matching sampled pair may pass without certifying its contents.
         // Only the two proper bank/region/selector combinations can return
         // normalized constructor data from a qualified package on a miss.
@@ -170,6 +173,9 @@ test "clean dispatcher categories do not inherit richer work in progress" {
     try std.testing.expectEqual(Status.unsupported, action(0x4b).status.?);
     try std.testing.expectEqual(Status.unsupported, predicate(0x1f).status.?);
     try std.testing.expectEqual(Status.partial, action(0x1f).status.?);
+    try std.testing.expectEqual(Status.partial, action(0x46).status.?);
+    try std.testing.expectEqual(Route.held_request, actionRoute(0x46, &.{ 2, 0 }).?);
+    try std.testing.expectEqual(Route.unsupported_mode, actionRoute(0x46, &.{ 3, 0 }).?);
     try std.testing.expectEqual(Status.partial, action(0x70).status.?);
     try std.testing.expectEqual(Status.partial, action(0x1c).status.?);
     try std.testing.expectEqual(Route.hosted_subset, actionRoute(0x1c, &.{ 3, 8, 1 }).?);

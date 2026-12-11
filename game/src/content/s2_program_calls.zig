@@ -5,6 +5,7 @@ const isa = @import("s2_field_isa");
 const eq = std.mem.eql;
 
 pub const material = @import("s2_program_material.zig");
+pub const party_in = @import("s2_party_in.zig");
 
 pub const Call = struct {
     room_id: []const u8,
@@ -66,6 +67,7 @@ pub const Registry = struct {
     resources: []const Resource,
     sites: []const Call,
     setup_sha256: ?[64]u8 = null,
+    party_in: ?party_in.Packet = null,
     pub fn at(r: *const Registry, room: []const u8, event: u16, pc: usize) ?*const Call {
         for (r.sites) |*c| if (c.event == event and c.pc == pc and eq(u8, c.room_id, room)) return c;
         return null;
@@ -77,6 +79,10 @@ pub const Registry = struct {
         if (r.sites.len == 0) return error.InvalidS2CallRegistry;
         if (r.setup_sha256) |claim| if (!eq(u8, &claim, material.retail_stamp)) return error.InvalidS2CallRegistry;
         try validateResources(r.resources);
+        if (r.party_in) |*p| {
+            if (r.setup_sha256 == null) return error.InvalidS2CallRegistry;
+            try p.validate(r.resources);
+        }
     }
 };
 

@@ -446,6 +446,15 @@ pub const Snapshot = struct {
         if (state.s2_vm) |*vm| if (self.s2_events) |*saved| {
             // All fallible checks (including packet actor identity) preceded the roster commit.
             vm.restoreCheckpoint(self.room, saved) catch unreachable;
+            // NAME's mutable 180-row table is not a card payload. Only the
+            // separately saved hero name exists here; don't cold-fill NPCs
+            // or alias 153. Use the validated chosen snapshot, not Boot.
+            if (vm.name_table != null) for (self.party[0..self.party_count]) |member| {
+                if (std.mem.eql(u8, member.id, "hero")) {
+                    vm.current_names = @TypeOf(vm.current_names).restoredHero(member.name);
+                    break;
+                }
+            };
             state.s2_bgm_override = self.s2_bgm_override;
         };
         state.field_state.music = self.field_music;

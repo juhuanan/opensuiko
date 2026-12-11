@@ -1,6 +1,6 @@
 //! Normal S2 field-fiber integration through Boot and Journey.
 //! The cold VA01 path uses the retail seed and normal controller input. Other
-//! named cases supply explicit trigger preconditions; none executes PARTYIN2.
+//! named cases supply explicit trigger preconditions. No original code is executed.
 const std = @import("std");
 const boot_host = @import("journey_boot");
 const content = @import("journey_content");
@@ -45,7 +45,7 @@ pub fn withBootInput(key: []const u8, verify: anytype) !void {
     try verify(init, &boot);
 }
 
-test "VA01 doorway and tent triggers stage normalized PARTYIN2 but do not run A46" {
+test "VA01 doorway and tent triggers stage normalized PARTYIN2 without completing A46" {
     try withBoot(verifyTent);
 }
 fn verifyTent(_: std.process.Init, boot: *boot_host.Boot) !void {
@@ -620,6 +620,9 @@ fn verifySleepEffectHold(state: anytype, vm: anytype, visit: u64, money: anytype
             try t.expect(std.meta.eql(published, session.banks[1].content.?));
             const resolved = try state.s2_program_stage.?.publishedFor(vm);
             try t.expect(resolved.call == call and resolved.image.selector == 28);
+            if (vm.packet.program_calls.?.party_in != null) {
+                try verifyPendingPartyWindow(state, vm, fi, money, party);
+            }
             _ = try state.advanceSimulation(.{});
             try t.expect(vm.pendingProgram() == call and vm.program_caller == fi and vm.local_flags == flags);
             try t.expect(f.active and f.event_index == 40 and f.pc == 6 and vm.room_visit == visit);
@@ -628,7 +631,7 @@ fn verifySleepEffectHold(state: anytype, vm: anytype, visit: u64, money: anytype
             try t.expectEqual(party, state.combat.partyCount());
             try t.expectEqual(money, state.combat.progress.money);
             try t.expectError(error.GameBusy, vm.checkpoint(room.room_id));
-            std.debug.print("COLD VA01 Sleep terminal: e40/PC6 A46 460200, PARTYIN2 normalized selector28, unchanged on next Journey tick\n", .{});
+            std.debug.print("COLD VA01 Sleep: e40/PC6 A46 460200 retains PARTYIN2 selector28; no field resume\n", .{});
             return;
         }
 
@@ -808,4 +811,171 @@ fn verifySidePan(_: std.process.Init, boot: *boot_host.Boot) !void {
     try t.expect(state.field_state.x == 616 and state.field_state.y == 456);
     try t.expectError(error.GameBusy, vm.checkpoint(id)); // manual mode survives completion
     std.debug.print("CAMERA VD19/0 e55 pc0→4→FFFE: y320→248, port −240→−168, 144 updates, own A64 cleared bit once\n", .{});
+}
+
+/// No synthetic worker/window/confirm acknowledgment: this is the same
+/// untouched retail Sleep visit, live A70 arguments, A1F publication and
+/// event-40 caller that produced the currently suspended A46.
+fn verifyPendingPartyWindow(state: anytype, vm: anytype, fi: u8, money: anytype, party_count: usize) !void {
+    const driver = &state.s2_program_stage.?;
+    const caller = vm.pendingProgram().?;
+    const read = (try driver.publishedFor(vm)).publication.read;
+    const slots = vm.party_origin_slots;
+    const serial = driver.session.?.serial;
+    if (driver.party_entry != null) {
+        try t.expect(driver.party == null and driver.party_entry.?.phase == .requested_38);
+        _ = try state.advanceSimulation(.{});
+        try t.expect(driver.party == null and driver.party_entry.?.phase == .prepared_39);
+        _ = try state.advanceSimulation(.{});
+    }
+    if (driver.party == null) {
+        std.debug.print("PARTYIN constructor blocked {s} proof={any} args={any}\n", .{
+            if (driver.party_block) |e| @errorName(e) else "not called", vm.party_origin_slots, vm.program_args,
+        });
+        return error.MissingS2PartyInConstructor;
+    }
+    const p = &driver.party.?;
+    const w = &p.worker;
+    const has_names = vm.name_table != null;
+    const flags = vm.local_flags;
+    const args = vm.program_args;
+    const recruit = vm.recruit_flags;
+    const mark = vm.character_status;
+    try t.expectEqual([8]u8{ 1, 0, 0, 0, 0, 0, 0, 0 }, vm.party_origin_slots.?);
+    try t.expectEqual(vm.party_origin_slots.?, p.input.slots);
+    try t.expectEqual([6]u8{ 1, 0, 0, 0, 0, 0 }, p.input.active);
+    try t.expectEqual([2]u8{ 0, 0 }, p.input.guests);
+    try t.expect(p.input.mode == 1 and p.input.cid == 80 and p.input.role == 1);
+    try t.expect(p.input.source.role == .active and p.input.source.cid == 80 and p.input.source.lba == 90792 and p.input.source.bytes == 19544);
+    try t.expect(p.input.cold_identity.cid == 80 and p.input.cold_identity.level == 1);
+    try t.expect(p.input.vm == vm and p.input.session == read.owner and p.input.call == caller and p.input.caller == fi and p.input.read_issue == read.issue);
+    try t.expect(p.input.visit == vm.room_visit and driver.party_block == null);
+    try t.expect(w.phase == .state0 and w.window.phase == .closed and w.window.target.w == 136);
+    for (1..18) |tick| {
+        _ = try state.advanceSimulation(.{ .menu = .{ .field = .{ .action = tick % 2 == 1, .cancel = tick % 2 == 0 } } });
+        try t.expect(vm.pendingProgram() == caller and vm.program_caller == fi and vm.local_flags == flags);
+        try t.expectEqual(args, vm.program_args);
+        try t.expectEqual(vm.party_origin_slots.?, p.input.slots);
+        try t.expectEqual(party_count, state.combat.partyCount());
+        try t.expectEqual(money, state.combat.progress.money);
+        try t.expect(std.meta.eql(mark, vm.character_status) and std.mem.eql(u8, &recruit, &vm.recruit_flags));
+        try t.expect(driver.session.?.serial == serial and vm.fibers[fi].pc == 6 and vm.pending_party_change == null);
+        if (tick == 1) {
+            try t.expect(w.phase == .state1 and w.view() == null);
+        } else {
+            const view = driver.partyView(vm, slots) orelse return error.MissingS2PartyInView;
+            try t.expect(view.rect.x == -140 and view.rect.y == -100 and view.rect.w == 96 and view.rect.h == 36);
+            if (tick < 17) try t.expect(view.lines == null);
+            if (tick <= 15) {
+                try t.expect(w.phase == .state2 and w.window.phase == .opening);
+                try t.expectEqual(@as(u8, @intCast(15 - tick)), w.window.remaining);
+            } else if (tick == 16) {
+                try t.expect(w.phase == .state2 and w.window.phase == .open and w.blocked() == null);
+            } else if (has_names) {
+                const lines = view.lines orelse return error.MissingS2PartyNameLine;
+                try t.expect(w.phase == .await_status_panel and lines.name.origin == .cold_table);
+                try t.expectEqualStrings("Jowy", lines.name.text.slice());
+                try t.expectEqualStrings("joins party", &lines.role);
+                try t.expectEqual(@as(?anyerror, error.UnboundS2PartyInStatusPanel), w.blocked());
+                // Inspect the present source only: the later native face
+                // call has not installed an image or armed a notice timer.
+                const face = vm.currentFaceSource(p.input.cid);
+                try t.expect(face == .area and face.area.row == 0 and face.area.material.offset == 0x25e34 and face.area.material.palette == 2);
+            } else try t.expectEqual(@as(?anyerror, error.UnboundS2PartyInState2Presentation), w.blocked());
+        }
+    }
+    // The authentic held A46 cannot borrow another read, generation,
+    // room visit, caller or live scratch owner, even with identical bytes.
+    const lease = vm.party_args.?;
+    try t.expect(vm.partyArgsOwned(caller, lease.stage, fi));
+    var changed = lease.stage;
+    changed.read += 1;
+    try t.expect(!vm.partyArgsOwned(caller, changed, fi));
+    changed = lease.stage;
+    changed.revision += 1;
+    try t.expect(!vm.partyArgsOwned(caller, changed, fi));
+    changed = lease.stage;
+    changed.visit += 1;
+    try t.expect(!vm.partyArgsOwned(caller, changed, fi));
+    changed = lease.stage;
+    changed.owner = vm;
+    try t.expect(!vm.partyArgsOwned(caller, changed, fi));
+    try t.expect(!vm.partyArgsOwned(caller, lease.stage, fi ^ 1));
+    // Same-ish ROM, source, values or memory do not transfer an issuer lease.
+    const stable = p.*;
+    var copied_driver = driver.*;
+    var wrong = slots.?;
+    wrong[0] = 2;
+    try t.expect(driver.partyView(vm, wrong) == null and copied_driver.partyView(vm, slots) == null);
+    copied_driver.tickParty(vm, slots);
+    try t.expect(std.meta.eql(stable, p.*) and vm.party_origin_slots != null);
+    var copy_vm = vm.*;
+    try t.expect(driver.partyView(&copy_vm, slots) == null);
+    driver.tickParty(&copy_vm, slots);
+    try t.expect(std.meta.eql(stable, p.*) and vm.party_origin_slots != null);
+    for (0..83) |n| _ = try state.advanceSimulation(.{ .menu = .{ .field = .{ .cancel = n % 2 == 0, .action = n % 3 == 0 } } });
+    try t.expect(std.meta.eql(stable, p.*) and vm.pendingProgram() == caller and vm.program_caller == fi and vm.local_flags == flags);
+    try t.expect(vm.pending_party_change == null and state.combat.partyCount() == party_count and state.combat.progress.money == money);
+    try t.expectError(error.GameBusy, vm.checkpoint(vm.current_room.?.room_id));
+    if (has_names) std.debug.print("COLD PARTYIN2: current CID80 prints Jowy / joins party on callback 17; VA01 local face0/CLUT2 is sourced, not installed; status panel and cue 1289 still hold, no select/join/save\n", .{}) else std.debug.print("COLD PARTYIN2: legacy packet holds before current name; no join/save\n", .{});
+}
+
+test "normal nonopening PARTYIN work alternatives: CID18 active vs guest role, lower vs upper" {
+    try withBootInput("SUIKODEN_TEST_S2_PARTYIN_ALTERNATE", verifyPartyCallAlternatives);
+}
+fn verifyPartyCallAlternatives(_: std.process.Init, boot: *boot_host.Boot) !void {
+    const pack = boot.bundle.s2_program_package orelse return error.MissingS2StagePackage;
+    const registry = if (pack.events.program_calls) |*reg| reg else return error.MissingS2ProgramRegistry;
+    const packet = if (registry.party_in) |*p| p else return error.MissingS2PartyInPacket;
+    // Two logical VH10 rows actually share graphics 5, not this gate.
+    try t.expectEqual(@as(?u16, 40), pack.events.findRoom("vh10_room_5").?.encounter_gate);
+    try t.expectEqual(@as(?u16, 0), pack.events.findRoom("vh10_room_6").?.encounter_gate);
+    const Case = struct { room: []const u8, event: u16, pc: u32, selector: u8, cid: u8, role: u8 };
+    for ([_]Case{
+        .{ .room = "vc02_room_2", .event = 12, .pc = 6, .selector = 28, .cid = 18, .role = 1 },
+        .{ .room = "vb11_room_2", .event = 83, .pc = 502, .selector = 27, .cid = 80, .role = 1 },
+        .{ .room = "vk07_room_3", .event = 87, .pc = 47, .selector = 28, .cid = 18, .role = 0 },
+        .{ .room = "vc11_room_0", .event = 12, .pc = 94, .selector = 27, .cid = 3, .role = 0 },
+    }) |c| {
+        const room = pack.events.findRoom(c.room) orelse return error.MissingS2PartySourceRoom;
+        if (boot.bundle.s2_initial_party.?.name_copy != null) {
+            const table = pack.events.facesFor(room) orelse return error.MissingS2FaceSource;
+            var copied_room = room.*;
+            try t.expect(pack.events.facesFor(&copied_room) == null);
+            // The alternate launch and native area table are genuine. The
+            // FF override is an explicit source branch, not a played visit.
+            if (c.selector == 28 and c.cid == 18 and c.role == 1) {
+                const label = boot.bundle.s2_roster.?.nameRow(c.cid).?;
+                try t.expectEqualStrings("Nanami", label);
+                const Face = @TypeOf(pack.events.*).faces;
+                const face = Face.resolve(0xff, table.*, null, c.cid);
+                try t.expect(face == .area and face.area.row == 2 and face.area.material.offset == 0x33230 and face.area.material.palette == 0);
+                try t.expect(Face.resolve(null, table.*, null, c.cid) == .unknown);
+                try t.expect(Face.resolve(1, table.*, null, c.cid) == .unknown);
+            }
+            if (c.selector == 27 and c.cid == 3) try t.expectEqualStrings("Viktor", boot.bundle.s2_roster.?.nameRow(c.cid).?);
+        }
+        const script = room.events[c.event].script_hex;
+        const call = registry.at(c.room, c.event, c.pc) orelse return error.MissingS2PartyCall;
+        try t.expect(call.matches(script) and call.buffer == (if (c.selector == 27) @as(u8, 0) else 2));
+        const resource = registry.resource(c.selector).?;
+        const img = try pack.volume.read(resource);
+        var bank: [14]?u8 = @splat(null);
+        for (pack.events.program_writes.?) |w| {
+            if (w.event == c.event and w.pc + 6 == c.pc and std.mem.eql(u8, w.room_id, c.room)) {
+                try w.apply(&bank, script, c.room, c.event, w.pc);
+                break;
+            }
+        } else return error.MissingS2PartyInputs;
+        try t.expectEqual([4]?u8{ 1, 1, c.cid, c.role }, bank[0..4].*);
+        if (c.role == 1) {
+            const intent = try packet.forProgram(call, resource, img, bank);
+            try t.expect(intent.cid == c.cid and intent.worker.selector == c.selector);
+            try t.expect(boot.bundle.s2_roster.?.bank(.active, c.cid) != null and boot.bundle.s2_initial_party.?.actor(c.cid) != null);
+        } else try t.expectError(error.UnboundS2PartyWorkerArguments, packet.forProgram(call, resource, img, bank));
+        const wrong = registry.resource(if (c.selector == 27) 28 else 27).?;
+        try t.expectError(error.UnboundS2PartyWorkerSource, packet.forProgram(call, wrong, try pack.volume.read(wrong), bank));
+    }
+    // Loaded arguments + physical table are not residency, a mutable name,
+    // a completed callback, or evidence that any of those later scenes ran.
 }

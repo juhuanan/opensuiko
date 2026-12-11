@@ -67,6 +67,9 @@ const Slice = struct {
         self.room[0].room_id = s.package.rooms[s.field_state.room].id;
         self.room[0].events = &self.events;
         self.packet.rooms = &self.room;
+        // This synthetic packet has no native program registry. Keep the
+        // real driver bound to the real package, not to this test slice.
+        s.s2_program_stage = null;
         s.s2_vm.?.packet = &self.packet;
     }
     // VC09 events 74/75 are otherwise identical at this condition.
@@ -92,7 +95,69 @@ const Slice = struct {
     }
 };
 
-fn campaign(path: []const u8, canonical: bool) !void {
+fn expectCurrentName(vm: *const runtime.State, cid: u16, origin: []const u8, name: []const u8) !void {
+    const sample = vm.currentName(cid) orelse return error.MissingS2CurrentName;
+    try std.testing.expectEqualStrings(origin, @tagName(sample.origin));
+    try std.testing.expectEqualStrings(name, sample.text.slice());
+}
+
+fn savedNameRoundTrip(boot: *host.Boot, _: std.Io.Dir, _: bool) !void {
+    const claimed = boot.bundle.s2_initial_party orelse return error.MissingS2NameCopy;
+    if (claimed.name_copy == null) return error.MissingS2NameCopy;
+    var legacy = claimed.*;
+    legacy.name_copy = null;
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+
+    // Actual new-game/portable save owners; the no-op room event slice below
+    // is diagnostic isolation of a savable boundary, not campaign traversal.
+    boot.state = try boot.newStateNamed("Asno");
+    const state = &boot.state;
+    state.bind();
+    var diagnostic: Slice = .{};
+    diagnostic.attach(state);
+    diagnostic.run(state, "fffe");
+    const vm = &state.s2_vm.?;
+    try expectCurrentName(vm, 1, "port_choice", "Asno");
+    try expectCurrentName(vm, 153, "port_choice", "Asno");
+    try expectCurrentName(vm, 80, "cold_table", "Jowy");
+    const asno = try journey.Snapshot.capture(state.*);
+    try journey.save(io, a, temp.dir, state.*);
+    const bytes = try temp.dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
+    defer a.free(bytes);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "name_copy") == null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "current_names") == null);
+
+    // Validate a different destination name through the same Snapshot owner;
+    // the subsequent real restore must get Asno from disk, not the destination.
+    var different = asno;
+    try std.testing.expectEqualStrings("hero", different.party[0].id);
+    different.party[0].name = "Other";
+    try different.apply(state);
+    try expectCurrentName(vm, 1, "port_saved", "Other");
+    try journey.restore(io, a, temp.dir, state);
+    try expectCurrentName(vm, 1, "port_saved", "Asno");
+    try std.testing.expect(vm.currentName(153) == null);
+    try std.testing.expect(vm.currentName(80) == null);
+
+    // Source-compatible older package: same normal Boot path and real save
+    // but no NAME claim. Neither New Game nor restore can mint current names.
+    boot.bundle.s2_initial_party = &legacy;
+    defer boot.bundle.s2_initial_party = claimed;
+    state.releaseRestoredSave();
+    state.* = try boot.newStateNamed("Legacy");
+    state.bind();
+    diagnostic.attach(state);
+    diagnostic.run(state, "fffe");
+    try std.testing.expect(state.s2_vm.?.currentName(1) == null);
+    try journey.restore(io, a, temp.dir, state);
+    try std.testing.expectEqualStrings("Asno", state.combat.progress.party.at(0).name);
+    try std.testing.expect(state.s2_vm.?.currentName(1) == null);
+    try std.testing.expect(state.s2_vm.?.currentName(153) == null);
+    try std.testing.expect(state.s2_vm.?.currentName(80) == null);
+}
+
+fn withBootInput(path: []const u8, canonical: bool, comptime check: anytype) !void {
     const pz = try a.dupeSentinel(u8, path, 0);
     defer a.free(pz);
     var arena = std.heap.ArenaAllocator.init(a);
@@ -106,12 +171,21 @@ fn campaign(path: []const u8, canonical: bool) !void {
     try envmap.put("SUIKODEN_USER_DATA", save_root);
     const init: std.process.Init = .{ .minimal = .{ .environ = std.testing.environ, .args = std.mem.zeroes(std.process.Args) }, .arena = &arena, .gpa = a, .io = io, .environ_map = &envmap, .preopens = .empty };
     var diag: content.Diagnostic = .{};
-    var boot = try host.load(init, &.{ "suikoden-journey", pz }, false, &diag);
+    const boot = try a.create(host.Boot);
+    defer a.destroy(boot);
+    boot.* = try host.load(init, &.{ "suikoden-journey", pz }, false, &diag);
     defer boot.deinit();
+    defer boot.state.releaseRestoredSave();
     try std.testing.expectEqual(canonical, boot.bundle.s2_retail_start_origin);
+    try @call(.never_inline, check, .{ boot, temp.dir, canonical });
+}
+
+fn campaign(boot: *host.Boot, dir: std.Io.Dir, canonical: bool) !void {
     const s = &boot.state;
     s.bind();
     const vm = &s.s2_vm.?;
+    try std.testing.expect(vm.currentName(1) == null); // title skipped, even for retail Boot
+    try std.testing.expect(vm.currentName(153) == null);
     try std.testing.expectEqual(canonical, vm.character_status != null);
     const formed = [8]u8{ 1, 0, 0, 0, 0, 0, 0, 0 };
     try std.testing.expectEqual(formed, runtime.activePartySlots(&s.combat).?);
@@ -153,14 +227,14 @@ fn campaign(path: []const u8, canonical: bool) !void {
     try std.testing.expectEqual(formed, runtime.activePartySlots(&s.combat).?);
     try std.testing.expectEqual(@as(usize, 0), s.roster.reserveCount());
     const saved = try journey.Snapshot.capture(s.*);
-    try journey.save(io, a, temp.dir, s.*);
-    const bytes = try temp.dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
+    try journey.save(io, a, dir, s.*);
+    const bytes = try dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
     defer a.free(bytes);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "suikoden2-journey-save/2") != null);
     // Rebinding must not execute a room-entry write during restoration.
     slice.run(s, "2e54631fffFe");
     try std.testing.expectEqual(@as(u8, 6), vm.character_status.?.flags[99]);
-    try journey.restore(io, a, temp.dir, s);
+    try journey.restore(io, a, dir, s);
     try std.testing.expectEqualDeep(saved.s2_events.?.character_status, vm.character_status);
     try std.testing.expect(slice.condition(s, has_emilia));
     try std.testing.expect(!slice.condition(s, lacks_emilia));
@@ -215,9 +289,9 @@ fn campaign(path: []const u8, canonical: bool) !void {
     const survivor = s.combat.reserveMember(s.roster.reserves[0].?);
     try std.testing.expectEqualStrings("jowy", survivor.owned.member.id);
     try std.testing.expectEqual(@as(u16, 13), survivor.owned.member.hp);
-    try journey.save(io, a, temp.dir, s.*);
+    try journey.save(io, a, dir, s.*);
     try saved.apply(s);
-    try journey.restore(io, a, temp.dir, s);
+    try journey.restore(io, a, dir, s);
     try std.testing.expectEqualStrings("jowy", s.combat.reserveMember(s.roster.reserves[0].?).owned.member.id);
     try std.testing.expectEqual(@as(u16, 13), s.combat.reserveMember(s.roster.reserves[0].?).owned.member.hp);
     two.formation = .{ 0, 1, 2, 3, 4, 5 };
@@ -242,45 +316,45 @@ fn campaign(path: []const u8, canonical: bool) !void {
     legacy.s2_events = null;
     const old = try journey.encodeSnapshot(a, &legacy);
     defer a.free(old);
-    try temp.dir.writeFile(io, .{ .sub_path = journey.filename, .data = old });
+    try dir.writeFile(io, .{ .sub_path = journey.filename, .data = old });
     const before = vm.character_status.?;
-    const prior_backup = try temp.dir.readFileAlloc(io, journey.backup_filename, a, .limited(256 * 1024));
+    const prior_backup = try dir.readFileAlloc(io, journey.backup_filename, a, .limited(256 * 1024));
     defer a.free(prior_backup);
-    try std.testing.expectError(error.LegacyS2SaveMissingCampaignState, journey.restore(io, a, temp.dir, s));
-    try std.testing.expectError(error.LegacyS2SaveMissingCampaignState, journey.save(io, a, temp.dir, s.*));
-    const retained = try temp.dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
+    try std.testing.expectError(error.LegacyS2SaveMissingCampaignState, journey.restore(io, a, dir, s));
+    try std.testing.expectError(error.LegacyS2SaveMissingCampaignState, journey.save(io, a, dir, s.*));
+    const retained = try dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
     defer a.free(retained);
     try std.testing.expectEqualSlices(u8, old, retained);
     // A differently shaped diagnostic /1 file is recognized from its header.
     // Do not parse/truncate it as /2 or fall back to an unrelated valid backup.
     const debug = ".{.schema=\"suikoden2-journey-save/1\",.s2_events=.{.character_status=.{}}}";
-    try temp.dir.writeFile(io, .{ .sub_path = journey.filename, .data = debug });
-    try std.testing.expectError(error.IncompatibleS2CampaignState, journey.restore(io, a, temp.dir, s));
-    try std.testing.expectError(error.IncompatibleS2CampaignState, journey.save(io, a, temp.dir, s.*));
-    const retained_debug = try temp.dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
+    try dir.writeFile(io, .{ .sub_path = journey.filename, .data = debug });
+    try std.testing.expectError(error.IncompatibleS2CampaignState, journey.restore(io, a, dir, s));
+    try std.testing.expectError(error.IncompatibleS2CampaignState, journey.save(io, a, dir, s.*));
+    const retained_debug = try dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
     defer a.free(retained_debug);
     try std.testing.expectEqualStrings(debug, retained_debug);
-    const backup_after = try temp.dir.readFileAlloc(io, journey.backup_filename, a, .limited(256 * 1024));
+    const backup_after = try dir.readFileAlloc(io, journey.backup_filename, a, .limited(256 * 1024));
     defer a.free(backup_after);
     try std.testing.expectEqualSlices(u8, prior_backup, backup_after);
     // An unreadable primary or backup may belong to another build too. Never
     // rotate one over the other, regardless of which file is valid.
     const damaged = "not a recognized journey save";
-    try temp.dir.writeFile(io, .{ .sub_path = journey.filename, .data = damaged });
-    try std.testing.expectError(error.UnreadableS2Slot, journey.save(io, a, temp.dir, s.*));
-    const damaged_primary = try temp.dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
+    try dir.writeFile(io, .{ .sub_path = journey.filename, .data = damaged });
+    try std.testing.expectError(error.UnreadableS2Slot, journey.save(io, a, dir, s.*));
+    const damaged_primary = try dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
     defer a.free(damaged_primary);
     try std.testing.expectEqualStrings(damaged, damaged_primary);
-    const unchanged_backup = try temp.dir.readFileAlloc(io, journey.backup_filename, a, .limited(256 * 1024));
+    const unchanged_backup = try dir.readFileAlloc(io, journey.backup_filename, a, .limited(256 * 1024));
     defer a.free(unchanged_backup);
     try std.testing.expectEqualSlices(u8, prior_backup, unchanged_backup);
-    try temp.dir.writeFile(io, .{ .sub_path = journey.filename, .data = bytes });
-    try temp.dir.writeFile(io, .{ .sub_path = journey.backup_filename, .data = damaged });
-    try std.testing.expectError(error.UnreadableS2Slot, journey.save(io, a, temp.dir, s.*));
-    const unchanged_primary = try temp.dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
+    try dir.writeFile(io, .{ .sub_path = journey.filename, .data = bytes });
+    try dir.writeFile(io, .{ .sub_path = journey.backup_filename, .data = damaged });
+    try std.testing.expectError(error.UnreadableS2Slot, journey.save(io, a, dir, s.*));
+    const unchanged_primary = try dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
     defer a.free(unchanged_primary);
     try std.testing.expectEqualSlices(u8, bytes, unchanged_primary);
-    const damaged_backup = try temp.dir.readFileAlloc(io, journey.backup_filename, a, .limited(256 * 1024));
+    const damaged_backup = try dir.readFileAlloc(io, journey.backup_filename, a, .limited(256 * 1024));
     defer a.free(damaged_backup);
     try std.testing.expectEqualStrings(damaged, damaged_backup);
     try std.testing.expectEqualDeep(before, vm.character_status.?);
@@ -291,8 +365,14 @@ test "campaign state: real retail Boot and explicit preview use different status
     defer a.free(retail);
     const preview = try env("SUIKODEN_TEST_S2_PREVIEW");
     defer a.free(preview);
-    try campaign(retail, true);
-    try campaign(preview, false);
+    try withBootInput(retail, true, campaign);
+    try withBootInput(preview, false, campaign);
+}
+
+test "campaign state: portable saved hero name does not restore the live name table" {
+    const retail = try env("SUIKODEN_TEST_S2_NAMES");
+    defer a.free(retail);
+    try withBootInput(retail, true, savedNameRoundTrip);
 }
 
 test "campaign state: S1 /43 keeps strict old keys, values, hashes and rotation" {

@@ -609,9 +609,21 @@ pub const Bundle = struct {
             out.* = graph.value;
             break :blk out;
         } else null;
+        if (s2_events) |ev| {
+            if (s2_origin.retail and routes != null) {
+                ev.validateFaceSources(routes.?.areas) catch |err| return diagnostic.record("s2_events.zon", err);
+            } else for (ev.areas) |a| if (a.party_faces != null)
+                return diagnostic.record("s2_events.zon", error.S2PartyFaceSourceMismatch);
+        }
         const program_package: ?*const s2_staging.Package = blk: {
             const ev = s2_events orelse break :blk null;
             const reg = if (ev.program_calls) |*r| r else break :blk null;
+            // An optional worker claim adds behavior authority: only a
+            // qualified US retail start and its validated original roster
+            // and initial party can lend that authority. Packet.load already
+            // checks the worker against the verified registry and setup stamp.
+            if (reg.party_in != null and (!s2_origin.retail or disc == null or native_roster == null or initial_party == null))
+                return diagnostic.record("s2_events.zon", error.S2PartyWorkerRequiresNativeStart);
             if (reg.setup_sha256 == null) break :blk null;
             const graph = routes orelse return diagnostic.record("s2_events.zon", error.MissingS2StagePaths);
             if (graph.stage_paths == null) return diagnostic.record("s2_route_graph.zon", error.MissingS2StagePaths);
