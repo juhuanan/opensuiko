@@ -41,6 +41,9 @@ pub const Context = struct {
     // ordinary candidate, even one whose speed is strictly greatest.
     special_round: bool,
     prioritize_party: bool,
+    /// Native signed duration at fight +2587, observed by stat refresh (not
+    /// an initiative toggle). Omission isn't proof that the effect is off.
+    party_defense_turns: ?i8 = null,
 };
 pub const Slot = union(enum) { party: u8, enemy: u8 };
 pub const Next = struct { slot: Slot, score: u32 };

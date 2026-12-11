@@ -273,17 +273,20 @@ pub const Actions = struct {
             a.party_turns[observed.cause.affected].round_flags &= ~@as(u16, 0x40);
             a.phase = .acting;
         }
-        // 400C8 refreshes per-actor effective stats at the next selection.
-        // Once Fury worked, do not feed stale pre-Fury values to another turn.
-        // A spent first-round list needs no new selection or RNG.
-        if (a.phase == .observer_recorded) {
-            for (a.party_turns[0..a.n]) |p| if (try p.turn.pending()) return error.UnboundS2PostObserverStats;
-            for (a.enemy_turns[0..a.m]) |e| if (try e.turn.pending()) return error.UnboundS2PostObserverStats;
+        // FCE8 does not invoke 400C8 on an already spent list. With a live
+        // turn, selection refreshes EVERY actor before scoring any of them.
+        if (try a.hasPendingTurn()) {
+            if (a.context.party_defense_turns) |turns| {
+                try a.refreshCombatants(turns);
+            } else for (a.people[0..a.n]) |person| {
+                if (person.defender.actor.status & 0x20000 != 0) return error.UnboundS2PostObserverStats;
+            }
         }
         const action = try order.next(a.context, a.party_turns[0..a.n], a.enemy_turns[0..a.m], draws) orelse {
             self.phase = .list_exhausted;
             return null;
         };
+        if (a.phase == .observer_recorded) a.phase = .acting;
         if (a.count == a.list.len) return error.InvalidS2TurnBudget;
         var r: Record = .{ .origin = t, .issuer = 0, .target = 0, .affected = 0, .kind = .miss, .amount = 0, .before = undefined, .after = undefined, .draws = .{ .from = self.base.count, .to = undefined } };
         switch (action.slot) {
@@ -356,6 +359,30 @@ pub const Actions = struct {
         return r;
     }
 
+    fn hasPendingTurn(a: *const Actions) !bool {
+        for (a.party_turns[0..a.n]) |p| if (try p.turn.pending()) return true;
+        for (a.enemy_turns[0..a.m]) |e| if (try e.turn.pending()) return true;
+        return false;
+    }
+
+    fn refreshCombatants(a: *Actions, side_turns: i8) !void {
+        for (a.people[0..a.n], a.party_turns[0..a.n]) |*person, *turn| {
+            const w = try person.defender.refresh(person.cid, turn.round_flags, side_turns);
+            turn.effective_speed = w[5];
+        }
+        // 40E68 simply copies each source enemy's own base row. Physical
+        // positions may have been exchanged; source slots and records did not.
+        for (a.enemies[0..a.m], a.enemy_turns[0..a.m], a.luck[0..a.m]) |*e, *turn, *luck| {
+            const ref = e.ref;
+            if (!std.meta.eql(try a.b.actorAt(ref.ordinal, ref.physical), ref)) return error.StaleS2EnemyActor;
+            const v = try a.b.encounter.at(ref.ordinal);
+            const w = a.b.area.enemies[v.slots[ref.physical].?.profile].stats;
+            e.effective = .{ .defense = w[2], .evasion = w[4], .speed = w[5] };
+            turn.effective_speed = w[5];
+            luck.* = w[6];
+        }
+    }
+
     fn partyDamage(a: *Actions, i: u8, damage: u16, branch: strike.PartyHpBranch) !void {
         const m = &a.people[i];
         var status = m.defender.actor.status;
@@ -372,14 +399,15 @@ pub const Actions = struct {
                 a.phase = .require_knockout_observer;
             },
             .surviving => |h| {
-                if (status & ~@as(u32, 0x08000000) != 0 or !std.mem.allEqual(u8, &m.defender.actor.runes, 0)) return error.UnboundS2PartyAftermath;
-                // Plain FST 4CF9C adds base + damage*scale/maxHP even
-                // when guarded down to zero. Status-11 promotion has a
-                // separate effect/timer owner and cannot be approximated.
-                const rates = a.rates[i] orelse return error.MissingS2HitMeterRates;
-                const meter = @as(u32, a.meters[i]) + rates.base + @as(u32, damage) * rates.scale / m.max_hp;
-                if (meter >= 100) return error.UnboundS2PartyAftermath;
-                a.meters[i] = @intCast(meter);
+                if (status & ~@as(u32, 0x08020000) != 0 or !std.mem.allEqual(u8, &m.defender.actor.runes, 0)) return error.UnboundS2PartyAftermath;
+                // Already Furious jumps over the meter writer (4CFEC..4D0C8).
+                // No lost charges, second promotion, or invented rate lookup.
+                if (status & 0x20000 == 0) {
+                    const rates = a.rates[i] orelse return error.MissingS2HitMeterRates;
+                    const meter = @as(u32, a.meters[i]) + rates.base + @as(u32, damage) * rates.scale / m.max_hp;
+                    if (meter >= 100) return error.UnboundS2PartyAftermath;
+                    a.meters[i] = @intCast(meter);
+                }
                 if (h.low_hp) status |= 0x01000000;
                 m.hp = h.hp;
             },

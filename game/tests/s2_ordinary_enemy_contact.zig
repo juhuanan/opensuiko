@@ -326,10 +326,10 @@ test "native ordinary player Attack: genuine formation, ordered credit and immed
 const acts = forms.actions;
 
 fn prepareList(list: *acts.Actions, sample: *FightSample, choices: [2]?u8, people: [2]forms.PartyTarget, all: []const u8, fst: []const u8, omit_rates: bool) !void {
-    return prepareListForVisit(list, sample, choices, people, all, fst, omit_rates, 19);
+    return prepareListForVisit(list, sample, choices, people, all, fst, omit_rates, 19, null);
 }
 
-fn prepareListForVisit(list: *acts.Actions, sample: *FightSample, choices: [2]?u8, people: [2]forms.PartyTarget, all: []const u8, fst: []const u8, omit_rates: bool, visit: u64) !void {
+fn prepareListForVisit(list: *acts.Actions, sample: *FightSample, choices: [2]?u8, people: [2]forms.PartyTarget, all: []const u8, fst: []const u8, omit_rates: bool, visit: u64, side_defense_turns: ?i8) !void {
     var p: [2]acts.Input = undefined;
     // Verified normal FST actor-type lookup: BOOT KOTEI tag high nibble;
     // FST's original signed lui/addiu at 4D000 points to its six rate rows.
@@ -351,7 +351,7 @@ fn prepareListForVisit(list: *acts.Actions, sample: *FightSample, choices: [2]?u
         // FST 3A69C initializes this already-certified unlimited slot to 80.
         dst.* = .{ .ref = e.ref, .hp = e.hp, .status = e.status, .effective_luck = profile.stats[6], .slot_zero_uses = 0x80 };
     }
-    try list.start(visit, b, .{ .ordinal = first.ordinal, .descriptor = first.descriptor, .formation = @as(?u32, first.formation) }, &p, active[0..sample.count], .{ .special_round = false, .prioritize_party = false }, &sample.cursor);
+    try list.start(visit, b, .{ .ordinal = first.ordinal, .descriptor = first.descriptor, .formation = @as(?u32, first.formation) }, &p, active[0..sample.count], .{ .special_round = false, .prioritize_party = false, .party_defense_turns = side_defense_turns }, &sample.cursor);
 }
 
 test "one ordinary numbered action list owns current HP, physical KOs and working status across unlike original formations" {
@@ -608,7 +608,7 @@ test "ordered FST party-KO check releases two real lists once, never pays a resu
         const old_first = first.*;
         sample = try FightSample.init(c, case.r, case.area, 1, 0);
         q = .{};
-        try prepareListForVisit(&q, &sample, .{ 0, 0 }, party, s.all, fst, false, 20);
+        try prepareListForVisit(&q, &sample, .{ 0, 0 }, party, s.all, fst, false, 20, null);
         const fresh = (try q.step(try q.ticket(), &sample.cursor)).?;
         try std.testing.expect(first == &q.records()[0].contact and fresh.origin.generation == 20 and old_first.origin.generation == 19 and fresh.amount == old_first.amount);
         try std.testing.expectError(error.StaleS2Knockout, q.observeKnockout(old_first, &sample.cursor));
@@ -673,7 +673,7 @@ test "KO command 9 queues one observed type-13 node; the shared actor host, not 
             q.people[1].hp == 16 and q.people[0].hp == 0 and q.meters[1] == 100 and q.party_turns[0].turn.used == 0 and q.party_turns[1].turn.used == 0);
         try std.testing.expectError(error.StaleS2Knockout, q.applyObserverEffect(ko, &f.cursor));
         if (tc.r == 8) {
-            // Other enemies have unspent turns. Do not carry pre-Fury stats across 400C8.
+            // This older caller has not supplied the native side-duration byte.
             try std.testing.expectError(error.UnboundS2PostObserverStats, q.step(try q.ticket(), &f.cursor));
             try std.testing.expect(q.phase == .observer_recorded and f.cursor.cursor == tc.draws and f.cursor.bios_state == tc.word);
             continue;
@@ -743,4 +743,79 @@ test "KO command 9 queues one observed type-13 node; the shared actor host, not 
     var meter: u8 = 36;
     try std.testing.expectEqual(@as(u32, 0x08020020), acts.setFury(0x08080020, &meter, &timers));
     try std.testing.expect(meter == 100 and timers.status12 == 0 and timers.status13 == 0);
+}
+
+test "post-Fury selection refreshes current armed rows and realigns before the next guarded contact on VC02 and VI03" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var pkg = try dir(a, "SUIKODEN_TEST_S2_KO_FORMATIONS");
+    defer pkg.close(io);
+    var actors = try dir(a, "SUIKODEN_TEST_S2_ORIGINAL_ACTOR_BANKS");
+    defer actors.close(io);
+    var programs = try dir(a, "SUIKODEN_TEST_S2_BATTLE_PROGRAMS");
+    defer programs.close(io);
+    var loaded = try battle.load(std.testing.allocator, try pkg.readFileAlloc(io, "battle/trial.zon", a, .limited(16 * 1024 * 1024)));
+    defer loaded.deinit();
+    const s = try Sources.read(a, actors);
+    const powers = try original(a, actors, "TABLE.BIN", "b6ad6f3e54b267a7702ece599e034396c9d51666bdca2d2393c0de75076d4d15");
+    const fst = try original(a, programs, "BP0_FST.BIN", "fa0153a38ccaec547a78e312a290b7259bb849d3cc7b95d65b2ee601407fe5a2");
+    const catalog = loaded.value.s2_ordinary_formations.?;
+    const Case = struct { region: u8, area: u8, formation: u32, cid: u8, seed: u32, first: u8, cost1: u16, count1: usize, word1: u32, next: u8, cost2: u16, count2: usize, word2: u32, hp: u16 };
+    for ([_]Case{
+        .{ .region = 2, .area = 1, .formation = 0x37f44, .cid = 1, .seed = 4, .first = 3, .cost1 = 32, .count1 = 8, .word1 = 0x0c954b9c, .next = 2, .cost2 = 28, .count2 = 14, .word2 = 0x4a17ab46, .hp = 16 },
+        .{ .region = 8, .area = 2, .formation = 0x21c40, .cid = 80, .seed = 0, .first = 5, .cost1 = 147, .count1 = 11, .word1 = 0xafe533d7, .next = 3, .cost2 = 147, .count2 = 20, .word2 = 0x44fde85c, .hp = 16 },
+        // Same real VC02 rows and original loadout, with a deliberately
+        // modified current HP capacity to exercise a surviving furious target.
+        .{ .region = 2, .area = 1, .formation = 0x37f44, .cid = 1, .seed = 4, .first = 3, .cost1 = 32, .count1 = 8, .word1 = 0x0c954b9c, .next = 2, .cost2 = 28, .count2 = 14, .word2 = 0x4a17ab46, .hp = 48 },
+    }) |c| {
+        var f = try FightSample.init(catalog, c.region, c.area, 1, c.seed);
+        try std.testing.expect(f.live[0].ref.formation == c.formation);
+        var party = [_]forms.PartyTarget{ try armedHuman(&s, powers, c.cid, 1), try armedHuman(&s, powers, 18, 4) };
+        try std.testing.expect(party[1].hp == 16 and party[1].defender.offense.?.attack == 21);
+        party[1].hp = c.hp;
+        party[1].max_hp = c.hp;
+        var q: acts.Actions = .{};
+        // C7544 clears the signed +2587 duration at battle construction;
+        // these two confirmed Defends and ordinary moves never arm it.
+        try prepareListForVisit(&q, &f, .{ null, null }, party, s.all, fst, false, 27, 0);
+        const first = (try q.step(try q.ticket(), &f.cursor)).?;
+        try std.testing.expect(first.issuer == c.first and first.affected == 0 and first.amount == c.cost1 and first.after.hp == 0 and
+            f.cursor.cursor == c.count1 and f.cursor.bios_state == c.word1 and first.defeat == null);
+        try std.testing.expect((try q.observeKnockout(first, &f.cursor)).len == 1);
+        const event = try q.applyObserverEffect(first, &f.cursor);
+        try std.testing.expect(event.items()[0].cid == 18 and q.people[1].defender.actor.formation_slot == 1 and q.people[0].defender.actor.formation_slot == 4);
+        const t = try q.ticket();
+        const prior = f.cursor;
+        const basis = q.people[1].defender.basis.?;
+        q.people[1].defender.basis = null;
+        try std.testing.expectError(error.UnboundS2PostObserverStats, q.step(t, &f.cursor));
+        q.people[1].defender.basis = basis;
+        q.people[1].defender.basis.?.cid = c.cid;
+        try std.testing.expectError(error.StaleS2CommandActor, q.step(t, &f.cursor));
+        q.people[1].defender.basis = basis;
+        q.people[1].defender.actor.status |= 0x40; // weapon-level debuff isn't neutral
+        try std.testing.expectError(error.UnboundS2RoundModifiers, q.step(t, &f.cursor));
+        q.people[1].defender.actor.status &= ~@as(u32, 0x40);
+        try std.testing.expect(q.people[1].hp == c.hp and q.people[1].defender.offense.?.attack == 21 and q.count == 2 and q.ownsObserver(event));
+        try std.testing.expectEqualDeep(prior, f.cursor);
+        const next = (try q.step(t, &f.cursor)).?;
+        const end = f.cursor;
+        const d = q.people[1].defender;
+        try std.testing.expect(q.ownsObserver(event) and q.records()[0].contact.amount == c.cost1 and next.issuer == c.next and next.target == 1 and next.affected == 1 and next.defeat == null);
+        try std.testing.expect(next.kind == .hit and next.amount == c.cost2 and next.before.hp == c.hp and next.before.status == 0x08020000 and next.after.hp == c.hp -| c.cost2 and
+            next.draws.from == c.count1 and next.draws.to == c.count2 and f.cursor.bios_state == c.word2 and q.meters[1] == 100);
+        try std.testing.expect(d.basis.?.words[0] == 21 and d.offense.?.attack == 31 and d.defense == 20 and d.evasion == 13 and d.offense.?.speed == 17 and d.offense.?.luck == 13);
+        if (next.after.hp == 0) {
+            try std.testing.expect(next.after.status == 0x00800000 and (try q.observeKnockout(next, &f.cursor)).len == 0);
+            if (c.region == 8) {
+                try std.testing.expectError(error.UnboundS2NoTargetRetry, q.step(try q.ticket(), &f.cursor));
+            } else try std.testing.expect((try q.step(try q.ticket(), &f.cursor)) == null);
+        } else {
+            try std.testing.expect(next.after.status == 0x08020000 and q.people[1].hp == 20);
+            try std.testing.expect((try q.step(try q.ticket(), &f.cursor)) == null);
+        }
+        try std.testing.expect(q.count == 3 and q.ownsObserver(event));
+        try std.testing.expectEqualDeep(end, f.cursor);
+    }
 }

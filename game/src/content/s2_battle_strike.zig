@@ -54,6 +54,9 @@ pub const Defender = struct {
 
     /// Present only for a current actor bound to its actual weapon.
     offense: ?Offense = null,
+    /// Supplied only by the matching, source-armed current actor. PRE-buff
+    /// words: never derive the next selection's input from its last output.
+    basis: ?struct { cid: u8, words: stats.Words, worn: [6]u8 } = null,
     pub const Offense = struct { cid: u8, attack: u16, speed: u16, luck: u16, weapon_rune: u8 };
 
     /// Normalize a *current*, unsocketed human, not a copied BOOT default.
@@ -70,9 +73,47 @@ pub const Defender = struct {
         if (cid != 1 and cid != 80 and cid != 18) return error.UnboundS2CommandActor;
         const s = try stats.Adjusted.equipped(base, actor, armor);
         var out = try fromAdjusted(actor, s, weapon.class, weapon_rune, counter);
-        const o = s.offense(power);
-        out.offense = .{ .cid = cid, .attack = o.attack, .speed = o.speed, .luck = o.luck, .weapon_rune = weapon_rune.? };
+        const words = try s.combatWords(power);
+        out.basis = .{ .cid = cid, .words = words, .worn = wornIds(actor) };
+        out.offense = .{ .cid = cid, .attack = words[0], .speed = words[5], .luck = words[6], .weapon_rune = weapon_rune.? };
         return out;
+    }
+
+    // Provenance of the six armor contributions to +20. No item quantity
+    // or second inventory: a reused projection from another loadout is stale.
+    fn wornIds(a: Actor) [6]u8 {
+        var ids = a.armor ++ [3]u8{ 0, 0, 0 };
+        for (a.accessories, ids[3..]) |h, *id| if (h.item_type & 0x70 == 0x10) {
+            id.* = h.item;
+        };
+        return ids;
+    }
+
+    /// FST 409C0..40DC8. Re-read the armed current actor basis for EVERY
+    /// selection. Only normal first-round humans/gear, guard, low HP, KO and
+    /// Fury are admitted here. Opaque statuses/round flags are not neutral.
+    pub fn refresh(d: *Defender, cid: u8, flags: u16, side_defense_turns: i8) !stats.Words {
+        const src = d.basis orelse return error.UnboundS2PostObserverStats;
+        const o = if (d.offense) |*v| v else return error.UnboundS2PostObserverStats;
+        if (cid != src.cid or cid != o.cid or !std.meta.eql(wornIds(d.actor), src.worn)) return error.StaleS2CommandActor;
+        if ((cid != 1 and cid != 18 and cid != 80) or d.weapon_class != 1 or o.weapon_rune != 0 or
+            !std.mem.allEqual(u8, &d.actor.runes, 0) or d.actor.status & ~@as(u32, 0x09820000) != 0 or
+            flags & ~@as(u16, 0x40) != 0) return error.UnboundS2RoundModifiers;
+        var words = src.words;
+        // Original equipped getters clamp at 999; this also bounds all
+        // intermediates below the final FST per-stat clamp of 10000.
+        for (words) |n| if (n > 999) return error.UnboundS2RoundModifiers;
+        if (side_defense_turns > 0) { // +2587, not the personal Guard command
+            words[2] = @intCast(@as(u32, words[2]) * 130 / 100);
+            words[3] = @intCast(@as(u32, words[3]) * 130 / 100);
+        }
+        if (d.actor.status & 0x20000 != 0) words[0] = words[0] * 3 / 2;
+        o.attack = words[0];
+        o.speed = words[5];
+        o.luck = words[6];
+        d.defense = words[2];
+        d.evasion = words[4];
+        return words;
     }
 
     fn fromAdjusted(actor: Actor, s: stats.Adjusted, weapon_class: ?u2, weapon_rune: ?u8, counter: ?i8) !Defender {
@@ -453,4 +494,28 @@ test "armed projection uses that actor's current weapon level, not the other cha
     try std.testing.expectError(error.UnboundS2CommandWeapon, Defender.armed(1, a, base, &arm, w, 0, 0, 0));
     try std.testing.expectError(error.UnboundS2DefenderEffects, Defender.armed(1, a, base, &arm, w, 1, 94, 0));
     try std.testing.expectError(error.MissingS2StartingArmor, Defender.armed(1, a, base, arm[0..1], w, 1, 0, 0));
+}
+
+test "effective refresh starts at current equipped words, never the previous Fury or side-defense output" {
+    var a = defender().actor;
+    a.armor[0] = 1;
+    const arm = [_]stats.Armor{ @splat(0), .{ 2, -3, 0, 2, 0, 4, 0, 0 } };
+    var w = stats.Weapon{ .cid = 18, .class = 1, .power = @splat(5) };
+    w.power[1] = 14;
+    const current: [7]u8 = .{ 10, 9, 8, 19, 14, 13, 11 };
+    var d = try Defender.armed(18, a, current, &arm, w, 2, 0, 0);
+    try std.testing.expectEqual(stats.Words{ 21, 9, 12, 19, 18, 13, 11 }, d.basis.?.words);
+    d.actor.status = 0x08020000;
+    for (0..2) |_| try std.testing.expectEqual(stats.Words{ 31, 9, 15, 24, 18, 13, 11 }, try d.refresh(18, 0, 1));
+    var changed = try Defender.armed(18, a, current, &arm, w, 1, 0, 0);
+    changed.actor.status = 0x08020000;
+    try std.testing.expectEqual(stats.Words{ 18, 9, 12, 19, 18, 13, 11 }, try changed.refresh(18, 0, 0)); // 12 * 1.5, not 21
+    d.actor.status = 0x08000000;
+    try std.testing.expectEqual(d.basis.?.words, try d.refresh(18, 0, 0));
+    const initial = d;
+    try std.testing.expectError(error.StaleS2CommandActor, d.refresh(80, 0, 0));
+    try std.testing.expectError(error.UnboundS2RoundModifiers, d.refresh(18, 0x400, 0));
+    try std.testing.expectEqualDeep(initial, d);
+    d.actor.armor[0] = 0;
+    try std.testing.expectError(error.StaleS2CommandActor, d.refresh(18, 0, 0));
 }

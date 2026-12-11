@@ -18,6 +18,9 @@ pub const Weapon = struct {
         return w.power[level - 1];
     }
 };
+/// Frozen FST combatant +20..32 operands, not the mutable +48..60 result.
+pub const Words = [7]u16;
+
 /// Collect signed equipment effects before clamping. The native defense
 /// operand is base index 2, not 3. No S1 item/equipment lookup occurs.
 pub const Adjusted = struct {
@@ -51,6 +54,16 @@ pub const Adjusted = struct {
     pub fn offense(self: Adjusted, power: u8) struct { attack: u16, speed: u16, luck: u16 } {
         return .{ .attack = @intCast(@min(999, std.math.clamp(self.base[0], 0, 999) + power)), .speed = @intCast(std.math.clamp(self.base[5], 0, 999)), .luck = @intCast(std.math.clamp(self.base[6], 0, 999)) };
     }
+    /// FST 40920 imports the seven adjusted stats and replaces slots 0/2
+    /// with the current armed Attack and armored Defense from the two getters.
+    pub fn combatWords(self: Adjusted, power: u8) !Words {
+        var words: Words = undefined;
+        for (&words, self.base) |*v, n| v.* = @intCast(std.math.clamp(n, 0, 999));
+        words[0] = self.offense(power).attack;
+        words[2] = (try self.defenseEvasion()).defense;
+        return words;
+    }
+
     /// SLUS 80088508/800889B8; FST 80040920..80040A28.
     /// For this boundary no weapon power/party attack is needed.
     pub fn defenseEvasion(self: Adjusted) !struct { defense: u16, evasion: u16 } {
