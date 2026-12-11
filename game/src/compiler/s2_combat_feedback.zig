@@ -409,7 +409,15 @@ pub fn active(a: std.mem.Allocator, exe: []const u8, entry: @import("catalog.zig
     const hit = try art.readSequence(data, 0, spr, 1);
     var clip = hit.sequence;
     clip.frames = try a.dupe(feedback.Frame, clip.frames);
-    const p: feedback.ActivePrograms = .{ .neutral_idle = try neutralIdle(data, tab, count, spr), .cid = @intCast(cid), .lba = std.math.cast(u32, entry.lba) orelse return error.StaleS2ActorPrograms, .extent = @intCast(data.len), .table = tab, .sprite = spr, .count = count, .hit_row = @intCast(hit.row_offset), .hit_clip = clip, .evade_offset = try word(data, tab + 12), .evade = track(a, data, 0, tab, spr, count, 3) catch |err| switch (err) {
+    var anchors: std.ArrayList(feedback.child.Anchor) = .empty;
+    for (clip.frames) |fr| {
+        for (anchors.items) |prior| {
+            if (prior.piece == fr.piece) break;
+        } else {
+            try anchors.append(a, try art.readAnchor(data, 0, spr, fr.piece));
+        }
+    }
+    const p: feedback.ActivePrograms = .{ .hit_anchors = try anchors.toOwnedSlice(a), .neutral_idle = try neutralIdle(data, tab, count, spr), .cid = @intCast(cid), .lba = std.math.cast(u32, entry.lba) orelse return error.StaleS2ActorPrograms, .extent = @intCast(data.len), .table = tab, .sprite = spr, .count = count, .hit_row = @intCast(hit.row_offset), .hit_clip = clip, .evade_offset = try word(data, tab + 12), .evade = track(a, data, 0, tab, spr, count, 3) catch |err| switch (err) {
         error.UnknownS2ActionTrack, error.UnboundS2ActionMotion, error.UnboundS2ActionWait, error.UnboundS2ActionParticle => null,
         else => return err,
     } };

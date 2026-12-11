@@ -211,9 +211,11 @@ pub const Catalog = struct {
     // empty table: selecting a normal encounter does not settle a party KO.
     ko_observers: ?KoRelations = null,
     active_programs: []const feedback.ActivePrograms = &.{},
+    child_bank: ?feedback.child.Packet = null,
 
     pub fn validate(c: Catalog) !void {
         if (c.ko_observers) |v| try v.validate();
+        if (c.child_bank) |v| try v.validate();
         if (c.active_programs.len > 83) return error.StaleS2ActorPrograms;
         for (c.active_programs, 0..) |m, i| {
             try m.validate();
@@ -255,7 +257,7 @@ pub const Catalog = struct {
     /// and stop at its selected unfinished ordinal. No rejection sampling.
     pub fn findDiagnostic(c: Catalog, region: u8, area: u8, selector: u8) ?Bound {
         for (c.areas) |*a| if (a.region == region and a.area == area) {
-            for (a.encounters) |*e| if (e.selector == selector) return .{ .area = a, .encounter = e, .ko_observers = c.ko_observers, .active_programs = c.active_programs };
+            for (a.encounters) |*e| if (e.selector == selector) return .{ .area = a, .encounter = e, .ko_observers = c.ko_observers, .active_programs = c.active_programs, .child_bank = c.child_bank };
             return null;
         };
         return null;
@@ -343,6 +345,7 @@ pub const Bound = struct {
     ko_observers: ?KoRelations = null,
 
     active_programs: []const feedback.ActivePrograms = &.{},
+    child_bank: ?feedback.child.Packet = null,
 
     pub fn actorAt(b: Bound, ordinal: u8, physical: u8) !EnemyRef {
         const v = try b.encounter.at(ordinal);

@@ -7,52 +7,67 @@ const forms = @import("s2_ordinary_formations");
 const f = forms.feedback;
 const ko = @import("s2_knockout_playback.zig");
 const vm = @import("battle_actor_program.zig");
+pub const attachment = @import("s2_child_attachment.zig");
+const Draws = @import("battle_rules").Draws;
 const actors = @import("battle_actor_host.zig");
 
 pub const FixedRequest = struct { script: u8, delay: u8, position: [3]i16, slot: ?u8 };
 /// 24 real port cells shared with the status observer's original pool view.
-/// Only fixed scripts 0/1 are owned here; foreign busy cells are never aged.
+/// Fixed op47 and the six checked group-1 op32 scripts share these cells.
+/// Foreign busy cells are never aged.
 /// These scripts have delays 3 and 24, then clear live bits 1 and 2; D2FA0
 /// retires the drawable on the NEXT pass. No particle pixels or RNG implied.
 pub const FixedPool = struct {
-    const Life = struct { handle: u32, delay: u8, remaining: u8 = 27 };
+    const Life = struct { handle: u32 = 0, delay: u8, remaining: u8 = 27, child: ?ChildDrawable = null };
+    pub const ChildDrawable = struct {
+        visual: *const f.child.Visual,
+        position: [3]i16,
+        offset: [2]i8,
+        scale_q12: u16,
+        angle_q12: u32,
+        script: u8,
+    };
     cells: *[24]ko.Particle,
     managed: [24]?Life = @splat(null),
     next_handle: u32 = 1,
     fn allocate(self: *FixedPool, script: u8, delay: u8, pos: [3]i16) !FixedRequest {
-        var r = FixedRequest{ .script = script, .delay = delay, .position = pos, .slot = null };
+        return .{ .script = script, .delay = delay, .position = pos, .slot = try self.claim(.{ .delay = delay }) };
+    }
+    fn claim(self: *FixedPool, life: Life) !?u8 {
         for (self.cells, 0..) |*c, i| {
             if (c.flags & 2 != 0 or c.handle != 0) continue;
             if (self.managed[i] != null) return error.StaleS2FixedChild;
-            // Opaque PORT handle; selection, unlike a PS1 memory address, is
-            // the first native slot whose active bit and drawable are clear.
+            // Opaque port handle, from the first actual free cell.
             var id = self.next_handle;
             while (true) : (id +%= 1) {
                 if (id == 0) continue;
-                for (self.cells) |s| {
-                    if (s.handle == id) break;
+                for (self.cells) |other| {
+                    if (other.handle == id) break;
                 } else break;
             }
             self.next_handle = id +% 1;
-            c.* = .{ .flags = 3, .handle = id };
-            self.managed[i] = .{ .handle = id, .delay = delay };
-            r.slot = @intCast(i);
-            break;
+            c.* = .{ .flags = if (life.child != null) 39 else 3, .handle = id };
+            self.managed[i] = life;
+            self.managed[i].?.handle = id;
+            return @intCast(i);
         }
-        return r;
+        return null;
     }
     fn check(self: *const FixedPool) !void {
         for (self.managed, self.cells) |m, c| if (m) |l| {
             if (c.handle != l.handle or (c.flags & 2 != 0) != (l.remaining != 0)) return error.StaleS2FixedChild;
         };
     }
-    fn graphics(self: *FixedPool) void {
+    /// One admitted resident graphics pass, independent of the pair's P8
+    /// program. No result, field, or other particle bank is advanced here.
+    pub fn graphics(self: *FixedPool) !void {
+        try self.check();
         for (&self.managed, self.cells) |*cell, *c| if (cell.*) |*l| {
             if (l.delay > 0) {
                 l.delay -= 1;
             } else if (l.remaining > 0) {
                 l.remaining -= 1;
-                if (l.remaining == 0) c.flags &= ~@as(u16, 3);
+                if (l.remaining == 0) c.flags &= ~@as(u16, if (l.child != null) 0x23 else 3);
             } else {
                 c.handle = 0;
                 cell.* = null;
@@ -97,6 +112,23 @@ pub const ChildRequest = struct {
     child: f.recipient.Small,
     pool: *const FixedPool,
 };
+pub const ChildBirth = struct { source_pc: u32, slot: ?u8, handle: ?u32, visual: *const f.child.Visual, script: u8, position: [3]i16, angle_q12: ?u32, delay: u8 };
+pub const ChildBurst = struct {
+    ticket: forms.actions.Ticket,
+    pass: usize,
+    actor_lba: u32,
+    attachment: f.child.Anchor,
+    depth: u16,
+    before: usize,
+    after: usize,
+    count: u8 = 0,
+    rows: [16]ChildBirth = undefined,
+    next_pc: u32 = 0,
+    pub fn births(b: *const ChildBurst) []const ChildBirth {
+        return b.rows[0..b.count];
+    }
+};
+const BirthContext = struct { bank: *const f.child.Packet, rng: *Draws, last: usize, position: [3]i16 };
 const MissTail = struct {
     back: *const f.Track,
     return_at: ?usize = null,
@@ -107,7 +139,7 @@ const MissTail = struct {
     cleared_enemy: bool = false,
 };
 const idle_code = [_]vm.Instruction{ .{ .command = .{ .animation = 0 } }, .{ .wait = .animation_done }, .halt };
-const Phase = enum { empty, actor, callback, graphics, first_pose, pair_done, released, held };
+const Phase = enum { empty, actor, callback, graphics, first_pose, child_boundary, pair_done, released, held };
 pub const Contact = struct {
     anchor: ?*const Contact = null,
     v: *ko.View = undefined,
@@ -124,6 +156,9 @@ pub const Contact = struct {
     code: [128]vm.Instruction = undefined,
     recipient_code: [128]vm.Instruction = undefined,
     recipient_len: usize = 0,
+    depth: ?attachment.Sample = null,
+    burst: ?ChildBurst = null,
+    births: ?BirthContext = null,
     boundary: Boundary = .recipient_motion,
     issuer_latch: ?usize = null, // issuing P1 instruction, not a second signal word
     clip: ?f.Cursor = null,
@@ -245,7 +280,21 @@ pub const Contact = struct {
                     else => return error.UnboundS2ContactInstruction,
                 };
                 rec_len += 1;
-                if (external) break;
+                if (external) {
+                    if (boundary == .recipient_child) {
+                        // The ORIGINAL consecutive op32s share one dispatch. Keep the
+                        // next actual PC as an explicit hold, never as a fake halt.
+                        while (rec_len < plan.steps.len and plan.steps[rec_len].op == .child) {
+                            if (rec_len >= rec_code.len - 1) return error.UnboundS2ContactInstruction;
+                            rec_code[rec_len] = rec_code[rec_len - 1];
+                            rec_len += 1;
+                        }
+                        if (rec_len >= plan.steps.len or rec_len >= rec_code.len) return error.UnboundS2ContactInstruction;
+                        rec_code[rec_len] = .{ .command = .{ .effect = .{ .id = "s2-pending-recipient-continuation", .binding = .self } } };
+                        rec_len += 1;
+                    }
+                    break;
+                }
             }
             if (!external) return error.UnboundS2ContactInstruction;
         } else {
@@ -359,6 +408,82 @@ pub const Contact = struct {
         if (s.op != .child or c.sequence.id != a.animation or c.index != a.frame or c.remaining != a.frame_remaining) return error.StaleS2ContactHost;
         return .{ .ticket = p.ticket, .source_pc = p.resource.reaction.hit.program + 2 * @as(u32, s.word), .sprite_extent_lba = p.resource.active.lba, .sequence = c.sequence.id, .piece = c.frame().piece, .child = s.op.child, .pool = p.pool };
     }
+    /// Resume ONLY the blocked group-1 run in its existing BF590 machine.
+    /// BC528's external choices and the live BF registration are not inferred
+    /// from a package. No second damage, award, record release, or field tick.
+    pub fn resumeChildren(p: *Contact, rng: *Draws) !*const ChildBurst {
+        const req = (try p.pendingRecipientChild()) orelse return error.S2ContactNotContinuable;
+        const q = p.v.list;
+        const current = try q.incomingPrograms(req.ticket);
+        if (current.active != p.resource.active or current.reaction != .hit or current.reaction.hit != p.resource.reaction.hit) return error.StaleS2ContactHost;
+        const bank = if (q.b.child_bank) |*b| b else return error.UnboundS2ChildBank;
+        if (p.v.registered_children != bank) return error.UnboundS2ChildBank;
+        const sample = p.depth orelse return error.UnboundS2ChildTransform;
+        const camera = p.v.child_camera orelse return error.UnboundS2ChildTransform;
+        const row = p.v.rows[p.resource.record.target];
+        const input = row.depth_inputs orelse return error.UnboundS2ChildTransform;
+        if (!sample.live(camera, p.recipient().position_q12, input, p.callback)) return error.StaleS2ChildTransform;
+        const anchor = try current.active.hitAnchor(req.piece);
+        if (row.scratch[0] == 98 or row.scratch[0] == 99) return error.UnboundS2ChildStyle;
+        if (q.random_owner != @as(*const anyopaque, @ptrCast(rng)) or !rng.valid() or rng.bios_state == null) return error.StaleS2ChildDraws;
+        const steps = current.reaction.hit.steps;
+        const first = p.recipient().machine.?.pc;
+        var last = first;
+        var needed: usize = 0;
+        var free: usize = 0;
+        for (p.pool.cells) |cell| if (cell.flags & 2 == 0 and cell.handle == 0) {
+            free += 1;
+        };
+        while (last < steps.len and steps[last].op == .child) : (last += 1) {
+            if (last - first >= 16) return error.UnboundS2ChildRun;
+            const op = steps[last].op.child;
+            if (op.group != 1 or op.selector_word >= 32768 or op.selector_word % 256 / 3 >= 6) return error.UnboundS2ChildBank;
+            _ = try bank.visual(op.resource);
+            if (last - first < free and bank.scripts[op.selector_word % 256 / 3].random_angle) needed += 1;
+        }
+        if (last == first or last + 1 != p.recipient_len) return error.StaleS2ContactHost;
+        if (needed > std.math.maxInt(usize) - rng.cursor) return error.RandomInputExhausted;
+        const pos = sample.locate(anchor.xy);
+        // Preparation rejects above remain retryable. Once the resident
+        // machine starts dispatch, an unexpected failure cannot replay it.
+        errdefer p.phase = .held;
+        p.burst = .{ .ticket = req.ticket, .pass = p.callback, .actor_lba = req.sprite_extent_lba, .attachment = anchor, .depth = sample.depth, .before = rng.cursor, .after = rng.cursor };
+        p.births = .{ .bank = bank, .rng = rng, .last = last, .position = pos };
+        defer p.births = null;
+        try p.recipient().machine.?.dispatch(p.host());
+        const machine = p.recipient().machine.?;
+        if (machine.pc != last or !machine.resuming_command or p.burst.?.count != last - first) return error.StaleS2ContactHost;
+        p.burst.?.after = rng.cursor;
+        p.burst.?.next_pc = current.reaction.hit.program + 2 * @as(u32, steps[last].word);
+        p.phase = .child_boundary;
+        return &p.burst.?;
+    }
+    fn childCommand(p: *Contact) !bool {
+        const bound = p.births orelse return false;
+        const m = p.recipient().machine.?;
+        if (m.pc == bound.last) return false;
+        const step = p.resource.reaction.hit.steps[m.pc];
+        const op = step.op.child;
+        const id: u8 = @intCast(op.selector_word % 256 / 3);
+        const script = bound.bank.scripts[id];
+        const visual = try bound.bank.visual(op.resource);
+        const slot = try p.pool.claim(.{ .delay = op.delay, .remaining = script.active_ticks, .child = .{ .visual = visual, .script = id, .position = bound.position, .offset = .{ @truncate(op.offset[0]), @truncate(op.offset[1]) }, .scale_q12 = switch (op.selector_word % 256 % 3) {
+            1 => 2730,
+            2 => 6144,
+            else => 4096,
+        }, .angle_q12 = 0 } });
+        var angle: ?u32 = null;
+        if (slot) |i| {
+            // C122C branches on failure BEFORE C1360; the selector alone
+            // cannot spend a draw. No inherited 98/99 palette/angle guess.
+            angle = if (script.random_angle) ((@as(u32, try bound.rng.next()) * 4097) >> 15) << 12 else 0;
+            p.pool.managed[i].?.child.?.angle_q12 = angle.?;
+        }
+        const b = &p.burst.?;
+        b.rows[b.count] = .{ .source_pc = p.resource.reaction.hit.program + 2 * @as(u32, step.word), .slot = slot, .handle = if (slot) |i| p.cells[i].handle else null, .visual = visual, .script = id, .position = bound.position, .angle_q12 = angle, .delay = op.delay };
+        b.count += 1;
+        return true;
+    }
     pub fn takeMissRelease(p: *Contact) !?MissRelease {
         try p.check();
         if (p.phase == .released) return error.StaleS2ContactHost;
@@ -435,6 +560,8 @@ pub const Contact = struct {
         const p: *Contact = @ptrCast(@alignCast(ctx));
         const issuer = id == p.resource.record.issuer;
         const a = p.subject(id, .self);
+        // Only the original parked recipient command can be resumed.
+        if (!issuer and c == .effect) return p.childCommand();
         if (resuming) return error.StaleS2ContactHost;
         switch (c) {
             .animation => |seq| {
@@ -472,10 +599,6 @@ pub const Contact = struct {
                 p.cue_count += 1;
             }, // actual request, no sound playback claim
             .effect => {
-                // P8 selected the real pose; the very next shared operation
-                // requires an actual effect owner. Park this port program at
-                // its original op32/op33 without inventing an allocation.
-                if (!issuer) return false;
                 if (p.v.list.flags & 0x02000000 == 0) {
                     const x = p.issuerTrack().steps[a.machine.?.pc].cue.particle;
                     const sx: i16 = @truncate((a.position_q12[0] >> 12) + x.offset[0]);
@@ -526,6 +649,17 @@ pub const Contact = struct {
                 try b.machine.?.dispatch(p.host());
             }
         }
+        // CFDA0 writes actor.drawable+18 before BE434 can replace its pose.
+        // No camera/known drawable prior means the later op32 must hold.
+        if (p.tail == null and p.boundary == .recipient_child) {
+            p.depth = null;
+            // C573C..5798: a later P8 install also sets bit 2. It cannot
+            // retroactively manufacture a depth for a prior ineligible row.
+            const target_row = p.v.rows[p.resource.record.target];
+            if (p.v.party_updates == true and target_row.flags & 2 != 0) if (p.v.child_camera) |cam| if (target_row.depth_inputs) |input| {
+                p.depth = try attachment.Sample.capture(cam, p.recipient().position_q12, input, p.callback + 1);
+            };
+        }
         p.callback += 1;
         if (p.tail) |*t| {
             if (p.actor().machine.?.halted) {
@@ -569,7 +703,7 @@ pub const Contact = struct {
                 publish(p.recipient(), c.*);
             }
         }
-        p.pool.graphics();
+        try p.pool.graphics();
         p.phase = .actor;
     }
     /// BE434/BE900. This cutpoint is after the real recipient's first

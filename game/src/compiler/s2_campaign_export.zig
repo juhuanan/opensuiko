@@ -987,6 +987,7 @@ pub fn exportCampaignPackage(
         const program = try image.extract(io, gpa, fst.lba, fst.size);
         defer gpa.free(program);
         ordinary.ko_observers = try s2_battle_sources.koObservers(arena, fst.lba, program);
+        ordinary.child_bank = try @import("s2_recipient_children.zig").acquire(arena, gpa, io, image, entries, slus_bytes, program, ordinary);
     }
     const battle_trial_zon = try zon_fmt.stringifyAlloc(arena, .{
         .s2_ordinary_formations = ordinary,

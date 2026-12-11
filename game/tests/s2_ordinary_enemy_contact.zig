@@ -926,10 +926,11 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
     const ph = battle.s2_contact;
     const ko = battle.s2_ko_playback;
     const ah = battle.actor_host;
-    for ([_]enum { vc, vi, vb, vc_full }{ .vc, .vi, .vb, .vc_full }) |site| {
-        const hit = site == .vi or site == .vb;
+    for ([_]enum { vc, vi, vb, vc_full, vb_full, vb_one, vb_no_depth }{ .vc, .vi, .vb, .vc_full, .vb_full, .vb_one, .vb_no_depth }) |site| {
+        const vb = site == .vb or site == .vb_full or site == .vb_one or site == .vb_no_depth;
+        const hit = site == .vi or vb;
         const stress = site == .vi;
-        const full = site == .vc_full;
+        const full = site == .vc_full or site == .vb_full;
         const cid: u8 = if (hit) 80 else 1;
         var f = try FightSample.init(loaded.value.s2_ordinary_formations.?, if (stress) 8 else if (hit) 1 else 2, if (stress) 2 else if (hit) 16 else 1, 1, if (stress) 0 else if (hit) 51 else 8);
         var people = [_]forms.PartyTarget{ try armedHuman(&s, pow, cid, 1), try armedHuman(&s, pow, 18, 4) };
@@ -964,7 +965,7 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
             const text: []const u8 = if (stress) "3b92cfdf6bc6b20e0a5cae5051a2ce1cc2633c9dcdca3636984b3e5ce4fb77dc" else if (hit) "f073752ab99aa98cda0d3c5e923f5778a9177543510c7df90e5906d97d6387dc" else "29519042697bf0d05b39795533c1897d73800878a86b217900d89d83d9d60883";
             _ = try std.fmt.hexToBytes(&expected, text);
             try std.testing.expectEqualSlices(u8, &expected, &digest);
-            if (site == .vb) try std.testing.expectEqual(@as(i32, -73), try ground.at(-510, -190));
+            if (vb) try std.testing.expectEqual(@as(i32, -73), try ground.at(-510, -190));
         }
         const v = try q.b.encounter.at(f.live[0].ref.ordinal);
         for (rows[0..n], body[0..n], 0..) |*r, *b, i| {
@@ -983,8 +984,21 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
         if (full) for (cells[2..]) |*cell| {
             cell.* = .{ .flags = 2, .handle = 0 };
         };
+        if (site == .vb_one) for (cells[5..]) |*cell| {
+            cell.* = .{ .flags = 0, .handle = 89 };
+        };
         var pool = ph.FixedPool{ .cells = &cells };
         var view = ko.View{ .list = &q, .selected = t, .runtime = &runtime, .rows = rows[0..n], .particles = &cells };
+        // Controlled current controller, initialized from this formation's
+        // actual authored camera block, not a claim about the prior camera path.
+        var camera: ph.attachment.camera.ActorController = undefined;
+        if (vb) {
+            camera = try originalChildCamera(a, overlays);
+            view.child_camera = &camera;
+            view.party_updates = true;
+            if (site != .vb_no_depth) rows[0].flags |= 2; // original prior row admitted for CFDA0, separate from P8 install
+            rows[0].depth_inputs = .{ .bias = 0, .fixed = 0 }; // CFC14/CFC18 constructor priors
+        }
         var driver: ph.Contact = .{};
         try std.testing.expectError(error.S2ActionListHeld, driver.begin(&view, &pool));
         var prev = first;
@@ -1016,7 +1030,7 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
         try std.testing.expectError(error.StaleS2ContactHost, duplicate.begin(&view, &pool));
         var copied = driver;
         try std.testing.expectError(error.StaleS2ContactHost, copied.callbackPass());
-        try std.testing.expect(issuer.highlights == 1 and recipient.highlights == 8 and issuer.animation == 4 and !issuer.machine.?.halted and issuer.machine.?.pc == (if (site == .vb) @as(usize, 4) else 3));
+        try std.testing.expect(issuer.highlights == 1 and recipient.highlights == 8 and issuer.animation == 4 and !issuer.machine.?.halted and issuer.machine.?.pc == (if (vb) @as(usize, 4) else 3));
         try std.testing.expectError(error.S2ActorCallbackOrder, driver.actorPass());
         issuer.signals |= driver.resource.waitMask();
         try std.testing.expectError(error.UnownedS2ContactSignal, driver.callbackPass());
@@ -1050,10 +1064,10 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
                 try std.testing.expectError(error.S2ActorCallbackOrder, driver.callbackPass());
                 try std.testing.expectError(error.S2ActorCallbackOrder, driver.graphicsTail());
                 if (try driver.pendingRecipientChild()) |cmd| {
-                    try std.testing.expect(site == .vb and cmd.pool == &pool and cmd.source_pc == receipt.source + 24 and std.meta.eql(cmd.ticket, t) and cmd.sprite_extent_lba == 90792 and cmd.sequence == 1 and cmd.piece == 4);
-                    try std.testing.expect(cmd.child.group == 1 and cmd.child.selector_word == 6159 and cmd.child.resource == 36 and cmd.child.delay == 0 and pool.managed[2] != null and pool.managed[3] != null and pool.managed[4] == null);
+                    try std.testing.expect(vb and cmd.pool == &pool and cmd.source_pc == receipt.source + 24 and std.meta.eql(cmd.ticket, t) and cmd.sprite_extent_lba == 90792 and cmd.sequence == 1 and cmd.piece == 4);
+                    try std.testing.expect(cmd.child.group == 1 and cmd.child.selector_word == 6159 and cmd.child.resource == 36 and cmd.child.delay == 0 and (pool.managed[2] != null) == !full and (pool.managed[3] != null) == !full and pool.managed[4] == null);
                     try std.testing.expect(std.meta.eql(cmd, (try driver.pendingRecipientChild()).?));
-                } else try std.testing.expect(site != .vb);
+                } else try std.testing.expect(!vb);
                 // Independent raw P1/own-sequence envelopes, measured after the actual actor machine and before its next graphics tail.
                 try std.testing.expect(first_motion != null and first_cell != null and first_signal != null and published[0] and published[1]);
                 if (stress) {
@@ -1083,8 +1097,129 @@ test "native ordinary issuer drives its own pose, motion and fixed children befo
         } else {
             try std.testing.expectError(error.S2ContactNotContinuable, driver.resumeMiss());
             try std.testing.expect(try driver.takeMissRelease() == null and q.released_contacts == 0);
+            if (site == .vb_no_depth) {
+                view.registered_children = &q.b.child_bank.?;
+                try std.testing.expect(view.rows[0].flags & 2 != 0 and driver.depth == null);
+                try std.testing.expectError(error.UnboundS2ChildTransform, driver.resumeChildren(&f.cursor));
+                try std.testing.expectEqualDeep(cursor, f.cursor);
+            } else if (vb) try verifyChildBurst(&driver, &view, &f.cursor, if (full) 0 else if (site == .vb_one) 1 else 3) else try std.testing.expectError(error.S2ContactNotContinuable, driver.resumeChildren(&f.cursor));
+            try std.testing.expectEqual(finalhp, [2]u16{ q.people[0].hp, q.people[1].hp });
+            try std.testing.expect(q.released_contacts == 0 and q.count == node_count and q.phase == .list_exhausted);
         }
     }
+}
+
+fn originalChildCamera(a: A, files: std.Io.Dir) !battle.s2_contact.attachment.camera.ActorController {
+    const d = try files.readFileAlloc(io, "areas/VB17.BIN", a, .limited(1024 * 1024));
+    var h: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(d, &h, .{});
+    try std.testing.expectEqualStrings("806a0dafbb8c13bbdac71344e4c1b54d9f10b93ccee918e50760764ffbf2e511", &std.fmt.bytesToHex(h, .lower));
+    // VB17's original shatter initializer calls D4038 with this specific
+    // immediate address; test injection fixes the view, NOT battle time.
+    const pc = 0x4dd0;
+    try std.testing.expectEqual(@as(u32, 0x34424038), std.mem.readInt(u32, d[pc + 4 ..][0..4], .little));
+    const addr = (std.mem.readInt(u32, d[pc + 8 ..][0..4], .little) & 65535) * 65536 +% @as(u32, @bitCast(@as(i32, std.mem.readInt(i16, d[pc + 12 ..][0..2], .little))));
+    try std.testing.expectEqual(@as(u32, 0x801375a0), addr);
+    var ch: [9]i32 = undefined;
+    for (&ch, 0..) |*c, i| c.* = std.mem.readInt(i16, d[addr - 0x8010dc50 + 2 * i ..][0..2], .little);
+    return .init(.{ .angles = ch[0..3].*, .scale = ch[3..6].*, .focus = ch[6..9].*, .translation = .{ 0, 0, 1024 } });
+}
+test "S2 native contact projection uses both entire original trigonometric tables rather than the S1 table" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var files = try dir(a, "SUIKODEN_TEST_S2_BATTLE_PROGRAMS");
+    defer files.close(io);
+    const raw = try files.readFileAlloc(io, "max_slus.bin", a, .limited(2 * 1024 * 1024));
+    var hash: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(raw, &hash, .{});
+    try std.testing.expectEqualStrings("7775119b84e9467a510a62f31543cc346b112a5b788943d535f28179b657f7d1", &std.fmt.bytesToHex(hash, .lower));
+    const base = std.mem.readInt(u32, raw[24..28], .little);
+    for (0..4096) |i| {
+        const sp = battle.s2_contact.attachment.sincos(@intCast(i));
+        for (sp, 0..) |v, k| try std.testing.expectEqual(v, @as(i32, std.mem.readInt(i16, raw[2048 + 0x80103110 - base + 4 * i + 2 * k ..][0..2], .little)));
+        if (i <= 1024) try std.testing.expectEqual(sp[0], @as(i32, std.mem.readInt(i16, raw[2048 + 0x801022c0 - base + 2 * i ..][0..2], .little)));
+    }
+}
+
+fn verifyChildBurst(p: *battle.s2_contact.Contact, v: *battle.s2_ko_playback.View, rng: anytype, accepted: u8) !void {
+    const q = v.list;
+    const prior = rng.*;
+    const cells = p.cells.*;
+    const r = p.resource.record;
+    const before = p.receipt.?;
+    const req = (try p.pendingRecipientChild()).?;
+    try std.testing.expectError(error.UnboundS2ChildBank, p.resumeChildren(rng));
+    var foreign = q.b.child_bank.?;
+    v.registered_children = &foreign;
+    try std.testing.expectError(error.UnboundS2ChildBank, p.resumeChildren(rng));
+    v.registered_children = &q.b.child_bank.?; // controlled already registered FST table[12]
+    const sh = v.rows[r.target].scratch;
+    v.rows[r.target].scratch[0] = 98;
+    try std.testing.expectError(error.UnboundS2ChildStyle, p.resumeChildren(rng));
+    v.rows[r.target].scratch = sh;
+    const camera = v.child_camera;
+    v.child_camera = null;
+    try std.testing.expectError(error.UnboundS2ChildTransform, p.resumeChildren(rng));
+    v.child_camera = camera;
+    var wrong = camera.?.*;
+    v.child_camera = &wrong;
+    try std.testing.expectError(error.StaleS2ChildTransform, p.resumeChildren(rng));
+    v.child_camera = camera;
+    const pos = v.runtime.actors[r.target].position_q12;
+    v.runtime.actors[r.target].position_q12[0] += 4096;
+    try std.testing.expectError(error.StaleS2ChildTransform, p.resumeChildren(rng));
+    v.runtime.actors[r.target].position_q12 = pos;
+    const original_depth = p.depth.?.pass;
+    p.depth.?.pass -= 1;
+    try std.testing.expectError(error.StaleS2ChildTransform, p.resumeChildren(rng));
+    p.depth.?.pass = original_depth;
+    var other = prior;
+    try std.testing.expectError(error.StaleS2ChildDraws, p.resumeChildren(&other));
+    const key = v.runtime.actors[r.target].frame;
+    v.runtime.actors[r.target].frame += 1;
+    try std.testing.expectError(error.StaleS2ContactHost, p.resumeChildren(rng));
+    v.runtime.actors[r.target].frame = key;
+    try std.testing.expectEqualDeep(cells, p.cells.*);
+    try std.testing.expectEqualDeep(prior, rng.*);
+    const burst = try p.resumeChildren(rng);
+    try std.testing.expect(std.meta.eql(burst.ticket, req.ticket) and burst.pass == 35 and burst.actor_lba == 90792 and burst.attachment.row == 0x318c and burst.attachment.attachment == 0x2f70 and std.meta.eql(burst.attachment.xy, [2]i8{ -8, -40 }));
+    try std.testing.expectEqual(@as(u16, 126), burst.depth);
+    try std.testing.expect(burst.before == 20 and burst.count == 3 and burst.next_pc == 0x350c4 + 66 and p.resource.reaction.hit.steps[v.runtime.actors[r.target].machine.?.pc].op == .spray);
+    var expected = prior;
+    for (burst.births(), 0..) |entry, i| {
+        const cid = ([3]u8{ 5, 3, 3 })[i];
+        try std.testing.expect(entry.script == cid and entry.source_pc == req.source_pc + 14 * i and entry.delay == ([3]u8{ 0, 4, 8 })[i] and entry.visual.row == ([3]u32{ 0x9fe4, 0x9ef4, 0x9ef4 })[i]);
+        try std.testing.expectEqual([3]i16{ 122, -30, 32 }, entry.position);
+        if (i == 0) try std.testing.expect(entry.visual.clip.frames.len == 5 and entry.visual.clip.frames[0].piece == 31 and entry.visual.clip.frames[4].piece == 35);
+        if (i < accepted) {
+            const index: i32 = @intCast(4 + i);
+            try std.testing.expectEqual(index, @as(i32, entry.slot.?));
+            const e = p.pool.managed[entry.slot.?].?.child.?;
+            const angle = if (i == 0) @as(u32, 0) else ((@as(u32, try expected.next()) * 4097) >> 15) << 12;
+            try std.testing.expect(entry.handle == p.cells[entry.slot.?].handle and p.cells[entry.slot.?].flags == 39 and e.angle_q12 == angle and e.visual == entry.visual and e.scale_q12 == 4096 and e.script == cid and entry.angle_q12 == angle);
+            try std.testing.expectEqual(([3][2]i8{ .{ 0, 0 }, .{ -2, 2 }, .{ 2, -2 } })[i], e.offset);
+        } else try std.testing.expect(entry.slot == null and entry.handle == null and entry.angle_q12 == null);
+    }
+    try std.testing.expectEqualDeep(expected, rng.*);
+    try std.testing.expect(burst.after == rng.cursor and expected.cursor == prior.cursor + @as(usize, if (accepted >= 3) 2 else 0));
+    try std.testing.expectError(error.S2ContactNotContinuable, p.resumeChildren(rng));
+    try std.testing.expect(try p.pendingRecipientChild() == null and try p.takeMissRelease() == null and std.meta.eql(before, p.receipt.?));
+    // Controlled graphics-owner passes only. Not scheduling a second P8 or
+    // advancing the held op46. Original active bit clears one tail BEFORE
+    // each handle is actually reusable, including both stored delays.
+    for (1..33) |tick| {
+        try p.pool.graphics();
+        for (burst.births()) |entry| if (entry.slot) |slot| {
+            const release = @as(usize, if (entry.script == 5) 15 else 23) + entry.delay + 1;
+            const cell = p.cells[slot];
+            try std.testing.expect(cell.flags == (if (tick < release - 1) @as(u16, 39) else 4));
+            try std.testing.expect(cell.handle == (if (tick < release) entry.handle.? else 0));
+        };
+    }
+    try std.testing.expectEqualDeep(cells[0..2].*, p.cells[0..2].*);
+    try std.testing.expectEqualDeep(expected, rng.*);
+    std.debug.print("S2 VB17 case {d}/3 accepted, registered BF seq36/6, actual JOI piece4 ({d},{d}) depth {d} born {any}; shared draws {d}:{x}->{d}:{x}, held P8 op46+{x}; cell release tails 16/28/32 if admitted\n", .{ accepted, burst.attachment.xy[0], burst.attachment.xy[1], burst.depth, burst.rows[0].position, prior.cursor, prior.bios_state.?, rng.cursor, rng.bios_state.?, burst.next_pc });
 }
 
 // The surrounding BC440 coordinator and other actors are deliberately scoped

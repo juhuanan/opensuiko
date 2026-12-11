@@ -2,6 +2,7 @@
 //! Offsets name its own PLAY/area container. Timing comes from the authored
 //! sequence or movement/wait instruction; no guessed attack duration.
 const std = @import("std");
+pub const child = @import("s2_recipient_children.zig");
 pub const recipient = @import("s2_recipient_effect.zig");
 pub const Frame = @import("s2_sprite_sequence.zig").Frame;
 pub const Cursor = @import("s2_sprite_sequence.zig").Cursor;
@@ -150,6 +151,13 @@ pub const ActivePrograms = struct {
     /// table[0] of this exact active PLAY. Present only for the ordinary
     /// zero-selector/rate, select own sequence 0, wait, then halt-0 loop.
     neutral_idle: ?u32 = null,
+    // Section+24's own 20-byte piece row, pointer at +16. The first
+    // signed pair is selected by CF268 mode zero, not the part rectangle.
+    hit_anchors: []const child.Anchor = &.{},
+    pub fn hitAnchor(p: ActivePrograms, piece: u8) !child.Anchor {
+        for (p.hit_anchors) |a| if (a.piece == piece) return a;
+        return error.UnboundS2ChildAnchor;
+    }
     pub fn validate(p: ActivePrograms) !void {
         if (p.cid == 0 or p.cid >= 85 or p.lba == 0 or p.extent < 36 or
             p.table < 36 or p.table & 3 != 0 or p.sprite < 36 or p.sprite & 3 != 0 or p.sprite == p.table or
@@ -159,6 +167,14 @@ pub const ActivePrograms = struct {
             return error.StaleS2ActorPrograms;
         if (p.neutral_idle) |pc| if (pc & 1 != 0 or pc < @as(u64, p.table) + 4 * (@as(u64, p.count) + 1) or @as(u64, pc) + 8 > p.sprite or pc == p.evade_offset) return error.StaleS2ActorPrograms;
         try p.hit_clip.validate();
+        if (p.hit_anchors.len > p.hit_clip.frames.len) return error.StaleS2ActorPrograms;
+        for (p.hit_anchors, 0..) |v, i| {
+            if (v.row & 3 != 0 or v.row == 0 or @as(u64, v.row) + 20 > p.extent or v.attachment == 0 or @as(u64, v.attachment) + 2 > p.extent) return error.StaleS2ActorPrograms;
+            for (p.hit_anchors[0..i]) |o| if (o.piece == v.piece) return error.StaleS2ActorPrograms;
+            for (p.hit_clip.frames) |fr| {
+                if (fr.piece == v.piece) break;
+            } else return error.StaleS2ActorPrograms;
+        }
         if (p.evade) |t| {
             if (t.id != 3 or t.source != p.evade_offset) return error.StaleS2ActorPrograms;
             try validateBank(&.{t}, p.extent);

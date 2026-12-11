@@ -5,11 +5,13 @@ const std = @import("std");
 const forms = @import("s2_ordinary_formations");
 const actions = forms.actions;
 const actor_host = @import("battle_actor_host.zig");
+const attachment = @import("s2_child_attachment.zig");
 const vm = @import("battle_actor_program.zig");
 
 pub const Row = struct {
     identity: union(enum) { party: u8, enemy: forms.EnemyRef },
     flags: u16, // actor work+0; bit 0 is active, bit 1 permits a resident program
+    depth_inputs: ?attachment.DepthInputs = null, // current render object signed bias and fixed depth, never assumed zero
     program_id: ?u8 = null, // work+33; resident, not a PLAY directory ID
     target_q12: [3]i32 = .{ 0, 0, 0 }, // copied from target's current position on dispatch
     status: u32, // displayed +100, not the already updated numerical +88
@@ -26,6 +28,8 @@ pub const View = struct {
     particles: ?*const [24]Particle,
     may_advance_record: bool = false, // coordinator+8560; separate from holder halt
     camera: ?struct { flags: u32, issuer: i32 } = null, // current +436 and +10108, not a visual completion
+    child_camera: ?*const attachment.camera.ActorController = null,
+    registered_children: ?*const forms.feedback.child.Packet = null, // FST table[12] bound on this view, not merely a packaged resource
     party_updates: ?bool = null, // +8612 admits C9CA8 for eligible party rows
 
     // The selected list ticket is the native current issuer (+802). It may

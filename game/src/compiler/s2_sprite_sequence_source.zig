@@ -47,6 +47,13 @@ fn readPiece(r: Reader, section: usize, index: u8) !Piece {
     };
 }
 
+pub fn readAnchor(data: []const u8, base: u32, section: usize, id: u8) !animation.child.Anchor {
+    const r: Reader = .{ .data = data, .base = base };
+    const piece = try readPiece(r, section, id);
+    const off = try r.ptr(piece.offset + 16, 2);
+    if (off == 0) return error.MissingFieldAnimationPiece;
+    return .{ .piece = id, .row = @intCast(piece.offset), .attachment = @intCast(off), .xy = .{ @bitCast(data[off]), @bitCast(data[off + 1]) } };
+}
 pub fn readSequence(data: []const u8, base: u32, section: usize, raw_id: u8) !SourceSequence {
     const r: Reader = .{ .data = data, .base = base };
     const sec = try r.span(section, 32);
