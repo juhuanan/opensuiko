@@ -379,13 +379,18 @@ pub const PlayContainer = struct {
         if (self.portrait_indices) |p| allocator.free(p);
     }
 
-    pub fn parse(allocator: std.mem.Allocator, data: []const u8) !PlayContainer {
+    /// Native identity can be read without decoding any sprite, portrait or pixel.
+    pub fn characterId(data: []const u8) !u8 {
         if (data.len < 36) return error.InvalidPlayContainer;
         const version = std.mem.readInt(u32, data[0..4], .little);
         if (version != 4) return error.InvalidPlayContainer;
         const char_id_u32 = std.mem.readInt(u32, data[4..8], .little);
         if (char_id_u32 > 255) return error.InvalidPlayContainer;
+        return @intCast(char_id_u32);
+    }
 
+    pub fn parse(allocator: std.mem.Allocator, data: []const u8) !PlayContainer {
+        const cid = try characterId(data);
         const s1_off: usize = std.mem.readInt(u32, data[12..16], .little);
         const s2_off: usize = std.mem.readInt(u32, data[28..32], .little);
         const portrait_off: usize = std.mem.readInt(u32, data[32..36], .little);
@@ -407,7 +412,7 @@ pub const PlayContainer = struct {
         }
 
         return .{
-            .char_id = @intCast(char_id_u32),
+            .char_id = cid,
             .battle = battle,
             .field = field,
             .portrait_indices = portrait_indices,

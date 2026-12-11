@@ -182,6 +182,8 @@ test "merchant claim requires true items and matching event source; restamping p
     try services.writeFile(io, .{ .sub_path = "s2_merchants.zon", .data = bytes });
     try tmp.dir.writeFile(io, .{ .sub_path = "s2_scene_sources.zon", .data = ".{}\n" });
     try reject(tmp.dir, error.S2MerchantFieldMismatch, "services/s2_merchants.zon");
+    // Remove only the merchant claim below. Other readers still need the source ledger.
+    try tmp.dir.writeFile(io, .{ .sub_path = "s2_scene_sources.zon", .data = evidence });
     const no_claim = try std.mem.replaceOwned(u8, a, prov, "merchant_calls_sha256", "unclaimed_merchants");
     defer a.free(no_claim);
     try tmp.dir.writeFile(io, .{ .sub_path = "s2_provenance.zon", .data = no_claim });

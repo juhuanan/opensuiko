@@ -168,6 +168,7 @@ pub const CampaignExportSummary = struct {
     duel_programs_sha256: ?[]const u8 = null,
     item_catalogue_sha256: ?[]const u8 = null,
     merchant_calls_sha256: ?[]const u8 = null,
+    roster_sources_sha256: ?[]const u8 = null,
     bgm_tracks: usize,
     room_zon_sha256: []const u8,
     new_game_zon_sha256: []const u8,
@@ -501,6 +502,7 @@ pub fn exportCampaignPackage(
     var actor_programs: @import("s2_combat_feedback.zig").Family = .{};
     var opcode_audit = try @import("s2_opcode_coverage.zig").Audit.init(gpa, id.id == .north_america_1_0);
     defer opcode_audit.deinit();
+    var roster_sites: ?@import("s2_roster_sites.zig").Collector = if (native_start != null) .{} else null;
     const Merchants = @import("s2_merchants.zig").Collector;
     var merchants: ?Merchants = if (native_start != null) try Merchants.open(io, gpa, image, slus_bytes, entries) else null;
     var battle_sources: std.ArrayList(s2_battle_sources.Area) = .empty;
@@ -595,6 +597,7 @@ pub fn exportCampaignPackage(
         }
         try opcode_audit.observe(gpa, evidence, scenes, collected.packets.items[before_rooms..]);
         if (merchants) |*c| try c.observe(arena, aa, slus_bytes, evidence, area_bytes, opcode_audit.module_calls.items);
+        if (roster_sites) |*c| try c.observe(arena, evidence, area_bytes, opcode_audit.roster_calls.items);
         if (area_added_any) areas_exported += 1;
         try coverage.append(arena, evidence);
     }
@@ -643,6 +646,7 @@ pub fn exportCampaignPackage(
         }
         try opcode_audit.observe(gpa, evidence, scenes, collected.packets.items[before_rooms..]);
         if (merchants) |*c| try c.observe(arena, a, slus_bytes, evidence, raw, opcode_audit.module_calls.items);
+        if (roster_sites) |*c| try c.observe(arena, evidence, raw, opcode_audit.roster_calls.items);
         try coverage.append(arena, evidence);
     }
 
@@ -1079,6 +1083,7 @@ pub fn exportCampaignPackage(
     var services_dir = try out_dir.createDirPathOpen(io, "services", .{});
     defer services_dir.close(io);
     const item_stamp = try @import("s2_item_catalogue.zig").writeCampaign(io, gpa, image, slus_bytes, entries, services_dir, native_start != null);
+    const roster_stamp: ?[64]u8 = if (roster_sites) |*c| try @import("s2_character_catalogue.zig").write(io, gpa, image, entries, slus_bytes, out_dir, scope_label, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), c.areas.items) else null;
     const merchant_stamp: ?[64]u8 = if (merchants) |*c| try c.write(io, gpa, services_dir, scope_label, &id.boot_sha256, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources)) else null;
     // Required compatibility inputs for the shared package-content build.
     // These do not describe a native S2 merchant, offer or inn.
@@ -1128,6 +1133,7 @@ pub fn exportCampaignPackage(
         .war_deployment_sha256 = if (war_stamp) |v| try out_arena.dupe(u8, &v) else null,
         .duel_programs_sha256 = duel_stamp,
         .item_catalogue_sha256 = item_stamp,
+        .roster_sources_sha256 = if (roster_stamp) |stamp| try out_arena.dupe(u8, &stamp) else null,
         .merchant_calls_sha256 = if (merchant_stamp) |stamp| try out_arena.dupe(u8, &stamp) else null,
         .bgm_tracks = bgm_tracks.items.len,
         .room_zon_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(room_zon)),

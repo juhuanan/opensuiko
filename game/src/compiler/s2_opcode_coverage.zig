@@ -99,8 +99,11 @@ pub const Manifest = struct {
 
 pub const ModuleCall = struct { scene: u8, event: u16, script_offset: u32, pc: u32, bytes: u16, sha256: [64]u8 };
 
+pub const RosterCall = ModuleCall;
+
 pub const Audit = struct {
     module_calls: std.ArrayList(ModuleCall) = .empty,
+    roster_calls: std.ArrayList(RosterCall) = .empty,
     allocator: std.mem.Allocator,
     qualified: bool,
     totals: Totals = .{},
@@ -118,6 +121,7 @@ pub const Audit = struct {
 
     pub fn deinit(a: *Audit) void {
         a.module_calls.deinit(a.allocator);
+        a.roster_calls.deinit(a.allocator);
         a.rows.deinit();
     }
 
@@ -126,6 +130,7 @@ pub const Audit = struct {
     /// room name or an assumed subset. Never decode an unqualified release.
     pub fn observe(a: *Audit, scratch: std.mem.Allocator, overlay: anytype, original: anytype, packets: anytype) !void {
         a.module_calls.clearRetainingCapacity();
+        a.roster_calls.clearRetainingCapacity();
         if (overlay.scenes.len != original.len) return error.OpcodeSceneMismatch;
         a.loc.overlay += 1;
         a.totals.overlays += 1;
@@ -211,6 +216,7 @@ const Sink = struct {
     ns: Namespace,
     stream_offset: usize,
     bytes: []const u8,
+    staged: ?struct { start: usize, end: usize } = null,
 
     fn scan(s: *Sink, scratch: std.mem.Allocator) !void {
         const result = if (s.ns == .action) walk.actions(scratch, s.bytes, s) else walk.predicates(scratch, s.bytes, s);
@@ -234,6 +240,32 @@ const Sink = struct {
             const n = 1 + w.exact;
             if (n > s.bytes.len - pc) return error.OpcodeOutsideOwner;
             try s.audit.module_calls.append(s.audit.allocator, .{ .scene = s.scene, .event = @intCast(s.event), .script_offset = @intCast(s.stream_offset), .pc = @intCast(pc), .bytes = @intCast(n), .sha256 = @import("catalog.zig").sha256Hex(s.bytes[pc..][0..n]) });
+        }
+        // The walker publishes ascending established starts. A byte that
+        // merely looks like 46 in a counted payload cannot satisfy this join.
+        if (s.ns == .action) {
+            const op = s.bytes[pc];
+            if (s.staged) |staged| {
+                if (pc == staged.end and w == .exact and w.exact == 2 and
+                    op == 0x46 and edge == .ordinary and s.bytes.len - pc >= 3 and
+                    (s.bytes[pc + 1] == 0 or s.bytes[pc + 1] == 2) and s.bytes[pc + 2] == 0)
+                {
+                    const ins = s.bytes[staged.start .. pc + 3];
+                    try s.audit.roster_calls.append(s.audit.allocator, .{
+                        .scene = s.scene,
+                        .event = @intCast(s.event),
+                        .script_offset = @intCast(s.stream_offset),
+                        .pc = @intCast(staged.start),
+                        .bytes = @intCast(ins.len),
+                        .sha256 = identity.sha256Hex(ins),
+                    });
+                }
+                s.staged = null;
+            }
+            if (op == 0x70 and w == .exact and edge == .ordinary) {
+                const n = w.exact;
+                if (n >= 3 and n <= s.bytes.len - pc - 1) s.staged = .{ .start = pc, .end = pc + 1 + n };
+            }
         }
         return s.writeSite(pc, w, @tagName(edge), join);
     }
@@ -363,4 +395,20 @@ test "module calls are exact bounded instruction starts, never byte-search hits 
     s.bytes = raw[0..9];
     try s.scan(gpa);
     try std.testing.expectEqual(@as(usize, 0), a.module_calls.items.len);
+}
+
+test "roster request requires two consecutive genuine starts, not a 46 payload byte" {
+    const gpa = std.testing.allocator;
+    var a = try Audit.init(gpa, true);
+    defer a.deinit();
+    const raw = [_]u8{ 0x70, 4, 1, 1, 0x46, 1, 0x46, 2, 0, 0xff, 0xfe };
+    var s = Sink{ .audit = &a, .overlay = "example", .scene = 2, .event = 41, .emitted = true, .ns = .action, .stream_offset = 804, .bytes = &raw };
+    try s.scan(gpa);
+    try std.testing.expectEqual(@as(usize, 1), a.roster_calls.items.len);
+    const c = a.roster_calls.items[0];
+    try std.testing.expect(c.pc == 0 and c.scene == 2 and c.event == 41 and c.script_offset == 804 and c.bytes == 9);
+    a.roster_calls.clearRetainingCapacity();
+    s.bytes = raw[0..7];
+    try s.scan(gpa);
+    try std.testing.expectEqual(@as(usize, 0), a.roster_calls.items.len);
 }
