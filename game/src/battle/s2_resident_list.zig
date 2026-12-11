@@ -11,6 +11,7 @@ const vm = @import("battle_actor_program.zig");
 const host = @import("battle_actor_host.zig");
 const succ = @import("s2_round_successor.zig");
 pub const defeat = @import("s2_resident_defeat.zig");
+pub const loss_phase = @import("s2_loss_phase.zig");
 const corpse = @import("s2_party_corpse.zig");
 const sheet = form.second_pilot.sheet;
 pub const ContinueInput = succ.Control;
@@ -112,7 +113,7 @@ pub const RecordTrace = struct {
     issuer_done: ?u32 = null,
     released: ?u32 = null,
 };
-pub const Stage = enum { scan, pop, dispatch, clear, outer_wait, before_disposal, successor, second_page, defeat_requested, held };
+pub const Stage = enum { scan, pop, dispatch, clear, outer_wait, before_disposal, successor, second_page, defeat_requested, loss_fading, loss_cleanup, held };
 pub const Loss = struct {
     material: *const sheet.RecordReady,
     prior: [30]?RecordTrace,
@@ -126,6 +127,7 @@ pub const Loss = struct {
     freed_nodes: u8 = 0,
     freed_effects: u8 = 0,
     pending: ?defeat.FadeRequest = null,
+    handoff: ?*loss_phase.Handoff = null,
 };
 const Controller = @This();
 anchor: ?*const Controller = null,
@@ -348,6 +350,7 @@ fn gate(q: *Controller, frame: u32) !void {
             if (q.delay == 1) q.stage = .before_disposal;
         },
         .before_disposal => try q.dispose(frame),
+        .loss_fading => try q.loss.?.handoff.?.main(q, frame),
         .second_page => {
             const l = &q.loss.?;
             const n = &q.continuation.?;
@@ -622,7 +625,10 @@ fn dispose(q: *Controller, frame: u32) !void {
         l.pending = try defeat.afterDisposed(.{ .round = q.source.round, .records = q.count, .freed_effects = l.freed_effects, .freed_nodes = l.freed_nodes, .list_head_clear = q.source.count == 0, .list_cursor_clear = q.current == null }, .{ .no_enemy_control = 0, .party_loss = @intFromBool(try q.source.disposition() == .no_party_control), .alternate_exit = 0 }, .{ .ending = h.ending, .outcome = h.terminal }, q.source.flags, @intFromBool(q.source.flags & 0x14000000 != 0));
         l.freed = frame;
         q.delay = 0;
-        q.stage = .defeat_requested;
+        if (l.handoff) |operator| {
+            try operator.start(q, frame);
+            q.stage = .loss_fading;
+        } else q.stage = .defeat_requested;
         return;
     }
     n.freed = frame;
@@ -652,10 +658,44 @@ pub fn continueDefeat(q: *Controller, frame: u32) !void {
     try q.drive(frame);
 }
 
+/// Explicitly provision the actual external logical owners on the *same*
+/// BC038 disposal, before ANY request or actor pass. Without the opt-in,
+/// continueDefeat preserves its request-only fence.
+pub fn continueDefeatWith(q: *Controller, frame: u32, handoff: *loss_phase.Handoff) !void {
+    if (q.anchor != q or q.ordinal >= std.math.maxInt(u32) - 72 or frame != q.ordinal + 1) return error.StaleS2ResidentFrame;
+    try q.check();
+    if (q.loss == null) return error.UnboundS2RoundDisposition;
+    try q.canDispose();
+    try handoff.arm(q);
+    q.loss.?.handoff = handoff;
+    try q.drive(frame);
+}
+
+/// The same resident C5CC4 / C56C8 actor, idle RNG, and normal effect
+/// updates own these frames. This is not a wall-clock decrement or a
+/// shortcut into a result.
+pub fn advanceDefeat(q: *Controller, frame: u32, handoff: *loss_phase.Handoff) !void {
+    if (q.anchor != q or q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1 or
+        q.stage != .loss_fading or q.loss == null or q.loss.?.handoff != handoff) return error.StaleS2ResidentFrame;
+    try q.check();
+    try handoff.ready(q, frame);
+    try q.drive(frame);
+}
+/// Only the current suspended post-BC118 main pass may release the audio
+/// service or publish physical party HP. No second actor/outer draw here.
+pub fn finishDefeatCallback(q: *Controller, frame: u32, handoff: *loss_phase.Handoff, memory: ?*loss_phase.party.Writeback) !void {
+    if (q.anchor != q or q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1 or q.stage != .loss_cleanup or
+        q.loss == null or q.loss.?.handoff != handoff) return error.StaleS2ResidentFrame;
+    try q.check();
+    q.pass = .main;
+    defer q.pass = .outside;
+    try handoff.cleanup(q, frame, memory);
+}
+
 pub fn advance(q: *Controller, frame: u32) !void {
     if (q.anchor != q) return error.StaleS2ResidentList;
     try q.check();
-    if (q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1 or q.stage == .held or q.stage == .defeat_requested or q.stage == .before_disposal) return error.StaleS2ResidentFrame;
+    if (q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1 or q.stage == .held or q.stage == .defeat_requested or q.stage == .loss_fading or q.stage == .loss_cleanup or q.stage == .before_disposal) return error.StaleS2ResidentFrame;
     if (q.stage == .successor) switch (q.continuation.?.phase) {
         .needs_menu_and_sheet, .menu_input, .prepare_commands, .issue_commands => return error.UnboundS2SecondRoundPresentation,
         .numerical_end => return q.continuation.?.numbers.?.hold orelse error.UnboundS2SecondListPlayback,
@@ -723,6 +763,13 @@ fn perform(q: *Controller, frame: u32) !void {
     const bbd38 = q.stage == .successor and q.continuation.?.phase == .wait_pilot;
     q.pass = .main;
     try q.gate(frame);
+    if (q.stage == .loss_cleanup) {
+        // BC118 returned zero INSIDE BB458. The subsequent sound/party/
+        // framebuffer operations precede C5504 and the next global posthook.
+        q.expected_draw = q.draws.cursor;
+        q.expected_word = q.draws.bios_state.?;
+        return;
+    }
     if (q.loss == null) if (q.continuation) |n| if (n.numbers) |r| if (r.frame == frame) {
         // Freeze WITHIN SEC 3F054, either at an unimplemented numeric
         // decision or before original outcome program and camera prepass.
@@ -788,4 +835,5 @@ fn finishFrame(q: *Controller, frame: u32, in_outer_wait: bool, resident_poll: b
     q.ordinal = frame;
     q.expected_draw = q.draws.cursor;
     q.expected_word = q.draws.bios_state.?;
+    if (q.stage == .loss_fading) try q.loss.?.handoff.?.outerPost(q, frame);
 }

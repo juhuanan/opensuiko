@@ -73,7 +73,7 @@ pub const FadeRequest = struct {
     fade_parameter: u16 = 0,
     fade_duration: u16 = 70,
     /// BC05C -> 92C24, using the live byte at fight +10176. This is a
-    /// separate field transition argument; do not substitute a sound ID.
+    /// pre-seek on the opposite live field bank; do not substitute a sound ID.
     field_transition_argument: u8,
     phase7_countdown: i16 = 70,
     next_callback: u32 = 0x800bc118,
@@ -82,7 +82,7 @@ pub const FadeRequest = struct {
 /// Only an already disposed second SEC list in the flags-zero package may
 /// issue this request. Mere numerical no-party-control is not disposal.
 /// No part of BC038 is acknowledged here: a missing external fade, audio,
-/// field transition callback, or native teardown owner leaves the result held.
+/// field pre-seek owner, or native teardown owner leaves the result held.
 pub fn afterDisposed(d: Disposal, flags: Flags, hooks: Hooks, formation_flags: ?u32, field_transition_argument: ?u8) !FadeRequest {
     if (d.round != 2 or d.records == 0 or d.records > 30 or d.freed_nodes != d.records or
         d.freed_effects != d.records or !d.list_head_clear or !d.list_cursor_clear or
@@ -97,9 +97,9 @@ pub fn afterDisposed(d: Disposal, flags: Flags, hooks: Hooks, formation_flags: ?
     return .{ .field_transition_argument = field_argument };
 }
 
-// If the actual pending requests complete, each genuine BC118 callback
-// decrements the signed countdown; at post-decrement 1 it clears present
-// display rows, and only below zero can the battle teardown begin.
+// The optional same-attempt phase owner runs each BC118 callback; at
+// post-decrement 1 it clears lighting control on present draw objects,
+// not sprite visibility. Only below zero can battle teardown begin.
 // Native teardown annotation only: BBA30..BBA64 snapshots +8562 and the
 // selected physical formation's +16 bit 29. BBB04..BBB38 checks its outer
 // fade gate; 6DD78..6DE00 consumes result 2. Neither 0x8000 nor 0x80000000

@@ -1595,15 +1595,22 @@ fn feedbackOracleDraw(word: *u32) u32 {
 }
 
 test "native resident list consumes distinct original enemy hit and miss lists with the one actor and effect owner" {
-    try runResidentCases(false, false);
+    try runResidentCases(.first_list);
 }
 test "normal SEC status sheet and fresh manual commands produce new numerical records on two distinct source formations" {
-    try runResidentCases(true, false);
+    try runResidentCases(.second_input);
 }
 test "real second lists publish each current party knockout before native loss admission" {
-    try runResidentCases(true, true);
+    try runResidentCases(.defeat_request);
 }
-fn runResidentCases(want_menu: bool, want_loss: bool) !void {
+test "actual resident loss callbacks fade and write the two defeated physical party members, without returning from battle" {
+    try runResidentCases(.defeat_callback);
+}
+const loss_handoff = @import("s2_loss_handoff.zig");
+const ResidentScope = enum { first_list, second_input, defeat_request, defeat_callback };
+fn runResidentCases(scope: ResidentScope) !void {
+    const want_menu = scope != .first_list;
+    const want_loss = scope == .defeat_request or scope == .defeat_callback;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -1631,6 +1638,7 @@ fn runResidentCases(want_menu: bool, want_loss: bool) !void {
         for ([_][2]u32{ .{ 0x800bac20, 0xa05027c0 }, .{ 0x800c9dcc, 0x0c0325e9 }, .{ 0x800c9de8, 0xa043006a }, .{ 0x800bbfc4, 0x90622177 }, .{ 0x800bc00c, 0x90622172 }, .{ 0x800bc01c, 0x8c622190 }, .{ 0x800bc038, 0x0c02bdc1 }, .{ 0x800bc044, 0x0c023c1d }, .{ 0x800bc054, 0x906427c0 }, .{ 0x800bc05c, 0x0c024b09 } }) |r|
             try std.testing.expectEqual(r[1], std.mem.readInt(u32, slus[r[0] - base ..][0..4], .little));
     }
+    const handoff_inputs: ?loss_handoff.Inputs = if (scope == .defeat_callback) try loss_handoff.Inputs.fromOriginal(a, s.all, slus, overlays) else null;
     const ko = battle.s2_ko_playback;
     const ph = battle.s2_contact;
     const ah = battle.actor_host;
@@ -1873,11 +1881,11 @@ fn runResidentCases(want_menu: bool, want_loss: bool) !void {
         try std.testing.expectEqualDeep(final_word, f.cursor);
         std.debug.print("successor {s}: SEC109 submit/return/init {?}/{?}/{?}, free {d} target rows/nodes at {?}, select/new commands/round 2/flag20 {?}/{?}/{?}/{?}, HP {any}, meter {d}->{d}, draw {d}:{x}; requires real menu/status sheet; zero new commands.\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", ns.submitted, ns.loaded, ns.initialized, ns.freed_nodes, ns.freed, ns.selected, ns.fresh_commands, ns.prepared, ns.armed, hp, ns.before[0], ns.after[0], f.cursor.cursor, f.cursor.bios_state.? });
         // Explicitly require original resources in the separate positive lane.
-        if (want_menu) try verifySecondInput(a, pkg, runner, &bag, old_ticket, vb, want_loss);
+        if (want_menu) try verifySecondInput(a, pkg, runner, &bag, old_ticket, vb, want_loss, if (handoff_inputs) |*inputs| inputs else null);
     }
 }
 
-fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *battle.s2_resident_list, bag: *forms.second_pilot.Bag, old: acts.Ticket, vb: bool, want_loss: bool) !void {
+fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *battle.s2_resident_list, bag: *forms.second_pilot.Bag, old: acts.Ticket, vb: bool, want_loss: bool, loss_inputs: ?*const loss_handoff.Inputs) !void {
     const sheet = forms.second_pilot.sheet;
     const q = runner.source;
     const ns = &runner.continuation.?;
@@ -2028,9 +2036,9 @@ fn verifySecondInput(a: A, pkg: std.Io.Dir, runner: *battle.s2_resident_list, ba
     if (!want_loss) return;
     const rep = if (pilot.record_pages) |*m| m else return error.UnboundS2RecordPages;
     const pages = try sheet.RecordReady.load(rep, io, battle_dir, a);
-    try verifyLossList(runner, &pages, &surface, &backing, initial_bag, old_list, vb);
+    try verifyLossList(runner, &pages, &surface, &backing, initial_bag, old_list, vb, loss_inputs);
 }
-fn verifyLossList(runner: *battle.s2_resident_list, pages: *const forms.second_pilot.sheet.RecordReady, surface: anytype, backing: *forms.second_pilot.sheet.Backing, bag: forms.second_pilot.Bag, old_list: anytype, vb: bool) !void {
+fn verifyLossList(runner: *battle.s2_resident_list, pages: *const forms.second_pilot.sheet.RecordReady, surface: anytype, backing: *forms.second_pilot.sheet.Backing, bag: forms.second_pilot.Bag, old_list: anytype, vb: bool, loss_inputs: ?*const loss_handoff.Inputs) !void {
     const q = runner.source;
     const ns = &runner.continuation.?;
     const num = ns.numbers.?;
@@ -2097,6 +2105,7 @@ fn verifyLossList(runner: *battle.s2_resident_list, pages: *const forms.second_p
     }
     try std.testing.expectEqualDeep(bag, ns.saved.bag.*);
     try std.testing.expectError(error.UnboundS2RoundDisposition, runner.continueRound(runner.ordinal + 1));
+    if (loss_inputs) |inputs| return loss_handoff.verify(runner, bag, inputs, vb);
     const end = runner.ordinal + 1;
     try runner.continueDefeat(end);
     try std.testing.expect(runner.stage == .defeat_requested and l.freed == end and l.freed_nodes == 2 and q.count == 0 and q.phase == .disposed and ns.round == 2 and ns.freed_nodes == l.prior_count);
