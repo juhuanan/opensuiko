@@ -52,22 +52,33 @@ pub const Defender = struct {
     weapon_class: ?u2, // SLUS 800747BC; class 2 cannot counter
     counter_state: i8, // source round structure +2
 
+    /// Present only for a current actor bound to its actual weapon.
+    offense: ?Offense = null,
+    pub const Offense = struct { cid: u8, attack: u16, speed: u16, luck: u16, weapon_rune: u8 };
+
     /// Normalize a *current*, unsocketed human, not a copied BOOT default.
     /// The caller supplies original CID-specific weapon class and the current
     /// armor catalog/round byte. Defend changes the hit formula, not DEF.
     pub fn fromCurrent(actor: Actor, base: [7]u8, armor: []const stats.Armor, weapon_class: ?u2, weapon_rune: ?u8, counter: ?i8) !Defender {
+        return fromAdjusted(actor, try stats.Adjusted.equipped(base, actor, armor), weapon_class, weapon_rune, counter);
+    }
+
+    pub fn armed(cid: u8, actor: Actor, base: [7]u8, armor: []const stats.Armor, weapon: stats.Weapon, level: u8, weapon_rune: ?u8, counter: ?i8) !Defender {
+        const power = try weapon.at(cid, level);
+        // These neutral human weapon/armor operands were independently
+        // established for Riou and Jowy; do not apply them to other actors.
+        if (cid != 1 and cid != 80) return error.UnboundS2CommandActor;
+        const s = try stats.Adjusted.equipped(base, actor, armor);
+        var out = try fromAdjusted(actor, s, weapon.class, weapon_rune, counter);
+        const o = s.offense(power);
+        out.offense = .{ .cid = cid, .attack = o.attack, .speed = o.speed, .luck = o.luck, .weapon_rune = weapon_rune.? };
+        return out;
+    }
+
+    fn fromAdjusted(actor: Actor, s: stats.Adjusted, weapon_class: ?u2, weapon_rune: ?u8, counter: ?i8) !Defender {
         if (actor.status & ~@as(u32, 0x08000000) != 0 or !std.mem.allEqual(u8, &actor.runes, 0) or
             (weapon_rune orelse return error.MissingS2WeaponRune) != 0) return error.UnboundS2DefenderEffects;
         const class = weapon_class orelse return error.MissingS2WeaponClass;
-        var s = stats.Adjusted.init(base);
-        for (actor.armor) |id| if (id != 0) {
-            if (id >= armor.len) return error.MissingS2StartingArmor;
-            s.wear(armor[id]);
-        };
-        for (actor.accessories) |h| if (h.item != 0 and h.item_type & 0x70 == 0x10) {
-            if (h.item >= armor.len) return error.MissingS2StartingArmor;
-            s.wear(armor[h.item]);
-        };
         const effective = try s.defenseEvasion();
         return .{ .actor = actor, .defense = effective.defense, .evasion = effective.evasion, .weapon_class = class, .counter_state = counter orelse return error.MissingS2CounterState };
     }
@@ -185,6 +196,79 @@ pub fn partyHpBranch(contact: Contact, current_hp: u16, max_hp: u16, actor: Acto
     const qty: u4 = @truncate(actor.accessories[slot].item_type);
     if (qty == 0) return error.InvalidS2HeldRevivalQuantity;
     return .{ .held_revival = .{ .slot = slot, .remaining = qty - 1 } };
+}
+
+/// Read-only combat inputs for a currently unmodified enemy; a staggered
+/// target can be attacked but cannot counter. The caller binds all live
+/// rows (also the chain candidate), not just the one under the cursor.
+pub const Foe = struct {
+    hp: u16,
+    status: u32,
+    attack: u16,
+    defense: u16,
+    evasion: u16,
+    speed: u16,
+    flags: u16,
+    neutral_resistance: u8,
+    standard_attack_resistance: u8,
+};
+pub const PlayerContact = union(enum) {
+    evaded,
+    enemy_counter: u16,
+    hit: struct { damage: u16, critical: bool, remaining_hp: u16, status_after: u32, set_stagger_turns: ?u8 },
+};
+
+/// FST 8003D57C: original command 0 against an already selected, reachable
+/// compact opponent. The caller owns the command slot and HP/status writers.
+pub fn chosenPlayerAttack(p: Defender, target_index: usize, foes: []const Foe, draws: anytype) !PlayerContact {
+    if (foes.len == 0 or foes.len > 6 or target_index >= foes.len) return error.RequiresS2Retarget;
+    const o = p.offense orelse return error.MissingS2EffectiveStats;
+    if ((o.cid != 1 and o.cid != 80) or p.actor.status != 0 or p.weapon_class != 1 or o.weapon_rune != 0 or !std.mem.allEqual(u8, &p.actor.runes, 0))
+        return error.UnboundS2PlayerEffects;
+    const evasion = p.evasion orelse return error.MissingS2EffectiveStats;
+    const defense = p.defense orelse return error.MissingS2EffectiveStats;
+    const f = foes[target_index];
+    if (f.hp == 0 or f.status & 0x04a00000 != 0) return error.RequiresS2Retarget;
+    if (f.flags != 0x30 or f.neutral_resistance != 0 or f.standard_attack_resistance != 0 or f.status & ~@as(u32, 0x200) != 0)
+        return error.UnboundS2EnemyIntake;
+    var chance: i32 = 80 + @as(i32, evasion) - f.evasion;
+    if (p.actor.hasArmor(24)) chance += 10;
+    for (p.actor.armor) |id| if (id == 77) {
+        chance += 15;
+    };
+    for (p.actor.accessories) |gear| if (gear.item == 77 and gear.item_type & 0x70 == 0x10) {
+        chance += 15;
+    };
+
+    var stream = draws.*;
+    const hit = try roll(&stream, 100) < std.math.clamp(chance, 35, 99);
+    if (!hit) {
+        // 8003C448 checks class/flags/status without a draw. The response
+        // 80039B4C uses the enemy's BASE physical attack, not its move power.
+        const outcome: PlayerContact = if (f.status & 0x200 != 0) .evaded else .{ .enemy_counter = @intCast(try varied(f.attack, defense, &stream)) };
+        draws.* = stream;
+        return outcome;
+    }
+    // 80041D74 scans from the selected opponent, wrapping once. 8003C628
+    // considers only the first other eligible row for this first-chain test.
+    for (1..foes.len) |step| {
+        const next = foes[(target_index + step) % foes.len];
+        if (next.status & 0x04a00000 != 0) continue;
+        if (next.hp == 0) return error.InconsistentS2PhysicalTarget;
+        if (next.flags & 0x180 == 0 and @divTrunc(@as(i32, o.speed) - next.speed, 4) >= 3)
+            return error.UnboundS2PlayerChain;
+        break;
+    }
+    // 8003CABC: variation BEFORE the critical check. A player's critical
+    // triples damage; a surviving normal enemy gets status 7 and timer 1.
+    var damage = try varied(o.attack, f.defense, &stream);
+    const critical = try roll(&stream, 100) < std.math.clamp((@as(u32, evasion) + o.luck / 2) / 16, 3, 25);
+    if (critical) damage *= 3;
+    if (damage > std.math.maxInt(i16)) return error.S2PhysicalRange;
+    const d: u16 = @intCast(damage);
+    const remaining = f.hp -| d;
+    draws.* = stream;
+    return .{ .hit = .{ .damage = d, .critical = critical, .remaining_hp = remaining, .status_after = if (remaining == 0) 0x00800000 else if (critical) f.status | 0x200 else f.status, .set_stagger_turns = if (critical and remaining != 0) 1 else null } };
 }
 
 const Tape = struct {
@@ -350,4 +434,23 @@ test "a single neutral ordinary move is not inferred from missing slots or custo
     p.moves[3] = null;
     p.ai_override = 4;
     try std.testing.expectError(error.UnboundS2PhysicalProfile, Basic.fromProfile(p));
+}
+
+test "armed projection uses that actor's current weapon level, not the other character or a cold attack" {
+    var a = defender().actor;
+    var w = stats.Weapon{ .cid = 1, .class = 1, .power = @splat(5) };
+    w.power[1] = 14;
+    const arm = [_]stats.Armor{ @splat(0), .{ 2, -3, 0, 2, 0, 4, 0, 0 } };
+    a.armor[0] = 1;
+    const base = [7]u8{ 10, 9, 8, 90, 14, 13, 11 };
+    const one = try Defender.armed(1, a, base, &arm, w, 1, 0, 0);
+    const two = try Defender.armed(1, a, base, &arm, w, 2, 0, 0);
+    try std.testing.expectEqual(@as(u16, 12), one.offense.?.attack);
+    try std.testing.expectEqual(@as(u16, 21), two.offense.?.attack);
+    try std.testing.expectEqual(@as(?u16, 12), two.defense);
+    try std.testing.expectEqual(@as(?u16, 18), two.evasion);
+    try std.testing.expectError(error.StaleS2CommandActor, Defender.armed(80, a, base, &arm, w, 1, 0, 0));
+    try std.testing.expectError(error.UnboundS2CommandWeapon, Defender.armed(1, a, base, &arm, w, 0, 0, 0));
+    try std.testing.expectError(error.UnboundS2DefenderEffects, Defender.armed(1, a, base, &arm, w, 1, 94, 0));
+    try std.testing.expectError(error.MissingS2StartingArmor, Defender.armed(1, a, base, arm[0..1], w, 1, 0, 0));
 }

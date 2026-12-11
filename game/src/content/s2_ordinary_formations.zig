@@ -249,7 +249,51 @@ pub const ActiveEnemy = struct {
     effective_luck: ?u16,
     slot_zero_uses: ?u8,
 };
-pub const PartyTarget = struct { cid: u8, hp: u16, max_hp: u16, defender: strike.Defender };
+pub const PartyTarget = struct {
+    cid: u8,
+    hp: u16,
+    max_hp: u16,
+    defender: strike.Defender,
+    fn validate(member: PartyTarget, ids: *std.StaticBitSet(85), positions: *std.StaticBitSet(7)) !void {
+        const a = member.defender.actor;
+        if (member.cid == 0 or member.cid >= 85 or ids.isSet(member.cid) or a.formation_slot == 0 or a.formation_slot > 6 or positions.isSet(a.formation_slot) or member.max_hp == 0 or member.max_hp > std.math.maxInt(i16) or member.hp > member.max_hp or (member.hp == 0) != (a.status & 0x00800000 != 0)) return error.InvalidS2TargetParty;
+        ids.set(member.cid);
+        positions.set(a.formation_slot);
+    }
+};
+/// Source slot and current position are different: a surviving rear actor
+/// can move forward without becoming the former front actor. Effective
+/// values are required; a later buff cannot silently revert to profile stats.
+pub const Opponent = struct {
+    pub const Effective = struct { defense: u16, evasion: u16, speed: u16 };
+    ref: EnemyRef,
+    position: u8,
+    hp: u16,
+    status: u32,
+    effective: ?Effective,
+    times_targeted: u8,
+};
+pub const PartySlot = struct { compact: u8, cid: u8 };
+/// One already-issued command slot from the real queue, NOT controller
+/// admission, an initiative scheduler or a second set of combatants.
+pub const ActionFrame = struct { attempt: *const anyopaque, random_owner: *const anyopaque, generation: u64, issue: u64, actor: PartySlot };
+pub const AttackCommand = struct { frame: ActionFrame, command: i8, raw_target: u8, target: EnemyRef };
+pub const AttackResult = struct {
+    frame: ActionFrame,
+    target: EnemyRef,
+    draw_begin: usize,
+    draw_end: usize,
+    contact: strike.PlayerContact,
+    /// Native target byte +2596 increments for hit, evade AND counter.
+    targeted_after: u8,
+    /// Non-null only when the enemy countered and hurt this command's
+    /// *issuer*. A lethal return is not an enemy defeat or a victory.
+    counter_hp: ?strike.PartyHpBranch = null,
+    /// FST 8004121C..278 writes the enemy's original local ID and, for
+    /// command 0, the compact party FRAME OWNER (not CID or physical slot).
+    defeat: ?struct { local_enemy_id: u8, killer: i8 } = null,
+};
+
 pub const Measured = struct {
     issuer: EnemyRef,
     target: u8, // compact party index
@@ -283,6 +327,62 @@ pub const Bound = struct {
         return r;
     }
 
+    /// Resolve one already-scheduled ordinary Attack. The caller's actual
+    /// pending slot is taken exactly once; unsupported state leaves that
+    /// slot and the one shared cursor untouched. The returned HP/KO facts
+    /// feed the round owner's writes. No HP, result, reward or field is
+    /// changed here and no KO is reconstructed from an earlier zero HP.
+    pub fn resolvePlayerAttack(b: Bound, pending: *?AttackCommand, frame: ActionFrame, party: []const PartyTarget, opponents: []const Opponent, draws: anytype) !AttackResult {
+        const c = pending.* orelse return error.NoS2AttackCommand;
+        const scheduled = frame.actor;
+        if (frame.generation == 0 or frame.issue == 0 or c.frame.attempt != frame.attempt or c.frame.generation != frame.generation or c.frame.issue != frame.issue or
+            c.frame.random_owner != frame.random_owner or frame.random_owner != @as(*const anyopaque, @ptrCast(draws))) return error.StaleS2ActionFrame;
+        if (c.command != 0 or !std.meta.eql(c.frame.actor, scheduled) or party.len == 0 or party.len > 6 or
+            scheduled.compact >= party.len or party[scheduled.compact].cid != scheduled.cid) return error.WrongS2CommandFrame;
+        if (!draws.valid() or draws.bios_state == null) return error.UnboundS2NativeRandom;
+        var ids: std.StaticBitSet(85) = .empty;
+        var positions: std.StaticBitSet(7) = .empty;
+        for (party) |m| try m.validate(&ids, &positions);
+        const member = party[scheduled.compact];
+        const offense = member.defender.offense orelse return error.MissingS2EffectiveStats;
+        if (scheduled.cid != offense.cid or member.hp == 0) return error.StaleS2CommandActor;
+        if (member.hp <= member.max_hp / 3 or member.defender.counter_state != 0) return error.UnboundS2PlayerEffects;
+        const ref = c.target;
+        const v = try b.encounter.at(ref.ordinal);
+        if (v.setup.turn_override != 0 or opponents.len != v.setup.declared_enemies or opponents.len == 0 or opponents.len > 6) return error.UnboundS2OrdinaryEnemyState;
+        if (ref.compact >= opponents.len or c.raw_target != party.len + ref.compact or !std.meta.eql(ref, opponents[ref.compact].ref)) return error.UnboundS2CommandTarget;
+        var live: [6]strike.Foe = undefined;
+        positions = .empty;
+        for (opponents, live[0..opponents.len], 0..) |m, *foe, i| {
+            if (m.ref.ordinal != ref.ordinal or m.ref.compact != i or !std.meta.eql(m.ref, try b.actorAt(ref.ordinal, m.ref.physical)))
+                return error.StaleS2EnemyActor;
+            if (m.position == 0 or m.position > 6 or positions.isSet(m.position)) return error.UnboundS2CommandTarget;
+            positions.set(m.position);
+            const e = b.area.enemies[v.slots[m.ref.physical].?.profile];
+            if (m.hp > e.max_hp or e.max_hp > std.math.maxInt(i16) or
+                (m.status != 0 and m.status != 0x200 and m.status != 0x00800000) or (m.hp == 0) != (m.status == 0x00800000)) return error.UnboundS2OrdinaryEnemyState;
+            const effective = m.effective orelse return error.MissingS2EffectiveStats;
+            if (effective.defense != e.stats[2] or effective.evasion != e.stats[4] or effective.speed != e.stats[5]) return error.UnboundS2OrdinaryEnemyState;
+            foe.* = .{ .hp = m.hp, .status = m.status, .attack = e.stats[0], .defense = effective.defense, .evasion = effective.evasion, .speed = effective.speed, .flags = e.combat_flags, .neutral_resistance = e.neutral_resistance, .standard_attack_resistance = e.standard_attack_resistance };
+        }
+        // SLUS 800BB01C..44 can override reach for this physical variant;
+        // FST 80037F38 otherwise limits class 1 to current front positions.
+        if (v.flags & 0x02000000 == 0 and opponents[ref.compact].position > 3) return error.UnboundS2CommandReach;
+        var next = draws.*;
+        const contact = try strike.chosenPlayerAttack(member.defender, ref.compact, live[0..opponents.len], &next);
+        var out = AttackResult{ .frame = frame, .target = ref, .draw_begin = draws.cursor, .draw_end = next.cursor, .contact = contact, .targeted_after = opponents[ref.compact].times_targeted +% 1 };
+        switch (contact) {
+            .hit => |h| if (h.remaining_hp == 0) {
+                out.defeat = .{ .local_enemy_id = ref.local_id, .killer = @intCast(scheduled.compact) };
+            },
+            .enemy_counter => |d| out.counter_hp = try strike.partyHpBranch(.{ .hit = .{ .damage = d, .critical = false } }, member.hp, member.max_hp, member.defender.actor),
+            .evaded => {},
+        }
+        draws.* = next;
+        pending.* = null;
+        return out;
+    }
+
     /// Numerical subtransaction for *one scheduled, unmodified* enemy.
     /// The real frame owner supplies its live move-use byte, current humans and
     /// one borrowed BIOS stream. All operands must refer to the same original
@@ -301,11 +401,8 @@ pub const Bound = struct {
         var positions: std.StaticBitSet(7) = .empty;
         var actors: [6]strike.target.Actor = undefined;
         for (party, actors[0..party.len]) |member, *out| {
-            const a = member.defender.actor;
-            if (member.cid == 0 or member.cid >= 85 or ids.isSet(member.cid) or a.formation_slot == 0 or a.formation_slot > 6 or positions.isSet(a.formation_slot) or member.max_hp == 0 or member.max_hp > std.math.maxInt(i16) or member.hp > member.max_hp or (member.hp == 0) != (a.status & 0x00800000 != 0)) return error.InvalidS2TargetParty;
-            ids.set(member.cid);
-            positions.set(a.formation_slot);
-            out.* = a;
+            try member.validate(&ids, &positions);
+            out.* = member.defender.actor;
         }
         var proposed = draws.*;
         var counts = targets.*;

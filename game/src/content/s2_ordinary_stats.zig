@@ -5,6 +5,19 @@ const std = @import("std");
 
 /// BOGU's signed armor defense followed by its seven signed stat modifiers.
 pub const Armor = [8]i8;
+/// Already decoded from this character's ARMSD class/curve and TABLE's
+/// sixteen level entries. A character must use their own curve and level.
+pub const Weapon = struct {
+    cid: u8,
+    class: u2,
+    power: [16]u8,
+
+    pub fn at(w: Weapon, cid: u8, level: u8) !u8 {
+        if (cid == 0 or cid >= 85 or cid != w.cid) return error.StaleS2CommandActor;
+        if (level == 0 or level > w.power.len) return error.UnboundS2CommandWeapon;
+        return w.power[level - 1];
+    }
+};
 /// Collect signed equipment effects before clamping. The native defense
 /// operand is base index 2, not 3. No S1 item/equipment lookup occurs.
 pub const Adjusted = struct {
@@ -22,6 +35,22 @@ pub const Adjusted = struct {
         for (&self.base, effect[1..]) |*v, bonus| v.* += bonus;
     }
 
+    pub fn equipped(stats: [7]u8, actor: anytype, armor_rows: []const Armor) !Adjusted {
+        var sums = init(stats);
+        for (actor.armor) |id| try sums.addArmorId(id, armor_rows);
+        for (actor.accessories) |h| if (h.item_type & 0x70 == 0x10) try sums.addArmorId(h.item, armor_rows);
+        return sums;
+    }
+    fn addArmorId(s: *Adjusted, id: u8, rows: []const Armor) !void {
+        if (id == 0) return;
+        if (id >= rows.len) return error.MissingS2StartingArmor;
+        s.wear(rows[id]);
+    }
+
+    /// SLUS 80088864 adds weapon power after the signed armor modifiers.
+    pub fn offense(self: Adjusted, power: u8) struct { attack: u16, speed: u16, luck: u16 } {
+        return .{ .attack = @intCast(@min(999, std.math.clamp(self.base[0], 0, 999) + power)), .speed = @intCast(std.math.clamp(self.base[5], 0, 999)), .luck = @intCast(std.math.clamp(self.base[6], 0, 999)) };
+    }
     /// SLUS 80088508/800889B8; FST 80040920..80040A28.
     /// For this boundary no weapon power/party attack is needed.
     pub fn defenseEvasion(self: Adjusted) !struct { defense: u16, evasion: u16 } {
