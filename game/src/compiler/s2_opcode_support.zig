@@ -36,12 +36,12 @@ pub fn action(op: u8) Entry {
         0x08 => .{ .native = .no_op, .status = .no_op },
         0x3b, 0x6e => .{ .native = .no_op, .status = .unsupported }, // default terminates
         // Actor state, flag banks, fast mode/input lock, tick wait.
-        0x00...0x03, 0x09, 0x0a, 0x24, 0x25, 0x2e, 0x2f, 0x35, 0x36, 0x39, 0x3a, 0x49, 0x4f, 0x50, 0x61...0x64, 0x7c, 0x7d, 0x83, 0x84 => .{ .status = .modeled },
-        // Movement is an immediate cardinal projection; modal dialogue
-        // uses portable presentation; 29 scans bytes, 31 counts child
-        // delimiters rather than spawning independently owned fibers.
+        0x00, 0x01, 0x09, 0x0a, 0x24, 0x25, 0x2e, 0x2f, 0x35, 0x36, 0x39, 0x3a, 0x49, 0x4f, 0x50, 0x61...0x64, 0x7c, 0x7d, 0x83, 0x84 => .{ .status = .modeled },
+        // Native actor sites need a physical row/hero, a bounded field or
+        // still-live child source. Legacy packages retain their old lower
+        // fidelity projections. An issued path/fork does not prove an arrival.
         // 2A/53 record a typed request; never claim launched combat.
-        0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x1c, 0x1f, 0x23, 0x28...0x2a, 0x2c, 0x2d, 0x31, 0x3e, 0x42, 0x47, 0x53, 0x54, 0x65, 0x70, 0x71, 0x86 => .{ .status = .partial },
+        0x02, 0x03, 0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x1c, 0x1f, 0x23, 0x28...0x2a, 0x2c, 0x2d, 0x31, 0x3e, 0x42, 0x47, 0x53, 0x54, 0x65, 0x70, 0x71, 0x86 => .{ .status = .partial },
         // Some have zero operands (15); none are native no-ops.
         0x07, 0x0b, 0x14...0x16, 0x44, 0x45, 0x48, 0x59, 0x68, 0x73 => .{ .status = .consume_only },
         else => if (op <= 0x86) .{ .status = .unsupported } else .{ .native = .outside_dispatch, .status = .unsupported },
@@ -80,6 +80,21 @@ pub fn actionRoute(op: u8, operands: []const u8) ?Route {
     if (operands.len == 0) return null;
     const first = operands[0];
     return switch (op) {
+        2 => if (operands.len == 3 and first != 0xff) .hosted_subset else .unsupported_mode,
+        3 => if (operands.len == 2 and first != 0xff and operands[1] <= 3) .hosted_subset else .unsupported_mode,
+        5 => blk: {
+            if (first == 0xff or operands.len < 2 or operands.len > 254 or operands.len % 2 != 0 or operands[operands.len - 1] != 0x1e) break :blk .unsupported_mode;
+            const pairs = operands[1 .. operands.len - 1];
+            var i: usize = 0;
+            while (i < pairs.len) : (i += 2) {
+                const step: @import("s2_program_args").actor_paths.Step = .{ .command = pairs[i], .argument = pairs[i + 1] };
+                if (!step.hosted(first)) break :blk .unsupported_mode;
+            }
+            break :blk .hosted_subset;
+        },
+        // The structural walker, not this one-byte discriminator, must
+        // authenticate all marker spans before a fork can actually issue.
+        0x31 => if (operands.len == 1 and first > 0 and first <= 34) .hosted_subset else .unsupported_mode,
         0x0d, 0x23 => if (first == 5) .hosted_subset else .unsupported_mode,
         0x1c => if (@import("s2_program_args").pan.qualified(operands)) .hosted_subset else .unsupported_mode,
         // A matching sampled pair may pass without certifying its contents.
@@ -186,4 +201,14 @@ test "portable read-count drift is diagnostic, not a native width or a new runti
     try eq(Route.runtime_width_mismatch, predicateRoute(0x27, &.{ 2, 0, 1 }).?);
     try eq(@as(?Route, null), predicateRoute(0x27, &.{ 0, 0, 1, 2 }));
     try eq(Status.unsupported, predicate(0x27).status.?);
+}
+
+test "actor route is a bounded operand family, not proof of a legal move or allocated fiber" {
+    const t = std.testing;
+    try t.expectEqual(Route.hosted_subset, actionRoute(5, &.{ 0, 4, 3, 3, 21, 0x1e }).?);
+    try t.expectEqual(Route.unsupported_mode, actionRoute(5, &.{ 0, 6, 1, 0x1e }).?);
+    try t.expectEqual(Route.hosted_subset, actionRoute(5, &.{ 8, 6, 1, 0x1e }).?);
+    try t.expectEqual(Route.unsupported_mode, actionRoute(5, &.{ 0, 0x10, 1, 0x1e }).?);
+    try t.expectEqual(Route.unsupported_mode, actionRoute(5, &.{ 0, 4, 9, 0x1e }).?);
+    try t.expectEqual(Route.unsupported_mode, actionRoute(0x31, &.{35}).?);
 }

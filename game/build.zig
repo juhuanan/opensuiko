@@ -810,6 +810,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(s2_tests, "src/content/s2_field_isa/s2_opcode_walk.zig", &.{}, false);
     _ = r.addTest(s2_tests, "src/content/s2_program_args.zig", &.{"s2_field_isa"}, false);
     _ = r.addTest(s2_tests, "src/content/s2_camera_pan.zig", &.{"s2_field_isa"}, false);
+    _ = r.addTest(s2_tests, "src/content/s2_actor_paths.zig", &.{"s2_field_isa"}, false);
     _ = r.addTest(s2_tests, "src/content/s2_program_calls.zig", &.{"s2_field_isa"}, false);
     _ = r.addTest(s2_tests, "src/war/s2_deployment.zig", &.{"content_identity"}, false);
     _ = r.addTest(s2_tests, "src/compiler/s2_service_programs.zig", &.{ "s2_program_args", "s2_field_isa" }, false);

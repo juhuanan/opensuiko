@@ -66,6 +66,8 @@ pub const AreaRegistryEntry = struct {
     bgm_id: u16 = 0,
 };
 
+pub const ActorMotionSeed = struct { kind: u8, speed: u8, facing: ?u8 = null };
+
 pub const ExtractedActor = struct {
     slot: u8,
     char_id: u16,
@@ -73,6 +75,7 @@ pub const ExtractedActor = struct {
     y: i32,
     facing: u8,
     visible: bool,
+    native_motion: ?ActorMotionSeed = null,
 };
 
 pub const ExtractedEvent = struct {
@@ -494,6 +497,12 @@ fn extractScenes(arena: std.mem.Allocator, data: []const u8, base: u32, compact:
                     .y = @as(i32, std.mem.readInt(u16, data[ao + 14 ..][0..2], .little)) * 8,
                     .facing = data[ao + 8] & 3,
                     .visible = data[ao + 1] != 0,
+                    // Resident field actor constructor copies source kind and speed from this 20-byte descriptor.
+                    .native_motion = .{
+                        .kind = data[ao],
+                        .speed = data[ao + 2],
+                        .facing = if (data[ao] == 1 and data[ao + 4] < 4) data[ao + 4] else null,
+                    },
                 });
             }
         }
@@ -687,6 +696,12 @@ test "native room events retain independent logical descriptors and long opaque 
     f.descriptor(&buf, 56, base + 96, 200, false);
     f.event(&buf, 84, base + 108, base + 118);
     f.event(&buf, 96, base + 112, base + 4700);
+    buf[32 + 8] = 1; // one authored resident, independent of event count
+    f.word(&buf, 32 + 16, base + 4750);
+    buf[4750] = 1;
+    buf[4750 + 1] = 0; // visibility is not the native actor kind
+    buf[4750 + 2] = 6;
+    buf[4750 + 4] = 3; // true native prior, distinct from legacy presentation facing
     @memcpy(buf[108..112], &[_]u8{ 0x27, 2, 8, 3 });
     buf[112] = 0xFF;
     // The first predicate is in this descriptor's own stream extent. Move
@@ -703,6 +718,9 @@ test "native room events retain independent logical descriptors and long opaque 
     const scenes = try extractAreaScenes(a, &buf);
     try std.testing.expectEqual(@as(usize, 2), scenes.len);
     try std.testing.expectEqual(@as(u8, 200), scenes[0].room_idx);
+    try std.testing.expectEqual(@as(u8, 8), scenes[0].actors[0].slot);
+    try std.testing.expect(!scenes[0].actors[0].visible);
+    try std.testing.expectEqual(ActorMotionSeed{ .kind = 1, .speed = 6, .facing = 3 }, scenes[0].actors[0].native_motion.?);
     try std.testing.expectEqual(scenes[0].room_idx, scenes[1].room_idx);
     try std.testing.expectEqual(@as(u8, 1), scenes[1].scene_index);
     try std.testing.expectEqual(@as(usize, 56), scenes[1].source_offset);

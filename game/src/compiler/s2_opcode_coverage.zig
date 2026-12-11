@@ -114,6 +114,7 @@ pub const Audit = struct {
     program_writes: std.ArrayList(program.Write) = .empty,
     program_calls: std.ArrayList(program.calls.Call) = .empty,
     camera_pans: std.ArrayList(program.pan.Site) = .empty,
+    actor_paths: std.ArrayList(program.actor_paths.Site) = .empty,
     allocator: std.mem.Allocator,
     qualified: bool,
     totals: Totals = .{},
@@ -136,6 +137,8 @@ pub const Audit = struct {
         a.program_writes.deinit(a.allocator);
         a.program_calls.deinit(a.allocator);
         a.camera_pans.deinit(a.allocator);
+        for (a.actor_paths.items) |row| row.release(a.allocator);
+        a.actor_paths.deinit(a.allocator);
         a.rows.deinit();
     }
 
@@ -254,9 +257,15 @@ const Sink = struct {
         if (s.output) |o| {
             if (program.lower(o.room, @intCast(s.event), o.script, s.bytes, pc, w, edge)) |row| try s.audit.program_writes.append(s.audit.allocator, row);
             if (program.calls.lower(o.room, @intCast(s.event), s.bytes, pc, w, edge)) |c| try s.audit.program_calls.append(s.audit.allocator, c);
-            if (s.audit.qualified) if (program.pan.lower(o.room, @intCast(s.event), s.bytes, pc, w, edge)) |p| {
-                try s.audit.camera_pans.append(s.audit.allocator, p);
-            };
+            if (s.audit.qualified) {
+                if (program.pan.lower(o.room, @intCast(s.event), s.bytes, pc, w, edge)) |p| {
+                    try s.audit.camera_pans.append(s.audit.allocator, p);
+                }
+                if (try program.actor_paths.lower(s.audit.allocator, o.room, @intCast(s.event), o.script, s.bytes, pc, w, edge)) |row| {
+                    errdefer row.release(s.audit.allocator);
+                    try s.audit.actor_paths.append(s.audit.allocator, row);
+                }
+            }
         }
         // Only the bounded walk may mint a physical callsite, never the
         // diagnostic-only budget/unknown fallback below. Keep no raw bytes.
@@ -449,7 +458,7 @@ test "roster request requires two consecutive genuine starts, not a 46 payload b
     try std.testing.expectEqual(@as(usize, 0), a.roster_calls.items.len);
 }
 
-test "whole retained emitted field scripts execute the actual A1C compiler sink" {
+test "whole retained emitted field scripts execute the actual A1C and actor path compiler sink" {
     // Read the existing whole-disc packet as input scripts. Do not consume a
     // camera table or audit TSV from it, and do not run another normal export.
     const t = std.testing;
@@ -477,6 +486,9 @@ test "whole retained emitted field scripts execute the actual A1C compiler sink"
     defer affected.deinit();
     const Sha = std.crypto.hash.sha2.Sha256;
     var h = Sha.init(.{});
+    var actors_h = Sha.init(.{});
+    var actor_kinds: [4]usize = @splat(0);
+    var actor_slot_zero: [3]usize = @splat(0);
     var directions: [4]usize = @splat(0);
     var one_update: usize = 0;
     var multiple_updates: usize = 0;
@@ -494,14 +506,45 @@ test "whole retained emitted field scripts execute the actual A1C compiler sink"
             defer scratch.deinit();
             const tmp = scratch.allocator();
             const raw = try fromHex(tmp, e.script_hex);
+            const actor_before = audit.actor_paths.items.len;
             const before = audit.camera_pans.items.len;
             var sink = Sink{ .audit = &audit, .overlay = r.area_id, .scene = r.scene_index, .event = i, .emitted = true, .ns = .action, .stream_offset = 0, .bytes = raw, .output = .{ .room = r.room_id, .script = e.script_hex } };
             try sink.scan(tmp);
             const new = audit.camera_pans.items[before..];
-            if (new.len == 0) continue;
-            try affected.put(r.area_id, {});
+            const actor_new = audit.actor_paths.items[actor_before..];
+            if (new.len == 0 and actor_new.len == 0) continue;
             var script_sha: [32]u8 = undefined;
             Sha.hash(raw, &script_sha, .{});
+            for (actor_new) |site| {
+                try t.expect(site.matches(e.script_hex, r.room_id, @intCast(i), site.pc));
+                const kind: usize = switch (site.body) { .place => 0, .face => 1, .path => 2, .fork => 3 };
+                actor_kinds[kind] += 1;
+                if (site.slot == 0) actor_slot_zero[kind] += 1;
+                actors_h.update(r.area_id);
+                actors_h.update(&.{0});
+                actors_h.update(r.room_id);
+                actors_h.update(&.{0});
+                var owner: [7]u8 = undefined;
+                owner[0] = r.scene_index;
+                std.mem.writeInt(u16, owner[1..3], site.event, .little);
+                std.mem.writeInt(u32, owner[3..7], site.pc, .little);
+                actors_h.update(&owner);
+                actors_h.update(&script_sha);
+                if (site.body == .fork) {
+                    actors_h.update(raw[site.pc..][0..2]);
+                    const native = site.body.fork;
+                    var join: [4]u8 = undefined;
+                    std.mem.writeInt(u32, &join, native.join_pc, .little);
+                    actors_h.update(&join);
+                    for (native.children) |child| {
+                        var span: [8]u8 = undefined;
+                        std.mem.writeInt(u32, span[0..4], child.start_pc, .little);
+                        std.mem.writeInt(u32, span[4..8], child.end_pc, .little);
+                        actors_h.update(&span);
+                    }
+                } else actors_h.update(raw[site.pc..site.after()]);
+            }
+            if (new.len != 0) try affected.put(r.area_id, {});
             for (new) |site| {
                 try t.expect(site.matches(e.script_hex, r.room_id, @intCast(i), site.pc));
                 directions[site.direction] += 1;
@@ -534,6 +577,12 @@ test "whole retained emitted field scripts execute the actual A1C compiler sink"
     }
     try t.expectEqual(@as(usize, 21144), scripts);
     try t.expectEqual(@as(usize, 0), audit.totals.analysis_limited_streams);
+    try t.expectEqual(@as(usize, 26933), audit.actor_paths.items.len);
+    try t.expectEqual([4]usize{ 5249, 10274, 9746, 1664 }, actor_kinds);
+    try t.expectEqual([3]usize{ 186, 1750, 2054 }, actor_slot_zero);
+    // Original retained raw script/control witness, not a digest of expected
+    // values generated by this compiler. A32 remains only the certified join.
+    try t.expectEqualStrings("5e9c9c9cc853c4354e24b8208aeeecabbe432d3e0bbc6f9905d5d6447071449b", &std.fmt.bytesToHex(actors_h.finalResult(), .lower));
     try t.expectEqual(@as(usize, 559), audit.camera_pans.items.len);
     try t.expectEqual(@as(usize, 559), audit.by_op[@backingInt(Namespace.action)][0x1c].emitted.n.bounded_pcs);
     try t.expectEqual(@as(usize, 104), affected.count());

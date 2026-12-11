@@ -301,7 +301,7 @@ fn prepareFieldCanvas(
                 .rect = sprite_frame.rect,
                 .x = camera.x + @as(f32, @floatFromInt(ax - sprite_frame.anchor_x)),
                 .y = camera.y + @as(f32, @floatFromInt(actor.y - sprite_frame.anchor_y)),
-                .depth = @as(f32, @floatFromInt(actor.y)) / 8.0,
+                .depth = @as(f32, @floatFromInt(vm.actorGroundY(actor))) / 8.0,
             };
             extra_count += 1;
         }

@@ -22,6 +22,8 @@ const field = @import("field");
 const validation = @import("validation");
 const zon_load = @import("zon_load");
 pub const program = @import("s2_program_args");
+const motion = @import("s2_scripted_motion.zig");
+const paths = program.actor_paths;
 
 pub const schema_id = "suikoden2-events/1";
 pub const max_bytes = 64 * 1024 * 1024;
@@ -39,6 +41,7 @@ pub const AreaEntry = struct {
 };
 
 pub const ActorInit = struct {
+    native_motion: ?paths.MotionSeed = null,
     slot: u8,
     char_id: u16,
     name: []const u8,
@@ -69,6 +72,7 @@ pub const RoomEvents = struct {
     crop_w: i32 = 0,
     dialogues: []const []const u8 = &.{},
     dialogue_banks: []const []const []const u8 = &.{},
+    actor_ground: ?paths.Ground = null,
     actors: []const ActorInit,
     events: []const EventEntry,
 };
@@ -83,6 +87,7 @@ pub const Packet = struct {
     program_calls: ?program.calls.Registry = null,
     // Bounded, normalized A1C evidence. No table means no hosted pan.
     camera_pans: ?[]const program.pan.Site = null,
+    actor_paths: ?[]const paths.Site = null,
 
     pub fn validate(self: Packet) !void {
         if (!std.mem.eql(u8, self.schema, schema_id)) return error.UnsupportedS2EventsSchema;
@@ -90,9 +95,14 @@ pub const Packet = struct {
         for (self.rooms) |room| {
             if (!validation.isPrintableUtf8(room.room_id, 64)) return error.InvalidS2Events;
             if (!validation.isPrintableUtf8(room.area_id, 32)) return error.InvalidS2Events;
+            if (room.actor_ground) |g| if (self.actor_paths == null or room.crop_x != 0 or room.crop_w != 0 or !g.valid()) return error.InvalidS2ActorGround;
             var seen: [max_actors]bool = @splat(false);
             for (room.actors) |a| {
                 if (a.slot >= max_actors or seen[a.slot]) return error.InvalidS2Events;
+                if (a.native_motion) |m| {
+                    if (self.actor_paths == null or a.slot < 8) return error.InvalidS2ActorSource;
+                    if (m.facing) |dir| if (m.kind != 1 or dir > 3) return error.InvalidS2ActorSource;
+                }
                 seen[a.slot] = true;
             }
             for (room.events) |ev| {
@@ -150,10 +160,13 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Pa
         try program.verifySites(allocator, parsed.value.rooms, rows, registry.sites);
     } else if (parsed.value.program_writes) |rows| try program.verify(allocator, parsed.value.rooms, rows);
     if (parsed.value.camera_pans) |rows| try program.pan.verify(allocator, parsed.value.rooms, rows);
+    if (parsed.value.actor_paths) |rows| try paths.verify(allocator, parsed.value.rooms, rows);
     return parsed;
 }
 
 pub const LiveActor = struct {
+    kind: ?u8 = null,
+    script_speed: ?u8 = null,
     present: bool = false,
     visible: bool = false,
     slot: u8 = 0,
@@ -307,7 +320,33 @@ const CameraPan = struct {
     y: i32,
     remaining: u16,
 };
+// A31's native work record remembers each independently allocated fiber's
+// first source pointer. Refreshing the slot number alone is not a receipt.
+const NativeChild = struct {
+    parent: u8,
+    generation: u64,
+    visit: u64,
+    ordinal: u8,
+    span: program.actor_paths.Child,
+    cursor: usize,
+};
+const ForkWatch = struct { slot: u8 = 0, departed: bool = false, ended: bool = false };
+const NativeFork = struct {
+    site: *const program.actor_paths.Site,
+    visit: u64,
+    generation: u64,
+    children: [34]ForkWatch = @splat(.{}),
+};
+
 pub const Fiber = struct {
+    // Native children carry descriptor FFFF; this source owner is only for
+    // immutable instruction identity, never for external event requests.
+    child_of: ?u16 = null,
+    native_child: ?NativeChild = null,
+    native_child_wait: u8 = 0,
+    fork: ?NativeFork = null,
+    actor_path: ?motion.Path = null,
+    actor_hold: ?anyerror = null,
     camera_pan: ?CameraPan = null,
     camera_block: ?enum { source, origin } = null,
     stage_token: ?StageToken = null,
@@ -332,7 +371,20 @@ pub const Fiber = struct {
     }
 };
 
+/// A synchronous borrow of the existing canonical field hero, not another actor.
+pub const ActorPort = struct {
+    hero: *field.State,
+    package: field.Package,
+
+    fn current(p: ActorPort, room: *const RoomEvents) ?*const field.Room {
+        if (room.area_id.len != 4 or room.area_id[0] != 'V' or room.crop_x != 0 or room.crop_w != 0 or p.hero.room >= p.package.rooms.len or
+            p.hero.scene_view.hero != null or p.hero.ground_layer != null) return null;
+        const current_room = &p.package.rooms[p.hero.room];
+        return if (std.mem.eql(u8, current_room.id, room.room_id)) current_room else null;
+    }
+};
 pub const TickInput = struct {
+    actor_port: ?ActorPort = null,
     /// Only for the original room-entry initializer. Normal A1C issues
     /// borrow the previous field pass, never these tick's position arguments.
     entry_view: ?FieldView = null,
@@ -593,7 +645,11 @@ pub const CharacterStatus = struct {
 // Capture settled field state only. No packet pointers, battle, transient
 // program, or second party roster belong in the save.
 pub const Checkpoint = struct {
-    pub const Actor = struct { char_id: u16, x: i32, y: i32, facing: field.Direction, visible: bool };
+    pub const Actor = struct { char_id: u16, x: i32, y: i32, facing: field.Direction, visible: bool, script_speed: ?u8 = null };
+    // The current port checkpoint, not retail memory card data. Missing on an
+    // older save is unknown: never repopulate native actor speed from BOOT.
+    hero_speed: ?u8 = null,
+    reserved_single: bool = false,
     /// Port-only settled follow sample; absent means an older save has no
     /// camera evidence. No live pan, manual camera or original card is saved.
     camera_follow: ?CameraScroll = null,
@@ -620,13 +676,17 @@ pub const Checkpoint = struct {
         if (self.character_status) |status| if (!status.valid()) return error.InvalidSave;
         const room = packet.findRoom(room_id);
         if (self.has_room_events != (room != null)) return error.InvalidSave;
+        if ((self.hero_speed != null or self.reserved_single) and (packet.actor_paths == null or room == null)) return error.InvalidSave;
+        var typed: [max_actors]bool = @splat(false);
         var expected: [max_actors]?u16 = @splat(null);
         if (room) |r| for (r.actors) |a| {
             if (a.slot >= max_actors or expected[a.slot] != null) return error.InvalidSave;
             expected[a.slot] = a.char_id;
+            typed[a.slot] = if (a.native_motion) |m| m.kind == 1 else false;
         };
-        for (&self.actors, expected) |a, e| {
+        for (&self.actors, expected, typed) |a, e, character| {
             if (a) |actor| {
+                if (actor.script_speed != null and (packet.actor_paths == null or !character)) return error.InvalidSave;
                 if (e == null or e.? != actor.char_id or actor.x < -0x10000000 or actor.x > 0x10000000 or actor.y < -0x10000000 or actor.y > 0x10000000) return error.InvalidSave;
             } else if (e != null) return error.InvalidSave;
         }
@@ -673,6 +733,9 @@ pub const State = struct {
     portable_stages: bool = false, // installed by a qualified package host, not a save flag
     unsaved_stage: bool = false, // typed bank state has no disk/legacy representation
     current_room: ?*const RoomEvents = null,
+    hero_speed: ?u8 = null,
+    reserved_single: bool = false,
+    actor_hold: ?anyerror = null,
     camera: Camera = .{},
     character_status: ?CharacterStatus = null,
     // Keep unbound effects pending rather than continuing with fabricated state.
@@ -694,6 +757,7 @@ pub const State = struct {
     controls_locked: bool = false,
     actors: [max_actors]LiveActor = @splat(.{}),
     fibers: [max_fibers]Fiber = @splat(.{}),
+    next_fork_generation: u64 = 0,
     active_dialogue: ?LiveDialogue = null,
     active_choice: ?LiveChoice = null,
     pending_warp: ?WarpRequest = null,
@@ -733,6 +797,8 @@ pub const State = struct {
         return if (self.camera.override or self.camera.mode == .manual) self.camera.position else null;
     }
     pub fn hasActiveModal(self: *const State) bool {
+        for (&self.fibers) |*f| if (f.active and ((f.trigger_mask & 3 != 0 and f.actor_hold != null) or
+            (f.actor_path != null and f.actor_path.?.site.slot == @as(?u8, 0)))) return true;
         for (self.fibers) |f| if (f.active and f.trigger_mask & 3 != 0 and f.camera_block != null) return true;
         for (self.fibers) |f| if (f.active and f.trigger_mask & 3 != 0 and (f.stage_token != null or f.stage_block != null)) return true;
         return self.active_dialogue != null or self.active_choice != null or self.controls_locked or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null;
@@ -750,6 +816,12 @@ pub const State = struct {
             self.camera.mode = .follow;
             self.afterFieldFollow(self.room_visit, input.entry_view);
         }
+        // 80092D54 initializes the field slot count to one; 80092FE8
+        // -> 800957D4 puts speed four in the new player field actor.
+        if (self.packet.actor_paths != null) if (input.actor_port) |p| if (p.current(self.current_room.?) != null) {
+            self.hero_speed = 4;
+            self.reserved_single = true;
+        };
         self.scanTriggers(0x02, input);
         self.pumpFibers(0x02, input);
     }
@@ -760,6 +832,9 @@ pub const State = struct {
         self.program_args = program.unknown; // change of scope, not a native zero fill
         self.program_hold = null;
         self.program_caller = null;
+        self.actor_hold = null;
+        self.hero_speed = null;
+        self.reserved_single = false;
         self.party_hold = null;
         self.local_flags = 0;
         self.controls_locked = false;
@@ -784,7 +859,9 @@ pub const State = struct {
                 .name = init_actor.name,
                 .x = init_actor.x,
                 .y = init_actor.y,
-                .facing = init_actor.facing,
+                .facing = if (init_actor.native_motion) |m| (if (m.facing) |d| psxToDir(d) else init_actor.facing) else init_actor.facing,
+                .kind = if (init_actor.native_motion) |m| m.kind else null,
+                .script_speed = if (init_actor.native_motion) |m| (if (m.kind == 1) m.speed else null) else null,
                 .sprite = init_actor.sprite,
                 .portrait = init_actor.portrait,
             };
@@ -802,9 +879,9 @@ pub const State = struct {
         for (&self.fibers) |f| if (f.active) return error.GameBusy;
         var actors: [max_actors]?Checkpoint.Actor = @splat(null);
         for (&self.actors, &actors) |a, *out| if (a.present) {
-            out.* = .{ .char_id = a.char_id, .x = a.x, .y = a.y, .facing = a.facing, .visible = a.visible };
+            out.* = .{ .char_id = a.char_id, .x = a.x, .y = a.y, .facing = a.facing, .visible = a.visible, .script_speed = a.script_speed };
         };
-        return .{ .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice };
+        return .{ .hero_speed = self.hero_speed, .reserved_single = self.reserved_single, .camera_follow = if (self.camera.mode == .follow) self.camera.position else null, .has_room_events = self.current_room != null, .actors = actors, .story = self.story, .event_flags = self.event_flags, .area_flags = self.area_flags, .recruit_flags = self.recruit_flags, .character_status = self.character_status, .temp_flags = self.temp_flags, .local_flags = self.local_flags, .aux_flags = self.aux_flags, .last_choice = self.last_choice };
     }
 
     pub fn restoreCheckpoint(self: *State, room_id: []const u8, saved: *const Checkpoint) !void {
@@ -813,6 +890,8 @@ pub const State = struct {
         const previous_visit = self.room_visit;
         self.* = .{ .packet = packet, .room_visit = previous_visit, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
         self.bindRoom(room_id); // invalidate earlier diagnostic leases; do not run room-entry events
+        self.hero_speed = saved.hero_speed;
+        self.reserved_single = saved.reserved_single;
         if (saved.camera_follow) |scroll| self.camera = .{ .mode = .follow, .position = scroll };
         self.local_flags = saved.local_flags;
         for (&self.actors, &saved.actors) |*actor, entry| if (entry) |a| {
@@ -820,12 +899,16 @@ pub const State = struct {
             actor.y = a.y;
             actor.facing = a.facing;
             actor.visible = a.visible;
+            actor.script_speed = a.script_speed;
         };
     }
 
     pub fn tick(self: *State, input: TickInput) void {
         if (self.current_room == null or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null) return;
 
+        // Native events issue velocities first. The separately owned field tail
+        // moves each physical actor once after the VM, including a modal wait.
+        defer if (self.packet.actor_paths != null) self.afterScriptedActors(input);
         // A new host frame may have run a native stat/UI owner. This is
         // evidence expiry, not an assertion that RAM was cleared. Adjacent
         // instructions in the same dispatch still share the exact prefix.
@@ -1059,6 +1142,155 @@ pub const State = struct {
         }
     }
 
+    fn checkNativeChild(self: *const State, room: *const RoomEvents, f: *const Fiber) !NativeChild {
+        const c = f.native_child orelse return error.UnboundS2ForkChild;
+        const owner = f.child_of orelse return error.UnboundS2ForkChild;
+        const end: usize = c.span.end_pc;
+        if (c.visit != self.room_visit or c.parent >= self.fibers.len or c.generation == 0 or
+            f.event_index != 0xffff or f.trigger_mask != 0x80 or
+            owner >= room.events.len or !std.mem.eql(u8, f.script_hex, room.events[owner].script_hex) or
+            end > f.byteLen() or end < 2 or f.pc != c.cursor or f.pc < c.span.start_pc or f.pc >= end)
+            return error.UnboundS2ForkChild;
+        return c;
+    }
+
+    fn stopNativeChild(self: *State, fi: usize, err: anyerror) void {
+        self.fibers[fi].actor_hold = err;
+        self.actor_hold = err;
+    }
+
+    fn endNativeChild(self: *State, room: *const RoomEvents, fi: usize) !void {
+        const f = &self.fibers[fi];
+        const c = try self.checkNativeChild(room, f);
+        if (f.pc + 2 != c.span.end_pc or f.fork != null) return error.UnboundS2ForkChildEnd;
+        const parent = &self.fibers[c.parent];
+        // A valid parent may already have released while this child runs.
+        // If it still watches this exact issue, leave a terminal receipt so
+        // native reuse of the just-freed slot cannot impersonate this child.
+        if (parent.fork) |*fork| if (fork.generation == c.generation and fork.visit == c.visit) {
+            if (c.ordinal >= fork.site.body.fork.children.len or fork.children[c.ordinal].slot != fi)
+                return error.UnboundS2ForkChild;
+            fork.children[c.ordinal].ended = true;
+        };
+        f.pc += 2;
+        f.active = false;
+    }
+
+    fn nativeChildOpcode(self: *const State, room: *const RoomEvents, f: *const Fiber, op: u8) !void {
+        const c = try self.checkNativeChild(room, f);
+        const end = @as(usize, c.span.end_pc) - 2;
+        if (f.pc >= end) return error.UnboundS2ForkChildEnd;
+        switch (op) {
+            // Resident actor operations don't index the child's FFFF event
+            // descriptor. Only source-bound spans, never an arbitrary tail.
+            2, 3, 5, 0x31 => {
+                const rows = self.packet.actor_paths orelse return error.UnboundS2ActorPath;
+                const op_site = program.actor_paths.lookup(rows, room.room_id, f.child_of.?, f.pc) orelse return error.UnboundS2ActorPath;
+                if (!op_site.matches(f.script_hex, room.room_id, f.child_of.?, f.pc) or op_site.after() > end)
+                    return error.UnboundS2ActorPath;
+            },
+            // The existing show/hide handlers only model physical NPCs.
+            0, 1 => {
+                if (end - f.pc < 2) return error.UnboundS2ForkChildOpcode;
+                const slot = f.peekByte(f.pc + 1) orelse return error.UnboundS2ForkChildOpcode;
+                if (slot < 8 or slot >= self.actors.len or !self.actors[slot].present)
+                    return error.UnboundS2ForkChildOpcode;
+            },
+            8 => {},
+            0x49 => if (end - f.pc < 2) return error.UnboundS2ForkChildOpcode,
+            else => return error.UnboundS2ForkChildOpcode,
+        }
+    }
+
+    // 8009DEFC..DF38: the active wait's PC remains at its opcode until
+    // the native poll count equals the literal, including count zero.
+    fn stepNativeChildWait(f: *Fiber) bool {
+        if (f.native_child_wait == f.peekByte(f.pc + 1).?) {
+            f.native_child_wait = 0;
+            f.pc += 2;
+            return true;
+        }
+        f.native_child_wait += 1;
+        return false;
+    }
+
+    fn stepNativeFork(self: *State, room: *const RoomEvents, fiber_idx: u8, site: *const program.actor_paths.Site) !bool {
+        if (fiber_idx >= self.fibers.len or self.current_room != room or self.packet.findRoom(room.room_id) != room or site.body != .fork)
+            return error.UnboundS2ActorFork;
+        const f = &self.fibers[fiber_idx];
+        const source_event = f.child_of orelse f.event_index;
+        const rows = self.packet.actor_paths orelse return error.UnboundS2ActorFork;
+        if (!f.active or f.fast_mode or f.fork_remaining != 0 or source_event >= room.events.len or
+            !std.mem.eql(u8, room.events[source_event].script_hex, f.script_hex) or
+            program.actor_paths.lookup(rows, room.room_id, source_event, f.pc) != site or
+            !site.matches(f.script_hex, room.room_id, source_event, f.pc)) return error.UnboundS2ActorFork;
+        if (f.child_of != null) {
+            const outer = try self.checkNativeChild(room, f);
+            if (site.after() > outer.span.end_pc - 2) return error.UnboundS2ActorFork;
+        }
+        const layout = site.body.fork;
+        if (f.fork) |*fork| {
+            if (fork.site != site or fork.visit != self.room_visit or fork.generation == 0) return error.UnboundS2ActorFork;
+            var waiting = false;
+            for (layout.children, fork.children[0..layout.children.len], 0..) |span, *watch, i| {
+                if (watch.departed) continue;
+                // 800A86D0..8708: even if the last child first leaves its PC
+                // on this poll, the parent must wait for its next poll.
+                waiting = true;
+                if (watch.ended) {
+                    watch.departed = true;
+                    continue;
+                }
+                if (watch.slot >= self.fibers.len) return error.UnboundS2ForkChild;
+                const child = &self.fibers[watch.slot];
+                const proof = try self.checkNativeChild(room, child);
+                if (!child.active or child.child_of != source_event or
+                    proof.generation != fork.generation or proof.parent != fiber_idx or proof.ordinal != i or
+                    !std.meta.eql(proof.span, span)) return error.UnboundS2ForkChild;
+                if (child.pc != span.start_pc) {
+                    // 800A86EC..8708 only watches the first PC. A later
+                    // unsupported opcode neither erases that departure nor
+                    // gains permission to execute when this parent releases.
+                    watch.departed = true;
+                } else if (child.actor_hold != null) return error.UnboundS2ForkChild;
+            }
+            if (waiting) return false;
+            f.fork = null;
+            f.pc = site.after(); // 800A874C..87CC; skip the structural 32
+            return true;
+        }
+
+        // 800A85A4..8624: all children are real separate fiber slots, in
+        // lowest-free order. Preflight the full allocation before committing.
+        var free: [34]u8 = undefined;
+        var n: usize = 0;
+        for (&self.fibers, 0..) |*candidate, i| {
+            if (candidate.active) continue;
+            free[n] = @intCast(i);
+            n += 1;
+            if (n == layout.children.len) break;
+        }
+        if (n != layout.children.len) return error.S2ForkFiberCapacity;
+        const generation = std.math.add(u64, self.next_fork_generation, 1) catch return error.S2ForkGenerationExhausted;
+        var work: NativeFork = .{ .site = site, .visit = self.room_visit, .generation = generation };
+        const script = f.script_hex;
+        for (layout.children, free[0..n], 0..) |span, slot, ordinal| {
+            work.children[ordinal].slot = slot;
+            self.fibers[slot] = .{
+                .active = true,
+                .event_index = 0xffff,
+                .trigger_mask = 0x80,
+                .script_hex = script,
+                .pc = span.start_pc,
+                .child_of = source_event,
+                .native_child = .{ .parent = fiber_idx, .generation = generation, .visit = self.room_visit, .ordinal = @intCast(ordinal), .span = span, .cursor = span.start_pc },
+            };
+        }
+        self.next_fork_generation = generation;
+        f.fork = work;
+        return false;
+    }
+
     fn pumpFibers(self: *State, mask: u8, input: TickInput) void {
         const room = self.current_room orelse return;
         for (0..max_fibers) |fi| {
@@ -1070,6 +1302,14 @@ pub const State = struct {
                 // have no borrowed host; retry that held instruction only.
                 if (!f.active or ((f.trigger_mask & mask) == 0 and f.stage_token == null and f.stage_block == null)) break;
                 if (self.active_dialogue != null or self.active_choice != null or self.pending_warp != null or self.pending_battle != null or self.pending_service != null) return;
+                if (f.actor_hold != null) break;
+                const is_child = f.native_child != null or f.child_of != null;
+                if (is_child) {
+                    _ = self.checkNativeChild(room, f) catch |err| {
+                        self.stopNativeChild(fi, err);
+                        break;
+                    };
+                }
                 if (f.wait_ticks > 0) {
                     f.wait_ticks -= 1;
                     break;
@@ -1080,6 +1320,10 @@ pub const State = struct {
                 };
                 if (next_byte == 0xFF) {
                     if (f.peekByte(f.pc + 1) == 0xFE) {
+                        if (is_child) {
+                            self.endNativeChild(room, fi) catch |err| self.stopNativeChild(fi, err);
+                            break;
+                        }
                         f.pc += 2;
                         if (f.fork_remaining > 0) {
                             f.fork_remaining -= 1;
@@ -1088,15 +1332,46 @@ pub const State = struct {
                         f.active = false;
                         break;
                     }
-                    f.pc += 1;
+                    if (is_child) {
+                        // Native ordinary FF labels consume both bytes, but
+                        // not if that would run over the child extent.
+                        if (f.pc + 2 > f.native_child.?.span.end_pc - 2) {
+                            self.stopNativeChild(fi, error.UnboundS2ForkChildEnd);
+                            break;
+                        }
+                        f.pc += 2;
+                        f.native_child.?.cursor = f.pc;
+                    } else f.pc += 1;
                     continue;
                 }
-                const keep_running = self.execOpcode(room, @intCast(fi), input);
+                const previous_pc = f.pc;
+                if (is_child) self.nativeChildOpcode(room, f, next_byte) catch |err| {
+                    self.stopNativeChild(fi, err);
+                    break;
+                };
+                const keep_running = if (is_child and next_byte == 0x49)
+                    stepNativeChildWait(f)
+                else
+                    self.execOpcode(room, @intCast(fi), input);
+                if (is_child) {
+                    const cursor = &f.native_child.?;
+                    if (f.actor_hold != null or !f.active or f.pc < previous_pc or f.pc > cursor.span.end_pc - 2) {
+                        f.pc = previous_pc;
+                        f.active = true;
+                        self.stopNativeChild(fi, f.actor_hold orelse error.UnboundS2ForkChildOpcode);
+                        break;
+                    }
+                    cursor.cursor = f.pc;
+                }
                 if (self.program_hold != null or self.pending_battle != null) return; // even an immediately following FF FE is the suspended tail
                 // Match `0x8009DD50..0x8009DD88`: check for `0xFF 0xFE` immediately after each opcode
                 // (unless dialogue opened and owns this fiber until dismissed).
                 if (f.active and self.active_dialogue == null and self.active_choice == null and f.peekByte(f.pc) == 0xFF) {
                     if (f.peekByte(f.pc + 1) == 0xFE) {
+                        if (is_child) {
+                            self.endNativeChild(room, fi) catch |err| self.stopNativeChild(fi, err);
+                            break;
+                        }
                         f.pc += 2;
                         if (f.fork_remaining > 0) {
                             f.fork_remaining -= 1;
@@ -1104,6 +1379,13 @@ pub const State = struct {
                             f.active = false;
                             break;
                         }
+                    } else if (is_child) {
+                        if (f.pc + 2 > f.native_child.?.span.end_pc - 2) {
+                            self.stopNativeChild(fi, error.UnboundS2ForkChildEnd);
+                            break;
+                        }
+                        f.pc += 2;
+                        f.native_child.?.cursor = f.pc;
                     } else {
                         f.pc += 1;
                     }
@@ -1167,6 +1449,98 @@ pub const State = struct {
         } };
     }
 
+    /// A work lease names a physical field slot, not a combat/roster CID.
+    /// Old checkpoints do not establish that slots 1..7 are absent.
+    fn actorTarget(self: *State, port: ActorPort, slot: u8) !?motion.Target {
+        if (slot == 0) {
+            if (port.hero.remaining != 0) return error.BusyS2FieldPlayer;
+            return .{ .slot = slot, .x = &port.hero.x, .y = &port.hero.y, .facing = &port.hero.facing, .speed = &self.hero_speed, .hero = port.hero };
+        }
+        if (slot < 8) return if (self.reserved_single) null else error.UnboundS2ReservedActor;
+        if (slot >= self.actors.len or !self.actors[slot].present or self.actors[slot].kind == null) return error.UnboundS2SceneActor;
+        const a = &self.actors[slot];
+        return .{ .slot = slot, .x = &a.x, .y = &a.y, .facing = &a.facing, .speed = &a.script_speed, .visible = a.visible };
+    }
+
+    fn scriptedActor(self: *State, room: *const RoomEvents, fiber_idx: u8, input: TickInput) !bool {
+        const f = &self.fibers[fiber_idx];
+        const eid = f.child_of orelse f.event_index;
+        if (eid >= room.events.len or !std.mem.eql(u8, f.script_hex, room.events[eid].script_hex)) return error.UnboundS2ActorSite;
+        const site = if (f.actor_path) |p| (if (p.visit == self.room_visit) p.site else return error.UnboundS2ActorSite) else paths.lookup(self.packet.actor_paths.?, room.room_id, eid, f.pc) orelse return error.UnboundS2ActorSite;
+        if (!site.matches(f.script_hex, room.room_id, eid, f.pc)) return error.UnboundS2ActorSite;
+        if (site.body == .fork) return self.stepNativeFork(room, fiber_idx, site);
+        const port = input.actor_port orelse return error.UnboundS2ActorHost;
+        const field_room = port.current(room) orelse return error.UnboundS2ActorRoom;
+        const slot = site.slot orelse return error.UnboundS2ActorSite;
+        const target = (try self.actorTarget(port, slot)) orelse {
+            f.pc = site.after(); // 800A4D78/4F00/6F04: a known inactive reserved slot.
+            return true;
+        };
+        const kind: u8 = if (slot == 0) 1 else self.actors[slot].kind.?;
+        if (kind != 1 and site.body != .place) {
+            f.pc = site.after(); // 800A6F40..C4 skips complete aligned pairs.
+            return true;
+        }
+        // Do not overwrite a different issuer's Q16 position, step timer or
+        // heading with a guessed combination of simultaneous writers.
+        for (&self.fibers, 0..) |*other, idx| {
+            if (idx != fiber_idx and other.active and other.actor_path != null and other.actor_path.?.site.slot == site.slot)
+                return error.BusyS2ActorOwner;
+        }
+        switch (site.body) {
+            .place => |p| {
+                const x = @as(i32, p.hx) * 8;
+                const y = @as(i32, p.hy) * 8;
+                // 800A4D88..4DEC writes high halves and clears low halves.
+                // A02 does NOT ask whether the destination is walkable.
+                // Scene rows stay in native overlay coordinates even offscreen:
+                // a hidden actor can be staged outside the rendered background.
+                // Journey's field hero, unlike that row, must fit its room.
+                if (slot == 0 and (x >= field_room.width or y >= field_room.height)) return error.UnboundS2ActorPlacement;
+                target.x.* = x;
+                target.y.* = y;
+                if (target.hero) |hero| hero.destination = .{ .x = x, .y = y };
+            },
+            .face => |d| {
+                if (d > 3) return error.UnboundS2ActorFacing;
+                target.facing.* = psxToDir(d);
+            },
+            .path => {
+                if (f.actor_path == null) f.actor_path = .{ .visit = self.room_visit, .site = site };
+                if (!try f.actor_path.?.pump(target, field_room, room.actor_ground)) return false;
+                f.actor_path = null;
+            },
+            .fork => unreachable,
+        }
+        f.pc = site.after();
+        return true;
+    }
+
+    fn afterScriptedActors(self: *State, input: TickInput) void {
+        if (self.pending_warp != null or self.pending_battle != null or self.pending_service != null or self.program_hold != null) return;
+        const port = input.actor_port orelse return;
+        const room = self.current_room orelse return;
+        if (port.current(room) == null) return;
+        for (&self.fibers) |*f| {
+            if (!f.active or f.actor_hold != null) continue;
+            if (f.actor_path) |*p| {
+                if (p.visit != self.room_visit) continue;
+                const who = (self.actorTarget(port, p.site.slot.?) catch continue) orelse continue;
+                p.after(who);
+            }
+        }
+    }
+
+    pub fn actorGroundY(self: *const State, actor: LiveActor) i32 {
+        for (&self.fibers) |*f| {
+            if (!f.active) continue;
+            if (f.actor_path) |*p| if (p.visit == self.room_visit and p.site.slot == actor.slot) {
+                if (p.groundedY()) |y| return y;
+            };
+        }
+        return actor.y;
+    }
+
     fn execOpcode(self: *State, room: *const RoomEvents, fiber_idx: u8, input: TickInput) bool {
         var f = &self.fibers[fiber_idx];
         const opcode_pc = f.pc;
@@ -1176,6 +1550,32 @@ pub const State = struct {
         switch (op) {
             0x09, 0x0a, 0x24, 0x25, 0x2e, 0x2f, 0x35, 0x36, 0x39, 0x3a, 0x46, 0x49, 0x70, 0x86 => {},
             else => self.program_args = program.unknown,
+        }
+        if (self.packet.actor_paths != null) {
+            switch (op) {
+                2, 3, 5, 0x31 => {
+                    f.pc = opcode_pc;
+                    if (f.actor_hold != null) return false;
+                    return self.scriptedActor(room, fiber_idx, input) catch |err| {
+                        f.actor_hold = err;
+                        self.actor_hold = err; // diagnostic only; never a grant to another fiber
+                        return false;
+                    };
+                },
+                0x32 => {
+                    f.pc = opcode_pc; // only the qualified issuing fork may jump beyond its own join
+                    f.actor_hold = error.UnboundS2ActorJoin;
+                    self.actor_hold = f.actor_hold;
+                    return false;
+                },
+                // An unhandled A2B is another real writer of actor+3.
+                // Its legacy unsupported dispatch does not certify a speed.
+                0x2b => if (f.peekByte(f.pc)) |target| {
+                    if (target == 0) self.hero_speed = null else if (target < max_actors) self.actors[target].script_speed = null;
+                },
+                0x21, 0x22, 0x40, 0x41, 0x4b => self.reserved_single = false,
+                else => {},
+            }
         }
         switch (op) {
             0x00 => { // Show actor
@@ -1986,4 +2386,168 @@ test "A1C never borrows missing or different-room view, or an unresolved camera 
     }
     try std.testing.expectEqual(CameraScroll{ .x = 0, .y = 0 }, followScroll(256, 160, 30, 60));
     try std.testing.expectEqual(CameraScroll{ .x = -64, .y = -80 }, followScroll(256, 160, 200, 150));
+}
+
+test "native A31 waits for independently owned first-PC departure and one further poll" {
+    const t = std.testing;
+    const site = program.actor_paths.Site{ .room_id = "r", .event = 0, .pc = 0, .slot = null, .body = .{
+        .fork = .{ .join_pc = 7, .children = &.{.{ .start_pc = 2, .end_pc = 7 }} },
+    } };
+    const script = "3101490208fffe32fffe";
+    const packet = Packet{ .schema = schema_id, .actor_paths = &.{site}, .rooms = &.{.{
+        .room_id = "r",
+        .area_id = "VA01",
+        .region = 0,
+        .area = 0,
+        .scene_index = 0,
+        .actors = &.{},
+        .events = &.{.{ .trigger_mask = 1, .predicate_hex = "00ff", .script_hex = script }},
+    }} };
+    var vm = State.init(&packet);
+    vm.bindRoom("r");
+    const room = vm.current_room.?;
+    const root = &packet.actor_paths.?[0];
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = script, .fast_mode = true };
+    try t.expectError(error.UnboundS2ActorFork, vm.stepNativeFork(room, 0, root));
+    try t.expect(vm.fibers[0].fork == null and !vm.fibers[1].active);
+    vm.fibers[0].fast_mode = false;
+    try t.expect(!try vm.stepNativeFork(room, 0, root));
+    try t.expect(vm.fibers[1].event_index == 0xffff and vm.fibers[1].child_of == 0 and vm.fibers[1].trigger_mask == 0x80);
+    const input = TickInput{ .hero_x = 0, .hero_y = 0, .hero_facing = .down };
+    for (0..2) |_| {
+        vm.pumpFibers(0x80, input);
+        try t.expect(vm.fibers[1].pc == 2 and !try vm.stepNativeFork(room, 0, root));
+    }
+    vm.fibers[1].pc = 4; // unobserved edit cannot impersonate native progress
+    try t.expectError(error.UnboundS2ForkChild, vm.stepNativeFork(room, 0, root));
+    vm.fibers[1].pc = 2;
+    vm.pumpFibers(0x80, input); // literal countdown retires, child still active
+    try t.expect(vm.fibers[1].active and vm.fibers[1].pc == 4);
+    try t.expect(!try vm.stepNativeFork(room, 0, root));
+    try t.expect(try vm.stepNativeFork(room, 0, root));
+    try t.expect(vm.fibers[0].pc == 8 and vm.fibers[0].fork == null and vm.fibers[1].active);
+    vm.pumpFibers(0x80, input);
+    try t.expect(!vm.fibers[1].active and vm.fibers[1].pc == 7);
+}
+
+test "native child cannot turn its first unsupported descriptor action into parent acknowledgement" {
+    const t = std.testing;
+    const site = program.actor_paths.Site{ .room_id = "r", .event = 0, .pc = 0, .slot = null, .body = .{
+        .fork = .{ .join_pc = 7, .children = &.{.{ .start_pc = 2, .end_pc = 7 }} },
+    } };
+    const script = "3101460200fffe32fffe";
+    const packet = Packet{ .schema = schema_id, .actor_paths = &.{site}, .rooms = &.{.{
+        .room_id = "r",
+        .area_id = "VA01",
+        .region = 0,
+        .area = 0,
+        .scene_index = 0,
+        .actors = &.{},
+        .events = &.{.{ .trigger_mask = 1, .predicate_hex = "00ff", .script_hex = script }},
+    }} };
+    var vm = State.init(&packet);
+    vm.bindRoom("r");
+    const room = vm.current_room.?;
+    const root = &packet.actor_paths.?[0];
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = script };
+    try t.expect(!try vm.stepNativeFork(room, 0, root));
+    vm.pumpFibers(0x80, .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down });
+    try t.expect(vm.fibers[1].active and vm.fibers[1].pc == 2 and vm.fibers[1].actor_hold.? == @as(anyerror, error.UnboundS2ForkChildOpcode));
+    try t.expect(vm.program_hold == null and vm.pendingProgram() == null);
+    try t.expectError(error.UnboundS2ForkChild, vm.stepNativeFork(room, 0, root));
+    try t.expect(vm.fibers[0].pc == 0 and vm.fibers[0].fork != null);
+}
+
+test "authored A02 places a player on closed ground; only the bound scene actor can be parked offscreen" {
+    const t = std.testing;
+    const id = "t";
+    const fr: field.Room = .{ .id = id, .title = "r", .width = 32, .height = 32, .walkable = "0000000000000000", .draws = &.{}, .npcs = &.{}, .exits = &.{} };
+    const pkg: field.Package = .{ .schema = field.Package.current_schema, .atlas = "", .cell_size = 8, .start_room = id, .start_x = 8, .start_y = 8, .step_ticks = 8, .interaction_offsets = @splat(.{ .x = 0, .y = 0 }), .rooms = &.{fr}, .player_clips = &.{} };
+    var hero = field.State.init(pkg, .{ .money = 0, .party = .{} });
+    const input: TickInput = .{ .actor_port = .{ .hero = &hero, .package = pkg }, .hero_x = 8, .hero_y = 8, .hero_facing = .right };
+    const script = "02000201020826ff030002050004051efffe";
+    const e: EventEntry = .{ .trigger_mask = 2, .predicate_hex = "00ff", .script_hex = script };
+    const sites = [_]paths.Site{
+        .{ .room_id = id, .event = 0, .pc = 0, .slot = 0, .body = .{ .place = .{ .hx = 2, .hy = 1 } } },
+        .{ .room_id = id, .event = 0, .pc = 4, .slot = 8, .body = .{ .place = .{ .hx = 0x26, .hy = 0xff } } },
+        .{ .room_id = id, .event = 0, .pc = 8, .slot = 0, .body = .{ .face = 2 } },
+        .{ .room_id = id, .event = 0, .pc = 11, .slot = 0, .body = .{ .path = .{ .pairs_hex = "0405", .after_pc = 16 } } },
+    };
+    const source_actor: ActorInit = .{ .slot = 8, .name = "", .char_id = 1, .x = 0, .y = 0, .native_motion = .{ .kind = 1, .speed = 4, .facing = 2 } };
+    var r: RoomEvents = .{ .room_id = id, .area_id = "VA00", .region = 0, .area = 0, .scene_index = 0, .events = &.{e}, .actors = &.{source_actor} };
+    var packet: Packet = .{ .schema = schema_id, .rooms = @as(*const [1]RoomEvents, @ptrCast(&r)), .actor_paths = &sites };
+    var vm = State.init(&packet);
+    vm.enterRoomAt(id, input);
+    const f = &vm.fibers[0];
+    try t.expect(f.active and f.pc == 4 and hero.x == 16 and hero.y == 8 and !fr.canStand(16, 8) and !vm.actors[0].present);
+    try t.expectEqual(field.Point{ .x = 16, .y = 8 }, hero.destination);
+    try t.expect(try vm.scriptedActor(vm.current_room.?, 0, input));
+    try t.expect(vm.actors[8].x == 304 and vm.actors[8].y == 2040 and !vm.actors[8].visible);
+    try t.expect(try vm.scriptedActor(vm.current_room.?, 0, input));
+    try t.expect(hero.facing == .left and hero.x == 16);
+    try t.expect(!try vm.scriptedActor(vm.current_room.?, 0, input));
+    try t.expect(vm.hero_speed == 5 and f.pc == 11);
+    try t.expectError(error.GameBusy, vm.checkpoint(id));
+    try t.expect(try vm.scriptedActor(vm.current_room.?, 0, input));
+    vm.pumpFibers(2, input);
+    var snap = try vm.checkpoint(id);
+    try t.expect(snap.hero_speed == 5 and snap.reserved_single);
+    vm.hero_speed = 7;
+    try vm.restoreCheckpoint(id, &snap);
+    try t.expect(vm.hero_speed == 5 and vm.reserved_single and vm.actors[8].script_speed == 4 and vm.actors[8].x == 304);
+    snap.hero_speed = null;
+    snap.reserved_single = false;
+    snap.actors[8].?.script_speed = null;
+    try vm.restoreCheckpoint(id, &snap);
+    try t.expect(vm.hero_speed == null and !vm.reserved_single and vm.actors[8].script_speed == null);
+    try t.expectError(error.UnboundS2ReservedActor, vm.actorTarget(input.actor_port.?, 2));
+
+    // Unlike a scene NPC row the host hero cannot be clipped or teleported to
+    // a cropped/foreign/out-of-room projection; no partially written axes.
+    const bad = "02000501fffe";
+    const badsite: paths.Site = .{ .room_id = id, .event = 0, .pc = 0, .slot = 0, .body = .{ .place = .{ .hx = 5, .hy = 1 } } };
+    r.events = &.{.{ .trigger_mask = 2, .predicate_hex = "00ff", .script_hex = bad }};
+    packet.actor_paths = &.{badsite};
+    vm.enterRoomAt(id, input);
+    try t.expect(vm.fibers[0].actor_hold.? == @as(anyerror, error.UnboundS2ActorPlacement) and vm.fibers[0].pc == 0 and hero.x == 16 and hero.y == 8);
+    r.crop_x = 8;
+    vm.enterRoomAt(id, input);
+    try t.expect(vm.fibers[0].actor_hold.? == @as(anyerror, error.UnboundS2ActorRoom) and hero.x == 16 and hero.y == 8);
+    r.crop_x = 0;
+    hero.remaining = 2;
+    vm.enterRoomAt(id, input);
+    try t.expect(vm.fibers[0].actor_hold.? == @as(anyerror, error.BusyS2FieldPlayer) and hero.x == 16 and hero.remaining == 2);
+}
+
+test "native parent can acknowledge prior departure while a later unsupported child action stays held" {
+    const t = std.testing;
+    const site = program.actor_paths.Site{ .room_id = "r", .event = 0, .pc = 0, .slot = null, .body = .{
+        .fork = .{ .join_pc = 8, .children = &.{.{ .start_pc = 2, .end_pc = 8 }} },
+    } };
+    const script = "310108480000fffe32fffe";
+    const packet = Packet{ .schema = schema_id, .actor_paths = &.{site}, .rooms = &.{.{
+        .room_id = "r",
+        .area_id = "VA01",
+        .region = 0,
+        .area = 0,
+        .scene_index = 0,
+        .actors = &.{},
+        .events = &.{.{ .trigger_mask = 1, .predicate_hex = "00ff", .script_hex = script }},
+    }} };
+    var vm = State.init(&packet);
+    vm.bindRoom("r");
+    const room = vm.current_room.?;
+    const root = &packet.actor_paths.?[0];
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .trigger_mask = 1, .script_hex = script };
+    try t.expect(!try vm.stepNativeFork(room, 0, root));
+    const input = TickInput{ .hero_x = 0, .hero_y = 0, .hero_facing = .down };
+    vm.pumpFibers(0x80, input); // supported A08 really advances from 2 to 3
+    try t.expect(vm.fibers[1].pc == 3 and vm.fibers[1].actor_hold == null);
+    vm.pumpFibers(0x80, input); // A48 is held before dispatch
+    try t.expect(vm.fibers[1].active and vm.fibers[1].pc == 3 and vm.fibers[1].actor_hold.? == @as(anyerror, error.UnboundS2ForkChildOpcode));
+    try t.expect(!try vm.stepNativeFork(room, 0, root)); // acknowledge departure, not completion
+    try t.expect(try vm.stepNativeFork(room, 0, root));
+    try t.expect(vm.fibers[0].pc == 9 and vm.fibers[0].actor_hold == null);
+    vm.pumpFibers(0x80, input);
+    try t.expect(vm.fibers[1].active and vm.fibers[1].pc == 3 and vm.fibers[1].actor_hold.? == @as(anyerror, error.UnboundS2ForkChildOpcode));
 }

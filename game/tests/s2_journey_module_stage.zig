@@ -316,9 +316,11 @@ fn verifyColdPan(_: std.process.Init, boot: *boot_host.Boot) !void {
     try t.expect(state.field_state.x == 392 and state.field_state.y == 304 and state.combat.partyCount() == party and state.combat.progress.money == money);
     try t.expect(vm.room_visit == visit and state.mode == .field);
     var onward: usize = 0;
-    while (vm.room_visit == visit and onward < 16) : (onward += 1) _ = try state.advanceSimulation(.{});
-    // Existing port dispatches; not evidence of native fade timing.
-    try t.expectEqual(@as(usize, 4), onward);
+    while (vm.room_visit == visit and onward < 256) : (onward += 1) _ = try state.advanceSimulation(.{});
+    // Old camera-only packets preserve the four-tick portable boundary.
+    // Qualified actor timing can change this relative frame count; the native
+    // warp target and one visit transition are the contract, not fade parity.
+    if (vm.packet.actor_paths == null) try t.expectEqual(@as(usize, 4), onward);
     try t.expectEqualStrings("va01_room_1", vm.current_room.?.room_id);
     try t.expect(state.field_state.x == 152 and state.field_state.y == 224 and vm.room_visit == visit + 1);
     try t.expectEqual(party, state.combat.partyCount());
@@ -327,21 +329,38 @@ fn verifyColdPan(_: std.process.Init, boot: *boot_host.Boot) !void {
     // outdoor pan carried into a different map.
     try t.expectEqual(state.s2FollowView().?.scroll, vm.cameraScroll().?);
     var screens: usize = 0;
-    for (0..600) |_| {
+    var placed = false;
+    var outside_fork: ForkWitness = .{};
+    for (0..4096) |_| {
         if (vm.active_choice != null) break;
         const confirm = vm.active_dialogue != null;
         _ = try state.advanceSimulation(.{ .menu = .{ .field = .{ .action = confirm } } });
         if (confirm) screens += 1;
+        if (vm.packet.actor_paths != null) {
+            if (runningFiber(vm, 10) != null and state.field_state.x == 96 and state.field_state.y == 136 and state.field_state.facing == .down)
+                placed = true;
+            outside_fork.observe(vm, 10, 126, .{ 128, 141 });
+        }
     }
-    const choice = vm.active_choice orelse return error.MissingS2AuthoredChoice;
+    const choice = vm.active_choice orelse {
+        std.debug.print("before prompt: room={s} hero=({d},{d}) flags={x}/{x} blocker={?s} actor8=({d},{d},kind={any},visible={})\n", .{ vm.current_room.?.room_id, state.field_state.x, state.field_state.y, vm.story[0], vm.local_flags, if (vm.actor_hold) |h| @errorName(h) else null, vm.actors[8].x, vm.actors[8].y, vm.actors[8].kind, vm.actors[8].visible });
+        for (&vm.fibers, 0..) |*c, i| if (c.active) std.debug.print("slot{d} descriptor={d}/{any} pc{d} op={any} path-step={any}, phase={?s}, hold={?s}\n", .{ i, c.event_index, c.child_of, c.pc, c.peekByte(c.pc), if (c.actor_path) |p| @as(?usize, p.cursor) else null, if (c.actor_path) |p| @tagName(p.phase) else null, if (c.actor_hold) |h| @errorName(h) else null });
+        return error.MissingS2AuthoredChoice;
+    };
     try t.expect(choice.count == 2 and choice.cursor == 0 and screens > 0);
     try t.expect(std.mem.indexOf(u8, choice.options[1], "sleep") != null);
     try t.expect(vm.fibers[choice.owner_fiber].event_index == 10 and vm.fibers[choice.owner_fiber].pc == 244);
+    if (vm.packet.actor_paths != null) {
+        try t.expect(placed and outside_fork.complete());
+        try t.expect(state.field_state.x == 128 and state.field_state.y == 152);
+    }
     _ = try state.advanceSimulation(.{ .menu = .{ .field = .{ .direction = .down } } });
     try t.expect(vm.active_choice.?.cursor == 1);
     _ = try state.advanceSimulation(.{ .menu = .{ .field = .{ .action = true } } });
     try t.expect(vm.active_choice == null and vm.last_choice == 1);
     const issuing = &vm.fibers[choice.owner_fiber];
+    if (vm.packet.actor_paths != null)
+        return verifySleepHandoff(&state, vm, issuing, visit + 1, money, party);
     for (0..128) |_| {
         if (!issuing.active) break;
         _ = try state.advanceSimulation(.{ .menu = .{ .field = .{ .action = vm.active_dialogue != null } } });
@@ -365,6 +384,246 @@ fn verifyColdPan(_: std.process.Init, boot: *boot_host.Boot) !void {
         try t.expectEqual(money, state.combat.progress.money);
     }
     std.debug.print("CAMERA cold VA01/0 e18 736 updates y168→536; tent at (152,224); actual Sleep e10 ended PC437/flag21, field hero outside e37 bed cell (16,16), no party call\n", .{});
+}
+
+// A31 owns structural slots, not another event row. Observe the actual parent,
+// immutable child start PCs and active first instructions from successive host frames.
+const ForkWitness = struct {
+    parent: bool = false,
+    starts: [2]bool = .{ false, false },
+
+    fn observe(self: *ForkWitness, vm: anytype, event: u16, pc: usize, starts: [2]usize) void {
+        if (runningFiber(vm, event)) |idx| {
+            const f = &vm.fibers[idx];
+            if (f.pc == pc and f.fork != null) self.parent = true;
+        }
+        for (&vm.fibers) |*child| {
+            if (!child.active or child.event_index != 0xffff or child.child_of != event) continue;
+            for (starts, 0..) |start, j| {
+                if (child.pc == start and child.actor_path != null) self.starts[j] = true;
+            }
+        }
+    }
+
+    fn complete(self: ForkWitness) bool {
+        return self.parent and self.starts[0] and self.starts[1];
+    }
+};
+
+fn verifySleepHandoff(state: anytype, vm: anytype, issuing: anytype, visit: u64, money: anytype, party: usize) !void {
+    const room = vm.current_room.?;
+    try t.expectEqualStrings("va01_room_1", room.room_id);
+    const sleep = room.events[10].script_hex;
+    try t.expectEqualStrings("02000c11", sleep[29 * 2 .. 33 * 2]);
+    try t.expectEqualStrings("3102", sleep[126 * 2 .. 128 * 2]);
+    try t.expectEqualStrings("3102", sleep[321 * 2 .. 323 * 2]);
+    try t.expectEqualStrings("0500", sleep[323 * 2 .. 325 * 2]);
+    try t.expectEqualStrings("0110100210100900030020040080ff", room.events[37].predicate_hex);
+    try t.expectEqualStrings("1f020d1c2408fffefffe", room.events[39].script_hex);
+    try t.expectEqualStrings("7004010150014602002510fffefffe", room.events[40].script_hex);
+
+    const wake = room.events[37].script_hex;
+    try t.expectEqualStrings("3102", wake[83 * 2 .. 85 * 2]);
+    try t.expectEqualStrings("0508", wake[104 * 2 .. 106 * 2]);
+    try t.expectEqualStrings("480008", wake[121 * 2 .. 124 * 2]);
+
+    const session = &state.s2_program_stage.?.session.?;
+    const published = session.banks[1].content orelse return error.ExpectedS2EarlyStagePublication;
+    const serial = session.serial;
+    try t.expect(session.complete == true and session.pending == null and published.returned == .normalized);
+    try t.expect(published.read.visit == visit and published.read.site.logical == 1 and published.read.site.event == 13 and published.read.site.pc == 0);
+    try t.expect(published.read.bank == 1 and published.read.address.region == 13 and published.read.address.area == 28);
+    try t.expect(published.returned.normalized.selector == 28);
+
+    var sleep_fork: ForkWitness = .{};
+    var wake_fork: ForkWitness = .{};
+    var reached_bed = false;
+    var tent37_admitted = false;
+    var cached_e39 = false;
+    var frames: usize = 0;
+    while (vm.actor_hold == null and frames < 4096) : (frames += 1) {
+        _ = try state.advanceSimulation(.{ .menu = .{ .field = .{ .action = vm.active_dialogue != null } } });
+        try t.expect(vm.pendingProgram() == null and vm.pending_battle == null and vm.room_visit == visit);
+        sleep_fork.observe(vm, 10, 321, .{ 323, 356 });
+        wake_fork.observe(vm, 37, 83, .{ 85, 104 });
+        // The physical bed point and authored flags must exist before e37
+        // places the same hero again. A recycled event slot isn't a failure.
+        if (!tent37_admitted and state.field_state.x == 128 and state.field_state.y == 128 and state.field_state.facing == .down and
+            vm.story[0] == 0x21 and vm.story[1] == 0 and vm.local_flags == 0) reached_bed = true;
+        if (runningFiber(vm, 37) != null) {
+            try t.expect(reached_bed);
+            tent37_admitted = true;
+        }
+        // e13 already established this exact bank. e39 consumes its A1F
+        // as a cache hit before its own A24, with no new request or return.
+        try t.expect(session.pending == null and session.serial == serial);
+        if (runningFiber(vm, 39)) |i| {
+            if (vm.fibers[i].pc == 4 and vm.local_flags & 8 == 0) cached_e39 = true;
+        }
+    }
+    if (vm.actor_hold == null) {
+        std.debug.print("cold Sleep limit {d}: e10 pc={d}, hero=({d},{d}), fork={any}/{any}, bed={}, e37={}, e39-cache={}, story={x}/{x}, local={x}\n", .{ frames, issuing.pc, state.field_state.x, state.field_state.y, sleep_fork, wake_fork, reached_bed, tent37_admitted, cached_e39, vm.story[0], vm.story[1], vm.local_flags });
+    }
+    try t.expect(sleep_fork.complete() and wake_fork.complete() and reached_bed and tent37_admitted and cached_e39);
+    try t.expectEqual(@as(?anyerror, error.UnboundS2ForkChildOpcode), vm.actor_hold);
+    const parent = &vm.fibers[runningFiber(vm, 37) orelse return error.ExpectedS2BedWait];
+    try t.expect(parent.pc == 83 and parent.fork != null);
+    var held_slot: ?usize = null;
+    var separate_hero_path = false;
+    for (&vm.fibers, 0..) |*f, slot| {
+        if (!f.active or f.child_of != 37) continue;
+        try t.expect(f.event_index == 0xffff);
+        if (f.pc == 85 and f.actor_path != null) separate_hero_path = true;
+        if (f.pc != 121) continue;
+        try t.expectEqual(@as(?anyerror, error.UnboundS2ForkChildOpcode), f.actor_hold);
+        try t.expect(f.actor_path == null);
+        try t.expect(held_slot == null);
+        held_slot = slot;
+    }
+    const slot = held_slot orelse return error.ExpectedS2TentChildHold;
+    try t.expect(separate_hero_path and state.field_state.x == 120 and state.field_state.y == 128);
+    try t.expect(vm.story[0] == 0x21 and vm.story[1] == 0 and vm.local_flags == 0x0f);
+    try t.expect(std.meta.eql(published, session.banks[1].content.?));
+    try t.expect(vm.pendingProgram() == null and vm.pending_party_change == null and state.mode == .field);
+    try t.expectEqual(party, state.combat.partyCount());
+    try t.expectEqual(money, state.combat.progress.money);
+
+    _ = try state.advanceSimulation(.{});
+    const child = &vm.fibers[slot];
+    try t.expect(vm.room_visit == visit and child.active and child.event_index == 0xffff and child.child_of == 37 and child.pc == 121);
+    try t.expectEqual(@as(?anyerror, error.UnboundS2ForkChildOpcode), child.actor_hold);
+    try t.expect(session.serial == serial and std.meta.eql(published, session.banks[1].content.?));
+    try t.expect(vm.pendingProgram() == null and vm.pending_party_change == null and vm.pending_battle == null);
+    try t.expectError(error.GameBusy, vm.checkpoint("va01_room_1"));
+    std.debug.print("COLD VA01 Sleep: bed (128,128), e39 reused e13 PARTYIN2, child PC121 held; no A46\n", .{});
+}
+
+test "normal VC05 source half-pixel hero path advances 336 post-pass samples before its tail" {
+    try withBoot(verifyVc05HalfPixel);
+}
+
+fn verifyVc05HalfPixel(_: std.process.Init, boot: *boot_host.Boot) !void {
+    const id = "vc05_room_0";
+    const packet = boot.bundle.s2_events.?;
+    if (packet.actor_paths == null or packet.findRoom(id) == null) return error.SkipZigTest;
+    var state = try boot.newState();
+    state.bind();
+    const idx = state.package.roomIndex(id) orelse return error.MissingVc05;
+    const room = state.package.rooms[idx];
+    for (20..42) |hx| try t.expect(room.canStand(@intCast(hx * 8), 160));
+    // Actual (0x14,0x14) area default; supply only native trigger bits.
+    // This isolates the source e2 background path, not the preceding story.
+    state.field_state.enterRoom(idx, .{ .x = 160, .y = 160 });
+    const vm = &state.s2_vm.?;
+    vm.enterRoomAt(id, .{ .entry_view = state.s2FollowView(), .hero_x = 160, .hero_y = 160, .hero_facing = state.field_state.facing, .actor_port = .{ .hero = &state.field_state, .package = state.package } });
+    const e = vm.current_room.?.events[2];
+    try t.expect(e.trigger_mask == 0x80);
+    try t.expectEqualStrings("030e40040e800680ff", e.predicate_hex);
+    try t.expectEqualStrings("0500040303151e2580fffefffe", e.script_hex);
+    vm.story[0x0e] = 0x40;
+    vm.local_flags = 0x80;
+    const visit = vm.room_visit;
+
+    var sliced = false;
+    for (0..32) |_| {
+        _ = try state.advanceSimulation(.{});
+        try t.expect(vm.actor_hold == null and state.field_state.y == 160 and vm.local_flags == 0x80);
+        if (runningFiber(vm, 2)) |i| {
+            const f = &vm.fibers[i];
+            if (f.pc == 0 and f.actor_path != null and state.field_state.x == 160) sliced = true;
+        }
+        if (state.field_state.x != 160) break;
+    }
+    // Pixel 161 is the second half-pixel integration. Verify every later
+    // public sample, not merely arrival; premature snapping or duplicate
+    // stepping cannot satisfy the floor pattern or the authored tail guard.
+    try t.expect(sliced and state.field_state.x == 161);
+    for (3..337) |step| {
+        _ = try state.advanceSimulation(.{});
+        try t.expectEqual(@as(i32, @intCast(160 + step / 2)), state.field_state.x);
+        try t.expect(state.field_state.y == 160 and state.field_state.facing == .right and vm.local_flags == 0x80);
+        try t.expect(vm.actor_hold == null and vm.room_visit == visit and vm.pendingProgram() == null);
+    }
+    try t.expect(state.field_state.x == 328 and vm.local_flags == 0x80);
+    for (0..8) |_| {
+        if (vm.local_flags == 0) break;
+        _ = try state.advanceSimulation(.{});
+        try t.expect(state.field_state.x == 328 and state.field_state.y == 160);
+    }
+    try t.expect(vm.local_flags == 0 and runningFiber(vm, 2) == null and vm.story[0x0e] == 0x40);
+    _ = try state.advanceSimulation(.{});
+    try t.expect(state.field_state.x == 328 and vm.local_flags == 0 and runningFiber(vm, 2) == null);
+}
+
+test "normal VI15 three-child fork respects absent reserved actors and advances the real hero" {
+    try withBoot(verifyVi15Fork);
+}
+
+fn verifyVi15Fork(_: std.process.Init, boot: *boot_host.Boot) !void {
+    const id = "vi15_room_0";
+    const packet = boot.bundle.s2_events.?;
+    if (packet.actor_paths == null or packet.findRoom(id) == null) return error.SkipZigTest;
+    var state = try boot.newState();
+    state.bind();
+    try t.expectEqual(@as(usize, 1), state.combat.partyCount());
+    const idx = state.package.roomIndex(id) orelse return error.MissingVi15;
+    const room = state.package.rooms[idx];
+    try t.expect(room.width == 768 and room.height == 720);
+    for (86..89) |hy| try t.expect(room.canStand(416, @intCast(hy * 8)));
+
+    // Controlled entry at the original area default. A fresh single-hero
+    // roster has no slots 1 and 2. Room init e0/e1 never projects either,
+    // and the authored e4/e9 prerequisites are not satisfied here.
+    state.field_state.enterRoom(idx, .{ .x = 416, .y = 704 });
+    const vm = &state.s2_vm.?;
+    vm.enterRoomAt(id, .{ .entry_view = state.s2FollowView(), .hero_x = 416, .hero_y = 704, .hero_facing = state.field_state.facing, .actor_port = .{ .hero = &state.field_state, .package = state.package } });
+    const live = vm.current_room.?;
+    try t.expectEqualStrings("56080c002158fffefffe", live.events[0].script_hex);
+    try t.expectEqualStrings("2e000b590b0200000859080200680009000009590902022ffffefffe", live.events[1].script_hex);
+    const e = live.events[7];
+    try t.expect(e.trigger_mask == 0x80 and !vm.actors[1].present and !vm.actors[2].present);
+    try t.expectEqualStrings("0321080421100608ff", e.predicate_hex);
+    try t.expectEqualStrings("310305010404010203001efffe05020406010402021efffe0500040401021efffe322508fffefffe", e.script_hex);
+
+    vm.story[0x21] = 0x08;
+    vm.local_flags = 0x08;
+    const visit = vm.room_visit;
+    var parent_seen = false;
+    var children_at_issue: usize = 0;
+    var hero_child: ?usize = null;
+    var updates: usize = 0;
+    var tail = false;
+    var prev_y: i32 = state.field_state.y;
+    for (0..128) |_| {
+        _ = try state.advanceSimulation(.{});
+        try t.expect(vm.actor_hold == null and vm.pending_battle == null and vm.pendingProgram() == null and vm.room_visit == visit);
+        try t.expect(!vm.actors[1].present and !vm.actors[2].present and runningFiber(vm, 4) == null and runningFiber(vm, 9) == null);
+        if (runningFiber(vm, 7)) |i| {
+            const parent = &vm.fibers[i];
+            if (parent.pc == 0 and parent.fork != null) parent_seen = true;
+        }
+        var linked: usize = 0;
+        for (vm.fibers, 0..) |child, slot| {
+            if (child.child_of != 7) continue;
+            // Children which consume their reserved-slot no-op may already
+            // be inactive by the end of their first scheduler frame.
+            try t.expect(child.event_index == 0xffff);
+            linked += 1;
+            if (child.active and child.pc == 24 and child.actor_path != null) hero_child = slot;
+        }
+        children_at_issue = @max(children_at_issue, linked);
+        try t.expect(state.field_state.y <= prev_y and state.field_state.y >= prev_y - 1);
+        if (state.field_state.y != prev_y) updates += 1;
+        prev_y = state.field_state.y;
+        try t.expect(state.field_state.x == 416);
+        if (vm.local_flags & 8 == 0) {
+            tail = true;
+            break;
+        }
+    }
+    try t.expect(parent_seen and children_at_issue == 3 and hero_child != null and tail);
+    try t.expect(updates == 16 and state.field_state.y == 688 and state.field_state.facing == .up);
+    try t.expect(vm.local_flags == 0 and runningFiber(vm, 7) == null and vm.story[0x21] == 8);
 }
 
 test "normal VD19 side pan uses real event and camera without synthetic acknowledgments" {

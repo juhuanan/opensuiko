@@ -134,6 +134,7 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
             const stage = if (state.s2_program_stage) |*driver| if (vm.current_room != null) try driver.port(&state.package, vm) else null else null;
             vm.tick(.{
                 .stage = stage,
+                .actor_port = if (state.field_event == null) .{ .hero = &state.field_state, .package = state.package } else null,
                 .hero_x = state.field_state.x,
                 .hero_y = state.field_state.y,
                 .hero_facing = state.field_state.facing,

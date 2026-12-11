@@ -46,6 +46,7 @@ pub fn onRoomChange(state: *journey.State, scripted_world_exit: bool) !void {
     state.s2_bgm_override = null;
     if (state.s2_vm) |*vm| vm.enterRoomAt(new_id, .{
         .entry_view = state.s2FollowView(),
+        .actor_port = if (state.field_event == null) .{ .hero = &state.field_state, .package = state.package } else null,
         .hero_x = state.field_state.x,
         .hero_y = state.field_state.y,
         .hero_facing = state.field_state.facing,

@@ -628,6 +628,7 @@ pub const RoomRender = struct {
     fg_pixels: []Pixel,
     /// `(width / 8) * (height / 8)` ASCII `'1'` (walkable) / `'0'` (blocked).
     walkable: []u8,
+    ordinary_actor_anchors: ?[]const u8 = null,
     /// Decoded opaque room prop pieces (`+0x34`) for per-prop Y-depth sorting & animation.
     prop_pieces: []const ?PropPiece = &.{},
     /// Opaque room prop placements (`+0x3C`) with per-prop Y-depth and animation frames.
@@ -808,7 +809,17 @@ pub fn renderCampaignRoom(arena: std.mem.Allocator, data: []const u8, room_index
 pub fn renderSceneGeometry(arena: std.mem.Allocator, data: []const u8, graphics_index: usize, default_hero: bool) !RoomRender {
     const base = try detectLoadBase(data);
     const graphics = try sceneGeometry(data, base, graphics_index);
-    return renderFieldGeometry(arena, data, base, graphics, if (default_hero) .default_hero else .diagnostic_tiles);
+    return renderFieldGeometry(arena, data, base, graphics, if (default_hero) .default_hero else .diagnostic_tiles, false);
+}
+
+/// Same scenery/portable navigation as the existing campaign renderer. Also
+/// retain compact retail scripted-motion anchors when plain source geometry
+/// is available. Ineligible motion does not make field graphics disappear.
+pub fn renderCampaignScene(arena: std.mem.Allocator, data: []const u8, graphics_index: usize, default_hero: bool, native: bool) !RoomRender {
+    if (!native) return renderSceneGeometry(arena, data, graphics_index, default_hero);
+    const base = try detectLoadBase(data);
+    const graphics = try sceneGeometry(data, base, graphics_index);
+    return renderFieldGeometry(arena, data, base, graphics, if (default_hero) .default_hero else .diagnostic_tiles, true);
 }
 
 fn fits(data: []const u8, base: u32, ram: u32, bytes: usize) bool {
@@ -908,6 +919,33 @@ fn heroAnchorGrid(allocator: std.mem.Allocator, ground: []const u8, columns: usi
     return grid;
 }
 
+fn packMotionGround(a: std.mem.Allocator, ground: []const u8, columns: usize, west: []const u8) ![]const u8 {
+    if (columns == 0 or ground.len % columns != 0 or west.len != ground.len / columns or ground.len % 4 != 0)
+        return error.InvalidGroundDimensions;
+    const packed_anchors = try a.alloc(u8, ground.len / 4);
+    for (packed_anchors, 0..) |*out, index| {
+        var bits: u4 = 0;
+        for (0..4) |bit| {
+            const i = 4 * index + bit;
+            const x = i % columns;
+            const y = (i / columns) -| 1;
+            const row = ground[y * columns ..][0..columns];
+            if (row[x] == '1' and (if (x == 0) west[y] else row[x - 1]) == '1')
+                bits |= @as(u4, 1) << @as(u2, @intCast(bit));
+        }
+        out.* = "0123456789abcdef"[bits];
+    }
+    return packed_anchors;
+}
+
+test "scripted motion mask retains both native shoes without exporting a second byte per cell" {
+    const a = std.testing.allocator;
+    const raw = "1011" ++ "1111" ++ "0000";
+    const anchors = try packMotionGround(a, raw, 4, "011");
+    defer a.free(anchors);
+    try std.testing.expectEqualStrings("88f", anchors);
+}
+
 test "field hero probes both shoes one row above, including signed west-edge tile quadrant" {
     var page: [64]u8 = @splat(0);
     page[0] = 0b00010000; // atlas quadrant 1: tile 1's west probe, not its quadrant 0
@@ -928,10 +966,10 @@ fn renderFieldRoom(arena: std.mem.Allocator, data: []const u8, room_index: usize
     const rooms_tbl_ram = try readU32Ram(data, base, hdr_ram + 8);
     if (room_index >= declared_rooms) return error.InvalidRoomHeader;
     const room_ram = try readU32Ram(data, base, rooms_tbl_ram + @as(u32, @intCast(room_index * 4)));
-    return renderFieldGeometry(arena, data, base, room_ram, view);
+    return renderFieldGeometry(arena, data, base, room_ram, view, false);
 }
 
-fn renderFieldGeometry(arena: std.mem.Allocator, data: []const u8, base: u32, room_ram: u32, view: CollisionView) !RoomRender {
+fn renderFieldGeometry(arena: std.mem.Allocator, data: []const u8, base: u32, room_ram: u32, view: CollisionView, capture_motion: bool) !RoomRender {
     const width = try readU16Ram(data, base, room_ram + 0);
     const height = try readU16Ram(data, base, room_ram + 2);
     if (width == 0 or height == 0 or (width % 16) != 0 or (height % 16) != 0) return error.InvalidRoomHeader;
@@ -969,6 +1007,10 @@ fn renderFieldGeometry(arena: std.mem.Allocator, data: []const u8, base: u32, ro
         clut_sels[pi] = data[cs_off .. cs_off + 64];
     }
 
+    // 8009B46C / 8009BAB0 read this exact count. Nonempty rectangles
+    // can change the endpoint, height or flags, independently of tile walls.
+    var plain_motion = capture_motion and data[room_off + 44] == 0 and width <= 4096 and height <= 4096;
+    var collision_end = coll_sel_ram == 0;
     var coll_sels: std.ArrayList([]const u8) = .empty;
     if (coll_sel_ram >= base) {
         var ci: usize = 0;
@@ -976,10 +1018,16 @@ fn renderFieldGeometry(arena: std.mem.Allocator, data: []const u8, base: u32, ro
             const slot = coll_sel_ram + @as(u32, @intCast(ci * 4));
             if (slot - base + 4 > data.len) break;
             const c_ram = try readU32Ram(data, base, slot);
-            if (c_ram == 0 or c_ram < base or c_ram - base + 64 > data.len) break;
+            if (c_ram == 0) {
+                collision_end = true;
+                break;
+            }
+            if (c_ram < base or c_ram - base + 64 > data.len) break;
             try coll_sels.append(arena, data[c_ram - base .. c_ram - base + 64]);
         }
     }
+
+    plain_motion = plain_motion and collision_end;
 
     const cluts = try arena.alloc([256]u16, ncluts);
     for (0..ncluts) |ci| {
@@ -1005,8 +1053,10 @@ fn renderFieldGeometry(arena: std.mem.Allocator, data: []const u8, base: u32, ro
         const ltw: usize = if (lw > 0 and (lw % 16) == 0) lw / 16 else tw;
         const lth: usize = if (lh_px > 0 and (lh_px % 16) == 0) lh_px / 16 else th;
         const mode: u8 = data[lh_off + 9];
-        if (view == .default_hero and mode == 0 and li + 1 >= bg_split and
-            (data[lh_off + 8] != 0 or lw != width or lh_px != height)) return error.UnsupportedGroundLayer;
+        if (mode == 0 and li + 1 >= bg_split and (data[lh_off + 8] != 0 or lw != width or lh_px != height)) {
+            if (view == .default_hero) return error.UnsupportedGroundLayer;
+            plain_motion = false;
+        }
         const dec = try s2_lzss.decodeContainer(arena, data, try ramToOffset(data, base, ld_ram));
         if (dec.output.len != ltw * lth * 2) return error.UnexpectedLayerMapSize;
         const tiles = try arena.alloc(u16, ltw * lth);
@@ -1024,6 +1074,12 @@ fn renderFieldGeometry(arena: std.mem.Allocator, data: []const u8, base: u32, ro
     @memset(walkable, '1');
     const west = try arena.alloc(u8, if (view == .default_hero) ch else 0);
     @memset(west, '1');
+    // Diagnostics use their existing grid untouched. On a qualified room
+    // derive the separate two-shoe ground mask from the same native layers.
+    const motion_ground = if (plain_motion and view != .default_hero) try arena.alloc(u8, cw * ch) else walkable;
+    const motion_west = if (plain_motion and view != .default_hero) try arena.alloc(u8, ch) else west;
+    @memset(motion_ground, '1');
+    @memset(motion_west, '1');
 
     // Source tile flags: 0x80099858. The ground-plane hero ignores foreground
     // and parallax layers (0x8009a268..a2b4). Draw independently back-to-front:
@@ -1040,20 +1096,30 @@ fn renderFieldGeometry(arena: std.mem.Allocator, data: []const u8, base: u32, ro
         for (0..draw_th) |ty| {
             for (0..draw_tw) |tx| {
                 const tid = layer.tiles[ty * layer.tw + tx];
-                if (tid == 0 and view == .diagnostic_tiles) continue;
+                if (tid == 0 and view == .diagnostic_tiles and !plain_motion) continue;
                 const is_coll_only = (tid & 0xF000) != 0;
                 const page_idx: usize = if (is_coll_only) npages else (tid >> 6);
                 const tile_in_page: usize = if (is_coll_only) ((tid & 0x0FFF) % 64) else (tid & 0x3F);
 
-                if (layer.mode == 0 and (view == .diagnostic_tiles or !is_foreground) and page_idx < coll_sels.items.len) {
+                if (layer.mode == 0 and page_idx < coll_sels.items.len) {
+                    const portable = if (view == .default_hero) !is_foreground else tid != 0;
+                    const motion = plain_motion and !is_foreground and view != .default_hero;
                     const cpage = coll_sels.items[page_idx];
                     for (0..2) |qy| {
                         const row = ty * 2 + qy;
-                        if (view == .default_hero and tx == 0 and fieldWall(cpage, tile_in_page, -1, qy)) west[row] = '0';
+                        if ((view == .default_hero and portable or motion) and tx == 0 and fieldWall(cpage, tile_in_page, -1, qy))
+                            motion_west[row] = '0';
                         for (0..2) |qx| {
-                            if (fieldWall(cpage, tile_in_page, @intCast(qx), qy)) walkable[row * cw + tx * 2 + qx] = '0';
+                            if (!fieldWall(cpage, tile_in_page, @intCast(qx), qy)) continue;
+                            const cell = row * cw + tx * 2 + qx;
+                            if (portable) walkable[cell] = '0';
+                            if (motion) motion_ground[cell] = '0';
                         }
                     }
+                } else if (plain_motion and layer.mode == 0 and !is_foreground and coll_sel_ram != 0) {
+                    // A referenced page with no checked collision material
+                    // is not a proven open tile. Don't change diagnostics.
+                    plain_motion = false;
                 }
 
                 if (tid == 0 or is_coll_only or layer.mode != 0 or page_idx >= npages) continue;
@@ -1270,12 +1336,14 @@ fn renderFieldGeometry(arena: std.mem.Allocator, data: []const u8, base: u32, ro
         }
     }
 
+    const ordinary_actor_anchors = if (plain_motion) try packMotionGround(arena, motion_ground, cw, motion_west) else null;
     return .{
         .width = width,
         .height = height,
         .bg_pixels = bg_pixels,
         .fg_pixels = fg_pixels,
         .walkable = if (view == .default_hero) try heroAnchorGrid(arena, walkable, cw, west) else walkable,
+        .ordinary_actor_anchors = ordinary_actor_anchors,
         .prop_pieces = prop_pieces,
         .props = try props_list.toOwnedSlice(arena),
     };

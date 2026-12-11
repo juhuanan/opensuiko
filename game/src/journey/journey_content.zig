@@ -519,6 +519,14 @@ pub const Bundle = struct {
             // route evidence also binds this event packet's digest and scope.
             if (parsed.value.camera_pans != null and (!s2_origin.retail or s2_origin.route_stamp == null))
                 return diagnostic.record(s2_file.path, error.S2CameraPanRequiresNativeSource);
+            if (parsed.value.actor_paths != null) {
+                if (!s2_origin.retail or s2_origin.route_stamp == null)
+                    return diagnostic.record(s2_file.path, error.S2ActorPathsRequireNativeSource);
+                for (parsed.value.rooms) |r| if (r.actor_ground) |g| {
+                    const index = package.value.roomIndex(r.room_id) orelse return diagnostic.record(s2_file.path, error.InvalidS2ActorGround);
+                    if (!g.matches(package.value.rooms[index])) return diagnostic.record(s2_file.path, error.InvalidS2ActorGround);
+                };
+            }
             const ptr = try content_allocator.create(s2_event_runtime.Packet);
             ptr.* = parsed.value;
             break :blk ptr;

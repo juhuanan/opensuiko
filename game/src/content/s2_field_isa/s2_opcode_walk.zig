@@ -107,6 +107,26 @@ fn fork(bytes: []const u8, pc: usize, budget: *usize) error{S2OpcodeAnalysisLimi
     return result;
 }
 
+/// Immutable original A31 extent; child end includes its FF FE marker.
+/// Call this only for an A31 that the bounded walker reports as .fork.
+/// Re-uses the resident marker-search rule above, not a decoded walk.
+pub const ForkLayout = struct {
+    pub const Child = struct { start_pc: u32, end_pc: u32 };
+    children: [34]Child = undefined,
+    count: u8,
+    join_pc: u32,
+};
+pub fn forkLayout(bytes: []const u8, pc: usize) !?ForkLayout {
+    if (bytes.len > max_stream or pc >= bytes.len or bytes[pc] != 0x31) return null;
+    var budget = 16 * bytes.len + 64;
+    const original = (try fork(bytes, pc, &budget)) orelse return null;
+    var result: ForkLayout = .{ .count = original.count, .join_pc = @intCast(original.join) };
+    for (result.children[0..result.count], original.children[0..original.count]) |*out, child| {
+        out.* = .{ .start_pc = @intCast(child.pc), .end_pc = @intCast(child.limit) };
+    }
+    return result;
+}
+
 fn commonSuffix(
     bytes: []const u8,
     pc: usize,

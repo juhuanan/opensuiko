@@ -260,6 +260,7 @@ const S2EventsActorZon = struct {
     visible: bool = false,
     sprite: ?Frame = null,
     portrait: ?Rect = null,
+    native_motion: ?s2_campaign_compiler.ActorMotionSeed = null,
 };
 const S2EventsEntryZon = struct {
     trigger_mask: u8,
@@ -274,6 +275,7 @@ const S2EventsRoomZon = struct {
     scene_index: u8,
     crop_x: i32 = 0,
     crop_w: i32 = 0,
+    actor_ground: ?@import("s2_program_args").actor_paths.Ground = null,
     dialogues: []const []const u8 = &.{},
     dialogue_banks: []const []const []const u8 = &.{},
     actors: []const S2EventsActorZon,
@@ -311,6 +313,7 @@ const Geometry = struct {
     walkable: []const u8,
     draws: []const Draw,
     atlas: []const u8,
+    actor_ground: ?@import("s2_program_args").actor_paths.Ground = null,
 };
 
 fn fieldName(a: std.mem.Allocator, overlay: []const u8, index: u8) ![]const u8 {
@@ -318,11 +321,11 @@ fn fieldName(a: std.mem.Allocator, overlay: []const u8, index: u8) ![]const u8 {
     return std.fmt.allocPrint(a, "{s}_room_{d}", .{ lower, index });
 }
 
-fn fieldGeometry(io: std.Io, gpa: std.mem.Allocator, arena: std.mem.Allocator, field_dir: std.Io.Dir, area: []const u8, raw: []const u8, graphics: u8, canonical: bool) !?Geometry {
+fn fieldGeometry(io: std.Io, gpa: std.mem.Allocator, arena: std.mem.Allocator, field_dir: std.Io.Dir, area: []const u8, raw: []const u8, graphics: u8, canonical: bool, native: bool) !?Geometry {
     var scratch = std.heap.ArenaAllocator.init(gpa);
     defer scratch.deinit();
     const a = scratch.allocator();
-    const render = s2_area.renderSceneGeometry(a, raw, graphics, canonical) catch |err| {
+    const render = s2_area.renderCampaignScene(a, raw, graphics, canonical, native) catch |err| {
         if (err == error.OutOfMemory or canonical) return err;
         return null;
     };
@@ -332,13 +335,18 @@ fn fieldGeometry(io: std.Io, gpa: std.mem.Allocator, arena: std.mem.Allocator, f
     const drawn = try s2_field_package.writeStackedScenery(io, a, field_dir, png, render);
     const draws = try arena.dupe(Draw, drawn);
     for (draws) |*d| d.frames = try arena.dupe(s2_field_package.DrawFrame, d.frames);
-    return .{ .width = render.width, .height = render.height, .walkable = try arena.dupe(u8, render.walkable), .draws = draws, .atlas = try std.fmt.allocPrint(arena, "field/{s}", .{png}) };
+    const actor_ground: ?@import("s2_program_args").actor_paths.Ground = if (render.ordinary_actor_anchors) |anchors| .{
+        .width = render.width,
+        .height = render.height,
+        .anchors = try arena.dupe(u8, anchors),
+    } else null;
+    return .{ .width = render.width, .height = render.height, .walkable = try arena.dupe(u8, render.walkable), .draws = draws, .atlas = try std.fmt.allocPrint(arena, "field/{s}", .{png}), .actor_ground = actor_ground };
 }
 
-fn eventRoom(a: std.mem.Allocator, room_id: []const u8, overlay: sources.Overlay, scene: s2_campaign_compiler.ExtractedScene, art: []const ActorArt, banks: []const []const []const u8) !S2EventsRoomZon {
+fn eventRoom(a: std.mem.Allocator, room_id: []const u8, overlay: sources.Overlay, scene: s2_campaign_compiler.ExtractedScene, art: []const ActorArt, banks: []const []const []const u8, native: bool) !S2EventsRoomZon {
     const actors = try a.alloc(S2EventsActorZon, scene.actors.len);
     for (scene.actors, actors) |init, *out| {
-        out.* = .{ .slot = init.slot, .char_id = init.char_id, .name = "", .x = init.x, .y = init.y, .facing = psxDirToField(init.facing), .visible = init.visible };
+        out.* = .{ .slot = init.slot, .char_id = init.char_id, .name = "", .x = init.x, .y = init.y, .facing = psxDirToField(init.facing), .visible = init.visible, .native_motion = if (native) init.native_motion else null };
         for (art) |actor| {
             if (actor.char_id != init.char_id) continue;
             out.name = actor.name;
@@ -359,7 +367,7 @@ const Collected = struct {
     built: std.ArrayList(BuiltRoom) = .empty,
     packets: std.ArrayList(S2EventsRoomZon) = .empty,
 
-    fn add(c: *Collected, a: std.mem.Allocator, overlay: sources.Overlay, scene: s2_campaign_compiler.ExtractedScene, geometry: Geometry, room_id: []const u8, title: []const u8, art: []const ActorArt, banks: []const []const []const u8, disc_region: u8, is_world: bool) !void {
+    fn add(c: *Collected, a: std.mem.Allocator, overlay: sources.Overlay, scene: s2_campaign_compiler.ExtractedScene, geometry: Geometry, room_id: []const u8, title: []const u8, art: []const ActorArt, banks: []const []const []const u8, disc_region: u8, is_world: bool, native: bool) !void {
         if (c.built.items.len == 2048) return error.TooManyRooms;
         var wz: std.ArrayList(s2_campaign_compiler.WarpZone) = .empty;
         var cw: std.ArrayList(s2_campaign_compiler.CrossWarpZone) = .empty;
@@ -371,7 +379,9 @@ const Collected = struct {
             if (e.cross_warp) |v| try cw.append(a, v);
         }
         try c.built.append(a, .{ .disc_region = disc_region, .region = overlay.region, .area = overlay.area, .scene_index = scene.scene_index, .is_world = is_world, .room = .{ .id = room_id, .title = title, .width = geometry.width, .height = geometry.height, .walkable = geometry.walkable, .draws = geometry.draws, .npcs = &.{}, .exits = &.{}, .scenery_atlas = geometry.atlas }, .spawn = clampWalkableSpot(geometry.walkable, geometry.width, geometry.height, @divTrunc(geometry.width, 2), @divTrunc(geometry.height, 2)), .warps = try wz.toOwnedSlice(a), .cross_warps = try cw.toOwnedSlice(a) });
-        try c.packets.append(a, try eventRoom(a, room_id, overlay, scene, art, banks));
+        var room_events = try eventRoom(a, room_id, overlay, scene, art, banks, native);
+        room_events.actor_ground = if (native and !is_world) geometry.actor_ground else null;
+        try c.packets.append(a, room_events);
     }
 };
 
@@ -581,7 +591,7 @@ pub fn exportCampaignPackage(
             const is_start = canonical_area and scene.scene_index == native_start.?.scene;
             const slot = &cache[scene.room_idx];
             if (slot.* == .unknown) {
-                const geometry = try fieldGeometry(io, gpa, arena, field_dir, area_entry.area_id, area_bytes, scene.room_idx, start_graphics == scene.room_idx);
+                const geometry = try fieldGeometry(io, gpa, arena, field_dir, area_entry.area_id, area_bytes, scene.room_idx, start_graphics == scene.room_idx, native_start != null and opcode_audit.qualified);
                 slot.* = if (geometry) |g| .{ .ready = g } else .invalid;
             }
             const geometry = switch (slot.*) {
@@ -597,7 +607,7 @@ pub fn exportCampaignPackage(
                 if (retail_room != null) return error.InvalidCanonicalScene;
                 retail_room = collected.built.items.len;
             }
-            try collected.add(arena, evidence, scene, geometry, room_id, try std.fmt.allocPrint(arena, "Suikoden II {s} Room {d}", .{ area_entry.area_id, scene.scene_index }), &actor_art, area_banks, area_entry.region, false);
+            try collected.add(arena, evidence, scene, geometry, room_id, try std.fmt.allocPrint(arena, "Suikoden II {s} Room {d}", .{ area_entry.area_id, scene.scene_index }), &actor_art, area_banks, area_entry.region, false, native_start != null and opcode_audit.qualified);
             out.* = try sources.row(arena, scene, room_id, null);
             area_added_any = true;
         }
@@ -646,7 +656,7 @@ pub fn exportCampaignPackage(
             const draws = try arena.dupe(Draw, &.{.{ .rect = .{ .x = 0, .y = 0, .w = render.width, .h = render.height }, .x = 0, .y = 0, .depth = 0 }});
             // The checked field dialogue directory is not the world dialogue ABI.
             // Preserve all world instruction bytes; do not pretend text is bound.
-            try collected.add(arena, evidence, scenes[0], .{ .width = render.width, .height = render.height, .walkable = try arena.dupe(u8, nav.anchors), .draws = draws, .atlas = atlas_path }, room_id, try std.fmt.allocPrint(arena, "Suikoden II World Map {c}", .{letter}), &actor_art, &.{}, area, true);
+            try collected.add(arena, evidence, scenes[0], .{ .width = render.width, .height = render.height, .walkable = try arena.dupe(u8, nav.anchors), .draws = draws, .atlas = atlas_path }, room_id, try std.fmt.allocPrint(arena, "Suikoden II World Map {c}", .{letter}), &actor_art, &.{}, area, true, false);
             evidence.scenes[0] = try sources.row(arena, scenes[0], room_id, null);
             evidence.unresolved_west_rows = nav.unresolved_west_rows;
             world_maps_exported += 1;
@@ -1076,6 +1086,7 @@ pub fn exportCampaignPackage(
         .program_writes = if (opcode_audit.qualified) opcode_audit.program_writes.items else null,
         .program_calls = program_calls,
         .camera_pans = if (native_start != null and opcode_audit.qualified) opcode_audit.camera_pans.items else null,
+        .actor_paths = if (native_start != null and opcode_audit.qualified) opcode_audit.actor_paths.items else null,
     });
     try out_dir.writeFile(io, .{ .sub_path = "s2_events.zon", .data = s2_events_zon });
 
