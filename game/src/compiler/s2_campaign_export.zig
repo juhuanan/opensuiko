@@ -169,6 +169,7 @@ pub const CampaignExportSummary = struct {
     item_catalogue_sha256: ?[]const u8 = null,
     merchant_calls_sha256: ?[]const u8 = null,
     roster_sources_sha256: ?[]const u8 = null,
+    initial_party_sha256: ?[]const u8 = null,
     route_graph_sha256: ?[]const u8 = null,
     bgm_tracks: usize,
     room_zon_sha256: []const u8,
@@ -479,9 +480,12 @@ pub fn exportCampaignPackage(
     const area_registry = try s2_campaign_compiler.extractSlusAreaRegistry(arena, slus_bytes, entries);
 
     const retail = @import("s2_retail_start.zig");
+    var cold_party: ?@import("s2_start_party").Packet = null;
     const native_start: ?retail.Start = if (requestsRetailStart(scope)) request: {
         const boot_file = try catalog.findEntry(entries, "CDROM/270_BOOT/BOOT.BIN");
-        const start = try retail.decode(try image.extract(io, arena, boot_file.lba, boot_file.size));
+        const boot_bytes = try image.extract(io, arena, boot_file.lba, boot_file.size);
+        const start = try retail.decode(boot_bytes);
+        cold_party = try @import("s2_start_party.zig").extract(io, arena, image, entries, slus_bytes, boot_file, boot_bytes);
         const boot_area = for (area_registry) |row| {
             if (row.region == start.region and row.area == start.area) break row;
         } else return error.CanonicalStartAreaMissing;
@@ -690,11 +694,26 @@ pub fn exportCampaignPackage(
     });
     try out_dir.writeFile(io, .{ .sub_path = "room.zon", .data = room_zon });
 
-    // 5. Emit `new_game.zon` from Riou's real `CDROM/280_GAME/VARIA.BIN` record[1].
+    // The separate battle/demo cast below still uses its existing standalone
+    // VARIA input. Only a preview derives its opening scalar row from it.
     const varia_entry = try catalog.findEntry(entries, "CDROM/280_GAME/VARIA.BIN");
-    const varia_bytes = try image.extract(io, arena, varia_entry.lba, varia_entry.size);
-    const varia = try s2_tables.parseVariaInitial(arena, varia_bytes);
-    const riou = varia[1];
+    const varia = try s2_tables.parseVariaInitial(arena, try image.extract(io, arena, varia_entry.lba, varia_entry.size));
+    if (varia.len < 2) return error.MissingS2PreviewActor;
+    // Retail hero: BOOT's actual ALL extent, not that standalone file.
+    const Opening = struct { level: u8, experience: u16, cur_hp: u16, max_hp: u16, mp: [4]u16, max_mp: [4]u16, stats: [7]u8, weapon_level: u8 };
+    const riou: Opening = if (cold_party) |*p| hero: {
+        const data = p.occupant(0) orelse return error.InvalidS2ColdSlots;
+        var current: [4]u16 = undefined;
+        var maximum: [4]u16 = undefined;
+        for (data.current_mp, data.max_mp, &current, &maximum) |c, m, *x, *y| {
+            x.* = c;
+            y.* = m;
+        }
+        break :hero .{ .level = data.level, .experience = data.experience, .cur_hp = data.current_hp, .max_hp = data.max_hp, .mp = current, .max_mp = maximum, .stats = data.stats, .weapon_level = data.weapon_level };
+    } else preview: {
+        const row = varia[1];
+        break :preview .{ .level = row.level, .experience = 0, .cur_hp = row.cur_hp, .max_hp = row.max_hp, .mp = @splat(0), .max_mp = @splat(0), .stats = row.stats, .weapon_level = row.weapon_level };
+    };
     const new_game_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden-new-game/1",
         .room = start_room.room.id,
@@ -708,11 +727,11 @@ pub fn exportCampaignPackage(
                 .hp = riou.cur_hp,
                 .max_hp = riou.max_hp,
                 .status = .healthy,
-                .rune_charges = .{ @as(u16, 0), 0, 0, 0 },
-                .max_rune_charges = .{ @as(u16, 0), 0, 0, 0 },
+                .rune_charges = riou.mp,
+                .max_rune_charges = riou.max_mp,
             },
             .level = riou.level,
-            .experience = @as(u16, 0),
+            .experience = riou.experience,
             .base_stats = .{
                 .power = riou.stats[0],
                 .skill = riou.stats[2],
@@ -731,6 +750,7 @@ pub fn exportCampaignPackage(
     });
     try out_dir.writeFile(io, .{ .sub_path = "new_game.zon", .data = new_game_zon });
     const new_game_sha256 = try arena.dupe(u8, &catalog.sha256Hex(new_game_zon));
+    const initial_party_stamp = if (cold_party) |p| try @import("s2_start_party.zig").write(io, arena, out_dir, p, new_game_sha256) else null;
 
     // 6. Emit `battle/trial.zon` (with valid `.systems` to avoid `TrialRequiresLevelUp`), `battle/actors.png`, and `battle/floor.png`.
 
@@ -801,7 +821,7 @@ pub fn exportCampaignPackage(
         const r = cast_battle_rects[i];
         const pose: PoseZon = .{ .rect = r, .anchor_x = @intCast(@divTrunc(r.w, 2)), .anchor_y = @intCast(r.h) };
         const atk = try arena.dupe(FrameZon, &.{.{ .pose = pose, .ticks = 20 }});
-        const v = if (cs.varia_idx < varia.len) varia[cs.varia_idx] else riou;
+        const v = if (cs.varia_idx < varia.len) varia[cs.varia_idx] else varia[1];
         battle_party[i] = .{
             .id = cs.id,
             .name = cs.name,
@@ -1138,6 +1158,7 @@ pub fn exportCampaignPackage(
         .war_deployment_sha256 = if (war_stamp) |v| try out_arena.dupe(u8, &v) else null,
         .duel_programs_sha256 = duel_stamp,
         .item_catalogue_sha256 = item_stamp,
+        .initial_party_sha256 = if (initial_party_stamp) |h| try out_arena.dupe(u8, &h) else null,
         .route_graph_sha256 = if (graph_stamp) |stamp| try out_arena.dupe(u8, &stamp) else null,
         .roster_sources_sha256 = if (roster_stamp) |stamp| try out_arena.dupe(u8, &stamp) else null,
         .merchant_calls_sha256 = if (merchant_stamp) |stamp| try out_arena.dupe(u8, &stamp) else null,

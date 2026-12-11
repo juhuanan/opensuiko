@@ -127,6 +127,20 @@ pub fn parseWeaponNames(allocator: std.mem.Allocator, raw: []const u8) ![]const 
     return out;
 }
 
+/// SLUS 8007473C selects the 36-byte CURRENT record. 80074C48..54
+/// restores HP by copying +6 (maximum) into +4 (current).
+pub fn actorVitals(id: u16, rec: *const [36]u8) InitialCharStats {
+    return .{
+        .id = id,
+        .level = rec[0],
+        .cur_hp = std.mem.readInt(u16, rec[4..6], .little),
+        .max_hp = std.mem.readInt(u16, rec[6..8], .little),
+        .stats = rec[12..19].*,
+        .weapon_level = rec[19],
+        .runes = rec[20..24].*,
+    };
+}
+
 pub fn parseVariaInitial(allocator: std.mem.Allocator, raw: []const u8) ![]const InitialCharStats {
     const stride = 36;
     if (raw.len % stride != 0) return error.InvalidTableStride;
@@ -134,15 +148,7 @@ pub fn parseVariaInitial(allocator: std.mem.Allocator, raw: []const u8) ![]const
     const out = try allocator.alloc(InitialCharStats, count);
     for (0..count) |i| {
         const rec = raw[i * stride ..][0..stride];
-        out[i] = .{
-            .id = @intCast(i),
-            .level = rec[0],
-            .max_hp = std.mem.readInt(u16, rec[4..6], .little),
-            .cur_hp = std.mem.readInt(u16, rec[6..8], .little),
-            .stats = rec[12..19].*,
-            .weapon_level = rec[19],
-            .runes = rec[20..24].*,
-        };
+        out[i] = actorVitals(@intCast(i), rec);
     }
     return out;
 }
@@ -234,10 +240,11 @@ test "parseNamedTable and parseVariaInitial decode verified S2 binary records" {
 
     var varia: [36]u8 = @splat(0);
     varia[0] = 1;
-    std.mem.writeInt(u16, varia[4..6], 24, .little);
+    std.mem.writeInt(u16, varia[4..6], 7, .little);
     std.mem.writeInt(u16, varia[6..8], 24, .little);
     varia[19] = 1;
     const stats = try parseVariaInitial(a, &varia);
     try std.testing.expectEqual(@as(u8, 1), stats[0].level);
+    try std.testing.expectEqual(@as(u16, 7), stats[0].cur_hp);
     try std.testing.expectEqual(@as(u16, 24), stats[0].max_hp);
 }
