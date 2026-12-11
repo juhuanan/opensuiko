@@ -595,6 +595,13 @@ pub const Bundle = struct {
         return s2_staging.Session.open(self.s2_route_graph orelse return error.MissingS2StagePaths, &self.package, origin, logical, visit, sample);
     }
 
+    /// A read-only observer of original resources for an already-bound field
+    /// VM. It does not issue a live read, invoke code, or complete an A46.
+    pub fn observeProgramVisit(self: *const Bundle, vm: *const s2_event_runtime.State, origin: s2_staging.Address, logical: u8, sample: s2_staging.Sample) !s2_staging.Session {
+        if (self.s2_events != vm.packet) return error.WrongS2ProgramVisit;
+        return s2_staging.Session.openWithPrograms(self.s2_route_graph orelse return error.MissingS2StagePaths, &self.package, origin, logical, vm.room_visit, sample, vm);
+    }
+
     pub fn allocator(self: *const Bundle) std.mem.Allocator {
         return self.arena.allocator();
     }

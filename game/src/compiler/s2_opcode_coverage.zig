@@ -112,6 +112,7 @@ pub const Audit = struct {
     // Sparse lowered writes borrow literals from the long-lived emitted room,
     // never from the short-lived original overlay read.
     program_writes: std.ArrayList(program.Write) = .empty,
+    program_calls: std.ArrayList(program.calls.Call) = .empty,
     allocator: std.mem.Allocator,
     qualified: bool,
     totals: Totals = .{},
@@ -132,6 +133,7 @@ pub const Audit = struct {
         a.roster_calls.deinit(a.allocator);
         a.route_marks.deinit(a.allocator);
         a.program_writes.deinit(a.allocator);
+        a.program_calls.deinit(a.allocator);
         a.rows.deinit();
     }
 
@@ -247,9 +249,10 @@ const Sink = struct {
     }
 
     pub fn site(s: *Sink, pc: usize, w: grammar.Width, edge: walk.Edge, join: ?usize) !void {
-        if (s.output) |o| if (program.lower(o.room, @intCast(s.event), o.script, s.bytes, pc, w, edge)) |row| {
-            try s.audit.program_writes.append(s.audit.allocator, row);
-        };
+        if (s.output) |o| {
+            if (program.lower(o.room, @intCast(s.event), o.script, s.bytes, pc, w, edge)) |row| try s.audit.program_writes.append(s.audit.allocator, row);
+            if (program.calls.lower(o.room, @intCast(s.event), s.bytes, pc, w, edge)) |c| try s.audit.program_calls.append(s.audit.allocator, c);
+        }
         // Only the bounded walk may mint a physical callsite, never the
         // diagnostic-only budget/unknown fallback below. Keep no raw bytes.
         if (s.ns == .action and s.bytes[pc] == 0x60 and w == .exact and edge == .flow_barrier) {

@@ -51,24 +51,14 @@ const module_table: u32 = 0x800eb7e0;
 const area_table: u32 = 0x800eba70;
 
 fn physical(e: Exe, entries: []const catalog.CatalogEntry, selector: u8, expected_file: []const u8) !catalog.CatalogEntry {
-    const region: u32 = module_table + 13 * 4;
-    const list = e.word(region) orelse return error.InvalidS2ServiceTable;
-    const limit = e.word(region + 4) orelse return error.InvalidS2ServiceTable;
-    const delta = @as(u32, selector) * 4;
-    if (limit <= list or (limit - list) % 4 != 0 or delta + 4 > limit - list)
-        return error.InvalidS2ServiceTable;
-    const desc = e.word(list + delta) orelse return error.InvalidS2ServiceTable;
-    const desc_end = std.math.add(u32, desc, 4) catch return error.InvalidS2ServiceTable;
-    const size = e.word(desc) orelse return error.InvalidS2ServiceTable;
-    const lba = e.word(desc_end) orelse return error.InvalidS2ServiceTable;
-    if (size == 0 or lba == 0) return error.InvalidS2ServiceTable;
+    const extent = @import("s2_field_programs.zig").extent(e.bytes, selector) catch return error.InvalidS2ServiceTable;
     var match: ?catalog.CatalogEntry = null;
     for (entries) |file| {
         if (file.dir) continue;
         const named = std.mem.eql(u8, file.path, expected_file);
-        const extent = file.lba == lba and file.size == size;
-        if (named != extent) return error.WrongS2ServiceModule;
-        if (!extent) continue;
+        const at_extent = file.lba == extent.lba and file.size == extent.size;
+        if (named != at_extent) return error.WrongS2ServiceModule;
+        if (!at_extent) continue;
         if (match != null) return error.AmbiguousS2ServiceModule;
         match = file;
     }

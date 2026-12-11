@@ -4,6 +4,7 @@
 //! +12D8. Preserve per-byte knowledge only within that first 14-byte prefix.
 const std = @import("std");
 const isa = @import("s2_field_isa");
+pub const calls = @import("s2_program_calls.zig");
 pub const capacity = 14;
 pub const Bank = [capacity]?u8;
 pub const unknown: Bank = @splat(null);
@@ -84,46 +85,57 @@ pub fn lookup(rows: []const Write, room: []const u8, event: u16, pc: usize) ?*co
 
 const Rebind = struct {
     rows: []const Write,
+    call_rows: ?[]const calls.Call,
     room: []const u8,
     event: u16,
     hex: []const u8,
     raw: []const u8,
     pub fn site(s: *Rebind, pc: usize, w: isa.width.Width, edge: isa.Edge, _: ?usize) !void {
+        if (s.call_rows) |rest| if (calls.lower(s.room, s.event, s.raw, pc, w, edge)) |c| {
+            if (rest.len == 0 or !c.same(rest[0])) return error.S2ProgramCallMismatch;
+            s.call_rows = rest[1..];
+        };
         const row = lower(s.room, s.event, s.hex, s.raw, pc, w, edge) orelse return;
         if (s.rows.len == 0 or !row.same(s.rows[0])) return error.S2ProgramWriteMismatch;
         s.rows = s.rows[1..];
     }
 };
-fn possible(hex: []const u8) bool {
+fn possible(hex: []const u8, want_calls: bool) bool {
     // This test only drops impossible streams. It never mints an instruction;
     // bytes in data and after unknown or truncated widths cannot pass the walk.
     var i: usize = 0;
     while (i + 1 < hex.len) : (i += 2) {
-        if ((hex[i] == '7' and hex[i + 1] == '0') or (hex[i] == '8' and hex[i + 1] == '6')) return true;
+        if ((want_calls and hex[i] == '4' and hex[i + 1] == '6') or (hex[i] == '7' and hex[i + 1] == '0') or (hex[i] == '8' and hex[i + 1] == '6')) return true;
     }
     return false;
 }
 /// Rebind the sparse table exactly (no omissions/duplicates/inventions), in
-/// physical event order. Only 400 of 21,144 emitted US scripts even contain
-/// a possible opcode byte. The original walker handles forks/labels/holds.
+/// physical event order. An older packet may claim writes without calls;
+/// use one walk for both when a new packet supplies the call table.
 pub fn verify(a: std.mem.Allocator, rooms: anytype, rows: []const Write) !void {
+    return verifySites(a, rooms, rows, null);
+}
+pub fn verifySites(a: std.mem.Allocator, rooms: anytype, rows: []const Write, call_rows: ?[]const calls.Call) !void {
     var rest = rows;
+    var remaining_calls = call_rows;
     for (rooms) |r| for (r.events, 0..) |ev, idx| {
         const hex = ev.script_hex;
-        if (!possible(hex)) continue;
+        if (!possible(hex, call_rows != null)) continue;
         if (idx > std.math.maxInt(u16) or hex.len % 2 != 0) return error.S2ProgramWriteMismatch;
         var scratch = std.heap.ArenaAllocator.init(a);
         defer scratch.deinit();
         const tmp = scratch.allocator();
         const raw = std.fmt.hexToBytes(try tmp.alloc(u8, hex.len / 2), hex) catch return error.S2ProgramWriteMismatch;
-        var sink = Rebind{ .rows = rest, .room = r.room_id, .event = @intCast(idx), .hex = hex, .raw = raw };
+        var sink = Rebind{ .rows = rest, .call_rows = remaining_calls, .room = r.room_id, .event = @intCast(idx), .hex = hex, .raw = raw };
         isa.actions(tmp, raw, &sink) catch |err| switch (err) {
             error.S2OpcodeAnalysisLimit => {}, // no rows are delivered on this bounded hold
             else => return err,
         };
         rest = sink.rows;
+        remaining_calls = sink.call_rows;
     };
     if (rest.len != 0) return error.S2ProgramWriteMismatch;
+    if (remaining_calls) |left| if (left.len != 0) return error.S2ProgramCallMismatch;
 }
 test "counted writes keep a byte suffix, write true halfwords and reject all invalid bytes atomically" {
     const t = std.testing;

@@ -79,6 +79,8 @@ pub const Packet = struct {
     rooms: []const RoomEvents,
     // null = legacy or unqualified release; an empty slice certifies no sites.
     program_writes: ?[]const program.Write = null,
+    // A certified static call is still not a receipt for loading its live bank.
+    program_calls: ?program.calls.Registry = null,
 
     pub fn validate(self: Packet) !void {
         if (!std.mem.eql(u8, self.schema, schema_id)) return error.UnsupportedS2EventsSchema;
@@ -140,7 +142,11 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Pa
     const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
-    if (parsed.value.program_writes) |rows| try program.verify(allocator, parsed.value.rooms, rows);
+    if (parsed.value.program_calls) |*registry| {
+        try registry.validate();
+        const rows = parsed.value.program_writes orelse return error.S2ProgramWriteMismatch;
+        try program.verifySites(allocator, parsed.value.rooms, rows, registry.sites);
+    } else if (parsed.value.program_writes) |rows| try program.verify(allocator, parsed.value.rooms, rows);
     return parsed;
 }
 
@@ -606,6 +612,7 @@ pub const State = struct {
     // knowledge (null), not physical memory (zero). No module is invoked.
     program_args: program.Bank = program.unknown,
     program_hold: ?enum { unbound_write, unbound_callback } = null,
+    program_caller: ?u8 = null,
     party_hold: ?PartyHold = null,
     story: [256]u8 = @splat(0),
     event_flags: [256]u8 = @splat(0),
@@ -630,6 +637,20 @@ pub const State = struct {
         return .{ .packet = packet };
     }
 
+    /// The original site of this still-held fiber, never a chosen module,
+    /// role/effect, completed callback, or permission to advance/save.
+    pub fn pendingProgram(self: *const State) ?*const program.calls.Call {
+        if (self.program_hold != .unbound_callback) return null;
+        const reg = if (self.packet.program_calls) |*v| v else return null;
+        const room = self.current_room orelse return null;
+        const index = self.program_caller orelse return null;
+        if (index >= self.fibers.len or self.packet.findRoom(room.room_id) != room) return null;
+        const f = &self.fibers[index];
+        if (!f.active or f.event_index >= room.events.len or !std.mem.eql(u8, room.events[f.event_index].script_hex, f.script_hex)) return null;
+        const c = reg.at(room.room_id, f.event_index, f.pc) orelse return null;
+        return if (c.matches(f.script_hex)) c else null;
+    }
+
     pub fn hasActiveModal(self: *const State) bool {
         return self.active_dialogue != null or self.active_choice != null or self.controls_locked or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null;
     }
@@ -650,6 +671,7 @@ pub const State = struct {
         self.room_visit +%= 1;
         self.program_args = program.unknown; // change of scope, not a native zero fill
         self.program_hold = null;
+        self.program_caller = null;
         self.party_hold = null;
         self.local_flags = 0;
         self.controls_locked = false;
@@ -1444,6 +1466,7 @@ pub const State = struct {
                 // bytes are not a registration, completion, or party change.
                 f.pc = opcode_pc;
                 self.program_hold = .unbound_callback;
+                self.program_caller = fiber_idx;
                 return false;
             },
             0x7C => { // Area flag OR

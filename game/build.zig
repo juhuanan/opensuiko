@@ -289,7 +289,6 @@ pub fn build(b: *std.Build) !void {
         .{ "campaign_policies", "src/campaign_policies/root.zig", &.{ "battle_rules", "campaign_policies_data", "validation", "zon_load" } },
         .{ "battle_systems", "src/battle_systems/root.zig", &.{ "character_ids", "battle_rules", "validation", "campaign_policies", "battle_systems_data", "zon_load" } },
         .{ "field", "src/field/field.zig", &.{ "game_state", "field_movement", "field_services", "field_interaction", "field_dialogue", "inn_zon", "inn_content", "validation", "event_runtime", "area_host", "route_coordinates", "zon_load" } },
-        .{ "s2_stage_exchange", "src/content/s2_stage_exchange.zig", &.{ "field", "s2_campaign_graph" } },
         .{ "ui_font", "src/ui_font.zig", &.{ "field", "zon_load", "field_dialogue" } },
         .{ "ui", "src/ui.zig", &.{ "raylib", "ui_font", "field" } },
         .{ "world", "src/world.zig", &.{ "battle_rules", "validation", "world_data", "field", "zon_load" } },
@@ -317,6 +316,7 @@ pub fn build(b: *std.Build) !void {
         .{ "s2_field_isa", "src/content/s2_field_isa/s2_opcode_walk.zig", &.{} },
         .{ "s2_program_args", "src/content/s2_program_args.zig", &.{"s2_field_isa"} },
         .{ "s2_event_runtime", "src/s2_event_runtime.zig", &.{ "field", "validation", "zon_load", "s2_program_args" } },
+        .{ "s2_stage_exchange", "src/content/s2_stage_exchange.zig", &.{ "field", "s2_campaign_graph", "s2_event_runtime", "s2_program_args" } },
         .{ "field_audio", "src/field/field_audio.zig", &.{"zon_load"} },
         .{ "field_presentation", "src/field/field_presentation.zig", &.{ "field", "field_dialogue" } },
         .{ "opening_ledger", "tests/support/campaign/opening_ledger.zig", &.{ "opening_assets", "zon_load" } },
@@ -809,8 +809,10 @@ pub fn build(b: *std.Build) !void {
     }, &.{ "s2_ordinary_formations", "s2_war_plan", "s2_field_isa", "s2_program_args" }, false);
     _ = r.addTest(s2_tests, "src/content/s2_field_isa/s2_opcode_walk.zig", &.{}, false);
     _ = r.addTest(s2_tests, "src/content/s2_program_args.zig", &.{"s2_field_isa"}, false);
+    _ = r.addTest(s2_tests, "src/content/s2_program_calls.zig", &.{"s2_field_isa"}, false);
     _ = r.addTest(s2_tests, "src/war/s2_deployment.zig", &.{"content_identity"}, false);
-    _ = r.addTest(s2_tests, "src/compiler/s2_service_programs.zig", &.{}, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2_service_programs.zig", &.{ "s2_program_args", "s2_field_isa" }, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2_field_programs.zig", &.{"s2_program_args"}, false);
     _ = r.addTest(s2_tests, "src/compiler/s2_route_defaults.zig", &.{"s2_campaign_graph"}, false);
     _ = r.addTest(s2_tests, "src/compiler/s2_start_party.zig", &.{ "s2_start_party", "s2_ordinary_formations" }, false);
     _ = r.addTest(s2_tests, "src/content/s2_route_meaning.zig", &.{}, false);
@@ -834,6 +836,7 @@ pub fn build(b: *std.Build) !void {
 
     _ = r.addTest(s2_slice_tests, "tests/s2_scene_source_package.zig", &.{ "journey_content", "journey_boot", "s2_event_runtime", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_staged_route_package.zig", &.{ "s2_campaign_graph", "journey_content" }, true);
+    _ = r.addTest(s2_slice_tests, "tests/s2_stage_program_package.zig", &.{ "s2_campaign_graph", "journey_content", "s2_event_runtime" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_program_args_package.zig", &.{ "s2_event_runtime", "s2_program_args", "journey_content" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_start_party_package.zig", &.{ "journey_content", "journey_boot", "s2_start_party" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_route_graph_package.zig", &.{ "s2_campaign_graph", "journey_content" }, true);

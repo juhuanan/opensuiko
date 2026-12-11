@@ -1058,11 +1058,17 @@ pub fn exportCampaignPackage(
     try audio_dir.writeFile(io, .{ .sub_path = "region_bgm.zon", .data = region_bgm_zon });
 
     // 8. Emit `s2_events.zon` (`suikoden2-events/1`).
+    const call_sites = opcode_audit.program_calls.items;
+    const program_calls: ?@import("s2_program_args").calls.Registry = if (opcode_audit.qualified and call_sites.len != 0) .{
+        .sites = call_sites,
+        .resources = try @import("s2_field_programs.zig").collect(io, arena, image, slus_bytes, entries),
+    } else null;
     const s2_events_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden2-events/1",
         .areas = reg_zon.items,
         .rooms = ev_rooms.items,
         .program_writes = if (opcode_audit.qualified) opcode_audit.program_writes.items else null,
+        .program_calls = program_calls,
     });
     try out_dir.writeFile(io, .{ .sub_path = "s2_events.zon", .data = s2_events_zon });
 

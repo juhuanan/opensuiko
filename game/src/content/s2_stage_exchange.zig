@@ -5,6 +5,8 @@
 const std = @import("std");
 const graph = @import("s2_campaign_graph");
 const field = @import("field");
+const calls = @import("s2_program_args").calls;
+const event_vm = @import("s2_event_runtime");
 pub const Address = graph.Address;
 pub const Site = graph.paths.Site;
 const empty = Address{ .region = 0xff, .area = 0xff };
@@ -23,8 +25,18 @@ pub const Read = struct {
     bank: u1,
     address: Address,
     target: ?*const graph.Area,
+    module: ?*const calls.Resource = null,
 };
 pub const Published = struct { read: Read };
+/// A published resident image and its source-defined entrypoints. No
+/// constructor ran, no worker or handle was observed live, and this
+/// certificate does not guarantee that the sampled buffer remains resident.
+pub const ProgramObservation = struct {
+    publication: Published,
+    call: *const calls.Call,
+    resource: *const calls.Resource,
+    source: calls.PartyProgram,
+};
 pub const Submit = union(enum) { awaiting: Read, cached: Published, unknown_cache };
 pub const Resume = enum { waiting, superseded, published };
 const Bank = struct { observed: ?Address = null, content: ?Published = null };
@@ -44,6 +56,9 @@ pub const Session = struct {
     origin: Address,
     logical: u8,
     visit: u64,
+    room_id: []const u8,
+    program_vm: ?*const event_vm.State = null,
+    modules: ?*const calls.Registry = null,
     serial: u64 = 0,
     banks: [2]Bank = @splat(.{}),
     complete: ?bool = null,
@@ -54,6 +69,18 @@ pub const Session = struct {
     /// The caller owns a stable session address and a unique nonzero visit
     /// token. Do not recycle a visit token when reconstructing at that address.
     pub fn open(p: *const graph.Packet, geometry: *const field.Package, origin: Address, logical: u8, visit: u64, observed: Sample) !Session {
+        return openScoped(p, geometry, origin, logical, visit, observed, null);
+    }
+    /// Borrow the already validated event packet and one stable VM visit.
+    /// The same Bundle's site pointers recur across visits and VM instances.
+    pub fn openWithPrograms(p: *const graph.Packet, geometry: *const field.Package, origin: Address, logical: u8, visit: u64, observed: Sample, vm: *const event_vm.State) !Session {
+        var self = try openScoped(p, geometry, origin, logical, visit, observed, vm);
+        const registry = if (vm.packet.program_calls) |*r| r else return error.UnboundS2ProgramRegistry;
+        self.modules = registry;
+        try self.checkProgramScope(vm);
+        return self;
+    }
+    fn openScoped(p: *const graph.Packet, geometry: *const field.Package, origin: Address, logical: u8, visit: u64, observed: Sample, vm: ?*const event_vm.State) !Session {
         if (p.stage_paths == null) return error.MissingS2StagePaths;
         if (visit == 0) return error.MissingS2StageVisit;
         const area = p.find(origin) orelse return error.UnpublishedS2StageOrigin;
@@ -61,8 +88,9 @@ pub const Session = struct {
         const room = for (area.scenes) |sc| {
             if (sc.logical == logical) break sc.room_id;
         } else null;
-        if (room == null or geometry.roomIndex(room.?) == null) return error.UnpublishedS2StageOrigin;
-        var self = Session{ .packet = p, .geometry = geometry, .origin = origin, .logical = logical, .visit = visit };
+        const room_id = room orelse return error.UnpublishedS2StageOrigin;
+        if (geometry.roomIndex(room_id) == null) return error.UnpublishedS2StageOrigin;
+        var self = Session{ .packet = p, .geometry = geometry, .origin = origin, .logical = logical, .visit = visit, .room_id = room_id, .program_vm = vm };
         try self.observeExternal(observed);
         return self;
     }
@@ -92,6 +120,7 @@ pub const Session = struct {
     /// test. On a miss only the chosen physical bank is invalidated; the
     /// new issue supersedes the single pending request, even across banks.
     pub fn submit(self: *Session, s: Site, fiber: u8) !Submit {
+        if (self.program_vm) |vm| try self.checkProgramScope(vm);
         const result = try (try self.action(s, fiber)).source(s.origin);
         if (result != .stage) return error.WrongS2StageSite;
         const source = result.stage;
@@ -104,8 +133,9 @@ pub const Session = struct {
             return .unknown_cache;
         }
         const row = self.packet.find(source.target);
+        const module = if (source.target.region == 13) if (self.modules) |registry| registry.resource(source.target.area) else null else null;
         const issue = try self.next();
-        const req = Read{ .owner = self, .visit = self.visit, .issue = issue, .fiber = fiber, .site = s, .bank = source.bank, .address = source.target, .target = if (row != null and row.?.registered) row else null };
+        const req = Read{ .owner = self, .visit = self.visit, .issue = issue, .fiber = fiber, .site = s, .bank = source.bank, .address = source.target, .target = if (module == null and row != null and row.?.registered) row else null, .module = module };
         b.* = .{ .observed = empty };
         self.complete = false;
         self.pending = .{ .read = req };
@@ -121,8 +151,15 @@ pub const Session = struct {
     /// a package's area name is not a receipt. No original bytes are kept.
     pub fn originalReturned(self: *Session, req: Read, lba: u32, data: []const u8) !void {
         if (!self.sameRead(req) or self.pending.?.returned) return error.StaleS2StageRead;
-        const dest = req.target orelse return error.UnboundS2StageMaterial;
-        if (dest.lba != lba or dest.bytes != data.len or !std.mem.eql(u8, dest.sha256, &graph.sha(data))) return error.WrongS2StageExtent;
+        if (req.module) |module| {
+            try self.checkProgramScope(self.program_vm orelse return error.WrongS2ProgramVisit);
+            const registry = self.modules orelse return error.UnboundS2StageMaterial;
+            if (req.target != null or req.address.region != 13 or registry.resource(req.address.area) != module) return error.UnboundS2StageMaterial;
+            if (!module.verifiedBytes(lba, data)) return error.WrongS2StageExtent;
+        } else {
+            const dest = req.target orelse return error.UnboundS2StageMaterial;
+            if (dest.lba != lba or dest.bytes != data.len or !std.mem.eql(u8, dest.sha256, &graph.sha(data))) return error.WrongS2StageExtent;
+        }
         self.pending.?.returned = true;
     }
     /// A1F phase 1. Superseded fibers pass the instruction WITHOUT writing
@@ -130,6 +167,7 @@ pub const Session = struct {
     pub fn resumeStage(self: *Session, req: Read, site: Site, fiber: u8) !Resume {
         if (req.owner != self or req.visit != self.visit or !std.meta.eql(site, req.site) or fiber != req.fiber) return error.WrongS2StageIssuer;
         if (!self.sameRead(req)) return .superseded;
+        if (req.module != null) try self.checkProgramScope(self.program_vm orelse return error.WrongS2ProgramVisit);
         if (!self.pending.?.returned) return .waiting;
         self.banks[req.bank] = .{ .observed = req.address, .content = .{ .read = req } };
         self.complete = true;
@@ -169,6 +207,46 @@ pub const Session = struct {
         if (v.read.owner != self or v.read.visit != self.visit or v.read.bank != bank or
             b.observed == null or !std.meta.eql(b.observed.?, v.read.address) or v.read.target == null) return error.UnboundS2StageResidency;
         return v;
+    }
+    fn checkProgramScope(self: *const Session, vm: *const event_vm.State) !void {
+        if (self.program_vm != vm or self.visit != vm.room_visit) return error.WrongS2ProgramVisit;
+        const room = vm.current_room orelse return error.WrongS2ProgramVisit;
+        if (room.region != self.origin.region or room.area != self.origin.area or room.scene_index != self.logical or
+            !std.mem.eql(u8, room.room_id, self.room_id) or vm.packet.findRoom(self.room_id) != room) return error.WrongS2ProgramVisit;
+        const registry = if (vm.packet.program_calls) |*r| r else return error.UnboundS2ProgramRegistry;
+        if (self.modules != registry) return error.WrongS2ProgramVisit;
+    }
+    /// A46 waits for the global +0B, then selects the live physical bank.
+    /// The current request comes from the same real VM/visit, not from a
+    /// caller-supplied site pointer or earlier match in the source graph.
+    pub fn programForCall(self: *const Session, vm: *const event_vm.State) !ProgramObservation {
+        try self.checkProgramScope(vm);
+        const call = vm.pendingProgram() orelse return error.MissingS2PendingProgram;
+        const registry = self.modules orelse return error.UnboundS2ProgramRegistry;
+        if (!std.mem.eql(u8, call.room_id, self.room_id) or registry.at(self.room_id, call.event, call.pc) != call)
+            return error.WrongS2ProgramSite;
+        if (self.complete != true or self.pending != null) return error.AwaitingS2ProgramStage;
+        const bank = try call.bank();
+        const slot = self.banks[bank];
+        const v = slot.content orelse return error.UnboundS2ProgramResidency;
+        if (v.read.owner != self or v.read.visit != self.visit or v.read.bank != bank or
+            v.read.target != null or v.read.address.region != 13 or slot.observed == null or
+            !std.meta.eql(slot.observed.?, v.read.address)) return error.UnboundS2ProgramResidency;
+        const module = v.read.module orelse return error.UnboundS2ProgramResidency;
+        if (registry.resource(v.read.address.area) != module) return error.UnboundS2ProgramResidency;
+        const source = module.family orelse return error.UnboundS2ProgramFamily;
+        const base: u32 = if (bank == 0) 0x8010dc50 else 0x8015dc50;
+        if (source.bank != bank or source.constructor % 4 != 0 or source.update % 4 != 0 or
+            source.constructor >= module.size or source.update >= module.size or
+            module.first_word < base or module.first_word - base != source.constructor) return error.UnboundS2ProgramFamily;
+        return .{ .publication = v, .call = call, .resource = module, .source = source };
+    }
+    /// Re-sample through the same live owner. A copied session, CD issue,
+    /// external overwrite, or later publication must not inherit an old root.
+    pub fn validateProgram(self: *const Session, observed: ProgramObservation) !void {
+        const live = try self.programForCall(self.program_vm orelse return error.WrongS2ProgramVisit);
+        if (live.call != observed.call or !std.meta.eql(live.publication, observed.publication) or live.resource != observed.resource or
+            !std.meta.eql(live.source, observed.source)) return error.ChangedS2ProgramResidency;
     }
     /// A20 state 2. Only modes 2/3 read bank descriptor policy at this
     /// point. The audio/fade work itself belongs to its external owner.
