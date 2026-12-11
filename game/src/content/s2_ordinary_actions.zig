@@ -87,6 +87,42 @@ const Stream = struct {
 pub const Ticket = struct { owner: *const Actions, generation: u64, index: usize, base: Stream };
 pub const Phase = enum { acting, list_exhausted, require_knockout_observer, checked_knockout, require_observer_effect, observer_recorded, no_living_enemies };
 
+/// SLUS 800BDE94/800BDEEC: begin the issuer's P1. A hit's BE434 waits
+/// for object+128 bit 2 then reads the ISSUER's P8, performed by the
+/// recipient using its own sprite. A normal miss's BE900 waits for bit 1
+/// then requests the RECIPIENT's P3; it does not copy +100/+108.
+pub const Incoming = struct {
+    record: *const Record,
+    enemy: form.EnemyRef,
+    attack: *const form.feedback.Track,
+    active: *const form.feedback.ActivePrograms,
+    reaction: union(enum) { hit: *const form.feedback.recipient.Plan, miss: *const form.feedback.Track },
+
+    pub fn waitMask(m: Incoming) u16 {
+        return if (m.reaction == .hit) 2 else 1;
+    }
+
+    /// Actual first authored pose, not evidence that the graphics object has
+    /// selected it. Never skip a wait, movement, effect allocation or number
+    /// to reach a later animation command. Only the bound active recipient
+    /// has the authority to supply these frames.
+    pub fn firstRecipientPose(m: Incoming) !form.feedback.Sequence {
+        switch (m.reaction) {
+            .hit => |p| for (p.steps) |s| switch (s.op) {
+                .signal, .busy, .sound => continue,
+                .sequence => |id| return if (m.active.hit_clip.id == id) m.active.hit_clip else error.UnboundS2RecipientPose,
+                else => return error.UnboundS2RecipientPose,
+            },
+            .miss => |p| for (p.steps) |s| switch (s.cue) {
+                .signal, .busy, .sound => continue,
+                .sequence => |id| return p.find(id) orelse error.UnboundS2RecipientPose,
+                else => return error.UnboundS2RecipientPose,
+            },
+        }
+        return error.UnboundS2RecipientPose;
+    }
+};
+
 pub const Actions = struct {
     anchor: ?*const Actions = null,
     random_owner: *const anyopaque = undefined,
@@ -247,6 +283,36 @@ pub const Actions = struct {
         self.phase = .observer_recorded;
         self.realign();
         return out;
+    }
+
+    /// Borrow physical actor resources for an already-issued ordinary enemy
+    /// hit or miss. This is NOT the list driver's selection/acknowledgment:
+    /// an entry can be inspected while later numerical actions are pending.
+    /// There is no clock, mutable actor row, RNG or HP write here.
+    pub fn incomingPrograms(self: *const Actions, t: Ticket) !Incoming {
+        if (self.anchor != self or t.owner != self or t.generation != self.generation or t.index >= self.count)
+            return error.StaleS2ActionFrame;
+        const node = &self.list[t.index];
+        if (node.* != .contact) return error.UnboundS2ContactProgram;
+        const r = &node.contact;
+        if (!std.meta.eql(t, r.origin)) return error.StaleS2ActionFrame;
+        if (r.issuer < self.n or r.issuer >= @as(u16, self.n) + self.m or r.target >= self.n or r.target != r.affected or
+            (r.kind != .hit and r.kind != .miss)) return error.UnboundS2ContactProgram;
+        const ref = self.enemies[r.issuer - self.n].ref;
+        if (!std.meta.eql(ref, try self.b.actorAt(ref.ordinal, ref.physical))) return error.StaleS2EnemyActor;
+        const v = try self.b.encounter.at(ref.ordinal);
+        const p = &self.b.area.enemies[v.slots[ref.physical].?.profile];
+        const enemy = if (p.programs) |*s| s else return error.UnboundS2IssuerProgram;
+        try enemy.checkOwner(ref.region, ref.area, ref.profile, p.graphics_offset);
+        const attack = for (enemy.acts) |*tr| {
+            if (tr.id == 1) break tr;
+        } else return error.UnboundS2IssuerProgram;
+        const target_cid = self.people[r.target].cid;
+        const active = for (self.b.active_programs) |*a| {
+            if (a.cid == target_cid) break a;
+        } else return error.UnboundS2ActiveActor;
+        try active.validate();
+        return .{ .record = r, .enemy = ref, .attack = attack, .active = active, .reaction = if (r.kind == .hit) .{ .hit = if (enemy.recipient_program) |*x| x else return error.UnboundS2RecipientProgram } else .{ .miss = if (active.evade) |*x| x else return error.UnboundS2RecipientProgram } };
     }
 
     pub fn ownsObserver(self: *const Actions, event: ObserverRecord) bool {

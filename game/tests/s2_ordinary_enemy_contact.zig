@@ -819,3 +819,91 @@ test "post-Fury selection refreshes current armed rows and realigns before the n
         try std.testing.expectEqualDeep(end, f.cursor);
     }
 }
+
+test "issued hits and misses borrow the actual issuer and active recipient programs without advancing playback" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var pkg = try dir(a, "SUIKODEN_TEST_S2_PROGRAM_FORMATIONS");
+    defer pkg.close(io);
+    var actors = try dir(a, "SUIKODEN_TEST_S2_ORIGINAL_ACTOR_BANKS");
+    defer actors.close(io);
+    var overlays = try dir(a, "SUIKODEN_TEST_S2_BATTLE_PROGRAMS");
+    defer overlays.close(io);
+    var parsed = try battle.load(std.testing.allocator, try pkg.readFileAlloc(io, "battle/trial.zon", a, .limited(16 * 1024 * 1024)));
+    defer parsed.deinit();
+    const c = parsed.value.s2_ordinary_formations.?;
+    const s = try Sources.read(a, actors);
+    const powers = try original(a, actors, "TABLE.BIN", "b6ad6f3e54b267a7702ece599e034396c9d51666bdca2d2393c0de75076d4d15");
+    const fst = try original(a, overlays, "BP0_FST.BIN", "fa0153a38ccaec547a78e312a290b7259bb849d3cc7b95d65b2ee601407fe5a2");
+    const Case = struct { region: u8, area: u8, seed: u32, physical: u8, cid: u8, issuer: u8, hp: u16, amount: u16, draws: usize, state: u32, formation: u32, enemy: u32, p1: u32, recipient: u32, sector: u32, hit_row: u32, pose: u8, piece: u8 };
+    for ([_]Case{
+        .{ .region = 2, .area = 1, .seed = 8, .physical = 2, .cid = 1, .issuer = 3, .hp = 24, .amount = 0, .draws = 7, .state = 0x1857fb23, .formation = 0x37f44, .enemy = 0x4690c, .p1 = 0x46a0c, .recipient = 0x11c, .sector = 91212, .hit_row = 0x31c0, .pose = 11, .piece = 22 },
+        .{ .region = 8, .area = 2, .seed = 0, .physical = 3, .cid = 80, .issuer = 5, .hp = 0, .amount = 147, .draws = 11, .state = 0xafe533d7, .formation = 0x21c40, .enemy = 0x2aa24, .p1 = 0x2ab14, .recipient = 0x2acb0, .sector = 90792, .hit_row = 0x341c, .pose = 1, .piece = 4 },
+    }) |cc| {
+        var f = try FightSample.init(c, cc.region, cc.area, 1, cc.seed);
+        const party = [_]forms.PartyTarget{ try armedHuman(&s, powers, cc.cid, 1), try armedHuman(&s, powers, 18, 4) };
+        var q: acts.Actions = .{};
+        try prepareListForVisit(&q, &f, .{ null, null }, party, s.all, fst, false, 109, 0);
+        const t = try q.ticket();
+        // No material binding to an unissued turn, even with the right pick.
+        try std.testing.expectError(error.StaleS2ActionFrame, q.incomingPrograms(t));
+        const r = (try q.step(t, &f.cursor)).?;
+        const resource = try q.incomingPrograms(t);
+        try std.testing.expect(resource.record == &q.records()[0].contact and r.issuer == cc.issuer and r.target == 0 and r.affected == 0 and r.amount == cc.amount and q.people[0].hp == cc.hp and f.cursor.cursor == cc.draws and f.cursor.bios_state == cc.state);
+        try std.testing.expect(resource.enemy.physical == cc.physical and resource.enemy.formation == cc.formation and resource.enemy.profile == cc.enemy and resource.attack.id == 1 and resource.attack.source == cc.p1 and resource.active.cid == cc.cid and resource.active.lba == cc.sector and resource.active.hit_row == cc.hit_row);
+        if (cc.amount == 0) {
+            try std.testing.expect(r.kind == .miss and resource.reaction == .miss and resource.waitMask() == 1 and resource.reaction.miss.source == cc.recipient and resource.reaction.miss.steps[0].cue.sequence == 11 and resource.reaction.miss.steps[1].cue.motion.mode == 5);
+            // P3 waits on the ISSUER at both later points, not on a queued
+            // numerical result or the recipient's one-frame initial clip.
+            var seen: u8 = 0;
+            for (resource.reaction.miss.steps) |step| if (step.cue == .wait_signal) {
+                const m = step.cue.wait_signal;
+                seen += 1;
+                try std.testing.expect(m.other and m.set and m.bits == @as(u16, 1) << @intCast(seen));
+            };
+            try std.testing.expect(seen == 2);
+        } else {
+            try std.testing.expect(r.kind == .hit and resource.reaction == .hit and resource.waitMask() == 2 and resource.reaction.hit.program == cc.recipient and r.after.status & 0x800000 != 0);
+            // VI03 P8 reaches the real number/effect owner after selecting
+            // the victim-owned pose. Finding it doesn't allocate particles.
+            try std.testing.expect(resource.reaction.hit.steps[4].op == .queue_number and resource.reaction.hit.steps[5].op == .child);
+        }
+        const pose = try resource.firstRecipientPose();
+        var cursor = try forms.feedback.Cursor.start(pose);
+        try std.testing.expect(pose.id == cc.pose and !pose.loops and pose.frames.len == 1 and cursor.frame().piece == cc.piece and cursor.remaining == 1 and cursor.playing);
+        cursor.tick();
+        try std.testing.expect(!cursor.playing); // pose in isolation, not BC440/BE434 acknowledgement
+        const again = try q.incomingPrograms(t);
+        try std.testing.expect(again.record == resource.record and again.attack == resource.attack);
+        var copy = q;
+        try std.testing.expectError(error.StaleS2ActionFrame, copy.incomingPrograms(t));
+        var other = t;
+        other.generation += 1;
+        try std.testing.expectError(error.StaleS2ActionFrame, q.incomingPrograms(other));
+        const prior = q.b.active_programs;
+        q.b.active_programs = &.{};
+        try std.testing.expectError(error.UnboundS2ActiveActor, q.incomingPrograms(t));
+        q.b.active_programs = prior;
+        try std.testing.expect(q.count == 1 and q.observed_nodes == 0 and q.people[0].hp == cc.hp and f.cursor.cursor == cc.draws and f.cursor.bios_state == cc.state);
+    }
+    // Different failure classes: a real numerical profile with unsupported
+    // first attack opcode vs a weighted sibling never admitted numerically.
+    const vg = c.findDiagnostic(6, 1, 1).?;
+    const v = try vg.encounter.at(6);
+    for (v.slots) |slot| if (slot) |m| {
+        const bank = vg.area.enemies[m.profile].programs.?;
+        for (bank.acts) |t| try std.testing.expect(t.id != 1);
+        try std.testing.expect(bank.recipient_program != null and bank.knockout == null);
+        switch (m.local_id) {
+            6 => try std.testing.expect(bank.record == 0x41e14 and bank.acts.len == 1 and bank.acts[0].id == 3),
+            5 => try std.testing.expect(bank.record == 0x3fb0c and bank.acts.len == 0),
+            else => return error.WrongTestFormation,
+        }
+    };
+    try std.testing.expect(c.findDiagnostic(9, 17, 1) == null);
+    // A forged physical source link must not pass the ordinary strict reader.
+    var bank = vg.area.enemies[v.slots[0].?.profile].programs.?;
+    bank.binding.?.area += 1;
+    try std.testing.expectError(error.StaleS2ActorPrograms, bank.checkOwner(vg.area.region, vg.area.area, bank.record, bank.binding.?.sprite));
+}

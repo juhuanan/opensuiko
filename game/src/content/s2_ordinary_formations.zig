@@ -71,6 +71,7 @@ pub const Formation = struct {
 };
 
 pub const Basic = strike.Basic;
+pub const feedback = @import("s2_combat_feedback.zig");
 
 pub const Enemy = struct {
     source_offset: u32,
@@ -83,6 +84,7 @@ pub const Enemy = struct {
     neutral_resistance: u8,
     standard_attack_resistance: u8,
     basic: Basic,
+    programs: ?feedback.EnemyPrograms = null,
     base_potch: u16,
     potch_multiplier: u8,
     drops: [3]Drop,
@@ -195,9 +197,15 @@ pub const Catalog = struct {
     // Optional on older packages and unqualified releases. Missing is not an
     // empty table: selecting a normal encounter does not settle a party KO.
     ko_observers: ?KoRelations = null,
+    active_programs: []const feedback.ActivePrograms = &.{},
 
     pub fn validate(c: Catalog) !void {
         if (c.ko_observers) |v| try v.validate();
+        if (c.active_programs.len > 83) return error.StaleS2ActorPrograms;
+        for (c.active_programs, 0..) |m, i| {
+            try m.validate();
+            for (c.active_programs[0..i]) |old| if (old.cid == m.cid or old.lba == m.lba) return error.StaleS2ActorPrograms;
+        }
         if (!std.mem.eql(u8, c.schema, schema_id) or c.areas.len > 256) return error.InvalidS2OrdinaryCatalog;
         for (c.areas, 0..) |a, i| {
             if (a.encounters.len == 0 or a.encounters.len > 255 or a.enemies.len == 0 or a.enemies.len > 1024)
@@ -205,6 +213,7 @@ pub const Catalog = struct {
             for (c.areas[0..i]) |p| if (p.region == a.region and p.area == a.area) return error.DuplicateS2OrdinaryArea;
             for (a.enemies, 0..) |p, n| {
                 try p.validate();
+                if (p.programs) |bank| try bank.checkOwner(a.region, a.area, p.source_offset, p.graphics_offset);
                 for (a.enemies[0..n]) |prior| if (prior.source_offset == p.source_offset) return error.DuplicateS2EnemyProfile;
             }
             var seen: std.StaticBitSet(256) = .empty;
@@ -227,7 +236,7 @@ pub const Catalog = struct {
     /// and stop at its selected unfinished ordinal. No rejection sampling.
     pub fn findDiagnostic(c: Catalog, region: u8, area: u8, selector: u8) ?Bound {
         for (c.areas) |*a| if (a.region == region and a.area == area) {
-            for (a.encounters) |*e| if (e.selector == selector) return .{ .area = a, .encounter = e, .ko_observers = c.ko_observers };
+            for (a.encounters) |*e| if (e.selector == selector) return .{ .area = a, .encounter = e, .ko_observers = c.ko_observers, .active_programs = c.active_programs };
             return null;
         };
         return null;
@@ -313,6 +322,8 @@ pub const Bound = struct {
     area: *const Area,
     encounter: *const Encounter,
     ko_observers: ?KoRelations = null,
+
+    active_programs: []const feedback.ActivePrograms = &.{},
 
     pub fn actorAt(b: Bound, ordinal: u8, physical: u8) !EnemyRef {
         const v = try b.encounter.at(ordinal);

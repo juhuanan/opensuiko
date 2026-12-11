@@ -254,9 +254,14 @@ pub fn exportCampaignPackage(
         .{ .path = "CDROM/120_PLAY/FRI.BIN", .id = "flik", .name = "Flik", .char_id = 2, .varia_idx = 2, .range = .short },
     };
 
+    var cast_raw: [cast_specs.len][]const u8 = undefined;
+    var cast_entries: [cast_specs.len]catalog.CatalogEntry = undefined;
     var cast_containers: [cast_specs.len]s2_play.PlayContainer = undefined;
     for (cast_specs, 0..) |cs, i| {
-        cast_containers[i] = try s2_field_package.loadPlayContainer(io, arena, image, entries, cs.path);
+        cast_entries[i] = try catalog.findEntry(entries, cs.path);
+        const entry = cast_entries[i];
+        cast_raw[i] = try image.extract(io, arena, entry.lba, entry.size);
+        cast_containers[i] = try s2_play.PlayContainer.parse(arena, cast_raw[i]);
     }
 
     var atlas: ShelfAtlas = .{};
@@ -382,6 +387,7 @@ pub fn exportCampaignPackage(
     };
 
     var built_rooms: std.ArrayList(BuiltRoom) = .empty;
+    var actor_programs: @import("s2_combat_feedback.zig").Family = .{};
     var battle_sources: std.ArrayList(s2_battle_sources.Area) = .empty;
     var ev_rooms: std.ArrayList(S2EventsRoomZon) = .empty;
     var seen_regions: [11]bool = @splat(false);
@@ -433,6 +439,7 @@ pub fn exportCampaignPackage(
         if (s2_campaign_compiler.loaderMatchesFile(slus_bytes, area_entry.region, area_entry.area, disc_entry)) {
             var bank = try s2_battle_sources.decode(arena, area_entry.region, area_entry.area, area_entry.area_id, area_bytes, base);
             bank.source = .{ .kind = .field, .disc_path = area_entry.disc_path, .load_base = base, .loader_registered = true };
+            if (id.id == .north_america_1_0) try actor_programs.observe(arena, bank, area_bytes);
             try battle_sources.append(arena, bank);
         }
         const hdr_ram = std.mem.readInt(u32, area_bytes[0..4], .little);
@@ -966,7 +973,15 @@ pub fn exportCampaignPackage(
     };
 
     var ordinary = try s2_battle_sources.ordinaryFormations(arena, battle_sources.items);
+    ordinary = try actor_programs.bind(arena, ordinary);
     if (id.id == .north_america_1_0 and ordinary.areas.len != 0) {
+        // Reuse the two already-loaded native actors admitted by the numerical
+        // command path; never use the field atlas or another role for a pose.
+        var active: std.ArrayList(@import("s2_ordinary_formations").feedback.ActivePrograms) = .empty;
+        for (cast_raw, cast_entries) |raw, entry| {
+            if (try @import("s2_combat_feedback.zig").active(arena, slus_bytes, entry, raw)) |m| try active.append(arena, m);
+        }
+        ordinary.active_programs = try active.toOwnedSlice(arena);
         const fst = try catalog.findEntry(entries, "CDROM/150_BPRG/BUFF0/BP0_FST.BIN");
         if (fst.lba != 96793 or fst.size != 170380) return error.InvalidS2KoSource;
         const program = try image.extract(io, gpa, fst.lba, fst.size);
