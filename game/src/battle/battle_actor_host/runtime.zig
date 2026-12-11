@@ -94,16 +94,8 @@ pub const Runtime = struct {
                 const difference = current.offset_destination[axis] - current.screen_offset[axis];
                 current.screen_offset[axis] = @truncate(@as(i32, current.screen_offset[axis]) + @divTrunc(difference, move.remaining));
             }
-            for (0..3) |axis| {
-                current.position_q12[axis] +%= current.velocity_q12[axis];
-                current.velocity_q12[axis] +%= current.acceleration_q12[axis];
-            }
-            move.remaining -= 1;
-            if (move.remaining == 0) {
-                current.position_q12 = move.destination;
-                current.retained_destination_q12 = move.destination;
+            if (current.integrateMotionQ12()) {
                 for (0..2) |axis| current.screen_offset[axis] = @truncate(current.offset_destination[axis]);
-                current.movement = null;
             }
         }
         if (current.suikomi_phase != null) try effects.advanceSuikomi(self, id);

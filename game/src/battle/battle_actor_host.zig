@@ -196,6 +196,24 @@ pub const Actor = struct {
     baseline_offset: [2]i16 = .{ 0, 0 },
     screen_offset: [2]i8 = .{ 0, 0 },
     offset_destination: [2]i32 = .{ 0, 0 },
+
+    /// Shared actor work: integrate position, then velocity, snap on the
+    /// final update. Graphics, screen offsets and signal flags are separate
+    /// caller-owned phases in the two games.
+    pub fn integrateMotionQ12(self: *Actor) bool {
+        const m = if (self.movement) |*motion| motion else return false;
+        for (0..3) |axis| {
+            self.position_q12[axis] +%= self.velocity_q12[axis];
+            self.velocity_q12[axis] +%= self.acceleration_q12[axis];
+        }
+        m.remaining -= 1;
+        if (m.remaining != 0) return false;
+        self.position_q12 = m.destination;
+        self.retained_destination_q12 = m.destination;
+        self.movement = null;
+        return true;
+    }
+
     pub fn anchor(position_q12: [3]i32, home_q12: [3]i32, source_attachment: ?[2]i16) Actor {
         return .{ .home_q12 = home_q12, .position_q12 = position_q12, .external_attachment = source_attachment, .visible = false, .has_draw_record = false };
     }

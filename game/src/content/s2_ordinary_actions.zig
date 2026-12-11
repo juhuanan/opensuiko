@@ -150,6 +150,7 @@ pub const Actions = struct {
     count: u8 = 0,
     // A type-13 node can be taken once by its current presentation owner.
     observed_nodes: u30 = 0,
+    contact_nodes: u30 = 0, // actual P1 dispatch, separate from HP/KO and holder completion
     last_observation: ?struct { cause: *const Record, targets: form.KoRelations.Targets } = null,
 
     /// First-round FST entry only. C770C constructs clean reaction rows;

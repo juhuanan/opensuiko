@@ -10,6 +10,11 @@ fn word(d: []const u8, off: usize) !u32 {
     if (off > d.len or d.len - off < 4) return error.InvalidS2ActionTrack;
     return std.mem.readInt(u32, d[off..][0..4], .little);
 }
+fn groundPtr(d: []const u8, base: u32, off: usize) !usize {
+    const v = try word(d, off);
+    if (v < base or v & 3 != 0 or v - base >= d.len) return error.InvalidS2Ground;
+    return v - base;
+}
 fn half(d: []const u8, off: usize) !u16 {
     if (off > d.len or d.len - off < 2) return error.InvalidS2ActionTrack;
     return std.mem.readInt(u16, d[off..][0..2], .little);
@@ -150,6 +155,7 @@ pub fn enemy(a: std.mem.Allocator, data: []const u8, base: u32, region: u8, area
         if (id < count) out.* = (try word(data, table + 4 * @as(usize, id))) - base;
     }
     var e: feedback.EnemyPrograms = .{
+        .lift = if (record < data.len and data.len - record > 0xa4) data[record + 0xa4] else return error.InvalidS2ActionTrack,
         .record = @intCast(record),
         .extent = @intCast(data.len),
         .binding = .{ .region = region, .area = area, .base = base, .table = @intCast(table), .sprite = @intCast(sprite), .count = @intCast(count), .entries = entry },
@@ -175,13 +181,55 @@ pub fn enemy(a: std.mem.Allocator, data: []const u8, base: u32, region: u8, area
 // Visit each registered FIELD overlay once while the compiler owns its bytes.
 // The transient index never enters the evidence file or the game. Only the
 // final selected physical profiles receive their own normalized resources.
+// 800C6740: the backdrop supplies a counted vertex grid. Only the actual
+// compressed-copy (0x40) branch is accepted, not the procedural grid.
+fn readGround(a: std.mem.Allocator, d: []const u8, base: u32, bg: usize) !form.Ground {
+    const flags = try word(d, bg);
+    if (flags & 0x40 == 0 or flags & 0x30 == 0) return error.UnboundS2Ground;
+    const section = try groundPtr(d, base, bg + 8);
+    const block = try groundPtr(d, base, bg + 12);
+    const w = try half(d, section);
+    const h = try half(d, section + 2);
+    if (w == 0 or h == 0 or w > 64 or h > 64 or try word(d, block) > 64 * 1024) return error.InvalidS2Ground;
+    const decoded = try @import("s2_lzss.zig").decodeContainer(a, d, block);
+    defer a.free(decoded.output);
+    const count = (@as(usize, w) + 1) * (@as(usize, h) + 1);
+    if (decoded.output.len != count * 8) return error.InvalidS2Ground;
+    const verts = try a.alloc([3]i16, count);
+    errdefer a.free(verts);
+    var origin: ?u16 = null;
+    for (verts, 0..) |*v, i| {
+        for (v, 0..) |*n, k| n.* = try sign(decoded.output, i * 8 + k * 2);
+        if (origin == null and v[0] == 0 and v[1] == 0) origin = @intCast(i);
+    }
+    const out: form.Ground = .{ .source = @intCast(bg), .vertex_source = @intCast(block), .width = @intCast(w), .height = @intCast(h), .origin = origin orelse return error.InvalidS2Ground, .vertices = verts };
+    try out.validate();
+    return out;
+}
+
 pub const Family = struct {
     const Key = struct { region: u8, area: u8, record: u32 };
     rows: std.AutoHashMapUnmanaged(Key, feedback.EnemyPrograms) = .empty,
 
+    grounds: std.AutoHashMapUnmanaged(Key, form.Ground) = .empty,
+    backdrops: std.AutoHashMapUnmanaged(Key, u32) = .empty,
+
     pub fn observe(self: *Family, a: std.mem.Allocator, area: anytype, data: []const u8) !void {
         const src = area.source orelse return;
         if (src.kind != .field or !src.loader_registered or area.status != .decoded or area.fault != null) return;
+        for (area.encounters) |enc| {
+            const desc = std.math.cast(u32, enc.source_offset orelse continue) orelse continue;
+            const bg = groundPtr(data, src.load_base, desc) catch continue;
+            const key = Key{ .region = area.region, .area = area.area, .record = @intCast(bg) };
+            if (!self.grounds.contains(key)) {
+                const ground = readGround(a, data, src.load_base, bg) catch |err| switch (err) {
+                    error.OutOfMemory => return err,
+                    else => continue,
+                };
+                try self.grounds.put(a, key, ground);
+            }
+            try self.backdrops.put(a, .{ .region = area.region, .area = area.area, .record = desc }, @intCast(bg));
+        }
         for (area.enemies) |e| {
             _ = Native.Enemy.fromSource(e) catch continue;
             const p = (try enemy(a, data, src.load_base, area.region, area.area, e.offset, e.actor_scripts_offset, e.sprite_offset)) orelse continue;
@@ -200,6 +248,17 @@ pub const Family = struct {
                 try p.checkOwner(region.region, region.area, e.source_offset, e.graphics_offset);
                 e.programs = p;
             }
+            const encounters = try a.dupe(Native.Encounter, region.encounters);
+            var grounds: std.ArrayList(form.Ground) = .empty;
+            for (encounters) |*enc| {
+                const bg = self.backdrops.get(.{ .region = region.region, .area = region.area, .record = enc.source_offset }) orelse continue;
+                enc.backdrop = bg;
+                for (grounds.items) |g| {
+                    if (g.source == bg) break;
+                } else try grounds.append(a, self.grounds.get(.{ .region = region.region, .area = region.area, .record = bg }).?);
+            }
+            region.encounters = encounters;
+            region.grounds = try grounds.toOwnedSlice(a);
             region.enemies = enemies;
         }
         out.areas = areas;

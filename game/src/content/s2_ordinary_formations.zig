@@ -71,6 +71,7 @@ pub const Formation = struct {
 };
 
 pub const Basic = strike.Basic;
+pub const Ground = @import("s2_battle_ground.zig").Ground;
 pub const feedback = @import("s2_combat_feedback.zig");
 
 pub const Enemy = struct {
@@ -147,6 +148,7 @@ pub const Variant = struct {
 pub const Encounter = struct {
     selector: u8,
     source_offset: u32,
+    backdrop: ?u32 = null,
     /// Complete banks retain the original representation. In a partial bank
     /// these are ONLY genuinely decoded rows; ordinals gives each original
     /// weighted slot, including blocked siblings and repeated physical rows.
@@ -189,7 +191,18 @@ pub const Encounter = struct {
         if (next != e.variants.len + 1) return error.InvalidS2OrdinaryWeights;
     }
 };
-pub const Area = struct { region: u8, area: u8, enemies: []const Enemy, encounters: []const Encounter };
+pub const Area = struct {
+    region: u8,
+    area: u8,
+    enemies: []const Enemy,
+    encounters: []const Encounter,
+    grounds: []const Ground = &.{},
+    pub fn ground(self: Area, encounter: Encounter) ?*const Ground {
+        const off = encounter.backdrop orelse return null;
+        for (self.grounds) |*g| if (g.source == off) return g;
+        return null;
+    }
+};
 pub const Catalog = struct {
     pub const schema_id = "suikoden2-ordinary-formations/1";
     schema: []const u8,
@@ -216,8 +229,14 @@ pub const Catalog = struct {
                 if (p.programs) |bank| try bank.checkOwner(a.region, a.area, p.source_offset, p.graphics_offset);
                 for (a.enemies[0..n]) |prior| if (prior.source_offset == p.source_offset) return error.DuplicateS2EnemyProfile;
             }
+            if (a.grounds.len > a.encounters.len) return error.InvalidS2Ground;
+            for (a.grounds, 0..) |g, gi| {
+                try g.validate();
+                for (a.grounds[0..gi]) |prior| if (prior.source == g.source) return error.InvalidS2Ground;
+            }
             var seen: std.StaticBitSet(256) = .empty;
             for (a.encounters) |e| {
+                if (e.backdrop != null and a.ground(e) == null) return error.InvalidS2Ground;
                 if (e.source_offset == 0 or e.selector == 0 or e.selector == 0xf0 or seen.isSet(e.selector) or
                     e.variants.len == 0 or e.variants.len > 255) return error.InvalidS2OrdinaryEncounter;
                 seen.set(e.selector);

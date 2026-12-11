@@ -88,6 +88,8 @@ pub fn validateBank(tracks: []const Track, container_size: usize) !void {
 // source identity. No formation selection or callback permission is implied.
 pub const EnemyPrograms = struct {
     record: u32,
+    lift: ?u8 = null, // C7E34: enemy record+A4 becomes visual row +5
+
     extent: u32,
     acts: []const Track,
     recipient_program: ?recipient.Plan,

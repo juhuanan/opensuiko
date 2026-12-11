@@ -907,3 +907,168 @@ test "issued hits and misses borrow the actual issuer and active recipient progr
     bank.binding.?.area += 1;
     try std.testing.expectError(error.StaleS2ActorPrograms, bank.checkOwner(vg.area.region, vg.area.area, bank.record, bank.binding.?.sprite));
 }
+
+test "native ordinary issuer drives its own pose, motion and fixed children before the actual hit or evade pose" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var pkg = try dir(a, "SUIKODEN_TEST_S2_PROGRAM_FORMATIONS");
+    defer pkg.close(io);
+    var actors = try dir(a, "SUIKODEN_TEST_S2_ORIGINAL_ACTOR_BANKS");
+    defer actors.close(io);
+    var overlays = try dir(a, "SUIKODEN_TEST_S2_BATTLE_PROGRAMS");
+    defer overlays.close(io);
+    var loaded = try battle.load(std.testing.allocator, try pkg.readFileAlloc(io, "battle/trial.zon", a, .limited(16 * 1024 * 1024)));
+    defer loaded.deinit();
+    const s = try Sources.read(a, actors);
+    const pow = try original(a, actors, "TABLE.BIN", "b6ad6f3e54b267a7702ece599e034396c9d51666bdca2d2393c0de75076d4d15");
+    const fst = try original(a, overlays, "BP0_FST.BIN", "fa0153a38ccaec547a78e312a290b7259bb849d3cc7b95d65b2ee601407fe5a2");
+    const ph = battle.s2_contact;
+    const ko = battle.s2_ko_playback;
+    const ah = battle.actor_host;
+    for ([_]enum { vc, vi, vb, vc_full }{ .vc, .vi, .vb, .vc_full }) |site| {
+        const hit = site == .vi or site == .vb;
+        const stress = site == .vi;
+        const full = site == .vc_full;
+        const cid: u8 = if (hit) 80 else 1;
+        var f = try FightSample.init(loaded.value.s2_ordinary_formations.?, if (stress) 8 else if (hit) 1 else 2, if (stress) 2 else if (hit) 16 else 1, 1, if (stress) 0 else if (hit) 51 else 8);
+        var people = [_]forms.PartyTarget{ try armedHuman(&s, pow, cid, 1), try armedHuman(&s, pow, 18, 4) };
+        // Controlled current HP capacity, not the late-story roster or an
+        // altered target. The previous low-HP VI03 route correctly cannot
+        // finish the list after both are KO'd. The identical first foe/KO on
+        // Jowy may be played only once all other numbers are truly issued.
+        if (stress) {
+            people[1].hp = 999;
+            people[1].max_hp = 999;
+        }
+        var q: acts.Actions = .{};
+        try prepareListForVisit(&q, &f, .{ null, null }, people, s.all, fst, false, 203, 0);
+        const t = try q.ticket();
+        const first = (try q.step(t, &f.cursor)).?;
+        try std.testing.expect(first.amount == (if (stress) @as(u16, 147) else if (hit) @as(u16, 13) else 0) and first.target == 0 and (if (stress) first.issuer == 5 else if (hit) first.issuer >= 2 else first.issuer == 3));
+        const n: @TypeOf(t.index) = q.n + q.m;
+        var body: [12]ah.Actor = @splat(ah.Actor.anchor(.{ 0, 0, 0 }, .{ 0, 0, 0 }, null));
+        var rows: [12]ko.Row = undefined;
+        const ground = q.b.area.ground(q.b.encounter.*) orelse return error.ExpectedRealOriginalGround;
+        {
+            const Sha = std.crypto.hash.sha2.Sha256;
+            var hasher = Sha.init(.{});
+            var encoded: [6]u8 = undefined;
+            for (ground.vertices) |vtx| {
+                for (vtx, 0..) |xyz, ax| std.mem.writeInt(i16, encoded[ax * 2 ..][0..2], xyz, .little);
+                hasher.update(&encoded);
+            }
+            var digest: [32]u8 = undefined;
+            hasher.final(&digest);
+            var expected: [32]u8 = undefined;
+            const text: []const u8 = if (stress) "3b92cfdf6bc6b20e0a5cae5051a2ce1cc2633c9dcdca3636984b3e5ce4fb77dc" else if (hit) "f073752ab99aa98cda0d3c5e923f5778a9177543510c7df90e5906d97d6387dc" else "29519042697bf0d05b39795533c1897d73800878a86b217900d89d83d9d60883";
+            _ = try std.fmt.hexToBytes(&expected, text);
+            try std.testing.expectEqualSlices(u8, &expected, &digest);
+            if (site == .vb) try std.testing.expectEqual(@as(i32, -73), try ground.at(-510, -190));
+        }
+        const v = try q.b.encounter.at(f.live[0].ref.ordinal);
+        for (rows[0..n], body[0..n], 0..) |*r, *b, i| {
+            r.* = .{ .identity = if (i < 2) .{ .party = people[i].cid } else .{ .enemy = q.enemies[i - 2].ref }, .flags = 1, .status = 0, .amount = 0, .scratch = @splat(0) };
+            // 800EE490[slot] +170, normal two-character compact. Enemy
+            // slots retain the physical transform from the original layout.
+            var pos: [3]i32 = if (i == 0) .{ 130, -50, 0 } else if (i == 1) .{ 210, -50, 0 } else v.slots[q.enemies[i - 2].ref.physical].?.position;
+            pos[2] += try ground.at(pos[0], pos[1]);
+            for (&pos) |*coord| coord.* <<= 12;
+            b.* = ah.Actor.anchor(pos, pos, null);
+        }
+        var runtime: ah.Runtime = .{ .actors = body[0..n] };
+        var cells: [24]ko.Particle = @splat(.{ .flags = 0, .handle = 0 });
+        cells[0] = .{ .flags = 2, .handle = 0 };
+        cells[1] = .{ .flags = 0, .handle = 88 };
+        if (full) for (cells[2..]) |*cell| {
+            cell.* = .{ .flags = 2, .handle = 0 };
+        };
+        var pool = ph.FixedPool{ .cells = &cells };
+        var view = ko.View{ .list = &q, .selected = t, .runtime = &runtime, .rows = rows[0..n], .particles = &cells };
+        var driver: ph.Contact = .{};
+        try std.testing.expectError(error.S2ActionListHeld, driver.begin(&view, &pool));
+        var prev = first;
+        while (true) {
+            if (q.phase == .require_knockout_observer) {
+                const obs = try q.observeKnockout(prev, &f.cursor);
+                if (obs.len > 0) _ = try q.applyObserverEffect(prev, &f.cursor);
+            }
+            const next = try q.step(try q.ticket(), &f.cursor);
+            prev = next orelse break;
+        }
+        try std.testing.expect(q.phase == .list_exhausted);
+        const cursor = f.cursor;
+        const finalhp = [2]u16{ q.people[0].hp, q.people[1].hp };
+        const node_count = q.count;
+        const issuer = &body[first.issuer];
+        const recipient = &body[0];
+        issuer.highlights = 4;
+        try std.testing.expect(!try driver.begin(&view, &pool));
+        issuer.highlights = 0;
+        const actual_area = q.b.area;
+        var missing = actual_area.*;
+        missing.grounds = &.{};
+        q.b.area = &missing;
+        try std.testing.expectError(error.UnboundS2Ground, driver.begin(&view, &pool));
+        q.b.area = actual_area;
+        try std.testing.expect(try driver.begin(&view, &pool));
+        var duplicate: ph.Contact = .{};
+        try std.testing.expectError(error.StaleS2ContactHost, duplicate.begin(&view, &pool));
+        var copied = driver;
+        try std.testing.expectError(error.StaleS2ContactHost, copied.callbackPass());
+        try std.testing.expect(issuer.highlights == 1 and recipient.highlights == 8 and issuer.animation == 4 and !issuer.machine.?.halted and issuer.machine.?.pc == (if (site == .vb) @as(usize, 4) else 3));
+        try std.testing.expectError(error.S2ActorCallbackOrder, driver.actorPass());
+        issuer.signals |= driver.resource.waitMask();
+        try std.testing.expectError(error.UnownedS2ContactSignal, driver.callbackPass());
+        issuer.signals &= ~driver.resource.waitMask();
+        const opening_x = issuer.position_q12;
+        var published: [2]bool = @splat(false);
+        var first_motion: ?usize = null;
+        var first_cell: ?usize = null;
+        var first_signal: ?usize = null;
+        while (driver.callback < 240) {
+            if (issuer.animation == 4) {
+                const clip = driver.clip.?;
+                published[@intFromBool(clip.index != 0)] = true;
+                try std.testing.expect(clip.frame().piece == if (hit) @as(u8, 3) + clip.index else @as(u8, 4) + clip.index);
+            }
+            if (issuer.movement != null and first_motion == null) {
+                first_motion = driver.callback;
+                try std.testing.expect(issuer.movement.?.remaining == 19 and !std.meta.eql(opening_x, issuer.position_q12) and issuer.signals & 0x200 != 0);
+            }
+            if (driver.fixed_count > 0 and first_cell == null) {
+                first_cell = driver.callback;
+                try std.testing.expect(driver.fixed_count == 2 and driver.fixed[0].script == 0 and driver.fixed[1].script == 1 and driver.fixed[0].delay == 1 and driver.fixed[1].delay == 5 and issuer.movement == null);
+                if (full) try std.testing.expect(driver.fixed[0].slot == null and driver.fixed[1].slot == null and cells[2].handle == 0) else try std.testing.expect(driver.fixed[0].slot == 2 and driver.fixed[1].slot == 3 and cells[2].handle != 0 and cells[3].handle != 0);
+                try std.testing.expectEqual([3]i16{ 95, -60, 0 }, driver.fixed[0].position);
+            }
+            if (issuer.signals & 1 != 0 and first_signal == null) first_signal = driver.callback;
+            if (try driver.callbackPass()) |receipt| {
+                try std.testing.expect(receipt.ticket.owner == &q and receipt.ticket.index == t.index and receipt.source == if (stress) @as(u32, 0x2acb0) else if (hit) driver.resource.reaction.hit.program else 0x11c);
+                try std.testing.expect(receipt.piece == (if (hit) @as(u8, 4) else 22) and recipient.animation == receipt.sequence and recipient.frame == 0 and recipient.frame_remaining == 1);
+                try std.testing.expect(if (hit) receipt.next == (if (stress) ph.Boundary.recipient_number else .recipient_child) and receipt.visual_amount == first.amount and receipt.visual_status == first.after.status else receipt.next == .recipient_motion and receipt.visual_amount == 0 and receipt.visual_status == 0);
+                try std.testing.expectError(error.S2ActorCallbackOrder, driver.callbackPass());
+                try std.testing.expectError(error.S2ActorCallbackOrder, driver.graphicsTail());
+                // Independent raw P1/own-sequence envelopes, measured after the actual actor machine and before its next graphics tail.
+                try std.testing.expect(first_motion != null and first_cell != null and first_signal != null and published[0] and published[1]);
+                if (stress) {
+                    try std.testing.expect(first_motion.? == 11 and first_cell.? == 31 and first_signal.? == 33 and receipt.callback == 59 and finalhp[0] == 0 and finalhp[1] == 409);
+                } else if (!hit) {
+                    try std.testing.expect(first_motion.? == 12 and first_cell.? == 32 and first_signal.? == 56 and receipt.callback == 56 and finalhp[0] == 0 and finalhp[1] == 16);
+                } else {
+                    try std.testing.expect(q.count == 3 and finalhp[0] == 7 and finalhp[1] == 16 and driver.fixed_count == 2 and first_motion.? == 12 and first_cell.? == 35 and first_signal.? == 29 and receipt.callback == 35 and driver.resource.attack.source == 0x34f34 and receipt.source == 0x350c4);
+                }
+                std.debug.print("S2 Contact {s}: issued {d} records / ending HP {d},{d}, draws {d}:{x}; P1 {x} first motion {d} fixed {any} first sig1 {d}, recipient callback {d} {x} seq{d}/piece{d} flags={x} amount={d} cues {any}\n", .{ @tagName(site), q.count, finalhp[0], finalhp[1], cursor.cursor, cursor.bios_state.?, driver.resource.attack.source, first_motion.?, first_cell, first_signal.?, receipt.callback, receipt.source, receipt.sequence, receipt.piece, receipt.visual_status, receipt.visual_amount, driver.cues[0..driver.cue_count] });
+                break;
+            }
+            try driver.graphicsTail();
+            if (issuer.animation == 4) published[@intFromBool(driver.clip.?.index != 0)] = true;
+            try std.testing.expectError(error.S2ActorCallbackOrder, driver.graphicsTail());
+            try driver.actorPass();
+        }
+        try std.testing.expect(driver.receipt != null and q.count == node_count and q.contact_nodes == 1 and people[0].hp == if (hit) @as(u16, 20) else 24);
+        try std.testing.expectEqualDeep(cursor, f.cursor);
+        try std.testing.expectEqual(finalhp, [2]u16{ q.people[0].hp, q.people[1].hp });
+        try std.testing.expect(cells[0].flags == 2 and cells[1].handle == 88 and !view.may_advance_record);
+    }
+}
