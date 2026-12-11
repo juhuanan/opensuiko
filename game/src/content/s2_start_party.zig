@@ -11,6 +11,7 @@ pub const max_bytes = 160 * 1024;
 pub const Bag = forms.second_pilot.Bag;
 pub const Held = forms.strike.target.Accessory;
 pub const Source = roster.Source;
+pub const growth = @import("s2_level_growth");
 pub const names = @import("s2_actor_names");
 const Sha = std.crypto.hash.sha2.Sha256;
 fn equal(x: []const u8, y: []const u8) bool {
@@ -67,6 +68,7 @@ pub const Packet = struct {
     moment: enum { named_new_game_initialization },
     // Optional for the previous packet schema. Absence is not a name lease.
     name_copy: ?names.Claim = null,
+    level_growth: ?growth.Rules = null,
     active_mask: u8,
     physical_slots: [8]u8,
     // The 30 shared slots are distinct from the three held pairs per actor.
@@ -103,6 +105,7 @@ pub const Packet = struct {
         if (!equal(&std.fmt.bytesToHex(records.finalResult(), .lower), "c7b2eb24c81ce821700f24b933b4ac657272cbd7e60b00e1fd089b9aead11f6b") or
             !equal(&std.fmt.bytesToHex(classes.finalResult(), .lower), "61fbba598d6b85cb369d708b6567eb41a7f4e33adec8029d56801bcdd7bf3ce9")) return error.S2ColdActorMismatch;
         if (p.name_copy) |copy| try copy.validate();
+        if (p.level_growth) |*rates| try rates.validate();
         try p.bag.validate();
         var ordered: [60]u8 = @splat(0);
         for (p.bag.slots, 0..) |slot, i| if (slot) |v| {

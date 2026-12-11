@@ -169,6 +169,29 @@ test "S2 cold package: missing and locally restamped cold records or acquired st
         try tmp.dir.writeFile(io, .{ .sub_path = prov, .data = missing });
         try reject(tmp.dir, error.S2InitialPartyMissingCatalogues, prov);
     }
+    // New compiler data is conditional; old packages remain loadable. A
+    // locally edited rules identity plus a restamped outer hash cannot acquire authority.
+    if (std.mem.indexOf(u8, raw, ".level_growth =") != null) {
+        const changed = try std.mem.replaceOwned(u8, a, raw, "suikoden2-level-growth/1", "suikoden2-level-growth/2");
+        defer a.free(changed);
+        try t.expect(!std.mem.eql(u8, raw, changed));
+        try tmp.dir.writeFile(io, .{ .sub_path = name, .data = changed });
+        const replaced = try std.mem.replaceOwned(u8, a, stamp, &digest(raw), &digest(changed));
+        defer a.free(replaced);
+        try tmp.dir.writeFile(io, .{ .sub_path = prov, .data = replaced });
+        try reject(tmp.dir, error.InvalidS2LevelGrowthSource, name);
+        // A valid legacy party packet cannot be paired with new certified
+        // PCs. Both artifacts absent is handled by the compatibility case.
+        const start = std.mem.indexOf(u8, raw, "    .level_growth = .{") orelse return error.MissingLevelFloor;
+        const end = std.mem.indexOfPos(u8, raw, start, "    .active_mask =") orelse return error.MissingLevelFloor;
+        const removed = try std.mem.concat(a, u8, &.{ raw[0..start], raw[end..] });
+        defer a.free(removed);
+        try tmp.dir.writeFile(io, .{ .sub_path = name, .data = removed });
+        const legacy = try std.mem.replaceOwned(u8, a, stamp, &digest(raw), &digest(removed));
+        defer a.free(legacy);
+        try tmp.dir.writeFile(io, .{ .sub_path = prov, .data = legacy });
+        try reject(tmp.dir, error.S2LevelGrowthSourceMismatch, "s2_events.zon");
+    }
     inline for (.{
         .{ ".current_hp = 24", ".current_hp = 23", error.S2ColdActorMismatch },
         .{ ".active_mask = 1", ".active_mask = 3", error.InvalidS2ColdSlots },

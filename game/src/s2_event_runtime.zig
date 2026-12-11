@@ -112,6 +112,7 @@ pub const Packet = struct {
     actor_effects: ?[]const program.effects.Site = null,
     effect_art: ?program.effect_art.Material = null,
     actor_paths: ?[]const paths.Site = null,
+    level_floors: ?[]const program.levels.Site = null,
 
     pub fn validate(self: Packet) !void {
         if (!std.mem.eql(u8, self.schema, schema_id)) return error.UnsupportedS2EventsSchema;
@@ -222,6 +223,7 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Pa
     if (parsed.value.camera_pans) |rows| try program.pan.verify(allocator, parsed.value.rooms, rows);
     if (parsed.value.actor_effects) |rows| try program.effects.verify(allocator, parsed.value.rooms, rows);
     if (parsed.value.actor_paths) |rows| try paths.verify(allocator, parsed.value.rooms, rows);
+    if (parsed.value.level_floors) |rows| try program.levels.verify(allocator, parsed.value.rooms, rows);
     return parsed;
 }
 
@@ -457,7 +459,14 @@ pub const ActorPort = struct {
         return if (std.mem.eql(u8, current_room.id, room.room_id)) current_room else null;
     }
 };
+/// A synchronous borrow of the actual Journey character owner. It cannot
+/// grant an arbitrary field event or publish a fabricated level.
+pub const LevelPort = struct {
+    owner: *anyopaque,
+    apply: *const fn (*anyopaque, *const State, *const program.levels.Site) anyerror!?program.Bank,
+};
 pub const TickInput = struct {
+    levels: ?LevelPort = null,
     actor_port: ?ActorPort = null,
     /// Only for the original room-entry initializer. Normal A1C issues
     /// borrow the previous field pass, never these tick's position arguments.
@@ -836,6 +845,15 @@ pub const State = struct {
     // knowledge (null), not physical memory (zero). No module is invoked.
     program_args: program.Bank = program.unknown,
     party_args: ?Scratch = null,
+    level_hold: ?anyerror = null,
+    executing_level: ?*const program.levels.Site = null,
+    level_wait: ?struct { visit: u64, fiber: u8, event: u16, pc: usize } = null,
+    /// A diagnostic field cursor is not part of a checked save. Do not allow
+    /// a snapshot to retain its numerical effects and drop its stream.
+    unsaved_level_draws: bool = false,
+    /// A physical party list is not evidence for the unformed numerical
+    /// VARIA rows. Only cold Boot grants this independent negative witness.
+    cold_unformed_varia: bool = false,
     program_hold: ?enum { unbound_write, unbound_callback } = null,
     program_caller: ?u8 = null,
     party_hold: ?PartyHold = null,
@@ -882,6 +900,7 @@ pub const State = struct {
 
     pub fn invalidatePartyOrigin(self: *State) void {
         self.party_origin_slots = null;
+        self.cold_unformed_varia = false;
         self.current_names.invalidate();
         self.face_override = null;
     }
@@ -917,7 +936,7 @@ pub const State = struct {
             (f.actor_path != null and f.actor_path.?.site.slot == @as(?u8, 0)))) return true;
         for (self.fibers) |f| if (f.active and f.trigger_mask & 3 != 0 and f.camera_block != null) return true;
         for (self.fibers) |f| if (f.active and f.trigger_mask & 3 != 0 and (f.stage_token != null or f.stage_block != null)) return true;
-        return self.active_dialogue != null or self.active_choice != null or self.controls_locked or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null;
+        return self.active_dialogue != null or self.active_choice != null or self.controls_locked or self.level_hold != null or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null;
     }
 
     pub fn enterRoom(self: *State, room_id: []const u8) void {
@@ -925,7 +944,7 @@ pub const State = struct {
     }
 
     pub fn enterRoomAt(self: *State, room_id: []const u8, input: TickInput) void {
-        if (self.program_hold != null or self.pending_battle != null) return; // a held field request owns this visit
+        if (self.level_hold != null or self.program_hold != null or self.pending_battle != null) return; // a held field request owns this visit
         self.bindRoom(room_id);
         if (self.current_room == null) return;
         if (self.packet.camera_pans != null) {
@@ -952,6 +971,7 @@ pub const State = struct {
     fn bindRoom(self: *State, room_id: []const u8) void {
         const destination = self.packet.findRoom(room_id);
         if (destination) |dest| {
+            if (dest.encounter_gate != @as(?u16, 0)) self.cold_unformed_varia = false;
             if (dest.region >= 11) self.invalidatePartyOrigin();
             if (self.current_room) |prior| {
                 if (prior.region != dest.region or prior.area != dest.area) self.invalidatePartyOrigin();
@@ -964,6 +984,8 @@ pub const State = struct {
         self.program_args = program.unknown; // change of scope, not a native zero fill
         self.program_hold = null;
         self.program_caller = null;
+        self.level_hold = null;
+        self.level_wait = null;
         // Native scene release 80095294..52C4 frees the old actor attachments.
         self.effects = @splat(.{});
         self.effect_hero_visible = null;
@@ -1007,7 +1029,7 @@ pub const State = struct {
         // No part of +12CA is in the native card payload [80AE,9FFE).
         // Refuse a snapshot that would silently discard an observed prefix.
         if (self.camera.mode == .manual or self.camera.override or self.camera.unbound_writer) return error.GameBusy;
-        if (self.unsaved_stage or self.program_hold != null or self.party_args != null or !std.meta.eql(self.program_args, program.unknown)) return error.GameBusy;
+        if (self.unsaved_level_draws or self.level_hold != null or self.unsaved_stage or self.program_hold != null or self.party_args != null or !std.meta.eql(self.program_args, program.unknown)) return error.GameBusy;
         if (self.current_room != self.packet.findRoom(room_id)) return error.InvalidSave;
         if (self.hasActiveModal() or self.pending_warp != null or self.pending_bgm != null or
             self.pending_battle != null or self.pending_service != null) return error.GameBusy;
@@ -1122,6 +1144,18 @@ pub const State = struct {
 
     pub fn tick(self: *State, input: TickInput) void {
         if (self.current_room == null or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null) return;
+
+        // A blocked floor owns this exact PC. Only retry that caller before
+        // scanning any new events or advancing other fibers. Preserve the
+        // source wait instead of consuming a script tail when no cursor exists.
+        if (self.level_wait) |w| {
+            const f = &self.fibers[w.fiber];
+            if (w.visit != self.room_visit or !f.active or f.event_index != w.event or f.pc != w.pc or f.peekByte(w.pc) != 0x73) return;
+            self.level_wait = null;
+            self.level_hold = null;
+            self.pumpFrom(self.current_room.?, f.trigger_mask, input, w.fiber);
+            return;
+        }
 
         // Native events issue velocities first. The separately owned field tail
         // moves each physical actor once after the VM, including a modal wait.
@@ -1528,8 +1562,12 @@ pub const State = struct {
 
     fn pumpFibers(self: *State, mask: u8, input: TickInput) void {
         const room = self.current_room orelse return;
-        for (0..max_fibers) |fi| {
-            if (self.program_hold != null or self.pending_party_change != null or self.party_hold != null) return;
+        self.pumpFrom(room, mask, input, 0);
+    }
+
+    fn pumpFrom(self: *State, room: *const RoomEvents, mask: u8, input: TickInput, first: usize) void {
+        for (first..max_fibers) |fi| {
+            if (self.level_hold != null or self.program_hold != null or self.pending_party_change != null or self.party_hold != null) return;
             var safety: usize = 0;
             while (safety < 256) : (safety += 1) {
                 var f = &self.fibers[fi];
@@ -1598,7 +1636,7 @@ pub const State = struct {
                     }
                     cursor.cursor = f.pc;
                 }
-                if (self.program_hold != null or self.pending_battle != null) return; // even an immediately following FF FE is the suspended tail
+                if (self.level_hold != null or self.program_hold != null or self.pending_battle != null) return; // even an immediately following FF FE is the suspended tail
                 // Match `0x8009DD50..0x8009DD88`: check for `0xFF 0xFE` immediately after each opcode
                 // (unless dialogue opened and owns this fiber until dismissed).
                 if (f.active and self.active_dialogue == null and self.active_choice == null and f.peekByte(f.pc) == 0xFF) {
@@ -1892,10 +1930,80 @@ pub const State = struct {
         return actor.y;
     }
 
+    fn knownFieldSlot(self: *const State, raw: ?u8) bool {
+        const slot = raw orelse return false;
+        if (slot < 8) return self.reserved_single; // field player + checked empty reserved rows
+        return slot < self.actors.len and self.actors[slot].present and self.actors[slot].kind != null;
+    }
+
+    // Deliberately an allowlist of field-only operations, not a proof that
+    // a no-change party means all 83 VARIA records are unchanged. A74 can
+    // grow another actor without moving a single slot; A42 leaves for rest.
+    // Losing the witness never removes a live party member or writes a stat.
+    fn quietUnformedVaria(self: *const State, f: *const Fiber, op: u8, pc: usize) bool {
+        const b1 = f.peekByte(pc + 1);
+        const b2 = f.peekByte(pc + 2);
+        return switch (op) {
+            // Source-bound transform, movement, fork or camera work.
+            0, 1 => self.knownFieldSlot(b1),
+            2, 3, 5, 0x31, 0x32 => self.packet.actor_paths != null,
+            8, 9, 0x0a, 0x0c, 0x12, 0x24, 0x25, 0x28, 0x29, 0x2e, 0x2f, 0x35, 0x36, 0x39, 0x3a, 0x49, 0x4f, 0x50, 0x61...0x64, 0x7c, 0x7d, 0x83, 0x84 => true,
+            0x0b => if (b1) |m| m >= 1 and m <= 4 else false, // native fade families, not a rest
+            0x17...0x1a => true, // field dialogue lookup/display
+            0x1c, 0x2c, 0x2d => self.packet.camera_pans != null,
+            // Normalized staging only. No native callback is run by A1F or
+            // returned by A46; the held worker prefix has no VARIA writer.
+            0x1f, 0x46 => self.portable_stages,
+            0x44 => b2 == @as(?u8, 0) and self.knownFieldSlot(b1), // direct field tint
+            0x45 => true, // 8009E940: GAME+114D, not actor stats
+            0x47, 0x54 => self.character_status != null, // 80072844: registration/status only
+            0x48 => self.packet.actor_effects != null,
+            0x59 => b2 == @as(?u8, 2) and self.knownFieldSlot(b1), // direct actor facing +6
+            // Native selector0 and selector5 take the same AF704-only route
+            // with distinct logical audio commands (A1E14 / A1E3C).
+            0x65 => b1 == @as(?u8, 0) or b1 == @as(?u8, 5),
+            0x68 => if (b1) |m| m <= 1 and self.knownFieldSlot(b2) else false,
+            0x70, 0x86 => self.packet.program_writes != null,
+            else => false,
+        };
+    }
+
+    // 800A22C4 → 80073E24/mode3: if below the floor, grow the
+    // current VARIA record, then clear its EXP. The seven scratch writes
+    // follow native per-stat refresh, not a roster membership mutation.
+    fn applyLevel(self: *State, room: *const RoomEvents, idx: u8, rows: []const program.levels.Site, port: ?LevelPort) !void {
+        const f = &self.fibers[idx];
+        if (f.native_child != null or f.child_of != null or f.event_index >= room.events.len) return error.UnboundS2LevelSite;
+        const source = room.events[f.event_index].script_hex;
+        const site = program.levels.lookup(rows, room.room_id, f.event_index, f.pc) orelse return error.UnboundS2LevelSite;
+        if (f.script_hex.ptr != source.ptr or f.script_hex.len != source.len or !site.matches(source, room.room_id, f.event_index, f.pc)) return error.UnboundS2LevelSite;
+        const host = port orelse return error.UnboundS2LevelCustody;
+        if (self.executing_level != null) return error.UnboundS2LevelCustody;
+        self.executing_level = site;
+        defer self.executing_level = null;
+        if (try host.apply(host.owner, self, site)) |bank| {
+            self.expirePartyArgs();
+            self.program_args = bank;
+            self.unsaved_level_draws = true;
+        }
+        f.pc = site.after();
+    }
+
     fn execOpcode(self: *State, room: *const RoomEvents, fiber_idx: u8, input: TickInput) bool {
         var f = &self.fibers[fiber_idx];
         const opcode_pc = f.pc;
         const op = readByte(f) orelse return false;
+        if (op == 0x73) if (self.packet.level_floors) |rows| {
+            f.pc = opcode_pc;
+            self.applyLevel(room, fiber_idx, rows, input.levels) catch |err| {
+                self.level_hold = err;
+                self.level_wait = .{ .visit = self.room_visit, .fiber = fiber_idx, .event = f.event_index, .pc = opcode_pc };
+                return false;
+            };
+            return true;
+        };
+        if (self.cold_unformed_varia and !self.quietUnformedVaria(f, op, opcode_pc))
+            self.cold_unformed_varia = false;
         switch (op) {
             // These are physical-roster writers or leave the admitted
             // ordinary field owner. A73 is different: VARIA stats only.
@@ -2366,7 +2474,7 @@ pub const State = struct {
                 _ = readByte(f) orelse return false;
                 _ = readByte(f) orelse return false;
             },
-            0x73 => { // Actor/camera auxiliary param (2 bytes)
+            0x73 => { // Legacy packet: preserves the previous width-only behavior.
                 _ = readByte(f) orelse return false;
                 _ = readByte(f) orelse return false;
             },
@@ -2484,6 +2592,30 @@ pub const State = struct {
         return true;
     }
 };
+
+test "rest or an alternate native VARIA writer expires numerical custody independently of slots" {
+    const packet = Packet{ .schema = schema_id, .rooms = &.{.{
+        .room_id = "r",
+        .area_id = "A",
+        .region = 0,
+        .area = 0,
+        .scene_index = 0,
+        .encounter_gate = 0,
+        .actors = &.{},
+        .events = &.{},
+    }} };
+    var vm = State.init(&packet);
+    vm.enterRoom("r");
+    vm.party_origin_slots = .{ 1, 0, 0, 0, 0, 0, 0, 0 };
+    vm.cold_unformed_varia = true;
+    vm.fibers[0] = .{ .active = true, .trigger_mask = 1, .script_hex = "42fffe" };
+    _ = vm.execOpcode(&packet.rooms[0], 0, .{ .hero_x = 0, .hero_y = 0, .hero_facing = .down });
+    try std.testing.expect(!vm.cold_unformed_varia and vm.party_origin_slots != null and vm.party_origin_slots.?[0] == 1);
+    // A74 reads a reference CID and can raise another through 80073E24.
+    // The unimplemented handler cannot keep an unformed source loan alive.
+    const relative = Fiber{ .script_hex = "7450010001fffe" };
+    try std.testing.expect(!vm.quietUnformedVaria(&relative, 0x74, 0));
+}
 
 test "S2 Event VM executes real VA01 tent doorway warp, story flags, actor placement, and dialogue" {
     const packet = Packet{

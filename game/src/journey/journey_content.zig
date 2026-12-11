@@ -615,6 +615,12 @@ pub const Bundle = struct {
             } else for (ev.areas) |a| if (a.party_faces != null)
                 return diagnostic.record("s2_events.zon", error.S2PartyFaceSourceMismatch);
         }
+        // The authentic executable/BOOT growth tables and emitter's bounded
+        // PCs form one authority. A half-upgraded package cannot enable A73.
+        const floors_claim = if (s2_events) |ev| ev.level_floors != null else false;
+        const growth_claim = if (initial_party) |p| p.level_growth != null else false;
+        if (floors_claim != growth_claim or (growth_claim and !s2_origin.retail))
+            return diagnostic.record("s2_events.zon", error.S2LevelGrowthSourceMismatch);
         const program_package: ?*const s2_staging.Package = blk: {
             const ev = s2_events orelse break :blk null;
             const reg = if (ev.program_calls) |*r| r else break :blk null;

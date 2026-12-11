@@ -116,6 +116,7 @@ pub const Audit = struct {
     camera_pans: std.ArrayList(program.pan.Site) = .empty,
     actor_paths: std.ArrayList(program.actor_paths.Site) = .empty,
     actor_effects: std.ArrayList(program.effects.Site) = .empty,
+    level_floors: std.ArrayList(program.levels.Site) = .empty,
     allocator: std.mem.Allocator,
     qualified: bool,
     totals: Totals = .{},
@@ -141,6 +142,7 @@ pub const Audit = struct {
         for (a.actor_paths.items) |row| row.release(a.allocator);
         a.actor_paths.deinit(a.allocator);
         a.actor_effects.deinit(a.allocator);
+        a.level_floors.deinit(a.allocator);
         a.rows.deinit();
     }
 
@@ -266,6 +268,9 @@ const Sink = struct {
                 if (try program.actor_paths.lower(s.audit.allocator, o.room, @intCast(s.event), o.script, s.bytes, pc, w, edge)) |row| {
                     errdefer row.release(s.audit.allocator);
                     try s.audit.actor_paths.append(s.audit.allocator, row);
+                }
+                if (program.levels.lower(o.room, @intCast(s.event), s.bytes, pc, w, edge)) |row| {
+                    try s.audit.level_floors.append(s.audit.allocator, row);
                 }
                 if (program.effects.lower(o.room, @intCast(s.event), s.bytes, pc, w, edge)) |row| {
                     try s.audit.actor_effects.append(s.audit.allocator, row);
@@ -419,6 +424,10 @@ test "regular whole-disc compiler accounts for source, withheld and runtime-boun
         try expect(n.bounded_pcs == n.exact_width + n.conditional_width + n.unknown_width + n.truncated + n.no_success);
         try expect(n.affected_overlays <= n.affected_scenes and n.affected_scenes <= n.affected_events and n.affected_events <= n.bounded_pcs);
         if (row.stream == .action and row.opcode == 0x21) try expect(n.conditional_rejoins > 0 and n.conditional_rejoins < n.conditional_width);
+        if (row.stream == .action and row.opcode == 0x73) {
+            try expect(n.bounded_pcs == 209 and n.exact_width == 209);
+            try expect(row.counts.event_packet.bounded_pcs == 206 and row.counts.source_only.bounded_pcs == 3);
+        }
         if (row.stream == .action and row.opcode == 0x41) try expect(n.conditional_width > 0 and n.conditional_rejoins == 0);
         if (row.stream == .predicate and row.opcode == 0xff) try expect(row.runtime == null and n.bounded_pcs == m.totals.source_events);
     }
@@ -478,7 +487,7 @@ test "whole retained emitted field scripts execute the actual A1C and actor path
     const bytes = try dir.readFileAlloc(t.io, "s2_events.zon", a, .limited(64 * 1024 * 1024));
     defer a.free(bytes);
     const Event = struct { trigger_mask: u8, script_hex: []const u8 };
-    const Room = struct { room_id: []const u8, area_id: []const u8, scene_index: u8, events: []const Event };
+    const Room = struct { room_id: []const u8, area_id: []const u8, region: u8, scene_index: u8, events: []const Event };
     const Packet = struct { schema: []const u8, rooms: []const Room };
     const p = try zon.parseFromSlice(Packet, a, bytes, .{ .ignore_unknown_fields = true });
     defer p.deinit();
@@ -493,6 +502,8 @@ test "whole retained emitted field scripts execute the actual A1C and actor path
     var h = Sha.init(.{});
     var actors_h = Sha.init(.{});
     var effects_h = Sha.init(.{});
+    var levels_h = Sha.init(.{});
+    var levels_world: usize = 0;
     var effects_by_family: [7]usize = @splat(0);
     var direct_lifecycles: usize = 0;
     var actor_kinds: [4]usize = @splat(0);
@@ -516,15 +527,32 @@ test "whole retained emitted field scripts execute the actual A1C and actor path
             const raw = try fromHex(tmp, e.script_hex);
             const actor_before = audit.actor_paths.items.len;
             const effect_before = audit.actor_effects.items.len;
+            const level_before = audit.level_floors.items.len;
             const before = audit.camera_pans.items.len;
             var sink = Sink{ .audit = &audit, .overlay = r.area_id, .scene = r.scene_index, .event = i, .emitted = true, .ns = .action, .stream_offset = 0, .bytes = raw, .output = .{ .room = r.room_id, .script = e.script_hex } };
             try sink.scan(tmp);
             const new = audit.camera_pans.items[before..];
             const actor_new = audit.actor_paths.items[actor_before..];
             const effect_new = audit.actor_effects.items[effect_before..];
-            if (new.len == 0 and actor_new.len == 0 and effect_new.len == 0) continue;
+            const level_new = audit.level_floors.items[level_before..];
+            if (new.len == 0 and actor_new.len == 0 and effect_new.len == 0 and level_new.len == 0) continue;
             var script_sha: [32]u8 = undefined;
             Sha.hash(raw, &script_sha, .{});
+            for (level_new) |site| {
+                try t.expect(site.matches(e.script_hex, r.room_id, @intCast(i), site.pc));
+                if (r.region == 12) levels_world += 1;
+                levels_h.update(r.area_id);
+                levels_h.update(&.{0});
+                levels_h.update(r.room_id);
+                levels_h.update(&.{0});
+                var owner: [7]u8 = undefined;
+                owner[0] = r.scene_index;
+                std.mem.writeInt(u16, owner[1..3], site.event, .little);
+                std.mem.writeInt(u32, owner[3..7], site.pc, .little);
+                levels_h.update(&owner);
+                levels_h.update(&script_sha);
+                levels_h.update(raw[site.pc..site.after()]);
+            }
             for (effect_new) |site| {
                 try t.expect(site.matches(e.script_hex, r.room_id, @intCast(i), site.pc));
                 effects_by_family[@backingInt(site.family)] += 1;
@@ -610,6 +638,12 @@ test "whole retained emitted field scripts execute the actual A1C and actor path
     }
     try t.expectEqual(@as(usize, 21144), scripts);
     try t.expectEqual(@as(usize, 0), audit.totals.analysis_limited_streams);
+    try t.expectEqual(@as(usize, 206), audit.level_floors.items.len);
+    try t.expectEqual(@as(usize, 206), audit.by_op[@backingInt(Namespace.action)][0x73].emitted.n.bounded_pcs);
+    try t.expectEqual(@as(usize, 5), levels_world);
+    // Independent physical A73 source walker hashed area/room/scene/event/PC,
+    // complete source script digest and all three instruction bytes.
+    try t.expectEqualStrings("e65ad0a78fb8330d69c3c01d67ce3bf5053b338241b885b3cc3cb112635d830f", &std.fmt.bytesToHex(levels_h.finalResult(), .lower));
     try t.expectEqual(@as(usize, 2311), audit.actor_effects.items.len);
     try t.expectEqual(@as(usize, 2311), audit.by_op[@backingInt(Namespace.action)][0x48].emitted.n.bounded_pcs);
     try t.expectEqual([7]usize{ 1145, 956, 97, 87, 26, 0, 0 }, effects_by_family);
@@ -631,4 +665,21 @@ test "whole retained emitted field scripts execute the actual A1C and actor path
     try t.expectEqual(@as(usize, 505), multiple_updates);
     try t.expectEqual(@as(usize, 0), zero_update); // no original accepted zero-count moves
     try t.expectEqualStrings("50ff1279ad8686b6b5ab19ece9a17a760d0af7f875c3058b3bad26193a1ff331", &std.fmt.bytesToHex(h.finalResult(), .lower));
+}
+
+test "A73 lowering never promotes a withheld or unqualified site" {
+    const t = std.testing;
+    const a = t.allocator;
+    var audit = try Audit.init(a, true);
+    defer audit.deinit();
+    const raw = [_]u8{ 0x73, 56, 40, 0xff, 0xfe };
+    var sink = Sink{ .audit = &audit, .overlay = "VH15", .scene = 8, .event = 2, .emitted = false, .ns = .action, .stream_offset = 47768, .bytes = &raw };
+    try sink.scan(a);
+    try t.expectEqual(@as(usize, 0), audit.level_floors.items.len);
+    try t.expectEqual(@as(usize, 1), audit.by_op[@backingInt(Namespace.action)][0x73].withheld.n.bounded_pcs);
+    audit.qualified = false;
+    sink.emitted = true;
+    sink.output = .{ .room = "preview", .script = "733828fffe" };
+    try sink.scan(a);
+    try t.expectEqual(@as(usize, 0), audit.level_floors.items.len);
 }

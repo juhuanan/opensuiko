@@ -283,7 +283,20 @@ fn runningFiber(vm: anytype, event: u16) ?usize {
 }
 
 fn verifyColdPan(_: std.process.Init, boot: *boot_host.Boot) !void {
-    if (boot.bundle.s2_events.?.camera_pans == null) return error.SkipZigTest;
+    return verifyColdPanCase(boot, false);
+}
+
+test "VA01 live owned Riou meeting A73 floor keeps XP and HP; independent Jowy still holds" {
+    try withBoot(verifyColdFloorAlreadyMet);
+}
+
+fn verifyColdFloorAlreadyMet(_: std.process.Init, boot: *boot_host.Boot) !void {
+    return verifyColdPanCase(boot, true);
+}
+
+fn verifyColdPanCase(boot: *boot_host.Boot, already_met: bool) !void {
+    if (boot.bundle.s2_events.?.camera_pans == null or
+        (already_met and boot.bundle.s2_events.?.level_floors == null)) return error.SkipZigTest;
     var state = try boot.newState(); // no modified seed, controller, flags, origin, or PC
     state.bind();
     const vm = &state.s2_vm.?;
@@ -331,6 +344,9 @@ fn verifyColdPan(_: std.process.Init, boot: *boot_host.Boot) !void {
     // New scene reset followed by its real init e1 A2C, not the old
     // outdoor pan carried into a different map.
     try t.expectEqual(state.s2FollowView().?.scroll, vm.cameraScroll().?);
+    if (already_met) return verifyAlreadyMetColdFloor(&state, vm);
+    if (vm.packet.level_floors != null)
+        try verifyColdLevelFloors(&state, vm);
     var screens: usize = 0;
     var placed = false;
     var outside_fork: ForkWitness = .{};
@@ -387,6 +403,143 @@ fn verifyColdPan(_: std.process.Init, boot: *boot_host.Boot) !void {
         try t.expectEqual(money, state.combat.progress.money);
     }
     std.debug.print("CAMERA cold VA01/0 e18 736 updates y168→536; tent at (152,224); actual Sleep e10 ended PC437/flag21, field hero outside e37 bed cell (16,16), no party call\n", .{});
+}
+
+// Follow the actual cold e10 prefix without any default field RNG. The
+// second half explicitly lends a diagnostic BIOS state; it is not cold
+// New Game's unknown RNG state and is not used by the subsequent route.
+fn verifyColdLevelFloors(state: anytype, vm: anytype) !void {
+    const room = vm.current_room.?;
+    const old_hero = state.combat.ownedMember(0);
+    const old_formation = state.combat.formation;
+    const old_roster = state.roster;
+    const party_before = state.combat.partyCount();
+    const cid80 = state.s2_growth.?.initial.actor(80).?;
+    try t.expect(old_hero.level == 1 and old_hero.member.hp == 24 and old_hero.member.max_hp == 24);
+    try t.expect(cid80.level == 1 and cid80.current_hp == 20 and state.s2_growth.?.prejoin(&state.combat, &state.roster, vm, 80) == null);
+    try t.expectEqualStrings("730102735002", room.events[10].script_hex[26..38]);
+    for (0..128) |_| {
+        _ = try state.advanceSimulation(.{});
+        if (vm.level_hold != null) break;
+    }
+    const f = &vm.fibers[runningFiber(vm, 10) orelse return error.MissingS2NativeLevelFiber];
+    try t.expectEqual(@as(?anyerror, error.UnboundS2FieldDraws), vm.level_hold);
+    try t.expect(f.active and f.pc == 13 and f.peekByte(f.pc) == 0x73);
+    try t.expect(std.meta.eql(old_hero, state.combat.ownedMember(0)));
+    try t.expect(!state.s2_growth.?.dirty() and state.s2_growth.?.prejoin(&state.combat, &state.roster, vm, 80) == null);
+    try t.expectError(error.GameBusy, vm.checkpoint(room.room_id));
+    // A held retry is stable and does not retire the original A73.
+    _ = try state.advanceSimulation(.{});
+    try t.expect(f.active and f.pc == 13 and vm.level_hold != null and vm.level_hold.? == @as(anyerror, error.UnboundS2FieldDraws));
+    try t.expect(std.meta.eql(old_hero, state.combat.ownedMember(0)));
+    var wrong: boot_host.LevelDraws = .{ .values = &.{0} };
+    _ = try state.advanceSimulation(.{ .s2_level_draws = &wrong });
+    try t.expect(f.active and f.pc == 13 and wrong.cursor == 0 and vm.level_hold != null and vm.level_hold.? == @as(anyerror, error.UnboundS2FieldDraws));
+    try t.expect(std.meta.eql(old_hero, state.combat.ownedMember(0)));
+
+    var diagnostic_bios: boot_host.LevelDraws = .{ .bios_state = 0x12345678 };
+    for (0..8) |_| {
+        _ = try state.advanceSimulation(.{ .s2_level_draws = &diagnostic_bios });
+        if (diagnostic_bios.cursor == 16) break;
+    }
+    try t.expect(vm.level_hold == null and f.active and f.pc >= 19);
+    try t.expectEqual(@as(usize, 16), diagnostic_bios.cursor);
+    try t.expectEqual(@as(?u32, 1319521704), diagnostic_bios.bios_state);
+    const riou = state.combat.ownedMember(0);
+    const jowy = (state.s2_growth.?.prejoin(&state.combat, &state.roster, vm, 80) orelse return error.MissingS2UnformedJowy).owned;
+    try t.expectEqualStrings("hero", riou.member.id);
+    try t.expectEqualStrings("jowy", jowy.member.id);
+    try expectLevelTwo(riou, 32, .{ 17, 16, 15, 16, 18, 16, 18 });
+    try expectLevelTwo(jowy, 28, .{ 16, 18, 16, 16, 18, 17, 16 });
+    try t.expect(state.s2_growth.?.dirty() and std.meta.eql(old_formation, state.combat.formation) and std.meta.eql(old_roster, state.roster));
+    try t.expectEqual(party_before, state.combat.partyCount());
+    try t.expect(vm.pending_party_change == null and vm.pendingProgram() == null);
+    try t.expectError(error.GameBusy, vm.checkpoint(room.room_id));
+    try t.expectError(error.GameBusy, @import("journey").Snapshot.capture(state));
+    std.debug.print("A73 VA01/1 e10 PC13 holds with no BIOS state; explicit diagnostic cursor only: 16 draws, Riou L2 HP32 / unformed Jowy L2 HP28, no formation or save\n", .{});
+}
+
+fn verifyAlreadyMetColdFloor(state: anytype, vm: anytype) !void {
+    const room = vm.current_room.?;
+    // Controlled incoming numerical fixture on the actual existing hero
+    // owner. Do not claim a previous battle or change slots/formation.
+    const active = state.combat.progress.party.slot(0);
+    var fixture = state.combat.reserveMember(active);
+    try t.expectEqualStrings("hero", fixture.owned.member.id);
+    fixture.owned.level = 3;
+    fixture.owned.experience = 412;
+    fixture.owned.member.hp = 27;
+    fixture.owned.member.max_hp = 36;
+    fixture.owned.stats.attack = 21;
+    state.combat.putRosterMember(active, fixture);
+    const owned = state.combat.ownedMember(0);
+    try t.expect(owned.level == 3 and owned.experience == 412 and owned.member.hp == 27 and owned.stats.attack == 21);
+    const formation = state.combat.formation;
+    const roster = state.roster;
+    try t.expectEqualStrings("730102735002", room.events[10].script_hex[26..38]);
+    for (0..128) |_| {
+        _ = try state.advanceSimulation(.{}); // no RNG cursor for either request
+        if (vm.level_hold != null) break;
+    }
+    const f = &vm.fibers[runningFiber(vm, 10) orelse return error.MissingS2NativeLevelFiber];
+    try t.expectEqual(@as(?anyerror, error.UnboundS2FieldDraws), vm.level_hold);
+    try t.expect(f.active and f.pc == 16 and f.peekByte(f.pc) == 0x73);
+    for (0..2) |_| {
+        try t.expect(std.meta.eql(owned, state.combat.ownedMember(0)));
+        try t.expect(state.combat.partyCount() == 1 and std.meta.eql(formation, state.combat.formation) and std.meta.eql(roster, state.roster));
+        try t.expect(!state.s2_growth.?.dirty() and state.s2_growth.?.prejoin(&state.combat, &state.roster, vm, 80) == null);
+        try t.expect(vm.pending_party_change == null and vm.pendingProgram() == null);
+        _ = try state.advanceSimulation(.{});
+        try t.expect(f.active and f.pc == 16);
+        try t.expectEqual(@as(?anyerror, error.UnboundS2FieldDraws), vm.level_hold);
+    }
+    try t.expectError(error.GameBusy, vm.checkpoint(room.room_id));
+    std.debug.print("A73 VA01/1 e10: live Riou L3 EXP412 HP27/36 unchanged with no cursor; next CID80 holds at PC16\n", .{});
+}
+
+fn expectLevelTwo(actor: anytype, hp: u16, expected: [7]u16) !void {
+    const stats = actor.stats;
+    try t.expect(actor.level == 2 and actor.experience == 0 and actor.member.hp == hp and actor.member.max_hp == hp);
+    try t.expectEqual(expected, [7]u16{ stats.attack, stats.magic, stats.skill, stats.defense, stats.magic_defense, stats.speed, stats.luck });
+    try t.expectEqual([4]u16{ 2, 0, 0, 0 }, actor.member.rune_charges);
+    try t.expectEqual([4]u16{ 2, 0, 0, 0 }, actor.member.max_rune_charges);
+}
+
+test "VI12 source floor cannot grow an unowned nonopening CID or clear its authored tail" {
+    try withBoot(verifyNonOpeningLevelHold);
+}
+
+fn verifyNonOpeningLevelHold(_: std.process.Init, boot: *boot_host.Boot) !void {
+    const id = "vi12_room_1";
+    const packet = boot.bundle.s2_events.?;
+    if (packet.level_floors == null or packet.findRoom(id) == null) return error.SkipZigTest;
+    var state = try boot.newState();
+    state.bind();
+    const index = state.package.roomIndex(id) orelse return error.MissingVi12;
+    // Controlled visit at a walkable point. e39 is a background flag
+    // predicate, not a positional check. No injected fiber or PC.
+    try t.expect(state.package.rooms[index].canStand(32, 32));
+    state.field_state.enterRoom(index, .{ .x = 32, .y = 32 });
+    const vm = &state.s2_vm.?;
+    vm.enterRoomAt(id, .{ .entry_view = state.s2FollowView(), .hero_x = 32, .hero_y = 32, .hero_facing = state.field_state.facing });
+    const e = vm.current_room.?.events[39];
+    try t.expect(e.trigger_mask == 0x80 and std.mem.eql(u8, e.predicate_hex, "0320800421010413800604ff"));
+    try t.expectEqualStrings("730a222504fffefffe", e.script_hex);
+    vm.story[0x20] |= 0x80;
+    vm.story[0x21] &= ~@as(u8, 1);
+    vm.story[0x13] &= ~@as(u8, 0x80);
+    vm.local_flags = 0x04;
+    const valid_hero = state.combat.ownedMember(0);
+    var diagnostic_bios: boot_host.LevelDraws = .{ .bios_state = 0x12345678 };
+    for (0..2) |_| {
+        _ = try state.advanceSimulation(.{ .s2_level_draws = &diagnostic_bios });
+        const f = &vm.fibers[runningFiber(vm, 39) orelse return error.MissingVi12LevelFiber];
+        try t.expect(f.pc == 0 and f.peekByte(f.pc) == 0x73);
+        try t.expect(vm.level_hold != null and vm.local_flags == 0x04);
+        try t.expect(diagnostic_bios.cursor == 0 and diagnostic_bios.bios_state == 0x12345678);
+        try t.expect(state.combat.partyCount() == 1 and std.meta.eql(valid_hero, state.combat.ownedMember(0)));
+    }
+    try t.expectError(error.GameBusy, vm.checkpoint(id));
 }
 
 // A31 owns structural slots, not another event row. Observe the actual parent,

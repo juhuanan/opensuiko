@@ -12,6 +12,7 @@ const package_host = @import("package_host");
 const saves = @import("save_file");
 const audio_route = @import("audio_route");
 const field_audio = @import("field_audio");
+pub const LevelDraws = battle.systems.Draws;
 pub const ParsedSeed = new_game.Parsed;
 
 pub const Boot = struct {
@@ -88,6 +89,10 @@ pub const Boot = struct {
             state.s2_vm = journey.s2_event_runtime.State.init(packet);
             state.s2_vm.?.effect_asset = if (retail_s2) self.bundle.s2_effect_asset else null;
             state.s2_vm.?.portable_stages = retail_s2 and self.bundle.s2_initial_party != null and self.bundle.s2_program_package != null;
+            if (retail_s2) if (self.bundle.s2_initial_party) |p| if (p.level_growth) |*rates| {
+                state.s2_growth = try journey.field_growth.Session.init(p, rates);
+                state.s2_vm.?.cold_unformed_varia = true;
+            };
             if (retail_s2) if (self.bundle.s2_initial_party) |p| if (p.name_copy) |claim| {
                 try state.s2_vm.?.bindColdNames(claim, self.bundle.s2_roster orelse return error.UnboundS2ActorNames, choice);
             };

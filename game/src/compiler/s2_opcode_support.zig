@@ -41,9 +41,9 @@ pub fn action(op: u8) Entry {
         // still-live child source. Legacy packages retain their old lower
         // fidelity projections. An issued path/fork does not prove an arrival.
         // 2A/53 record a typed request; never claim launched combat.
-        0x02, 0x03, 0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x1c, 0x1f, 0x23, 0x28...0x2a, 0x2c, 0x2d, 0x31, 0x3e, 0x42, 0x46, 0x47, 0x48, 0x53, 0x54, 0x65, 0x70, 0x71, 0x86 => .{ .status = .partial },
+        0x02, 0x03, 0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x1c, 0x1f, 0x23, 0x28...0x2a, 0x2c, 0x2d, 0x31, 0x3e, 0x42, 0x46, 0x47, 0x48, 0x53, 0x54, 0x65, 0x70, 0x71, 0x73, 0x86 => .{ .status = .partial },
         // Some have zero operands (15); none are native no-ops.
-        0x07, 0x0b, 0x14...0x16, 0x44, 0x45, 0x59, 0x68, 0x73 => .{ .status = .consume_only },
+        0x07, 0x0b, 0x14...0x16, 0x44, 0x45, 0x59, 0x68 => .{ .status = .consume_only },
         else => if (op <= 0x86) .{ .status = .unsupported } else .{ .native = .outside_dispatch, .status = .unsupported },
     };
 }
@@ -125,6 +125,10 @@ pub fn actionRoute(op: u8, operands: []const u8) ?Route {
         // Counted staging is modeled for the bounded 14-byte shared prefix.
         // A literal write does not run the next registered module.
         0x70, 0x86 => if (operands.len == 1 + @as(usize, first) and @import("s2_program_args").supported(op, first)) .modeled_subset else .unsupported_mode,
+        // Bounded mode-3 sites are conditionally hosted. A live level at or
+        // above the floor needs no growth; otherwise the owner either applies
+        // its separately admitted transaction or holds, never just consumes.
+        0x73 => if (@import("s2_program_args").levels.qualified(operands)) .hosted_subset else .unsupported_mode,
         0x47 => statusWriteRoute(first),
         0x54 => if (operands.len >= 2) statusWriteRoute(operands[1]) else null,
         0x53 => if (operands.len < 2)

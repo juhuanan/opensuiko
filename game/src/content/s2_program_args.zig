@@ -10,6 +10,7 @@ pub const pan = @import("s2_camera_pan.zig");
 pub const actor_paths = @import("s2_actor_paths.zig");
 pub const effect_art = @import("s2_actor_effect_art.zig");
 pub const effects = @import("s2_actor_effects.zig");
+pub const levels = @import("s2_level_sites.zig");
 pub const capacity = 14;
 pub const Bank = [capacity]?u8;
 pub const unknown: Bank = @splat(null);

@@ -53,6 +53,7 @@ pub const SimulationInput = struct {
     party: ?journey.party_selection.selector.Sampler.Sample = null,
     /// Explicit source diagnostic only, never supplied by normal UI. A
     /// caller may lend its actual BIOS stream, not S1 random or a value tape.
+    s2_level_draws: ?*battle.systems.Draws = null,
     s2_formation_draw: ?struct {
         vm: *const s2_event_runtime.State,
         site: s2_event_runtime.BattleSite,
@@ -93,6 +94,7 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
         // Other engines (including a field menu or party selection) do not
         // supply independent observations of the two native guest slots.
         vm.invalidatePartyOrigin();
+        if (state.s2_growth) |*session| session.invalidate();
     };
     if (state.mode != .field) {
         if (state.s2_program_stage) |*driver| driver.revoke();
@@ -140,6 +142,17 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
     }
 }
 
+const FieldLevelHost = struct {
+    state: *journey.State,
+    draws: ?*battle.systems.Draws,
+    fn apply(raw: *anyopaque, vm: *const s2_event_runtime.State, site: *const s2_event_runtime.program.levels.Site) anyerror!?s2_event_runtime.program.Bank {
+        const h: *@This() = @ptrCast(@alignCast(raw));
+        if (h.state.s2_vm == null or vm != &h.state.s2_vm.?) return error.UnboundS2LevelCustody;
+        const session = if (h.state.s2_growth) |*s| s else return error.UnboundS2LevelCustody;
+        return session.apply(h.state, vm, site, h.draws);
+    }
+};
+
 fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect {
     const input = frame.menu;
     const combat_input = frame.combat;
@@ -147,7 +160,9 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
     if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null) {
         if (state.s2_vm) |*vm| {
             const stage = if (state.s2_program_stage) |*driver| if (vm.current_room != null) try driver.port(&state.package, vm) else null else null;
+            var levels = FieldLevelHost{ .state = state, .draws = frame.s2_level_draws };
             vm.tick(.{
+                .levels = .{ .owner = &levels, .apply = FieldLevelHost.apply },
                 .stage = stage,
                 .actor_port = if (state.field_event == null) .{ .hero = &state.field_state, .package = state.package } else null,
                 .hero_x = state.field_state.x,

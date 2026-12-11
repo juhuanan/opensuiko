@@ -1110,6 +1110,7 @@ pub fn exportCampaignPackage(
         .actor_effects = if (native_start != null and opcode_audit.qualified) effect_rows else null,
         .effect_art = effect_art,
         .actor_paths = if (native_start != null and opcode_audit.qualified) opcode_audit.actor_paths.items else null,
+        .level_floors = if (native_start != null and opcode_audit.qualified) opcode_audit.level_floors.items else null,
     });
     try out_dir.writeFile(io, .{ .sub_path = "s2_events.zon", .data = s2_events_zon });
 
