@@ -95,6 +95,13 @@ pub const Content = struct {
 };
 
 pub const ParsedContent = zon_load.Parsed(Content);
+pub const s2 = @import("s2_duel_wire");
+
+/// Select the original S1 reader or an independently qualified S2 program
+/// packet; adding an S2 artifact does not change the S1 live duel engine.
+pub fn loadPrograms(a: std.mem.Allocator, bytes: []const u8, binding: s2.Binding) !s2.Parsed(@This()) {
+    return s2.decode(@This(), a, bytes, binding);
+}
 
 pub fn load(allocator: std.mem.Allocator, source: []const u8) !ParsedContent {
     const parsed = try zon_load.parseWire(Content, allocator, source, .{ .ignore_unknown_fields = true });

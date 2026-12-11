@@ -250,6 +250,7 @@ pub fn build(b: *std.Build) !void {
         .{ "s2_status_vram", "src/compiler/psx_vram.zig", &.{} },
         .{ "s2_ordinary_formations", "src/content/s2_ordinary_formations.zig", &.{} },
         .{ "zon_load", "src/zon_load.zig", &.{"content_identity"} },
+        .{ "s2_duel_wire", "src/content/s2_duel_wire.zig", &.{"zon_load"} },
         .{ "battle_camera_content", "src/content/battle_camera.zig", &.{"zon_load"} },
         .{ "battle_rules", "src/battle/battle_rules.zig", &.{ "validation", "zon_load" } },
         .{ "campaign_content_zon", "assets/campaign/content_zon.zig", &.{} },
@@ -318,7 +319,7 @@ pub fn build(b: *std.Build) !void {
         .{ "travel_checkpoint", "tests/support/travel_modes/checkpoint.zig", &.{ "travel_modes", "route_transitions", "event_runtime", "zon_load" } },
         .{ "travel", "src/travel/root.zig", &.{ "validation", "event_runtime", "world", "campaign_policies", "field_actors", "field_motion", "scene_dispatch", "scene_population", "travel_data", "route_coordinates", "route_transitions", "zon_load" } },
         .{ "world_graph", "tests/support/world_graph/root.zig", &.{ "world_graph_data", "validation", "zon_load" } },
-        .{ "duel", "src/duel.zig", &.{ "duel_data", "zon_load" } },
+        .{ "duel", "src/duel.zig", &.{ "duel_data", "zon_load", "s2_duel_wire" } },
         .{ "optional_game_contracts", "src/optional_game_contracts.zig", &.{ "battle_rules", "zon_load" } },
     };
     for (core_modules) |spec| r.add(spec[0], spec[1], spec[2]);
@@ -769,7 +770,7 @@ pub fn build(b: *std.Build) !void {
     }, &.{}, false);
     compiler_tests.dependOn(pc_tests);
 
-    _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{ "s2_ordinary_formations", "s2_war_plan" });
+    _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{ "s2_ordinary_formations", "s2_war_plan", "s2_duel_wire" });
     const s2_tests = b.step("test-s2", "Run Suikoden II release, LZSS, text, table, play art, and area extractor tests");
     r.addTests(s2_tests, &.{
         "src/compiler/s2_release.zig",
@@ -797,6 +798,7 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/s2_campaign_export.zig",
     }, &.{ "s2_ordinary_formations", "s2_war_plan" }, false);
     _ = r.addTest(s2_tests, "src/war/s2_deployment.zig", &.{"content_identity"}, false);
+    _ = r.addTest(s2_tests, "src/compiler/s2_duel_program.zig", &.{"s2_duel_wire"}, false);
     _ = r.addTest(s2_tests, "src/compiler/s2_war_scenarios.zig", &.{ "s2_war_plan", "war" }, false);
     compiler_tests.dependOn(s2_tests);
 
@@ -810,6 +812,7 @@ pub fn build(b: *std.Build) !void {
     if (r.target.result.os.tag == .macos) draw_frame_test.root_module.linkFramework("OpenGL", .{});
 
     _ = r.addTest(s2_slice_tests, "tests/s2_scene_source_package.zig", &.{ "journey_content", "journey_boot", "s2_event_runtime", "zon_load" }, true);
+    _ = r.addTest(s2_slice_tests, "tests/s2_duel_campaign_package.zig", &.{ "journey_content", "duel", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_war_campaign_package.zig", &.{ "journey_content", "war" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_field_encounter_admission.zig", &.{ "battle", "s2_event_runtime", "journey", "journey_battle", "journey_content", "journey_boot" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_campaign_state.zig", &.{ "field", "battle", "s2_event_runtime", "journey", "journey_content", "journey_boot", "zon_load" }, true);

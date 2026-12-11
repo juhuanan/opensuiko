@@ -42,6 +42,13 @@ const Reader = struct {
         const file = try self.resolveEntry(table, selector, entries, prefix);
         return .{ .selector = selector, .program_path = file.path };
     }
+    fn duels(self: Reader, entries: []const catalog.CatalogEntry) ![7]catalog.CatalogEntry {
+        var programs: [7]catalog.CatalogEntry = undefined;
+        // Signed selector in mode 2, executable table at 800ECB38. Index 6
+        // skips the live CD read, but still identifies its resident IPRG.
+        for (&programs, 0..) |*program, i| program.* = try self.resolveEntry(0x800ecb38, @intCast(i), entries, "CDROM/260_IKKI/IPRG_");
+        return programs;
+    }
     fn wars(self: Reader, entries: []const catalog.CatalogEntry) ![17]catalog.CatalogEntry {
         var programs: [17]catalog.CatalogEntry = undefined;
         // 0x2A sets global[0x1264]; 8008F3F4 indexes this 17-entry table.
@@ -53,6 +60,9 @@ const Reader = struct {
 pub fn warPrograms(exe: []const u8, entries: []const catalog.CatalogEntry) ![17]catalog.CatalogEntry {
     return (try Reader.init(exe)).wars(entries);
 }
+pub fn duelPrograms(exe: []const u8, entries: []const catalog.CatalogEntry) ![7]catalog.CatalogEntry {
+    return (try Reader.init(exe)).duels(entries);
+}
 pub fn extract(exe: []const u8, entries: []const catalog.CatalogEntry) !Routes {
     const r = try Reader.init(exe);
     var routes: Routes = undefined;
@@ -60,10 +70,8 @@ pub fn extract(exe: []const u8, entries: []const catalog.CatalogEntry) !Routes {
         routes.wars[i] = .{ .selector = @intCast(i), .program_path = file.path };
     // 0x53 mode 2 sets global[0x1275]; 80090300 selects the IPRG.
     // At 80090308 selector 6 branches around the read (already resident).
-    for (&routes.duels, 0..) |*route, i| {
-        route.* = try r.resolve(0x800ecb38, @intCast(i), entries, "CDROM/260_IKKI/IPRG_");
-        route.previously_loaded = i == 6;
-    }
+    for (try r.duels(entries), 0..) |file, i|
+        routes.duels[i] = .{ .selector = @intCast(i), .program_path = file.path, .previously_loaded = i == 6 };
     return routes;
 }
 pub fn write(io: std.Io, arena: std.mem.Allocator, dir: std.Io.Dir, exe: []const u8, entries: []const catalog.CatalogEntry) !void {

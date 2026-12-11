@@ -165,6 +165,7 @@ pub const CampaignExportSummary = struct {
     opcode_coverage_sha256: []const u8 = "",
     // Semantic digest of the verified S2 deployment plans, not S1 war art or live state.
     war_deployment_sha256: ?[]const u8 = null,
+    duel_programs_sha256: ?[]const u8 = null,
     bgm_tracks: usize,
     room_zon_sha256: []const u8,
     new_game_zon_sha256: []const u8,
@@ -1090,7 +1091,7 @@ pub fn exportCampaignPackage(
 
     var duel_dir = try out_dir.createDirPathOpen(io, "duel", .{});
     defer duel_dir.close(io);
-    try duel_dir.writeFile(io, .{ .sub_path = "duels.zon", .data = ".{}\n" });
+    const duel_stamp = try @import("s2_duel_program.zig").writeCampaign(io, gpa, image, slus_bytes, entries, duel_dir, native_start != null);
 
     var war_dir = try out_dir.createDirPathOpen(io, "war", .{});
     defer war_dir.close(io);
@@ -1115,6 +1116,7 @@ pub fn exportCampaignPackage(
         .scene_sources_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(scene_sources)),
         .opcode_coverage_sha256 = try out_arena.dupe(u8, &opcode_coverage_sha),
         .war_deployment_sha256 = if (war_stamp) |v| try out_arena.dupe(u8, &v) else null,
+        .duel_programs_sha256 = duel_stamp,
         .bgm_tracks = bgm_tracks.items.len,
         .room_zon_sha256 = try out_arena.dupe(u8, &catalog.sha256Hex(room_zon)),
         .new_game_zon_sha256 = try out_arena.dupe(u8, new_game_sha256),
