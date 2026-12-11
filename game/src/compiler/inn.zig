@@ -12,10 +12,10 @@ const na11 = ps1.vb6Pin(.north_america_1_1);
 const na10 = ps1.vb6Pin(.north_america_1_0);
 pub const max_overlay_size = @max(na11.size, na10.size, ps1.vb6Pin(.japan_1_1).size);
 
-fn textForRelease(release: ps1.Id) Text {
+pub fn textForRelease(release: ps1.Id) Text {
     return switch (release) {
-        .north_america_1_1, .north_america_1_0, .europe => .english,
-        .japan_1_1 => .japanese,
+        .north_america_1_1, .north_america_1_0, .europe, .asia => .english,
+        .japan_1_1, .japan_original => .japanese,
     };
 }
 
@@ -43,7 +43,7 @@ pub const Layout = struct {
     }
 };
 
-// The four PS1 releases use the same interaction and service pointer chain.
+// Follow the interaction and service pointer chain in the selected overlay.
 pub fn inspect(data: []const u8) !Layout {
     const root = try pointer(data, 0);
     const rooms = try pointer(data, root + 8);
@@ -81,7 +81,7 @@ pub const DiscInn = struct {
 
 /// The caller owns the overlay bytes. The entry path belongs to the catalog.
 pub fn readDisc(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry) !DiscInn {
-    const profile = try ps1.identify(io, allocator, image, entries);
+    const profile = try ps1.identifyRetail(io, allocator, image, entries);
     const pin = ps1.vb6Pin(profile.id);
     const vb6 = ps1.readPinned(io, allocator, image, entries, disc_path, pin, profile.id) catch |err| switch (err) {
         error.SourceSizeMismatch => return error.InnOverlaySizeMismatch,

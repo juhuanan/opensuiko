@@ -41,13 +41,12 @@ pub const Reference = union(enum) {
         return parsed.ref;
     }
 
-    pub fn englishRecord(self: Reference, data: []const u8, room: region.RoomRecord, na_main: []const u8) !Record {
+    pub fn englishRecord(self: Reference, data: []const u8, room: region.RoomRecord, main: []const u8, layout: @import("ps1_release.zig").MainLayout) !Record {
         return switch (self) {
             .overlay => |ref| .{ .bytes = data, .start = try ref.resolve(data, room) },
             .common => |index| blk: {
-                // NA 1.1 MAIN.EXE's shared message table.
-                const table = try catalog.toOffset(catalog.main_base, 0x80171c14, na_main.len);
-                break :blk .{ .bytes = na_main, .start = try pointer(na_main, table + 4 * @as(usize, index), catalog.main_base) };
+                const table = try catalog.toOffset(catalog.main_base, layout.lateData(0x80171c14), main.len);
+                break :blk .{ .bytes = main, .start = try pointer(main, table + 4 * @as(usize, index), catalog.main_base) };
             },
         };
     }
@@ -120,15 +119,19 @@ test "field message distinguishes common text from room entry 255" {
     var row = region.EventRow{ .op = 4, .operands = &.{ 1, 255, 2 }, .pc = 0, .unknown_layout = false, .null_table = false };
     const ref = try Reference.fromRow(row);
     try std.testing.expectEqual(Reference{ .common = 2 }, ref);
-    // NA 1.1's acquisition message pointer is the third slot at 0x80171C1C.
-    const slot = 0x80171c1c - catalog.main_base;
-    const main = try std.testing.allocator.alloc(u8, slot + 4);
-    defer std.testing.allocator.free(main);
-    std.mem.writeInt(u32, main[slot..][0..4], catalog.main_base + 8, .little);
-    main[8] = 0x42;
+    // The acquisition message is the third pointer in each retail table.
     const room = region.RoomRecord{ .record_off = 0, .section = 0, .entity_off = null, .entity_count = 0 };
-    const record = try ref.englishRecord(&.{}, room, main);
-    try std.testing.expectEqual(0x42, record.bytes[record.start]);
+    const ps1 = @import("ps1_release.zig");
+    for ([_]ps1.Id{ .north_america_1_1, .europe, .north_america_1_0 }, [_]u32{ 0x80171C1C, 0x80171C50, 0x80176190 }) |id, va| {
+        const slot = va - catalog.main_base;
+        const main = try std.testing.allocator.alloc(u8, slot + 4);
+        defer std.testing.allocator.free(main);
+        @memset(main, 0);
+        std.mem.writeInt(u32, main[slot..][0..4], catalog.main_base + 8, .little);
+        main[8] = 0x42;
+        const record = try ref.englishRecord(&.{}, room, main, try ps1.MainLayout.forRelease(id));
+        try std.testing.expectEqual(0x42, record.bytes[record.start]);
+    }
     row.operands = &.{ 1, 255 };
     try std.testing.expectError(error.InvalidText, Reference.fromRow(row));
     var cursor: usize = 0;

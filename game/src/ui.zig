@@ -6,6 +6,7 @@ const WindowAppearance = @import("field").game_state.event_runtime.WindowAppeara
 /// Borrows the content font and the renderer's atlas for one frame.
 pub const Context = struct {
     source: ?struct { font: *const ui_font.Font, atlas: rl.Texture2D } = null,
+    language_atlas: ?rl.Texture2D = null,
     utf8_font: ?rl.Font = null,
     appearance: WindowAppearance = .{},
 
@@ -14,7 +15,27 @@ pub const Context = struct {
         return false;
     }
 
+    pub fn label(self: *const Context, domain: ui_font.Domain, key: []const u8, fallback: []const u8) []const u8 {
+        const source = self.source orelse return fallback;
+        return source.font.label(domain, key, fallback);
+    }
+
+    pub fn memberName(self: *const Context, member: anytype) []const u8 {
+        if (std.mem.eql(u8, member.id, "hero")) return member.name;
+        return self.label(.character, member.id, member.name);
+    }
+
     pub fn text(self: *const Context, bytes: []const u8, x: i32, y: i32, size: i32, color: rl.Color) void {
+        if (self.source) |source| {
+            if (self.language_atlas != null and source.font.field_glyphs.len != 0 and hasNonAscii(bytes)) {
+                if (std.unicode.Utf8View.init(bytes)) |view| {
+                    var chars = view.iterator();
+                    while (chars.nextCodepointSlice()) |ch| {
+                        if (ch[0] != '\n' and source.font.fieldGlyph(ch) == null) break;
+                    } else return drawSourceText(source.font, source.atlas, self.language_atlas, bytes, x, y, size, color);
+                } else |_| {}
+            }
+        }
         const use_utf8 = self.utf8_font != null and (self.source == null or self.source.?.font.isUtf8() or hasNonAscii(bytes));
         if (use_utf8) {
             var buffer: [4097]u8 = undefined;
@@ -25,7 +46,7 @@ pub const Context = struct {
             return;
         }
         if (self.source) |source| {
-            if (!source.font.isUtf8()) return drawSourceText(source.font, source.atlas, bytes, x, y, size, color);
+            if (!source.font.isUtf8()) return drawSourceText(source.font, source.atlas, self.language_atlas, bytes, x, y, size, color);
         }
         var buffer: [4097]u8 = undefined;
         const length = @min(bytes.len, buffer.len - 1);
@@ -43,7 +64,7 @@ pub const Context = struct {
     }
 
     pub fn numberText(self: *const Context, comptime format: []const u8, values: anytype, x: i32, y: i32, size: i32, color: rl.Color) void {
-        var buffer: [256]u8 = undefined;
+        var buffer: [8192]u8 = undefined;
         self.text(std.fmt.bufPrint(&buffer, format, values) catch return, x, y, size, color);
     }
 
@@ -116,26 +137,28 @@ pub fn framedRect(x: i32, y: i32, w: i32, h: i32, fill: rl.Color, border: rl.Col
     rl.drawRectangleLines(x, y, w, h, border);
 }
 
-fn drawSourceText(font: *const ui_font.Font, atlas: rl.Texture2D, bytes: []const u8, x: i32, y: i32, size: i32, color: rl.Color) void {
+fn drawSourceText(font: *const ui_font.Font, atlas: rl.Texture2D, language_atlas: ?rl.Texture2D, bytes: []const u8, x: i32, y: i32, size: i32, color: rl.Color) void {
     const scale = @as(f32, @floatFromInt(size)) / 12.0;
     const start = @as(f32, @floatFromInt(x));
     var cursor = start;
     var line_y = @as(f32, @floatFromInt(y));
-    for (bytes) |byte| {
-        if (byte == '\n') {
+    var chars = (std.unicode.Utf8View.init(bytes) catch return).iterator();
+    while (chars.nextCodepointSlice()) |ch| {
+        if (ch[0] == '\n') {
             cursor = start;
             line_y += @as(f32, @floatFromInt(size));
             continue;
         }
-        const glyph = font.glyph(byte) orelse {
-            var fallback = [2]u8{ byte, 0 };
-            const slice = fallback[0..1 :0];
+        const glyph = font.fieldGlyph(ch) orelse {
+            var fallback: [5]u8 = @splat(0);
+            @memcpy(fallback[0..ch.len], ch);
+            const slice = fallback[0..ch.len :0];
             rl.drawText(slice, @intFromFloat(cursor), @intFromFloat(line_y), size, color);
             cursor += @floatFromInt(rl.measureText(slice, size));
             continue;
         };
         if (glyph.rect) |rect| {
-            rl.drawTexturePro(atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = @floatFromInt(rect.w), .height = @floatFromInt(rect.h) }, .{ .x = cursor, .y = line_y, .width = @as(f32, @floatFromInt(rect.w)) * scale, .height = @as(f32, @floatFromInt(rect.h)) * scale }, .{ .x = 0, .y = 0 }, 0, color);
+            rl.drawTexturePro(if (glyph.field_font) language_atlas orelse return else atlas, .{ .x = @floatFromInt(rect.x), .y = @floatFromInt(rect.y), .width = @floatFromInt(rect.w), .height = @floatFromInt(rect.h) }, .{ .x = cursor, .y = line_y, .width = @as(f32, @floatFromInt(rect.w)) * scale, .height = @as(f32, @floatFromInt(rect.h)) * scale }, .{ .x = 0, .y = 0 }, 0, color);
         }
         cursor += @as(f32, @floatFromInt(glyph.advance)) * scale;
     }

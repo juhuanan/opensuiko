@@ -61,10 +61,25 @@ pub fn revealedCount(page_len: usize, elapsed: u32, pace: u8) usize {
 pub const Token = struct { kind: enum { glyph, newline, page, pace, countdown, player_name, castle_name, recruits_needed, levels_needed, timing }, text: ?[]const u8 = null, value: ?u8 = null };
 pub const Text = struct { id: []const u8, tokens: []const Token };
 
-/// Optional language pack bound to the exact field program packet.
-pub const Localization = struct {
+pub const Domain = enum { menu, item, rune, character, duel, war };
+pub const Label = struct {
+    domain: Domain,
+    key: []const u8,
+    text: []const u8,
+
+    pub fn order(_: void, a: Label, b: Label) bool {
+        if (a.domain != b.domain) return @backingInt(a.domain) < @backingInt(b.domain);
+        return std.mem.lessThan(u8, a.key, b.key);
+    }
+};
+
+/// Optional field font used by dialogue presentation.
+pub const LanguageAtlas = struct {
+    font: []const Localization.Glyph,
+    authored: bool,
+
     pub const width = 32 * 12;
-    pub fn pixels(self: Localization, a: std.mem.Allocator) ![][4]u8 {
+    pub fn pixels(self: LanguageAtlas, a: std.mem.Allocator) ![][4]u8 {
         const height = ((self.font.len + 31) / 32) * 12;
         const out = try a.alloc([4]u8, width * height);
         @memset(out, .{ 0, 0, 0, 0 });
@@ -76,12 +91,33 @@ pub const Localization = struct {
         };
         return out;
     }
+};
+
+pub const Translation = struct {
+    pub const Entry = struct { id: []const u8, runs: []const []const u8 };
+    pub const Room = struct { id: []const u8, texts: []const Entry };
+    pub const path = "field/localization.zon";
+    schema: []const u8,
+    field_sha256: []const u8,
+    font: []const Localization.Glyph = &.{},
+    source: ?struct { release: []const u8, main_sha256: []const u8, boot_sha256: []const u8, charmap_sha256: ?[]const u8 = null } = null,
+    labels: []const Label = &.{},
+    rooms: []const Room = &.{},
+};
+
+/// Disc-derived language pack bound to the exact field program packet.
+pub const Localization = struct {
+    pub const width = LanguageAtlas.width;
+    pub fn pixels(self: Localization, a: std.mem.Allocator) ![][4]u8 {
+        return (LanguageAtlas{ .font = self.font, .authored = false }).pixels(a);
+    }
 
     pub const path = "field/japanese-dialogue.zon";
     pub const Glyph = struct { character: []const u8, ink: [12]u16, shadow: [12]u16 };
     pub const Origin = struct { file: enum { overlay, main }, offset: usize };
     pub const Entry = struct { id: []const u8, tokens: []const Token, origins: []const Origin };
     pub const Room = struct { id: []const u8, file: []const u8, lba: u64, sha256: []const u8, texts: []const Entry };
+    labels: []const Label = &.{},
     schema: []const u8,
     field_sha256: []const u8,
     boot_sha256: []const u8,

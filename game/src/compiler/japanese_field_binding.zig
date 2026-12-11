@@ -13,7 +13,9 @@ const jp = @import("japanese_text.zig");
 const dialogue = @import("japanese_dialogue.zig");
 const Locale = events.Localization;
 const Text = Locale.Entry;
-const Reading = struct { tokens: []const jp.DialogueToken, origins: []const Locale.Origin };
+const Index = @import("japanese_field_index.zig").Index;
+const Op = @import("japanese_field_index.zig").Op;
+const Reading = struct { op: Op = .line, count: u8 = 0, tokens: []const jp.DialogueToken, origins: []const Locale.Origin };
 const Name = struct { bytes: []const u8, offset: usize };
 fn bootUpload(boot: catalog.ExeImage, instruction: u32) !usize {
     const at = try catalog.toOffset(catalog.slus_base, instruction, boot.body.len);
@@ -54,7 +56,11 @@ fn glyphs(a: Allocator, file: []const u8, font_file_offset: usize) ![]const Loca
     return out.toOwnedSlice(a);
 }
 
-fn localized(a: Allocator, source: []const jp.DialogueToken) ![]const Token {
+pub fn sourceFont(a: Allocator, boot: catalog.ExeImage) ![]const Locale.Glyph {
+    return glyphs(a, boot.file, try bootUpload(boot, 0x8001140c));
+}
+
+pub fn localized(a: Allocator, source: []const jp.DialogueToken) ![]const Token {
     var out: std.ArrayList(Token) = .empty;
     for (source) |unit| switch (unit) {
         .text => |bytes| {
@@ -105,7 +111,7 @@ fn choice(a: Allocator, en: []const u8, ja: []const u8, main: []const u8, er: re
             4, 0x1c => {
                 if (n == lines.len or pair.english.operands[0] != initial.english.operands[0] or pair.japanese.operands[0] != initial.japanese.operands[0]) return null;
                 const ref = messages.Reference.fromRow(pair.english) catch return null;
-                const raw = ref.englishRecord(en, er, main) catch return null;
+                const raw = ref.englishRecord(en, er, main, .reference) catch return null;
                 lines[n] = english.decodeTextTokens(a, raw.bytes, raw.start) catch |err| switch (err) {
                     error.OutOfMemory => return err,
                     else => return null,
@@ -117,7 +123,7 @@ fn choice(a: Allocator, en: []const u8, ja: []const u8, main: []const u8, er: re
             },
             0x0b, 0x12, 0x17 => if (!std.mem.eql(u8, pair.english.operands, pair.japanese.operands)) return null,
             5 => {
-                if (!std.mem.eql(u8, pair.english.operands, pair.japanese.operands)) return null;
+                if (!dialogue.sameChoice(pair.english.operands, pair.japanese.operands)) return null;
                 const total = pair.english.operands[1];
                 const policy: english.MenuPolicy = if (total != count and
                     try messages.menuEndsInSave(a, en, pair.english) and try messages.menuEndsInSave(a, ja, pair.japanese)) .inn else .ordinary;
@@ -127,26 +133,9 @@ fn choice(a: Allocator, en: []const u8, ja: []const u8, main: []const u8, er: re
                     else => return null,
                 };
                 if (!english.equalTokens(merged, expected)) return null;
-                var rows: std.ArrayList([]const jp.DialogueToken) = .empty;
-                for (translations[0..n]) |line| {
-                    var current: std.ArrayList(jp.DialogueToken) = .empty;
-                    for (line) |token| {
-                        if (token == .page) continue;
-                        if (token == .newline) {
-                            if (n == 1 and current.items.len != 0) {
-                                try rows.append(a, try current.toOwnedSlice(a));
-                            }
-                        } else try current.append(a, token);
-                    }
-                    if (current.items.len > 0) try rows.append(a, current.items);
-                }
-                if (rows.items.len != total) return null;
-                var out: std.ArrayList(jp.DialogueToken) = .empty;
-                for (rows.items[0..count], 0..) |row, i| {
-                    if (i != 0) try out.append(a, .newline);
-                    try out.appendSlice(a, row);
-                }
-                return .{ .tokens = try out.toOwnedSlice(a), .origins = try a.dupe(Locale.Origin, origins[0..n]) };
+                const choices = try choiceRows(a, translations[0..n]);
+                if (choices.len != total) return null;
+                return .{ .op = .choice, .count = @intCast(count), .tokens = try joinRows(a, choices[0..count]), .origins = try a.dupe(Locale.Origin, origins[0..n]) };
             },
             else => return null,
         }
@@ -166,21 +155,30 @@ fn choice(a: Allocator, en: []const u8, ja: []const u8, main: []const u8, er: re
     return null;
 }
 
-fn sameActor(a: region.Entity, b: region.Entity) bool {
-    return a.id == b.id and a.x_half == b.x_half and a.y_half == b.y_half and a.flags == b.flags;
+pub fn choiceRows(a: Allocator, translations: []const []const jp.DialogueToken) ![][]const jp.DialogueToken {
+    var rows: std.ArrayList([]const jp.DialogueToken) = .empty;
+    for (translations) |line| {
+        var current: std.ArrayList(jp.DialogueToken) = .empty;
+        for (line) |token| {
+            if (token == .page) continue;
+            if (token == .newline) {
+                if (translations.len == 1 and current.items.len != 0) {
+                    try rows.append(a, try current.toOwnedSlice(a));
+                }
+            } else try current.append(a, token);
+        }
+        if (current.items.len > 0) try rows.append(a, current.items);
+    }
+    return rows.toOwnedSlice(a);
 }
 
-fn counterpart(index: usize, ee: []const region.Entity, je: []const region.Entity) ?region.Entity {
-    const actor = ee[index];
-    if (index < je.len and sameActor(actor, je[index])) return je[index];
-    for (ee, 0..) |other, i| if (index != i and sameActor(actor, other)) return null;
-    var found: ?region.Entity = null;
-    for (je) |other| {
-        if (!sameActor(actor, other)) continue;
-        if (found != null) return null;
-        found = other;
+pub fn joinRows(a: Allocator, rows: []const []const jp.DialogueToken) ![]const jp.DialogueToken {
+    var out: std.ArrayList(jp.DialogueToken) = .empty;
+    for (rows, 0..) |row, i| {
+        if (i != 0) try out.append(a, .newline);
+        try out.appendSlice(a, row);
     }
-    return found;
+    return out.toOwnedSlice(a);
 }
 
 const CampaignToken = @import("field_ast.zig").Token;
@@ -207,14 +205,14 @@ fn chestTexts(a: Allocator, en: []const u8, ja: []const u8, actor: region.Entity
         try units.appendSlice(a, suffix.tokens);
         try result.append(a, .{
             .expected = try field_compiler.acquisitionTokens(a, main, reward.item),
-            .reading = .{ .tokens = units.items, .origins = try a.dupe(Locale.Origin, &.{ .{ .file = .main, .offset = offset }, .{ .file = .main, .offset = suffix.offset } }) },
+            .reading = .{ .op = .item, .tokens = units.items, .origins = try a.dupe(Locale.Origin, &.{ .{ .file = .main, .offset = offset }, .{ .file = .main, .offset = suffix.offset } }) },
         });
         // Journey reports the failure and returns to the field. Use only the
         // source notice before the original discard question.
         if (common[0].tokens.len != 3 or common[0].tokens[0] != .text or common[0].tokens[1] != .newline) return error.InvalidCommonDialogue;
         try result.append(a, .{
             .expected = try english.speakerTokens(a, "Carrying too many items."),
-            .reading = .{ .tokens = common[0].tokens[0..1], .origins = try a.dupe(Locale.Origin, &.{.{ .file = .main, .offset = common[0].offset }}) },
+            .reading = .{ .op = .carrying, .tokens = common[0].tokens[0..1], .origins = try a.dupe(Locale.Origin, &.{.{ .file = .main, .offset = common[0].offset }}) },
         });
     } else if (field_compiler.discoveredMoneyChest(en, actor)) |reward| {
         const japanese = field_compiler.discoveredMoneyChest(ja, other) orelse return &.{};
@@ -224,7 +222,7 @@ fn chestTexts(a: Allocator, en: []const u8, ja: []const u8, actor: region.Entity
         try units.appendSlice(a, common[4].tokens);
         try result.append(a, .{
             .expected = try reward.englishTokens(a),
-            .reading = .{ .tokens = units.items, .origins = try a.dupe(Locale.Origin, &.{ .{ .file = .overlay, .offset = other.stream_offsets[2].? }, .{ .file = .main, .offset = common[4].offset } }) },
+            .reading = .{ .op = .money, .tokens = units.items, .origins = try a.dupe(Locale.Origin, &.{ .{ .file = .overlay, .offset = other.stream_offsets[2].? }, .{ .file = .main, .offset = common[4].offset } }) },
         });
     }
     return result.items;
@@ -236,7 +234,7 @@ fn remember(m: *Match, reading: Reading) void {
     } else m.source = reading;
 }
 
-fn matchRoom(a: Allocator, scratch: Allocator, room: Room, en: []const u8, ja: []const u8, main: []const u8, exe: ps1.Executables, packet: dialogue.Packet, overlay: dialogue.Overlay) ![]const Text {
+fn matchRoom(a: Allocator, scratch: Allocator, room: Room, en: []const u8, ja: []const u8, main: []const u8, exe: ps1.Executables, packet: dialogue.Packet, overlay: dialogue.Overlay, locations: *std.ArrayList(Index.Entry)) ![]const Text {
     const bodies = room.dialogue.?.texts;
     const number = room.population.source.room;
     const er = (try region.roomRecord(en, number)) orelse return &.{};
@@ -251,7 +249,7 @@ fn matchRoom(a: Allocator, scratch: Allocator, room: Room, en: []const u8, ja: [
         source: {
             if (program.entity >= ee.len) break :source;
             const actor = ee[program.entity];
-            const other = counterpart(program.entity, ee, je) orelse break :source;
+            const other = region.counterpart(program.entity, ee, je) orelse break :source;
             const rewards = try chestTexts(scratch, en, ja, actor, other, main, exe, packet);
             for (rewards) |reward| for (program.commands, 0..) |cmd, ci| {
                 if (cmd.kind != .text) continue;
@@ -268,7 +266,7 @@ fn matchRoom(a: Allocator, scratch: Allocator, room: Room, en: []const u8, ja: [
             for (pairs) |pair| {
                 const tr = translation(packet, overlay, number, pair.japanese) orelse continue;
                 const ref = messages.Reference.fromRow(pair.english) catch continue;
-                const raw = ref.englishRecord(en, er, main) catch continue;
+                const raw = ref.englishRecord(en, er, main, .reference) catch continue;
                 const original = english.decodeTextTokens(scratch, raw.bytes, raw.start) catch |err| switch (err) {
                     error.OutOfMemory => return err,
                     else => continue,
@@ -300,8 +298,9 @@ fn matchRoom(a: Allocator, scratch: Allocator, room: Room, en: []const u8, ja: [
         }
     }
     var out: std.ArrayList(Text) = .empty;
-    for (matches, bodies) |m, body| if (!m.conflict) {
+    for (matches, bodies, 0..) |m, body, index| if (!m.conflict) {
         const src = m.source orelse continue;
+        try locations.append(a, try Index.entry(a, index, src.op, src.count, src.origins));
         try out.append(a, .{ .id = body.id, .tokens = try localized(a, src.tokens), .origins = try a.dupe(Locale.Origin, src.origins) });
     };
     return out.toOwnedSlice(a);
@@ -309,7 +308,7 @@ fn matchRoom(a: Allocator, scratch: Allocator, room: Room, en: []const u8, ja: [
 
 // MAIN 0x80145C68 looks up party IDs through the order table, then
 // reads compact names below ID 120 and halfword names for the remaining IDs.
-fn speakerNames(a: Allocator, body: []const u8) ![256]?Name {
+pub fn speakerNames(a: Allocator, body: []const u8) ![256]?Name {
     const mips = @import("war_source.zig");
     const ids = try catalog.toOffset(catalog.main_base, try mips.address(body, try catalog.toOffset(catalog.main_base, 0x80145c88, body.len)), body.len);
     const table = try catalog.toOffset(catalog.main_base, try mips.address(body, try catalog.toOffset(catalog.main_base, 0x80145cd0, body.len)), body.len);
@@ -324,7 +323,7 @@ fn speakerNames(a: Allocator, body: []const u8) ![256]?Name {
     return names;
 }
 
-fn addSpeakers(a: Allocator, out: *std.ArrayList(Text), room: Room, names: *const [256]?Name) !void {
+fn addSpeakers(a: Allocator, out: *std.ArrayList(Text), room: Room, names: *const [256]?Name, locations: *std.ArrayList(Index.Entry)) !void {
     const d = room.dialogue.?;
     for (d.texts, 0..) |txt, index| {
         var name: ?Name = null;
@@ -353,11 +352,12 @@ fn addSpeakers(a: Allocator, out: *std.ArrayList(Text), room: Room, names: *cons
         if (!seen or name == null) continue;
         var units: [2]jp.DialogueToken = .{ .{ .text = name.?.bytes }, .newline };
         const trailing = txt.tokens.len > 0 and txt.tokens[txt.tokens.len - 1].kind == .newline;
+        try locations.append(a, try Index.entry(a, index, .speaker, @intFromBool(trailing), &.{.{ .file = .main, .offset = name.?.offset }}));
         try out.append(a, .{ .id = txt.id, .tokens = try localized(a, units[0..if (trailing) @as(usize, 2) else 1]), .origins = try a.dupe(Locale.Origin, &.{.{ .file = .main, .offset = name.?.offset }}) });
     }
 }
 
-pub fn compile(ctx: disc.Context, na_path: []const u8, source: events.BattleRooms.Packet, source_bytes: []const u8) !Locale {
+pub fn compile(ctx: disc.Context, na_path: []const u8, source: events.BattleRooms.Packet, source_bytes: []const u8, index_out: ?[]const u8) !Locale {
     try source.validateSchemas();
     const a = ctx.allocator;
     var japan = try disc.resolve(ctx, null);
@@ -373,6 +373,7 @@ pub fn compile(ctx: disc.Context, na_path: []const u8, source: events.BattleRoom
     if (exe.profile.id != .japan_1_1 or enexe.profile.id != .north_america_1_1) return error.UnsupportedDialogueRelease;
     const packet = try dialogue.compile(ctx.io, a, &japan, jc);
     var rooms: std.ArrayList(Locale.Room) = .empty;
+    var indexed: std.ArrayList(Index.Room) = .empty;
     const names = try speakerNames(a, exe.main.body);
     var count: usize = 0;
     for (packet.overlays) |overlay| {
@@ -382,18 +383,20 @@ pub fn compile(ctx: disc.Context, na_path: []const u8, source: events.BattleRoom
         const en = try na.extract(ctx.io, area.allocator(), e.lba, e.size);
         const ja = try japan.extract(ctx.io, area.allocator(), overlay.lba, overlay.size);
         const digest = catalog.sha256Hex(en);
-        for (source.rooms) |room| {
+        for (source.rooms, 0..) |room, room_index| {
             const area_source = room.population.source;
             if (!std.mem.eql(u8, area_source.file, overlay.path) or room.dialogue == null or room.dialogue.?.texts.len == 0) continue;
             if (!std.mem.eql(u8, area_source.sha256, &digest)) return error.FieldSourceMismatch;
             var scratch = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer scratch.deinit();
-            const texts = try matchRoom(a, scratch.allocator(), room, en, ja, enexe.main.body, exe, packet, overlay);
+            var locations: std.ArrayList(Index.Entry) = .empty;
+            const texts = try matchRoom(a, scratch.allocator(), room, en, ja, enexe.main.body, exe, packet, overlay, &locations);
             var rows: std.ArrayList(Text) = .empty;
             try rows.appendSlice(a, texts);
-            try addSpeakers(a, &rows, room, &names);
+            try addSpeakers(a, &rows, room, &names, &locations);
             if (rows.items.len == 0) continue;
             count += rows.items.len;
+            try indexed.append(a, .{ .room = @intCast(room_index), .overlay_sha256 = overlay.sha256, .texts = locations.items });
             try rooms.append(a, .{ .id = room.room, .file = overlay.path, .lba = overlay.lba, .sha256 = overlay.sha256, .texts = try rows.toOwnedSlice(a) });
         }
     }
@@ -403,6 +406,14 @@ pub fn compile(ctx: disc.Context, na_path: []const u8, source: events.BattleRoom
         if (room.dialogue) |data| total += data.texts.len;
     }
     std.log.info("{d}/{d} field texts localized in {d} campaign rooms", .{ count, total, rooms.items.len });
+    if (index_out) |path| {
+        const index = Index{ .schema = "suikoden-japanese-field-bindings/1", .field_sha256 = try a.dupe(u8, &catalog.sha256Hex(source_bytes)), .rooms = indexed.items };
+        _ = try @import("cli_paths.zig").writeFileIfChanged(ctx.io, path, try @import("zon_fmt.zig").stringifyDenseAlloc(a, index));
+    }
+    return assemble(a, exe, source_bytes, rooms.items);
+}
+
+pub fn assemble(a: Allocator, exe: ps1.Executables, source_bytes: []const u8, rooms: []const Locale.Room) !Locale {
     const font_file_offset = try bootUpload(exe.boot, 0x8001140c);
     const palette = try bootUpload(exe.boot, 0x80011528);
     for (0..8) |row| {
@@ -411,7 +422,7 @@ pub fn compile(ctx: disc.Context, na_path: []const u8, source: events.BattleRoom
             if (try catalog.readU16(exe.boot.file, colors + 2 * index) != value) return error.UnexpectedJapaneseFontPalette;
         }
     }
-    var result = Locale{ .schema = "suikoden-field-localization/1", .field_sha256 = try a.dupe(u8, &catalog.sha256Hex(source_bytes)), .main_sha256 = exe.profile.main_sha256, .main_lba = exe.main.lba, .boot_lba = exe.boot.lba, .font_file_offset = font_file_offset, .boot_sha256 = exe.profile.boot_sha256, .timing = undefined, .rooms = rooms.items, .font = try glyphs(a, exe.boot.file, font_file_offset) };
+    var result = Locale{ .schema = "suikoden-field-localization/1", .field_sha256 = try a.dupe(u8, &catalog.sha256Hex(source_bytes)), .main_sha256 = exe.profile.main_sha256, .main_lba = exe.main.lba, .boot_lba = exe.boot.lba, .font_file_offset = font_file_offset, .boot_sha256 = exe.profile.boot_sha256, .timing = undefined, .labels = try @import("item_translation.zig").labels(a, exe, null), .rooms = rooms, .font = try glyphs(a, exe.boot.file, font_file_offset) };
     const at = try catalog.toOffset(catalog.main_base, 0x80173124, exe.main.body.len);
     for (&result.timing, 0..) |*timing, i| timing.* = .{
         .pressed_pace = exe.main.body[at + 4 * i],

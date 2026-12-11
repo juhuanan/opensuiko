@@ -10,12 +10,23 @@ const zon_fmt = @import("zon_fmt.zig");
 const zon_load = @import("zon_load");
 
 pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []const u8) !void {
-    if (args.len == 4 and std.mem.eql(u8, args[0], "--bind-japanese-dialogue")) {
+    const include_field = args.len == 5 and std.mem.eql(u8, args[0], "--export-translation");
+    if (include_field or ((args.len == 3 or args.len == 4) and std.mem.eql(u8, args[0], "--export-item-translation"))) {
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, args[1], arena, .limited(field_events.BattleRooms.max_bytes));
+        const packet = try zon_load.parseWire(field_events.BattleRooms.Packet, arena, bytes, .{});
+        defer packet.deinit();
+        try packet.value.validateSchemas();
+        return @import("item_translation.zig").write(.{ .io = init.io, .allocator = arena, .environ = init.environ_map }, bytes, packet.value, if (include_field) args[4] else null, args[2], if (args.len >= 4) args[3] else null);
+    }
+    if ((args.len == 4 or args.len == 5) and (std.mem.eql(u8, args[0], "--bind-japanese-dialogue") or std.mem.eql(u8, args[0], "--japanese-field-index"))) {
         const ctx: disc.Context = .{ .io = init.io, .allocator = arena, .environ = init.environ_map };
         const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, args[2], arena, .limited(field_events.BattleRooms.max_bytes));
         const source = try zon_load.parseWire(field_events.BattleRooms.Packet, arena, bytes, .{});
         defer source.deinit();
-        const pack = try @import("japanese_field_binding.zig").compile(ctx, args[1], source.value, bytes);
+        const pack = if (std.mem.eql(u8, args[0], "--japanese-field-index")) indexed: {
+            if (args.len != 4) return error.InvalidArguments;
+            break :indexed try @import("japanese_field_index.zig").compile(ctx, args[1], source.value, bytes);
+        } else try @import("japanese_field_binding.zig").compile(ctx, args[1], source.value, bytes, if (args.len == 5) args[4] else null);
         _ = try cli_paths.writeFileIfChanged(init.io, args[3], try zon_fmt.stringifyCompactAlloc(arena, pack));
         return;
     }

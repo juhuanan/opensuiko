@@ -2,7 +2,6 @@
 const std = @import("std");
 const catalog_reader = @import("../catalog.zig");
 const collision = @import("../field_collision.zig");
-const items = @import("../items.zig");
 const region = @import("../region.zig");
 const world_points = @import("../world_points.zig");
 const ps1 = @import("../ps1_release.zig");
@@ -273,7 +272,7 @@ pub fn prefixedCrossExit(data: []const u8, main_body: []const u8, entity: region
     }
     if (std.mem.startsWith(u8, raw, &.{ 0x41, 6 }) and reviewedWarpRequest(main_body, 6)) raw = raw[2..];
     if (std.mem.startsWith(u8, raw, &.{ 0x41, 0x18, 0x42, 0x14 }) and
-        (catalog_reader.vhalf(main_body, items.main_base, 0x80171C2C + 2 * 0x18) catch return null) == 0x00A0) raw = raw[2..];
+        (common_mod.mainHalf(main_body, 0x80171C2C + 2 * 0x18) catch return null) == 0x00A0) raw = raw[2..];
     if (std.mem.startsWith(u8, raw, &.{ 0x42, 0x14 })) raw = raw[2..] else if (flag != null) return null;
     if (raw.len < 7 or !std.mem.startsWith(u8, raw, &.{ 3, 0xFC }) or raw[6] != 0xFD) return null;
     return .{ .warp = .{ .point = raw[2], .room = raw[3], .x = raw[4], .y = raw[5] }, .flag = flag };
@@ -800,7 +799,7 @@ pub fn resolveCastleTier(io: std.Io, allocator: std.mem.Allocator, image: anytyp
 
 // The return handler calls the mode service with argument 21, then writes
 // region, point, facing and coordinates into the shared game state.
-fn warReturnOperands(data: []const u8) ?[6]u8 {
+fn warReturnOperands(data: []const u8, state_slot: u32) ?[6]u8 {
     const call = [_]u8{ 0x09, 0xF8, 0x40, 0, 0x15, 0, 0x04, 0x34 };
     const at = std.mem.indexOf(u8, data, &call) orelse return null;
     if (at % 4 != 0 or std.mem.indexOf(u8, data[at + call.len ..], &call) != null) return null;
@@ -828,7 +827,9 @@ fn warReturnOperands(data: []const u8) ?[6]u8 {
             0x0D, 0x0F, 0x23 => {
                 if (reg == 0) return null;
                 const value = literals[base];
-                state_pointer[reg] = op == 0x23 and value == 0x80180000 and (imm == 0xDB24 or imm == 0x1B18);
+                const displacement: i16 = @bitCast(imm);
+                state_pointer[reg] = op == 0x23 and value != null and
+                    value.? +% @as(u32, @bitCast(@as(i32, displacement))) == state_slot;
                 literals[reg] = switch (op) {
                     0x0D => (value orelse return null) | imm,
                     0x0F => @as(u32, imm) << 16,
@@ -872,7 +873,7 @@ pub fn resolveWarReturn(io: std.Io, allocator: std.mem.Allocator, image: anytype
     } else return null;
     const data = try image.extract(io, allocator, source.lba, source.size);
     defer allocator.free(data);
-    const args = warReturnOperands(data) orelse return null;
+    const args = warReturnOperands(data, common_mod.main_layout.war_return_state_slot) orelse return null;
     return resolveGraphPointExit(io, allocator, image, directories, rooms, pc, &args);
 }
 

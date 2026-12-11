@@ -83,6 +83,19 @@ pub const entries = [_]Entry{
     .{ .key = "warren", .id = 37 },
 };
 
+/// The party and battle catalogues retain different spellings for three IDs.
+pub fn partyKey(id: u8) ?[]const u8 {
+    switch (id) {
+        32 => return "tai_ho",
+        38 => return "yam_koo",
+        65 => return "fu_su_lu",
+        else => for (entries) |entry| {
+            if (entry.id == id) return entry.key;
+        },
+    }
+    return null;
+}
+
 pub fn idOf(key: []const u8) ?u8 {
     for (entries) |entry| if (std.mem.eql(u8, entry.key, key)) return entry.id;
     return null;

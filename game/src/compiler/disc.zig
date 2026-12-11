@@ -131,6 +131,12 @@ pub const Image = struct {
     geometry: Geometry,
     size: u64,
 
+    allow_patched: bool = false,
+    // Patched executables retain their observed hashes for provenance consumers.
+    observed_boot: [64]u8 = undefined,
+    observed_main: [64]u8 = undefined,
+    observed_profile: ?@import("ps1_release.zig").Profile = null,
+
     pub fn close(self: *Image, io: std.Io) void {
         self.file.close(io);
     }
@@ -282,7 +288,7 @@ fn validateOpened(ctx: Context, path: []const u8, file: std.Io.File) !Image {
         break :blk head_buffer[0..read];
     };
     const geometry = try geometryFrom(extensionOf(path), size, head);
-    return .{ .path = try ctx.allocator.dupe(u8, path), .file = file, .geometry = geometry, .size = size };
+    return .{ .path = try ctx.allocator.dupe(u8, path), .file = file, .geometry = geometry, .size = size, .allow_patched = std.mem.eql(u8, ctx.environ.get("SUIKODEN_ALLOW_PATCHED_DISC") orelse "", "1") };
 }
 
 /// Resolve the disc image. An explicit argument or environment override

@@ -12,6 +12,7 @@ test "Japanese field package opens a resident conversation and draws a source gl
     var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
     defer harness.deinit();
     const language = harness.bundle.field_locale orelse return error.SkipZigTest;
+    if (language.authored) return error.SkipZigTest;
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try harness.newState(&members);
     const rooms = state.room_battles.?;
@@ -84,10 +85,47 @@ test "Japanese field substitutions and speed selectors preserve UTF-8 reveal and
     try std.testing.expect(state.done);
 }
 
+test "every untranslated field entry plays and draws with the base font in a Japanese package" {
+    const playback = @import("field_dialogue");
+    const presentation = journey.field_dialogue_view.presentation;
+    const a = std.testing.allocator;
+    var harness = try CanonicalHarness.load(a, std.testing.io);
+    defer harness.deinit();
+    const language = harness.bundle.field_locale orelse return error.SkipZigTest;
+    if (language.authored) return error.SkipZigTest;
+    const draw = try a.create(presentation.List);
+    defer a.destroy(draw);
+    draw.* = .{};
+    var localized: usize = 0;
+    var fallback: usize = 0;
+    for (harness.bundle.room_battles.?.bindings) |binding| {
+        for (binding.dialogue.texts, 0..) |entry, index| {
+            if (binding.localized_texts.len != 0 and binding.localized_texts[index]) {
+                localized += 1;
+                continue;
+            }
+            errdefer std.debug.print("English fallback failed in {s} at {s}\n", .{ binding.room, entry.id });
+            var reader = playback.TextState.start(entry, 0);
+            while (!reader.done) {
+                reader.acknowledge();
+                try reader.tickField(entry, .{ .player = "Tir", .castle = "Toran" });
+                if (reader.page_wait or reader.done) {
+                    draw.length = 0;
+                    try presentation.glyphs(draw, harness.bundle.ui.?, reader.visible(), 0, 0, null);
+                }
+            }
+            fallback += 1;
+        }
+    }
+    try std.testing.expect(localized != 0);
+    std.debug.print("Japanese package played and drew {d} English fallback entries alongside {d} localized entries\n", .{ fallback, localized });
+}
+
 test "Japanese field audience choices advance the opening story" {
     var harness = try CanonicalHarness.load(std.testing.allocator, std.testing.io);
     defer harness.deinit();
-    if (harness.bundle.field_locale == null) return error.SkipZigTest;
+    const language = harness.bundle.field_locale orelse return error.SkipZigTest;
+    if (language.authored) return error.SkipZigTest;
     var members: [battle.Party.roster_capacity]battle.Member = undefined;
     var state = try harness.newState(&members);
     try walkTo(std.testing.allocator, &state, null, 464, 632, &.{});

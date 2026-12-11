@@ -442,7 +442,8 @@ pub const Bundle = struct {
         const room_battles = if (event_file) |file| rooms: {
             defer backing.free(file.bytes);
             const rooms = BattleRooms.openWithScratch(content_allocator, backing, file.bytes, package.value) catch |err| return diagnostic.record(file.path, err);
-            field_locale = localization.load(content_allocator, backing, io, directory, file.bytes, rooms, &ui) catch |err| return diagnostic.record(localization.Locale.path, err);
+            var locale_path: []const u8 = undefined;
+            field_locale = localization.load(content_allocator, backing, io, directory, file.bytes, rooms, &ui, &locale_path) catch |err| return diagnostic.record(locale_path, err);
             try validateRoomBattleBindings(backing, content_allocator, io, directory, file.path, rooms, package.value, data.value, combat.value, shared_items.value, ui, ui_path, diagnostic, format);
             break :rooms rooms;
         } else null;

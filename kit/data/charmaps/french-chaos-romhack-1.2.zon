@@ -1,0 +1,13 @@
+.{
+    .schema = "suikoden-ps1-charmap/1",
+    .main_sha256 = "4773cc96ab22e3422618df4ff8529c0b94c79800bf118ccb18498b34bad1dfdf",
+    .boot_sha256 = "3de00f6c191af74fd346d23f4c27c3c465bdc4de163667eca3068f8b34471851",
+    // MAIN.IPS translates the item records. SLES.IPS supplies these 8x12 cells.
+    .glyphs = .{
+        .{ .byte = 0x5D, .text = "à", .uv = .{ 176, 200 } },
+        .{ .byte = 0x60, .text = "î", .uv = .{ 200, 200 } },
+        .{ .byte = 0x62, .text = "é", .uv = .{ 216, 200 } },
+        .{ .byte = 0x63, .text = "è", .uv = .{ 224, 200 } },
+        .{ .byte = 0x64, .text = "ê", .uv = .{ 232, 200 } },
+    },
+}

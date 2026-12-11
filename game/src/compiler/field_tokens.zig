@@ -4,13 +4,22 @@ const field_ast = @import("field_ast.zig");
 const text = @import("text.zig");
 
 pub fn decodeTextTokens(allocator: std.mem.Allocator, data: []const u8, offset: usize) ![]field_ast.Token {
+    return decodeMappedTokens(allocator, data, offset, null);
+}
+
+pub fn decodeMappedTokens(allocator: std.mem.Allocator, data: []const u8, offset: usize, map: ?*const text.Charmap) ![]field_ast.Token {
     var tokens: std.ArrayList(field_ast.Token) = .empty;
     errdefer tokens.deinit(allocator);
     var cursor = offset;
+    var terminated = false;
     while (cursor < data.len) {
+        if (map != null and cursor - offset >= 4096) return error.InvalidText;
         const code = data[cursor];
         cursor += 1;
-        if (code == 0) break;
+        if (code == 0) {
+            terminated = true;
+            break;
+        }
         if (code == 1 or code == 3) {
             try tokens.append(allocator, .{ .kind = .newline });
         } else if (code == 2) {
@@ -25,15 +34,23 @@ pub fn decodeTextTokens(allocator: std.mem.Allocator, data: []const u8, offset: 
             cursor += 1;
             if (arg == 0) {
                 try tokens.append(allocator, .{ .kind = .player_name });
-            } else if (arg == 1) {
+            } else if (arg == 1 and map == null) {
                 for ("Toran") |ch| try tokens.append(allocator, .{ .kind = .glyph, .text = try allocator.dupe(u8, &.{ch}) });
             } else return error.InvalidText;
         } else if (code == 7) {
+            if (map != null) return error.InvalidText;
             if (cursor + 2 > data.len) return error.InvalidText;
             const arg = data[cursor];
             cursor += 2;
             const fallback: []const u8 = if (arg == 0) " ? " else "?";
             for (fallback) |glyph| try tokens.append(allocator, .{ .kind = .glyph, .text = try allocator.dupe(u8, &.{glyph}) });
+        } else if (map) |charmap| {
+            const replacement = charmap.decodeGlyphs(allocator, &.{code}) catch |err| switch (err) {
+                error.UnmappedTextByte => return error.InvalidText,
+                else => return err,
+            };
+            var chars = (try std.unicode.Utf8View.init(replacement)).iterator();
+            while (chars.nextCodepointSlice()) |ch| try tokens.append(allocator, .{ .kind = .glyph, .text = ch });
         } else if (text.isTextByte(code)) {
             const decoded = try text.decodeText(allocator, data[cursor - 1 ..][0..1], 0);
             for (decoded) |ch| try tokens.append(allocator, .{ .kind = .glyph, .text = try allocator.dupe(u8, &[_]u8{ch}) });
@@ -41,10 +58,28 @@ pub fn decodeTextTokens(allocator: std.mem.Allocator, data: []const u8, offset: 
             return error.InvalidText;
         }
     }
+    if (map != null and !terminated) return error.InvalidText;
     var result = tokens.items;
     while (result.len > 0 and result[0].kind == .newline) result = result[1..];
     while (result.len > 0 and result[result.len - 1].kind == .newline) result = result[0 .. result.len - 1];
     return allocator.dupe(field_ast.Token, result);
+}
+
+test "mapped field text preserves live names and rejects unrepresented substitutions" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var map: text.Charmap = .{};
+    map.replacements[0x60] = "é";
+    const tokens = try decodeMappedTokens(a, &.{ 0x60, 6, 0, 5, 10, 0 }, 0, &map);
+    try std.testing.expectEqual(@as(usize, 3), tokens.len);
+    try std.testing.expectEqualStrings("é", tokens[0].text.?);
+    try std.testing.expectEqual(.player_name, tokens[1].kind);
+    try std.testing.expectEqual(.countdown, tokens[2].kind);
+    try std.testing.expectEqual(10, tokens[2].value.?);
+    try std.testing.expectError(error.InvalidText, decodeMappedTokens(a, &.{ 6, 1, 0 }, 0, &map));
+    try std.testing.expectError(error.InvalidText, decodeMappedTokens(a, &.{ 7, 1, 0, 0 }, 0, &map));
+    try std.testing.expectError(error.InvalidText, decodeMappedTokens(a, &.{0x60}, 0, &map));
 }
 
 pub const MenuPolicy = enum {

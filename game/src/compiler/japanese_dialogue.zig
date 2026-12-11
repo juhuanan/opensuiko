@@ -8,6 +8,23 @@ const region = @import("region.zig");
 const Reference = @import("field_message.zig").Reference;
 const jp = @import("japanese_text.zig");
 
+/// NA MAIN 0x8013BDA0..BDB0 strips the two-line highlight flag before
+/// computing the selection range. Japan 0x80141B14..1B30 uses the first
+/// operand directly. Both return the logical row (NA 0x8013BF5C, JP 0x80141C40).
+pub fn sameChoice(na: []const u8, japanese: []const u8) bool {
+    return na.len == 3 and japanese.len == 3 and (na[0] & 0x7f) == japanese[0] and
+        std.mem.eql(u8, na[1..], japanese[1..]);
+}
+
+test "Japanese choice keeps the logical rows of an NA double-height prompt" {
+    try std.testing.expect(sameChoice(&.{ 0x80, 2, 1 }, &.{ 0, 2, 1 }));
+    try std.testing.expect(sameChoice(&.{ 1, 3, 1 }, &.{ 1, 3, 1 }));
+    try std.testing.expect(!sameChoice(&.{ 0x80, 2, 1 }, &.{ 1, 2, 1 }));
+    try std.testing.expect(!sameChoice(&.{ 0x80, 2, 1 }, &.{ 0, 3, 1 }));
+    try std.testing.expect(!sameChoice(&.{ 0x80, 2, 1 }, &.{ 0, 2, 0 }));
+    try std.testing.expect(!sameChoice(&.{ 0x80, 2 }, &.{ 0, 2 }));
+}
+
 const Selector = union(enum) { area: u8, room: u8 };
 pub const Entry = struct {
     offset: usize,

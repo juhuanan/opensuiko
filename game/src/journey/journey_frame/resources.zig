@@ -127,6 +127,7 @@ pub const Resources = struct {
         try package.validateAtlas(atlas.width, atlas.height);
 
         const field_font = if (boot_state.bundle.field_locale) |pack| font: {
+            if (pack.font.len == 0) break :font null;
             const pixels = try pack.pixels(allocator);
             defer allocator.free(pixels);
             const texture = try rl.loadTextureFromImage(.{ .data = pixels.ptr, .width = @TypeOf(pack).width, .height = @intCast(pixels.len / @TypeOf(pack).width), .mipmaps = 1, .format = .uncompressed_r8g8b8a8 });

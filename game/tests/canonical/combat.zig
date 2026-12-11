@@ -167,19 +167,42 @@ fn regionEEncounter(encounter: []const u8) bool {
         std.mem.startsWith(u8, encounter, "ve2_dir_") or std.mem.startsWith(u8, encounter, "ve3_dir_");
 }
 
+fn namedBattle(encounter: battle.Encounter, area: []const u8, title: []const u8) bool {
+    return std.mem.startsWith(u8, encounter.id, area) and std.mem.startsWith(u8, encounter.id[area.len..], "_dir_") and
+        std.mem.eql(u8, encounter.title, title);
+}
+
+/// Directory offsets move between releases. Find the expected formation independently
+/// of the encounter selected by the field script, and require a unique catalogue match.
+pub fn storyBattleId(state: *const journey.State, expected: struct { area: []const u8, title: []const u8, guards: ?enum { uniform, mixed } = null }) ![]const u8 {
+    var found: ?[]const u8 = null;
+    for (state.combat.content.encounters) |encounter| {
+        if (!namedBattle(encounter, expected.area, expected.title)) continue;
+        if (expected.guards) |formation| {
+            const enemies = encounter.enemies;
+            if (enemies.len != 3 or !std.mem.eql(u8, enemies[1], enemies[2])) continue;
+            if (std.mem.eql(u8, enemies[0], enemies[1]) != (formation == .uniform)) continue;
+        }
+        if (found != null) return error.AmbiguousStoryBattle;
+        found = encounter.id;
+    }
+    return found orelse error.MissingStoryBattle;
+}
+
 fn travelCombatInput(combat: *const battle.State) battle.Input {
-    const encounter = combat.content.encounters[combat.encounter].id;
+    const formation = combat.content.encounters[combat.encounter];
+    const encounter = formation.id;
     const palace_guards = std.mem.startsWith(u8, encounter, "vad_dir_");
-    const golden_hydra = std.mem.eql(u8, encounter, "vzv_dir_194d8_1");
-    const neclord = std.mem.eql(u8, encounter, "ve3_dir_8ddac_1");
-    const crystal_core = std.mem.eql(u8, encounter, "vf2_dir_5b038_1");
+    const golden_hydra = namedBattle(formation, "vzv", "Golden Hydra");
+    const neclord = namedBattle(formation, "ve3", "Neclord");
+    const crystal_core = namedBattle(formation, "vf2", "Crystal Core");
     const moravia = std.mem.startsWith(u8, encounter, "vh1_dir_") or std.mem.startsWith(u8, encounter, "area_h_");
     const fortress = std.mem.startsWith(u8, encounter, "vs1_dir_");
-    const pirates = std.mem.eql(u8, encounter, "vb8_dir_1ecd4_1");
+    const pirates = namedBattle(formation, "vb8", "Anji / Kanak / Leonardo");
     const region_e = regionEEncounter(encounter);
     const region_d = std.mem.startsWith(u8, encounter, "area_d_");
     const late_encounter = crystal_core or moravia or fortress or pirates or palace_guards or
-        std.mem.eql(u8, encounter, "vac_dir_66b70_1") or golden_hydra;
+        namedBattle(formation, "vac", "Ain Gide") or golden_hydra;
     switch (combat.phase) {
         .command, .spell, .item, .item_target, .target, .spell_target => {},
         .battle_menu => return if (combat.selection == 0) .{ .confirm = true } else .{ .up = true },
@@ -192,7 +215,7 @@ fn travelCombatInput(combat: *const battle.State) battle.Input {
     const fire_spear_route = std.mem.startsWith(u8, encounter, "area_g_") or std.mem.startsWith(u8, encounter, "vg2_dir_");
     const prefer_group_damage = palace_guards or ((fire_spear_route or region_d or region_e or moravia or pirates or golden_hydra) and awake > 1) or
         std.mem.eql(u8, encounter, "vb3_wheel_monster") or
-        std.mem.eql(u8, encounter, "vb3_dir_67da4_1");
+        namedBattle(formation, "vb3", "Empire Soldier");
     var group_spell: ?usize = null;
     var spell_tier: ?usize = null;
     if (combat.rune(combat.actor)) |rune| {

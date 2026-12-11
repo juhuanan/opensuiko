@@ -490,14 +490,17 @@ const ItemDirectory = struct {
     }
 
     fn read(self: ItemDirectory, allocator: std.mem.Allocator, body: []const u8, id: u8) !NamedItem {
+        return self.readMapped(allocator, body, id, null);
+    }
+
+    fn readMapped(self: ItemDirectory, allocator: std.mem.Allocator, body: []const u8, id: u8, map: ?*const text.Charmap) !NamedItem {
         const addr = try mword(body, self.table + 4 * @as(u32, id));
         const off = try toOffset(main_base, addr, body.len);
         const price = try readU32(body, off + self.price_offset);
         const field = body[off..][0..self.price_offset];
         const name = if (self.release == .japan_1_1)
             try japanese_text.itemName(allocator, field[0..16])
-        else
-            try text.decodeText(allocator, field, 0);
+        else if (map) |c| try c.decodeGlyphs(allocator, std.mem.sliceTo(field, 0)) else try text.decodeText(allocator, field, 0);
         return .{ .id = id, .record_address = addr, .price = price, .name = name };
     }
 };
@@ -505,6 +508,11 @@ const ItemDirectory = struct {
 pub fn namedItemForRelease(a: std.mem.Allocator, exe: ps1.Executables, id: u8) !NamedItem {
     if (id == 0 or id > item_ptr_last) return error.InvalidItemId;
     return (try ItemDirectory.from(exe)).read(a, exe.main.body, id);
+}
+
+pub fn mappedItemName(a: std.mem.Allocator, exe: ps1.Executables, id: u16, map: ?*const text.Charmap) ![]const u8 {
+    if (id == 0 or id > item_ptr_last) return error.InvalidItemId;
+    return (try (try ItemDirectory.from(exe)).readMapped(a, exe.main.body, @intCast(id), map)).name;
 }
 
 pub fn inspectItems(arena: std.mem.Allocator, exe: ps1.Executables) ![]const u8 {
@@ -962,7 +970,7 @@ const Appraisals = struct {
     equipment: []GoodsRow,
 };
 
-fn readAppraisalFee(body: []const u8, release: ps1.Id) !AppraisalFee {
+pub fn readAppraisalFee(body: []const u8, release: ps1.Id) !AppraisalFee {
     const japanese = release == .japan_1_1;
     const check: u32 = if (japanese) 0x800E104C else (try Layout.forRelease(release)).address(0x800DBBF4);
     const debit: u32 = if (japanese) 0x800E10B0 else (try Layout.forRelease(release)).address(appraisal_fee_word);

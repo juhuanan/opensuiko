@@ -135,6 +135,29 @@ pub fn finishCoinProfitGame(state: *journey.State, facing: field.Direction) !voi
 pub fn finishKarutaWinGame(state: *journey.State, facing: field.Direction) !void {
     const action: pause_menu.Input = .{ .field = .{ .action = true } };
     const cancel: pause_menu.Input = .{ .field = .{ .cancel = true } };
+    for (0..8) |_| {
+        try startKarutaGame(state, facing);
+        playKarutaRound(state) catch |err| switch (err) {
+            // A chain can leave this deal without a selectable matching pair.
+            // Leave through the card game's Cancel action and talk to Georges again.
+            error.NoCardPair => {
+                _ = try state.tickWithFieldEvents(cancel, .{});
+                try finishKarutaConversation(state);
+                continue;
+            },
+            else => return err,
+        };
+        if (state.dice_host.?.session.?.karuta.consequence == .story_flag) {
+            _ = try state.tickWithFieldEvents(action, .{});
+        } else {
+            _ = try state.tickWithFieldEvents(cancel, .{});
+        }
+        return finishKarutaConversation(state);
+    }
+    return error.NoWinningCardDeal;
+}
+
+fn startKarutaGame(state: *journey.State, facing: field.Direction) !void {
     _ = try state.tickWithFieldEvents(.{ .field = .{ .action = true, .direction = facing } }, .{});
     for (0..32) |_| {
         if (state.side_game != null) break;
@@ -143,12 +166,9 @@ pub fn finishKarutaWinGame(state: *journey.State, facing: field.Direction) !void
         _ = try state.tickWithFieldEvents(.{}, .{});
     }
     try std.testing.expect(state.side_game != null and state.dice_host.?.session.? == .karuta);
-    try playKarutaRound(state);
-    if (state.dice_host.?.session.?.karuta.consequence == .story_flag) {
-        _ = try state.tickWithFieldEvents(action, .{});
-    } else {
-        _ = try state.tickWithFieldEvents(cancel, .{});
-    }
+}
+
+fn finishKarutaConversation(state: *journey.State) !void {
     try std.testing.expect(state.side_game == null);
     for (0..12) |_| {
         _ = try state.tickWithFieldEvents(.{}, .{});
@@ -179,11 +199,16 @@ pub fn playKarutaRound(state: *journey.State) !void {
         while (state.dice_host.?.session.?.karuta.cursor_column > target_col)
             _ = try state.tickWithFieldEvents(.{ .left = true }, .{});
         _ = try state.tickWithFieldEvents(action, .{});
-        for (0..300) |_| {
+        // A match can start further matches among its neighbours. Allow time
+        // for the whole board to resolve before choosing the next pair.
+        const rules = cards.rules;
+        const per_card = 2 * @as(usize, rules.flip_frames) + rules.resolve_frames +
+            2 * @as(usize, rules.matched_scale_frames) + rules.matched_fade_frames;
+        for (0..cards.cells.len * per_card) |_| {
             const now = state.dice_host.?.session.?.karuta;
             if (now.phase != .play or now.boardStable()) break;
             _ = try state.tickWithFieldEvents(.{}, .{});
-        }
+        } else return error.CardAnimationDidNotFinish;
     }
     for (0..4) |_| {
         if (state.dice_host.?.session.?.karuta.phase == .acknowledged) break;

@@ -56,7 +56,11 @@ const Fixture = struct {
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
-    const args = try init.minimal.args.toSlice(arena);
+    var args = try init.minimal.args.toSlice(arena);
+    if (args.len >= 2 and std.mem.eql(u8, args[1], "--allow-patched-disc")) {
+        try init.environ_map.put("SUIKODEN_ALLOW_PATCHED_DISC", "1");
+        args = args[1..];
+    }
     if (args.len >= 2) {
         const sub = args[1];
         if (std.mem.eql(u8, sub, "gameplay")) return @import("gameplay_main.zig").run(init, arena, args[2..]);
@@ -76,6 +80,9 @@ pub fn main(init: std.process.Init) !void {
         if (std.mem.eql(u8, sub, "--field") or
             std.mem.eql(u8, sub, "--field-blockers") or
             std.mem.eql(u8, sub, "--dialogue") or
+            std.mem.eql(u8, sub, "--export-item-translation") or
+            std.mem.eql(u8, sub, "--export-translation") or
+            std.mem.eql(u8, sub, "--japanese-field-index") or
             std.mem.eql(u8, sub, "--bind-japanese-dialogue"))
         {
             return @import("field_main.zig").run(init, arena, args[1..]);

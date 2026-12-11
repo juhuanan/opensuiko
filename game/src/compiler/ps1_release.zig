@@ -4,13 +4,21 @@ const std = @import("std");
 const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 
-pub const Id = enum { north_america_1_1, north_america_1_0, europe, japan_1_1 };
+pub const Id = enum { north_america_1_1, north_america_1_0, europe, japan_1_1, japan_original, asia };
 
 pub const Profile = struct {
     id: Id,
     boot_path: []const u8,
     boot_sha256: *const [64]u8,
     main_sha256: *const [64]u8,
+
+    /// Producers with edition-specific executable layouts must opt in separately.
+    pub fn requireAdapter(self: *const Profile) !*const Profile {
+        return switch (self.id) {
+            .north_america_1_1, .north_america_1_0, .europe, .japan_1_1 => self,
+            .asia, .japan_original => error.UnqualifiedPs1Layout,
+        };
+    }
 };
 
 /// The English MAIN data tables used by the party and equipment compilers move
@@ -30,6 +38,7 @@ pub const PartyLayout = struct {
             .europe => .{ .main_table_shift = 0x34 },
             .north_america_1_0 => .{ .main_table_shift = 0x45A4 },
             .japan_1_1 => error.UnsupportedJapanesePartyTables,
+            .asia, .japan_original => error.UnqualifiedPs1Layout,
         };
     }
 };
@@ -70,6 +79,7 @@ pub const RoomLayout = struct {
                 .point_table = 0x80174608,
             },
             .japan_1_1 => error.UnsupportedJapaneseRoomLayout,
+            .asia, .japan_original => error.UnqualifiedPs1Layout,
         };
     }
 };
@@ -99,6 +109,7 @@ pub const MainLayout = struct {
     sin_cos_table: u32 = 0x801725BC,
     bss_shift: u32 = 0,
     battle_context_pointer: u32 = 0x8017BE3C,
+    war_return_state_slot: u32 = 0x8017DB24,
 
     pub const reference: MainLayout = .{};
 
@@ -179,6 +190,7 @@ pub const MainLayout = struct {
                 .sin_cos_table = 0x801725F0,
                 .bss_shift = 0x34,
                 .battle_context_pointer = 0x8017BE70,
+                .war_return_state_slot = 0x8017DB58,
             },
             .north_america_1_0 => .{
                 .id = .north_america_1_0,
@@ -202,8 +214,10 @@ pub const MainLayout = struct {
                 .sin_cos_table = 0x80176C3C,
                 .bss_shift = 0x354C,
                 .battle_context_pointer = 0x8018157C,
+                .war_return_state_slot = 0x80181B18,
             },
             .japan_1_1 => error.UnsupportedJapaneseMainLayout,
+            .asia, .japan_original => error.UnqualifiedPs1Layout,
         };
     }
 };
@@ -213,8 +227,9 @@ pub const FilePin = struct { size: usize, sha256: *const [64]u8 };
 
 pub fn vb6Pin(id: Id) FilePin {
     return switch (id) {
-        .north_america_1_1, .europe => .{ .size = 458655, .sha256 = "3f67b5fe69b6fd591a1e7ebab5934cf7ceab6b7f5bdb1f090146b51ce3fc1f6a" },
+        .north_america_1_1, .europe, .asia => .{ .size = 458655, .sha256 = "3f67b5fe69b6fd591a1e7ebab5934cf7ceab6b7f5bdb1f090146b51ce3fc1f6a" },
         .north_america_1_0 => .{ .size = 458503, .sha256 = "c08bcd6a016f83c77d46b86fe05d28056bd72ed077031cda5ce9bd2b6b59137e" },
+        .japan_original => .{ .size = 455935, .sha256 = "c046ecb485b17ba38f7f32a61e7ec6551cd9a6d932bd89de606f963cae15c741" },
         .japan_1_1 => .{ .size = 455959, .sha256 = "3012ae6ff1cd4533e483be6e09cacfb98f2139e7128a7d37f197e78af8a9642f" },
     };
 }
@@ -238,8 +253,8 @@ pub fn readPinned(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, 
     return .{ .entry = entry, .data = data };
 }
 
-// Whole ISO files, including their PS-X EXE headers. Independent measurements
-// are in kit/data/reports/disc_adapter_feasibility.json.
+// Whole logical ISO files, including their PS-X EXE headers. LBA and image
+// container do not participate in the executable fingerprints.
 const profiles = [_]Profile{
     .{
         .id = .north_america_1_1,
@@ -258,6 +273,18 @@ const profiles = [_]Profile{
         .boot_path = "SLES_005.27",
         .boot_sha256 = "6a18777e61cfcc31aaa8136f696ec9761b656ceceeac9e37de3dd1986b465539",
         .main_sha256 = "6e41bd8ad7b0593641d82fc8d149367304028de5d6334f8e8a88badf6e6c0221",
+    },
+    .{
+        .id = .asia,
+        .boot_path = "SCPS_451.84",
+        .boot_sha256 = "fef4325494dc679ed2ebb630aff517ff81fcb70d12c52c55c76f895f2f096ced",
+        .main_sha256 = "4d4b84307e1f3b2fe30471bac4d9985ce843fa73e5d81a72d53dea9b8ebb082a",
+    },
+    .{
+        .id = .japan_original,
+        .boot_path = "SLPS_000.97",
+        .boot_sha256 = "5a3014257fa98f93a78c77d4ebe85f8af335f3029ea672e45570edbc46d8303d",
+        .main_sha256 = "fb341fcf488fc00e4e49681905b4a33be7e9f8403c39e251fc6f95fc615c46bc",
     },
     .{
         .id = .japan_1_1,
@@ -329,6 +356,16 @@ fn recognize(image: *disc.Image, boot_path: []const u8, boot: [64]u8, main: [64]
 }
 
 pub fn identify(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry) !*const Profile {
+    return (try identifyRetail(io, allocator, image, entries)).requireAdapter();
+}
+
+pub fn identifyRetail(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry) !*const Profile {
+    if (image.allow_patched) {
+        const pair = try probe(io, allocator, image, entries);
+        defer allocator.free(pair.boot.file);
+        defer allocator.free(pair.main.file);
+        return pair.layout(image);
+    }
     const entry = try bootEntry(io, allocator, image, entries);
     const boot = try fileDigest(io, allocator, image, entry);
     const main = try fileDigest(io, allocator, image, try catalog.findEntry(entries, "MAIN.EXE"));
@@ -354,7 +391,41 @@ pub const Probe = struct {
     pub fn known(self: Probe) ?*const Profile {
         return match(self.boot_path, self.boot.file_sha256, self.main.file_sha256) catch null;
     }
+
+    pub fn layout(self: Probe, image: *disc.Image) !*const Profile {
+        if (self.known()) |retail| return retail;
+        if (!image.allow_patched) return recognize(image, self.boot_path, self.boot.file_sha256, self.main.file_sha256);
+        if (image.observed_profile) |*cached| return cached;
+        const id = try patchedLayout(self.boot_path, self.boot.body, self.main.body);
+        image.observed_boot = self.boot.file_sha256;
+        image.observed_main = self.main.file_sha256;
+        image.observed_profile = .{ .id = id, .boot_path = profileFor(id).boot_path, .boot_sha256 = &image.observed_boot, .main_sha256 = &image.observed_main };
+        return &image.observed_profile.?;
+    }
 };
+
+/// Existing English producers consume linked tables at edition-specific addresses.
+fn patchedLayout(path: []const u8, boot: []const u8, main: []const u8) !Id {
+    const mips = @import("mips_reference.zig");
+    const seed = try @import("new_game_seed.zig").locate(boot, catalog.slus_base);
+    const items = try mips.findAddress(main, 21, &.{ 0x18400030, 0x00008021 }, &.{ 0x8E62001C, 0x00109080, 0x00521021 });
+    const rooms = try mips.findAddress(main, 1, &.{0x00031880}, &.{ 0x00230821, 0x8C230000, 0x00021080 });
+    for ([_]Id{ .north_america_1_0, .europe, .north_america_1_1 }) |id| {
+        if (!std.mem.eql(u8, path, profileFor(id).boot_path)) continue;
+        const party = try PartyLayout.forRelease(id);
+        const room = try RoomLayout.forRelease(id);
+        const expected_seed: usize = switch (id) {
+            .north_america_1_0 => 222304,
+            .europe => 210584,
+            .north_america_1_1 => 208864,
+            else => unreachable,
+        };
+        if (seed.data_offset == expected_seed and items.address == party.table(0x80167658) and
+            rooms.offset + 4 + catalog.main_base == room.loader_pair and rooms.address == room.mode1_table + 0x2C8)
+            return id;
+    }
+    return error.UnqualifiedPatchedLayout;
+}
 
 /// Read the executable pair once, including for inspection of unknown editions.
 pub fn probe(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, entries: []const catalog.CatalogEntry) !Probe {
@@ -369,7 +440,8 @@ pub fn executables(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image,
     const pair = try probe(io, allocator, image, entries);
     errdefer allocator.free(pair.boot.file);
     errdefer allocator.free(pair.main.file);
-    return .{ .profile = try recognize(image, pair.boot_path, pair.boot.file_sha256, pair.main.file_sha256), .boot = pair.boot, .main = pair.main };
+    const profile = try pair.layout(image);
+    return .{ .profile = try profile.requireAdapter(), .boot = pair.boot, .main = pair.main };
 }
 
 test "PS1 release reads one boot directive from SYSTEM.CNF" {
@@ -385,4 +457,39 @@ test "PS1 release requires matching boot path and both executable fingerprints" 
     try std.testing.expectEqualStrings(first.boot_path, other.boot_path);
     try std.testing.expectError(error.UnknownPs1Release, match(first.boot_path, first.boot_sha256.*, other.main_sha256.*));
     try std.testing.expectError(error.UnknownPs1Release, match(profiles[2].boot_path, first.boot_sha256.*, first.main_sha256.*));
+}
+
+test "PS1 inspection and inn support do not admit unqualified executable layouts" {
+    for ([_]Id{ .asia, .japan_original }) |id| {
+        try std.testing.expectError(error.UnqualifiedPs1Layout, profileFor(id).requireAdapter());
+    }
+}
+
+test "patched layouts require corroborating boot, party and room consumers" {
+    const a = std.testing.allocator;
+    const boot = try a.alloc(u8, 222304 + @import("new_game_seed.zig").size);
+    defer a.free(boot);
+    @memset(boot, 0);
+    const main = try a.alloc(u8, 0x80000);
+    defer a.free(main);
+    @memset(main, 0);
+    const write = struct {
+        fn words(buf: []u8, offset: usize, data: []const u32) void {
+            for (data, 0..) |word, i| std.mem.writeInt(u32, buf[offset + i * 4 ..][0..4], word, .little);
+        }
+    }.words;
+    const room = try RoomLayout.forRelease(.europe);
+    const party = try PartyLayout.forRelease(.europe);
+    const room_addr = room.mode1_table + 0x2C8;
+    const item_addr = party.table(0x80167658);
+    write(boot, 0, &.{ 0x3C07801B, 0x3C068004, 0x24c63698, 0x30C20003, 0x10400017, 0x34E78000, 0x24C81D60, 0x88C20003 });
+    write(main, 0, &.{ 0x18400030, 0x00008021, 0x3c150000 | ((item_addr + 0x8000) >> 16), 0x26b50000 | (item_addr & 0xffff), 0x8E62001C, 0x00109080, 0x00521021 });
+    const where = room.loader_pair - catalog.main_base - 4;
+    write(main, where, &.{ 0x00031880, 0x3c010000 | ((room_addr + 0x8000) >> 16), 0x24210000 | (room_addr & 0xffff), 0x00230821, 0x8C230000, 0x00021080 });
+    try std.testing.expectEqual(Id.europe, try patchedLayout("SLES_005.27", boot, main));
+    try std.testing.expectError(error.UnqualifiedPatchedLayout, patchedLayout("SLUS_002.92", boot, main));
+    write(boot, 8, &.{0x24c66460}); // NA 1.0 seed paired with the European MAIN.
+    try std.testing.expectError(error.UnqualifiedPatchedLayout, patchedLayout("SLES_005.27", boot, main));
+    write(main, where, &.{0});
+    try std.testing.expectError(error.AddressReferenceMissing, patchedLayout("SLES_005.27", boot, main));
 }

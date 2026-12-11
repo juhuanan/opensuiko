@@ -47,10 +47,53 @@ const main_word_pins = [_]WordPin{
     .{ .va = 0x800E98F0, .word = 0x34020016 }, // Fortune rune = 0x16
 };
 
+// The XP award loop and the level-up routine moved by different amounts in Japan.
+pub const Layout = struct {
+    roster_check: u32,
+    award_loop: u32,
+    level_up: u32,
+    tables: u32,
+
+    pub fn forRelease(id: ps1.Id) !Layout {
+        if (id == .japan_1_1) return .{
+            .roster_check = 0x34,
+            .award_loop = 0x57E0,
+            .level_up = 0x5798,
+            .tables = 0x1F14,
+        };
+        return fromMain(try ps1.MainLayout.forRelease(id));
+    }
+
+    fn fromMain(layout: ps1.MainLayout) Layout {
+        return .{ .roster_check = layout.sound_code_shift, .award_loop = layout.battle_code_shift, .level_up = layout.battle_code_shift, .tables = layout.data_shift };
+    }
+
+    fn instruction(self: Layout, va: u32) u32 {
+        return va + switch (va) {
+            0x800C4A38 => self.roster_check,
+            0x800E89D4...0x800E8A20 => self.award_loop,
+            else => self.level_up,
+        };
+    }
+
+    fn expected(self: Layout, pin: WordPin) u32 {
+        const target = switch (pin.va) {
+            0x800E9D00, 0x800E9D04 => stat_table_va,
+            0x800E9E04 => hp_table_va,
+            0x800E9764, 0x800E9768 => xp_table_va,
+            0x800E8A20 => return 0x0C000000 | ((self.instruction(0x800E9CC4) >> 2) & 0x03FFFFFF),
+            else => return pin.word,
+        } + self.tables;
+        // ADDIU sign-extends the low half of the address.
+        const imm = if (pin.word >> 26 == 15) (target + 0x8000) >> 16 else target;
+        return (pin.word & 0xFFFF0000) | (imm & 0xFFFF);
+    }
+};
+
 pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries: []const catalog.CatalogEntry) !content.GrowthTables {
     const exe = try ps1.executables(io, allocator, image, entries);
     defer exe.deinit(allocator);
-    return compileForLayout(exe.main.body, exe.boot.body, try ps1.MainLayout.forRelease(exe.profile.id));
+    return compileTables(exe.main.body, exe.boot.body, try Layout.forRelease(exe.profile.id));
 }
 
 pub fn compileFromImages(main_body: []const u8, slus_body: []const u8) !content.GrowthTables {
@@ -58,16 +101,13 @@ pub fn compileFromImages(main_body: []const u8, slus_body: []const u8) !content.
 }
 
 pub fn compileForLayout(main_body: []const u8, slus_body: []const u8, layout: ps1.MainLayout) !content.GrowthTables {
+    return compileTables(main_body, slus_body, Layout.fromMain(layout));
+}
+
+pub fn compileTables(main_body: []const u8, slus_body: []const u8, layout: Layout) !content.GrowthTables {
     for (main_word_pins) |pin| {
-        const shifted_va = if (pin.va < 0x800D0000) layout.soundCode(pin.va) else layout.battleCode(pin.va);
-        const got = try catalog.vword(main_body, main_base, shifted_va);
-        if (layout.id == .north_america_1_1) {
-            if (got != pin.word) return error.GrowthInstructionMismatch;
-        } else if (pin.va != 0x800E9D00 and pin.va != 0x800E9D04 and pin.va != 0x800E9E04 and
-            pin.va != 0x800E8A20 and pin.va != 0x800E9764 and pin.va != 0x800E9768)
-        {
-            if (got != pin.word) return error.GrowthInstructionMismatch;
-        }
+        if (try catalog.vword(main_body, main_base, layout.instruction(pin.va)) != layout.expected(pin))
+            return error.GrowthInstructionMismatch;
     }
 
     const boot_off = (try @import("new_game_seed.zig").locate(slus_body, slus_base)).data_offset;
@@ -79,12 +119,12 @@ pub fn compileForLayout(main_body: []const u8, slus_body: []const u8, layout: ps
 
     for (0..content.table_entries) |i| {
         const idx: u32 = @intCast(i);
-        stat_table[i] = try catalog.vword(main_body, main_base, layout.data(stat_table_va) + 4 * idx);
-        hp_table[i] = try catalog.vword(main_body, main_base, layout.data(hp_table_va) + 4 * idx);
+        stat_table[i] = try catalog.vword(main_body, main_base, stat_table_va + layout.tables + 4 * idx);
+        hp_table[i] = try catalog.vword(main_body, main_base, hp_table_va + layout.tables + 4 * idx);
     }
     for (0..content.xp_entries) |i| {
         const idx: u32 = @intCast(i);
-        xp_table[i] = try catalog.vword(main_body, main_base, layout.data(xp_table_lo_va) + 4 * idx);
+        xp_table[i] = try catalog.vword(main_body, main_base, xp_table_lo_va + layout.tables + 4 * idx);
     }
 
     const tables: content.GrowthTables = .{
@@ -96,15 +136,15 @@ pub fn compileForLayout(main_body: []const u8, slus_body: []const u8, layout: ps
     return tables;
 }
 
-pub fn emitGrowthZon(allocator: std.mem.Allocator, tables: content.GrowthTables) ![]const u8 {
+pub fn emitGrowthZon(allocator: std.mem.Allocator, tables: content.GrowthTables, layout: Layout) ![]const u8 {
     return zon.stringifyAlloc(allocator, .{
         .schema = tables.schema,
         .exp_per_level = tables.exp_per_level,
         .max_level = tables.max_level,
         .stat_rand_bits = tables.stat_rand_bits,
         .hp_rand_bits = tables.hp_rand_bits,
-        .stat_table_va = "0x8016bec8",
-        .hp_table_va = "0x8016be08",
+        .stat_table_va = try std.fmt.allocPrint(allocator, "0x{x}", .{stat_table_va + layout.tables}),
+        .hp_table_va = try std.fmt.allocPrint(allocator, "0x{x}", .{hp_table_va + layout.tables}),
         .stat_table = tables.stat_table,
         .hp_table = tables.hp_table,
         .stat_tier_bands = .{
@@ -117,9 +157,9 @@ pub fn emitGrowthZon(allocator: std.mem.Allocator, tables: content.GrowthTables)
     });
 }
 
-pub fn emitExpAwardZon(allocator: std.mem.Allocator, tables: content.GrowthTables) ![]const u8 {
+pub fn emitExpAwardZon(allocator: std.mem.Allocator, tables: content.GrowthTables, layout: Layout) ![]const u8 {
     return zon.stringifyAlloc(allocator, .{
-        .xp_table_base = "0x8016bdc8",
+        .xp_table_base = try std.fmt.allocPrint(allocator, "0x{x}", .{xp_table_va + layout.tables}),
         .dl_range = [2]i32{ content.xp_diff_min, content.xp_diff_max },
         .entries = tables.xp_table,
         .min_award = tables.min_battle_award,

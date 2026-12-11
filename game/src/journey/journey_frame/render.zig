@@ -468,14 +468,14 @@ fn drawDuelScene(context: *const ui.Context, boot_state: *const boot.Boot, state
         drawDuelFighterCard(context, 324, 48, 304, 154, active.state.duel.fighters[1].name, active.state.fighters[1], res.atlas, findPortraitRect(state.room_battles, right_prefix), false);
     }
     context.window(12, 208, 616, 114);
-    context.multilineText(active.state.cue(), 26, 224, 22, 16, .ray_white);
+    context.multilineText(context.label(.duel, active.state.cue(), active.state.cue()), 26, 224, 22, 16, .ray_white);
     context.window(12, 328, 616, 140);
     const labels = [_][]const u8{ "Attack", "Defend", "Desperate Attack" };
     for (labels, 0..) |label, idx| {
         const selected = @backingInt(active.state.selected) == idx;
         const row_y = 344 + @as(i32, @intCast(idx)) * 28;
         if (selected) context.selection(22, row_y - 4, 250, 24);
-        context.numberText("{s}{s}", .{ if (selected) "> " else "  ", label }, 30, row_y, 16, if (selected) .gold else .ray_white);
+        context.numberText("{s}{s}", .{ if (selected) "> " else "  ", context.label(.duel, label, label) }, 30, row_y, 16, if (selected) .gold else .ray_white);
     }
     if (active.state.phase == .finished) {
         const won = (active.state.outcome orelse .defeat) == .victory;
@@ -626,6 +626,7 @@ pub const Presentation = struct {
         const context: ui.Context = .{
             .source = if (boot_state.bundle.ui) |*font| .{ .font = font, .atlas = res.atlas } else null,
             .utf8_font = res.utf8_font,
+            .language_atlas = res.field_font,
             .appearance = if (scene != .title)
                 (if (state.field_state.progress.story.scenario) |story| story.window_appearance else .{})
             else

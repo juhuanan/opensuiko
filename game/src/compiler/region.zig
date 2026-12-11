@@ -702,7 +702,9 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
         0x01 => if (first == 0x8c830004 and body.returns(0x9c) and body.word(0x34) == 0x90638003) blk: {
             const context = body.scratchAddress(8) orelse return null;
             const full_check = switch (context) {
-                0x80083ff4, 0x80082c64, 0x800992b8, 0x80052054 => true,
+                // VB5A2's full-party test uses 0x80083fe8 on NA 1.0 and
+                // 0x80083ff4 on later discs. Only its four scratch references move.
+                0x80083fe8, 0x80083ff4, 0x80082c64, 0x800992b8, 0x80052054 => true,
                 else => false,
             };
             kind = if (full_check and payload.len != 0 and payload[0] == 5) .party_full else .party_count;
@@ -1059,6 +1061,10 @@ pub const Entity = struct {
     /// Stream pointers as overlay offsets (null when outside).
     stream_offsets: [3]?usize,
 
+    fn samePlacement(a: Entity, b: Entity) bool {
+        return a.id == b.id and a.flags == b.flags and a.x_half == b.x_half and a.y_half == b.y_half;
+    }
+
     pub fn constructsActor(self: Entity) bool {
         return self.flags & 0x101 != 0 and self.stream_offsets[0] != null;
     }
@@ -1071,6 +1077,57 @@ pub const Entity = struct {
         return self.constructsActor() and self.flags & 0x200 != 0;
     }
 };
+
+/// Pair an event owner across editions. A single inserted or removed record can
+/// shift repeated placements onto the wrong scripts. The matching prefix and
+/// suffix bound every position at which the extra record could have occurred.
+pub fn counterpart(index: usize, source: []const Entity, other: []const Entity) ?Entity {
+    const actor = source[index];
+    if (source.len == other.len and actor.samePlacement(other[index])) return other[index];
+    const removed = source.len > other.len;
+    const longer = if (removed) source else other;
+    const shorter = if (removed) other else source;
+    if (longer.len - shorter.len == 1) {
+        var first = shorter.len;
+        while (first > 0 and shorter[first - 1].samePlacement(longer[first])) first -= 1;
+        var last: usize = 0;
+        while (last < shorter.len and shorter[last].samePlacement(longer[last])) last += 1;
+        if (first <= last) {
+            if (index < first) return other[index];
+            if (removed and index > last) return other[index - 1];
+            if (!removed and index >= last) return other[index + 1];
+            return null;
+        }
+    }
+    for (source, 0..) |e, i| if (i != index and actor.samePlacement(e)) return null;
+    var found: ?Entity = null;
+    for (other) |e| {
+        if (!actor.samePlacement(e)) continue;
+        if (found != null) return null;
+        found = e;
+    }
+    return found;
+}
+
+test "field event owner follows a single roster shift past repeated placements" {
+    const start: Entity = .{ .id = 1, .flags = 0, .x_half = 0, .y_half = 0, .stream_offsets = .{ null, null, 8 } };
+    var duplicate = start;
+    duplicate.id = 2;
+    var later = start;
+    later.id = 3;
+    var last = later;
+    last.stream_offsets[2] = 99;
+    const us = [_]Entity{ start, duplicate, duplicate, later, last };
+    const jp = [_]Entity{ start, duplicate, later, last };
+    try std.testing.expectEqual(start, counterpart(0, &us, &jp).?);
+    try std.testing.expect(counterpart(1, &us, &jp) == null);
+    try std.testing.expect(counterpart(2, &us, &jp) == null);
+    try std.testing.expectEqual(later, counterpart(3, &us, &jp).?);
+    try std.testing.expectEqual(last, counterpart(4, &us, &jp).?);
+    try std.testing.expect(counterpart(1, &jp, &us) == null);
+    try std.testing.expectEqual(later, counterpart(2, &jp, &us).?);
+    try std.testing.expectEqual(last, counterpart(3, &jp, &us).?);
+}
 
 /// `area_scene.entities`: the room's 24-byte records.
 pub fn roomEntities(allocator: std.mem.Allocator, data: []const u8, record: RoomRecord) ![]Entity {

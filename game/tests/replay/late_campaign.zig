@@ -506,7 +506,7 @@ noinline fn playTeoRematchAndRegionE(allocator: std.mem.Allocator, state: *journ
         _ = try drainFieldEvent(state, &.{});
     }
     try std.testing.expectEqual(journey.Mode.battle, state.mode);
-    try std.testing.expectEqualStrings("ve1_dir_57450_1", state.combat.content.encounters[state.combat.encounter].id);
+    try std.testing.expectEqualStrings(try canonical_combat.storyBattleId(state, .{ .area = "ve1", .title = "Neclord" }), state.combat.content.encounters[state.combat.encounter].id);
     try std.testing.expect(state.defeatContinuesScene());
     const village_potch = state.combat.progress.money;
     try finishBattleWithInput(state, .scripted_loss);
@@ -653,7 +653,7 @@ noinline fn playTeoRematchAndRegionE(allocator: std.mem.Allocator, state: *journ
     _ = try state.tickWithFieldEvents(.{}, .{});
     _ = try drainFieldEvent(state, &.{});
     try std.testing.expectEqual(journey.Mode.battle, state.mode);
-    try std.testing.expectEqualStrings("ve3_dir_8ddac_1", state.combat.content.encounters[state.combat.encounter].id);
+    try std.testing.expectEqualStrings(try canonical_combat.storyBattleId(state, .{ .area = "ve3", .title = "Neclord" }), state.combat.content.encounters[state.combat.encounter].id);
     try finishBattleWithInput(state, .travel);
     _ = try drainFieldEvent(state, &.{});
     _ = try state.tickWithFieldEvents(.{}, .{});
@@ -1260,7 +1260,7 @@ pub noinline fn playFromFinalCouncil(allocator: std.mem.Allocator, state: *journ
         .{ .want = null, .x = 152, .y = 440, .choices = &.{} },
     });
     try drainStoryAndEvents(state, "vad_room_9", &.{});
-    try std.testing.expectEqualStrings("vzv_dir_194d8_1", state.combat.content.encounters[state.combat.encounter].id);
+    try std.testing.expectEqualStrings(try canonical_combat.storyBattleId(state, .{ .area = "vzv", .title = "Golden Hydra" }), state.combat.content.encounters[state.combat.encounter].id);
     try std.testing.expectEqual(.victory, state.combat.phase);
     try std.testing.expect(scenarioBitSet(state, 26, 8));
     try walkContinuousRoute(allocator, state, &.{

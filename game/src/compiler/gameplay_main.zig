@@ -34,6 +34,7 @@ const Options = struct {
     party_catalogue_dir: ?[]const u8 = null,
     ledger_dir: ?[]const u8 = null,
     services_dir: ?[]const u8 = null,
+    service_catalog_dir: ?[]const u8 = null,
     all_dir: ?[]const u8 = null,
 };
 
@@ -75,6 +76,7 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
         .{ "--party-catalogue", "party_catalogue_dir" },
         .{ "--ledger", "ledger_dir" },
         .{ "--services", "services_dir" },
+        .{ "--service-catalog", "service_catalog_dir" },
         .{ "--all", "all_dir" },
     };
 
@@ -98,7 +100,7 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
         opts.item_tables_dir != null or opts.growth_dir != null or
         opts.preparation_dir != null or opts.magic_dir != null or
         opts.party_catalogue_dir != null or opts.ledger_dir != null or
-        opts.services_dir != null;
+        opts.services_dir != null or opts.service_catalog_dir != null;
     if (!need_any) return error.InvalidArguments;
 
     const ctx = disc.Context{
@@ -114,9 +116,9 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
     defer executable.deinit(arena);
     const main_exe = executable.main;
     if (executable.profile.id == .japan_1_1 and
-        (opts.all_dir != null or opts.growth_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.ledger_dir != null))
+        (opts.all_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.ledger_dir != null))
     {
-        std.log.err("Growth, preparation, magic and ledger do not yet support {t}.", .{executable.profile.id});
+        std.log.err("Preparation, magic and ledger do not yet support {t}.", .{executable.profile.id});
         return error.UnsupportedGameplayLayout;
     }
     const main_layout: ?ps1.MainLayout = if (executable.profile.id != .japan_1_1)
@@ -135,7 +137,7 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
     else
         null;
 
-    const table_layout: ?ps1.PartyLayout = if (opts.all_dir != null or opts.item_tables_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.party_catalogue_dir != null or opts.services_dir != null)
+    const table_layout: ?ps1.PartyLayout = if (opts.all_dir != null or opts.item_tables_dir != null or opts.preparation_dir != null or opts.magic_dir != null or (opts.party_catalogue_dir != null and executable.profile.id != .japan_1_1))
         try ps1.PartyLayout.forRelease(executable.profile.id)
     else
         null;
@@ -160,9 +162,10 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
 
     // C3: Growth and progression tables
     if (opts.growth_dir orelse opts.all_dir) |out_dir| {
-        const g_tables = try growth.compileForLayout(main_exe.body, executable.boot.body, main_layout.?);
-        try writeCandidate(init.io, out_dir, "growth_rules.zon", try growth.emitGrowthZon(arena, g_tables));
-        try writeCandidate(init.io, out_dir, "exp_award.zon", try growth.emitExpAwardZon(arena, g_tables));
+        const layout = try growth.Layout.forRelease(executable.profile.id);
+        const g_tables = try growth.compileTables(main_exe.body, executable.boot.body, layout);
+        try writeCandidate(init.io, out_dir, "growth_rules.zon", try growth.emitGrowthZon(arena, g_tables, layout));
+        try writeCandidate(init.io, out_dir, "exp_award.zon", try growth.emitExpAwardZon(arena, g_tables, layout));
     }
 
     // C4: Weapons and equipment preparation
@@ -181,7 +184,10 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
 
     // C6: Character catalogue
     if (opts.party_catalogue_dir orelse opts.all_dir) |out_dir| {
-        const facts = try party_catalogue.build(arena, main_exe.body, roster_out.?.templates, tables_out.?, play_resources.?, table_layout.?);
+        const facts = if (executable.profile.id == .japan_1_1)
+            try party_catalogue.japanese(arena, main_exe.body, roster_out.?.templates, play_resources.?)
+        else
+            try party_catalogue.build(arena, main_exe.body, roster_out.?.templates, tables_out.?, play_resources.?, table_layout.?);
         try writeCandidate(init.io, out_dir, "catalogue.zon", try party_catalogue.emitZon(arena, facts));
     }
 
@@ -198,12 +204,17 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
     }
 
     // C8: Shops and service definitions
-    if (opts.services_dir orelse opts.all_dir) |out_dir| {
-        const svc_out = try services.compile(init.io, arena, &image, entries, tables_out.?);
-        try writeCandidate(init.io, out_dir, "items.zon", svc_out.items_zon);
-        try writeCandidate(init.io, out_dir, "items.provenance.zon", svc_out.items_provenance_zon);
+    const full_services = opts.services_dir orelse opts.all_dir;
+    if (full_services != null or opts.service_catalog_dir != null) {
+        const svc_out = try services.compile(init.io, arena, &image, entries, executable);
+        const catalog_bytes = try services.emitServicesCatalogZon(arena, svc_out.service_catalog);
+        if (opts.service_catalog_dir) |catalog_dir| try writeCandidate(init.io, catalog_dir, "services.zon", catalog_bytes);
+        const out_dir = full_services orelse return;
+        const shop = try @import("items.zig").compile(init.io, arena, &image, entries);
+        try writeCandidate(init.io, out_dir, "items.zon", shop.rules);
+        try writeCandidate(init.io, out_dir, "items.provenance.zon", shop.provenance);
         try writeCandidate(init.io, out_dir, "inn.zon", try services.emitInnZon(arena, svc_out.inn_rules));
         try writeCandidate(init.io, out_dir, "inn.provenance.zon", try services.emitInnProvenanceZon(arena, svc_out));
-        try writeCandidate(init.io, out_dir, "services.zon", try services.emitServicesCatalogZon(arena, svc_out.service_catalog));
+        try writeCandidate(init.io, out_dir, "services.zon", catalog_bytes);
     }
 }

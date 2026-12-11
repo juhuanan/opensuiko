@@ -63,23 +63,23 @@ pub const Platform = struct {
         rl.updateTexture(self.texture, &self.frame.pixels);
         rl.drawTexture(self.texture, 0, 0, .white);
         context.panel(0, 0, view.width, 23);
-        context.numberText("Liberation Army  {d}", .{engine.sides[0].remaining}, 8, 5, 12, .ray_white);
-        context.numberText("Imperial Army  {d}", .{engine.sides[1].remaining}, 168, 5, 12, .ray_white);
+        context.numberText("{s}  {d}", .{ context.label(.war, "Liberation Army", "Liberation Army"), engine.sides[0].remaining }, 8, 5, 12, .ray_white);
+        context.numberText("{s}  {d}", .{ context.label(.war, "Imperial Army", "Imperial Army"), engine.sides[1].remaining }, 168, 5, 12, .ray_white);
         if (engine.script) |script| {
             const rows = model.scenario.script;
             if ((engine.scenario.selector == 2 or engine.scenario.selector == 4) and rows.len >= 3) {
                 const row = rows[rows.len - 3 + @min(script.confirmations, 2)];
-                if (row.text) |text| context.multilineText(text, 78, 180, 12, 10, .ray_white);
+                if (row.text) |text| context.multilineText(context.label(.war, text, text), 78, 180, 12, 10, .ray_white);
             } else if (engine.phase == .result) {
                 for (rows) |row| if (row.text) |text| {
                     if (std.mem.indexOf(u8, text, "Congratulations") != null) {
-                        context.multilineText(text, 78, 180, 12, 10, .ray_white);
+                        context.multilineText(context.label(.war, text, text), 78, 180, 12, 10, .ray_white);
                         break;
                     }
                 };
             }
             if (engine.phase == .scripted and script.phase == engine.scenario.lifecycle.wait_phase) {
-                context.text("Confirm", 78, 216, 12, .gold);
+                context.text(context.label(.war, "confirm", "Confirm"), 78, 216, 12, .gold);
             }
         } else {
             context.numberText("Troops {d}", .{engine.troops[0]}, 78, 180, 12, .light_gray);
@@ -90,19 +90,20 @@ pub const Platform = struct {
             for (names, 0..) |name, index| {
                 const selected = index == command_index;
                 const available = view.commandAvailable(engine, commands[index]);
-                context.text(name, 78 + @as(i32, @intCast(index)) * 60, 216, 10, if (selected) .gold else if (available) .light_gray else .dark_gray);
+                context.text(context.label(.war, @tagName(commands[index]), name), 78 + @as(i32, @intCast(index)) * 60, 216, 10, if (selected) .gold else if (available) .light_gray else .dark_gray);
             }
         }
         if (engine.phase == .result) {
             const result = engine.result.?;
             context.panel(64, 68, 192, 92);
-            context.text(switch (result.outcome) {
+            const outcome: []const u8 = switch (result.outcome) {
                 .side0_victory, .forced_victory => "Victory",
                 .side1_victory, .forced_defeat => "Defeat",
                 .scripted_completion => "Battle complete",
-            }, 82, 79, 18, .gold);
+            };
+            context.text(context.label(.war, outcome, outcome), 82, 79, 18, .gold);
             context.numberText("Losses {d} / {d}", .{ result.casualties[0], result.casualties[1] }, 82, 110, 12, .light_gray);
-            context.text(result_hint, 82, 134, 10, .ray_white);
+            context.text(context.label(.war, result_hint, result_hint), 82, 134, 10, .ray_white);
         }
     }
 };

@@ -23,6 +23,7 @@ const Layout = struct {
             // The copyright page is loaded at 0x80018668 in this revision.
             .north_america_1_0 => .{ .pages = 0x3480, .copyright = 0x353C, .source_site = 0x80018668 },
             .japan_1_1 => error.UnsupportedJapaneseTitleLayout,
+            .asia, .japan_original => error.UnqualifiedPs1Layout,
         };
     }
 };

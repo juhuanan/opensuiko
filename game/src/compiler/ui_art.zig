@@ -213,3 +213,26 @@ test "atlas placement rejects altered dimensions and out-of-bounds crops" {
         24,
     ));
 }
+
+pub fn mappedFont(a: std.mem.Allocator, exe: ps1.Executables, entries: []const text.Charmap.Glyph) ![]const @import("field_events").Localization.Glyph {
+    const GlyphCell = @import("field_events").Localization.Glyph;
+    const layout = try ps1.RoomLayout.forRelease(exe.profile.id);
+    const source = try readSource(exe.boot.body, layout.ui_upload_pair);
+    var result: std.ArrayList(GlyphCell) = .empty;
+    for (entries) |entry| {
+        const uv = entry.uv orelse continue;
+        if (uv[0] < 128 or uv[0] > 248 or uv[1] > 244) return error.InvalidUiTextureRect;
+        var cell = GlyphCell{ .character = entry.text, .ink = @splat(0), .shadow = @splat(0) };
+        for (0..12) |y| for (0..8) |x| {
+            const bit = @as(u16, 1) << @intCast(x);
+            switch (source.sample(@as(usize, uv[0]) + x, @as(usize, uv[1]) + y)) {
+                0 => {},
+                0x7fff => cell.ink[y] |= bit,
+                0x8000 => cell.shadow[y] |= bit,
+                else => return error.UnexpectedPatchedFontColor,
+            }
+        };
+        try result.append(a, cell);
+    }
+    return result.items;
+}

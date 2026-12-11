@@ -1,16 +1,15 @@
 //! Native shops, inns and disc-wide field service parameter compiler (C8).
 //!
-//! Reuses `items.zig` (`export_shop.py` -> `items.json` / `items.provenance.json`)
-//! and `inn.zig` (`export_inn.py` -> `inn.provenance.json` / `inn.zon`),
-//! and walks disc area overlays independently to extract structured `0x43`
-//! service parameters (`shops`, `blacksmiths`, `inns`, `rune_master`, `appraisal`)
-//! into `content.services.ServiceCatalog`.
+//! Service instructions in area files supply shop stock, blacksmith limits
+//! and service callers. The selected release supplies its text, item names,
+//! inn rules and appraisal fee.
 const std = @import("std");
 const catalog = @import("catalog.zig");
 const content = @import("services_content");
 const inn = @import("inn.zig");
 const inn_content = @import("inn_content");
-const item_tables = @import("item_tables.zig");
+const ps1 = @import("ps1_release.zig");
+const japanese_text = @import("japanese_text.zig");
 const items = @import("items.zig");
 const ps1_reader = @import("ps1_reader.zig");
 const sort = @import("sort.zig");
@@ -29,8 +28,6 @@ pub const Output = struct {
     inn_layout: inn.Layout,
     vb6_entry: catalog.CatalogEntry,
     vb6_sha256: [64]u8,
-    items_zon: []const u8,
-    items_provenance_zon: []const u8,
 };
 
 fn pointerAt(data: []const u8, offset: usize) ?usize {
@@ -195,14 +192,20 @@ fn scanServiceOps(allocator: std.mem.Allocator, data: []const u8, start: usize, 
     return out.toOwnedSlice(allocator);
 }
 
-fn tryDecodeGreeting(allocator: std.mem.Allocator, data: []const u8, off: usize) ?[]const u8 {
+fn readGreeting(allocator: std.mem.Allocator, data: []const u8, off: usize, language: inn.Text) !?[]const u8 {
     if (off >= data.len) return null;
+    if (language == .japanese) {
+        const label = try japanese_text.decode(allocator, data[off..][0..@min(512, data.len - off)], .little_endian_u16);
+        if (label.len > 0) return label;
+        allocator.free(label);
+        return null;
+    }
     var end = off;
     while (end < data.len and end - off < 256 and data[end] != 0x06 and data[end] != 0x00) {
         end += 1;
     }
     if (end == off or end >= data.len) return null;
-    const decoded = text.decodeText(allocator, data[0 .. end + 1], off) catch return null;
+    const decoded = try text.decodeText(allocator, data[0 .. end + 1], off);
     if (decoded.len == 0) {
         allocator.free(decoded);
         return null;
@@ -216,39 +219,25 @@ fn serviceContextPointer(data: []const u8, arg_index: u8) ?usize {
     return pointerAt(data, arguments + 12 + 4 * @as(usize, arg_index));
 }
 
-fn findAppraisalFee(allocator: std.mem.Allocator, items_zon_bytes: []const u8) !u32 {
-    const Doc = struct {
-        appraisals: []const struct { fee: u32 },
-    };
-    const parsed = try zon.parseFromSliceLeaky(Doc, allocator, items_zon_bytes, .{ .ignore_unknown_fields = true });
-    if (parsed.appraisals.len == 0) return error.InvalidAppraisalFee;
-    return parsed.appraisals[0].fee;
-}
-
 pub fn compile(
     io: std.Io,
     allocator: std.mem.Allocator,
     image: anytype,
     entries: []const catalog.CatalogEntry,
-    tables: item_tables.Output,
+    exe: ps1.Executables,
 ) !Output {
-    // 1. Canonical shop & item rules (`export_shop.py` port in `items.zig`).
-    const shop_out = try items.compile(io, allocator, image, entries);
-
-    // 2. Canonical VB6 inn rules (`export_inn.py` port in `inn.zig`).
-    const vb6_entry = try catalog.findEntry(entries, vb6_path);
-    const vb6_bytes = try image.extract(io, allocator, vb6_entry.lba, vb6_entry.size);
+    const language = inn.textForRelease(exe.profile.id);
+    const vb6 = try ps1.readPinned(io, allocator, image, entries, vb6_path, ps1.vb6Pin(exe.profile.id), exe.profile.id);
+    const vb6_bytes = vb6.data;
+    defer allocator.free(vb6_bytes);
     const inn_layout = try inn.inspect(vb6_bytes);
-    const inn_rules = try inn.rulesForText(allocator, vb6_bytes, inn_layout, .english);
+    const inn_rules = try inn.rulesForText(allocator, vb6_bytes, inn_layout, language);
     const vb6_sha = catalog.sha256Hex(vb6_bytes);
 
-    var item_names = std.AutoHashMap(u16, []const u8).init(allocator);
-    defer item_names.deinit();
-    for (tables.tables.items) |it| {
-        try item_names.put(it.id, it.name);
-    }
+    var item_names: [@import("item_tables_content").item_count][]const u8 = undefined;
+    for (&item_names, 1..) |*name, id| name.* = (try items.namedItemForRelease(allocator, exe, @intCast(id))).name;
 
-    // 3. Sorted list of area overlays (`DATA/*_AREA.*/V*.BIN`).
+    // Export services in disc path order.
     var area_entries: std.ArrayList(catalog.CatalogEntry) = .empty;
     for (entries) |entry| {
         if (entry.dir or entry.size == 0) continue;
@@ -349,20 +338,16 @@ pub fn compile(
                             var valid_stock = true;
                             while (cur < data.len and stock_ids.items.len < 64 and data[cur] != 0) : (cur += 1) {
                                 const sid = data[cur];
-                                if (sid == 0 or sid > 179) {
+                                if (sid > item_names.len) {
                                     valid_stock = false;
                                     break;
                                 }
-                                const nm = item_names.get(sid) orelse {
-                                    valid_stock = false;
-                                    break;
-                                };
                                 try stock_ids.append(allocator, sid);
-                                try stock_names.append(allocator, nm);
+                                try stock_names.append(allocator, item_names[sid - 1]);
                             }
-                            if (!valid_stock or cur >= data.len or stock_ids.items.len == 0) continue;
+                            if (!valid_stock or cur >= data.len or data[cur] != 0 or stock_ids.items.len == 0) continue;
                             const greeting = if (pointerAt(data, ctx_off + 4)) |goff|
-                                tryDecodeGreeting(allocator, data, goff)
+                                try readGreeting(allocator, data, goff, language)
                             else
                                 null;
                             try shops.append(allocator, .{
@@ -382,7 +367,7 @@ pub fn compile(
                             const limit = data[lim_off];
                             if (limit == 0 or limit > 16) continue;
                             const greeting = if (pointerAt(data, ctx_off + 4)) |goff|
-                                tryDecodeGreeting(allocator, data, goff)
+                                try readGreeting(allocator, data, goff, language)
                             else
                                 null;
                             try blacksmiths.append(allocator, .{
@@ -422,7 +407,7 @@ pub fn compile(
     }
 
     const svc = content.ServiceCatalog{
-        .appraisal_fee = try findAppraisalFee(allocator, shop_out.rules),
+        .appraisal_fee = (try items.readAppraisalFee(exe.main.body, exe.profile.id)).fee,
         .shops = try shops.toOwnedSlice(allocator),
         .blacksmiths = try blacksmiths.toOwnedSlice(allocator),
         .inns = try inns.toOwnedSlice(allocator),
@@ -434,10 +419,8 @@ pub fn compile(
         .service_catalog = svc,
         .inn_rules = inn_rules,
         .inn_layout = inn_layout,
-        .vb6_entry = vb6_entry,
+        .vb6_entry = vb6.entry,
         .vb6_sha256 = vb6_sha,
-        .items_zon = shop_out.rules,
-        .items_provenance_zon = shop_out.provenance,
     };
 }
 
@@ -472,6 +455,15 @@ pub fn emitInnProvenanceZon(allocator: std.mem.Allocator, out_data: Output) ![]c
 
 pub fn emitServicesCatalogZon(allocator: std.mem.Allocator, svc: content.ServiceCatalog) ![]const u8 {
     return zon.stringifyAlloc(allocator, svc);
+}
+
+test "Japanese service greeting reads complete halfwords" {
+    const a = std.testing.allocator;
+    const bytes = [_]u8{ 0x47, 0, 0x6e, 0, 0, 0 };
+    const greeting = (try readGreeting(a, &bytes, 0, .japanese)).?;
+    defer a.free(greeting);
+    try std.testing.expectEqualStrings("いら", greeting);
+    try std.testing.expectError(error.TruncatedJapaneseGlyph, readGreeting(a, bytes[0..5], 0, .japanese));
 }
 
 test "emitInnZon formats suikoden-inn/1 cleanly" {

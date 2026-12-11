@@ -651,3 +651,95 @@ test "package field battle choices wait for confirmation and select battle or fi
         }
     }
 }
+
+test "authored field translations load through the package and preserve choice rows and substitutions" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    try fixtures(io, temp.dir);
+    try writeFieldBattle(io, temp.dir, "area_a_1", .scene);
+    var window: [9]ui_font.WindowPiece = undefined;
+    const font_bytes = try @import("zon_load").stringifyExactAlloc(a, dialogueFont(&window));
+    defer a.free(font_bytes);
+    try temp.dir.writeFile(io, .{ .sub_path = "ui.zon", .data = font_bytes });
+    const base = try temp.dir.readFileAlloc(io, support.field_events_path, a, .limited(16 * 1024 * 1024));
+    defer a.free(base);
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(base, &digest, .{});
+    const hex = std.fmt.bytesToHex(digest, .lower);
+    try temp.dir.createDirPath(io, "field");
+    const path = "field/localization.zon";
+    const template =
+        \\.{ .schema = "suikoden-field-translation/1", .field_sha256 = "HASH",
+        \\   .font = .{.{ .character = "é", .ink = .{1,0,0,0,0,0,0,0,0,0,0,0},
+        \\       .shadow = .{0,0,0,0,0,0,0,0,0,0,0,0} }},
+        \\   .rooms = .{.{ .id = "vb6_inn", .texts = .{.{ .id = "test_warning", .runs = .{"Hé"} }} }} }
+    ;
+    const bytes = try std.mem.replaceOwned(u8, a, template, "HASH", &hex);
+    defer a.free(bytes);
+    try temp.dir.writeFile(io, .{ .sub_path = path, .data = bytes });
+    var diagnostic: content.Diagnostic = .{};
+    var loaded = try content.Bundle.load(a, io, temp.dir, &diagnostic);
+    defer loaded.deinit();
+    try std.testing.expect(loaded.field_locale.?.authored);
+    const binding = loaded.room_battles.?.bindingFor("vb6_inn").?;
+    const translated = binding.dialogue.texts[0].tokens;
+    try std.testing.expectEqual(@as(usize, 4), translated.len);
+    try std.testing.expectEqualStrings("H", translated[0].text.?);
+    try std.testing.expectEqualStrings("é", translated[1].text.?);
+    try std.testing.expectEqual(.newline, translated[2].kind);
+    try std.testing.expectEqual(.player_name, translated[3].kind);
+    try std.testing.expect(loaded.ui.?.localizedGlyph("é").?.field_font);
+    try std.testing.expect(!binding.localized_texts[1] and binding.localized_timing == null);
+
+    for ([_]struct { from: []const u8, to: []const u8, err: anyerror }{
+        .{ .from = "Hé", .to = "Hø", .err = error.MissingFieldTranslationGlyph },
+        .{ .from = "Hé", .to = "H\\n", .err = error.InvalidFieldTranslationRuns },
+        .{ .from = "\"Hé\"", .to = "\"H\", \"H\"", .err = error.InvalidFieldTranslationRuns },
+        .{ .from = &hex, .to = "wrong-base", .err = error.FieldLocalizationSourceMismatch },
+    }) |case| {
+        const invalid = try std.mem.replaceOwned(u8, a, bytes, case.from, case.to);
+        defer a.free(invalid);
+        try temp.dir.writeFile(io, .{ .sub_path = path, .data = invalid });
+        try std.testing.expectError(case.err, content.Bundle.load(a, io, temp.dir, &diagnostic));
+        try std.testing.expectEqualStrings(path, diagnostic.path);
+    }
+
+    // A translator can install only interface labels. Identical keys in
+    // different domains remain independent and omitted entries use base text.
+    const labels_only = try @import("zon_load").stringifyExactAlloc(a, .{
+        .schema = "suikoden-translation/2",
+        .field_sha256 = hex[0..],
+        .labels = .{
+            .{ .domain = .war, .key = "save", .text = "Her" },
+            .{ .domain = .menu, .key = "save", .text = "He" },
+        },
+    });
+    defer a.free(labels_only);
+    try temp.dir.writeFile(io, .{ .sub_path = path, .data = labels_only });
+    var labels_bundle = try content.Bundle.load(a, io, temp.dir, &diagnostic);
+    defer labels_bundle.deinit();
+    const font = labels_bundle.ui.?;
+    try std.testing.expectEqualStrings("He", font.label(.menu, "save", "Save"));
+    try std.testing.expectEqualStrings("Her", font.label(.war, "save", "Save"));
+    try std.testing.expectEqualStrings("Load", font.label(.menu, "load", "Load"));
+    const duplicate = try std.mem.replaceOwned(u8, a, labels_only, ".war", ".menu");
+    defer a.free(duplicate);
+    try temp.dir.writeFile(io, .{ .sub_path = path, .data = duplicate });
+    try std.testing.expectError(error.DuplicateTranslationLabel, content.Bundle.load(a, io, temp.dir, &diagnostic));
+
+    const ascii_template =
+        \\.{ .schema = "suikoden-field-translation/1", .field_sha256 = "HASH",
+        \\   .rooms = .{.{ .id = "vb6_inn", .texts = .{.{ .id = "test_warning", .runs = .{"He"} }} }} }
+    ;
+    const ascii = try std.mem.replaceOwned(u8, a, ascii_template, "HASH", &hex);
+    defer a.free(ascii);
+    try temp.dir.writeFile(io, .{ .sub_path = path, .data = ascii });
+    var second = try content.Bundle.load(a, io, temp.dir, &diagnostic);
+    defer second.deinit();
+    try std.testing.expectEqual(@as(usize, 0), second.field_locale.?.font.len);
+    const other = second.room_battles.?.bindingFor("vb6_inn").?;
+    try std.testing.expect(!std.mem.eql(u8, binding.context.content_sha256, other.context.content_sha256));
+    try std.testing.expect(!std.mem.eql(u8, binding.context.dialogue_sha256, other.context.dialogue_sha256));
+}

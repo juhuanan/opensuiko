@@ -514,7 +514,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
             const rows = try region.decodeStream(allocator, data, pc, 1);
             defer allocator.free(rows);
             const ref = try messages.Reference.fromRow(rows[0]);
-            const message_record = try ref.englishRecord(data, record, main_body);
+            const message_record = try ref.englishRecord(data, record, main_body, common_mod.main_layout);
             const tokens = try decodeTextTokens(allocator, message_record.bytes, message_record.start);
             _ = try internBodyText(allocator, &content_texts, spec.id, tokens);
         }

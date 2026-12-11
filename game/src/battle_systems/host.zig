@@ -20,7 +20,7 @@ const battle_assets = @import("battle_systems_data");
 const outcomes_data = battle_assets.outcomes;
 
 pub const data = struct {
-    pub const character_ids = @import("character_ids.zig");
+    pub const character_ids = @import("character_ids");
 };
 pub const character_ids = data.character_ids;
 

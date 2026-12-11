@@ -128,3 +128,77 @@ test "is_text_byte matches the substitution table" {
     try std.testing.expect(!isTextByte(0x52));
     try std.testing.expect(!isTextByte(0x7F));
 }
+
+/// Optional glyph and phrase overrides for a Western exe. Control bytes
+/// retain their meaning in the consuming decoder.
+pub const Charmap = struct {
+    pub const Glyph = struct { byte: u8, text: []const u8, uv: ?[2]u8 = null };
+    pub const Spec = struct {
+        schema: []const u8,
+        main_sha256: ?[]const u8 = null,
+        boot_sha256: ?[]const u8 = null,
+        glyphs: []const Glyph,
+        dictionary: ?struct { address: u32, first: u8, last: u8, bytes: u32 } = null,
+    };
+    replacements: [256]?[]const u8 = @splat(null),
+
+    pub fn init(a: std.mem.Allocator, spec: Spec, main: []const u8, base: u32) !Charmap {
+        if (!std.mem.eql(u8, spec.schema, "suikoden-ps1-charmap/1")) return error.InvalidCharmap;
+        var map: Charmap = .{};
+        for (spec.glyphs) |row| {
+            if (row.byte < 0x10 or row.byte == 0x51 or row.byte == 0xff or map.replacements[row.byte] != null or row.text.len == 0 or row.text.len > 256) return error.InvalidCharmap;
+            var chars = (try std.unicode.Utf8View.init(row.text)).iterator();
+            while (chars.nextCodepoint()) |cp| if (cp < 32 or (cp >= 127 and cp <= 159)) return error.InvalidCharmap;
+            if (row.uv != null and (try std.unicode.utf8CountCodepoints(row.text)) != 1) return error.InvalidCharmap;
+            map.replacements[row.byte] = row.text;
+        }
+        if (spec.dictionary) |d| {
+            if (d.first < 0x10 or d.first > d.last or d.last >= 0xff or (d.first <= 0x51 and d.last >= 0x51) or d.address < base) return error.InvalidCharmap;
+            const at = d.address - base;
+            const count = @as(usize, d.last) + 1 - d.first;
+            if (at > main.len or d.bytes > main.len - at or d.bytes < count * 2) return error.InvalidCharmap;
+            const table = main[at..][0..d.bytes];
+            for (0..count) |i| {
+                const byte = @as(usize, d.first) + i;
+                if (map.replacements[byte] != null) return error.InvalidCharmap;
+                const start = std.mem.readInt(u16, table[i * 2 ..][0..2], .little);
+                if (start < count * 2 or start >= table.len) return error.InvalidCharmap;
+                const end = std.mem.indexOfScalarPos(u8, table, start, 0xff) orelse return error.InvalidCharmap;
+                if (end - start > 256) return error.InvalidCharmap;
+                for (table[start..end]) |code| if (code >= d.first and code <= d.last) return error.RecursiveCharmapEntry;
+                map.replacements[byte] = try map.decodeGlyphs(a, table[start..end]);
+            }
+        }
+        return map;
+    }
+
+    pub fn decodeGlyphs(self: *const Charmap, a: std.mem.Allocator, bytes: []const u8) ![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(a);
+        for (bytes) |code| {
+            if (self.replacements[code]) |replacement| {
+                try out.appendSlice(a, replacement);
+            } else if (!try appendGlyph(&out, a, code)) return error.UnmappedTextByte;
+        }
+        return out.toOwnedSlice(a);
+    }
+};
+
+test "charmap expands dictionary phrases including empty entries and rejects recursion" {
+    const a = std.testing.allocator;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const spec: Charmap.Spec = .{
+        .schema = "suikoden-ps1-charmap/1",
+        .glyphs = &.{.{ .byte = 0x60, .text = "ö" }},
+        .dictionary = .{ .address = 0x1000, .first = 0x90, .last = 0x91, .bytes = 8 },
+    };
+    const table = [_]u8{ 4, 0, 7, 0, 0x11, 0x60, 0xff, 0xff };
+    const map = try Charmap.init(arena.allocator(), spec, &table, 0x1000);
+    const word = try map.decodeGlyphs(a, &.{ 0x91, 0x90, 0x60 });
+    defer a.free(word);
+    try std.testing.expectEqualStrings("aöö", word);
+    var recursive = table;
+    recursive[4] = 0x90;
+    try std.testing.expectError(error.RecursiveCharmapEntry, Charmap.init(arena.allocator(), spec, &recursive, 0x1000));
+}

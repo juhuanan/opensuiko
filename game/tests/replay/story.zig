@@ -109,7 +109,9 @@ fn playToranBanquetThroughIntruder(state: *journey.State, response: u8) !void {
 }
 
 pub fn replayFromCheckpoint(point: ReplayCheckpoint) !void {
-    const dir = std.Io.Dir.cwd().openDir(std.testing.io, ReplayCheckpoint.directory, .{}) catch |err| switch (err) {
+    const path = try ReplayCheckpoint.directory(std.testing.allocator);
+    defer std.testing.allocator.free(path);
+    const dir = std.Io.Dir.cwd().openDir(std.testing.io, path, .{}) catch |err| switch (err) {
         error.FileNotFound => return error.CampaignReplayCheckpointMissing,
         else => return err,
     };
@@ -765,7 +767,7 @@ pub fn replayNewGameThroughCredits() !void {
     _ = try state.tickWithFieldEvents(.{}, .{});
     _ = try drainFieldEvent(&state, &.{});
     try std.testing.expectEqual(.battle, state.mode);
-    try std.testing.expectEqualStrings("vb5g_dir_34a18_1", state.combat.content.encounters[state.combat.encounter].id);
+    try std.testing.expectEqualStrings(try canonical_combat.storyBattleId(&state, .{ .area = "vb5g", .title = "Zombie Dragon" }), state.combat.content.encounters[state.combat.encounter].id);
     try finishBattleWithInput(&state, .travel);
     _ = try drainFieldEvent(&state, &.{});
     for (0..5) |_| {
@@ -941,7 +943,7 @@ pub fn replayNewGameThroughCredits() !void {
     try walkTo(allocator, &state, null, 376, 232, &.{});
     try std.testing.expect(scenarioBitSet(&state, 13, 128));
     try walkTo(allocator, &state, "vb3_room_5", 400, 160, &.{});
-    try walkToScriptedBattle(allocator, &state, 200, 128, 192, 128, &.{}, "vb3_dir_67da4_1");
+    try walkToScriptedBattle(allocator, &state, 200, 128, 192, 128, &.{}, try canonical_combat.storyBattleId(&state, .{ .area = "vb3", .title = "Empire Soldier" }));
     try expectPartyOrder(&state, &.{ "hero", "gremio", "viktor", "cleo", "luc", "lepant" });
     try finishBattleWithInput(&state, .travel);
     _ = try drainFieldEvent(&state, &.{});
@@ -955,7 +957,7 @@ pub fn replayNewGameThroughCredits() !void {
     _ = try state.tickWithFieldEvents(.{}, .{});
     _ = try drainFieldEvent(&state, &.{});
     try std.testing.expectEqual(.battle, state.mode);
-    try std.testing.expectEqualStrings("vb3_dir_67da4_1", state.combat.content.encounters[state.combat.encounter].id);
+    try std.testing.expectEqualStrings(try canonical_combat.storyBattleId(&state, .{ .area = "vb3", .title = "Empire Soldier" }), state.combat.content.encounters[state.combat.encounter].id);
     try finishBattleWithInput(&state, .travel);
     _ = try drainFieldEvent(&state, &.{});
     _ = try state.tickWithFieldEvents(.{}, .{});
@@ -1278,7 +1280,7 @@ pub fn replayNewGameThroughCredits() !void {
     }, .prepared_retreat);
     try walkThroughEncounters(allocator, &state, null, 328, 216, &.{}, .prepared_retreat);
     try prepareWithCarriedMedicine(&state, .mega_medicine);
-    const vault_boss = "vc3_dir_38650_1";
+    const vault_boss = try canonical_combat.storyBattleId(&state, .{ .area = "vc3", .title = "Gigantes" });
     for (0..8) |_| {
         try prepareWithCarriedMedicine(&state, .mega_medicine);
         try stepToCoord(&state, .up);
@@ -1856,8 +1858,8 @@ pub fn replayNewGameThroughCredits() !void {
         .{ .want = "vd5_room_7", .x = 792, .y = 624 },
     }, .prepared);
     for ([_]struct { y: i32, battle_id: []const u8, mask: u8 }{
-        .{ .y = 120, .battle_id = "vd5_dir_5b5d4_1", .mask = 1 },
-        .{ .y = 344, .battle_id = "vd5_dir_5b5f0_1", .mask = 2 },
+        .{ .y = 120, .battle_id = try canonical_combat.storyBattleId(&state, .{ .area = "vd5", .title = "Veteran Soldier", .guards = .uniform }), .mask = 1 },
+        .{ .y = 344, .battle_id = try canonical_combat.storyBattleId(&state, .{ .area = "vd5", .title = "Veteran Soldier", .guards = .mixed }), .mask = 2 },
     }) |guard| {
         try walkThroughEncounters(allocator, &state, null, 392, guard.y, &.{}, .prepared);
         if (!scenarioBitSet(&state, 196, guard.mask << 4)) {

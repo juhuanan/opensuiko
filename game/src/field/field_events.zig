@@ -22,6 +22,7 @@ pub const hero_descriptor = @import("hero_descriptor");
 const data = @import("field_events_data");
 pub const ordinary = @import("field_actors");
 pub const village = @import("village_initializer.zig");
+pub const Translation = @import("field_dialogue").Translation;
 pub const Localization = @import("field_dialogue").Localization;
 pub const TextState = @import("field_dialogue").TextState;
 pub const TextSpeed = enum { fast, normal, slow };

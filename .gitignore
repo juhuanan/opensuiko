@@ -151,6 +151,8 @@ game/zig-out
 # Source-only snapshot exclusions
 /archive/
 /kit/data/catalogs/*
+!/kit/data/catalogs/japan_field_bindings.zon
+!/kit/data/catalogs/french_1_2_patch_sources.txt
 !/kit/data/catalogs/extracted/
 /kit/data/catalogs/extracted/*
 !/kit/data/catalogs/extracted/iso_files.zon

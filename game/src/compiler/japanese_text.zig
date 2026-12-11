@@ -23,7 +23,7 @@ const rows = [_][]const u8{
     "バビブベボパピプペポ",
     "ー\"ヴ「」（）・、。",
     "♥！？『』／____",
-    "________解国",
+    "＋_______解国",
     "一間来見出村手戦思今",
     "気山知話聞前大金名士",
     "事分中子逃心城日紋章",
@@ -74,8 +74,8 @@ const rows = [_][]const u8{
     "奇装悲断三銅義重斬表",
     "誓万忍王庭覇司魂価岩",
     "学館病黒草谷支付園影",
-    "第善具_定突撃_防_",
-    "根____封球技片_",
+    "第善具_定突撃_防牙",
+    "棍__七桜封球技片_",
     "__利烈旋鳴_和_滸",
 };
 
@@ -141,6 +141,14 @@ pub fn decode(allocator: std.mem.Allocator, data: []const u8, encoding: Encoding
 pub fn itemName(allocator: std.mem.Allocator, field: *const [16]u8) ![]const u8 {
     const terminated = field.* ++ [_]u8{ 0, 0 };
     return decode(allocator, &terminated, .little_endian_u16);
+}
+
+test "hero weapon name uses the Japanese staff and fang cells" {
+    const a = std.testing.allocator;
+    const field = [_]u8{ 0xf6, 1, 0xf7, 2, 0xf8, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    const name = try itemName(a, &field);
+    defer a.free(name);
+    try std.testing.expectEqualStrings("狼牙棍", name);
 }
 
 test "Japanese text decodes equivalent compact and halfword glyphs" {

@@ -15,6 +15,7 @@ pub const Layout = enum {
             .north_america_1_0 => .north_america_1_0,
             .europe => .europe,
             .japan_1_1 => error.UnsupportedJapaneseShopRules,
+            .asia, .japan_original => error.UnqualifiedPs1Layout,
         };
     }
 

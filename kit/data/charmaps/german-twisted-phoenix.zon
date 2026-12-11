@@ -1,0 +1,19 @@
+.{
+    .schema = "suikoden-ps1-charmap/1",
+    .main_sha256 = "33157d0057c25366a4ae5b22b2502e68bca82232dfc5e7edd4631b117948124a",
+    .boot_sha256 = "016c5a0c0cfa59b6747c021d2093ea435ad488830582704898a0bdf87dc4fa1b",
+    // MAIN 0x801682C8 checks the first code. The reader at 0x801682FC
+    // follows a little-endian word offset from the table to each phrase.
+    .dictionary = .{ .address = 0x80167E08, .first = 0x90, .last = 0xFE, .bytes = 0x30B },
+    .glyphs = .{
+        .{ .byte = 0x5B, .text = "+" },
+        .{ .byte = 0x5F, .text = "ä", .uv = .{ 144, 224 } },
+        .{ .byte = 0x60, .text = "ö", .uv = .{ 152, 224 } },
+        .{ .byte = 0x61, .text = "ü", .uv = .{ 160, 224 } },
+        .{ .byte = 0x62, .text = "Ä", .uv = .{ 168, 224 } },
+        .{ .byte = 0x63, .text = "Ö", .uv = .{ 176, 224 } },
+        .{ .byte = 0x64, .text = "Ü", .uv = .{ 184, 224 } },
+        .{ .byte = 0x65, .text = "ß", .uv = .{ 192, 224 } },
+        .{ .byte = 0x66, .text = "é", .uv = .{ 200, 224 } },
+    },
+}

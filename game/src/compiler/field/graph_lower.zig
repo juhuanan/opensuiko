@@ -1493,15 +1493,18 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
             0x12 => text_writer.speaker = args[1],
             0x04, 0x1C => {
                 const ref = try messages.Reference.fromRow(row);
-                const message_record = try ref.englishRecord(data, record, main_body);
+                const message_record = try ref.englishRecord(data, record, main_body, common_mod.main_layout);
                 const tokens = try decodeTextTokens(allocator, message_record.bytes, message_record.start);
                 try text_writer.message(tokens, graph_text.feedsChoice(graph.instructions[i + 1 ..], &targets));
             },
             0x05 => {
                 if (try text_writer.choice(args[1], if (inn) .inn else .ordinary)) |count| {
-                    // These scenes display a choice without a subsequent script switch.
+                    // Seika's first school prompt closes the box and dispatches both replies.
+                    // A later prompt in the same actor stream resumes without a switch.
+                    const school_display_only = seika_school and index == 11 and std.mem.eql(u8, args, &.{ 0x80, 2, 1 }) and
+                        std.mem.startsWith(u8, data[instruction.end..], &.{ 0x18, 0x0A, 0x05, 0x17, 0x06 });
                     if (callback_scene != .castle_battle and !(room_graph.scenery_scene == .castle_relocation and index == 4) and
-                        !(seika_school and index == 11)) last_choice = count;
+                        !school_display_only) last_choice = count;
                 }
             },
             0x2F => {
@@ -2019,7 +2022,9 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                 }
                 if (founding_council) {
                     if (index == 29 and std.mem.eql(u8, args, &.{ 0x80, 3 })) continue;
-                    if (index == 13 and std.mem.eql(u8, args, &.{ 0xFF, 44 }) and partySelectorCallback(data, 44)) {
+                    if ((index == 13 or index == 15) and std.mem.eql(u8, args, &.{ 0xFF, 44 }) and
+                        std.mem.startsWith(u8, data[instruction.end..], &.{0xFD}) and partySelectorCallback(data, 44))
+                    {
                         try cmds.append(allocator, command(.party_select));
                         continue;
                     }

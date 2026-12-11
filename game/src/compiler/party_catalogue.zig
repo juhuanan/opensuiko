@@ -79,9 +79,10 @@ pub fn widenStats(values: [6]u8) [6]u16 {
 pub fn fromDisc(io: std.Io, arena: std.mem.Allocator, image: *@import("disc.zig").Image, entries: []const catalog.CatalogEntry) ![]CharacterFacts {
     const exe = try ps1.executables(io, arena, image, entries);
     defer exe.deinit(arena);
+    const resources = try catalog.loadPlayResourcesForRelease(io, arena, image, entries, exe.profile.id);
+    const roster = try characters.compileForRelease(arena, exe, resources);
+    if (exe.profile.id == .japan_1_1) return japanese(arena, exe.main.body, roster.templates, resources);
     const layout = try ps1.PartyLayout.forRelease(exe.profile.id);
-    const resources = try catalog.loadPlayResources(io, arena, image, entries);
-    const roster = try characters.compileForLayout(arena, exe.boot, exe.main.body, resources, layout);
     const tables = try item_tables.compileForLayout(arena, exe.main.body, layout);
     return build(arena, exe.main.body, roster.templates, tables, resources, layout);
 }
@@ -94,59 +95,105 @@ pub fn build(
     play_resources: []const catalog.PlayResource,
     layout: ps1.PartyLayout,
 ) ![]CharacterFacts {
-    if (roster.templates.len != 78) return error.CharacterCountMismatch;
-
-    var res_by_cid = std.AutoHashMap(u32, catalog.PlayResource).init(allocator);
-    defer res_by_cid.deinit();
-    for (play_resources) |res| {
-        try res_by_cid.put(res.character_id, res);
-    }
-
-    var item_by_id = std.AutoHashMap(u16, @TypeOf(tables.tables.items[0])).init(allocator);
-    defer item_by_id.deinit();
     var name_counts = std.StringHashMap(u16).init(allocator);
     defer name_counts.deinit();
     for (tables.tables.items) |it| {
-        try item_by_id.put(it.id, it);
         const sid = try items.stableId(allocator, it.name);
         const entry = try name_counts.getOrPut(sid);
         if (!entry.found_existing) entry.value_ptr.* = 0;
         entry.value_ptr.* += 1;
     }
 
-    var item_slug_by_id = std.AutoHashMap(u16, []const u8).init(allocator);
-    defer item_slug_by_id.deinit();
-    for (tables.tables.items) |it| {
+    var equipment: [@import("item_tables_content").item_count]EquipItem = undefined;
+    for (tables.tables.items, &equipment) |it, *entry| {
         const sid = try items.stableId(allocator, it.name);
         const slug = if (name_counts.get(sid).? > 1)
             try std.fmt.allocPrint(allocator, "{s}__source_{d}", .{ sid, it.id })
         else
             sid;
-        try item_slug_by_id.put(it.id, slug);
+        entry.* = .{ .key = slug, .flags = it.flags, .mask = it.equipment_type_mask };
     }
 
+    return buildRows(allocator, main_body, roster, play_resources, &equipment, &tables.tables.rune_names, .{
+        .directory = layout.table(item_tables.weapon_blacksmith_ptr_va),
+        .curves = layout.table(item_tables.sharpen_bonus_va),
+    });
+}
+
+const EquipItem = struct { key: []const u8, flags: u16, mask: u8 };
+const Weapons = struct { directory: u32, curves: u32, japanese: bool = false };
+
+fn jpAddress(body: []const u8, site: u32) !u32 {
+    return @import("war_source.zig").address(body, try catalog.toOffset(main_base, site, body.len));
+}
+
+/// The Japanese equipment consumer, blacksmith and rune menu each load
+/// their own directory. Inventory and equipment compatibility use source IDs.
+pub fn japanese(a: std.mem.Allocator, body: []const u8, roster: char_content.RosterTemplates, resources: []const catalog.PlayResource) ![]CharacterFacts {
+    const item_dir = try jpAddress(body, 0x800D7970);
+    const rune_dir = try jpAddress(body, 0x80147AE8);
+    const weapon_dir = try jpAddress(body, 0x800D98B0);
+    const curves = try jpAddress(body, 0x800D98C8);
+    if (try catalog.vword(body, main_base, rune_dir - 4) != 31 or try catalog.vword(body, main_base, weapon_dir) != 77) return error.UnqualifiedJapanesePartyTables;
+    var equipment: [@import("item_tables_content").item_count]EquipItem = undefined;
+    for (std.enums.values(@import("field").items.Id)) |id| {
+        const n = id.sourceId();
+        const ptr = try catalog.vword(body, main_base, item_dir + 4 * @as(u32, n));
+        const flags = try catalog.vhalf(body, main_base, ptr + 0x14);
+        equipment[n - 1] = .{ .key = @tagName(id), .flags = flags, .mask = @truncate(try catalog.vhalf(body, main_base, ptr + 0x16)) };
+    }
+    var rune_names: [@import("item_tables_content").rune_name_count]?[]const u8 = undefined;
+    for (&rune_names, 0..) |*name, i| {
+        const ptr = try catalog.vword(body, main_base, rune_dir + 4 * @as(u32, @intCast(i)));
+        name.* = try jpName(a, body, ptr);
+        if (i + 1 == 32) {
+            if (!std.mem.eql(u8, name.* orelse return error.UnqualifiedJapanesePartyTables, "？？？？？？？")) return error.UnqualifiedJapanesePartyTables;
+            name.* = null; // The ownership binding supplies Ted's masked rune.
+        }
+    }
+    return buildRows(a, body, roster, resources, &equipment, &rune_names, .{ .directory = weapon_dir, .curves = curves, .japanese = true });
+}
+
+fn jpName(a: std.mem.Allocator, body: []const u8, addr: u32) !?[]const u8 {
+    const off = try catalog.toOffset(main_base, addr, body.len);
+    if (body.len - off < 16) return error.SourceShort;
+    const label = try @import("japanese_text.zig").itemName(a, body[off..][0..16]);
+    return if (label.len == 0) null else label;
+}
+
+fn buildRows(allocator: std.mem.Allocator, main_body: []const u8, roster: char_content.RosterTemplates, play_resources: []const catalog.PlayResource, equipment: []const EquipItem, rune_names: []const ?[]const u8, weapons: Weapons) ![]CharacterFacts {
+    if (roster.templates.len != 78) return error.CharacterCountMismatch;
+    var res_by_cid = std.AutoHashMap(u32, catalog.PlayResource).init(allocator);
+    defer res_by_cid.deinit();
+    for (play_resources) |res| try res_by_cid.put(res.character_id, res);
     const char_rows = try allocator.alloc(CharacterFacts, roster.templates.len);
     for (roster.templates, char_rows) |tpl, *dst| {
         const res = res_by_cid.get(tpl.id) orelse return error.CharacterResourceIdentityMismatch;
         if (res.header[0] != tpl.id) return error.CharacterResourceIdentityMismatch;
-        const stable_name = try items.stableId(allocator, tpl.name.?);
+        const stable_name = if (weapons.japanese)
+            @import("character_ids").partyKey(res.character_id) orelse return error.CharacterResourceIdentityMismatch
+        else
+            try items.stableId(allocator, tpl.name.?);
 
-        const weapon_ptr = try catalog.vword(main_body, main_base, layout.table(item_tables.weapon_blacksmith_ptr_va) + 4 * @as(u32, tpl.weapon_id));
+        const weapon_ptr = try catalog.vword(main_body, main_base, weapons.directory + 4 * @as(u32, tpl.weapon_id));
         const weapon_off = try catalog.toOffset(main_base, weapon_ptr, main_body.len);
-        if (weapon_off + 0x58 > main_body.len) return error.SourceShort;
-        const first = main_body[weapon_off + 0x15];
-        const second = main_body[weapon_off + 0x31];
-        const tiers = [3]?[]const u8{
-            try catalog.nameAt(allocator, main_body, main_base, weapon_ptr + 0x00, 0x1C),
-            try catalog.nameAt(allocator, main_body, main_base, weapon_ptr + 0x1C, 0x1C),
-            try catalog.nameAt(allocator, main_body, main_base, weapon_ptr + 0x38, 0x1C),
-        };
-        const curve = main_body[weapon_off + 0x54];
+        const tier_bytes: u32 = if (weapons.japanese) 24 else 28;
+        const threshold: u32 = if (weapons.japanese) 16 else 21;
+        if (main_body.len - weapon_off < tier_bytes * 3 + 4) return error.SourceShort;
+        const first = main_body[weapon_off + threshold];
+        const second = main_body[weapon_off + tier_bytes + threshold];
+        var tiers: [3]?[]const u8 = undefined;
+        for (&tiers, 0..) |*name, k| {
+            const addr = weapon_ptr + tier_bytes * @as(u32, @intCast(k));
+            name.* = if (weapons.japanese) try jpName(allocator, main_body, addr) else try catalog.nameAt(allocator, main_body, main_base, addr, 0x1C);
+        }
+        const curve = main_body[weapon_off + 3 * tier_bytes];
         const sha = try allocator.dupe(u8, &res.sha256);
 
         var inv_list: std.ArrayList(InvRow) = .empty;
         for (tpl.inventory[0..tpl.inventory_count]) |entry| {
-            const it = item_by_id.get(entry.id) orelse return error.UnresolvedItem;
+            if (entry.id == 0 or entry.id > equipment.len) return error.UnresolvedItem;
+            const it = equipment[entry.id - 1];
             const slot_num: u8 = if (it.flags & 0x80 != 0) entry.slot_flags & 0x7F else 0;
             if (slot_num > 5) return error.UnsupportedEquipmentSlot;
             const slot_name: ?[]const u8 = switch (slot_num) {
@@ -159,8 +206,8 @@ pub fn build(
                 else => unreachable,
             };
             try inv_list.append(allocator, .{
-                .id = item_slug_by_id.get(it.id).?,
-                .source_item_id = it.id,
+                .id = it.key,
+                .source_item_id = entry.id,
                 .source_status = entry.slot_flags,
                 .uses = entry.uses,
                 .slot = slot_name,
@@ -175,19 +222,19 @@ pub fn build(
             const lvl = idx + 1;
             const tier_idx: usize = if (lvl < first) 0 else if (lvl < second) 1 else 2;
             w_names[idx] = tiers[tier_idx];
-            w_powers[idx] = try catalog.vhalf(main_body, main_base, layout.table(item_tables.sharpen_bonus_va) + 32 * @as(u32, curve) + 2 * @as(u32, @intCast(idx)));
+            w_powers[idx] = try catalog.vhalf(main_body, main_base, weapons.curves + 32 * @as(u32, curve) + 2 * @as(u32, @intCast(idx)));
         }
 
         const rune_id = tpl.rune_id;
-        const rune_name: ?[]const u8 = if (rune_id > 0 and rune_id <= tables.tables.rune_names.len)
-            tables.tables.rune_names[rune_id - 1]
+        const rune_name: ?[]const u8 = if (rune_id > 0 and rune_id <= rune_names.len)
+            rune_names[rune_id - 1]
         else
             null;
 
         var eq_list: std.ArrayList([]const u8) = .empty;
-        for (tables.tables.items) |it| {
-            if ((it.flags & 0x80) != 0 and preparation.compatible(res.header, it.flags, it.equipment_type_mask)) {
-                try eq_list.append(allocator, item_slug_by_id.get(it.id).?);
+        for (equipment) |it| {
+            if ((it.flags & 0x80) != 0 and preparation.compatible(res.header, it.flags, it.mask)) {
+                try eq_list.append(allocator, it.key);
             }
         }
 

@@ -277,7 +277,7 @@ pub fn compileConversation(allocator: std.mem.Allocator, data: []const u8, main_
             0x04, 0x1C => {
                 if (message != null) return error.UnsupportedScript;
                 const ref = try messages.Reference.fromRow(row);
-                message = try ref.englishRecord(data, record, main_body);
+                message = try ref.englishRecord(data, record, main_body, main_layout);
             },
             0x46 => {
                 if ((spec.kind != .conversation_service and spec.kind != .transition_conversation) or message == null) return error.UnsupportedScript;

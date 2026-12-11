@@ -7,7 +7,7 @@ const nav = @import("world_navigation.zig");
 const RoomLayout = @import("ps1_release.zig").RoomLayout;
 const main_base = catalog.main_base;
 
-const master_count = 344;
+const western_master_count = 344;
 const region_count = 12;
 const record_size = 14;
 const max_points = 64;
@@ -48,10 +48,10 @@ pub fn resolveMasterDescriptor(body: []const u8, entries: []const catalog.Catalo
 }
 
 pub fn resolveMasterDescriptorForLayout(body: []const u8, entries: []const catalog.CatalogEntry, address: u32, layout: RoomLayout) !catalog.CatalogEntry {
-    return resolveDescriptor(body, entries, address, layout.master_table);
+    return resolveDescriptor(body, entries, address, layout.master_table, western_master_count);
 }
 
-fn resolveDescriptor(body: []const u8, entries: []const catalog.CatalogEntry, address: u32, master_table: u32) !catalog.CatalogEntry {
+fn resolveDescriptor(body: []const u8, entries: []const catalog.CatalogEntry, address: u32, master_table: u32, master_count: u32) !catalog.CatalogEntry {
     if (address < master_table or address >= master_table + master_count * 8 or
         (address - master_table) % 8 != 0)
         return error.InvalidWorldLoaderDescriptor;
@@ -98,6 +98,20 @@ pub fn decode(arena: std.mem.Allocator, body: []const u8, entries: []const catal
 }
 
 pub fn decodeForLayout(arena: std.mem.Allocator, body: []const u8, entries: []const catalog.CatalogEntry, layout: RoomLayout) !Directories {
+    return decodeDirectory(arena, body, entries, layout, western_master_count);
+}
+
+/// The Japanese world loader is qualified independently of the boot UI and river graphics.
+pub fn decodeJapanese(arena: std.mem.Allocator, body: []const u8, entries: []const catalog.CatalogEntry) !Directories {
+    return decodeDirectory(arena, body, entries, .{
+        .loader_pair = @as(u32, 0x80136DD0),
+        .master_table = @as(u32, 0x8016675C),
+        .mode1_table = @as(u32, 0x80171164),
+        .point_table = @as(u32, 0x80171E14),
+    }, 341);
+}
+
+fn decodeDirectory(arena: std.mem.Allocator, body: []const u8, entries: []const catalog.CatalogEntry, layout: anytype, master_count: u32) !Directories {
     const upper = try mainWord(body, layout.loader_pair);
     const lower = try mainWord(body, layout.loader_pair + 4);
     if (upper >> 16 != 0x3c01 or lower >> 16 != 0x2421)
@@ -121,11 +135,11 @@ pub fn decodeForLayout(arena: std.mem.Allocator, body: []const u8, entries: []co
         const files = try arena.alloc(?catalog.CatalogEntry, (end - start) / 4);
         for (files, 0..) |*file, j| {
             const address = try mainWord(body, start + 4 * @as(u32, @intCast(j)));
-            file.* = if (address == 0) null else try resolveDescriptor(body, entries, address, layout.master_table);
+            file.* = if (address == 0) null else try resolveDescriptor(body, entries, address, layout.master_table, master_count);
         }
         directory.* = .{ .field_sources = files };
         if (regionFor(i)) |region| {
-            const map_file = try resolveDescriptor(body, entries, try mainWord(body, layout.mode1_table + 4 * index), layout.master_table);
+            const map_file = try resolveDescriptor(body, entries, try mainWord(body, layout.mode1_table + 4 * index), layout.master_table, master_count);
             if (!std.mem.eql(u8, map_file.path, region.sourcePath())) return error.InvalidWorldRegionBinding;
             directory.points = try readPoints(arena, body, try mainWord(body, layout.point_table + 4 * index));
         }

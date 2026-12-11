@@ -1,7 +1,10 @@
 const replay = @import("replay/story.zig");
 
 test "canonical continuous New Game story through full and partial-roster credits" {
-    try replay.replayNewGameThroughCredits();
+    replay.replayNewGameThroughCredits() catch |err| {
+        @import("std").debug.print("Campaign replay error: {s}\n", .{@errorName(err)});
+        return err;
+    };
 }
 
 test "Toran banquet reaches the intruder" {

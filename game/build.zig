@@ -213,6 +213,7 @@ pub fn build(b: *std.Build) !void {
         .{ "growth_content", "src/content/growth.zig" },
         .{ "magic_content", "src/content/magic.zig" },
         .{ "services_content", "src/content/services.zig" },
+        .{ "character_ids", "src/battle_systems/character_ids.zig" },
         .{ "campaign_policies_data", "assets/campaign_policies.zig" },
         .{ "travel_data", "assets/travel.zig" },
         .{ "field_effect_data", "assets/travel/founding_effects.zig" },
@@ -277,9 +278,9 @@ pub fn build(b: *std.Build) !void {
         .{ "combat_systems", "src/combat_systems/root.zig", &.{ "validation", "combat_systems_data", "fixed_q12", "zon_load" } },
         .{ "game", "src/battle/battle_menu.zig", &.{"combat_systems"} },
         .{ "campaign_policies", "src/campaign_policies/root.zig", &.{ "battle_rules", "campaign_policies_data", "validation", "zon_load" } },
-        .{ "battle_systems", "src/battle_systems/root.zig", &.{ "battle_rules", "validation", "campaign_policies", "battle_systems_data", "zon_load" } },
+        .{ "battle_systems", "src/battle_systems/root.zig", &.{ "character_ids", "battle_rules", "validation", "campaign_policies", "battle_systems_data", "zon_load" } },
         .{ "field", "src/field/field.zig", &.{ "game_state", "field_movement", "field_services", "field_interaction", "field_dialogue", "inn_zon", "inn_content", "validation", "event_runtime", "area_host", "route_coordinates", "zon_load" } },
-        .{ "ui_font", "src/ui_font.zig", &.{ "field", "zon_load" } },
+        .{ "ui_font", "src/ui_font.zig", &.{ "field", "zon_load", "field_dialogue" } },
         .{ "ui", "src/ui.zig", &.{ "raylib", "ui_font", "field" } },
         .{ "world", "src/world.zig", &.{ "battle_rules", "validation", "world_data", "field", "zon_load" } },
         .{ "save_file", "src/save_file.zig", &.{ "field", "zon_load" } },
@@ -324,6 +325,7 @@ pub fn build(b: *std.Build) !void {
     r.bind("palace_fade", "fade");
 
     const compiler = r.addHostExe("suikoden-compiler", "src/compiler/main.zig", &.{
+        "character_ids",
         "battle_camera_content",
         "compiler_provenance",
         "field",
@@ -388,7 +390,7 @@ pub fn build(b: *std.Build) !void {
         .{ "party_selector_view", "src/party_selector_view.zig", &.{ "field", "party_session", "battle", "field_presentation" } },
         .{ "journey", "src/journey/journey.zig", &.{ "character", "campaign_state", "hq_state", "hq", "new_game", "s2_event_runtime", "field", "field_events", "field_dialogue", "field_presentation", "field_dialogue_view", "party_selector_view", "ui_font", "battle", "pause_menu", "recruitment", "party_session", "route", "journey_save", "journey_roster", "journey_battle", "audio_route", "item_ledger", "dice_presentation", "dice_entry", "dice_result", "travel_modes", "journey_travel", "item_overload_data", "duel", "war", "war_session", "war_scenarios_data", "endings", "ending_data", "validation", "zon_load" } },
         .{ "duel_presentation", "src/duel_presentation.zig", &.{ "field", "journey" } },
-        .{ "journey_content", "src/journey/journey_content.zig", &.{ "journey_manifest", "pause_menu", "field", "field_events", "s2_event_runtime", "battle", "journey", "journey_battle", "duel_presentation", "ui_font", "item_ledger", "campaign_policies_data", "hq_data", "audio_route", "dice_presentation", "world_view", "zon_load" } },
+        .{ "journey_content", "src/journey/journey_content.zig", &.{ "journey_manifest", "field_dialogue", "pause_menu", "field", "field_events", "s2_event_runtime", "battle", "journey", "journey_battle", "duel_presentation", "ui_font", "item_ledger", "campaign_policies_data", "hq_data", "audio_route", "dice_presentation", "world_view", "zon_load" } },
         .{ "engine", "src/engine.zig", &.{"journey"} },
         .{ "journey_boot", "src/journey/journey_boot.zig", &.{ "field", "battle", "engine", "journey", "journey_content", "new_game", "party_content", "package_host", "save_file", "audio_route", "field_audio" } },
         .{ "journey_persistence", "src/journey/journey_persistence.zig", &.{ "engine", "pause_menu" } },
@@ -412,7 +414,7 @@ pub fn build(b: *std.Build) !void {
     if (r.test_file == null and r.test_filter == null) test_step.dependOn(&journey_exe.step);
 
     _ = r.addHostTool("prepare-layout", "Ensure local work directories and compatibility aliases", "prepare-layout", "src/prepare_layout.zig", &.{});
-    _ = r.addHostTool("compile-party-package", "Compile the party catalogue and ownership bindings to package ZON", "suikoden-party-package", "src/compiler/party_package_main.zig", &.{ "party_content", "character_content", "item_tables_content", "preparation_content" });
+    _ = r.addHostTool("compile-party-package", "Compile the party catalogue and ownership bindings to package ZON", "suikoden-party-package", "src/compiler/party_package_main.zig", &.{ "character_ids", "field", "party_content", "character_content", "item_tables_content", "preparation_content" });
     _ = r.addHostTool("bundle-macos", "Assemble, sign and verify a private macOS candidate", "suikoden-bundle-macos", "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" });
     _ = r.addTest(test_step, "src/bundle_macos.zig", &.{ "journey_manifest", "zon_load" }, false);
 
@@ -578,6 +580,7 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/rgba_png.zig",
         "src/compiler/ps1_color.zig",
         "src/compiler/japanese_dialogue.zig",
+        "src/compiler/japanese_text.zig",
         "src/compiler/ps1_release.zig",
         "src/compiler/new_game_seed.zig",
         "src/compiler/lzss.zig",
@@ -649,7 +652,7 @@ pub fn build(b: *std.Build) !void {
     _ = r.addTest(gameplay_tests, "src/compiler/growth.zig", &.{"growth_content"}, false);
     _ = r.addTest(gameplay_tests, "src/compiler/preparation.zig", &.{ "character_content", "item_tables_content", "preparation_content" }, false);
     _ = r.addTest(gameplay_tests, "src/compiler/magic.zig", &.{ "compiler_provenance", "item_tables_content", "magic_content", "preparation_content" }, false);
-    _ = r.addTest(gameplay_tests, "src/compiler/party_catalogue.zig", &.{ "character_content", "item_tables_content", "preparation_content" }, false);
+    _ = r.addTest(gameplay_tests, "src/compiler/party_catalogue.zig", &.{ "character_ids", "field", "character_content", "item_tables_content", "preparation_content" }, false);
     _ = r.addTest(gameplay_tests, "src/compiler/services.zig", &.{ "inn_content", "item_tables_content", "services_content" }, false);
     _ = r.addTest(gameplay_tests, "tests/growth_conformance.zig", &.{ "growth_content", "battle_rules" }, false);
 
@@ -714,7 +717,6 @@ pub fn build(b: *std.Build) !void {
     }, &.{}, false);
     compiler_tests.dependOn(ui_media_tests);
 
-    r.add("character_ids", "src/battle_systems/character_ids.zig", &.{});
     _ = r.addHostTool("compile-saturn", "Inspect and extract Sega Saturn Genso Suikoden assets", "suikoden-saturn-compiler", "src/compiler/saturn_main.zig", &.{ "character_ids", "growth_content", "character_content" });
     const saturn_tests = b.step("test-saturn", "Run Sega Saturn disc, CUE, color, and asset extractor tests");
     r.addTests(saturn_tests, &.{

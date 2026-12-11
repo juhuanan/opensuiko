@@ -29,6 +29,10 @@ DISC ?= $(SUIKODEN_DISC)
 # Make starts in the repository root; native tools run in game/. Keep spaces
 # inside a selected filename when passing it to every compiler subprocess.
 root_path = $(if $(filter /%,$(firstword $(1))),$(1),$(CURDIR)/$(1))
+# Set explicitly for a modified English image. Each native producer checks its sources.
+ifeq ($(ALLOW_PATCHED_DISC),1)
+export SUIKODEN_ALLOW_PATCHED_DISC := 1
+endif
 selected_disc := $(or $(DISC),$(SUIKODEN_ISO))
 ifneq ($(strip $(selected_disc)),)
 override SUIKODEN_DISC := $(call root_path,$(selected_disc))
@@ -124,7 +128,6 @@ canonical-assets:
 		else rmdir "$$stage"; fi
 
 # Add Japanese field text and its font to a private copy of the playable campaign.
-NA_FIELD_DISC ?= disc/Suikoden (v1.1).bin
 .PHONY: japanese-field-package
 japanese-field-package:
 	@set -eu; \
@@ -133,7 +136,8 @@ japanese-field-package:
 		mkdir -p kit/work/scratch; \
 		stage=$$(mktemp -d "$(CURDIR)/kit/work/scratch/japanese-field.XXXXXX"); \
 		cp -RL "$$source/." "$$stage"; \
-		( $(ZIG_BUILD) compile-field -- --bind-japanese-dialogue "$(call root_path,$(NA_FIELD_DISC))" \
+		rm -f "$$stage/field/localization.zon"; \
+		( $(ZIG_BUILD) compile-field -- --japanese-field-index "../kit/data/catalogs/japan_field_bindings.zon" \
 			"$$stage/battle/field_events.zon" "$$stage/field/japanese-dialogue.zon" ); \
 		echo "Japanese field package: $$stage"
 
@@ -145,6 +149,11 @@ CANONICAL_NATIVE_OUT ?= kit/work/scratch/canonical-native
 NATIVE_OUT := $(call root_path,$(CANONICAL_NATIVE_OUT))
 NATIVE_BUILD = $(ZIG_BUILD) -Doptimize=ReleaseSafe
 .PHONY: inspect-disc canonical-native-candidate
+# PATCH accepts one supplied patch and uses a private temporary image.
+ifneq ($(strip $(PATCH)),)
+inspect-disc canonical-native-candidate export-item-translation export-translation:
+	@$(PYTHON) kit/tools/with_disc_patch.py "$(call root_path,$(DISC))" "$(call root_path,$(PATCH))" $(MAKE) $@
+else
 inspect-disc:
 	@$(NATIVE_BUILD) inspect-disc
 
@@ -157,6 +166,17 @@ canonical-native-candidate:
 	@set -eu; \
 		image=$$($(NATIVE_BUILD) inspect-disc -- --select "$(NATIVE_OUT)/disc-source.zon"); \
 		$(MAKE) -j1 -f Makefile -f kit/tools/native-package.mk native-package-check DISC="$$image"
+
+# Write one authored pack for the specified private base field packet.
+export-item-translation:
+	@test -n "$(TRANSLATION_OUT)" || { echo 'Set TRANSLATION_OUT to the output .zon file' >&2; exit 1; }
+	@$(ZIG_BUILD) compile-field -- --export-item-translation "$(call root_path,$(CANONICAL_CONTENT))/battle/field_events.zon" "$(call root_path,$(TRANSLATION_OUT))" $(if $(CHARMAP),"$(call root_path,$(CHARMAP))")
+TRANSLATION_REFERENCE ?= disc/Suikoden (v1.1).bin
+export-translation:
+	@test -n "$(CHARMAP)" && test -n "$(TRANSLATION_OUT)" || { echo 'Set CHARMAP and TRANSLATION_OUT' >&2; exit 1; }
+	@$(ZIG_BUILD) compile-field -- --export-translation "$(call root_path,$(CANONICAL_CONTENT))/battle/field_events.zon" "$(call root_path,$(TRANSLATION_OUT))" "$(call root_path,$(CHARMAP))" "$(call root_path,$(TRANSLATION_REFERENCE))"
+endif
+.PHONY: export-translation export-item-translation
 
 test-journey:
 	$(ZIG_BUILD) -j1 test -Dtest-filter=Journey
