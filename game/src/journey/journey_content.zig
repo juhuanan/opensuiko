@@ -8,6 +8,7 @@ const journey_battle = @import("journey_battle");
 const merchants = @import("s2_merchants");
 const roster_sources = @import("s2_roster");
 const route_graph = @import("s2_campaign_graph");
+pub const s2_staging = @import("s2_stage_exchange");
 const s2_catalogue = @import("s2_item_catalogue");
 const shared_catalogue = @import("item_ledger").catalogue;
 const policies = @import("campaign_policies_data");
@@ -566,6 +567,12 @@ pub const Bundle = struct {
         const save_hashes = try content_allocator.create(journey.SaveContentHashes);
         save_hashes.* = .{ .spells = .{ .packet = spell_scenes }, .unites = .{ .packet = unite_actors } };
         return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items, .s2_item_catalogue = native_items, .s2_merchants = native_merchants, .s2_roster = native_roster, .s2_route_graph = routes, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .s2_retail_start_origin = s2_origin.retail, .s2_war_plans = s2_war_plans, .s2_duel_programs = s2_duel_programs, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
+    }
+
+    /// Source diagnostics only. This does not create a live loader or tell
+    /// Journey that a field predicate, optical read, or transition occurred.
+    pub fn observeStageVisit(self: *const Bundle, origin: route_graph.Address, logical: u8, visit: u64, sample: s2_staging.Sample) !s2_staging.Session {
+        return s2_staging.Session.open(self.s2_route_graph orelse return error.MissingS2StagePaths, &self.package, origin, logical, visit, sample);
     }
 
     pub fn allocator(self: *const Bundle) std.mem.Allocator {

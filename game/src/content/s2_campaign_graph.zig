@@ -6,7 +6,9 @@ const zon = @import("zon_load");
 pub const meaning = @import("s2_route_meaning.zig");
 const seals = @import("s2_route_seals.zig");
 pub const Address = meaning.Address;
-pub const schema = "suikoden2-campaign-routes/1";
+pub const paths = @import("s2_stage_paths.zig");
+pub const legacy_schema = "suikoden2-campaign-routes/1";
+pub const schema = "suikoden2-campaign-routes/2";
 pub const max_bytes = 12 * 1024 * 1024;
 pub const retail_exe = "7775119b84e9467a510a62f31543cc346b112a5b788943d535f28179b657f7d1";
 const Sha = std.crypto.hash.sha2.Sha256;
@@ -88,6 +90,41 @@ pub const Packet = struct {
     semantics: enum { source_evidence_not_reachability },
     areas: []const Area,
     coverage: Counts,
+    stage_paths: ?paths.Report = null,
+    pub fn eventAt(p: *const Packet, site: paths.Site) ?*const Event {
+        const o = p.find(site.origin) orelse return null;
+        for (o.scenes) |sc| if (sc.logical == site.logical) {
+            for (sc.events) |*e| if (e.event == site.event) return e;
+        };
+        return null;
+    }
+    /// In a scene wholly made up of the proved ordinary roots, identify
+    /// the sole matching ORIGINAL rectangle/direction. This is not an event
+    /// admission: active fiber, modal and native scheduling gates still apply.
+    pub fn matchingOrdinaryStageRoot(p: *const Packet, addr: Address, logical: u8, half_x: i16, half_y: i16, facing: u8) !?paths.Pair {
+        const report = p.stage_paths orelse return error.MissingS2StagePaths;
+        var found: ?paths.Pair = null;
+        var eligible = false;
+        for (report.pairs) |pair| {
+            const s = pair.reader;
+            if (!std.meta.eql(s.origin, addr) or s.logical != logical) continue;
+            if (pair.roots != .ordinary_pairs_only) return error.UnboundS2StageRootSet;
+            eligible = true;
+            const event = p.eventAt(s) orelse return error.S2StageSourceMismatch;
+            const cond = trigger(event.predicate_hex);
+            if (!cond.rectangle_only) return error.UnboundS2StagePredicate;
+            if (half_x < 0 or half_y < 0) continue;
+            const x: u16 = @intCast(half_x);
+            const y: u16 = @intCast(half_y);
+            if (x < cond.x.?.min_h or x > cond.x.?.max_h or y < cond.y.?.min_h or y > cond.y.?.max_h) continue;
+            if (cond.facing) |want| if (!meaning.matchesPredicateFacing(addr, facing, want)) continue;
+            if (found != null) return error.AmbiguousS2StageRoot;
+            found = pair;
+        }
+        if (!eligible) return error.UnboundS2StageRootSet;
+        return found;
+    }
+
     pub fn find(p: *const Packet, addr: Address) ?*const Area {
         for (p.areas) |*o| if (o.region == addr.region and o.area == addr.area) return o;
         return null;
@@ -162,7 +199,7 @@ fn walkable(room: anytype, x: i32, y: i32) bool {
     const k: usize = @intCast(@divExact(y, 8) * @divExact(room.width, 8) + @divExact(x, 8));
     return k < room.walkable.len and room.walkable[k] == '1';
 }
-fn resolve(p: *const Packet, rooms: anytype, address: Address, arrival: meaning.Arrival) Binding {
+pub fn resolve(p: *const Packet, rooms: anytype, address: Address, arrival: meaning.Arrival) Binding {
     var r = Binding{ .state = .outside_scope, .address = address, .arrival = if (arrival == .literal) arrival.literal else null };
     const o = p.find(address) orelse return r;
     if (!o.registered) {
@@ -351,7 +388,7 @@ fn exactArea(o: Area) !void {
     if (!seals.matches(o.region, o.area, h.finalResult())) return error.S2RouteOriginalMismatch;
 }
 pub fn verifySources(p: *const Packet) !void {
-    if (!eq(p.schema, schema) or !eq(p.executable_sha256, retail_exe) or p.scope.len == 0 or p.scope.len > 2048 or p.areas.len == 0 or p.areas.len > 244) return error.InvalidS2CampaignGraph;
+    if ((!eq(p.schema, schema) and !eq(p.schema, legacy_schema)) or !eq(p.executable_sha256, retail_exe) or p.scope.len == 0 or p.scope.len > 2048 or p.areas.len == 0 or p.areas.len > 244) return error.InvalidS2CampaignGraph;
     _ = try digest(p.event_packet_sha256);
     _ = try digest(p.scene_sources_sha256);
     try @import("s2_campaign_scope").validate(p.areas, p.scope);
@@ -418,5 +455,8 @@ pub fn load(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, e
         }
     }
     if (!std.meta.eql(p.coverage, try classifyAll(p, rooms, false))) return error.InvalidS2RouteCoverage;
+    if (eq(p.schema, schema)) {
+        try paths.check(scratch, p, l.value.overlays, p.stage_paths orelse return error.MissingS2StagePaths);
+    } else if (p.stage_paths != null) return error.S2StageSourceMismatch;
     return parsed;
 }

@@ -51,10 +51,12 @@ pub const Collector = struct {
         const addr = wire.Address{ .region = o.region, .area = o.area };
         try c.areas.append(a, .{ .id = o.id, .region = o.region, .area = o.area, .lba = @intCast(o.lba), .bytes = @intCast(o.bytes), .sha256 = o.sha256, .registered = o.registered, .native_default = if (o.registered) try defaults.read(exe, addr) else null, .scenes = list });
     }
-    pub fn write(c: Collector, io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir, scope: []const u8, exe: []const u8, ev_hash: []const u8, scene_hash: []const u8, rooms: anytype) ![64]u8 {
+    pub fn write(c: Collector, io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir, scope: []const u8, exe: []const u8, ev_hash: []const u8, scene_hash: []const u8, rooms: anytype, scene_ledger: anytype) ![64]u8 {
         var p = wire.Packet{ .schema = wire.schema, .scope = scope, .executable_sha256 = exe, .event_packet_sha256 = ev_hash, .scene_sources_sha256 = scene_hash, .semantics = .source_evidence_not_reachability, .areas = c.areas.items, .coverage = .{} };
         try wire.verifySources(&p);
         p.coverage = try wire.classifyAll(&p, rooms, true);
+        p.stage_paths = try wire.paths.collect(gpa, &p, scene_ledger);
+        defer gpa.free(p.stage_paths.?.pairs);
         const data = try zon.stringifyAlloc(gpa, p);
         defer gpa.free(data);
         if (data.len > wire.max_bytes) return error.S2RoutePacketTooLarge;

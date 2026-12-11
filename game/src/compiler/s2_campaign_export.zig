@@ -1087,7 +1087,7 @@ pub fn exportCampaignPackage(
     var services_dir = try out_dir.createDirPathOpen(io, "services", .{});
     defer services_dir.close(io);
     const item_stamp = try @import("s2_item_catalogue.zig").writeCampaign(io, gpa, image, slus_bytes, entries, services_dir, native_start != null);
-    const graph_stamp: ?[64]u8 = if (route_graph) |c| try c.write(io, gpa, out_dir, scope_label, &id.boot_sha256, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), final_rooms) else null;
+    const graph_stamp: ?[64]u8 = if (route_graph) |c| try c.write(io, gpa, out_dir, scope_label, &id.boot_sha256, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), final_rooms, coverage.items) else null;
     const roster_stamp: ?[64]u8 = if (roster_sites) |*c| try @import("s2_character_catalogue.zig").write(io, gpa, image, entries, slus_bytes, out_dir, scope_label, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources), c.areas.items) else null;
     const merchant_stamp: ?[64]u8 = if (merchants) |*c| try c.write(io, gpa, services_dir, scope_label, &id.boot_sha256, &catalog.sha256Hex(s2_events_zon), &catalog.sha256Hex(scene_sources)) else null;
     // Required compatibility inputs for the shared package-content build.
