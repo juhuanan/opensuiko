@@ -117,12 +117,69 @@ fn party(data: []const u8, selector: u8, digest: []const u8) !?calls.PartyProgra
     try partyWords(data, bank);
     return .{ .bank = bank, .constructor = 0x2c8, .update = 0x12d8, .handle_bytes = 172 };
 }
+const material = calls.material;
+
+fn immediate(data: []const u8, off: usize, op_regs: u16) !u16 {
+    const instruction = try at(data, off);
+    if (instruction >> 16 != op_regs) return error.UnrecognizedS2PartySetup;
+    return @truncate(instruction);
+}
+
+fn operandOffset(data: []const u8, off: usize, op_regs: u16) !u8 {
+    return std.math.cast(u8, try immediate(data, off, op_regs)) orelse error.UnrecognizedS2PartySetup;
+}
+
+/// Project the constructor's data access, not its effects. The previously
+/// authenticated module decides which original members to remove, match,
+/// compact or copy. This record only makes those byte layouts explicit.
+fn setupImage(resource: *const calls.Resource, raw: []const u8) !material.Image {
+    const family = resource.family orelse return error.UnrecognizedS2PartySetup;
+    const global_args = (@as(u32, try immediate(raw, 0x2d4, 0x3c05)) << 16) | try immediate(raw, 0x2e0, 0x34a5);
+    const args_offset = std.math.sub(u32, global_args, 0x80061000) catch return error.UnrecognizedS2PartySetup;
+    for ([_][2]u32{
+        .{ 0x478, 0xa0600010 }, // initialize each handle row CID, then type/slot sentinels
+        .{ 0x47c, 0xa0640011 },
+        .{ 0x480, 0xa0640012 },
+        .{ 0x48c, 0x1440fffa },
+        .{ 0x490, 0x24630003 }, .{ 0x4c8, 0x24840002 }, // independent row and argument strides
+        .{ 0x538, 0x16220015 }, .{ 0x59c, 0x1440ffd5 }, // branches around the copy and repeat
+    }) |c| if (try at(raw, c[0]) != c[1]) return error.UnrecognizedS2PartySetup;
+    return .{
+        .selector = resource.selector,
+        .bank = family.bank,
+        .lba = resource.lba,
+        .size = resource.size,
+        .first_word = resource.first_word,
+        .source_sha256 = resource.sha256,
+        .setup = .{
+            .args_offset = std.math.cast(u16, args_offset) orelse return error.UnrecognizedS2PartySetup,
+            .mode_arg = try operandOffset(raw, 0x36c, 0x9103),
+            .count_arg = try operandOffset(raw, 0x390, 0x9103),
+            .cid_arg = try operandOffset(raw, 0x540, 0x92a2),
+            .role_arg = try operandOffset(raw, 0x54c, 0x92a2),
+            .arg_stride = try operandOffset(raw, 0x5a0, 0x26b5),
+            .mode_state = try operandOffset(raw, 0x38c, 0xa283),
+            .count_state = try operandOffset(raw, 0x398, 0xa283),
+            .rows_state = try operandOffset(raw, 0x548, 0xa2e2),
+            .role_state = try operandOffset(raw, 0x558, 0xa2e2),
+            .row_stride = try operandOffset(raw, 0x584, 0x26f7),
+            .row_slots = try operandOffset(raw, 0x488, 0x2a42),
+            .ids_state = try operandOffset(raw, 0x4b4, 0xa062),
+        },
+    };
+}
+pub const Collection = struct {
+    resources: []const calls.Resource,
+    setup: [material.byte_len]u8,
+};
+
 /// Output borrows catalog paths. Retains only source facts, never original
 /// payload bytes or a callable overlay. Releases each temporary read.
-pub fn collect(io: std.Io, a: std.mem.Allocator, image: *disc.Image, slus: []const u8, entries: []const catalog.CatalogEntry) ![]calls.Resource {
+pub fn collect(io: std.Io, a: std.mem.Allocator, image: *disc.Image, slus: []const u8, entries: []const catalog.CatalogEntry) !Collection {
     const table = try Table.verify(slus);
     const out = try a.alloc(calls.Resource, count);
     errdefer a.free(out);
+    var setup: [2]material.Image = undefined;
     for (out, 0..) |*r, i| {
         const selector: u8 = @intCast(i);
         const e = try table.file(entries, selector);
@@ -130,9 +187,10 @@ pub fn collect(io: std.Io, a: std.mem.Allocator, image: *disc.Image, slus: []con
         defer a.free(raw);
         const digest = catalog.sha256Hex(raw);
         r.* = .{ .selector = selector, .file = e.path, .lba = @intCast(e.lba), .size = @intCast(e.size), .sha256 = digest, .first_word = try at(raw, 0), .family = try party(raw, selector, &digest) };
+        if (selector == 27 or selector == 28) setup[selector - 27] = try setupImage(r, raw);
     }
     try calls.validateResources(out);
-    return out;
+    return .{ .resources = out, .setup = try material.encode(setup) };
 }
 
 test "region 13 unique catalog extent and path, not just either one" {
@@ -181,16 +239,103 @@ test "original manager stage selection, returned handle and independently regist
     defer a.free(exe);
     _ = try Table.verify(exe);
     for ([_][2]u32{
+        // The manager initializes both pairs empty and done. Loading the
+        // first field then polls and writes just its selected pair.
+        .{ 0x800904c8, 0x24030001 }, .{ 0x800904cc, 0x240200ff }, .{ 0x800904dc, 0xa203000b },
+        .{ 0x800904e0, 0xa2020005 }, .{ 0x800904e4, 0xa2020006 }, .{ 0x800904e8, 0xa2020007 },
+        .{ 0x800904ec, 0xa2020008 }, .{ 0x80090690, 0x92220004 }, .{ 0x800906d8, 0x0c01e9e2 },
+        .{ 0x800906f8, 0xa222000b }, .{ 0x80090710, 0xa2230005 }, .{ 0x80090718, 0xa2240006 },
+        .{ 0x80090740, 0xa2230007 }, .{ 0x80090748, 0xa2240008 },
         // Global completion or rewind; A=0 first word in lower, A=1/2 upper.
-        .{ 0x800eccc8, 0x800a0ac8 }, .{ 0x800a0ad0, 0x90c2000b }, .{ 0x800a0ad8, 0x14400009 }, .{ 0x800a0af4, 0x2442ffff },
-        .{ 0x800a0b34, 0x3c078011 }, .{ 0x800a0b38, 0x8ce7dc50 }, .{ 0x800a0b48, 0x28420003 }, .{ 0x800a0b54, 0x3c078016 },
-        .{ 0x800a0b58, 0x8ce7dc50 }, .{ 0x800a0b60, 0xacc7005c }, .{ 0x800a0b68, 0x14a20002 }, .{ 0x800a0b6c, 0x24020038 },
-        .{ 0x800a0b70, 0x24020032 },
+        .{ 0x800eccc8, 0x800a0ac8 },
+        .{ 0x800a0ad0, 0x90c2000b }, .{ 0x800a0ad8, 0x14400009 }, .{ 0x800a0af4, 0x2442ffff },
+        .{ 0x800a0b34, 0x3c078011 }, .{ 0x800a0b38, 0x8ce7dc50 }, .{ 0x800a0b48, 0x28420003 },
+        .{ 0x800a0b54, 0x3c078016 }, .{ 0x800a0b58, 0x8ce7dc50 }, .{ 0x800a0b60, 0xacc7005c },
+        .{ 0x800a0b68, 0x14a20002 }, .{ 0x800a0b6c, 0x24020038 }, .{ 0x800a0b70, 0x24020032 },
         // Both branches store the constructor result at +58 and re-read
         // +5C on subsequent updates. Neither constructor nor input is "done".
         .{ 0x800916ec, 0x144000eb }, .{ 0x800916fc, 0x8e22005c }, .{ 0x80091704, 0x0040f809 },
-        .{ 0x80091710, 0xae220058 }, .{ 0x80091714, 0x8e250058 }, .{ 0x80091718, 0x8e22005c }, .{ 0x80091720, 0x0040f809 },
-        .{ 0x80091728, 0x104000dc }, .{ 0x800917b8, 0x8e22005c }, .{ 0x800917c0, 0x0040f809 }, .{ 0x800917c8, 0xae220058 },
-        .{ 0x800917d8, 0x8e250058 }, .{ 0x800917dc, 0x8e22005c }, .{ 0x800917e4, 0x0040f809 }, .{ 0x800917ec, 0x104000ab },
+        .{ 0x80091710, 0xae220058 }, .{ 0x80091714, 0x8e250058 }, .{ 0x80091718, 0x8e22005c },
+        .{ 0x80091720, 0x0040f809 }, .{ 0x80091728, 0x104000dc }, .{ 0x800917b8, 0x8e22005c },
+        .{ 0x800917c0, 0x0040f809 }, .{ 0x800917c8, 0xae220058 }, .{ 0x800917d8, 0x8e250058 },
+        .{ 0x800917dc, 0x8e22005c }, .{ 0x800917e4, 0x0040f809 }, .{ 0x800917ec, 0x104000ab },
     }) |check| try t.expectEqual(check[1], try ram(exe, check[0]));
+}
+
+test "normalized PARTYIN setup volume reads both real relocations and cannot manufacture a constructor layout" {
+    const t = std.testing;
+    const a = t.allocator;
+    const dirname = t.environ.getAlloc(a, "SUIKODEN_TEST_S2_CALL_PARTY_DIR") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer a.free(dirname);
+    var dir = try std.Io.Dir.cwd().openDir(t.io, dirname, .{});
+    defer dir.close(t.io);
+    const FixtureRegistry = struct {
+        setup_sha256: ?[64]u8 = null,
+        rows: [2]calls.Resource,
+
+        pub fn resource(self: *const @This(), id: u8) ?*const calls.Resource {
+            if (id != 27 and id != 28) return null;
+            return &self.rows[id - 27];
+        }
+    };
+    var registry: FixtureRegistry = .{ .rows = undefined };
+    var setup: [2]material.Image = undefined;
+    const expected: material.Setup = .{
+        .args_offset = 0x12ca,
+        .mode_arg = 0,
+        .count_arg = 1,
+        .cid_arg = 2,
+        .role_arg = 3,
+        .arg_stride = 2,
+        .mode_state = 5,
+        .count_state = 9,
+        .rows_state = 16,
+        .role_state = 17,
+        .row_stride = 3,
+        .row_slots = 8,
+        .ids_state = 40,
+    };
+    for ([_][]const u8{ "PARTYIN1.BIN", "PARTYIN2.BIN" }, 0..) |file, bank| {
+        const raw = try dir.readFileAlloc(t.io, file, a, .limited(80 * 1024));
+        defer a.free(raw);
+        const selector: u8 = @intCast(bank + 27);
+        registry.rows[bank] = .{
+            .selector = selector,
+            .file = if (bank == 0) "CDROM/130_SHOP/PARTYIN1.BIN" else "CDROM/130_SHOP/PARTYIN2.BIN",
+            .lba = if (bank == 0) 91924 else 91957,
+            .size = @intCast(raw.len),
+            .sha256 = catalog.sha256Hex(raw),
+            .first_word = try at(raw, 0),
+            .family = try partyProgram(raw, selector),
+        };
+        try t.expectError(error.UnrecognizedS2PartyProgram, partyProgram(raw, if (bank == 0) 28 else 27));
+        setup[bank] = try setupImage(&registry.rows[bank], raw);
+        try t.expectEqualDeep(expected, setup[bank].setup);
+        raw[0x548 + 2] ^= 1; // different register, same destination offset
+        try t.expectError(error.UnrecognizedS2PartySetup, setupImage(&registry.rows[bank], raw));
+        raw[0x548 + 2] ^= 1;
+    }
+    const bytes = try material.encode(setup);
+    try t.expectEqual(@as(usize, 128), bytes.len);
+    try t.expectEqualStrings(material.retail_stamp, &material.sha(&bytes));
+    try t.expectError(error.MissingS2PartySetupClaim, material.Volume.open(&bytes, &registry));
+    registry.setup_sha256 = material.sha(&bytes);
+    var volume = try material.Volume.open(&bytes, &registry);
+    for (registry.rows, setup) |row, image| try t.expectEqualDeep(image, try volume.read(row));
+    try t.expectError(error.InvalidS2PartySetupImage, material.Volume.open(bytes[0 .. bytes.len - 1], &registry));
+    var other = registry.rows[0];
+    other.lba = registry.rows[1].lba;
+    try t.expectError(error.UnboundS2PartySetupImage, volume.read(&other));
+    registry.rows[0].first_word += 4;
+    try t.expectError(error.UnboundS2PartySetupImage, material.Volume.open(&bytes, &registry));
+    registry.rows[0].first_word -= 4;
+    var counterfeit = bytes;
+    counterfeit[bytes.len - 1] = 41;
+    registry.setup_sha256 = material.sha(&counterfeit);
+    try t.expectError(error.S2PartySetupMismatch, material.Volume.open(&counterfeit, &registry));
+    volume.images[0].setup.cid_arg = 3;
+    try t.expectError(error.S2PartySetupMismatch, volume.read(&registry.rows[0]));
 }

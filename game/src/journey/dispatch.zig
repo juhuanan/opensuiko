@@ -86,6 +86,8 @@ pub fn advanceMode(state: *journey.State, frame: SimulationInput) !SimulationSte
     const input = frame.menu;
     const combat_input = frame.combat;
     const owner = modalOwner(state, input);
+    // Another mode can reuse the native overlay banks without a room warp.
+    if (state.mode != .field) if (state.s2_program_stage) |*driver| driver.revoke();
     if (owner != .dice and frame.dice_music_ready != null) return error.UnexpectedDiceMusicAcknowledgment;
     switch (owner) {
         .teleport => {
@@ -121,7 +123,9 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
     try events_host.initializeRoomVisit(state);
     if (state.mode == .field and state.menu.phase == .closed and state.field_state.dialogue == null) {
         if (state.s2_vm) |*vm| {
+            const stage = if (state.s2_program_stage) |*driver| if (vm.current_room != null) try driver.port(&state.package, vm) else null else null;
             vm.tick(.{
+                .stage = stage,
                 .hero_x = state.field_state.x,
                 .hero_y = state.field_state.y,
                 .hero_facing = state.field_state.facing,
@@ -131,6 +135,7 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
                 .scene_ticks = state.field_state.scene_ticks,
                 .party_slots = s2_event_runtime.activePartySlots(&state.combat),
             });
+            if (stage != null) try state.s2_program_stage.?.receive(vm);
             if (vm.party_hold != null) return error.UnboundS2PartyOperation;
             if (vm.pending_party_change) |request| {
                 const before = s2_event_runtime.activePartySlots(&state.combat) orelse return error.UnboundS2Formation;
@@ -154,6 +159,7 @@ fn tickWorldOrEvent(state: *journey.State, frame: SimulationInput) !pause.Effect
             }
             if (vm.takeWarp()) |warp| {
                 if (state.package.roomIndex(warp.room_id)) |dest_idx| {
+                    if (warp.same_overlay) if (state.s2_program_stage) |*driver| driver.sameOverlay(vm, warp.room_id);
                     state.field_state.enterRoom(dest_idx, .{ .x = warp.x, .y = warp.y });
                     if (warp.facing) |facing| state.field_state.facing = facing;
                     try exploration.onRoomChange(state, false);

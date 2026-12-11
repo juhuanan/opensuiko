@@ -1,4 +1,4 @@
-//! Semantic coverage of the clean ec4e6662 Journey S2 event VM.
+//! Semantic coverage of the portable Journey S2 event VM and its qualified host.
 //! This does not decode widths, qualify a running site, or authorize a
 //! command. Classify only verified instruction boundaries from the decoder.
 const std = @import("std");
@@ -41,9 +41,9 @@ pub fn action(op: u8) Entry {
         // uses portable presentation; 29 scans bytes, 31 counts child
         // delimiters rather than spawning independently owned fibers.
         // 2A/53 record a typed request; never claim launched combat.
-        0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x23, 0x28...0x2a, 0x31, 0x3e, 0x42, 0x47, 0x53, 0x54, 0x65, 0x70, 0x71, 0x86 => .{ .status = .partial },
+        0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x1f, 0x23, 0x28...0x2a, 0x31, 0x3e, 0x42, 0x47, 0x53, 0x54, 0x65, 0x70, 0x71, 0x86 => .{ .status = .partial },
         // Some have zero operands (15,2C,2D); none are native no-ops.
-        0x07, 0x0b, 0x14...0x16, 0x1f, 0x2c, 0x2d, 0x44, 0x45, 0x48, 0x59, 0x68, 0x73 => .{ .status = .consume_only },
+        0x07, 0x0b, 0x14...0x16, 0x2c, 0x2d, 0x44, 0x45, 0x48, 0x59, 0x68, 0x73 => .{ .status = .consume_only },
         else => if (op <= 0x86) .{ .status = .unsupported } else .{ .native = .outside_dispatch, .status = .unsupported },
     };
 }
@@ -68,6 +68,7 @@ pub const Route = enum {
     hosted_subset,
     diagnostic_request,
     held_request,
+    held_on_cache_miss, // matching observed pair can pass without loading material
     unsupported_mode,
     runtime_width_mismatch, // native verified extent differs from the clean handler's read count
 };
@@ -80,6 +81,15 @@ pub fn actionRoute(op: u8, operands: []const u8) ?Route {
     const first = operands[0];
     return switch (op) {
         0x0d, 0x23 => if (first == 5) .hosted_subset else .unsupported_mode,
+        // A matching sampled pair may pass without certifying its contents.
+        // Only the two proper bank/region/selector combinations can return
+        // normalized constructor data from a qualified package on a miss.
+        0x1f => if (operands.len != 3 or first > 2)
+            .unsupported_mode
+        else if (operands[1] == 13 and operands[2] == (if (first == 0) @as(u8, 27) else @as(u8, 28)))
+            .hosted_subset
+        else
+            .held_on_cache_miss,
         0x65 => if (first == 0 or first == 2) .hosted_subset else .consume_only,
         // These cases are consume-only, and for these original operand forms
         // the portable reader would also land at a different next byte.
@@ -135,6 +145,7 @@ test "clean dispatcher categories do not inherit richer work in progress" {
     try std.testing.expectEqual(Status.unsupported, action(0x20).status.?);
     try std.testing.expectEqual(Status.unsupported, action(0x4b).status.?);
     try std.testing.expectEqual(Status.unsupported, predicate(0x1f).status.?);
+    try std.testing.expectEqual(Status.partial, action(0x1f).status.?);
     try std.testing.expectEqual(Status.partial, action(0x70).status.?);
     try std.testing.expectEqual(Status.partial, action(0x86).status.?);
     try std.testing.expectEqual(Status.partial, action(0x2a).status.?);
@@ -143,6 +154,11 @@ test "clean dispatcher categories do not inherit richer work in progress" {
 }
 
 test "partial route receipts stay mode specific and do not assert a completed effect" {
+    for ([_][]const u8{ &.{ 0, 13, 27 }, &.{ 1, 13, 28 }, &.{ 2, 13, 28 } }) |ops|
+        try std.testing.expectEqual(Route.hosted_subset, actionRoute(0x1f, ops).?);
+    try std.testing.expectEqual(Route.held_on_cache_miss, actionRoute(0x1f, &.{ 2, 13, 27 }).?);
+    try std.testing.expectEqual(Route.held_on_cache_miss, actionRoute(0x1f, &.{ 0, 0, 0 }).?);
+    try std.testing.expectEqual(Route.unsupported_mode, actionRoute(0x1f, &.{ 3, 13, 28 }).?);
     try std.testing.expectEqual(Route.hosted_subset, actionRoute(0x23, &.{5}).?);
     try std.testing.expectEqual(Route.unsupported_mode, actionRoute(0x0d, &.{1}).?);
     try std.testing.expectEqual(Route.consume_only, actionRoute(0x65, &.{1}).?);

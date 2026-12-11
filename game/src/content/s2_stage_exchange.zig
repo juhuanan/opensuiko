@@ -27,7 +27,16 @@ pub const Read = struct {
     target: ?*const graph.Area,
     module: ?*const calls.Resource = null,
 };
-pub const Published = struct { read: Read };
+/// These are disjoint facts: the original optical bytes were checked, OR
+/// a bounded portable resource was actually transferred from the package.
+pub const Return = union(enum) { none, original, normalized: calls.material.Image };
+pub const Published = struct { read: Read, returned: Return };
+pub const Package = struct {
+    graph: *const graph.Packet,
+    events: *const event_vm.Packet,
+    volume: calls.material.Volume,
+};
+pub const NormalizedProgram = struct { call: *const calls.Call, resource: *const calls.Resource, image: calls.material.Image, publication: Published };
 /// A published resident image and its source-defined entrypoints. No
 /// constructor ran, no worker or handle was observed live, and this
 /// certificate does not guarantee that the sampled buffer remains resident.
@@ -62,7 +71,7 @@ pub const Session = struct {
     serial: u64 = 0,
     banks: [2]Bank = @splat(.{}),
     complete: ?bool = null,
-    pending: ?struct { read: Read, returned: bool = false } = null,
+    pending: ?struct { read: Read, returned: Return = .none } = null,
     transfer: ?Transfer = null,
     retained_final: ?Observation = null,
 
@@ -150,7 +159,7 @@ pub const Session = struct {
     /// must match this exact request's registered source extent; a timer or
     /// a package's area name is not a receipt. No original bytes are kept.
     pub fn originalReturned(self: *Session, req: Read, lba: u32, data: []const u8) !void {
-        if (!self.sameRead(req) or self.pending.?.returned) return error.StaleS2StageRead;
+        if (!self.sameRead(req) or self.pending.?.returned != .none) return error.StaleS2StageRead;
         if (req.module) |module| {
             try self.checkProgramScope(self.program_vm orelse return error.WrongS2ProgramVisit);
             const registry = self.modules orelse return error.UnboundS2StageMaterial;
@@ -160,7 +169,23 @@ pub const Session = struct {
             const dest = req.target orelse return error.UnboundS2StageMaterial;
             if (dest.lba != lba or dest.bytes != data.len or !std.mem.eql(u8, dest.sha256, &graph.sha(data))) return error.WrongS2StageExtent;
         }
-        self.pending.?.returned = true;
+        self.pending.?.returned = .original;
+    }
+
+    /// Copy the independently decoded setup data for this very request.
+    /// This does NOT attest any executable bytes, resident native worker,
+    /// native I/O timing or successful callback. Publication remains A1F's.
+    pub fn packageReturned(self: *Session, req: Read, p: *const Package) !void {
+        if (!self.sameRead(req) or self.pending.?.returned != .none) return error.StaleS2StageRead;
+        const vm = self.program_vm orelse return error.WrongS2ProgramVisit;
+        try self.checkProgramScope(vm);
+        if (p.events != vm.packet or p.graph != self.packet) return error.WrongS2ProgramPackage;
+        const registry = self.modules orelse return error.UnboundS2StageMaterial;
+        const resource = req.module orelse return error.UnboundS2StageMaterial;
+        if (req.target != null or req.address.region != 13 or registry.resource(req.address.area) != resource) return error.UnboundS2StageMaterial;
+        const image = try p.volume.read(resource);
+        if (image.bank != req.bank) return error.UnboundS2ProgramFamily;
+        self.pending.?.returned = .{ .normalized = image };
     }
     /// A1F phase 1. Superseded fibers pass the instruction WITHOUT writing
     /// any bank. A real return is published only by this same event resume.
@@ -168,8 +193,8 @@ pub const Session = struct {
         if (req.owner != self or req.visit != self.visit or !std.meta.eql(site, req.site) or fiber != req.fiber) return error.WrongS2StageIssuer;
         if (!self.sameRead(req)) return .superseded;
         if (req.module != null) try self.checkProgramScope(self.program_vm orelse return error.WrongS2ProgramVisit);
-        if (!self.pending.?.returned) return .waiting;
-        self.banks[req.bank] = .{ .observed = req.address, .content = .{ .read = req } };
+        if (self.pending.?.returned == .none) return .waiting;
+        self.banks[req.bank] = .{ .observed = req.address, .content = .{ .read = req, .returned = self.pending.?.returned } };
         self.complete = true;
         self.pending = null;
         return .published;
@@ -219,7 +244,7 @@ pub const Session = struct {
     /// A46 waits for the global +0B, then selects the live physical bank.
     /// The current request comes from the same real VM/visit, not from a
     /// caller-supplied site pointer or earlier match in the source graph.
-    pub fn programForCall(self: *const Session, vm: *const event_vm.State) !ProgramObservation {
+    fn selectedProgram(self: *const Session, vm: *const event_vm.State) !ProgramObservation {
         try self.checkProgramScope(vm);
         const call = vm.pendingProgram() orelse return error.MissingS2PendingProgram;
         const registry = self.modules orelse return error.UnboundS2ProgramRegistry;
@@ -240,6 +265,20 @@ pub const Session = struct {
             source.constructor >= module.size or source.update >= module.size or
             module.first_word < base or module.first_word - base != source.constructor) return error.UnboundS2ProgramFamily;
         return .{ .publication = v, .call = call, .resource = module, .source = source };
+    }
+    /// A normal transported setup cannot mint an original-image certificate.
+    pub fn programForCall(self: *const Session, vm: *const event_vm.State) !ProgramObservation {
+        const observed = try self.selectedProgram(vm);
+        if (observed.publication.returned != .original) return error.UnboundS2ProgramResidency;
+        return observed;
+    }
+    pub fn normalizedForCall(self: *const Session, vm: *const event_vm.State, pack: *const Package) !NormalizedProgram {
+        const observed = try self.selectedProgram(vm);
+        if (pack.events != vm.packet or pack.graph != self.packet) return error.WrongS2ProgramPackage;
+        if (observed.publication.returned != .normalized) return error.UnboundS2NormalizedProgram;
+        const image = observed.publication.returned.normalized;
+        if (!std.meta.eql(image, try pack.volume.read(observed.resource))) return error.ChangedS2ProgramResidency;
+        return .{ .call = observed.call, .resource = observed.resource, .image = image, .publication = observed.publication };
     }
     /// Re-sample through the same live owner. A copied session, CD issue,
     /// external overwrite, or later publication must not inherit an old root.

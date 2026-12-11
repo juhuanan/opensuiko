@@ -230,6 +230,8 @@ pub const LiveChoice = struct {
 };
 
 pub const WarpRequest = struct {
+    /// Only original A0C retains the current area overlay.
+    same_overlay: bool = false,
     room_id: []const u8,
     x: i32,
     y: i32,
@@ -259,7 +261,19 @@ pub const PartyChangeRequest = struct {
 };
 pub const PartyHold = enum { status, formation, projection };
 
+/// A1F is a two-dispatch operation. The token belongs to this visit and
+/// source fiber, never to the following A46 or to the party save.
+pub const StageToken = struct { owner: *const anyopaque, visit: u64, issue: u64, fiber: u8, event: u16, pc: usize };
+pub const StageStep = union(enum) { wait: StageToken, advance, held: anyerror };
+pub const StagePort = struct {
+    owner: *anyopaque,
+    drive: *const fn (*anyopaque, *const State, u8, usize, [3]u8, ?StageToken) StageStep,
+    ready: *const fn (*anyopaque, *const State) bool,
+    invalidate: *const fn (*anyopaque, *const State) void,
+};
 pub const Fiber = struct {
+    stage_token: ?StageToken = null,
+    stage_block: ?anyerror = null,
     active: bool = false,
     event_index: u16 = 0,
     trigger_mask: u8 = 0,
@@ -281,6 +295,7 @@ pub const Fiber = struct {
 };
 
 pub const TickInput = struct {
+    stage: ?StagePort = null,
     hero_x: i32,
     hero_y: i32,
     hero_facing: field.Direction,
@@ -604,6 +619,8 @@ pub const PendingBattle = struct {
 pub const State = struct {
     packet: *const Packet,
     room_visit: u64 = 0,
+    portable_stages: bool = false, // installed by a qualified package host, not a save flag
+    unsaved_stage: bool = false, // typed bank state has no disk/legacy representation
     current_room: ?*const RoomEvents = null,
     character_status: ?CharacterStatus = null,
     // Keep unbound effects pending rather than continuing with fabricated state.
@@ -652,6 +669,7 @@ pub const State = struct {
     }
 
     pub fn hasActiveModal(self: *const State) bool {
+        for (self.fibers) |f| if (f.active and f.trigger_mask & 3 != 0 and (f.stage_token != null or f.stage_block != null)) return true;
         return self.active_dialogue != null or self.active_choice != null or self.controls_locked or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null;
     }
 
@@ -706,7 +724,7 @@ pub const State = struct {
     pub fn checkpoint(self: *const State, room_id: []const u8) !Checkpoint {
         // No part of +12CA is in the native card payload [80AE,9FFE).
         // Refuse a snapshot that would silently discard an observed prefix.
-        if (self.program_hold != null or !std.meta.eql(self.program_args, program.unknown)) return error.GameBusy;
+        if (self.unsaved_stage or self.program_hold != null or !std.meta.eql(self.program_args, program.unknown)) return error.GameBusy;
         if (self.current_room != self.packet.findRoom(room_id)) return error.InvalidSave;
         if (self.hasActiveModal() or self.pending_warp != null or self.pending_bgm != null or
             self.pending_battle != null or self.pending_service != null) return error.GameBusy;
@@ -722,7 +740,7 @@ pub const State = struct {
         try saved.validate(self.packet, room_id);
         const packet = self.packet;
         const previous_visit = self.room_visit;
-        self.* = .{ .packet = packet, .room_visit = previous_visit, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
+        self.* = .{ .packet = packet, .room_visit = previous_visit, .portable_stages = self.portable_stages, .story = saved.story, .event_flags = saved.event_flags, .area_flags = saved.area_flags, .recruit_flags = saved.recruit_flags, .character_status = saved.character_status, .temp_flags = saved.temp_flags, .aux_flags = saved.aux_flags, .last_choice = saved.last_choice };
         self.bindRoom(room_id); // invalidate earlier diagnostic leases; do not run room-entry events
         self.local_flags = saved.local_flags;
         for (&self.actors, &saved.actors) |*actor, entry| if (entry) |a| {
@@ -976,7 +994,9 @@ pub const State = struct {
             var safety: usize = 0;
             while (safety < 256) : (safety += 1) {
                 var f = &self.fibers[fi];
-                if (!f.active or (f.trigger_mask & mask) == 0) break;
+                // An init-trigger stage started in enterRoomAt may initially
+                // have no borrowed host; retry that held instruction only.
+                if (!f.active or ((f.trigger_mask & mask) == 0 and f.stage_token == null and f.stage_block == null)) break;
                 if (self.active_dialogue != null or self.active_choice != null or self.pending_warp != null or self.pending_battle != null or self.pending_service != null) return;
                 if (f.wait_ticks > 0) {
                     f.wait_ticks -= 1;
@@ -1171,6 +1191,7 @@ pub const State = struct {
                         .room_id = dest.room_id,
                         .x = px - dest.crop_x,
                         .y = py,
+                        .same_overlay = true,
                     };
                     f.active = false;
                     return false;
@@ -1440,10 +1461,40 @@ pub const State = struct {
                 _ = readByte(f) orelse return false;
                 _ = readByte(f) orelse return false;
             },
-            0x1F => { // Camera scroll target (3 bytes)
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
-                _ = readByte(f) orelse return false;
+            0x1F => { // 800A0C6C..E30: stage a physical bank, not a camera scroll.
+                const raw = [3]u8{ readByte(f) orelse return false, readByte(f) orelse return false, readByte(f) orelse return false };
+                if (self.portable_stages) {
+                    const after = f.pc;
+                    f.pc = opcode_pc;
+                    const step = if (input.stage) |port| port.drive(port.owner, self, fiber_idx, opcode_pc, raw, f.stage_token) else StageStep{ .held = error.MissingS2StageHost };
+                    switch (step) {
+                        .wait => |token| {
+                            self.unsaved_stage = true;
+                            f.stage_token = token;
+                            f.stage_block = null;
+                            return false;
+                        },
+                        .held => |e| {
+                            f.stage_block = e;
+                            return false;
+                        },
+                        .advance => {
+                            f.stage_token = null;
+                            f.stage_block = null;
+                            f.pc = after;
+                        },
+                    }
+                } // legacy packets retain their prior no-effect behavior
+            },
+            0x69 => {
+                // Unknown original audio/CD work must not leave an apparently
+                // verified program bank. This does not acknowledge or perform
+                // the audio request; preserve the existing unsupported stop.
+                if (self.portable_stages) {
+                    if (input.stage) |port| port.invalidate(port.owner, self);
+                }
+                f.active = false;
+                return false;
             },
             0x70, 0x86 => {
                 const bound_script = self.current_room == room and f.event_index < room.events.len and
@@ -1465,6 +1516,13 @@ pub const State = struct {
                 // 800A0AC8 requests the *live* staged program. Argument
                 // bytes are not a registration, completion, or party change.
                 f.pc = opcode_pc;
+                // A46's native +0B test precedes its operands. While a
+                // stage issuer may still publish, yield only this fiber.
+                if (self.portable_stages and (input.stage == null or !input.stage.?.ready(input.stage.?.owner, self))) {
+                    f.stage_block = error.AwaitingS2ProgramStage;
+                    return false;
+                }
+                f.stage_block = null;
                 self.program_hold = .unbound_callback;
                 self.program_caller = fiber_idx;
                 return false;

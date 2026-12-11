@@ -95,6 +95,7 @@ pub const Bundle = struct {
     unite_actors: ?*const battle.actor_host.Bundle = null,
     room_battles: ?*BattleRooms = null,
     s2_events: ?*const s2_event_runtime.Packet = null,
+    s2_program_package: ?*const s2_staging.Package = null,
     // Advisory statement from a consistent Journey/seed export, not an
     // authentication signature or authority to synthesize title/gameplay.
     s2_retail_start_origin: bool = false,
@@ -584,9 +585,23 @@ pub const Bundle = struct {
             out.* = graph.value;
             break :blk out;
         } else null;
+        const program_package: ?*const s2_staging.Package = blk: {
+            const ev = s2_events orelse break :blk null;
+            const reg = if (ev.program_calls) |*r| r else break :blk null;
+            if (reg.setup_sha256 == null) break :blk null;
+            const graph = routes orelse return diagnostic.record("s2_events.zon", error.MissingS2StagePaths);
+            if (graph.stage_paths == null) return diagnostic.record("s2_route_graph.zon", error.MissingS2StagePaths);
+            const material = s2_event_runtime.program.calls.material;
+            const bytes = directory.readFileAlloc(io, material.path, backing, .limited(material.byte_len + 1)) catch |e| return diagnostic.record(material.path, e);
+            defer backing.free(bytes);
+            const volume = material.Volume.open(bytes, reg) catch |e| return diagnostic.record(material.path, e);
+            const pkg = try content_allocator.create(s2_staging.Package);
+            pkg.* = .{ .graph = graph, .events = ev, .volume = volume };
+            break :blk pkg;
+        };
         const save_hashes = try content_allocator.create(journey.SaveContentHashes);
         save_hashes.* = .{ .spells = .{ .packet = spell_scenes }, .unites = .{ .packet = unite_actors } };
-        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items, .s2_item_catalogue = native_items, .s2_merchants = native_merchants, .s2_roster = native_roster, .s2_initial_party = initial_party, .s2_route_graph = routes, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .s2_retail_start_origin = s2_origin.retail, .s2_war_plans = s2_war_plans, .s2_duel_programs = s2_duel_programs, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
+        return .{ .arena = arena, .save_content_hashes = save_hashes, .package = package.value, .combat = combat.value, .data = data.value, .items = items.value, .shared_item_catalogue = shared_items, .s2_item_catalogue = native_items, .s2_merchants = native_merchants, .s2_roster = native_roster, .s2_initial_party = initial_party, .s2_route_graph = routes, .inn = inn_rules, .ui = ui, .field_locale = field_locale, .battle_host = try battle.IntegrationHost.init(content_allocator), .spell_scenes = spell_scenes, .unite_actors = unite_actors, .room_battles = room_battles, .s2_events = s2_events, .s2_program_package = program_package, .s2_retail_start_origin = s2_origin.retail, .s2_war_plans = s2_war_plans, .s2_duel_programs = s2_duel_programs, .dice_host = dice_host, .dice_model = dice_model, .duel_art = duel_art, .crossing_art = crossing.crossing_art, .boat_data = crossing.boat_data, .teleport_catalogue = teleport_catalogue, .region_bgm = region_bgm };
     }
 
     /// Source diagnostics only. This does not create a live loader or tell

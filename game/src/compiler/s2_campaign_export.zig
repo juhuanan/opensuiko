@@ -1059,9 +1059,15 @@ pub fn exportCampaignPackage(
 
     // 8. Emit `s2_events.zon` (`suikoden2-events/1`).
     const call_sites = opcode_audit.program_calls.items;
-    const program_calls: ?@import("s2_program_args").calls.Registry = if (opcode_audit.qualified and call_sites.len != 0) .{
-        .sites = call_sites,
-        .resources = try @import("s2_field_programs.zig").collect(io, arena, image, slus_bytes, entries),
+    const program_wire = @import("s2_program_args").calls;
+    const program_calls: ?program_wire.Registry = if (opcode_audit.qualified and call_sites.len != 0) blk: {
+        const programs = try @import("s2_field_programs.zig").collect(io, arena, image, slus_bytes, entries);
+        try field_dir.writeFile(io, .{ .sub_path = program_wire.material.filename, .data = &programs.setup });
+        break :blk .{
+            .sites = call_sites,
+            .resources = programs.resources,
+            .setup_sha256 = program_wire.material.sha(&programs.setup),
+        };
     } else null;
     const s2_events_zon = try zon_fmt.stringifyAlloc(arena, .{
         .schema = "suikoden2-events/1",

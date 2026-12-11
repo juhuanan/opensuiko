@@ -4,6 +4,8 @@ const std = @import("std");
 const isa = @import("s2_field_isa");
 const eq = std.mem.eql;
 
+pub const material = @import("s2_program_material.zig");
+
 pub const Call = struct {
     room_id: []const u8,
     event: u16,
@@ -63,6 +65,7 @@ pub const Registry = struct {
     /// A matching header word is not evidence that a resource is callable.
     resources: []const Resource,
     sites: []const Call,
+    setup_sha256: ?[64]u8 = null,
     pub fn at(r: *const Registry, room: []const u8, event: u16, pc: usize) ?*const Call {
         for (r.sites) |*c| if (c.event == event and c.pc == pc and eq(u8, c.room_id, room)) return c;
         return null;
@@ -72,6 +75,7 @@ pub const Registry = struct {
     }
     pub fn validate(r: *const Registry) !void {
         if (r.sites.len == 0) return error.InvalidS2CallRegistry;
+        if (r.setup_sha256) |claim| if (!eq(u8, &claim, material.retail_stamp)) return error.InvalidS2CallRegistry;
         try validateResources(r.resources);
     }
 };
