@@ -9,20 +9,25 @@ pub const Layout = enum {
     north_america_1_0,
     europe,
     japan_1_1,
+    japan_original,
+
+    pub fn isJapanese(self: Layout) bool {
+        return self == .japan_1_1 or self == .japan_original;
+    }
 
     pub fn forRelease(id: ps1.Id) !Layout {
         return switch (id) {
-            .north_america_1_1 => .north_america_1_1,
+            .north_america_1_1, .asia => .north_america_1_1,
             .north_america_1_0 => .north_america_1_0,
             .europe => .europe,
             .japan_1_1 => .japan_1_1,
-            .asia, .japan_original => error.UnqualifiedPs1Layout,
+            .japan_original => .japan_original,
         };
     }
 
     pub fn address(self: Layout, comptime na11: u32) u32 {
-        if (self == .japan_1_1) {
-            return comptime switch (na11) {
+        if (self.isJapanese()) {
+            const jp11 = comptime switch (na11) {
                 0x800CA38C, 0x800CA408 => na11 + 0x361C,
                 0x800CBBE8 => 0x800CF69C,
                 0x800CC164 => 0x800CFD5C,
@@ -50,6 +55,24 @@ pub const Layout = enum {
                 0x801765BC => 0x80177D84,
                 else => @compileError("unmapped Japan 1.1 shop reference " ++ std.fmt.comptimePrint("0x{X}", .{na11})),
             };
+            if (self == .japan_original) {
+                return comptime switch (na11) {
+                    0x800D0B74 => 0x800D4904,
+                    0x800D0C08...0x800D0CD8 => na11 + 0x3D94,
+                    0x800F0708 => 0x800F5DDC,
+                    0x800F07AC => 0x800F5E84,
+                    0x800F0850 => 0x800F5F2C,
+                    0x800F0920 => 0x800F6000,
+                    0x800F09F0 => 0x800F60D4,
+                    0x800F3280 => 0x800F8858,
+                    0x80167658...0x8016C400 => jp11 + 0x34FC,
+                    0x801765BC => 0x80177D84 + 0x35BC,
+                    0x800DBBF4 => 0x800E0A1C,
+                    0x800DBC58 => 0x800E0A7C,
+                    else => jp11,
+                };
+            }
+            return jp11;
         }
         // Ranges cover the referenced members of each measured block. The two
         // NA 1.0 trigonometry entry points are linked independently.
@@ -69,7 +92,7 @@ pub const Layout = enum {
             .north_america_1_1 => na11,
             .north_america_1_0 => sites[0],
             .europe => sites[1],
-            .japan_1_1 => unreachable,
+            .japan_1_1, .japan_original => unreachable,
         };
     }
 

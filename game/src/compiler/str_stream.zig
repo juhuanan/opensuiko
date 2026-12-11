@@ -25,7 +25,7 @@ pub const Spec = struct {
 };
 /// Physical addresses are taken from the selected ISO directory.
 pub fn movies(release: ps1.Id) [3]Spec {
-    const jp = release == .japan_1_1;
+    const jp = release.isJapanese();
     return .{
         .{ .id = .logo, .path = if (jp) "DEMO/KONAMIC5.STR" else "DEMO/573LOGO.STR", .catalog_bytes = if (jp) 3440640 else 2932736, .sectors = 1135, .next = .opening, .partial_last_chunks = if (jp) 5 else 4 },
         .{ .id = .opening, .path = if (jp) "DEMO/OPEN15MX.STR" else "DEMO/SUIKODEN.STR", .catalog_bytes = if (jp) 34607104 else 33830912, .sectors = if (text.active_pal_translation == .spanish) 16470 else 16489, .next = .title },
@@ -105,6 +105,7 @@ fn classify(subheader: []const u8, payload: []const u8) !Kind {
     if (subheader.len != 8 or payload.len < 4) return error.TruncatedStrSector;
     if (!std.mem.eql(u8, subheader[0..4], subheader[4..8])) return error.InvalidStrXaSubheader;
     if (std.mem.eql(u8, subheader[0..4], "\x00\x01\x42\x80") or
+        std.mem.eql(u8, subheader[0..4], "\x01\x01\x42\x80") or
         (text.active_pal_translation == .spanish and std.mem.eql(u8, subheader[0..4], "\x00\x01\x48\x00")))
     {
         if (!std.mem.eql(u8, payload[0..4], magic)) return error.InvalidStrVideoHeader;

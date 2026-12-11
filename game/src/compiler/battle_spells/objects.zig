@@ -401,7 +401,7 @@ pub fn columnConstructors(arena: std.mem.Allocator, image: Image, facts: SourceF
         .{ .pc = 0x80120AC8, .w = 0xAC430050 },
     };
     for (witnesses) |wt| {
-        if (try image.word(wt.pc) != wt.w) return error.ColumnConstructorSourceChanged;
+        if (!(try image.matchesWord(wt.pc, wt.w))) return error.ColumnConstructorSourceChanged;
     }
 
     const init_a = try Analysis.init(arena, image, .{ .start = facts.initializer, .cut_backedges = true });
@@ -904,39 +904,46 @@ pub fn orbitRandomParameters(image: Image, init_a: Analysis, ctor_site: u32) !Or
             bias = sx16(val);
             spc += 4;
         }
-        const sw = try image.codeWord(spc);
-        if (((sw >> 16) & 31) != reg) continue;
-        const sslot = init_a.slotOf(spc) orelse continue;
-        const s_regs = init_a.before[sslot] orelse st_regs;
-        const base_r = s_regs[(sw >> 21) & 31];
-        const imm = sx16(sw);
-        const stackOff = struct {
-            fn of(v: Value) ?i32 {
-                return switch (v) {
-                    .stack => 0,
-                    .op => |o| if (o.kind == .add and o.b == .int_lit) (if (of(o.a)) |p| p + o.b.int_lit else null) else null,
-                    else => null,
+        // GCC 2.5.x may schedule an unrelated argument store and `jal` before storing `reg` in the delay slot.
+        for (0..3) |step| {
+            const cand_pc = spc + @as(u32, @intCast(step * 4));
+            if (cand_pc >= init_a.end) break;
+            const sw = try image.codeWord(cand_pc);
+            if (((sw >> 16) & 31) != reg) continue;
+            const sslot = init_a.slotOf(cand_pc) orelse continue;
+            const s_regs = init_a.before[sslot] orelse st_regs;
+            const base_r = s_regs[(sw >> 21) & 31];
+            const imm = sx16(sw);
+            const stackOff = struct {
+                fn of(v: Value) ?i32 {
+                    return switch (v) {
+                        .stack => 0,
+                        .op => |o| if (o.kind == .add and o.b == .int_lit) (if (of(o.a)) |p| p + o.b.int_lit else null) else null,
+                        else => null,
+                    };
+                }
+            }.of;
+            if ((sw >> 26) == 43) {
+                if (stackOff(base_r)) |bo| if (stackOff(s_regs[29])) |sp_o| {
+                    if (bo + imm == sp_o + 20) {
+                        size_mod = @as(i32, 1) << bits;
+                        size_bias = bias;
+                        break;
+                    }
                 };
             }
-        }.of;
-        if ((sw >> 26) == 43) {
-            if (stackOff(base_r)) |bo| if (stackOff(s_regs[29])) |sp_o| {
-                if (bo + imm == sp_o + 20) {
-                    size_mod = @as(i32, 1) << bits;
-                    size_bias = bias;
+            if ((sw >> 26) == 41) {
+                var target_base = base_r;
+                var total_imm = imm;
+                if (target_base == .member) {
+                    total_imm += target_base.member.offset;
+                    target_base = target_base.member.base;
                 }
-            };
-        }
-        if ((sw >> 26) == 41) {
-            var target_base = base_r;
-            var total_imm = imm;
-            if (target_base == .member) {
-                total_imm += target_base.member.offset;
-                target_base = target_base.member.base;
-            }
-            if (target_base == .call and target_base.call.target == graphic_ctor and target_base.call.pc == ctor_site and total_imm == 68) {
-                angle_mod = @as(i32, 1) << bits;
-                angle_bias = bias;
+                if (target_base == .call and target_base.call.target == graphic_ctor and target_base.call.pc == ctor_site and total_imm == 68) {
+                    angle_mod = @as(i32, 1) << bits;
+                    angle_bias = bias;
+                    break;
+                }
             }
         }
     }
@@ -948,6 +955,36 @@ pub fn orbitRandomParameters(image: Image, init_a: Analysis, ctor_site: u32) !Or
         if ((w >> 26) == 0 and (w & 63) == 26) {
             const dv = st_regs[(w >> 16) & 31];
             if (dv == .int_lit and dv.int_lit > 1 and dv.int_lit < 512) div_val = dv.int_lit;
+        } else if (div_val == null and (w >> 26) == 0 and (w & 63) == 24) {
+            // GCC 2.5.x reciprocal division: mult rs, rt; ...; mfhi rd; [addu]; [sra rd, rd, shift].
+            const cand_vals = [2]Value{ st_regs[(w >> 16) & 31], st_regs[(w >> 21) & 31] };
+            for (cand_vals) |mv| {
+                if (mv != .int_lit) continue;
+                const mult_const: u64 = @as(u32, @bitCast(mv.int_lit));
+                if (mult_const < 0x10000000) continue;
+                var k: u32 = 4;
+                while (k <= 24 and pc + k < init_a.end) : (k += 4) {
+                    const mw = try image.codeWord(pc + k);
+                    if ((mw >> 26) == 0 and (mw & 63) == 16) { // mfhi
+                        var reg = (mw >> 11) & 31;
+                        var sh: u6 = 0;
+                        var j: u32 = 4;
+                        while (j <= 12 and pc + k + j < init_a.end) : (j += 4) {
+                            const nw = try image.codeWord(pc + k + j);
+                            if ((nw >> 26) == 0 and (nw & 63) == 33 and (((nw >> 21) & 31) == reg or ((nw >> 16) & 31) == reg)) {
+                                reg = (nw >> 11) & 31;
+                            } else if ((nw >> 26) == 0 and (nw & 63) == 3 and ((nw >> 16) & 31) == reg) {
+                                sh = @intCast((nw >> 6) & 31);
+                                break;
+                            }
+                        }
+                        const q = ((@as(u64, 1) << (32 + sh)) + mult_const / 2) / mult_const;
+                        if (q > 1 and q < 512) div_val = @intCast(q);
+                        break;
+                    }
+                }
+                if (div_val != null) break;
+            }
         }
     }
     return .{

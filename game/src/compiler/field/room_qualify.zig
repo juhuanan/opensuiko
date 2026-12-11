@@ -720,7 +720,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                     const updates = 0x24 * 4;
                     if (dx != 0 or dy != 0xFFFFFFFF or scene_inits[0][1].camera.y != updates or
                         try common_mod.mainWord(main_body, 0x8013CC94) != 0x000318C0 or
-                        try common_mod.mainWord(main_body, 0x8013EDBC) != 0x24E2FFFE or
+                        try common_mod.mainWord(main_body, 0x8013EDBC) != @as(u32, if (common_mod.main_layout.id == .japan_original) 0x24A5FFFE else 0x24E2FFFE) or
                         target.spawn.x != @as(i64, transfer.warp.x) * 8 or target.spawn.y != @as(i64, transfer.warp.y) * 8) break :arrival;
                     route.pan = .{ .dx = @bitCast(dx), .dy = @bitCast(dy), .updates = updates };
                 }
@@ -1158,7 +1158,7 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                     return BlockerTrace.reject(spec.trace, "castle_tier_callback_context"),
                 .cursor_only, .dice_setup, .dice_wait, .alternate_dice_setup, .alternate_dice_wait => {
                     if (scenery_scene == .kwanda_resolution and index == 4 and story_scenes.kwandaCallback(instruction)) continue;
-                    if (teo_duel and spec.number == 1 and index == 3 and instruction.row.pc == 0xC70C and instruction.callback == .cursor_only) continue;
+                    if (teo_duel and spec.number == 1 and index == 3 and (instruction.row.pc == 0xC70C or (common_mod.main_layout.id == .japan_original and instruction.row.pc == 0xC71C)) and instruction.callback == .cursor_only) continue;
                     if (early_manor and scenes[index] == .manor_rune and callback_scenes.sourceOnly(.manor_rune, instruction)) continue;
                     if (lorimar and callback_scenes.lorimarProjection(scenes[index]) and instruction.callback == .cursor_only) continue;
                     if (interaction and scenes[index] == .hermitage_abduction and instruction.callback == .cursor_only) continue;
@@ -1419,9 +1419,16 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
                         const staging = crossAreaSource(directories, spec.file, 26) orelse return false;
                         const staged = try image.extract(io, allocator, staging.lba, staging.size);
                         defer allocator.free(staged);
-                        const jp = common_mod.main_layout.id == .japan_1_1;
-                        const s0: usize = if (jp) 0x387B8 else 0x38870;
-                        const s1: usize = if (jp) 0x38890 else 0x38948;
+                        const s0: usize = switch (common_mod.main_layout.id) {
+                            .japan_original => 0x387D0,
+                            .japan_1_1 => 0x387B8,
+                            else => 0x38870,
+                        };
+                        const s1: usize = switch (common_mod.main_layout.id) {
+                            .japan_original => 0x388A8,
+                            .japan_1_1 => 0x38890,
+                            else => 0x38948,
+                        };
                         const p20: usize = s0 + 0xCF;
                         const p27: usize = s1 + 0xCF;
                         if (staged.len <= p27 + 6 or !std.mem.eql(u8, staged[s0..p20], staged[s1..p27])) return false;
@@ -1629,10 +1636,11 @@ pub fn qualifyGraphRoom(allocator: std.mem.Allocator, data: []const u8, main_bod
     const ceremony_dock = ceremony: {
         if (!std.mem.eql(u8, spec.id, "vb5c4_room_8") or entities.len != 28 or !has_scene_init or
             !has_point_handoff or data.len < 0x3E3B8 or !gateInitializer(entities[1]) or scene_inits[1].len == 0) break :ceremony false;
-        const arrivals = if (common_mod.main_layout.id == .japan_1_1)
-            [_]usize{ 0x3DB14, 0x3DB81 }
-        else
-            [_]usize{ 0x3E344, 0x3E3B1 };
+        const arrivals = switch (common_mod.main_layout.id) {
+            .japan_original => [_]usize{ 0x3CD3D, 0x3CDA9 },
+            .japan_1_1 => [_]usize{ 0x3DB14, 0x3DB81 },
+            else => [_]usize{ 0x3E344, 0x3E3B1 },
+        };
         for ([_]usize{ 7, 8 }, arrivals) |index, pc| {
             const entity = entities[index];
             const guard = sourceTail(data, entity.stream_offsets[1]);

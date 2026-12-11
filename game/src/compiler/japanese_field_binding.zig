@@ -309,9 +309,15 @@ fn matchRoom(a: Allocator, scratch: Allocator, room: Room, en: []const u8, ja: [
 // MAIN 0x80145C68 looks up party IDs through the order table, then
 // reads compact names below ID 120 and halfword names for the remaining IDs.
 pub fn speakerNames(a: Allocator, body: []const u8) ![256]?Name {
+    return speakerNamesForRelease(a, body, .japan_1_1);
+}
+
+pub fn speakerNamesForRelease(a: Allocator, body: []const u8, release: ps1.Id) ![256]?Name {
     const mips = @import("war_source.zig");
-    const ids = try catalog.toOffset(catalog.main_base, try mips.address(body, try catalog.toOffset(catalog.main_base, 0x80145c88, body.len)), body.len);
-    const table = try catalog.toOffset(catalog.main_base, try mips.address(body, try catalog.toOffset(catalog.main_base, 0x80145cd0, body.len)), body.len);
+    const ids_ref: u32 = if (release == .japan_original) 0x801447a4 else 0x80145c88;
+    const tbl_ref: u32 = if (release == .japan_original) 0x801447ec else 0x80145cd0;
+    const ids = try catalog.toOffset(catalog.main_base, try mips.address(body, try catalog.toOffset(catalog.main_base, ids_ref, body.len)), body.len);
+    const table = try catalog.toOffset(catalog.main_base, try mips.address(body, try catalog.toOffset(catalog.main_base, tbl_ref, body.len)), body.len);
     var names: [256]?Name = @splat(null);
     for (1..256) |i| {
         const id: u8 = @intCast(i);

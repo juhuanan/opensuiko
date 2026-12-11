@@ -36,15 +36,15 @@ pub const PlayResource = struct {
     /// shifting `character_type`, `equipment_kind_mask`, and
     /// `allowed_restricted_runes` down by one byte.
     pub fn characterType(self: PlayResource) u8 {
-        return self.header[if (self.release == .japan_1_1) 9 else 10];
+        return self.header[if (self.release.isJapanese()) 9 else 10];
     }
 
     pub fn equipmentKindMask(self: PlayResource) u8 {
-        return self.header[if (self.release == .japan_1_1) 10 else 11];
+        return self.header[if (self.release.isJapanese()) 10 else 11];
     }
 
     pub fn allowedRestrictedRunes(self: PlayResource) [8]u8 {
-        const start: usize = if (self.release == .japan_1_1) 11 else 12;
+        const start: usize = if (self.release.isJapanese()) 11 else 12;
         return self.header[start..][0..8].*;
     }
 };
@@ -258,7 +258,7 @@ pub fn loadPlayResourcesForRelease(io: std.Io, allocator: std.mem.Allocator, ima
         if (entry.size < 0x40) return error.InvalidPlayResource;
         const data = try image.extract(io, allocator, entry.lba, entry.size);
         const cid = data[0];
-        const name = if (release == .japan_1_1)
+        const name = if (release.isJapanese())
             try @import("japanese_text.zig").decode(allocator, data[1..9], .compact)
         else name: {
             var j: usize = 1;

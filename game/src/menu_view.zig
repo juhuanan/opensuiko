@@ -8,6 +8,12 @@ fn menuText(context: *const ui.Context, caption: []const u8, x: i32, y: i32, siz
     context.text(context.label(.menu, caption, caption), x, y, size, color);
 }
 
+fn drawYesNo(context: *const ui.Context, yes: bool, x: i32, y: i32, size: i32, color: rl.Color) void {
+    const yes_text = context.label(.menu, "Yes", "Yes");
+    const no_text = context.label(.menu, "No", "No");
+    context.numberText("{s}{s}    {s}{s}", .{ if (yes) "> " else "  ", yes_text, if (!yes) "> " else "  ", no_text }, x, y, size, color);
+}
+
 fn frame(context: *const ui.Context, rect: layout.Rect) void {
     context.window(rect.x, rect.y, rect.w, rect.h);
 }
@@ -167,7 +173,7 @@ fn drawBathhouse(menu: pause.State, context: *const ui.Context) void {
     menuText(context, "Bathhouse", 174, 65, 22, .gold);
     if (menu.phase == .bathhouse) {
         menuText(context, "Take a bath?", 174, 135, 19, .ray_white);
-        menuText(context, if (menu.yes) "> Yes     No" else "  Yes   > No", 174, 185, 19, .gold);
+        drawYesNo(context, menu.yes, 174, 185, 19, .gold);
     } else {
         menuText(context, "Steam rises from the warm water.", 174, 135, 17, .ray_white);
         menuText(context, "Confirm to leave", 174, 185, 16, .gold);
@@ -190,7 +196,7 @@ fn drawAppraisal(menu: pause.State, game: field.State, context: *const ui.Contex
         };
         frame(context, layout.dialog);
         context.numberText("Appraise this urn for {d} bits?", .{fee}, 80, 174, 18, .ray_white);
-        menuText(context, if (menu.yes) "> Yes    No" else "  Yes  > No", 100, 230, 20, .gold);
+        drawYesNo(context, menu.yes, 100, 230, 20, .gold);
     } else if (menu.phase == .appraisal_notice) {
         frame(context, layout.notice);
         context.text(menu.message, 48, 191, 17, .gold);
@@ -219,7 +225,7 @@ fn drawStorageItems(menu: pause.State, game: field.State, context: *const ui.Con
     if (menu.phase == .confirm_storage) {
         frame(context, layout.dialog);
         context.numberText("{s} {s}?", .{ if (menu.storage_withdraw) "Withdraw" else "Deposit", context.label(.item, @tagName(menu.storage_id.?), menu.storage_id.?.name()) }, 80, 172, 17, .ray_white);
-        menuText(context, if (menu.yes) "> Yes    No" else "  Yes  > No", 100, 230, 20, .gold);
+        drawYesNo(context, menu.yes, 100, 230, 20, .gold);
     } else if (menu.phase == .storage_notice) {
         context.window(24, 166, 464, 116);
         context.text(menu.message, 38, 191, 16, .gold);
@@ -304,7 +310,7 @@ fn drawEquipment(menu: pause.State, game: field.State, context: *const ui.Contex
             combat.checkEquipment(menu.member, menu.equipment_slot, gear) catch break :available false;
             break :available true;
         } else false;
-        context.numberText("{s}{s}", .{ if (index == menu.slot) "> " else "  ", if (index == 0) "Remove" else stackName(context, inventory.slots[index - 1].?) }, 174, 133 + @as(i32, @intCast(index - start)) * 23, 16, if (enabled) .ray_white else .gray);
+        context.numberText("{s}{s}", .{ if (index == menu.slot) "> " else "  ", if (index == 0) context.label(.menu, "Remove", "Remove") else stackName(context, inventory.slots[index - 1].?) }, 174, 133 + @as(i32, @intCast(index - start)) * 23, 16, if (enabled) .ray_white else .gray);
     }
     const selected = if (menu.slot == 0) null else combat.gearIndex(inventory.slots[menu.slot - 1].?.id);
     var preview = combat.*;
@@ -408,7 +414,7 @@ fn drawRuneService(menu: pause.State, game: field.State, context: *const ui.Cont
         context.numberText("{s} {s}'s rune?", .{ if (menu.phase == .confirm_rune_remove) "Remove" else "Change", context.memberName(combat.progress.party.at(menu.target)) }, 48, 131, 19, .ray_white);
         if (menu.phase == .confirm_rune_attach) context.text(stackName(context, game.progress.party.at(menu.member).inventory.slots[menu.slot].?), 48, 180, 18, .gold);
         menuText(context, "No service fee.", 48, 228, 16, .light_gray);
-        menuText(context, if (menu.yes) "> Yes     No" else "  Yes   > No", 48, 288, 20, .ray_white);
+        drawYesNo(context, menu.yes, 48, 288, 20, .ray_white);
     }
 }
 
@@ -425,7 +431,7 @@ fn drawBlacksmith(menu: pause.State, context: *const ui.Context) void {
         const next = preview.stats(menu.member).attack;
         context.numberText("Level {d} -> {d}   ATK {d} -> {d}", .{ level, level + 1, combat.stats(menu.member).attack, next }, 48, 211, 18, .sky_blue);
         context.numberText("Price: {d} bits", .{price}, 48, 245, 18, .ray_white);
-        if (menu.phase == .confirm_blacksmith) menuText(context, if (menu.yes) "> Yes     No" else "  Yes   > No", 48, 294, 20, .ray_white);
+        if (menu.phase == .confirm_blacksmith) drawYesNo(context, menu.yes, 48, 294, 20, .ray_white);
     } else |_| menuText(context, "I cannot sharpen this weapon further.", 48, 211, 17, .light_gray);
     if (menu.phase == .blacksmith) menuText(context, "Left/Right: member   Z: sharpen   X: leave", 48, 330, 14, .light_gray);
 }
@@ -453,7 +459,7 @@ fn drawShop(menu: pause.State, game: field.State, context: *const ui.Context) vo
     context.numberText("Inventory {d}/9", .{member.inventory.count()}, 28, 234, 17, .ray_white);
     if (menu.phase == .confirm_buy) {
         context.numberText("Buy {s} for this member?", .{context.label(.item, @tagName(stock[menu.stock_slot]), stock[menu.stock_slot].name())}, 28, 269, 17, .ray_white);
-        menuText(context, if (menu.yes) "> Yes     No" else "  Yes   > No", 40, 311, 20, .ray_white);
+        drawYesNo(context, menu.yes, 40, 311, 20, .ray_white);
     } else menuText(context, "Up/Down: item   Left/Right: member   Z: buy", 28, 307, 14, .light_gray);
 }
 
@@ -495,7 +501,7 @@ fn drawItems(menu: pause.State, game: field.State, shared_items: []const ?[]cons
         menuText(context, "Sell this item bundle?", 174, 140, 19, .gold);
         context.text(stackName(context, member.inventory.slots[menu.slot].?), 174, 178, 17, .ray_white);
         const price = (if (menu.shop_allow_equipment) game.progress.shopSalePrice(game.item_rules.?, menu.member, menu.slot) else game.progress.salePrice(game.item_rules.?, menu.member, menu.slot)) catch 0;
-        context.numberText("{d} bits   {s}", .{ price, if (menu.yes) "> Yes     No" else "  Yes   > No" }, 174, 237, 18, .ray_white);
+        context.numberText("{d} bits   {s}{s}   {s}{s}", .{ price, if (menu.yes) "> " else "  ", context.label(.menu, "Yes", "Yes"), if (!menu.yes) "> " else "  ", context.label(.menu, "No", "No") }, 174, 237, 18, .ray_white);
     }
     if (menu.phase == .item_action) {
         context.window(158, 92, 344, 254);
@@ -506,13 +512,13 @@ fn drawItems(menu: pause.State, game: field.State, shared_items: []const ?[]cons
         context.window(158, 122, 344, 180);
         menuText(context, "Discard this item?", 174, 140, 19, .gold);
         context.text(stackName(context, member.inventory.slots[menu.slot].?), 174, 178, 17, .ray_white);
-        menuText(context, if (menu.yes) "> Yes     No" else "  Yes   > No", 174, 237, 20, .ray_white);
+        drawYesNo(context, menu.yes, 174, 237, 20, .ray_white);
     }
     if (menu.phase == .confirm_weapon_piece) {
         context.window(158, 122, 344, 180);
         menuText(context, "Replace this weapon's rune?", 174, 140, 19, .gold);
         menuText(context, "Existing pieces will be lost.", 174, 178, 17, .ray_white);
-        menuText(context, if (menu.yes) "> Yes     No" else "  Yes   > No", 174, 237, 20, .ray_white);
+        drawYesNo(context, menu.yes, 174, 237, 20, .ray_white);
     }
     if (menu.phase == .item_target or menu.phase == .item_transfer) {
         context.window(158, 92, 344, 254);
@@ -530,16 +536,16 @@ fn drawConfirmNewGame(menu: pause.State, context: *const ui.Context) void {
     menuText(context, "Start a New Game?", 96, 146, 18, .gold);
     menuText(context, "Route, story, roster, inventory and money reset.", 96, 178, 14, .light_gray);
     menuText(context, "Save slots are kept.", 96, 199, 14, .light_gray);
-    menuText(context, if (menu.yes) "> Yes" else "  Yes", 110, 241, 18, .ray_white);
-    menuText(context, if (!menu.yes) "> No" else "  No", 110, 271, 18, .ray_white);
+    context.numberText("{s}{s}", .{ if (menu.yes) "> " else "  ", context.label(.menu, "Yes", "Yes") }, 110, 241, 18, .ray_white);
+    context.numberText("{s}{s}", .{ if (!menu.yes) "> " else "  ", context.label(.menu, "No", "No") }, 110, 271, 18, .ray_white);
 }
 
 fn drawConfirmSaveLoad(menu: pause.State, context: *const ui.Context) void {
     frame(context, layout.confirm);
     context.numberText("{s} progress {s} Slot {d}?", .{ if (menu.phase == .confirm_save) "Save" else "Load", if (menu.phase == .confirm_save) "to" else "from", if (menu.combat != null or menu.opening_context) menu.save_slot + 1 else 1 }, 96, 154, 17, .ray_white);
     menuText(context, if (menu.phase == .confirm_save) "The existing save will be replaced." else "Unsaved progress will be replaced.", 96, 187, 14, .light_gray);
-    menuText(context, if (menu.yes) "> Yes" else "  Yes", 110, 231, 18, .ray_white);
-    menuText(context, if (!menu.yes) "> No" else "  No", 110, 261, 18, .ray_white);
+    context.numberText("{s}{s}", .{ if (menu.yes) "> " else "  ", context.label(.menu, "Yes", "Yes") }, 110, 231, 18, .ray_white);
+    context.numberText("{s}{s}", .{ if (!menu.yes) "> " else "  ", context.label(.menu, "No", "No") }, 110, 261, 18, .ray_white);
 }
 
 fn drawNotice(menu: pause.State, context: *const ui.Context) void {

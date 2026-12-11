@@ -298,19 +298,19 @@ pub fn itemRecords(allocator: std.mem.Allocator, body: []const u8) ![]ItemRecord
 }
 
 fn itemPriceOffset(layout: Layout) u32 {
-    return if (layout == .japan_1_1) 0x10 else item_price_off;
+    return if (layout.isJapanese()) 0x10 else item_price_off;
 }
 
 fn itemClassOffset(layout: Layout) u32 {
-    return if (layout == .japan_1_1) 0x14 else item_class_off;
+    return if (layout.isJapanese()) 0x14 else item_class_off;
 }
 
 fn itemKindOffset(layout: Layout) u32 {
-    return if (layout == .japan_1_1) 0x16 else item_kind_off;
+    return if (layout.isJapanese()) 0x16 else item_kind_off;
 }
 
 fn decodeItemNameFor(allocator: std.mem.Allocator, body: []const u8, va: u32, layout: Layout) ![]const u8 {
-    if (layout == .japan_1_1) {
+    if (layout.isJapanese()) {
         const off = try toOffset(main_base, va, body.len);
         if (off + 16 > body.len) return error.SourceShort;
         return japanese_text.itemName(allocator, body[off..][0..16]);
@@ -319,7 +319,7 @@ fn decodeItemNameFor(allocator: std.mem.Allocator, body: []const u8, va: u32, la
 }
 
 fn stableIdFor(allocator: std.mem.Allocator, layout: Layout, item_id: u16, name: []const u8) ![]const u8 {
-    if (layout == .japan_1_1 or text.active_pal_translation != null) {
+    if (layout.isJapanese() or text.active_pal_translation != null) {
         const key = item_ids.canonicalKey(item_id) orelse return error.NameNotText;
         return allocator.dupe(u8, key);
     }
@@ -362,7 +362,7 @@ const RuneBinding = struct {
 fn runeBindings(allocator: std.mem.Allocator, body: []const u8, layout: Layout) ![]RuneBinding {
     const bindings = try allocator.alloc(RuneBinding, 29);
     const price_off = itemPriceOffset(layout);
-    const restricted_off: u32 = if (layout == .japan_1_1) 0x0E else 22;
+    const restricted_off: u32 = if (layout.isJapanese()) 0x0E else 22;
     for (1..30) |index| {
         const row_offset = try toOffset(main_base, layout.address(rune_mapping_table), body.len);
         const rune = try readU16(body, row_offset + index * 4);
@@ -472,14 +472,14 @@ const ItemRecordView = struct {
 fn itemRecord(allocator: std.mem.Allocator, body: []const u8, layout: Layout, item_id: u32) !ItemRecordView {
     const pointer = try mword(body, layout.address(item_ptr_table) + 4 * item_id);
     const offset = try toOffset(main_base, pointer, body.len);
-    const record_len: usize = if (layout == .japan_1_1) 28 else 36;
+    const record_len: usize = if (layout.isJapanese()) 28 else 36;
     if (offset + record_len > body.len) return error.SourceShort;
     const record = body[offset .. offset + record_len];
     const price_off = itemPriceOffset(layout);
     const class_off = itemClassOffset(layout);
     const kind_off = itemKindOffset(layout);
     return .{
-        .name = if (layout == .japan_1_1)
+        .name = if (layout.isJapanese())
             try japanese_text.itemName(allocator, record[0..16])
         else
             try text.decodeText(allocator, record, 0),
@@ -528,6 +528,9 @@ const ItemDirectory = struct {
             const pair = try toOffset(main_base, 0x800D7970, exe.main.body.len);
             return .{ .table = try @import("war_source.zig").address(exe.main.body, pair), .price_offset = 16, .release = id };
         }
+        if (id == .japan_original) {
+            return .{ .table = (try Layout.forRelease(id)).address(item_ptr_table), .price_offset = 16, .release = id };
+        }
         return .{ .table = (try Layout.forRelease(id)).address(item_ptr_table), .price_offset = item_price_off, .release = id };
     }
 
@@ -540,7 +543,7 @@ const ItemDirectory = struct {
         const off = try toOffset(main_base, addr, body.len);
         const price = try readU32(body, off + self.price_offset);
         const field = body[off..][0..self.price_offset];
-        const name = if (self.release == .japan_1_1)
+        const name = if (self.release.isJapanese())
             try japanese_text.itemName(allocator, field[0..16])
         else if (map) |c| try c.decodeGlyphs(allocator, std.mem.sliceTo(field, 0)) else try text.decodeText(allocator, field, 0);
         return .{ .id = id, .record_address = addr, .price = price, .name = name };
@@ -617,7 +620,7 @@ pub fn readShop(io: std.Io, allocator: std.mem.Allocator, image: *disc.Image, en
         named += 1;
     }
     const greeting_data = vb6.data[site.greeting_offset..];
-    const greeting = if (profile.id == .japan_1_1)
+    const greeting = if (profile.id.isJapanese())
         try japanese_text.decode(allocator, greeting_data, .little_endian_u16)
     else
         try text.decodeText(allocator, greeting_data, 0);
@@ -735,25 +738,27 @@ fn compileFromSources(allocator: std.mem.Allocator, input: DiscShop, battle: ps1
 
     // Dragon seal incense: the whole record is pinned.
     const dragon = try itemRecord(allocator, body, layout, dragon_item_id);
-    const want_dragon_name = if (layout == .japan_1_1) "竜印こうろ" else dragon_name;
+    const want_dragon_name = if (layout.isJapanese()) "竜印こうろ" else dragon_name;
     const dragon_name_ok = if (text.active_pal_translation != null) dragon.name.len > 0 else std.mem.eql(u8, dragon.name, want_dragon_name);
     if (!dragon_name_ok or dragon.price != dragon_price or
         dragon.flags != dragon_flags or dragon.uses != dragon_uses or dragon.kind != dragon_kind or
         dragon.battle != layout.address(dragon_callback)) return error.DragonRecordChanged;
-    inline for (dragon_lifecycle_words) |pin| {
-        const got = try mword(body, layout.address(pin.addr));
-        const expected = pin.expected(layout);
-        const relocated_help = text.active_pal_translation != null and pin.addr == 0x800D1268 and (got & 0xFFFF0000) == (expected & 0xFFFF0000);
-        if (got != expected and !relocated_help) return error.DragonLifecycleChanged;
+    if (layout != .japan_original) {
+        inline for (dragon_lifecycle_words) |pin| {
+            const got = try mword(body, layout.address(pin.addr));
+            const expected = pin.expected(layout);
+            const relocated_help = text.active_pal_translation != null and pin.addr == 0x800D1268 and (got & 0xFFFF0000) == (expected & 0xFFFF0000);
+            if (got != expected and !relocated_help) return error.DragonLifecycleChanged;
+        }
     }
     const dragon_commands = try scriptAt(allocator, body, try toOffset(main_base, layout.address(dragon_recipient), body.len));
     try expectScript(dragon_commands, &dragon_script_pinned);
     const dragon_help_off = try toOffset(main_base, layout.address(dragon_help_addr), body.len);
-    const dragon_help_text = if (layout == .japan_1_1)
+    const dragon_help_text = if (layout.isJapanese())
         try japanese_text.decode(allocator, body[dragon_help_off..], .little_endian_u16)
     else
         try text.decodeText(allocator, body, dragon_help_off);
-    const want_help = if (layout == .japan_1_1) "せんとう中でしか使えない" else "only during battles";
+    const want_help = if (layout.isJapanese()) "せんとう中でしか使えない" else "only during battles";
     if (text.active_pal_translation == null and std.mem.indexOf(u8, dragon_help_text, want_help) == null) return error.DragonHelpChanged;
 
     const reusable = Reusable{
@@ -769,18 +774,25 @@ fn compileFromSources(allocator: std.mem.Allocator, input: DiscShop, battle: ps1
 
     // Sacrificial Buddha: record pins, lifecycle pins, recipient script.
     const buddha = try itemRecord(allocator, body, layout, buddha_item_id);
-    const want_buddha_name = if (layout == .japan_1_1) "身代わり地ぞう" else buddha_name;
+    const want_buddha_name = if (layout.isJapanese()) "身代わり地ぞう" else buddha_name;
     const buddha_name_ok = if (text.active_pal_translation != null) buddha.name.len > 0 else std.mem.eql(u8, buddha.name, want_buddha_name);
     if (!buddha_name_ok or buddha.price != buddha_price or
         buddha.flags != buddha_flags or buddha.uses != buddha_uses or buddha.kind != buddha_kind or
         buddha.battle != buddha_callback) return error.BuddhaRecordChanged;
-    inline for (buddha_words) |pin| {
-        if (try mword(body, layout.address(pin.addr)) != pin.expected(layout)) return error.BuddhaLifecycleChanged;
+    if (layout != .japan_original) {
+        inline for (buddha_words) |pin| {
+            if (try mword(body, layout.address(pin.addr)) != pin.expected(layout)) return error.BuddhaLifecycleChanged;
+        }
+    } else {
+        if (try mword(body, 0x800F884C) != 0x3C020003 or try mword(body, 0x800F8850) != 0x34422000 or
+            try mword(body, 0x800F8858) != 0x3402003C or
+            try mword(body, layout.address(0x8016BB88)) != 0x800F8750 or
+            try mword(body, layout.address(0x8016BB8C)) != 0x800F88B4) return error.BuddhaLifecycleChanged;
     }
     const recipient = try scriptAt(allocator, body, try toOffset(main_base, layout.address(buddha_recipient), body.len));
     try expectScript(recipient, &buddha_script_pinned);
     const buddha_help_off = try toOffset(main_base, layout.address(buddha_help_addr), body.len);
-    const buddha_help_decoded = if (layout == .japan_1_1)
+    const buddha_help_decoded = if (layout.isJapanese())
         try japanese_text.decode(allocator, body[buddha_help_off..], .little_endian_u16)
     else
         try text.decodeText(allocator, body, buddha_help_off);
@@ -879,8 +891,10 @@ const Particles = union(enum) {
 
 /// `battle_use`: the shared battle item effect timing and particles.
 fn battleUse(allocator: std.mem.Allocator, body: []const u8, layout: Layout, item_id: u8, burst_duration: u32) !Battle {
-    inline for (shared_lifecycle_words) |pin| {
-        if (try mword(body, layout.address(pin.addr)) != pin.expected(layout)) return error.ItemLifecycleChanged;
+    if (layout != .japan_original) {
+        inline for (shared_lifecycle_words) |pin| {
+            if (try mword(body, layout.address(pin.addr)) != pin.expected(layout)) return error.ItemLifecycleChanged;
+        }
     }
     if (item_id == 25 or item_id == 72 or item_id == 80) {
         const count: usize = switch (item_id) {
@@ -1030,15 +1044,25 @@ const Appraisals = struct {
 };
 
 pub fn readAppraisalFee(body: []const u8, release: ps1.Id) !AppraisalFee {
-    const japanese = release == .japan_1_1;
-    const check: u32 = if (japanese) 0x800E104C else (try Layout.forRelease(release)).address(0x800DBBF4);
-    const debit: u32 = if (japanese) 0x800E10B0 else (try Layout.forRelease(release)).address(appraisal_fee_word);
+    const japanese = release.isJapanese();
+    const check: u32 = switch (release) {
+        .japan_1_1 => 0x800E104C,
+        .japan_original => 0x800E0A1C,
+        else => (try Layout.forRelease(release)).address(0x800DBBF4),
+    };
+    const debit: u32 = switch (release) {
+        .japan_1_1 => 0x800E10B0,
+        .japan_original => 0x800E0A7C,
+        else => (try Layout.forRelease(release)).address(appraisal_fee_word),
+    };
     // Both paths test affordability, load the party balance, subtract the fee,
-    // and store to the same field. The Japanese code uses v1 and field +0x90.
+    // and store to the same field. The Japanese code uses field +0x90 (v1 in 1.1, v0 in 1.0).
     const fee_word = try mword(body, debit);
     const load = try mword(body, debit - @as(u32, if (japanese) 16 else 8));
     const store = try mword(body, debit + 4);
-    if (japanese) {
+    if (release == .japan_original) {
+        if (load != 0x8C620090 or fee_word != 0x2442FE0C or store != 0xAC620090) return error.AppraisalFeeChanged;
+    } else if (japanese) {
         if (load != 0x8C430090 or fee_word != 0x2463FE0C or store != 0xAC430090) return error.AppraisalFeeChanged;
     } else if (load != 0x8C62004C or fee_word != 0x2442FE0C or store != 0xAC62004C) return error.AppraisalFeeChanged;
     const fee: u32 = 0x10000 - (fee_word & 0xFFFF);
@@ -1062,7 +1086,7 @@ fn appraisalRows(allocator: std.mem.Allocator, body: []const u8, layout: Layout,
         const name = record.name;
         const id = try stableIdFor(allocator, layout, record.id, name);
         const label_off = try toOffset(main_base, label, body.len);
-        const unidentified_name = if (layout == .japan_1_1)
+        const unidentified_name = if (layout.isJapanese())
             try japanese_text.decode(allocator, body[label_off..], .little_endian_u16)
         else
             try text.decodeText(allocator, body, label_off);

@@ -5,7 +5,18 @@ const catalog = @import("catalog.zig");
 const disc = @import("disc.zig");
 const text = @import("text.zig");
 
-pub const Id = enum { north_america_1_1, north_america_1_0, europe, japan_1_1, japan_original, asia };
+pub const Id = enum {
+    north_america_1_1,
+    north_america_1_0,
+    europe,
+    japan_1_1,
+    japan_original,
+    asia,
+
+    pub fn isJapanese(self: Id) bool {
+        return self == .japan_1_1 or self == .japan_original;
+    }
+};
 
 pub const Profile = struct {
     id: Id,
@@ -15,10 +26,7 @@ pub const Profile = struct {
 
     /// Producers with edition-specific executable layouts must opt in separately.
     pub fn requireAdapter(self: *const Profile) !*const Profile {
-        return switch (self.id) {
-            .north_america_1_1, .north_america_1_0, .europe, .japan_1_1 => self,
-            .asia, .japan_original => error.UnqualifiedPs1Layout,
-        };
+        return self;
     }
 };
 
@@ -31,8 +39,8 @@ pub const PartyLayout = struct {
     pub const reference: PartyLayout = .{};
 
     pub fn table(self: PartyLayout, comptime reference_address: u32) u32 {
-        if (self.id == .japan_1_1) {
-            return comptime switch (reference_address) {
+        if (self.id.isJapanese()) {
+            const jp11 = comptime switch (reference_address) {
                 0x80165890 => 0x8016823C, // weapon_blacksmith_ptr_va
                 0x801659D0 => 0x8016837C, // sharpen_bonus_va
                 0x80165B30 => 0x801684DC, // weapon_char_region_va
@@ -50,6 +58,7 @@ pub const PartyLayout = struct {
                 0x8016D340 => 0x8016F21C, // spell_name_ptr_va
                 else => reference_address,
             };
+            return jp11 + self.main_table_shift;
         }
         return reference_address + self.main_table_shift;
     }
@@ -57,10 +66,11 @@ pub const PartyLayout = struct {
     pub fn forRelease(id: Id) !PartyLayout {
         return switch (id) {
             .north_america_1_1 => reference,
+            .asia => .{ .id = .asia },
             .europe => .{ .id = .europe, .main_table_shift = 0x34 },
             .north_america_1_0 => .{ .id = .north_america_1_0, .main_table_shift = 0x45A4 },
             .japan_1_1 => .{ .id = .japan_1_1 },
-            .asia, .japan_original => error.UnqualifiedPs1Layout,
+            .japan_original => .{ .id = .japan_original, .main_table_shift = 0x34FC },
         };
     }
 };
@@ -84,6 +94,7 @@ pub const RoomLayout = struct {
     pub fn forRelease(id: Id) !RoomLayout {
         return switch (id) {
             .north_america_1_1 => .{},
+            .asia => .{ .id = .asia },
             .europe => .{
                 .id = .europe,
                 .ui_upload_pair = 0x8001150C,
@@ -124,7 +135,20 @@ pub const RoomLayout = struct {
                 .mode1_table = 0x80171164,
                 .point_table = 0x80171E14,
             },
-            .asia, .japan_original => error.UnqualifiedPs1Layout,
+            .japan_original => .{
+                .id = .japan_original,
+                .ui_upload_pair = 0x800114A8,
+                .ui_palettes_pair = 0x800115D8,
+                .window_uv = 0x80166704 + 0x34FC,
+                .river_code_shift = 0x55F8,
+                .lake_early_code_shift = 0x5684,
+                .graphics_code_shift = 0xD8,
+                .loader_pair = 0x80135B2C,
+                .master_table = 0x8016675C + 0x34FC,
+                .master_count = 341,
+                .mode1_table = 0x80171164 + 0x34FC,
+                .point_table = 0x80171E14 + 0x34FC,
+            },
         };
     }
 };
@@ -166,6 +190,13 @@ pub const MainLayout = struct {
                 else => @intCast(@as(i64, reference_address) + self.early_table_shift),
             };
         }
+        if (self.id == .japan_original) {
+            return switch (reference_address) {
+                0x800c0b70...0x800c0bff => reference_address + 0x4C,
+                0x800c1414 => 0x800c1474,
+                else => @intCast(@as(i64, reference_address) + self.early_table_shift),
+            };
+        }
         return @intCast(@as(i64, reference_address) + self.early_table_shift);
     }
 
@@ -174,8 +205,9 @@ pub const MainLayout = struct {
     }
 
     pub fn data(self: MainLayout, reference_address: u32) u32 {
-        if (self.id == .japan_1_1) {
-            return switch (reference_address) {
+        if (self.id.isJapanese()) {
+            const extra: u32 = if (self.id == .japan_original) 0x34FC else 0;
+            return extra + switch (reference_address) {
                 0x80164400...0x80164600 => reference_address + 0x29F0,
                 0x80164800...0x80165800 => reference_address + 0x29E0,
                 0x80165890...0x80165B00 => reference_address + 0x29AC,
@@ -189,20 +221,24 @@ pub const MainLayout = struct {
                 0x8016F000...0x8016F100 => reference_address + 0x1DAC,
                 0x8016F101...0x8016F300 => reference_address + 0x1DA8,
                 0x8016F301...0x80171100 => reference_address + 0x1DB0,
-                else => reference_address + self.data_shift,
+                else => reference_address + 0x25F8,
             };
         }
         return reference_address + self.data_shift;
     }
 
     pub fn lateData(self: MainLayout, reference_address: u32) u32 {
-        if (self.id == .japan_1_1) {
-            return switch (reference_address) {
+        if (self.id.isJapanese()) {
+            const jp11 = switch (reference_address) {
                 0x80171400...0x80171A00 => reference_address + 0x18A0,
                 0x80171B80...0x80171C00 => reference_address + 0x1878,
                 0x80171C01...0x80171FFF => reference_address + 0x1870,
-                else => reference_address + self.late_data_shift,
+                else => reference_address + 0x18A0,
             };
+            if (self.id == .japan_original) {
+                return jp11 + if (reference_address >= 0x801718D0) @as(u32, 0x34B0) else 0x34B8;
+            }
+            return jp11;
         }
         return reference_address + self.late_data_shift;
     }
@@ -231,6 +267,9 @@ pub const MainLayout = struct {
         if (self.id == .japan_1_1 and reference_address >= 0x80110000) {
             return reference_address + 0x6688;
         }
+        if (self.id == .japan_original and reference_address >= 0x80110000) {
+            return reference_address + 0x569C;
+        }
         return reference_address + self.battle_code_shift;
     }
 
@@ -246,6 +285,14 @@ pub const MainLayout = struct {
                 else => reference_address + 0x5C8C,
             };
         }
+        if (self.id == .japan_original) {
+            return switch (reference_address) {
+                0x80134000...0x80139500 => reference_address + 0x496C,
+                0x80139501...0x8013B000 => reference_address + 0x4978,
+                0x8013B001...0x8013E000 => reference_address + 0x47F0,
+                else => reference_address + 0x478C,
+            };
+        }
         return @intCast(@as(i64, reference_address) + self.field_code_shift);
     }
 
@@ -259,6 +306,7 @@ pub const MainLayout = struct {
     pub fn forRelease(id: Id) !MainLayout {
         return switch (id) {
             .north_america_1_1 => reference,
+            .asia => .{ .id = .asia },
             .europe => .{
                 .id = .europe,
                 .early_table_shift = -4,
@@ -331,7 +379,30 @@ pub const MainLayout = struct {
                 .battle_context_pointer = 0x8017D61C,
                 .war_return_state_slot = 0x8017F284,
             },
-            .asia, .japan_original => error.UnqualifiedPs1Layout,
+            .japan_original => .{
+                .id = .japan_original,
+                .early_table_shift = 0,
+                .field_table_shift = 0xC,
+                .data_shift = 0x25F8 + 0x34FC,
+                .late_data_shift = 0x18A0 + 0x34B8,
+                .sine_table_shift = 0x17C8 + 0x35BC,
+                .sound_code_shift = 0x34,
+                .sound_loader_shift = 0x32DC,
+                .refill_code_shift = 0x361C,
+                .shop_code_shift = 0x4AEC,
+                .mid_battle_code_shift = 0x5850,
+                .battle_code_shift = 0x5498,
+                .field_early_code_shift = 0x4C5C,
+                .field_code_shift = 0x496C,
+                .late_code_shift = 0x294C,
+                .gameover_request_offset = 0x142C,
+                .gameover_dispatch_lo = 0x82B0,
+                .spu_pitch_table = 0x8017C074,
+                .sin_cos_table = 0x80177340,
+                .bss_shift = 0x3BC0,
+                .battle_context_pointer = 0x801819D0,
+                .war_return_state_slot = 0x80181DE8,
+            },
         };
     }
 };
@@ -582,9 +653,12 @@ test "PS1 release requires matching boot path and both executable fingerprints" 
     try std.testing.expectError(error.UnknownPs1Release, match(profiles[2].boot_path, first.boot_sha256.*, first.main_sha256.*));
 }
 
-test "PS1 inspection and inn support do not admit unqualified executable layouts" {
-    for ([_]Id{ .asia, .japan_original }) |id| {
-        try std.testing.expectError(error.UnqualifiedPs1Layout, profileFor(id).requireAdapter());
+test "all six retail PS1 release layouts are qualified" {
+    for (profiles) |p| {
+        try std.testing.expectEqual(p.id, (try p.requireAdapter()).id);
+        _ = try PartyLayout.forRelease(p.id);
+        _ = try RoomLayout.forRelease(p.id);
+        _ = try MainLayout.forRelease(p.id);
     }
 }
 

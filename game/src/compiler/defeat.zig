@@ -141,10 +141,11 @@ fn contract(io: std.Io, allocator: std.mem.Allocator, image: anytype, body: []co
         }
     } else {
         const req = layout.gameover_request_offset;
-        if (req < 0x14 or req + 4 > raw.len) return error.SourceShort;
+        const dispatch_back: u32 = if (layout.id == .japan_original) 0x24 else 0x14;
+        if (req < dispatch_back or req + 4 > raw.len) return error.SourceShort;
         const dispatch_word = @as(u32, 0x34420000) | layout.gameover_dispatch_lo;
-        if (std.mem.readInt(u32, raw[req - 0x14 ..][0..4], .little) != 0x3C02800C or
-            std.mem.readInt(u32, raw[req - 0x10 ..][0..4], .little) != dispatch_word or
+        if (std.mem.readInt(u32, raw[req - dispatch_back ..][0..4], .little) != 0x3C02800C or
+            std.mem.readInt(u32, raw[req - (dispatch_back - 4) ..][0..4], .little) != dispatch_word or
             std.mem.readInt(u32, raw[req - 0x04 ..][0..4], .little) != 0x0040F809 or
             std.mem.readInt(u32, raw[req..][0..4], .little) != 0x34040303)
         {

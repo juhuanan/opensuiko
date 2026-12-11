@@ -140,9 +140,21 @@ pub fn decodeGauge(allocator: std.mem.Allocator, raw: []const u8) !Gauge {
 pub fn decodeGaugeForRelease(allocator: std.mem.Allocator, raw: []const u8, release: ps1.Id) !Gauge {
     // 0x800819EC: third embedded page, uploaded as 64x128 VRAM words.
     // 0x80081A88: the separate 256-word band palette, not the SKY CLUT.
-    const plane_at: usize = if (release == .japan_1_1) 0x1A20 else 0x19EC;
-    const pal_at: usize = if (release == .japan_1_1) 0x1ABC else 0x1A88;
-    const table_at: usize = if (release == .japan_1_1) 0x8FAC else 0x8B40;
+    const plane_at: usize = switch (release) {
+        .japan_1_1 => 0x1A20,
+        .japan_original => 0x1970,
+        else => 0x19EC,
+    };
+    const pal_at: usize = switch (release) {
+        .japan_1_1 => 0x1ABC,
+        .japan_original => 0x1A10,
+        else => 0x1A88,
+    };
+    const table_at: usize = switch (release) {
+        .japan_1_1 => 0x8FAC,
+        .japan_original => 0x8E14,
+        else => 0x8B40,
+    };
     const plane = (try lzss.decodeContainer(allocator, raw, try addiuOffset(raw, plane_at))).output;
     defer allocator.free(plane);
     if (plane.len != plane_size) return error.InvalidGaugePageSize;

@@ -66,12 +66,12 @@ pub fn compileForLayout(
 const Portraits = union(enum) { names: []const []const u8, character_ids: []const u8 };
 
 pub fn compileForRelease(allocator: std.mem.Allocator, exe: ps1.Executables, resources: []const catalog.PlayResource) !Output {
-    if (exe.profile.id != .japan_1_1)
+    if (!exe.profile.id.isJapanese())
         return compileForLayout(allocator, exe.boot, exe.main.body, resources, try PartyLayout.forRelease(exe.profile.id));
     // The Japanese name consumer walks the ID list starting at entry 1.
     // The preceding entry is the hero. The first 108 entries have FACE cells.
     const body = exe.main.body;
-    const pair = try catalog.toOffset(catalog.main_base, 0x80145C88, body.len);
+    const pair = try catalog.toOffset(catalog.main_base, if (exe.profile.id == .japan_original) 0x801447A4 else 0x80145C88, body.len);
     const second = try @import("war_source.zig").address(body, pair);
     const off = try catalog.toOffset(catalog.main_base, second, body.len);
     if (off == 0 or body.len - off < 107) return error.TruncatedPortraitOrder;

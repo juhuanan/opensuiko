@@ -54,7 +54,7 @@ pub fn attackRows(allocator: Allocator, overlay: source.Overlay) ![]const Attack
         const offset = overlay.contract.attack_offset + i * attack_stride;
         const name_at_raw = try source.offset(raw, try read(u32, raw, offset + 4));
         const name_at = if (text.active_pal_translation == .french and raw[name_at_raw] == 0 and name_at_raw + 1 < raw.len) name_at_raw + 1 else name_at_raw;
-        const name = if (overlay.release == .japan_1_1)
+        const name = if (overlay.release.isJapanese())
             try japanese_text.decode(allocator, raw[name_at..@min(name_at + 64, raw.len)], .little_endian_u16)
         else
             try text.decodeText(allocator, raw[0..@min(name_at + 64, raw.len)], name_at);
@@ -194,7 +194,7 @@ fn jpTableText(allocator: Allocator, raw: []const u8, offset: usize, comptime st
 
 pub fn decode(allocator: Allocator, overlay: source.Overlay) !Fields {
     const raw = overlay.raw;
-    if (overlay.release == .japan_1_1) {
+    if (overlay.release.isJapanese()) {
         const first = std.mem.indexOf(u8, raw, jp_roster_anchor) orelse return error.WarRosterAnchorMissing;
         var fields: Fields = undefined;
         for (&fields.roster, 0..) |*row, i| {

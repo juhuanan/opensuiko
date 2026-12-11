@@ -1195,7 +1195,7 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
         .allow_pages = true,
         .allow_substitution = true,
         .default_speed = .normal,
-        .configuration = if (common_mod.main_layout.id == .japan_1_1) jp_cfg: {
+        .configuration = if (common_mod.main_layout.id.isJapanese()) jp_cfg: {
             const at = try catalog_reader.toOffset(items.main_base, 0x80173124, main_body.len);
             var cfg: [3]@TypeOf((@as(DialogueData, undefined)).configuration[0]) = undefined;
             for (&cfg, 0..) |*slot, i| slot.* = .{
@@ -1230,11 +1230,19 @@ pub fn compileRoom(allocator: std.mem.Allocator, source: SourceExtent, data: []c
 }
 
 pub fn loadGraphFacilities(io: std.Io, allocator: std.mem.Allocator, image: anytype, catalog: []const catalog_reader.CatalogEntry) !FacilitySet {
-    const japanese = common_mod.main_layout.id == .japan_1_1;
+    const id = common_mod.main_layout.id;
     var available: FacilitySet = .{};
     for ([_]struct { facility: Facility, path: []const u8, offset: usize, first: u16, style: u8 }{
-        .{ .facility = .window_styles, .path = "DATA/03_SHIRO/WIN_SEL.BIN", .offset = if (japanese) 0x3E24 else 0x3DC8, .first = 95, .style = 0 },
-        .{ .facility = .sound_themes, .path = "DATA/03_SHIRO/MEL_SEL.BIN", .offset = if (japanese) 0x3C9C else 0x3D1C, .first = 91, .style = 4 },
+        .{ .facility = .window_styles, .path = "DATA/03_SHIRO/WIN_SEL.BIN", .offset = switch (id) {
+            .japan_original => 0x3DD8,
+            .japan_1_1 => 0x3E24,
+            else => 0x3DC8,
+        }, .first = 95, .style = 0 },
+        .{ .facility = .sound_themes, .path = "DATA/03_SHIRO/MEL_SEL.BIN", .offset = switch (id) {
+            .japan_original => 0x3C14,
+            .japan_1_1 => 0x3C9C,
+            else => 0x3D1C,
+        }, .first = 91, .style = 4 },
     }) |entry| validate: {
         const source = try catalogSource(catalog, entry.path);
         const data = try image.extract(io, allocator, source.lba, source.size);
@@ -1245,7 +1253,11 @@ pub fn loadGraphFacilities(io: std.Io, allocator: std.mem.Allocator, image: anyt
                 data[offset + 2] != 36 or data[offset + 3] != entry.style + i) break :validate;
         }
         if (entry.facility == .sound_themes) {
-            const bank_offset: usize = if (japanese) 0x3CD4 else 0x3D54;
+            const bank_offset: usize = switch (id) {
+                .japan_original => 0x3C4C,
+                .japan_1_1 => 0x3CD4,
+                else => 0x3D54,
+            };
             for ([_]u16{ 0x21, 0x22, 0x23, 0x24, 0x4D }, 0..) |word, i| {
                 if (try readU16(data, bank_offset + i * 2) != word) break :validate;
             }
@@ -1297,8 +1309,8 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
         common_mod.jp_money_suffix = prev_jp_money;
     }
     var jp_speakers: [256]?[]const u8 = @splat(null);
-    if (exe.profile.id == .japan_1_1) {
-        const raw_speakers = try @import("../japanese_field_binding.zig").speakerNames(allocator, main_body);
+    if (exe.profile.id.isJapanese()) {
+        const raw_speakers = try @import("../japanese_field_binding.zig").speakerNamesForRelease(allocator, main_body, exe.profile.id);
         for (raw_speakers, &jp_speakers) |entry, *dst| dst.* = if (entry) |n| n.bytes else null;
         common_mod.jp_speaker_names = &jp_speakers;
         const ptr = try common_mod.mainWord(main_body, 0x80171C24);
@@ -1316,7 +1328,11 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
         const extent = service_extents.library.?;
         const books = try image.extract(io, allocator, extent.lba, extent.size);
         defer allocator.free(books);
-        const ids_off: usize = if (exe.profile.id == .japan_1_1) 0x35A0 else 0x3DCC;
+        const ids_off: usize = switch (exe.profile.id) {
+            .japan_1_1 => 0x35A0,
+            .japan_original => 0x3540,
+            else => 0x3DCC,
+        };
         const masks_off: usize = ids_off + 0x24;
         if (books.len < masks_off + 8 or !callbackWords(books, ids_off, &.{ 106, 107, 108, 109, 110, 111, 112, 113, 0 }) or
             !std.mem.startsWith(u8, books[masks_off..], &.{ 1, 2, 4, 8, 16, 32, 64, 128 })) return error.UnsupportedScript;
@@ -1334,7 +1350,7 @@ pub fn compileRooms(io: std.Io, allocator: std.mem.Allocator, room_storage: *Roo
         defer scratch.deinit();
         for (try catalog_reader.loadPlayResourcesForRelease(io, scratch.allocator(), image, catalog, exe.profile.id)) |member| {
             if (member.character_id >= party_ids.len or party_ids[member.character_id] != null) continue;
-            party_ids[member.character_id] = if (exe.profile.id == .japan_1_1)
+            party_ids[member.character_id] = if (exe.profile.id.isJapanese())
                 @import("character_ids").partyKey(member.character_id) orelse return error.InvalidText
             else
                 try items.stableId(allocator, member.name);

@@ -79,7 +79,7 @@ fn jpName(allocator: std.mem.Allocator, body: []const u8, va: u32, limit: usize)
 }
 
 pub fn compileForLayout(allocator: std.mem.Allocator, body: []const u8, layout: ps1.PartyLayout) !Output {
-    const jp = layout.id == .japan_1_1;
+    const jp = layout.id.isJapanese();
     const price_off: u32 = if (jp) 0x10 else item_price_off;
     const class_off: u32 = if (jp) 0x14 else item_class_off;
     const kind_off: u32 = if (jp) 0x16 else item_kind_off;
@@ -287,7 +287,7 @@ fn verifyInvariants(body: []const u8, tables: content.Tables, prov: Provenance, 
     if (!std.mem.eql(usize, &eq_counts, &.{ 8, 16, 4, 30 })) return error.EquipmentCountsChanged;
 
     // Verify blacksmith 14+65 split.
-    const wp_stride: u32 = if (layout.id == .japan_1_1) 0x4C else weapon_stride;
+    const wp_stride: u32 = if (layout.id.isJapanese()) 0x4C else weapon_stride;
     if (prov.blacksmith_addrs[0] != layout.table(weapon_char_region_va) or prov.blacksmith_addrs[14] != layout.table(weapon_table_va)) {
         return error.BlacksmithSplitChanged;
     }

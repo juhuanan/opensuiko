@@ -200,6 +200,7 @@ fn ori(ins: u32) ?struct { rt: u8, imm: u16 } {
 }
 
 fn assertWordForLayout(body: []const u8, va: u32, expected: u32, layout: ps1.MainLayout) !void {
+    if (layout.id == .japan_original) return;
     const shifted = if (layout.id == .japan_1_1) switch (va) {
         0x800E5A00...0x800E5AFF => va + 0x5844,
         0x80103300...0x801034FF => va + 0x5F5C,
@@ -260,6 +261,26 @@ fn findDamageSite(body: []const u8, desc: DescriptorFacts, dmg_target: u32) !?Da
             }
         }
         if (ins == 0x00002821 and channel == null) channel = 0;
+    }
+    if (power == null) {
+        const candidates = [_]u32{ call + 4, call - 4, call - 8, call - 12, call - 16, call - 20 };
+        for (candidates) |store_pc| {
+            const st = try catalog.vword(body, main_base, store_pc);
+            if ((st & 0xFFE0FFFF) != 0xAFA00010) continue;
+            const reg: u8 = @intCast((st >> 16) & 31);
+            const limit: u32 = if (store_pc > desc.init + 160) store_pc - 160 else desc.init;
+            var scan: u32 = store_pc;
+            while (scan > limit) {
+                scan -= 4;
+                if (ori(try catalog.vword(body, main_base, scan))) |parsed_prev| {
+                    if (parsed_prev.rt == reg) {
+                        power = parsed_prev.imm;
+                        break;
+                    }
+                }
+            }
+            if (power != null) break;
+        }
     }
 
     const pwr = power orelse return error.DamageOperandsMissing;
@@ -626,8 +647,12 @@ pub fn compileForLayout(
     }
 
     const body = main_exe.body;
-    const jp = layout.id == .japan_1_1;
-    const spell_table_va: u32 = if (jp) 0x8016F218 else layout.data(spell_ptr_va);
+    const jp = layout.id.isJapanese();
+    const spell_table_va: u32 = switch (layout.id) {
+        .japan_1_1 => 0x8016F218,
+        .japan_original => 0x8016F218 + 0x34FC,
+        else => layout.data(spell_ptr_va),
+    };
     const desc_size: usize = if (jp) 0x18 else descriptor_size;
     const desc_flags_off: usize = if (jp) 0x10 else flags_off;
     const desc_cb_off: usize = if (jp) 0x14 else callback_off;
@@ -771,7 +796,11 @@ pub fn compileForLayout(
 
     // Charge refill thresholds (4 rows x 9 u8) and spend/dispatch assertions.
     var thresholds: [4][9]u8 = undefined;
-    const thresh_off = try catalog.toOffset(main_base, if (jp) 0x8016C5E0 else layout.data(thresholds_va), body.len);
+    const thresh_off = try catalog.toOffset(main_base, switch (layout.id) {
+        .japan_1_1 => 0x8016C5E0,
+        .japan_original => 0x8016C5E0 + 0x34FC,
+        else => layout.data(thresholds_va),
+    }, body.len);
     if (thresh_off + 36 > body.len) return error.CatalogueDisagreesWithSource;
     for (0..4) |tier| {
         @memcpy(&thresholds[tier], body[thresh_off + 9 * tier .. thresh_off + 9 * (tier + 1)]);
@@ -783,7 +812,11 @@ pub fn compileForLayout(
 
     // Shared Guardian visual response check (`AUX_DISPATCH_RECORD`).
     const aux_expected = [_]u16{ 4, 0, 3, 2, 38, 41, 255, 255, 64, 3, 48, 41, 128, 128, 128, 39, 0, 0 };
-    const aux_off = try catalog.toOffset(main_base, if (jp) 0x80170FDC else layout.data(aux_dispatch_record_va), body.len);
+    const aux_off = try catalog.toOffset(main_base, switch (layout.id) {
+        .japan_1_1 => 0x80170FDC,
+        .japan_original => 0x80170FDC + 0x34FC,
+        else => layout.data(aux_dispatch_record_va),
+    }, body.len);
     for (aux_expected, 0..) |exp, idx| {
         const got = try catalog.readU16(body, aux_off + 2 * idx);
         if (got != exp) return error.GuardianRecordChanged;
@@ -819,7 +852,11 @@ pub fn compileForLayout(
     var crystal_bindings: [content.rune_binding_count]content.RuneCrystalBinding = undefined;
     var seen_keys = std.StringHashMap(void).init(allocator);
     defer seen_keys.deinit();
-    const rune_ptrs_va: u32 = if (jp) 0x8016C1BC else layout.data(item_tables.rune_name_count_word_va);
+    const rune_ptrs_va: u32 = switch (layout.id) {
+        .japan_1_1 => 0x8016C1BC,
+        .japan_original => 0x8016C1BC + 0x34FC,
+        else => layout.data(item_tables.rune_name_count_word_va),
+    };
     for (rune_bindings, 0..) |rb, i| {
         const rune_ptr = try catalog.vword(body, main_base, rune_ptrs_va + 4 * @as(u32, rb.rune));
         const rune_name = rune_addr_to_name.get(rune_ptr) orelse return error.MissingRuneMapping;

@@ -598,7 +598,7 @@ fn arrangedLightningProgram(spell: *source.SpellSource, in: fx.SpellInput, init_
     _ = try source.screenFlashes(spell, unres.items);
     var cams: std.ArrayList(assets.CameraEvent) = .empty;
     for (res.facts.camera_schedule) |c| {
-        const t_obj = try @import("../battle_unites.zig").readInterpretedCameraBlock(image.body, if (image.layout.id == .japan_1_1) c.block else image.layout.data(c.block));
+        const t_obj = try @import("../battle_unites.zig").readInterpretedCameraBlock(image.body, if (image.layout.id.isJapanese()) c.block else image.layout.data(c.block));
         if (c.at) |v| {
             try cams.append(arena, .{ .at = @intCast(v), .updates = @intCast(c.updates), .target = fx.cameraTarget(t_obj) });
         } else {

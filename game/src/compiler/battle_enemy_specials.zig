@@ -274,7 +274,7 @@ fn shiftOff(off: usize, delta: isize) usize {
 }
 
 fn areaCodeOff(layout: ps1.MainLayout, area: u8, ref_off: usize) usize {
-    if (layout.id != .north_america_1_0 and layout.id != .japan_1_1) return ref_off;
+    if (layout.id != .north_america_1_0 and !layout.id.isJapanese()) return ref_off;
     const delta: isize = switch (area) {
         'b' => switch (ref_off) {
             0x7C8 => -148,
@@ -340,7 +340,7 @@ fn areaCodeOff(layout: ps1.MainLayout, area: u8, ref_off: usize) usize {
 }
 
 fn areaUimm(raw: []const u8, layout: ps1.MainLayout, area: u8, ref_off: usize) u32 {
-    if ((layout.id == .north_america_1_0 or layout.id == .japan_1_1) and area == 'h' and ref_off == 0x3404) return 0x60;
+    if ((layout.id == .north_america_1_0 or layout.id.isJapanese()) and area == 'h' and ref_off == 0x3404) return 0x60;
     return uimm(raw, areaCodeOff(layout, area, ref_off));
 }
 
@@ -368,13 +368,14 @@ pub fn resistanceSelectors(main_body: []const u8) ![31]u32 {
 
 pub fn resistanceSelectorsForLayout(main_body: []const u8, layout: ps1.MainLayout) ![31]u32 {
     var out: [31]u32 = undefined;
-    const j_target = layout.battleCode(0x800F830C);
+    const j_target = if (layout.id == .japan_original) @as(u32, 0x800F830C + 0x5468) else layout.battleCode(0x800F830C);
+    const fallthrough_pc = if (layout.id == .japan_original) @as(u32, 0x800F8308 + 0x5468) else layout.battleCode(0x800F8308);
     const j_word: u32 = 0x08000000 | ((j_target >> 2) & 0x03FFFFFF);
     for (1..32) |rune| {
         const pc = try readMainWord(main_body, layout.earlyTable(0x800C1414) + 4 * @as(u32, @intCast(rune - 1)));
         if (pc == j_target) {
             out[rune - 1] = 0;
-        } else if (pc == layout.battleCode(0x800F8308)) {
+        } else if (pc == fallthrough_pc) {
             out[rune - 1] = (try readMainWord(main_body, pc)) & 0xFFFF;
         } else if (try readMainWord(main_body, pc) == j_word and ((try readMainWord(main_body, pc + 4)) >> 16) == 0x3411) {
             out[rune - 1] = (try readMainWord(main_body, pc + 4)) & 0xFFFF;
@@ -552,7 +553,10 @@ fn buildEnemyMagic(
     const flight_hi = areaUimm(raw_c, layout, 'c', 0x80080B90 - area_base);
     const flight_lo = areaUimm(raw_c, layout, 'c', 0x80080B94 - area_base);
     const flight_x_q12: i32 = @bitCast((flight_hi << 16) | flight_lo);
-    const shrink_lo: u16 = @truncate(try readMainWord(main_body, layout.battleCode(0x80120844)));
+    const flare_shrink_va = if (layout.id == .japan_original) @as(u32, 0x80120844 + 0x57D8) else layout.battleCode(0x80120844);
+    const flare_grow_until_va = if (layout.id == .japan_original) @as(u32, 0x80120814 + 0x57D8) else layout.battleCode(0x80120814);
+    const flare_growth_va = if (layout.id == .japan_original) @as(u32, 0x80120830 + 0x57D8) else layout.battleCode(0x80120830);
+    const shrink_lo: u16 = @truncate(try readMainWord(main_body, flare_shrink_va));
     const shrink_val: i32 = -@as(i32, @as(i16, @bitCast(shrink_lo)));
 
     return .{
@@ -569,8 +573,8 @@ fn buildEnemyMagic(
             .projectile_growth = areaUimm(raw_c, layout, 'c', 0x80080F54 - area_base),
             .flight_updates = flight,
             .flare_updates = areaUimm(raw_c, layout, 'c', 0x80080C64 - area_base),
-            .flare_grow_until = ((try readMainWord(main_body, layout.battleCode(0x80120814))) & 0xFFFF) - 1,
-            .flare_growth = (try readMainWord(main_body, layout.battleCode(0x80120830))) & 0xFFFF,
+            .flare_grow_until = ((try readMainWord(main_body, flare_grow_until_va)) & 0xFFFF) - 1,
+            .flare_growth = (try readMainWord(main_body, flare_growth_va)) & 0xFFFF,
             .flare_shrink = shrink_val,
             .projectiles = projectiles,
             .flares = flares,

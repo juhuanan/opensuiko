@@ -88,7 +88,7 @@ pub fn compileForLayout(
     play_resources: []const catalog.PlayResource,
     layout: ps1.MainLayout,
 ) !content.PreparationData {
-    const jp = layout.id == .japan_1_1;
+    const jp = layout.id.isJapanese();
     const canonical_ids = jp or text.active_pal_translation != null;
     const party_layout = try ps1.PartyLayout.forRelease(layout.id);
     // Verify the source instruction words for rune restriction check (0x800D8E68).
@@ -243,8 +243,16 @@ pub fn compileForLayout(
     }
 
     var rune_list: std.ArrayList(content.RuneCompatibility) = .empty;
-    const rune_map_va: u32 = if (jp) 0x8016CF98 else layout.data(rune_mapping_table_va);
-    const rune_ptrs_va: u32 = if (jp) 0x8016C1BC else layout.data(rune_pointer_table_va);
+    const rune_map_va: u32 = switch (layout.id) {
+        .japan_1_1 => 0x8016CF98,
+        .japan_original => 0x8016CF98 + 0x34FC,
+        else => layout.data(rune_mapping_table_va),
+    };
+    const rune_ptrs_va: u32 = switch (layout.id) {
+        .japan_1_1 => 0x8016C1BC,
+        .japan_original => 0x8016C1BC + 0x34FC,
+        else => layout.data(rune_pointer_table_va),
+    };
     const item_ptrs_va: u32 = party_layout.table(item_ptr_table_va);
     for (1..30) |row_idx| {
         const map_va = rune_map_va + 4 * @as(u32, @intCast(row_idx));

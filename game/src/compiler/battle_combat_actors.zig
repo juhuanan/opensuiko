@@ -717,7 +717,7 @@ fn buildCounterActors(
     for (roster) |rec| {
         const weapon_va = try catalog.vword(main_body, main_base, layout.data(0x80165890) + 4 * @as(u32, rec.weapon_id));
         const weapon_off = try catalog.toOffset(main_base, weapon_va, main_body.len);
-        const w_range = main_body[weapon_off + (if (layout.id == .japan_1_1) @as(usize, 0x4A) else 0x56)];
+        const w_range = main_body[weapon_off + (if (layout.id.isJapanese()) @as(usize, 0x4A) else 0x56)];
         const id = try @import("characters.zig").stableKey(arena, rec.id, rec.name.?);
         const prefix = try std.fmt.allocPrint(arena, "counter/{s}", .{id});
         const parry_prefix = try std.fmt.allocPrint(arena, "parry/{s}", .{id});
@@ -1004,17 +1004,18 @@ fn buildCounterActors(
 
                 if (std.mem.eql(u8, eid, "strong_arm")) {
                     const c_shift: isize = @as(isize, @intCast((try battle_ground.areaDirectory(e.raw, area_base)).directory)) - 0x16DC4;
+                    const jp10_tail: isize = if (layout.id == .japan_original) -4 else 0;
                     const fb_k = try std.fmt.allocPrint(arena, "{s}/fallback", .{melee_prefix});
                     const ap_k = try std.fmt.allocPrint(arena, "{s}/approach", .{melee_prefix});
                     const lf_k = try std.fmt.allocPrint(arena, "{s}/lift", .{melee_prefix});
                     const ln_k = try std.fmt.allocPrint(arena, "{s}/launch", .{melee_prefix});
-                    for ([4]struct { addr: u32, key: []const u8 }{
-                        .{ .addr = 0x800A5424, .key = fb_k },
-                        .{ .addr = 0x800A5528, .key = ap_k },
-                        .{ .addr = 0x800A555C, .key = lf_k },
-                        .{ .addr = 0x800A5578, .key = ln_k },
+                    for ([4]struct { addr: u32, key: []const u8, extra: isize }{
+                        .{ .addr = 0x800A5424, .key = fb_k, .extra = 0 },
+                        .{ .addr = 0x800A5528, .key = ap_k, .extra = jp10_tail },
+                        .{ .addr = 0x800A555C, .key = lf_k, .extra = jp10_tail },
+                        .{ .addr = 0x800A5578, .key = ln_k, .extra = jp10_tail },
                     }) |item| {
-                        const off: usize = @intCast(@as(isize, @intCast(item.addr - area_base)) + c_shift);
+                        const off: usize = @intCast(@as(isize, @intCast(item.addr - area_base)) + c_shift + item.extra);
                         const ops = try ir.stream(arena, e.raw, off, tab_off, area_base);
                         const comp = try ir.compileOperations(arena, ops, melee_prefix, local_eff, eid);
                         if (comp.has_unsupported or comp.instructions == null) return error.UnloweredStrongArmCoop;
@@ -1140,7 +1141,7 @@ fn buildPartyRangedOrMelee(
     for (roster) |rec| {
         const weapon_va = try catalog.vword(main_body, main_base, layout.data(0x80165890) + 4 * @as(u32, rec.weapon_id));
         const weapon_off = try catalog.toOffset(main_base, weapon_va, main_body.len);
-        const w_range = main_body[weapon_off + (if (layout.id == .japan_1_1) @as(usize, 0x4A) else 0x56)];
+        const w_range = main_body[weapon_off + (if (layout.id.isJapanese()) @as(usize, 0x4A) else 0x56)];
         if (!melee and w_range != 2) continue;
 
         const id = try @import("characters.zig").stableKey(arena, rec.id, rec.name.?);

@@ -362,6 +362,24 @@ const StatusArt = struct {
 };
 
 fn statusAnimation(image: Image, target: u32) !usize {
+    if (image.layout.id == .japan_original) {
+        const jump_word: u32 = 0x08000000 | ((0x800E57D8 >> 2) & 0x03FFFFFF);
+        var loaded_t0: ?usize = null;
+        for (0..16) |index| {
+            const pc = std.math.add(u32, target, @intCast(4 * index)) catch return error.InvalidMainAddress;
+            if (pc < main_base or pc - main_base + 4 > image.body.len) return error.InvalidMainAddress;
+            const w = readU32(image.body, pc - main_base);
+            if ((w >> 16) == 0x3408) loaded_t0 = w & 0xffff;
+            if (w == jump_word) {
+                const delay_slot = std.math.add(u32, pc, 4) catch return error.InvalidMainAddress;
+                if (delay_slot < main_base or delay_slot - main_base + 4 > image.body.len) return error.InvalidMainAddress;
+                const dw = readU32(image.body, delay_slot - main_base);
+                if ((dw >> 16) == 0x3408) return dw & 0xffff;
+                if (loaded_t0) |anim| return anim;
+            }
+        }
+        return error.UnresolvedStatusAnimation;
+    }
     // The animation ID is in the delay slot of the jump to the status sprite routine (0x800E0624).
     const jump_word: u32 = 0x08000000 | ((image.layout.midBattleCode(0x800E0624) >> 2) & 0x03FFFFFF);
     for (0..16) |index| {
@@ -386,7 +404,11 @@ fn buildStatusArt(
 ) !StatusArt {
     const image = Image{ .body = main_body, .layout = layout };
     var status_selected: [8]usize = undefined;
-    const status_table_va: u32 = if (layout.id == .japan_1_1) 0x800C130C else 0x800C11B4;
+    const status_table_va: u32 = switch (layout.id) {
+        .japan_1_1 => 0x800C130C,
+        .japan_original => 0x800C1210,
+        else => 0x800C11B4,
+    };
     for (&status_selected, 0..) |*animation, index| {
         const target = image.normalizeAddr(try image.word(status_table_va + @as(u32, @intCast(4 * index))));
         animation.* = statusAnimation(image, target) catch |err| {

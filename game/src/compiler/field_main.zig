@@ -30,6 +30,10 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
         _ = try cli_paths.writeFileIfChanged(init.io, args[3], try zon_fmt.stringifyCompactAlloc(arena, pack));
         return;
     }
+    if (args.len == 3 and std.mem.eql(u8, args[0], "--export-ui-labels")) {
+        const ctx: disc.Context = .{ .io = init.io, .allocator = arena, .environ = init.environ_map };
+        return @import("ui_labels.zig").writeExplicit(ctx, args[1], args[2]);
+    }
     if (args.len == 2 and std.mem.eql(u8, args[0], "--dialogue")) {
         const ctx: disc.Context = .{ .io = init.io, .allocator = arena, .environ = init.environ_map };
         var image = try disc.resolve(ctx, null);
@@ -115,6 +119,7 @@ fn compileFieldFromDisc(init: std.process.Init, arena: std.mem.Allocator, output
     const payload = try fieldPacketZon(arena, packet, policy);
     const write_start = std.Io.Clock.awake.now(ctx.io);
     const result = try cli_paths.writeFileIfChanged(ctx.io, output_path, payload);
+    _ = try @import("ui_labels.zig").writeIfLocalized(ctx.io, arena, &image, entries, payload, output_path);
     std.debug.print("Field packet ({d} rooms): compile {d} ms, ZON encoding and validation {d} ms, {s} {d} bytes in {d} ms\n", .{
         packet.rooms.len, compile_start.durationTo(encode_start).toMilliseconds(), encode_start.durationTo(write_start).toMilliseconds(),
         @tagName(result), payload.len,                                             write_start.durationTo(std.Io.Clock.awake.now(ctx.io)).toMilliseconds(),

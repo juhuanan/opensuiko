@@ -33,6 +33,11 @@ const jp_playlist_pins = [2]struct { offset: u32, word: u32 }{
     .{ .offset = 0x05C4, .word = 0x94240000 },
     .{ .offset = 0x05D0, .word = 0x0200F809 },
 };
+const jp0_playlist_table_offset = 0x4478;
+const jp0_playlist_pins = [2]struct { offset: u32, word: u32 }{
+    .{ .offset = 0x05C0, .word = 0x94240000 },
+    .{ .offset = 0x05CC, .word = 0x0200F809 },
+};
 
 pub const Error = error{
     UnknownAuthoredTrack,
@@ -295,7 +300,10 @@ pub fn playlistIndices(
     const jp_match = for (jp_playlist_pins) |pin| {
         if (pin.offset + 4 > overlay.len or std.mem.readInt(u32, overlay[pin.offset..][0..4], .little) != pin.word) break false;
     } else true;
-    const table_offset: usize = if (jp_match) jp_playlist_table_offset else blk: {
+    const jp0_match = for (jp0_playlist_pins) |pin| {
+        if (pin.offset + 4 > overlay.len or std.mem.readInt(u32, overlay[pin.offset..][0..4], .little) != pin.word) break false;
+    } else true;
+    const table_offset: usize = if (jp_match) jp_playlist_table_offset else if (jp0_match) jp0_playlist_table_offset else blk: {
         for (playlist_pins) |pin| {
             if (pin.offset + 4 > overlay.len) return error.PlaylistSourceChanged;
             if (std.mem.readInt(u32, overlay[pin.offset..][0..4], .little) != pin.word) {

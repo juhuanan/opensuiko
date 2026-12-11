@@ -642,10 +642,12 @@ const CallbackBody = struct {
 
     fn partyMemberMode(self: CallbackBody) ?enum { party_member, cursor_only, developed_dock } {
         // Test the six party slots after reading one character index.
-        if (self.word(0) != 0x3c02801c or !self.returns(0x184) or self.word(0x110) != 0x2a220006) return null;
+        const matched = (self.word(0) == 0x3c02801c and self.returns(0x184) and self.word(0x110) == 0x2a220006) or
+            (self.word(0) == 0x3c02801c and self.returns(0x158) and self.word(0x104) == 0x2a220006);
+        if (!matched) return null;
         return switch (self.scratchAddress(0x28) orelse return null) {
-            0x800526f4, 0x800513f4 => .cursor_only,
-            0x80080558, 0x800847f0, 0x8007da84, 0x80081c4c => .developed_dock,
+            0x800526f4, 0x800513f4, 0x800513c4 => .cursor_only,
+            0x80080558, 0x800847f0, 0x8007da84, 0x80081c4c, 0x8007dc6c, 0x80081e54, 0x8007dc08 => .developed_dock,
             else => .party_member,
         };
     }
@@ -659,11 +661,15 @@ const CallbackBody = struct {
             self.word(jump - 24) != 0x00031080) return false;
         const bound_offset = if (self.word(jump - 36) >> 16 == 0x3402) jump - 36 else jump - 40;
         const bound = self.word(bound_offset);
-        if (self.word(bound_offset + 4) != 0x0043102b or self.word(bound_offset + 8) >> 16 != 0x1440) return false;
-        if (bound >> 16 != 0x3402 or bound & 0xffff > 15) return false;
+        const count: usize = if (self.word(jump - 32) >> 16 == 0x2c62 and self.word(jump - 28) >> 16 == 0x1040 and (self.word(jump - 32) & 0xffff) <= 16)
+            self.word(jump - 32) & 0xffff
+        else blk: {
+            if (self.word(bound_offset + 4) != 0x0043102b or self.word(bound_offset + 8) >> 16 != 0x1440) return false;
+            if (bound >> 16 != 0x3402 or bound & 0xffff > 15) return false;
+            break :blk (bound & 0xffff) + 1;
+        };
         const table = relocatedAddress(self.word(jump - 20), self.word(jump - 16));
         if (table < 0x80010000) return false;
-        const count = (bound & 0xffff) + 1;
         for (0..count) |index| {
             const target = callbackPointer(self.bytes, table - 0x80010000 + index * 4) orelse return false;
             if (target % 4 != 0 or target <= self.target + jump or target >= self.target + routine_end) return false;
@@ -695,11 +701,13 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
     const count: usize = switch (selector) {
         0x00 => if (first == 0x27bdffc8 and body.returns(0x910) and body.phaseTable(0x458, 0x918))
             body.cursorUpdates(0xa8, 0x170, 1)
-        else if (first == 0x3c02801c and body.returns(0x1c4) and body.word(0x18) == 0x8c420038) blk: {
+        else if (first == 0x3c02801c and ((body.returns(0x1c4) and body.word(0x18) == 0x8c420038) or
+            (body.returns(0x1cc) and body.word(0x20) == 0x8c420038)))
+        blk: {
             kind = .actor_side;
-            break :blk body.cursorUpdates(0x30, 0x80, 1);
+            break :blk body.cursorUpdates(0x30, 0x88, 1);
         } else return null,
-        0x01 => if (first == 0x8c830004 and body.returns(0x9c) and body.word(0x34) == 0x90638003) blk: {
+        0x01 => if (first == 0x8c830004 and (body.returns(0x9c) or body.returns(0x90)) and body.word(0x34) == 0x90638003) blk: {
             const context = body.scratchAddress(8) orelse return null;
             const full_check = switch (context) {
                 // VB5A2's full-party test uses 0x80083fe8 on NA 1.0 and
@@ -713,6 +721,11 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
                 0x8007f050,
                 0x80095368,
                 0x80051018,
+                0x80080e64,
+                0x8007e07c,
+                0x80094380,
+                0x800513c4,
+                0x80050f8c,
                 => true,
                 else => false,
             };
@@ -722,7 +735,9 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
             (body.rewindPayload(0x610, 0x6ec) orelse return null)
         else
             return null,
-        0x02 => if (first == 0x8c830004 and body.returns(0x78) and body.word(0x24) == 0x8c63801c) blk: {
+        0x02 => if (body.returns(0x78) and ((first == 0x8c830004 and body.word(0x24) == 0x8c63801c) or
+            (first == 0x8c850004 and body.word(0x38) == 0x8c63801c)))
+        blk: {
             kind = .currency;
             break :blk body.cursorUpdates(0, 0x20, 1);
         } else if (first == 0x3c02801c and body.returns(0x1664) and body.phaseTable(0x7e0, 0x166c))
@@ -738,10 +753,14 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
             break :blk body.cursorUpdates(0x40, 0x68, 1);
         },
         0x05 => blk: {
-            if (first != 0x27bdffc8 or !body.returns(0x700) or body.word(0x32c) != 0x8c420038) return null;
+            const jp10_05 = first == 0x27bdffc8 and body.returns(0x6e4) and body.word(0x330) == 0x8c420038;
+            if (!jp10_05 and (first != 0x27bdffc8 or !body.returns(0x700) or body.word(0x32c) != 0x8c420038)) return null;
             const header = body.cursorUpdates(0xc8, 0x160, 1);
             if (header != 3 or payload.len < header or payload[header - 1] > 6) return null;
-            const triple = body.cursorUpdates(0x2fc, 0x374, 1) + body.cursorUpdates(0x424, 0x464, 1);
+            const triple = if (jp10_05)
+                body.cursorUpdates(0x2f0, 0x374, 1) + body.cursorUpdates(0x420, 0x464, 1)
+            else
+                body.cursorUpdates(0x2fc, 0x374, 1) + body.cursorUpdates(0x424, 0x464, 1);
             if (triple != 3) return null;
             if (payload.len >= 6 and payload[2] == 1 and payload[0] == 40 and payload[1] == 26 and
                 std.mem.eql(u8, payload[4..6], &.{ 1, 0 })) kind = .toran_cast;
@@ -749,14 +768,17 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
         },
         0x06 => if (first == 0x27bdffe0 and body.returns(0xab8) and body.word(4) == 0xafbf001c)
             (body.rewindPayload(0x9d0, 0xa88) orelse return null)
+        else if (first == 0x27bdffe0 and body.returns(0xa5c) and body.word(0xc) == 0xafbf001c)
+            (body.rewindPayload(0x960, 0xa30) orelse return null)
         else
             return null,
-        0x07 => if (first == 0x3c02801c and body.returns(0x6a8) and body.word(0xc) == 0xafbf0048)
-            (body.rewindPayload(0x5cc, 0x684) orelse return null)
+        0x07 => if (first == 0x3c02801c and (body.returns(0x6a8) or body.returns(0x6b0)) and body.word(0xc) == 0xafbf0048)
+            (body.rewindPayload(0x5cc, 0x690) orelse return null)
         else
             return null,
-        0x08 => if (first == 0x27bdffe8 and body.returns(0x274) and body.word(4) == 0xafbf0014)
-            (body.rewindPayload(0x1e4, 0x254) orelse return null)
+        0x08 => if (first == 0x27bdffe8 and ((body.returns(0x274) and body.word(4) == 0xafbf0014) or
+            (body.returns(0x27c) and body.word(0xc) == 0xafbf0014)))
+            (body.rewindPayload(0x1e4, 0x260) orelse return null)
         else
             return null,
         0x09 => if (first == 0x27bdffe8 and body.returns(0x2a8) and body.word(4) == 0xafbf0010)
@@ -767,7 +789,7 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
             const with_control = selector == 0x0b;
             const loop = if (with_control) @as(usize, 0x9c) else 0x84;
             if (first != (if (with_control) @as(u32, 0x27bdffd0) else 0x27bdffd8) or
-                !body.returns(if (with_control) 0xf8 else 0xe0) or
+                !(body.returns(if (with_control) 0xf8 else 0xe0) or body.returns(if (with_control) 0xfc else 0xe4)) or
                 body.word(loop) >> 16 != 0x2c42) return null;
             const loop_end = if (with_control) @as(usize, 0x6c) else 0x54;
             const loop_start = if (with_control) @as(usize, 0x44) else 0x2c;
@@ -775,37 +797,44 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
             if (width == 0 or body.word(loop) & 0xffff > 6) return null;
             break :blk body.cursorUpdates(0x18, loop_start, 1) + width * (body.word(loop) & 0xffff);
         },
-        0x0d => if (first == 0x27bdffd8 and body.returns(0x9a4) and body.word(4) == 0xafbf0024)
+        0x0d => if (first == 0x27bdffd8 and body.returns(0x9a4) and (body.word(4) == 0xafbf0024 or body.word(0xc) == 0xafbf0024))
             body.cursorUpdates(0x944, 0x994, 1)
         else
             return null,
         0x0e => if (first == 0x27bdffb8 and body.returns(0xfd4) and body.phaseTable(0x620, 0xfdc))
             body.cursorUpdates(0xf48, 0xf84, 1)
+        else if (first == 0x27bdffb8 and body.returns(0xffc) and body.phaseTable(0x63c, 0x1004))
+            body.cursorUpdates(0xf70, 0xfb0, 1)
         else
             return null,
         0x0f => blk: {
-            if (first != 0x27bdff98 or !body.returns(0x19f8) or !body.phaseTable(0xc6c, 0x1a00) or
+            const jp10_0f = first == 0x27bdff98 and body.returns(0x1a7c) and body.phaseTable(0xcbc, 0x1a84);
+            if ((!jp10_0f and (first != 0x27bdff98 or !body.returns(0x19f8) or !body.phaseTable(0xc6c, 0x1a00))) or
                 body.word(0x280) != 0x340200ff or payload.len == 0) return null;
             const prefix_width = if (payload[0] == 0xff) body.cursorUpdates(0x2a4, 0x2a8, 1) else 0;
-            break :blk prefix_width + body.cursorUpdates(0x2a8, 0x330, 1);
+            break :blk prefix_width + body.cursorUpdates(0x2a8, if (jp10_0f) 0x334 else 0x330, 1);
         },
-        0x10 => if (first == 0x27bdffe0 and body.returns(0x3ec) and body.word(8) == 0xafb10014)
-            body.cursorUpdates(0x394, 0x3e0, 1)
+        0x10 => if (first == 0x27bdffe0 and ((body.returns(0x3ec) and body.word(8) == 0xafb10014) or
+            (body.returns(0x3f8) and body.word(4) == 0xafb20018)))
+            body.cursorUpdates(0x394, 0x3f0, 1)
         else
             return null,
         0x11 => if (first >> 16 == 0x3c02 and body.returns(0xeac) and body.word(8) == 0x27bdff58)
             body.cursorUpdates(0x184, 0x5a0, 1)
+        else if (first == 0x27bdff58 and body.returns(0xec0))
+            body.cursorUpdates(0x1c0, 0x5b0, 1)
         else
             return null,
         0x12 => blk: {
-            if (first != 0x3c02801c or !body.returns(0x18c) or body.word(0x178) != 0x0046102b) return null;
-            kind = switch (body.scratchAddress(0x18) orelse return null) {
-                0x80064538, 0x8006370C => .dice_setup,
-                0x800814d4, 0x8007FECC => .alternate_dice_setup,
+            const jp10_12 = first == 0x3c02801c and body.returns(0x194) and body.word(0x178) == 0x0046102b;
+            if (!jp10_12 and (first != 0x3c02801c or !body.returns(0x18c) or body.word(0x178) != 0x0046102b)) return null;
+            kind = switch (body.scratchAddress(if (jp10_12) 0x1c else 0x18) orelse return null) {
+                0x80064538, 0x8006370C, 0x80063690 => .dice_setup,
+                0x800814d4, 0x8007FECC, 0x8007FE68, 0x8007dc6c, 0x8007dc08, 0x80081e54 => .alternate_dice_setup,
                 else => .cursor_only,
             };
-            const header = body.cursorUpdates(0xd8, 0x130, 1);
-            const item_width = body.cursorUpdates(0x130, 0x174, 1);
+            const header = body.cursorUpdates(0xd8, 0x134, 1);
+            const item_width = body.cursorUpdates(0x134, 0x178, 1);
             if (header != 2 or item_width != 1 or payload.len < header) return null;
             break :blk header + item_width * @as(usize, payload[header - 1]);
         },
@@ -816,8 +845,8 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
         0x14 => blk: {
             if (!body.returns(0x54) or body.word(8) != 0x90820002) return null;
             kind = switch (body.scratchAddress(4) orelse return null) {
-                0x80064538, 0x8006370C => .dice_wait,
-                0x800814d4, 0x8007FECC => .alternate_dice_wait,
+                0x80064538, 0x8006370C, 0x80063690 => .dice_wait,
+                0x800814d4, 0x8007FECC, 0x8007FE68, 0x8007dc6c, 0x8007dc08, 0x80081e54 => .alternate_dice_wait,
                 else => .cursor_only,
             };
             break :blk body.rewindPayload(0x18, 0x54) orelse return null;
@@ -827,7 +856,7 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
         else
             return null,
         0x16 => blk: {
-            if (first != 0x8c850004 or !body.returns(0x90) or body.word(0x50) != 0x90620190) return null;
+            if (first != 0x8c850004 or !body.returns(0x90) or (body.word(0x50) != 0x90620190 and body.word(0x50) != 0x90228190)) return null;
             kind = .story_mask;
             break :blk body.cursorUpdates(0, 0x50, 1);
         },
@@ -838,17 +867,24 @@ fn callbackContract(data: []const u8, pc: usize) ?CallbackContract {
         },
         0x19 => if (first == 0x27bdffa8 and body.returns(0x21d4) and body.phaseTable(0x7ec, 0x21dc))
             body.cursorUpdates(0x20f4, 0x21ac, 1)
+        else if (first == 0x27bdffa8 and body.returns(0x2204) and body.phaseTable(0x800, 0x220c))
+            body.cursorUpdates(0x2124, 0x21dc, 1)
         else
             return null,
         0x1a => blk: {
-            if (first != 0x8c850004 or !body.returns(0x6c) or body.word(0x2c) != 0x90621af4) return null;
+            if (first != 0x8c850004 or !body.returns(0x6c) or (body.word(0x2c) != 0x90621af4 and body.word(0x2c) != 0x90229af4)) return null;
             kind = .recruit_dead;
             break :blk body.cursorUpdates(0, 0x28, 1);
         },
         0x1b => blk: {
-            if (first != 0x27bdffe0 or !body.returns(0x90) or body.word(0x78) != 0x8c620064) return null;
+            const jp10_1b = first == 0x27bdffe0 and body.returns(0x90) and body.word(0x78) == 0x8c420064;
+            if (!jp10_1b and (first != 0x27bdffe0 or !body.returns(0x90) or body.word(0x78) != 0x8c620064)) return null;
             // The relocated handler uploads a single palette row.
-            if (body.word(0x60) != 0x34020100 or body.word(0x68) != 0x34020001 or body.word(0x80) != 0x0040f809) kind = null;
+            const ok = if (jp10_1b)
+                body.word(0x50) == 0x34020100 and body.word(0x58) == 0x34020001 and body.word(0x80) == 0x0040f809
+            else
+                body.word(0x60) == 0x34020100 and body.word(0x68) == 0x34020001 and body.word(0x80) == 0x0040f809;
+            if (!ok) kind = null;
             break :blk body.cursorUpdates(0x14, 0x50, 1);
         },
         0x1c => if (first == 0x27bdffc0 and body.returns(0x1aec) and body.phaseTable(0x338, 0x1af4))
@@ -984,7 +1020,7 @@ pub fn fieldGraphLocated(allocator: std.mem.Allocator, data: []const u8, start_p
             // Teien's shared gate menu enters the FB byte of its Region J
             // warp as a label on the decline arm. Keep both interpretations
             // for this exact source span; all other overlaps still fail.
-            if (start_pc == 0x45D18 and a.row.pc == start_pc + 23 and b.row.pc == a.row.pc + 1 and
+            if ((start_pc == 0x45D18 or start_pc == 0x45D04) and a.row.pc == start_pc + 23 and b.row.pc == a.row.pc + 1 and
                 std.mem.startsWith(u8, data[start_pc..], &.{
                     0x17, 0x80, 0x12, 1,    8,    0x1C, 1,    1, 3,  0x1C, 1,    1,    4, 5, 0, 2, 1, 0x18,
                     0x2F, 0x82, 0xFB, 0x42, 0x0C, 3,    0xFB, 9, 46, 95,   0xFB, 0xFD,

@@ -363,8 +363,8 @@ fn constantBranch(op: u32, rt: u5, a: Value, b: Value) ?bool {
 }
 
 fn collect(flow: Flow, scratch: std.mem.Allocator, arena: std.mem.Allocator, image: Image, bindings: *std.ArrayList(Binding)) !void {
-    const anim_ctor = image.layout.battleCode(animation_ctor);
-    const wave_c = image.layout.battleCode(wave_ctor);
+    const anim_ctor: u32 = if (image.layout.id == .japan_original) 0x80128BA8 else image.layout.battleCode(animation_ctor);
+    const wave_c: u32 = if (image.layout.id == .japan_original) 0x80128294 else image.layout.battleCode(wave_ctor);
     for (flow.nodes, 0..) |node, index| {
         const call = node.call orelse continue;
         if (call.target != anim_ctor and call.target != wave_c) continue;
@@ -376,7 +376,8 @@ fn collect(flow: Flow, scratch: std.mem.Allocator, arena: std.mem.Allocator, ima
             owner.global_load >= archive_base + 8 * 4 or owner.global_load % 4 != 0)
             return error.UnresolvedSpellSection;
         const resource: @FieldType(Binding, "resource") = if (call.target == wave_c) blk: {
-            if (try image.word(image.layout.battleCode(0x80122B10)) != 0x34050002) return error.ScreenWavePieceChanged;
+            const wave_piece_va: u32 = if (image.layout.id == .japan_original) 0x801282F8 else image.layout.battleCode(0x80122B10);
+            if (try image.word(wave_piece_va) != 0x34050002) return error.ScreenWavePieceChanged;
             break :blk .{ .wave_piece = 2 };
         } else .{ .animation = if (call.a1 == .literal) std.math.cast(u8, call.a1.literal) orelse
             return error.InvalidSpellAnimation else null };
@@ -432,14 +433,18 @@ pub fn compile(arena: std.mem.Allocator, body: []const u8) ![33]Spell {
 
 pub fn compileForLayout(arena: std.mem.Allocator, body: []const u8, layout: ps1.MainLayout) ![33]Spell {
     const image: Image = .{ .body = body, .layout = layout };
-    const setup_target = layout.battleCode(setup_installer);
+    const setup_target: u32 = if (layout.id == .japan_original) 0x80125DC4 else layout.battleCode(setup_installer);
     var spells: [33]Spell = undefined;
     for (&spells, 1..) |*spell, id| {
         var temp = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer temp.deinit();
         const scratch = temp.allocator();
-        const jp = layout.id == .japan_1_1;
-        const table_va: u32 = if (jp) 0x8016F218 else layout.data(descriptor_table);
+        const jp = layout.id.isJapanese();
+        const table_va: u32 = switch (layout.id) {
+            .japan_1_1 => 0x8016F218,
+            .japan_original => 0x8016F218 + 0x34FC,
+            else => layout.data(descriptor_table),
+        };
         const descriptor = try image.word(table_va + @as(u32, @intCast(id * 4)));
         const wrapper = try image.word(try std.math.add(u32, descriptor, if (jp) @as(u32, 0x14) else 0x1C));
         const wrapper_flow = try Flow.analyze(scratch, image, wrapper);

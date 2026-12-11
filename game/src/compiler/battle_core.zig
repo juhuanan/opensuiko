@@ -805,7 +805,7 @@ fn compileBattleToDir(
     const layout = try ps1.MainLayout.forRelease(exe.profile.id);
     const party_layout = try ps1.PartyLayout.forRelease(exe.profile.id);
     const prev_jp = decode_japanese;
-    decode_japanese = exe.profile.id == .japan_1_1;
+    decode_japanese = exe.profile.id.isJapanese();
     defer decode_japanese = prev_jp;
 
     const tables = try item_tables.compileForLayout(arena, main.body, party_layout);
@@ -858,8 +858,8 @@ fn compileBattleToDir(
     var cat_seeds: std.ArrayList(CatSeed) = .empty;
     var cat_by_id = std.StringHashMap(CatSeed).init(arena);
     {
-        const facts = if (exe.profile.id == .japan_1_1)
-            try party_catalogue.japanese(arena, main.body, char_out.templates, play_resources)
+        const facts = if (exe.profile.id.isJapanese())
+            try party_catalogue.japanese(arena, exe.profile.id, main.body, char_out.templates, play_resources)
         else
             try party_catalogue.build(arena, main.body, char_out.templates, tables, play_resources, party_layout);
         for (facts) |ch| {

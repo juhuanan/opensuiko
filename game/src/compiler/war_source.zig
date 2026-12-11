@@ -46,6 +46,18 @@ const japan_pins: [selector_count]Pin = .{
     pin("gregminster", "WAR_LAST.BIN", 0x68D0, 0x1AFF8, 6),
 };
 
+const japan_original_pins: [selector_count]Pin = .{
+    pin("pannu_yakuta", "WAR_KUWA.BIN", 0x8B62, 0x1A61C, 5),
+    pin("garan", "WAR_GARA.BIN", 0x7F1E, 0x1A60C, 5),
+    pin("scarleticia_pollen", "WAR_SCA1.BIN", 0x3F46, 0x19C74, 5),
+    pin("scarleticia_antidote", "WAR_SCA2.BIN", 0x77A2, 0x1A61C, 5),
+    pin("teo_before_fire_spear", "WAR_TEO1.BIN", 0x4078, 0x19D2C, 3),
+    pin("teo_fire_spear", "WAR_TEO2.BIN", 0x4078, 0x19EB8, 3),
+    pin("northern_checkpoint", "WAR_KITA.BIN", 0x567A, 0x1A624, 5),
+    pin("shasarazade", "WAR_SHAS.BIN", 0x716E, 0x1A628, 5),
+    pin("gregminster", "WAR_LAST.BIN", 0x68D0, 0x1A618, 6),
+};
+
 pub const Provenance = struct { file: []const u8, lba: u32, size: u32, sha256: []const u8 };
 pub const Overlay = struct {
     raw: []const u8,
@@ -123,7 +135,11 @@ pub fn load(io: std.Io, allocator: std.mem.Allocator, image: anytype) ![selector
     const main = main_info.body;
     const table_va = main_info.layout.data(selector_table);
     var overlays: [selector_count]Overlay = undefined;
-    const active_pins = if (main_info.layout.id == .japan_1_1) japan_pins else pins;
+    const active_pins = switch (main_info.layout.id) {
+        .japan_1_1 => japan_pins,
+        .japan_original => japan_original_pins,
+        else => pins,
+    };
     for (active_pins, &overlays, 0..) |contract, *overlay, selector| {
         const row = try read(u32, main, table_va - items.main_base + selector * 4);
         const descriptor = try offsetOf(main, row, items.main_base);

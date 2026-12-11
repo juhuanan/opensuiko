@@ -555,7 +555,7 @@ pub fn compileToDir(
     }
 
     // UI glyphs and window pieces (9)
-    const ui_bytes = if (exe.profile.id == .japan_1_1) jp_ui: {
+    const ui_bytes = if (exe.profile.id.isJapanese()) jp_ui: {
         const ui_contrib = try ui_art.compileJapanese(arena, exe, layout);
         const glyph_rects = try arena.alloc(?ui_art.AtlasRect, ui_contrib.glyphs.len);
         for (ui_contrib.glyphs, glyph_rects) |g, *gr| {

@@ -112,7 +112,13 @@ pub fn projectForLayout(allocator: std.mem.Allocator, region: maps.Region, map: 
     };
     if (region == .k) {
         for (river_anchors) |anchor| {
-            if ((catalog.vword(main_body, main_base, anchor[0] + layout.river_code_shift) catch return error.InvalidRiverNavigationSource) != anchor[1])
+            const shift: u32 = if (layout.id == .japan_original) switch (anchor[0]) {
+                0x80126ed0, 0x80126ed4 => 0x5648,
+                0x80127040 => 0x563C,
+                0x801271b0 => 0x5638,
+                else => 0x5634,
+            } else layout.river_code_shift;
+            if ((catalog.vword(main_body, main_base, anchor[0] + shift) catch return error.InvalidRiverNavigationSource) != anchor[1])
                 return error.InvalidRiverNavigationSource;
         }
     }

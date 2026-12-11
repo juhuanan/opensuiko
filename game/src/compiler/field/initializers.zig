@@ -348,8 +348,10 @@ pub fn gregminsterMusterSelector(data: []const u8) bool {
         return callbackWords(data, 0x90, &.{ 0x244200E8, 0xAC820498, 0x8C621BC4, 0, 0x8C420048, 0, 0x0040F809, 0x3404005C }) and
             callbackWords(data, 0x230, &.{ 0x3C058005, 0x24A52B60, 0x0040F809 });
     }
-    return cb == 0x17E0 and
-        callbackWords(data, 0x17F4, &.{ 0x24421860, 0xAC8204D4, 0x8C621BC4, 0, 0x8C420048, 0, 0x0040F809, 0x34040068 });
+    return (cb == 0x17E0 and
+        callbackWords(data, 0x17F4, &.{ 0x24421860, 0xAC8204D4, 0x8C621BC4, 0, 0x8C420048, 0, 0x0040F809, 0x34040068 })) or
+        (cb == 0x1798 and
+            callbackWords(data, 0x17A8, &.{ 0x2442181C, 0xAFBF0010, 0xAC8204D4, 0x8C621BC4, 0, 0x8C420048, 0, 0x0040F809, 0x34040068 }));
 }
 
 pub fn sceneInitializerWithScenery(allocator: std.mem.Allocator, data: []const u8, main_body: []const u8, entities: []const region.Entity, entity: region.Entity, width: usize, height: usize, scenery: ?u16, conditional_staging: bool) !?InitEffects {

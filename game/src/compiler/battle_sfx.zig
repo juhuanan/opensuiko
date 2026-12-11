@@ -428,7 +428,11 @@ pub fn dwarfTrailBankForLayout(
 
     const teleport = try extractCatalogSuffix(io, allocator, image, entries, "/VB5CG.BIN");
     defer allocator.free(teleport.bytes);
-    const viki_off: usize = if (layout.id == .japan_1_1) 462920 else 474108 + 6 * 4;
+    const viki_off: usize = switch (layout.id) {
+        .japan_1_1 => 462920,
+        .japan_original => 463520,
+        else => 474108 + 6 * 4,
+    };
     if (teleport.bytes.len < viki_off + 4 or
         !std.mem.eql(u8, teleport.bytes[viki_off .. viki_off + 4], &[_]u8{ 39, 64, 2, 0 }))
     {
@@ -896,7 +900,11 @@ pub fn verifyDispatcherPinsForLayout(main_body: []const u8, layout: ps1.MainLayo
     }
     for (dispatcher_pins) |pin| {
         if (pin.addr >= 0x80100000 or pin.word >> 26 == 3 or pin.addr == 0x800c58e0) continue;
-        const shift: u32 = if (layout.id == .japan_1_1)
+        const shift: u32 = if (layout.id == .japan_original) switch (pin.addr) {
+            0x800c5464 => 0x32C8,
+            0x800c54d0, 0x800c583c => 0x32C0,
+            else => 0x32D0,
+        } else if (layout.id == .japan_1_1)
             (if (pin.addr < 0x800c5600) @as(u32, 0x332C) else 0x331C)
         else
             layout.sound_code_shift;
@@ -906,6 +914,25 @@ pub fn verifyDispatcherPinsForLayout(main_body: []const u8, layout: ps1.MainLayo
     }
     if (has_timed) {
         for (timed_pins) |pin| {
+            if (layout.id == .japan_original) {
+                if (pin.addr == 0x800c92dc) {
+                    if (try mword(main_body, 0x800CC430) != 0x28420002) return error.TimedConsumerChanged;
+                    continue;
+                }
+                const shift: u32 = switch (pin.addr) {
+                    0x800c0d88, 0x800c5b98, 0x800c9024, 0x800c9028, 0x800c90c0 => continue,
+                    0x800c5d04 => 0x32C0,
+                    0x800c5e44 => 0x32AC,
+                    0x800c8fa4, 0x800c8fbc => 0x3158,
+                    0x800c92bc => 0x3160,
+                    0x800c9330 => 0x315C,
+                    else => 0x3158,
+                };
+                if (try mword(main_body, pin.addr + shift) != pin.word) {
+                    return error.TimedConsumerChanged;
+                }
+                continue;
+            }
             if (layout.id == .japan_1_1) {
                 const shift: u32 = switch (pin.addr) {
                     0x800c0d88, 0x800c5b98, 0x800c9028, 0x800c90c0 => continue,

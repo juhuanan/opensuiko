@@ -513,7 +513,7 @@ pub fn hydraArrival(io: std.Io, allocator: std.mem.Allocator, image: anytype, en
     } else return null;
     const overlay = try image.extract(io, allocator, source.lba, source.size);
     defer allocator.free(overlay);
-    const jp = common_mod.main_layout.id == .japan_1_1;
+    const jp = common_mod.main_layout.id.isJapanese();
     if (jp) {
         for ([_]usize{ 0x1D4, 0x1D8, 0x1FC, 0x204, 0x208, 0x20C, 0x210, 0x218, 0x224, 0x230, 0x2C4 }, [_]u32{ 0x3C05801B, 0x34A58000, 0x3403000B, 0xA0238002, 0x34030008, 0xA0A30000, 0x34030009, 0xA0238001, 0xA4238004, 0xA4238006, 0x3C038003 }) |pc, instruction| {
             if (!callbackWords(overlay, pc, &.{instruction})) return null;
@@ -859,7 +859,7 @@ fn warReturnOperands(data: []const u8, state_slot: u32) ?[6]u8 {
                 seen[index] = true;
             },
             // The separate global store records the return mode (and in JP, the sound callback).
-            0x2B => if ((literals[reg] != 9 and literals[reg] != 0x800C5414) or literals[base] == null) return null,
+            0x2B => if ((literals[reg] != 9 and literals[reg] != 0x800C5414 and literals[reg] != 0x800C54A0) or literals[base] == null) return null,
             else => return null,
         }
         if (delay_slot) return if (std.mem.allEqual(bool, &seen, true)) args else null;

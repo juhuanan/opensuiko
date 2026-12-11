@@ -20,12 +20,13 @@ const Layout = struct {
 
     fn forRelease(release: ps1.Id) !Layout {
         return switch (release) {
-            .north_america_1_1 => .{ .id = .north_america_1_1, .pages = 0, .copyright = 0, .source_site = 0x80018488 },
+            .north_america_1_1, .asia => .{ .id = release, .pages = 0, .copyright = 0, .source_site = 0x80018488 },
             .europe => .{ .id = .europe, .pages = 0x6B8, .copyright = 0x6B8, .source_site = 0x8001849C },
             // The copyright page is loaded at 0x80018668 in this revision.
             .north_america_1_0 => .{ .id = .north_america_1_0, .pages = 0x3480, .copyright = 0x353C, .source_site = 0x80018668 },
             .japan_1_1 => .{ .id = .japan_1_1, .pages = 0, .copyright = 0, .source_site = 0x800179A0 },
-            .asia, .japan_original => error.UnqualifiedPs1Layout,
+            // Original 1995 Japan (SLPS_000.97) presents the title logo over a black backdrop without water pages.
+            .japan_original => .{ .id = .japan_original, .pages = 0, .copyright = 0, .source_site = 0x80017A9C },
         };
     }
 };
@@ -54,6 +55,14 @@ const Page = enum {
     hero_right,
 
     fn address(self: Page, layout: Layout) u32 {
+        if (layout.id == .japan_original) {
+            return ([_]u32{
+                0,          0,          0,          0,          0,          0,
+                0x80055AEC, 0x80056790, 0x8005730C, 0x80059700, 0x8005BE50, 0x8005E4E0,
+                0x80044070, 0x8004A584, 0x8004C3EC, 0x8004E1F0, 0x8004F56C, 0x80050C00,
+                0x80052B10, 0x80048570, 0x800498F8,
+            })[@backingInt(self)];
+        }
         if (layout.id == .japan_1_1) {
             return ([_]u32{
                 0x8006A9D4, 0x8006C2C4, 0x8006E1E8, 0x8006F0D0, 0x80071110, 0x80073DB0,
@@ -88,6 +97,9 @@ const Palette = enum {
     hero,
 
     fn address(self: Palette, layout: Layout) u32 {
+        if (layout.id == .japan_original) {
+            return ([_]u32{ 0, 0x80060790, 0x80062790, 0x80044000, 0x80053AEC, 0x8004841C })[@backingInt(self)];
+        }
         if (layout.id == .japan_1_1) {
             return ([_]u32{ 0x8006EED0, 0x8005C3A4, 0x8005E3A4, 0x80040AB0, 0x80050AB8, 0x800453E8 })[@backingInt(self)];
         }
@@ -123,7 +135,11 @@ fn checkRect(r: Rect) !void {
 }
 
 fn pushFrame(body: []const u8, i: u32, layout: Layout) !Frame {
-    const address = (if (layout.id == .japan_1_1) @as(u32, 0x80040AB8) else 0x80042530 + layout.copyright) + i * 6;
+    const address = (switch (layout.id) {
+        .japan_1_1 => @as(u32, 0x80040AB8),
+        .japan_original => @as(u32, 0x80044004),
+        else => 0x80042530 + layout.copyright,
+    }) + i * 6;
     const texture_x = try catalog.vhalf(body, base, address);
     const v = try catalog.vhalf(body, base, address + 2);
     if (v >= 2 * side) return error.InvalidTitleTextureRect;
@@ -138,10 +154,18 @@ fn pushFrame(body: []const u8, i: u32, layout: Layout) !Frame {
 }
 
 fn heroFrame(body: []const u8, i: u32, layout: Layout) !Frame {
-    const address = (if (layout.id == .japan_1_1) @as(u32, 0x800454F8) else 0x80047598 + layout.pages) + i * 2;
+    const address = (switch (layout.id) {
+        .japan_1_1 => @as(u32, 0x800454F8),
+        .japan_original => @as(u32, 0x8004852C),
+        else => 0x80047598 + layout.pages,
+    }) + i * 2;
     const frame = try catalog.vbyte(body, base, address);
     if (frame >= 10) return error.InvalidTitleHeroFrame;
-    const desc_base: u32 = if (layout.id == .japan_1_1) 0x800454CC else 0x8004756C + layout.pages;
+    const desc_base: u32 = switch (layout.id) {
+        .japan_1_1 => 0x800454CC,
+        .japan_original => 0x80048500,
+        else => 0x8004756C + layout.pages,
+    };
     const descriptor = try catalog.vword(body, base, desc_base + @as(u32, frame) * 4);
     const off = try catalog.toOffset(base, descriptor, body.len);
     if (body.len - off < 16) return error.TruncatedTitleHeroFrame;
@@ -173,15 +197,27 @@ fn heroFrame(body: []const u8, i: u32, layout: Layout) !Frame {
 fn decode(allocator: Allocator, body: []const u8, layout: Layout) !Resources {
     var res: Resources = undefined;
     for (std.enums.values(Page)) |page| {
-        const off = try catalog.toOffset(base, page.address(layout), body.len);
+        const addr = page.address(layout);
+        if (addr == 0) {
+            const blank = try allocator.alloc(u8, side * side);
+            @memset(blank, 0);
+            res.planes.set(page, .{ .indices = blank, .compressed_len = 0 });
+            continue;
+        }
+        const off = try catalog.toOffset(base, addr, body.len);
         const container = try lzss.decodeContainer(allocator, body, off);
         if (container.output.len != side * side) return error.InvalidTitlePlaneSize;
         res.planes.set(page, .{ .indices = container.output, .compressed_len = container.used });
     }
     for (std.enums.values(Palette)) |palette| {
         const words = try allocator.alloc(u16, palette.count());
-        for (words, 0..) |*word, i| {
-            word.* = try catalog.vhalf(body, base, palette.address(layout) + 2 * @as(u32, @intCast(i)));
+        const addr = palette.address(layout);
+        if (addr == 0) {
+            @memset(words, 0);
+        } else {
+            for (words, 0..) |*word, i| {
+                word.* = try catalog.vhalf(body, base, addr + 2 * @as(u32, @intCast(i)));
+            }
         }
         res.palettes.set(palette, words);
     }

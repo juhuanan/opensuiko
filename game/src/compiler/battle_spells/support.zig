@@ -17,6 +17,34 @@ fn replaceAlias(arena: std.mem.Allocator, v: source.Value, aliases: []const sour
     };
 }
 
+fn reciprocalDivisor(image: source.Image, end: u32, pc: u32, mult_val: source.Value) !?i32 {
+    if (mult_val != .int_lit) return null;
+    const mult_const: u64 = @as(u32, @bitCast(mult_val.int_lit));
+    if (mult_const < 0x10000000) return null;
+    var k: u32 = 4;
+    while (k <= 24 and pc + k < end) : (k += 4) {
+        const mw = try image.codeWord(pc + k);
+        if ((mw >> 26) == 0 and (mw & 63) == 16) { // mfhi
+            var reg = (mw >> 11) & 31;
+            var sh: u6 = 0;
+            var j: u32 = 4;
+            while (j <= 12 and pc + k + j < end) : (j += 4) {
+                const nw = try image.codeWord(pc + k + j);
+                if ((nw >> 26) == 0 and (nw & 63) == 33 and (((nw >> 21) & 31) == reg or ((nw >> 16) & 31) == reg)) {
+                    reg = (nw >> 11) & 31;
+                } else if ((nw >> 26) == 0 and (nw & 63) == 3 and ((nw >> 16) & 31) == reg) {
+                    sh = @intCast((nw >> 6) & 31);
+                    break;
+                }
+            }
+            const q = ((@as(u64, 1) << (32 + sh)) + mult_const / 2) / mult_const;
+            if (q > 1 and q < 512) return @intCast(q);
+            return null;
+        }
+    }
+    return null;
+}
+
 pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?assets.SceneProgram {
     const arena = spell.arena;
     const image = spell.image;
@@ -56,6 +84,16 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
             const rt = st[(w >> 16) & 31];
             if (rt == .int_lit and rt.int_lit == @as(i32, @intCast(count))) {
                 if (source.field(st[(w >> 21) & 31], root)) |fo| opening_off = fo;
+            }
+        } else if (opening_off == null and (w >> 26) == 0 and (w & 63) == 24) {
+            if (try reciprocalDivisor(image, analysis.end, pc, st[(w >> 16) & 31])) |q| {
+                if (q == @as(i32, @intCast(count))) {
+                    if (source.field(st[(w >> 21) & 31], root)) |fo| opening_off = fo;
+                }
+            } else if (try reciprocalDivisor(image, analysis.end, pc, st[(w >> 21) & 31])) |q| {
+                if (q == @as(i32, @intCast(count))) {
+                    if (source.field(st[(w >> 16) & 31], root)) |fo| opening_off = fo;
+                }
             }
         }
     }
@@ -241,6 +279,12 @@ pub fn bandedSupportProgram(spell: *source.SpellSource, in: fx.SpellInput) !?ass
             if ((w >> 26) == 0 and (w & 63) == 26 and source.Value.eql(st[(w >> 21) & 31], clk_v)) {
                 const div_v = st[(w >> 16) & 31];
                 if (div_v == .int_lit and div_v.int_lit > 1) period = div_v.int_lit;
+            } else if ((w >> 26) == 0 and (w & 63) == 24) {
+                if (source.Value.eql(st[(w >> 21) & 31], clk_v)) {
+                    if (try reciprocalDivisor(image, scoped.end, pc, st[(w >> 16) & 31])) |q| period = q;
+                } else if (source.Value.eql(st[(w >> 16) & 31], clk_v)) {
+                    if (try reciprocalDivisor(image, scoped.end, pc, st[(w >> 21) & 31])) |q| period = q;
+                }
             }
         }
 

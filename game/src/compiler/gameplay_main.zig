@@ -115,13 +115,13 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
     const executable = try ps1.executables(init.io, arena, &image, entries);
     defer executable.deinit(arena);
     const main_exe = executable.main;
-    if (executable.profile.id == .japan_1_1 and
+    if (executable.profile.id.isJapanese() and
         (opts.all_dir != null or opts.preparation_dir != null or opts.magic_dir != null or opts.ledger_dir != null))
     {
         std.log.err("Preparation, magic and ledger do not yet support {t}.", .{executable.profile.id});
         return error.UnsupportedGameplayLayout;
     }
-    const main_layout: ?ps1.MainLayout = if (executable.profile.id != .japan_1_1)
+    const main_layout: ?ps1.MainLayout = if (!executable.profile.id.isJapanese())
         try ps1.MainLayout.forRelease(executable.profile.id)
     else
         null;
@@ -137,7 +137,7 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
     else
         null;
 
-    const table_layout: ?ps1.PartyLayout = if (opts.all_dir != null or opts.item_tables_dir != null or opts.preparation_dir != null or opts.magic_dir != null or (opts.party_catalogue_dir != null and executable.profile.id != .japan_1_1))
+    const table_layout: ?ps1.PartyLayout = if (opts.all_dir != null or opts.item_tables_dir != null or opts.preparation_dir != null or opts.magic_dir != null or (opts.party_catalogue_dir != null and !executable.profile.id.isJapanese()))
         try ps1.PartyLayout.forRelease(executable.profile.id)
     else
         null;
@@ -184,8 +184,8 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
 
     // C6: Character catalogue
     if (opts.party_catalogue_dir orelse opts.all_dir) |out_dir| {
-        const facts = if (executable.profile.id == .japan_1_1)
-            try party_catalogue.japanese(arena, main_exe.body, roster_out.?.templates, play_resources.?)
+        const facts = if (executable.profile.id.isJapanese())
+            try party_catalogue.japanese(arena, executable.profile.id, main_exe.body, roster_out.?.templates, play_resources.?)
         else
             try party_catalogue.build(arena, main_exe.body, roster_out.?.templates, tables_out.?, play_resources.?, table_layout.?);
         try writeCandidate(init.io, out_dir, "catalogue.zon", try party_catalogue.emitZon(arena, facts));

@@ -344,9 +344,18 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
     const sendoff_body = std.mem.cutPrefix(u8, scene_raw, &.{ 0x20, 0xFF }) orelse scene_raw;
     const council_sendoff = std.mem.startsWith(u8, sendoff_body, &.{ 0x0A, 15, 0x2A, 0x41, 0x56, 7, 14, 1, 60, 7, 14, 2, 14 });
     const council_return = for (graph.instructions) |instruction| {
-        const jp = common_mod.main_layout.id == .japan_1_1;
+        const arrival_a: usize = switch (common_mod.main_layout.id) {
+            .japan_original => 0x3CD3D,
+            .japan_1_1 => 0x3DB14,
+            else => 0x3E344,
+        };
+        const arrival_b: usize = switch (common_mod.main_layout.id) {
+            .japan_original => 0x3CDA9,
+            .japan_1_1 => 0x3DB81,
+            else => 0x3E3B1,
+        };
         if (std.mem.eql(u8, room, "vb5c4_room_8") and
-            (instruction.row.pc == (if (jp) @as(usize, 0x3DB14) else 0x3E344) or instruction.row.pc == (if (jp) @as(usize, 0x3DB81) else 0x3E3B1)) and
+            (instruction.row.pc == arrival_a or instruction.row.pc == arrival_b) and
             graphCeremonyReturn(data, instruction.row.pc) and std.mem.eql(u8, instruction.row.operands, &.{ 0xFC, 23, 3, 255, 255 })) break true;
         if (instruction.row.op == 3 and std.mem.eql(u8, instruction.row.operands, &.{ 0xFC, 25, 9, 255, 255 }) and
             std.mem.startsWith(u8, scene_raw, &.{ 0x17, 14, 0x12, 1, 118, 0x1C, 1, 8 })) break true;
@@ -1814,7 +1823,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     try cmds.append(allocator, selector);
                     continue;
                 }
-                if (rematch and row.pc == 0xC728 and std.mem.eql(u8, args, &.{0x0F})) {
+                if (rematch and (row.pc == 0xC728 or (common_mod.main_layout.id == .japan_original and row.pc == 0xC738)) and std.mem.eql(u8, args, &.{0x0F})) {
                     try cmds.append(allocator, command(.soul_eater_advance));
                     continue;
                 }
@@ -1868,7 +1877,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     continue;
                 }
                 if (room_graph.has(.later_castle) and (args[0] == 0x14 or args[0] == 0x15)) continue;
-                if (founding_council and common_mod.main_layout.id == .japan_1_1 and args[0] == 0x15) continue;
+                if (founding_council and common_mod.main_layout.id.isJapanese() and args[0] == 0x15) continue;
                 if (room_graph.has(.capital_departure) and args[0] == 0x0C and std.mem.startsWith(u8, data[instruction.end..], &.{ 3, 0xFB, 9, 108, 20 })) {
                     for (graph.instructions[0..i]) |prior| {
                         if (prior.row.op != 0x2F) continue;
@@ -1907,6 +1916,8 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     continue;
                 }
                 if (entry_features.contains(.party_reunion) and ctx.interaction and i == 0 and args[0] == 0x12) continue;
+                if (common_mod.main_layout.id == .japan_original and args[0] == 0x12 and
+                    std.mem.startsWith(u8, data[instruction.end..], &.{ 9, 2, 4, 0x41, 0x31, 0xFD })) continue;
                 if (scripted != null and scripted.?.cast != null and args[0] == 0x12 and i == 1 and !is_target) continue;
                 if (ctx.count_join) |join| {
                     if (row.pc == join.control and !is_target) {
@@ -2039,7 +2050,7 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     partySelectorCallback(data, args[1]) and
                     ((row.pc >= 8 and std.mem.eql(u8, data[row.pc - 8 .. row.pc], &.{ 0x18, 0x46, 0x2F, 0x82, 0xFC, 0x29, 44, 2 }) and
                         std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x29, 44, 2 })) or
-                        (common_mod.main_layout.id == .japan_1_1 and row.pc >= 5 and
+                        (common_mod.main_layout.id.isJapanese() and row.pc >= 5 and
                             std.mem.eql(u8, data[row.pc - 5 .. row.pc], &.{ 0x18, 0x46, 0x2F, 0x82, 0xFC }) and
                             std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x42, 0x15, 0xFD }))))
                 {
@@ -2061,7 +2072,10 @@ pub fn compileGraphDialogue(allocator: std.mem.Allocator, data: []const u8, main
                     std.mem.eql(u8, graph.instructions[i - 1].row.operands, &.{ 0x83, 0xFC, 0xFB }) and
                     std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFC, 0x43, 0xFF }) and partySelectorCallback(data, args[1])) continue;
                 if (!options.allow_teleport and args[0] == 0xFF and
-                    std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFB, 0xFD, 0xFD }) and story_scenes.partyEquipmentCallback(data, args[1])) continue;
+                    (std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFB, 0xFD, 0xFD }) or
+                        (common_mod.main_layout.id == .japan_original and
+                            std.mem.startsWith(u8, data[instruction.end..], &.{ 0xFD, 0xFB, 0x29, 0x2C, 0x02, 0x42, 0x15, 0xFD, 0xFD }))) and
+                    story_scenes.partyEquipmentCallback(data, args[1])) continue;
                 if (room_graph.has(.capital_departure) and std.mem.eql(u8, args, &.{ 0xFF, 3 }) and
                     std.mem.startsWith(u8, data[instruction.end..], &.{0xFD})) continue;
                 if (room_graph.has(.harbor_briefing) and !motion.?.interaction and

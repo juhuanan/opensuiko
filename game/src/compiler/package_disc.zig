@@ -24,8 +24,8 @@ pub fn run(init: std.process.Init, arena: std.mem.Allocator, args: []const []con
         return error.UnknownPs1Release;
     }
     if (selecting) _ = try profile.?.requireAdapter();
-    if (profile) |release| if (release.id == .japan_1_1) {
-        const directories = try @import("world_points.zig").decodeJapanese(arena, pair.main.body, entries);
+    if (profile) |release| if (release.id.isJapanese()) {
+        const directories = try @import("world_points.zig").decodeForLayout(arena, pair.main.body, entries, try ps1.RoomLayout.forRelease(release.id));
         var files: usize = 0;
         for (directories) |directory| {
             for (directory.field_sources) |entry| if (entry != null) {

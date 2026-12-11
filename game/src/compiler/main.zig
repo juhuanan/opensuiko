@@ -82,6 +82,7 @@ pub fn main(init: std.process.Init) !void {
             std.mem.eql(u8, sub, "--dialogue") or
             std.mem.eql(u8, sub, "--export-item-translation") or
             std.mem.eql(u8, sub, "--export-translation") or
+            std.mem.eql(u8, sub, "--export-ui-labels") or
             std.mem.eql(u8, sub, "--japanese-field-index") or
             std.mem.eql(u8, sub, "--bind-japanese-dialogue"))
         {

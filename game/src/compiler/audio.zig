@@ -183,7 +183,10 @@ pub fn resources(allocator: std.mem.Allocator, body: []const u8, entries: []cons
     // The stream player multiplies the request index by 12 and reads the
     // volume byte at descriptor +10. The other fields and catalog extents
     // independently check the table reached through that pointer.
-    const volume = try @import("mips_reference.zig").findAddress(body, 1, &.{ 0x00031040, 0x00431021, 0x00021080 }, &.{ 0x00220821, 0x90220000 });
+    const volume = @import("mips_reference.zig").findAddress(body, 1, &.{ 0x00031040, 0x00431021, 0x00021080 }, &.{ 0x00220821, 0x90220000 }) catch |err| switch (err) {
+        error.AmbiguousAddressReference => try @import("mips_reference.zig").findAddress(body, 1, &.{ 0x90430000, 0x00000000, 0x00031040, 0x00431021, 0x00021080 }, &.{ 0x00220821, 0x90220000 }),
+        else => return err,
+    };
     const start = try iso.toOffset(items.main_base, volume.address, body.len);
     if (start < 10 or body.len - (start - 10) < (dot8_index_last + 1) * dot8_table_stride) return error.SourceShort;
     const table = body[start - 10 ..];
@@ -377,13 +380,22 @@ pub fn compile(io: std.Io, allocator: std.mem.Allocator, image: anytype, entries
     const layout = try ps1.MainLayout.forRelease(exe.profile.id);
     const body = exe.main.body;
     for (battle_word_pins) |pin| {
-        const shift: u32 = if (layout.id == .japan_1_1) switch (pin.addr) {
-            0x800C52BC...0x800C52D0 => 0x332C,
+        const addr: u32 = if (layout.id == .japan_original) switch (pin.addr) {
+            0x800DE084, 0x800DE094 => 0x800E3238,
+            0x800DE088 => 0x800E3234,
+            0x800DE098 => 0x800E3230,
+            0x800C52BC...0x800C52D0 => pin.addr + 0x32C4,
+            0x800E81BC, 0x800E81C0 => pin.addr + 0x507C,
+            0x800C6F40 => 0x800CA21C,
+            0x800C6F50 => 0x800CA210,
+            else => pin.addr + layout.mid_battle_code_shift,
+        } else pin.addr + (if (layout.id == .japan_1_1) switch (pin.addr) {
+            0x800C52BC...0x800C52D0 => @as(u32, 0x332C),
             0x800C6F40...0x800C6F50 => 0x33A0,
             0x800DE084...0x800DE098 => 0x5840,
             else => 0x5844,
-        } else if (pin.addr < 0x800C6800) layout.sound_code_shift else if (pin.addr < 0x800D0000) layout.sound_loader_shift else layout.mid_battle_code_shift;
-        const got = try iso.vword(body, items.main_base, pin.addr + shift);
+        } else if (pin.addr < 0x800C6800) layout.sound_code_shift else if (pin.addr < 0x800D0000) layout.sound_loader_shift else layout.mid_battle_code_shift);
+        const got = try iso.vword(body, items.main_base, addr);
         if (layout.id == .north_america_1_1) {
             if (got != pin.word) return error.BattleAudioSourceChanged;
         } else if (pin.word >> 26 == 3) {

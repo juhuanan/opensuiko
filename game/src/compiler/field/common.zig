@@ -35,7 +35,7 @@ const normalizeMenuText = tokens_mod.normalizeMenuText;
 const speakerTokens = tokens_mod.speakerTokens;
 
 pub fn decodeTextTokens(allocator: std.mem.Allocator, data: []const u8, offset: usize) ![]field_ast.Token {
-    if (main_layout.id == .japan_1_1) return tokens_mod.decodeJapaneseTokens(allocator, data, offset);
+    if (main_layout.id.isJapanese()) return tokens_mod.decodeJapaneseTokens(allocator, data, offset);
     return tokens_mod.decodeTextTokens(allocator, data, offset);
 }
 const pred_mod = @import("../field_predicates.zig");
@@ -623,9 +623,9 @@ pub fn mainString(body: []const u8, va: u32) ![]const u8 {
 /// antique message. Keep glyph/control bytes intact until token decoding.
 pub fn acquisitionTokens(allocator: std.mem.Allocator, body: []const u8, id: u8) ![]const field_ast.Token {
     if (id == 0 or id > last_item_id) return error.InvalidText;
-    if (main_layout.id == .japan_1_1) {
+    if (main_layout.id.isJapanese()) {
         const jp = @import("../japanese_text.zig");
-        const record = try catalog_reader.vword(body, items.main_base, 0x80169C50 + 4 * @as(u32, id));
+        const record = try catalog_reader.vword(body, items.main_base, main_layout.data(0x80167658) + 4 * @as(u32, id));
         const offset = try catalog_reader.toOffset(items.main_base, record, body.len);
         if (body.len - offset < 0x18) return error.InvalidText;
         const class = try catalog_reader.vhalf(body, items.main_base, record + 0x14);
@@ -657,7 +657,7 @@ pub fn acquisitionTokens(allocator: std.mem.Allocator, body: []const u8, id: u8)
 }
 
 pub fn carryingTooManyTokens(allocator: std.mem.Allocator, body: []const u8) ![]const field_ast.Token {
-    if (main_layout.id == .japan_1_1) {
+    if (main_layout.id.isJapanese()) {
         const ptr = try mainWord(body, 0x80171C14);
         const off = try catalog_reader.toOffset(items.main_base, ptr, body.len);
         const full = try tokens_mod.decodeJapaneseTokens(allocator, body, off);
@@ -668,7 +668,7 @@ pub fn carryingTooManyTokens(allocator: std.mem.Allocator, body: []const u8) ![]
 }
 
 pub fn moneyChestTokens(allocator: std.mem.Allocator, chest: MoneyChest) ![]const field_ast.Token {
-    if (main_layout.id == .japan_1_1) {
+    if (main_layout.id.isJapanese()) {
         const suffix = jp_money_suffix orelse return error.InvalidText;
         const digits = try std.fmt.allocPrint(allocator, "{d}", .{chest.amount});
         var out: TokenList = .empty;
@@ -1086,7 +1086,12 @@ pub fn hasTeleportCallback(data: []const u8) !bool {
     const table = (try pointerAt(data, root + 16)) orelse return false;
     const target = (try pointerAt(data, table + 12)) orelse return false;
     const signature = [_]u8{ 0xE8, 0xFF, 0xBD, 0x27, 0x14, 0, 0xBF, 0xAF, 0x10, 0, 0xB0, 0xAF, 0x21, 0x80, 0x80, 0, 0x1C, 0x80, 3, 0x3C, 0xC4, 0x9B, 0x63, 0x8C, 0x1B, 0x80, 2, 0x3C, 0, 0xA0, 0x42, 0x34 };
-    return std.mem.startsWith(u8, data[target..], &signature);
+    if (std.mem.startsWith(u8, data[target..], &signature)) return true;
+    const jp10_head = [_]u8{ 0xE8, 0xFF, 0xBD, 0x27, 0x10, 0, 0xB0, 0xAF, 0x21, 0x80, 0x80, 0, 0x1B, 0x80, 3, 0x3C, 0, 0xA0, 0x63, 0x34, 0x1B, 0x80, 2, 0x3C };
+    const jp10_tail = [_]u8{ 0x1C, 0x80, 3, 0x3C, 0xC4, 0x9B, 0x63, 0x8C };
+    return main_layout.id == .japan_original and
+        std.mem.startsWith(u8, data[target..], &jp10_head) and
+        target + 0x28 <= data.len and std.mem.startsWith(u8, data[target + 0x20 ..], &jp10_tail);
 }
 
 pub fn graphHasTeleport(graph: region.FieldGraph, entity: region.Entity, data: []const u8) !bool {
@@ -1141,7 +1146,7 @@ pub fn graphClosedInn(data: []const u8, entity: region.Entity) bool {
 }
 
 pub fn compileGraphClosedInn(allocator: std.mem.Allocator, room: []const u8, index: usize, program_id: []const u8, conditions: []const Term, selection: []const field_ast.Selection, dialogue: *DialoguePool) !Compiled {
-    const notice = if (main_layout.id == .japan_1_1) "今は 泊まれません。" else "No rooms are available tonight.";
+    const notice = if (main_layout.id.isJapanese()) "今は 泊まれません。" else "No rooms are available tonight.";
     const text_id = try internBodyText(allocator, dialogue.texts, room, try speakerTokens(allocator, notice));
     const id = program_id;
     var cmds: CommandList = .empty;
@@ -1202,7 +1207,7 @@ pub fn graphRecoveryMenu(data: []const u8, graph: region.FieldGraph) ?RecoveryMe
 
 pub fn compileGraphRecovery(allocator: std.mem.Allocator, data: []const u8, record: region.RoomRecord, menu: RecoveryMenu, room: []const u8, index: usize, program_id: []const u8, conditions: []const Term, selection: []const field_ast.Selection, texts: *TextList) !Compiled {
     const source = try normalizeMenuText(allocator, try decodeTextTokens(allocator, data, try menu.options.resolve(data, record)), 3, false);
-    const prompt_tokens: []const field_ast.Token = if (main_layout.id == .japan_1_1 or text.active_pal_translation != null) source else western: {
+    const prompt_tokens: []const field_ast.Token = if (main_layout.id.isJapanese() or text.active_pal_translation != null) source else western: {
         var choices: TokenList = .empty;
         var expected: TokenList = .empty;
         defer expected.deinit(allocator);
@@ -1393,7 +1398,7 @@ pub fn startsWithAny(bytes: []const u8, prefixes: []const []const u8) bool {
 }
 
 pub fn authoredText(line: []const u8) []const u8 {
-    if (main_layout.id != .japan_1_1) return line;
+    if (!main_layout.id.isJapanese()) return line;
     const Pair = struct { en: []const u8, jp: []const u8 };
     const table = [_]Pair{
         .{ .en = "Change window appearance", .jp = "ウィンドウをかえる" },

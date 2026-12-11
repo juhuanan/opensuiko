@@ -50,17 +50,25 @@ const OverlayOffsets = struct {
     opponent_stats: u64 = 0x39BC,
 
     fn forRelease(release: ps1.Id) OverlayOffsets {
-        if (release == .japan_1_1) {
-            return .{
+        return switch (release) {
+            .japan_1_1 => .{
                 .direction_table = 0x3844,
                 .script_tables = .{ 0x7B1C, 0x7B4C },
                 .outcome_matrix = 0x7A44,
                 .cue_table = 0x72EC,
                 .opponent_hp = 0x3A80,
                 .opponent_stats = 0x3A78,
-            };
-        }
-        return .{};
+            },
+            .japan_original => .{
+                .direction_table = 0x3780,
+                .script_tables = .{ 0x7974, 0x79A4 },
+                .outcome_matrix = 0x78A4,
+                .cue_table = 0x7168,
+                .opponent_hp = 0x39DC,
+                .opponent_stats = 0x39D4,
+            },
+            else => .{},
+        };
     }
 };
 const defeat_animation_id = 48;
@@ -140,8 +148,42 @@ const japan_overlay_pins = [_]OverlayPin{
     },
 };
 
+const japan_original_overlay_pins = [_]OverlayPin{
+    .{
+        .disc_file = "DATA/12_IKKI/PAN_TEO.BIN",
+        .duel_id = "pahn_teo",
+        .size = 135756,
+        .families = .{
+            .{ .family = "PAN", .stable_id = "pahn", .display_name = "パーン", .context_offset = 0x118DC },
+            .{ .family = "TEO", .stable_id = "teo", .display_name = "テオ・マクドール", .context_offset = 0x112DC },
+        },
+    },
+    .{
+        .disc_file = "DATA/12_IKKI/SHU_KWA.BIN",
+        .duel_id = "shu_kwanda",
+        .size = 134436,
+        .families = .{
+            .{ .family = "SHU", .stable_id = "hero", .display_name = "コナミ", .context_offset = 0x11A94 },
+            .{ .family = "KWA", .stable_id = "kwanda", .display_name = "クワンダ・ロスマン", .context_offset = 0x12094 },
+        },
+    },
+    .{
+        .disc_file = "DATA/12_IKKI/SHU_TEO.BIN",
+        .duel_id = "shu_teo",
+        .size = 134352,
+        .families = .{
+            .{ .family = "SHU", .stable_id = "hero", .display_name = "コナミ", .context_offset = 0x11A40 },
+            .{ .family = "TEO", .stable_id = "teo", .display_name = "テオ・マクドール", .context_offset = 0x10D60 },
+        },
+    },
+};
+
 fn pinsForRelease(release: ps1.Id) [overlay_pins.len]OverlayPin {
-    return if (release == .japan_1_1) japan_overlay_pins else overlay_pins;
+    return switch (release) {
+        .japan_1_1 => japan_overlay_pins,
+        .japan_original => japan_original_overlay_pins,
+        else => overlay_pins,
+    };
 }
 
 const decoder_note = "ikki_animations.py paired static scheduler; direct MIPS combat consumer";
@@ -575,7 +617,7 @@ fn compileDuel(allocator: std.mem.Allocator, raw: []const u8, pin: OverlayPin, o
             // French 1.2 PANTEO.IPS has a 1-byte pointer typo (0x9B10 -> 0x9BF0) on cue[0][0].
             const cue_off = if (text.active_pal_translation == .french and std.mem.eql(u8, pin.duel_id, "pahn_teo") and
                 previous == 0 and current == 0 and raw_cue_off == 0x9B10) 0x9BF0 else raw_cue_off;
-            cues[previous][current] = if (release == .japan_1_1)
+            cues[previous][current] = if (release.isJapanese())
                 try japanese_text.decode(allocator, raw[cue_off..], .little_endian_u16)
             else
                 try text.decodeText(allocator, raw, cue_off);

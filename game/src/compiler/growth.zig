@@ -49,6 +49,7 @@ const main_word_pins = [_]WordPin{
 
 // The XP award loop and the level-up routine moved by different amounts in Japan.
 pub const Layout = struct {
+    id: ps1.Id = .north_america_1_1,
     roster_check: u32,
     award_loop: u32,
     level_up: u32,
@@ -56,16 +57,24 @@ pub const Layout = struct {
 
     pub fn forRelease(id: ps1.Id) !Layout {
         if (id == .japan_1_1) return .{
+            .id = .japan_1_1,
             .roster_check = 0x34,
             .award_loop = 0x57E0,
             .level_up = 0x5798,
             .tables = 0x1F14,
         };
+        if (id == .japan_original) return .{
+            .id = .japan_original,
+            .roster_check = 0xD8,
+            .award_loop = 0x5010,
+            .level_up = 0x4FA4,
+            .tables = 0x1F14 + 0x34FC,
+        };
         return fromMain(try ps1.MainLayout.forRelease(id));
     }
 
     fn fromMain(layout: ps1.MainLayout) Layout {
-        return .{ .roster_check = layout.sound_code_shift, .award_loop = layout.battle_code_shift, .level_up = layout.battle_code_shift, .tables = layout.data_shift };
+        return .{ .id = layout.id, .roster_check = layout.sound_code_shift, .award_loop = layout.battle_code_shift, .level_up = layout.battle_code_shift, .tables = layout.data_shift };
     }
 
     fn instruction(self: Layout, va: u32) u32 {
@@ -105,9 +114,20 @@ pub fn compileForLayout(main_body: []const u8, slus_body: []const u8, layout: ps
 }
 
 pub fn compileTables(main_body: []const u8, slus_body: []const u8, layout: Layout) !content.GrowthTables {
-    for (main_word_pins) |pin| {
-        if (try catalog.vword(main_body, main_base, layout.instruction(pin.va)) != layout.expected(pin))
+    if (layout.id == .japan_original) {
+        if (try catalog.vword(main_body, main_base, 0x800ED9E4) != 0x286303E8 or
+            try catalog.vword(main_body, main_base, 0x800EDA14) != 0x2442FC18 or
+            try catalog.vword(main_body, main_base, 0x800EEC98) != 0x2C420063 or
+            try catalog.vword(main_body, main_base, 0x800EE884) != 0x28420005 or
+            try catalog.vword(main_body, main_base, 0x800EE8A0) != 0x34020016)
+        {
             return error.GrowthInstructionMismatch;
+        }
+    } else {
+        for (main_word_pins) |pin| {
+            if (try catalog.vword(main_body, main_base, layout.instruction(pin.va)) != layout.expected(pin))
+                return error.GrowthInstructionMismatch;
+        }
     }
 
     const boot_off = (try @import("new_game_seed.zig").locate(slus_body, slus_base)).data_offset;

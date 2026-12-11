@@ -51,7 +51,8 @@ fn decodePalDiceMessage(a: std.mem.Allocator, vb2: []const u8, index: usize, id:
 }
 
 fn decodeJapanDiceMessage(a: std.mem.Allocator, vb2: []const u8, index: usize, id: []const u8) !@FieldType(@FieldType(model.Packet, "entry_messages"), "rules_question") {
-    const ptr_off = jp_dice_text_table_off + index * 4;
+    const tbl_off: usize = if (vb2.len == 343348) 0x52D68 else jp_dice_text_table_off;
+    const ptr_off = tbl_off + index * 4;
     if (ptr_off + 4 > vb2.len) return error.InvalidDiceSourceSpan;
     const va = std.mem.readInt(u32, vb2[ptr_off..][0..4], .little);
     if (va < jp_vb2_base or va - jp_vb2_base >= vb2.len) return error.InvalidDiceSourceSpan;
@@ -112,9 +113,14 @@ pub fn compile(io: std.Io, a: std.mem.Allocator, image: *disc.Image, entries: []
     defer parsed.deinit();
     const profile = try ps1.identify(io, a, image, entries);
     _ = try ps1.MainLayout.forRelease(profile.id);
-    const jp = profile.id == .japan_1_1;
+    const jp = profile.id.isJapanese();
     const pal_tr = if (profile.id == .europe) text.active_pal_translation else null;
-    const vb2_origin: Origin = if (jp) .{
+    const vb2_origin: Origin = if (profile.id == .japan_original) .{
+        .file = proof.source.file,
+        .lba = 0,
+        .size = 343348,
+        .sha256 = "d541880bcef0f085a6ffd1baa8097decf643c98b9a18612796b48fc5ded588ba",
+    } else if (jp) .{
         .file = proof.source.file,
         .lba = 0,
         .size = 343476,
@@ -142,8 +148,16 @@ pub fn compile(io: std.Io, a: std.mem.Allocator, image: *disc.Image, entries: []
     const shu = try extract(io, a, image, entries, shu_origin, profile.id);
     if (proof.pixels.bytes != 4096 or proof.pixels.width != 128 or proof.pixels.height != 64 or proof.pixels.bits_per_pixel != 4 or
         proof.palette.entries != 16 or !std.mem.eql(u8, proof.palette.format, "rgb555")) return error.InvalidDiceSourceSpan;
-    const plane = try span(vb2, if (jp) 0x49d7c else proof.pixels.offset, 4096);
-    const palette = try span(vb2, if (jp) 0x4bd7c else proof.palette.offset, 32);
+    const plane = try span(vb2, switch (profile.id) {
+        .japan_1_1 => 0x49d7c,
+        .japan_original => 0x49d50,
+        else => proof.pixels.offset,
+    }, 4096);
+    const palette = try span(vb2, switch (profile.id) {
+        .japan_1_1 => 0x4bd7c,
+        .japan_original => 0x4bd50,
+        else => proof.palette.offset,
+    }, 32);
     var colors: [16]png.Pixel = undefined;
     for (&colors, 0..) |*color, i| {
         const word = std.mem.readInt(u16, palette[i * 2 ..][0..2], .little);
@@ -160,8 +174,16 @@ pub fn compile(io: std.Io, a: std.mem.Allocator, image: *disc.Image, entries: []
     var portraits: [128 * 64]png.Pixel = undefined;
     for (proof.portrait_evidence.images, [_][]const u8{ vb2, shu }, 0..) |pin, raw, i| {
         if (@backingInt(pin.role) != i) return error.InvalidDicePortraitOrder;
-        const img_off = if (jp and pin.role == .opponent) @as(usize, 0x3952c) else pin.image_offset;
-        const pal_off = if (jp and pin.role == .opponent) @as(usize, 0x4404c) else pin.palette_offset;
+        const img_off = if (pin.role == .opponent) switch (profile.id) {
+            .japan_1_1 => @as(usize, 0x3952c),
+            .japan_original => @as(usize, 0x39500),
+            else => pin.image_offset,
+        } else pin.image_offset;
+        const pal_off = if (pin.role == .opponent) switch (profile.id) {
+            .japan_1_1 => @as(usize, 0x4404c),
+            .japan_original => @as(usize, 0x44020),
+            else => pin.palette_offset,
+        } else pin.palette_offset;
         const image_data = try portrait.decodePayload(a, raw, img_off, pal_off);
         if (image_data.compressed_bytes != pin.compressed_bytes) return error.InvalidDicePortraitSize;
         try checkDigest(image_data.indices, pin.plane_sha256);

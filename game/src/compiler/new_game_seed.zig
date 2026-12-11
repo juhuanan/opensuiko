@@ -10,7 +10,11 @@ pub const Location = struct { copy_offset: usize, data_offset: usize };
 
 pub fn locate(body: []const u8, image_base: u32) !Location {
     // Destination $a3, source $a2, alignment test, transfer to GS, copy length.
-    const ref = try mips.findAddress(body, 6, &.{0x3C07801B}, &.{ 0x30C20003, 0x10400017, 0x34E78000, 0x24C81D60, 0x88C20003 });
+    // Original Japan (SLPS_000.97) schedules the $a2 load immediately before `lui $a3, 0x801B`.
+    const ref = mips.findAddress(body, 6, &.{0x3C07801B}, &.{ 0x30C20003, 0x10400017, 0x34E78000, 0x24C81D60, 0x88C20003 }) catch |err| switch (err) {
+        error.AddressReferenceMissing => try mips.findAddress(body, 6, &.{ 0x27BDFFF8, 0x00804821 }, &.{ 0x3C07801B, 0x30C20003, 0x10400017, 0x34E78000, 0x24C81D60, 0x88C20003 }),
+        else => return err,
+    };
     if (ref.address < image_base) return error.NewGameSeedOutsideImage;
     const offset: usize = ref.address - image_base;
     if (offset % 4 != 0 or offset > body.len or size > body.len - offset) return error.NewGameSeedOutsideImage;

@@ -679,7 +679,7 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
             const row_y: i32 = 337 + @as(i32, @intCast(index)) * 21;
             const active = choosingMember(state) == index;
             const color: rl.Color = if (active) .sky_blue else if (state.participates(index)) .ray_white else .gray;
-            context.numberText("{s}{s}", .{ if (active) "> " else "  ", member.name }, 17, row_y, 14, color);
+            context.numberText("{s}{s}", .{ if (active) "> " else "  ", context.memberName(member) }, 17, row_y, 14, color);
             context.numberText("{d}/{d}", .{ member.hp, member.max_hp }, 205, row_y, 13, color);
         }
     }
@@ -689,7 +689,7 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
             for (labels, 0..) |label, i| {
                 const enabled = (i != 2 or state.content.encounters[state.encounter].bribe_cost != null) and (i != 3 or state.canFreeWill());
                 const selected = !entering and state.selection == i;
-                context.numberText("{s}{s}", .{ if (selected) "> " else "  ", label }, command_x, 338 + @as(i32, @intCast(i)) * 23, 15, if (!enabled) .gray else if (selected) .gold else .ray_white);
+                context.numberText("{s}{s}", .{ if (selected) "> " else "  ", context.label(.menu, label, label) }, command_x, 338 + @as(i32, @intCast(i)) * 23, 15, if (!enabled) .gray else if (selected) .gold else .ray_white);
             }
             context.text(switch (state.selection) {
                 0 => "Choose action.",
@@ -702,7 +702,7 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
             for (commands.labels, 0..) |label, index| {
                 const y: i32 = 337 + @as(i32, @intCast(index)) * 20;
                 if (@backingInt(state.picker.selected) == index) context.text(">", command_x, y, 14, .gold);
-                context.text(label, command_x + 16, y, 13, if (state.picker.enabled[index]) .ray_white else .gray);
+                context.text(context.label(.menu, label, label), command_x + 16, y, 13, if (state.picker.enabled[index]) .ray_white else .gray);
             }
         },
         .target, .unite_target, .rune_target => {
@@ -711,16 +711,20 @@ pub fn draw(context: *const ui.Context, state: battle.State, atlas: rl.Texture2D
             if (state.phase == .unite_target and state.integration != null) context.text("Left/right: Unite   Up/down: target", command_x, 454, 10, .light_gray);
         },
         .item => {
-            context.text("Item", command_x, 339, 15, .gold);
+            context.text(context.label(.menu, "Item", "Item"), command_x, 339, 15, .gold);
             for (state.progress.party.at(state.actor).inventory.slots, 0..) |slot, index| {
                 const item = slot orelse break;
                 const color: rl.Color = if (!state.canSelectItem(state.actor, index)) .gray else if (index == state.selection) .gold else .ray_white;
                 const cursor = if (index == state.selection) "> " else "  ";
+                const item_name = context.label(.item, @tagName(item.id), item.name());
                 const y = 358 + @as(i32, @intCast(index)) * 12;
-                if (item.id == .sacrificial_buddha) context.numberText("{s}{s}: automatic", .{ cursor, item.name() }, command_x, y, 11, color) else if (item.id == .dragon_seal_incense) context.numberText("{s}{s}: reusable", .{ cursor, item.name() }, command_x, y, 11, color) else context.numberText("{s}{s}: {d}", .{ cursor, item.name(), item.uses }, command_x, y, 11, color);
+                if (item.id == .sacrificial_buddha) context.numberText("{s}{s}: automatic", .{ cursor, item_name }, command_x, y, 11, color) else if (item.id == .dragon_seal_incense) context.numberText("{s}{s}: reusable", .{ cursor, item_name }, command_x, y, 11, color) else context.numberText("{s}{s}: {d}", .{ cursor, item_name, item.uses }, command_x, y, 11, color);
             }
         },
-        .item_target => drawTargetList(context, &state, state.progress.party.at(state.actor).inventory.slots[state.item_slot].?.name()),
+        .item_target => blk: {
+            const chosen = state.progress.party.at(state.actor).inventory.slots[state.item_slot].?;
+            break :blk drawTargetList(context, &state, context.label(.item, @tagName(chosen.id), chosen.name()));
+        },
         .spell => {
             const owned = state.rune(state.actor).?;
             context.numberText("{s}  MGC {d}", .{ owned.name, state.stats(state.actor).magic }, command_x, 339, 15, .gold);

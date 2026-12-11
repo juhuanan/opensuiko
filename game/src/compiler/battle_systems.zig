@@ -224,8 +224,12 @@ pub fn buildSystemsForLayout(
     var spell_list: std.ArrayList(SystemSpell) = .empty;
     var index_by_native: [256]?usize = @splat(null);
 
-    const jp = layout.id == .japan_1_1;
-    const spell_ptr_table: u32 = if (jp) 0x8016F218 else layout.data(magic.spell_ptr_va);
+    const jp = layout.id.isJapanese();
+    const spell_ptr_table: u32 = switch (layout.id) {
+        .japan_1_1 => 0x8016F218,
+        .japan_original => 0x8016F218 + 0x34FC,
+        else => layout.data(magic.spell_ptr_va),
+    };
     const spell_flags_off: usize = if (jp) 0x10 else magic.flags_off;
     const fieldUseBit = struct {
         fn get(body: []const u8, table_va: u32, flags_off: usize, native_id: u8) !bool {
@@ -423,7 +427,11 @@ pub fn buildSystemsForLayout(
     });
 
     // Soul Eater (Hero)
-    const se_rec = try catalog.vword(main_body, main_base, if (jp) 0x8016C1C0 else layout.data(item_tables.rune_name_ptr_va));
+    const se_rec = try catalog.vword(main_body, main_base, switch (layout.id) {
+        .japan_1_1 => 0x8016C1C0,
+        .japan_original => 0x8016C1C0 + 0x34FC,
+        else => layout.data(item_tables.rune_name_ptr_va),
+    });
     const se_name = if (jp) blk: {
         const off = try catalog.toOffset(main_base, se_rec, main_body.len);
         if (off + 14 > main_body.len) return error.SoulEaterNameMissing;
@@ -497,7 +505,11 @@ pub fn buildSystemsForLayout(
     }
 
     var magic_thresholds: [4][9]u16 = undefined;
-    const thresh_base: u32 = if (jp) 0x8016C5E0 else layout.data(magic.thresholds_va);
+    const thresh_base: u32 = switch (layout.id) {
+        .japan_1_1 => 0x8016C5E0,
+        .japan_original => 0x8016C5E0 + 0x34FC,
+        else => layout.data(magic.thresholds_va),
+    };
     for (0..4) |tier| {
         for (0..9) |k| {
             magic_thresholds[tier][k] = try catalog.vbyte(main_body, main_base, thresh_base + @as(u32, @intCast(tier * 9 + k)));
@@ -564,7 +576,7 @@ pub fn buildProtectionForLayout(
     const chars = try allocator.alloc(ProtectionCharacter, roster.len);
     for (roster, chars) |tpl, *dst| {
         const res = play_by_cid.get(tpl.id) orelse return error.MissingPlayResource;
-        const sid = if (layout.id == .japan_1_1 or text.active_pal_translation != null)
+        const sid = if (layout.id.isJapanese() or text.active_pal_translation != null)
             @import("character_ids").partyKey(@intCast(tpl.id)) orelse return error.UnknownProtectionCharacter
         else
             try items.stableId(allocator, tpl.name.?);
@@ -573,7 +585,11 @@ pub fn buildProtectionForLayout(
     }
 
     var pairs: std.ArrayList(ProtectionPair) = .empty;
-    var off: usize = @intCast((if (layout.id == .japan_1_1) @as(u32, 0x8016E728) else layout.data(0x8016C814)) - main_base);
+    var off: usize = @intCast((switch (layout.id) {
+        .japan_1_1 => @as(u32, 0x8016E728),
+        .japan_original => @as(u32, 0x8016E728 + 0x34FC),
+        else => layout.data(0x8016C814),
+    }) - main_base);
     while (main_body[off] != 255) {
         const ward_id = main_body[off];
         const prot_id = main_body[off + 1];
@@ -592,7 +608,11 @@ pub fn buildProtectionForLayout(
     const h1 = std.mem.readInt(u16, b_data[@intCast(0x8009EFE8 - d_base + b_shift)..][0..2], .little);
     const h2 = std.mem.readInt(u16, b_data[@intCast(0x8009F06E - d_base + b_shift)..][0..2], .little);
     const h3 = std.mem.readInt(u16, b_data[@intCast(0x8009F078 - d_base + b_shift)..][0..2], .little);
-    const ward_dur_va: u32 = if (layout.id == .japan_1_1) 0x8016E1D2 else layout.data(0x8016C2BE);
+    const ward_dur_va: u32 = switch (layout.id) {
+        .japan_1_1 => 0x8016E1D2,
+        .japan_original => 0x8016E1D2 + 0x34FC,
+        else => layout.data(0x8016C2BE),
+    };
     const ward_dur = std.mem.readInt(u16, main_body[ward_dur_va - main_base ..][0..2], .little);
 
     return .{
@@ -608,6 +628,16 @@ pub fn buildRoundStart(main_body: []const u8) !RoundStart {
 }
 
 pub fn buildRoundStartForLayout(main_body: []const u8, layout: ps1.MainLayout) !RoundStart {
+    if (layout.id == .japan_original) {
+        // Original Japan (GCC 2.5.x) computes `% 3` via reciprocal multiplier 0x55555556.
+        if (try catalog.vword(main_body, main_base, 0x800FC564) != 0x3C035555 or
+            try catalog.vword(main_body, main_base, 0x800FC568) != 0x34635556 or
+            try catalog.vword(main_body, main_base, 0x800FC720) != 0x3403001E)
+        {
+            return error.RoundStartInstructionChanged;
+        }
+        return .{ .camera_choices = 3, .selection_delay = 30 };
+    }
     if (try catalog.vword(main_body, main_base, layout.battleCode(0x800F70A0)) != 0x34030003 or
         try catalog.vword(main_body, main_base, layout.battleCode(0x800F7288)) != 0x3403001E)
     {

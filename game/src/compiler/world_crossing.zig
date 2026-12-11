@@ -213,6 +213,22 @@ pub fn compile(io: std.Io, arena: std.mem.Allocator, image: *disc.Image, entries
 // Only the checked lake instructions, their callees, and the four direction
 // entries use these link groups. Pointers inside the lake itself are unchanged.
 fn lakeAddress(layout: ps1.RoomLayout, comptime address: u32) u32 {
+    if (layout.id == .japan_original) {
+        return switch (address) {
+            0x800c3dac => 0x800c3eb8,
+            0x800c4244, 0x800c4268 => address + layout.graphics_code_shift,
+            0x801267f4...0x80126b00 => address + layout.lake_early_code_shift,
+            0x80126bcc => 0x8012c254,
+            0x8012731c => 0x8012c95c,
+            0x80127460, 0x80127564 => address + 0x5620,
+            0x80127650 => 0x8012cc74,
+            0x8012776c, 0x80127784 => address + 0x560c,
+            0x80127ea4...0x80127ecc => address + layout.river_code_shift,
+            0x80128118...0x80128138 => address + 0x55fc,
+            0x8016f33c...0x8016f348 => layout.mode1_table - (0x8016f3b4 - address),
+            else => @compileError("unmapped lake source address"),
+        };
+    }
     return switch (address) {
         0x800c3dac, 0x800c4244, 0x800c4268 => address + layout.graphics_code_shift,
         0x801267f4...0x80126c00 => address + layout.lake_early_code_shift,

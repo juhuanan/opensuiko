@@ -82,7 +82,7 @@ pub fn fromDisc(io: std.Io, arena: std.mem.Allocator, image: *@import("disc.zig"
     defer exe.deinit(arena);
     const resources = try catalog.loadPlayResourcesForRelease(io, arena, image, entries, exe.profile.id);
     const roster = try characters.compileForRelease(arena, exe, resources);
-    if (exe.profile.id == .japan_1_1) return japanese(arena, exe.main.body, roster.templates, resources);
+    if (exe.profile.id.isJapanese()) return japanese(arena, exe.profile.id, exe.main.body, roster.templates, resources);
     const layout = try ps1.PartyLayout.forRelease(exe.profile.id);
     const tables = try item_tables.compileForLayout(arena, exe.main.body, layout);
     return build(arena, exe.main.body, roster.templates, tables, resources, layout);
@@ -143,11 +143,12 @@ fn jpAddress(body: []const u8, site: u32) !u32 {
 
 /// The Japanese equipment consumer, blacksmith and rune menu each load
 /// their own directory. Inventory and equipment compatibility use source IDs.
-pub fn japanese(a: std.mem.Allocator, body: []const u8, roster: char_content.RosterTemplates, resources: []const catalog.PlayResource) ![]CharacterFacts {
-    const item_dir = try jpAddress(body, 0x800D7970);
-    const rune_dir = try jpAddress(body, 0x80147AE8);
-    const weapon_dir = try jpAddress(body, 0x800D98B0);
-    const curves = try jpAddress(body, 0x800D98C8);
+pub fn japanese(a: std.mem.Allocator, release: ps1.Id, body: []const u8, roster: char_content.RosterTemplates, resources: []const catalog.PlayResource) ![]CharacterFacts {
+    const layout = try ps1.PartyLayout.forRelease(release);
+    const item_dir = if (release == .japan_1_1) try jpAddress(body, 0x800D7970) else layout.table(0x80167658);
+    const rune_dir = if (release == .japan_1_1) try jpAddress(body, 0x80147AE8) else layout.table(0x8016A0E4);
+    const weapon_dir = if (release == .japan_1_1) try jpAddress(body, 0x800D98B0) else layout.table(0x80165890);
+    const curves = if (release == .japan_1_1) try jpAddress(body, 0x800D98C8) else layout.table(0x801659D0);
     if (try catalog.vword(body, main_base, rune_dir - 4) != 31 or try catalog.vword(body, main_base, weapon_dir) != 77) return error.UnqualifiedJapanesePartyTables;
     var equipment: [@import("item_tables_content").item_count]EquipItem = undefined;
     for (std.enums.values(@import("field").items.Id)) |id| {

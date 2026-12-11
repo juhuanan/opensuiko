@@ -32,7 +32,7 @@ pub fn write(ctx: disc.Context, base: []const u8, packet: @import("field_events"
     var map: ?Charmap = null;
     var spec_sha: ?[64]u8 = null;
     const font = if (spec_path) |path| font: {
-        if (exe.profile.id == .japan_1_1) return error.WesternCharmapRequired;
+        if (exe.profile.id.isJapanese()) return error.WesternCharmapRequired;
         const raw = try std.Io.Dir.cwd().readFileAlloc(ctx.io, path, a, .limited(1024 * 1024));
         const spec = try zon.parseFromSliceLeaky(Charmap.Spec, a, raw, .{});
         if (spec.main_sha256) |sha| if (!std.mem.eql(u8, sha, &exe.main.file_sha256)) return error.CharmapSourceMismatch;
@@ -40,7 +40,7 @@ pub fn write(ctx: disc.Context, base: []const u8, packet: @import("field_events"
         map = try Charmap.init(a, spec, exe.main.body, catalog.main_base);
         spec_sha = catalog.sha256Hex(raw);
         break :font try @import("ui_art.zig").mappedFont(a, exe, spec.glyphs);
-    } else if (exe.profile.id == .japan_1_1)
+    } else if (exe.profile.id.isJapanese())
         try @import("japanese_field_binding.zig").sourceFont(a, exe.boot)
     else
         return error.ExpectedTranslationCharmap;
