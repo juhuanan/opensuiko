@@ -121,12 +121,21 @@ fn savedNameRoundTrip(boot: *host.Boot, _: std.Io.Dir, _: bool) !void {
     try expectCurrentName(vm, 1, "port_choice", "Asno");
     try expectCurrentName(vm, 153, "port_choice", "Asno");
     try expectCurrentName(vm, 80, "cold_table", "Jowy");
+    if (claimed.random_origin != null) try std.testing.expect(state.s2_random.status == .missing_title_return and !state.s2_random.unsaved());
     const asno = try journey.Snapshot.capture(state.*);
     try journey.save(io, a, temp.dir, state.*);
     const bytes = try temp.dir.readFileAlloc(io, journey.filename, a, .limited(256 * 1024));
     defer a.free(bytes);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "name_copy") == null);
     try std.testing.expect(std.mem.indexOf(u8, bytes, "current_names") == null);
+
+    // The serialized field doesn't gain a seed or phase merely because its
+    // immutable title program is known. No native random cursor is on card.
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "random_origin") == null);
+    try std.testing.expect(std.mem.indexOf(u8, bytes, "s2_random") == null);
+    var controlled: host.LevelDraws = .{ .bios_state = 17 };
+    var prior = try state.s2_random.diagnostic(vm, vm.room_visit, &controlled);
+    _ = try prior.next();
 
     // Validate a different destination name through the same Snapshot owner;
     // the subsequent real restore must get Asno from disk, not the destination.
@@ -136,6 +145,9 @@ fn savedNameRoundTrip(boot: *host.Boot, _: std.Io.Dir, _: bool) !void {
     try different.apply(state);
     try expectCurrentName(vm, 1, "port_saved", "Other");
     try journey.restore(io, a, temp.dir, state);
+    try std.testing.expect(state.s2_random.status == .no_origin_after_restore and !state.s2_random.unsaved() and state.s2_random.entry == null);
+    try std.testing.expectError(error.StaleS2FieldDraws, state.s2_random.commit(vm, vm.room_visit, &prior));
+    try std.testing.expect(controlled.cursor == 0 and controlled.bios_state == 17);
     try expectCurrentName(vm, 1, "port_saved", "Asno");
     try std.testing.expect(vm.currentName(153) == null);
     try std.testing.expect(vm.currentName(80) == null);

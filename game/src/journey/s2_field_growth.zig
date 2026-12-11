@@ -12,26 +12,12 @@ const math = @import("s2_level_growth");
 const cold_cid = 80;
 const Slot = battle.Party.Slot;
 const Site = vm_type.program.levels.Site;
-const DrawReceipt = struct {
-    vm: *const vm_type.State,
-    stream: *const battle.systems.Draws,
-    ordinal: usize,
-    word: u32,
-    fn matches(r: DrawReceipt, vm: *const vm_type.State, cursor: *const battle.systems.Draws) bool {
-        return r.vm == vm and r.stream == cursor and r.ordinal == cursor.cursor and cursor.bios_state == @as(?u32, r.word);
-    }
-};
-
 pub const Session = struct {
     initial: *const source.Packet,
     rules: *const Rules,
     valid: bool = true,
     unformed: ?battle.OwnedCharacter = null,
     unformed_written: bool = false,
-    // A receipt, not another generator: subsequent grants cannot silently
-    // replace/reset the borrowed cursor. Unknown intervening consumers hold.
-    last_draw: ?DrawReceipt = null,
-
     /// Only the qualified normal cold Boot can lend this immutable packet.
     /// The per-use cold slot check, not this constructor, authorizes fallback
     /// to the initial unformed value. This is not a restore constructor.
@@ -106,12 +92,7 @@ pub const Session = struct {
             owned.member.balloons != 0 or owned.experience > std.math.maxInt(u16))
             return error.UnboundS2LevelActorStatus;
         const stream = draws orelse return error.UnboundS2FieldDraws;
-        if (!stream.valid() or stream.bios_state == null) return error.UnboundS2FieldDraws;
-
-        if (self.last_draw) |r| {
-            if (!r.matches(vm, stream))
-                return error.StaleS2FieldDraws;
-        }
+        var proposal = try state.s2_random.diagnostic(vm, vm.room_visit, stream);
 
         var actor: math.Actor = .{
             .level = owned.level,
@@ -125,7 +106,6 @@ pub const Session = struct {
         const raw = owned.stats;
         for ([_]u16{ raw.attack, raw.magic, raw.skill, raw.defense, raw.magic_defense, raw.speed, raw.luck }, &actor.stats) |stat, *out|
             out.* = std.math.cast(u8, stat) orelse return error.InvalidS2LevelGrowthActor;
-        var proposal = stream.*;
         if (!try self.rules.raise(site.cid, site.level, &actor, &proposal)) return null;
 
         owned.level = actor.level;
@@ -137,6 +117,7 @@ pub const Session = struct {
         owned.stats = stats(actor.stats);
         try member_rules.validateCharacter(record);
 
+        try state.s2_random.commit(vm, vm.room_visit, &proposal);
         // No fallible work after this point. Membership, formation, gear and
         // recruitment are unchanged. The proven ordinary native branch
         // then writes the seven zero-extended base stats to scratch.
@@ -146,8 +127,6 @@ pub const Session = struct {
             self.unformed = record;
             self.unformed_written = true;
         }
-        stream.* = proposal;
-        self.last_draw = .{ .vm = vm, .stream = stream, .ordinal = proposal.cursor, .word = proposal.bios_state.? };
         return scratch(site.cid, actor.stats);
     }
 };
@@ -239,19 +218,4 @@ test "ordinary field floor publishes seven exact native scratch halfwords" {
     const special = scratch(26, raw);
     try std.testing.expect(special[0] == null and special[1] == null and special[4] == null and special[5] == null);
     try std.testing.expectEqual(@as(?u8, 21), special[2]);
-}
-
-test "diagnostic floor cannot switch, reset or borrow another host cursor" {
-    const p = vm_type.Packet{ .schema = vm_type.schema_id, .rooms = &.{} };
-    var v = vm_type.State.init(&p);
-    var other = vm_type.State.init(&p);
-    var d: battle.systems.Draws = .{ .bios_state = 0x12345678 };
-    _ = try d.next();
-    const last = DrawReceipt{ .vm = &v, .stream = &d, .ordinal = d.cursor, .word = d.bios_state.? };
-    var copied = d;
-    try std.testing.expect(last.matches(&v, &d) and !last.matches(&other, &d) and !last.matches(&v, &copied));
-    _ = try d.next();
-    try std.testing.expect(!last.matches(&v, &d));
-    d.cursor = last.ordinal;
-    try std.testing.expect(!last.matches(&v, &d));
 }

@@ -621,6 +621,14 @@ pub const Bundle = struct {
         const growth_claim = if (initial_party) |p| p.level_growth != null else false;
         if (floors_claim != growth_claim or (growth_claim and !s2_origin.retail))
             return diagnostic.record("s2_events.zon", error.S2LevelGrowthSourceMismatch);
+        if (s2_events) |ev| {
+            const claimed = if (initial_party) |p| p.random_origin != null else false;
+            for (ev.rooms) |room| {
+                // Compact and regular world overlay rows are separate ABIs.
+                if ((claimed and s2_origin.retail and room.region < 11) != (room.random_source != null) or
+                    (room.random_source != null and routes == null)) return diagnostic.record("s2_events.zon", error.S2RandomRoomMismatch);
+            }
+        }
         const program_package: ?*const s2_staging.Package = blk: {
             const ev = s2_events orelse break :blk null;
             const reg = if (ev.program_calls) |*r| r else break :blk null;

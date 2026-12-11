@@ -164,6 +164,7 @@ pub const Snapshot = struct {
         const hashes = state.save_content_hashes orelse &local_hashes;
         var snapshot: Snapshot = .{ .schema = if (state.data.isSuikoden2()) s2_save_schema else save_schema, .spell_scene_hash = try hashes.spells.get(combat.spell_scenes), .unite_actor_hash = try hashes.unites.get(combat.unite_actors), .party_count = count, .party = @splat(combat.progress.party.at(0).*), .extras = active.extras, .reserves = @as(roster.Reserves, @splat(null)), .reserve_extras = @as(roster.ReserveExtras, @splat(null)), .storage = combat.progress.storage, .save_name = state.save_name, .elapsed_ticks = state.elapsed_ticks, .room = state.package.rooms[world.room].id, .x = world.x, .y = world.y, .facing = world.facing, .field_music = world.music, .money = combat.progress.money, .story = combat.progress.story, .levels = active.levels, .experience = active.experience, .stats = active.base_stats, .formation = active.formation, .weapon_levels = active.weapon_levels, .equipment = combat.headEquipment(), .loadouts = active.loadouts, .runes = active.runes, .random = combat.random, .opening_event = state.opening_event, .route = state.route.checkpoint(), .campaign = state.campaign, .hq = state.hq, .world_battle_ticks = state.world_battle_ticks, .world_battle_started = state.world_battle_started };
         if (state.data.isSuikoden2()) {
+            if (state.s2_random.unsaved()) return error.GameBusy;
             if (state.s2_growth) |*session| if (session.dirty()) return error.GameBusy;
             const vm = state.s2_vm orelse return error.MissingS2CampaignState;
             snapshot.s2_events = try vm.checkpoint(snapshot.room);
@@ -450,6 +451,7 @@ pub const Snapshot = struct {
             // The card stores neither a field BIOS cursor nor an unformed
             // campaign character. Do not graft either cold loan onto a restore.
             state.s2_growth = null;
+            state.s2_random.onRestore();
             // NAME's mutable 180-row table is not a card payload. Only the
             // separately saved hero name exists here; don't cold-fill NPCs
             // or alias 153. Use the validated chosen snapshot, not Boot.

@@ -112,7 +112,7 @@ pub fn observe(a: std.mem.Allocator, exe: []const u8, boot_entry: catalog.Catalo
     const sections = try coldActorTables(all);
     const actors = try a.alloc(wire.Actor, 85);
     for (actors, 0..) |*r, cid| r.* = try actor(sections, @intCast(cid));
-    const result = wire.Packet{ .schema = wire.schema, .source = .{ boot_file, all_file, dogu_file }, .executable_sha256 = try a.dupe(u8, &catalog.sha256Hex(exe)), .shared_seed_sha256 = "", .moment = .named_new_game_initialization, .name_copy = try name_source.observe(exe, boot), .level_growth = try @import("s2_level_growth_source.zig").observe(exe, sections.fixed), .active_mask = first, .physical_slots = slots, .actors = actors, .bag = bag };
+    const result = wire.Packet{ .schema = wire.schema, .source = .{ boot_file, all_file, dogu_file }, .executable_sha256 = try a.dupe(u8, &catalog.sha256Hex(exe)), .shared_seed_sha256 = "", .moment = .named_new_game_initialization, .name_copy = try name_source.observe(exe, boot), .random_origin = try @import("s2_random_origin_source.zig").observe(exe, boot), .level_growth = try @import("s2_level_growth_source.zig").observe(exe, sections.fixed), .active_mask = first, .physical_slots = slots, .actors = actors, .bag = bag };
     try result.verifySource();
     return result;
 }

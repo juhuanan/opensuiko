@@ -278,6 +278,7 @@ const S2EventsRoomZon = struct {
     crop_w: i32 = 0,
     actor_ground: ?@import("s2_program_args").actor_paths.Ground = null,
     encounter_gate: ?u16 = null,
+    random_source: ?@import("s2_program_args").random_room.Room = null,
     dialogues: []const []const u8 = &.{},
     dialogue_banks: []const []const []const u8 = &.{},
     actors: []const S2EventsActorZon,
@@ -602,6 +603,15 @@ pub fn exportCampaignPackage(
                 out.* = try sources.row(arena, scene, null, .unregistered_area);
                 continue;
             }
+            const draw_source: ?@import("s2_program_args").random_room.Room = if (native_start != null and opcode_audit.qualified) blk: {
+                const rsrc = @import("s2_field_random_source.zig");
+                const off: u32 = @intCast(scene.source_offset);
+                const inputs = try rsrc.rawInputs(area_bytes, off);
+                if (inputs.scene_index != scene.scene_index) return error.InvalidS2FieldRandomSource;
+                // The whole native actor table, including all withheld room
+                // rows, is independently sealed before display truncation.
+                break :blk try rsrc.observe(arena, area_bytes, off, inputs.actors_offset, inputs.actor_count);
+            } else null;
             const is_start = canonical_area and scene.scene_index == native_start.?.scene;
             const slot = &cache[scene.room_idx];
             if (slot.* == .unknown) {
@@ -613,6 +623,7 @@ pub fn exportCampaignPackage(
                 else => {
                     if (is_start) return error.CanonicalStartRoomMissing;
                     out.* = try sources.row(arena, scene, null, .invalid_graphics);
+                    if (draw_source) |r| out.random_binding = r.bindingDigest();
                     continue;
                 },
             };
@@ -623,6 +634,10 @@ pub fn exportCampaignPackage(
             }
             try collected.add(arena, evidence, scene, geometry, room_id, try std.fmt.allocPrint(arena, "Suikoden II {s} Room {d}", .{ area_entry.area_id, scene.scene_index }), &actor_art, area_banks, area_entry.region, false, native_start != null and opcode_audit.qualified);
             out.* = try sources.row(arena, scene, room_id, null);
+            if (draw_source) |r| {
+                collected.packets.items[collected.packets.items.len - 1].random_source = r;
+                out.random_binding = r.bindingDigest();
+            }
             area_added_any = true;
         }
         try opcode_audit.observe(gpa, evidence, scenes, collected.packets.items[before_rooms..]);

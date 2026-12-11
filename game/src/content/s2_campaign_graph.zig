@@ -394,7 +394,7 @@ pub fn verifySources(p: *const Packet) !void {
     try @import("s2_campaign_scope").validate(p.areas, p.scope);
     for (p.areas) |o| try exactArea(o);
 }
-const Ledger = struct { scope: []const u8, schema: []const u8, overlays: []const struct { id: []const u8, region: u8, area: u8, lba: u32, bytes: u32, sha256: []const u8, registered: bool, scenes: []const struct { logical: u8, room_id: ?[]const u8 = null, event_count: u32, withheld: []const struct { ordinal: u16, trigger_mask: u8, predicate_hex: []const u8, script_hex: []const u8, script_offset: u32 } } } };
+const Ledger = struct { scope: []const u8, schema: []const u8, overlays: []const struct { id: []const u8, region: u8, area: u8, lba: u32, bytes: u32, sha256: []const u8, registered: bool, scenes: []const struct { logical: u8, offset: ?u32 = null, room_id: ?[]const u8 = null, event_count: u32, random_binding: ?[64]u8 = null, withheld: []const struct { ordinal: u16, trigger_mask: u8, predicate_hex: []const u8, script_hex: []const u8, script_offset: u32 } } } };
 fn checkEvent(e: Event, original: anytype, a: std.mem.Allocator) !void {
     if (e.trigger_mask != original.trigger_mask or !eq(e.predicate_hex, original.predicate_hex) or original.script_hex.len != @as(usize, e.script_bytes) * 2 or e.script_bytes > 1024 * 1024) return error.S2RouteEventMismatch;
     const raw = try a.alloc(u8, e.script_bytes);
@@ -435,16 +435,28 @@ pub fn load(a: std.mem.Allocator, scratch: std.mem.Allocator, raw: []const u8, e
     if (registered_fields != events.areas.len) return error.S2RouteOwnerMismatch;
     for (p.areas, l.value.overlays) |o, src| {
         if (!eq(o.id, src.id) or o.region != src.region or o.area != src.area or o.lba != src.lba or o.bytes != src.bytes or !eq(o.sha256, src.sha256) or o.registered != src.registered or o.scenes.len != src.scenes.len) return error.S2RouteOwnerMismatch;
+        for (src.scenes) |sc| if (sc.random_binding != null) {
+            if (!o.registered or o.region >= 11) return error.S2RandomRoomMismatch;
+            try events.verifyRandomArea(o.region, o.area, src.scenes);
+            break;
+        };
         for (o.scenes, src.scenes) |sc, os| {
             if (sc.logical != os.logical or !optEq(sc.room_id, os.room_id)) return error.S2RouteOwnerMismatch;
             if (sc.room_id) |id| {
                 const vr = events.findRoom(id) orelse return error.S2RouteOwnerMismatch;
                 if (!eq(vr.area_id, o.id) or vr.region != o.region or vr.area != o.area or vr.scene_index != sc.logical or vr.events.len != os.event_count or roomNamed(rooms, id) == null) return error.S2RouteOwnerMismatch;
+                if ((vr.random_source != null) != (os.random_binding != null)) return error.S2RandomRoomMismatch;
+                if (vr.random_source) |r| {
+                    if (!o.registered or o.region >= 11 or r.scene_index != sc.logical or r.scene_offset != os.offset or vr.encounter_gate != r.encounter_min or
+                        !eq(&r.bindingDigest(), &os.random_binding.?)) return error.S2RandomRoomMismatch;
+                    try r.validate(o.bytes);
+                }
                 for (sc.events) |e| {
                     if (e.event >= vr.events.len) return error.S2RouteEventMismatch;
                     try checkEvent(e, vr.events[e.event], scratch);
                 }
             } else {
+                // A geometry-withheld scene has a sealed source row but no runtime room.
                 for (sc.events) |e| {
                     if (e.event >= os.withheld.len) return error.S2RouteEventMismatch;
                     const original = os.withheld[e.event];

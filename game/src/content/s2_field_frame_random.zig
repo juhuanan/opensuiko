@@ -6,6 +6,7 @@ const std = @import("std");
 const random = @import("s2_field_random.zig");
 const Draws = @import("battle_rules").Draws;
 
+pub const IdleChoice = random.IdleChoice;
 pub const Stage = enum { suppressed, idle, presentation, finished };
 
 pub const IdleObservation = struct {
@@ -52,7 +53,7 @@ pub const Frame = struct {
     /// precede area rows 8 onward. Unknown active/drawable state needs a host
     /// observation rather than an assumed inactive row. A random draw with
     /// unchanged facing still consumes the original call.
-    pub fn idleSlot(self: *Frame, slot: u8, obs: ?IdleObservation, draws: *Draws) !?random.IdleChoice {
+    pub fn idleSlot(self: *Frame, slot: u16, obs: ?IdleObservation, draws: *Draws) !?random.IdleChoice {
         if (self.stage != .idle or slot != self.next_slot) return error.UnexpectedS2IdleSlot;
         const current = obs orelse return error.UnboundS2IdleActor;
         const decision: ?random.IdleChoice = switch (random.idleGate(current.actor)) {

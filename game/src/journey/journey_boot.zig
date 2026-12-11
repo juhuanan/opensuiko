@@ -91,6 +91,7 @@ pub const Boot = struct {
             state.s2_vm.?.portable_stages = retail_s2 and self.bundle.s2_initial_party != null and self.bundle.s2_program_package != null;
             if (retail_s2) if (self.bundle.s2_initial_party) |p| if (p.level_growth) |*rates| {
                 state.s2_growth = try journey.field_growth.Session.init(p, rates);
+                state.s2_random = try journey.random_custody.Custody.fieldWithoutTitle(if (p.random_origin) |*v| v else null);
                 state.s2_vm.?.cold_unformed_varia = true;
             };
             if (retail_s2) if (self.bundle.s2_initial_party) |p| if (p.name_copy) |claim| {

@@ -7,6 +7,7 @@ const isa = @import("s2_field_isa");
 pub const party_faces = @import("s2_party_faces.zig");
 pub const calls = @import("s2_program_calls.zig");
 pub const pan = @import("s2_camera_pan.zig");
+pub const random_room = @import("s2_field_random_room.zig");
 pub const actor_paths = @import("s2_actor_paths.zig");
 pub const effect_art = @import("s2_actor_effect_art.zig");
 pub const effects = @import("s2_actor_effects.zig");

@@ -23,6 +23,7 @@ pub const Scene = struct {
     room_id: ?[]const u8,
     reason: ?Reason,
     withheld: []const Withheld,
+    random_binding: ?[64]u8 = null,
 };
 pub const Overlay = struct {
     id: []const u8,

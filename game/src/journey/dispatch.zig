@@ -323,7 +323,7 @@ fn handleS2Service(state: *journey.State, svc: s2_event_runtime.ServiceRequest) 
 /// A compiled S2 formation is not a runnable shared battle. Keep its field
 /// fiber and save blocked until a future owner really enters and completes it.
 /// Never apply a global trial's ordinal, ID-only name, or S1 random here.
-fn resolveS2Request(state: *const journey.State, vm: *const s2_event_runtime.State, request: *s2_event_runtime.PendingBattle, frame: SimulationInput) !void {
+fn resolveS2Request(state: *journey.State, vm: *const s2_event_runtime.State, request: *s2_event_runtime.PendingBattle, frame: SimulationInput) !void {
     const site = request.site;
     if (frame.s2_formation_draw) |diagnostic| {
         if (diagnostic.vm != vm or !std.meta.eql(site, diagnostic.site)) return error.StaleS2BattleDraw;
@@ -350,21 +350,22 @@ fn resolveS2Request(state: *const journey.State, vm: *const s2_event_runtime.Sta
     };
     const stream = diagnostic.cursor;
     if (!stream.valid() or stream.bios_state == null) return error.UnboundS2NativeRandom;
-    var proposed = stream.*;
+    var proposed = try state.s2_random.diagnostic(vm, vm.room_visit, stream);
     const ordinal = try bound.encounter.ordinalForDraw(try proposed.next());
     const pick: s2_event_runtime.PendingBattle.Pick = .{ .descriptor = bound.encounter.source_offset, .ordinal = ordinal, .formation = null };
-    if (bound.encounter.at(ordinal)) |v| {
+    const result: @TypeOf(request.result) = if (bound.encounter.at(ordinal)) |v| blk: {
         var chosen = pick;
         chosen.formation = v.source_offset;
-        request.result = .{ .selected_source = chosen };
+        break :blk .{ .selected_source = chosen };
     } else |err| switch (err) {
-        error.UnboundS2SelectedVariant => {
+        error.UnboundS2SelectedVariant => blk: {
             var held = pick;
             held.formation = bound.encounter.ordinals.?[ordinal - 1].held.source_offset;
-            request.result = .{ .held_ordinal = held };
+            break :blk .{ .held_ordinal = held };
         },
         else => return err,
-    }
+    };
     // Publish the draw exactly once, including an originally weighted hold.
-    stream.* = proposed;
+    try state.s2_random.commit(vm, vm.room_visit, &proposed);
+    request.result = result;
 }

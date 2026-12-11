@@ -94,6 +94,7 @@ pub const RoomEvents = struct {
     actor_ground: ?paths.Ground = null,
     /// Original logical field row +2. Zero is the encounter early-out only.
     encounter_gate: ?u16 = null,
+    random_source: ?program.random_room.Room = null,
     actors: []const ActorInit,
     events: []const EventEntry,
 };
@@ -166,8 +167,11 @@ pub const Packet = struct {
         return null;
     }
 
-    /// Must bind against the package's already-authenticated route graph,
-    /// not a second copy of the values echoed by this event packet.
+    pub fn verifyRandomArea(_: *const Packet, region: u8, area: u8, scenes: anytype) !void {
+        return program.random_room.verifyArea(region, area, scenes);
+    }
+
+    /// Match the package's already-authenticated route graph, not echoed values.
     pub fn validateFaceSources(self: *const Packet, overlays: anytype) !void {
         for (self.areas) |a| if (a.party_faces) |evidence| {
             var matched = false;

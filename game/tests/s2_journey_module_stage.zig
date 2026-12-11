@@ -414,6 +414,8 @@ fn verifyColdLevelFloors(state: anytype, vm: anytype) !void {
     const old_formation = state.combat.formation;
     const old_roster = state.roster;
     const party_before = state.combat.partyCount();
+    const has_source = state.s2_growth.?.initial.random_origin != null;
+    if (has_source) try t.expect(state.s2_random.status == .missing_title_return and !state.s2_random.unsaved() and state.s2_random.entry == null);
     const cid80 = state.s2_growth.?.initial.actor(80).?;
     try t.expect(old_hero.level == 1 and old_hero.member.hp == 24 and old_hero.member.max_hp == 24);
     try t.expect(cid80.level == 1 and cid80.current_hp == 20 and state.s2_growth.?.prejoin(&state.combat, &state.roster, vm, 80) == null);
@@ -445,6 +447,7 @@ fn verifyColdLevelFloors(state: anytype, vm: anytype) !void {
     try t.expect(vm.level_hold == null and f.active and f.pc >= 19);
     try t.expectEqual(@as(usize, 16), diagnostic_bios.cursor);
     try t.expectEqual(@as(?u32, 1319521704), diagnostic_bios.bios_state);
+    if (has_source) try t.expect(state.s2_random.status == .missing_title_return and state.s2_random.unsaved() and state.s2_random.entry == null);
     const riou = state.combat.ownedMember(0);
     const jowy = (state.s2_growth.?.prejoin(&state.combat, &state.roster, vm, 80) orelse return error.MissingS2UnformedJowy).owned;
     try t.expectEqualStrings("hero", riou.member.id);
@@ -1131,4 +1134,187 @@ fn verifyPartyCallAlternatives(_: std.process.Init, boot: *boot_host.Boot) !void
     }
     // Loaded arguments + physical table are not residency, a mutable name,
     // a completed callback, or evidence that any of those later scenes ran.
+}
+
+const random = @import("journey").random_custody;
+
+// A controlled final callback witness, NOT the actual App's source of title
+// timing. consumeMode8 models the one-shot take by the one issuing owner.
+const ObservedTitle = struct {
+    returned: ?random.Returned98 = null,
+    next: ?random.Mode8 = null,
+    consumed: bool = false,
+    pub fn peekNamedReturn(o: *@This()) !?random.Returned98 {
+        return if (o.consumed) null else o.returned;
+    }
+    pub fn peekMode8(o: *@This()) !?random.Mode8 {
+        return if (o.consumed) null else o.next;
+    }
+    pub fn consumeMode8(o: *@This(), v: random.Mode8) !void {
+        if (o.consumed or o.next == null or !std.meta.eql(v, o.next.?)) return error.StaleS2TitleReturn;
+        o.consumed = true;
+    }
+};
+
+test "native random: qualified normal Boot cannot invent a clock; controlled final return retains one stream before field only" {
+    try withBoot(verifyRandomEntry);
+}
+fn verifyRandomEntry(_: std.process.Init, boot: *boot_host.Boot) !void {
+    var state = try boot.newState();
+    const source = if (boot.bundle.s2_initial_party.?.random_origin) |*s| s else return error.ExpectedS2RandomProgram;
+    try t.expectEqual(random.Status.missing_title_return, state.s2_random.status);
+    try t.expect(state.s2_random.source == source and !state.s2_random.unsaved());
+    var stream: boot_host.LevelDraws = .{ .bios_state = 0 };
+    for (0..3) |_| _ = try stream.next(); // controlled prior calls, NOT the length of title
+    const prior = stream;
+    var title: ObservedTitle = .{};
+    try t.expectError(error.StaleS2TitleReturn, state.s2_random.after98(&title, &stream)); // no late seed at camp
+    var gate = try random.Custody.beforeNamedReturn(source);
+    try t.expectError(error.MissingS2TitleReturn, gate.after98(&title, &stream));
+    const reg = [_]u8{ 0, 0, 0, 0, 24, 0 };
+    const pre = try random.Clock.fromRegisters(&reg, 32);
+    const post = try random.Clock.fromRegisters(&reg, 33);
+    title.returned = .{ .epoch = 4, .boot_dispatch = 701, .resident_stream = &stream, .manager_before = 0x80130000, .manager_after = 0, .case_before = 98, .mode = 8, .result = 1, .mode_1118 = 0, .before_post = pre, .after_post = post };
+    try t.expectError(error.InvalidS2TitleReturn, gate.after98(&title, &stream));
+    title.returned.?.result = 2;
+    title.returned.?.after_post = pre;
+    try t.expectError(error.InvalidS2TitleReturn, gate.after98(&title, &stream)); // missing final post
+    title.returned.?.after_post = post;
+    var stale = stream;
+    try t.expectError(error.InvalidS2TitleReturn, gate.after98(&title, &stale));
+    const ticket = try gate.after98(&title, &stream);
+    try t.expectError(error.MissingS2Mode8, gate.atMode8(&title, ticket, &stream));
+    var wrong_title = title;
+    try t.expectError(error.StaleS2TitleReturn, gate.atMode8(&wrong_title, ticket, &stream));
+    var copied_gate = gate;
+    try t.expectError(error.StaleS2TitleReturn, copied_gate.atMode8(&title, ticket, &stream));
+    title.next = .{ .epoch = 4, .prior_boot_dispatch = 701, .mode = 8, .previous_result = 2, .current = try post.afterPost(0) };
+    try t.expectError(error.StaleS2TitleReturn, gate.atMode8(&title, ticket, &stream)); // one extra tick
+    try t.expect(!title.consumed and std.meta.eql(prior, stream));
+    title.next.?.current = post;
+    const receipt = try gate.atMode8(&title, ticket, &stream);
+    try t.expectEqual(@as(u32, 33240), receipt.seed); // independent resident instruction oracle
+    try t.expect(stream.cursor == prior.cursor and stream.bios_state == 33240 and receipt.request.stream == &stream);
+    try t.expectError(error.StaleS2TitleReturn, gate.atMode8(&title, ticket, &stream));
+    try t.expectError(error.UnobservedS2FieldCallbacks, gate.diagnostic(&state.s2_vm.?, state.s2_vm.?.room_visit, &stream));
+    // The comparison of native output is separate from admitting a field draw.
+    var oracle = stream;
+    for ([_]u15{ 27863, 31965, 27954, 29159 }) |expected| try t.expectEqual(expected, try oracle.next());
+    try t.expectEqual(@as(?u32, 0xf1e7e384), oracle.bios_state);
+    try t.expectEqual(random.Status.missing_title_return, state.s2_random.status);
+    try t.expect(!state.s2_random.unsaved() and !boot.state.s2_random.unsaved());
+    std.debug.print("RNG Boot: actual field has no final title sample. Controlled BOOT98 -> post33 -> mode8 writes 33240 without consuming draw4; no field admission.\n", .{});
+}
+
+const FieldWitness = struct {
+    observed: ?random.FieldTail.Observed = null,
+    slot: u16 = 0,
+    idle: ?random.frames.IdleObservation = null,
+    paint: ?random.frames.PresentationObservation = null,
+    pub fn peekIdle(w: *@This(), _: anytype, ordinal: u64, slot: u16) !?random.frames.IdleObservation {
+        if (w.observed == null or w.observed.?.ordinal != ordinal or w.slot != slot) return null;
+        return w.idle;
+    }
+    pub fn peekPresentation(w: *@This(), _: anytype, ordinal: u64) !?random.frames.PresentationObservation {
+        if (w.observed == null or w.observed.?.ordinal != ordinal) return null;
+        return w.paint;
+    }
+    pub fn peekPostAdmission(w: *@This(), _: anytype) !?random.FieldTail.Observed {
+        return w.observed;
+    }
+};
+test "native random: independent VD05 and truncated VG01 actors come from full source, not active sprite assumptions" {
+    try withBoot(verifyFieldRandom);
+}
+fn verifyFieldRandom(_: std.process.Init, boot: *boot_host.Boot) !void {
+    const field = boot.bundle.s2_events.?;
+    const camp = field.findRoom("va01_room_0").?.random_source.?;
+    const tent = field.findRoom("va01_room_1").?.random_source.?;
+    const wide = field.findRoom("vg01_room_0").?;
+    try t.expectEqual(@as(u8, 52), camp.actor_count);
+    try t.expectEqual(@as(u8, 0), camp.candidate(13).?.initial_active);
+    try t.expect(tent.flags == 0xc000 and tent.candidate(12).?.mode == 1 and tent.candidate(14) != null);
+    const full = wide.random_source.?;
+    try t.expect(wide.actors.len == 56 and full.actor_count == 135 and full.candidates.len == 13 and full.candidate(77) != null and full.candidate(89) != null);
+    try t.expectEqualStrings("24438d41c58c9eb874a98998df36fa8a19ac292e82dfac96392736f3fb11d329", &full.source_sha256);
+    // A diagnostic observation at a different ORIGINAL field, not a walk
+    // from camp or the state resulting from the controlled mode8 example.
+    var state = try boot.newState();
+    const vm = &state.s2_vm.?;
+    vm.enterRoom("vd05_room_0");
+    const src = vm.current_room.?.random_source.?;
+    try t.expect(src.actor_count == 44 and src.flags == 0 and src.encounter_min == 0 and src.candidates.len == 11);
+    const actor = src.candidate(12).?;
+    try t.expect(actor.mode == 2 and actor.initial_active == 0 and src.candidate(24).?.initial_active == 1);
+    var stream: boot_host.LevelDraws = .{ .bios_state = 0x12345678 };
+    var w: FieldWitness = .{};
+    try t.expectError(error.MissingS2FieldObservation, random.FieldTail.open(&state.s2_random, vm, &w, &stream));
+    w.observed = .{ .visit = vm.room_visit, .ordinal = 12, .phase = 2, .events_after_pump = 0, .parent_phase = 2 };
+    const pass = try random.FieldTail.open(&state.s2_random, vm, &w, &stream);
+    const inactive: random.frames.IdleObservation = .{ .actor = .{ .active = 0, .remaining = 0, .flags = 0, .activation_flags = 0, .motion_bits = 0, .drawable_flags = null, .idle_mode = null }, .facing = null };
+    w.idle = inactive;
+    w.slot = 1;
+    var same_word = stream;
+    try t.expectError(error.StaleS2FieldDraws, pass.idle(&state.s2_random, vm, w.slot, &w, &same_word));
+    for (1..12) |i| {
+        w.slot = @intCast(i);
+        _ = try pass.idle(&state.s2_random, vm, w.slot, &w, &stream);
+    }
+    // Native visits of inactive rows were not inferred from the packet.
+    var copied_w = w;
+    try t.expectError(error.StaleS2FieldObservation, pass.idle(&state.s2_random, vm, 12, &copied_w, &stream));
+    w.observed.?.ordinal += 1;
+    try t.expectError(error.StaleS2FieldObservation, pass.idle(&state.s2_random, vm, 12, &w, &stream));
+    w.observed.?.ordinal -= 1;
+    try t.expectError(error.UnboundS2IdleActor, pass.idle(&state.s2_random, vm, 12, &w, &stream));
+    var live = inactive;
+    live.actor.active = 1;
+    live.actor.activation_flags = actor.flags;
+    live.actor.idle_mode = actor.mode;
+    live.facing = actor.facing();
+    w.slot = 12;
+    w.idle = live;
+    try t.expectError(error.UnboundS2IdleActor, pass.idle(&state.s2_random, vm, 12, &w, &stream));
+    live.actor.drawable_flags = 0;
+    w.idle = live;
+    const choice = (try pass.idle(&state.s2_random, vm, 12, &w, &stream)).?;
+    try t.expectEqual(@as(?u2, 1), choice.movement_callback); // mode2, original draw 2929
+    const copy = pass;
+    try t.expectError(error.UnexpectedS2IdleSlot, copy.idle(&state.s2_random, vm, 12, &w, &stream));
+    w.idle = inactive;
+    for (13..52) |i| {
+        w.slot = @intCast(i);
+        _ = try pass.idle(&state.s2_random, vm, w.slot, &w, &stream);
+    }
+    // Source room flag is zero, so the tent's suppression may not be borrowed.
+    var obs: random.frames.PresentationObservation = .{ .scene_flags = 0xc000, .counter19_before_arm = 5, .field_movement_flags = null, .hero_velocity = null, .slots = null, .hero_coordinates = null };
+    w.paint = obs;
+    try t.expectError(error.UnboundS2FieldRandomRoom, pass.presentation(&state.s2_random, vm, &w, &stream));
+    obs.scene_flags = 0;
+    w.paint = obs;
+    try t.expectError(error.UnboundS2FieldPresentation, pass.presentation(&state.s2_random, vm, &w, &stream));
+    obs.slots = @splat(.{ .live_flag = 0, .drawable_ready = true });
+    obs.hero_coordinates = .{ 56, 64 };
+    w.paint = obs;
+    const pair = (try pass.presentation(&state.s2_random, vm, &w, &stream)).?;
+    try t.expectEqual(@as(u2, 0), pair.slot);
+    try t.expectEqual([2]u16{ 59, 63 }, pair.raw_coordinates);
+    try t.expectEqual(@as(usize, 3), stream.cursor);
+    try t.expectEqual(@as(?u32, 0x2e1d6ab7), stream.bios_state);
+    try t.expectError(error.StaleS2FieldObservation, random.FieldTail.open(&state.s2_random, vm, &w, &stream));
+    try t.expectError(error.UnexpectedS2FieldPresentation, pass.presentation(&state.s2_random, vm, &w, &stream));
+    vm.enterRoom("vg01_room_0");
+    try t.expectError(error.StaleS2FieldObservation, pass.idle(&state.s2_random, vm, 1, &w, &stream));
+    try t.expect(stream.cursor == 3 and state.s2_random.unsaved());
+    std.debug.print("RNG VD05/0: 44 original actors; controlled live slot12 mode2 + two presentation draws, word 2e1d6ab7; VG01/0 retains 135 (56 rendered). Not a camp timeline.\n", .{});
+}
+
+test "native random: legacy A73 package and unqualified preview retain no title or field source" {
+    try withBootInput("SUIKODEN_TEST_S2_RANDOM_OLD", verifyNoRandomSource);
+    try withBootInput("SUIKODEN_TEST_S2_CALL_PREVIEW", verifyNoRandomSource);
+}
+fn verifyNoRandomSource(_: std.process.Init, boot: *boot_host.Boot) !void {
+    try t.expect(boot.state.s2_random.status == .no_source and boot.state.s2_random.source == null);
+    for (boot.bundle.s2_events.?.rooms) |r| try t.expect(r.random_source == null);
+    if (boot.bundle.s2_initial_party) |s| try t.expect(s.random_origin == null);
 }

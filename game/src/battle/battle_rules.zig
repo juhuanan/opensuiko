@@ -1,6 +1,6 @@
 const std = @import("std");
 const validation = @import("validation");
-// BIOS A0/2F recurrence; seed ownership and unported consumers remain outside this stream.
+// PSX-compatible sequence; S2 uses its own resident libc word at 80109960.
 pub const Draws = struct {
     values: []const u15 = &.{},
     cursor: usize = 0,
@@ -18,6 +18,22 @@ pub const Draws = struct {
         return restored;
     }
 
+    const mul: u32 = 0x41c64e6d;
+    const add: u32 = 0x3039;
+    /// Apply the existing recurrence n times without consuming any sample.
+    /// Used to validate a proposed endpoint, not to skip a source callsite.
+    pub fn biosAfter(word: u32, count: usize) u32 {
+        var n = count;
+        var out = word;
+        var m = mul;
+        var b = add;
+        while (n != 0) : (n >>= 1) {
+            if (n & 1 != 0) out = out *% m +% b;
+            b = b *% (m +% 1);
+            m = m *% m;
+        }
+        return out;
+    }
     pub fn next(self: *Draws) !u15 {
         if (!self.valid()) return error.InvalidRandomSource;
         if (self.cursor == std.math.maxInt(usize)) return error.RandomInputExhausted;
@@ -26,7 +42,7 @@ pub const Draws = struct {
             return random.random().int(u15);
         }
         if (self.bios_state) |state| {
-            const next_state = state *% 0x41c64e6d +% 0x3039;
+            const next_state = state *% mul +% add;
             self.bios_state = next_state;
             self.cursor += 1;
             return @intCast((next_state >> 16) & 0x7fff);
