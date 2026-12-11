@@ -148,8 +148,11 @@ pub const Actions = struct {
     targets: strike.target.Round = .{},
     list: [30]Node = undefined, // 24 ordinary turns + at most one KO reaction per human (no revival)
     count: u8 = 0,
-    // A type-13 node can be taken once by its current presentation owner.
-    observed_nodes: u30 = 0,
+    // Exclusive owner of the native playback front. Restoring a scene or
+    // copying this owner cannot reopen the issued numbers or replay a node.
+    playback_owner: ?*const anyopaque = null,
+    observed_nodes: u30 = 0, // type-13 taken once by its actual holder
+
     contact_nodes: u30 = 0, // actual P1 dispatch, separate from HP/KO and holder completion
     released_contacts: u30 = 0, // local issuer/P3 pair completed, NOT coordinator/list/field completion
     last_observation: ?struct { cause: *const Record, targets: form.KoRelations.Targets } = null,

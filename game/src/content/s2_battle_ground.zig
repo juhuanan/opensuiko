@@ -1,6 +1,18 @@
 //! Native terrain used by actor motion, not the displayed backdrop bitmap.
 const std = @import("std");
+pub const Shot = struct {
+    table: u32,
+    entry: u32,
+    transform: u32,
+    flags: u32,
+    channels: [9]i16,
+    pub fn validate(s: Shot) !void {
+        if (s.table == 0 or s.entry == 0 or s.transform == 0 or (s.table | s.entry) & 3 != 0 or s.transform & 1 != 0) return error.InvalidS2OrdinaryShot;
+    }
+};
 pub const Ground = struct {
+    // Native backdrop camera list[0]; not necessarily the shatter initializer's camera.
+    default_shot: ?Shot = null,
     source: u32,
     vertex_source: u32,
     width: u8,
@@ -8,6 +20,7 @@ pub const Ground = struct {
     origin: u16,
     vertices: []const [3]i16,
     pub fn validate(g: Ground) !void {
+        if (g.default_shot) |shot| try shot.validate();
         if (g.source == 0 or g.vertex_source == 0 or g.width == 0 or g.height == 0 or g.width > 64 or g.height > 64 or g.vertices.len != (@as(usize, g.width) + 1) * (@as(usize, g.height) + 1) or g.origin >= g.vertices.len or g.vertices[g.origin][0] != 0 or g.vertices[g.origin][1] != 0) return error.InvalidS2Ground;
         for (g.vertices[0..g.origin]) |v| if (v[0] == 0 and v[1] == 0) return error.InvalidS2Ground;
     }

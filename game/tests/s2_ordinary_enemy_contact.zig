@@ -1545,3 +1545,206 @@ fn feedbackOracleDraw(word: *u32) u32 {
     word.* = word.* *% 0x41c64e6d +% 12345;
     return (word.* >> 16) & 0x7fff;
 }
+
+test "native resident list consumes distinct original enemy hit and miss lists with the one actor and effect owner" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var pkg = try dir(a, "SUIKODEN_TEST_S2_RESIDENT_FORMATIONS");
+    defer pkg.close(io);
+    var actors = try dir(a, "SUIKODEN_TEST_S2_ORIGINAL_ACTOR_BANKS");
+    defer actors.close(io);
+    var overlays = try dir(a, "SUIKODEN_TEST_S2_BATTLE_PROGRAMS");
+    defer overlays.close(io);
+    var loaded = try battle.load(std.testing.allocator, try pkg.readFileAlloc(io, "battle/trial.zon", a, .limited(16 * 1024 * 1024)));
+    defer loaded.deinit();
+    const s = try Sources.read(a, actors);
+    const pow = try original(a, actors, "TABLE.BIN", "b6ad6f3e54b267a7702ece599e034396c9d51666bdca2d2393c0de75076d4d15");
+    const fst = try original(a, overlays, "BP0_FST.BIN", "fa0153a38ccaec547a78e312a290b7259bb849d3cc7b95d65b2ee601407fe5a2");
+    const slus = try overlays.readFileAlloc(io, "max_slus.bin", a, .limited(2 * 1024 * 1024));
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(slus, &digest, .{});
+    try std.testing.expectEqualStrings("7775119b84e9467a510a62f31543cc346b112a5b788943d535f28179b657f7d1", &std.fmt.bytesToHex(digest, .lower));
+    const ko = battle.s2_ko_playback;
+    const ph = battle.s2_contact;
+    const ah = battle.actor_host;
+    const Resident = battle.s2_resident_list;
+    const party = [2]forms.PartyTarget{ try armedHuman(&s, pow, 1, 1), try armedHuman(&s, pow, 80, 2) };
+    const Case = enum { vb17, vc02, vb17_critical };
+    var legacy_dir = try dir(a, "SUIKODEN_TEST_S2_PROGRAM_FORMATIONS");
+    defer legacy_dir.close(io);
+    var legacy = try battle.load(std.testing.allocator, try legacy_dir.readFileAlloc(io, "battle/trial.zon", a, .limited(16 * 1024 * 1024)));
+    defer legacy.deinit();
+    for ([_]Case{ .vb17, .vc02, .vb17_critical }) |site| {
+        const vb = site != .vc02;
+        const critical = site == .vb17_critical;
+        var f = try FightSample.init(loaded.value.s2_ordinary_formations.?, if (vb) 1 else 2, if (vb) 16 else 1, 1, if (critical) 123 else if (vb) 47 else 2);
+        var q: acts.Actions = .{};
+        try prepareListForVisit(&q, &f, .{ null, null }, party, s.all, fst, false, 219, 0);
+        while (try q.step(try q.ticket(), &f.cursor)) |row| {
+            if (q.phase == .require_knockout_observer) try std.testing.expect((try q.observeKnockout(row, &f.cursor)).len == 0);
+        }
+        try verifyResidentMaterial(a, overlays, vb, &q);
+        const initial = f.cursor;
+        const hp = [2]u16{ q.people[0].hp, q.people[1].hp };
+        try std.testing.expect(q.phase == .list_exhausted and q.count == if (vb) @as(usize, 3) else 2);
+        try std.testing.expectEqual(@as(usize, if (vb) 22 else 13), initial.cursor);
+        try std.testing.expectEqual(@as(u32, if (critical) 0x9825ef9d else if (vb) 0x52127eb1 else 0xb0dc9567), initial.bios_state.?);
+        try std.testing.expectEqual(if (critical) [2]u16{ 0, 7 } else [2]u16{ if (vb) 11 else 24, 20 }, hp);
+        const n = @as(usize, q.n) + q.m;
+        const ground = q.b.area.ground(q.b.encounter.*).?;
+        const shot = ground.default_shot.?;
+        try std.testing.expectEqual([9]i16{ 1120, 0, -808, 4096, 4096, 4096, 0, 0, 50 }, shot.channels);
+        var bodies: [12]ah.Actor = undefined;
+        var rows: [12]ko.Row = undefined;
+        const variant = try q.b.encounter.at(f.live[0].ref.ordinal);
+        for (rows[0..n], bodies[0..n], 0..) |*r, *b, i| {
+            r.* = .{ .identity = if (i < 2) .{ .party = party[i].cid } else .{ .enemy = q.enemies[i - 2].ref }, .flags = 3, .status = 0, .amount = 0, .scratch = @splat(0), .depth_inputs = .{ .bias = 0, .fixed = 0 } };
+            var pos: [3]i32 = undefined;
+            if (i < 2) {
+                // Retail C7188 source positions, with both real current party slots.
+                const base = std.mem.readInt(u32, slus[24..28], .little);
+                const xy: usize = 0x800ee490 - base + 0x800 + 6 * @as(usize, party[i].defender.actor.formation_slot);
+                for (&pos, 0..) |*p, j| p.* = std.mem.readInt(i16, slus[xy + 2 * j ..][0..2], .little);
+                pos[0] += 170;
+            } else pos = variant.slots[q.enemies[i - 2].ref.physical].?.position;
+            pos[2] += try ground.at(pos[0], pos[1]);
+            for (&pos) |*p| p.* <<= 12;
+            b.* = ah.Actor.anchor(pos, pos, null);
+        }
+        var runtime: ah.Runtime = .{ .actors = bodies[0..n] };
+        var cells: [24]ko.Particle = @splat(.{ .flags = 0, .handle = 0 });
+        var pool = ph.FixedPool{ .cells = &cells };
+        var banks = ph.primitives.Bank.clear(&q);
+        var camera = try ph.attachment.camera.ActorController.init(.{ .angles = .{ 1120, 0, -808 }, .scale = .{ 4096, 4096, 4096 }, .focus = .{ 0, 0, 50 }, .translation = .{ 0, 0, 1024 } });
+        var view = ko.View{ .list = &q, .selected = q.records()[0].contact.origin, .runtime = &runtime, .rows = rows[0..n], .particles = &cells, .camera = .{ .issuer = -1, .flags = 0 }, .child_camera = &camera, .registered_children = &q.b.child_bank.?, .resident_fx = &q.b.child_bank.?.resident.?, .effect_banks = &banks, .effect_updates = true, .enemy_updates = true, .party_updates = true };
+        const runner = try a.create(Resident);
+        runner.* = .{};
+        // Explicit reachable clinical priors; do not assert these are the
+        // exact actor PCs of a cold story run through the previous pilot.
+        var prior: [12]Resident.Prior = @splat(.{ .program = 0, .elapsed = 0 });
+        const fresh = q.b;
+        const old = legacy.value.s2_ordinary_formations.?.findDiagnostic(if (vb) 1 else 2, if (vb) 16 else 1, 1).?;
+        q.b = old;
+        try std.testing.expectError(error.UnboundS2DefaultShot, runner.bind(&view, &pool, &f.cursor, &camera, prior[0..n], 0));
+        q.b = fresh;
+        prior[0].elapsed = 400;
+        try std.testing.expectError(error.UnboundS2ResidentPrior, runner.bind(&view, &pool, &f.cursor, &camera, prior[0..n], 0));
+        prior[0].elapsed = 0;
+        prior[1].program = 10;
+        try std.testing.expectError(error.UnboundS2ResidentIdle, runner.bind(&view, &pool, &f.cursor, &camera, prior[0..n], 0));
+        try std.testing.expect(runner.anchor == null and q.playback_owner == null and banks.passes == 0 and bodies[0].machine == null);
+        prior[1].program = 0;
+        try runner.bind(&view, &pool, &f.cursor, &camera, prior[0..n], 0);
+        try std.testing.expectError(error.StaleS2ResidentFrame, runner.advance(2));
+        view.enemy_updates = false;
+        try std.testing.expectError(error.UnboundS2ResidentPass, runner.advance(1));
+        view.enemy_updates = true;
+        const duplicate = try a.create(Resident);
+        duplicate.* = runner.*;
+        try std.testing.expectError(error.StaleS2ResidentList, duplicate.advance(1));
+        try std.testing.expectEqualDeep(initial, f.cursor);
+        if (critical) {
+            try std.testing.expect(q.records()[0].contact.kind == .critical and q.records()[0].contact.after.hp == 0);
+            while (runner.stage != .dispatch and runner.ordinal < 40) try runner.advance(runner.ordinal + 1);
+            try std.testing.expect(runner.stage == .dispatch);
+            // The actual critical/party KO is numeric, not a plain P8 or a victory.
+            try std.testing.expectError(error.UnboundS2ResidentNode, runner.advance(runner.ordinal + 1));
+            const held = f.cursor;
+            try std.testing.expectError(error.StaleS2ResidentFrame, runner.advance(runner.ordinal + 1));
+            try std.testing.expectEqualDeep(held, f.cursor);
+            try std.testing.expect(runner.stage == .held and runner.traces[0].?.started == null and q.contact_nodes == 0 and q.released_contacts == 0 and cells[0].handle == 0);
+            continue;
+        }
+        while (runner.stage != .before_disposal and runner.ordinal < 1200) {
+            runner.advance(runner.ordinal + 1) catch |e| {
+                std.debug.print("resident VB17={} failed frame {} stage {s} error {} qnext {} completed {x} tickets ", .{ vb, runner.ordinal + 1, @tagName(runner.stage), e, runner.next, q.released_contacts });
+                for (runner.traces[0..q.count]) |t| if (t) |z| std.debug.print("[{} {any} {any} {any} {any} {any}]", .{ z.popped, z.started, z.pose, z.returned, z.recipient_done, z.issuer_done });
+                std.debug.print("\n", .{});
+                return e;
+            };
+        }
+        try std.testing.expect(runner.stage == .before_disposal and runner.next == q.count and runner.ordinal == runner.drained_at.? + 29 and runner.delay == 1);
+        try std.testing.expect(q.contact_nodes == (@as(u30, 1) << @intCast(q.count)) - 1 and q.released_contacts == q.contact_nodes and q.observed_nodes == 0);
+        for (q.records(), runner.traces[0..q.count], 0..) |node, t, i| {
+            const tr = t.?;
+            const r = node.contact;
+            try std.testing.expect(std.meta.eql(tr.origin, r.origin) and tr.origin.index == i and tr.popped < tr.started.? and tr.started.? < tr.pose.? and tr.pose.? < tr.returned.? and tr.issuer_done.? <= tr.released.? and tr.recipient_done.? <= tr.released.?);
+            std.debug.print("source list {s} {d}>{d}:{s}/{d}: pop {d}, start {d}, pose {d}, P5 {d}, recipient/issuer halt {d}/{d}, release {d}\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", r.issuer, r.target, @tagName(r.kind), r.amount, tr.popped, tr.started.?, tr.pose.?, tr.returned.?, tr.recipient_done.?, tr.issuer_done.?, tr.released.? });
+        }
+        // Same-side records overlap independent actors, but record 3 in
+        // VB17 cannot take Riou until record 2 actually relinquished him.
+        if (vb) try std.testing.expect(runner.traces[2].?.started == runner.traces[1].?.recipient_done and runner.traces[2].?.started.? < runner.traces[1].?.issuer_done.?);
+        try std.testing.expect(runner.traces[q.count - 1].?.issuer_done.? > runner.drained_at.? and runner.traces[q.count - 1].?.issuer_done.? <= runner.ordinal);
+        try std.testing.expectEqual(@as(u32, if (vb) 208 else 167), runner.drained_at.?);
+        try std.testing.expectEqual(@as(u32, if (vb) 223 else 183), runner.traces[q.count - 1].?.released.?);
+        for (bodies[0..n], rows[0..n]) |b, r| try std.testing.expect(b.highlights == 0 and r.flags & 3 == 3 and !b.machine.?.halted);
+        var live: u8 = 0;
+        for (pool.managed, 0..) |m, idx| if (m) |life| {
+            const last = &runner.contacts[q.count - 1];
+            const emission = last.fixed[last.fixed_count - 1];
+            try std.testing.expect(emission.slot == @as(u8, @intCast(idx)) and emission.script == 1 and emission.delay == 5 and life.child == null and life.delay == 0 and life.remaining == 2 and cells[idx].flags == 3 and cells[idx].handle == life.handle);
+            live += 1;
+        };
+        try std.testing.expectEqual(@as(u8, 1), live); // original P5 particle is NOT discarded when its actor halts
+        for (banks.plumes) |m| try std.testing.expect(m == null);
+        for (banks.strips) |m| try std.testing.expect(m == null);
+        for (banks.numbers) |m| try std.testing.expect(m == null);
+        try std.testing.expect(banks.passes == runner.ordinal and pool.passes == runner.ordinal and runner.shots == q.count + 1);
+        var idle: usize = 0;
+        for (runner.idle_draws) |v| idle += v;
+        try std.testing.expect(runner.traces[0].?.popped == 21 and runner.traces[0].?.started.? == 22 and runner.traces[1].?.started.? < runner.traces[0].?.released.?);
+        try std.testing.expectEqual(initial.cursor + idle + @as(usize, if (vb) 26 else 0), f.cursor.cursor);
+        var word = initial.bios_state.?;
+        for (initial.cursor..f.cursor.cursor) |_| {
+            _ = feedbackOracleDraw(&word);
+        }
+        try std.testing.expectEqual(word, f.cursor.bios_state.?);
+        try std.testing.expectEqual(@as(u32, if (vb) 0x72acd193 else 0x45932103), word);
+        try std.testing.expectEqual(hp, [2]u16{ q.people[0].hp, q.people[1].hp });
+        try std.testing.expectEqual([3]usize{ if (vb) 12 else 0, 0, if (vb) 1 else 0 }, banks.births);
+        const end_draw = f.cursor;
+        try std.testing.expectError(error.StaleS2ResidentFrame, runner.advance(runner.ordinal + 1));
+        try std.testing.expectEqualDeep(end_draw, f.cursor);
+        std.debug.print("resident {s} native list contact masks {x}/{x}, held before disposal at {d}; idle draws {any}; actual camera requests {d}; native stream {d}:{x}; working HP {any}, before disposal or field.\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", q.contact_nodes, q.released_contacts, runner.ordinal, runner.idle_draws[0..n], runner.shots, f.cursor.cursor, word, hp });
+    }
+}
+
+// Independent readback of the newly exported inputs against the two original
+// physical area banks. A legal numeric seed cannot authenticate a track or
+// transform, and equal-looking backdrops need not be the same source row.
+fn verifyResidentMaterial(a: A, files: std.Io.Dir, vb: bool, q: *const acts.Actions) !void {
+    const raw = try files.readFileAlloc(io, if (vb) "areas/VB17.BIN" else "areas/VC02.BIN", a, .limited(1024 * 1024));
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(raw, &digest, .{});
+    try std.testing.expectEqualStrings(if (vb) "806a0dafbb8c13bbdac71344e4c1b54d9f10b93ccee918e50760764ffbf2e511" else "dd6f151032d193ddec926b0ce9871c676b2513a0fba71823309b198971e058c2", &std.fmt.bytesToHex(digest, .lower));
+    const ptr = struct {
+        fn at(d: []const u8, off: usize) u32 {
+            return std.mem.readInt(u32, d[off..][0..4], .little) - 0x8010dc50;
+        }
+    }.at;
+    const bg = ptr(raw, q.b.encounter.source_offset);
+    const cam = ptr(raw, ptr(raw, bg + 20) + 12);
+    const g = q.b.area.ground(q.b.encounter.*).?;
+    const shot = g.default_shot.?;
+    try std.testing.expect(bg == g.source and ptr(raw, cam + 36) == shot.table and ptr(raw, shot.table) == shot.entry and ptr(raw, shot.entry + 4) == shot.transform and std.mem.readInt(u32, raw[shot.entry..][0..4], .little) == shot.flags);
+    for (shot.channels, 0..) |n, i| try std.testing.expectEqual(n, std.mem.readInt(i16, raw[shot.transform + 2 * i ..][0..2], .little));
+    for (q.enemies[0..q.m]) |foe| {
+        const v = try q.b.encounter.at(foe.ref.ordinal);
+        const e = q.b.area.enemies[v.slots[foe.ref.physical].?.profile];
+        const b = e.programs.?.binding.?;
+        const pair = e.programs.?.idle.?;
+        try std.testing.expect(e.source_offset == foe.ref.profile and ptr(raw, e.source_offset + 0xb8) == b.table and ptr(raw, e.source_offset + 0xbc) == b.sprite);
+        try std.testing.expect(pair.selector == raw[e.source_offset + 167] and pair.rate == raw[e.source_offset + 168] and pair.selector == 0x8a and pair.rate == 10);
+        for ([_]forms.feedback.IdleProgram{ pair.normal, pair.alternate.? }) |p| {
+            const pc = ptr(raw, b.table + 4 * @as(usize, p.id));
+            const cmd = if (p.id == 0) @as([]const u16, &.{ 12, 0, 3, 30, 13, 0 }) else @as([]const u16, &.{ 12, 2, 13, 0 });
+            try std.testing.expect(pc == p.source and p.count == if (p.id == 0) @as(?u16, 30) else null);
+            for (cmd, 0..) |op, i| try std.testing.expectEqual(op, std.mem.readInt(u16, raw[pc + 2 * i ..][0..2], .little));
+            const row = ptr(raw, b.sprite + 28) + 8 * @as(usize, p.clip.id);
+            const frames = ptr(raw, row + 4);
+            try std.testing.expect(row == p.row and raw[row] == p.clip.frames.len and raw[row + 2] == 0 and !p.clip.loops);
+            try std.testing.expectEqualSlices(u8, raw[frames..][0 .. 4 * p.clip.frames.len], std.mem.sliceAsBytes(p.clip.frames));
+        }
+    }
+}

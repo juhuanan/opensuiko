@@ -87,7 +87,39 @@ pub fn validateBank(tracks: []const Track, container_size: usize) !void {
 // One normalized set per physical enemy record. The legacy opening packet
 // may omit binding/clip; a general catalog profile never accepts that as a
 // source identity. No formation selection or callback permission is implied.
+pub const IdleProgram = struct {
+    id: u8,
+    source: u32,
+    row: u32,
+    count: ?u16,
+    clip: Sequence,
+
+    pub fn validate(p: IdleProgram, extent: u32) !void {
+        try p.clip.validate();
+        if (p.source == 0 or p.source & 1 != 0 or @as(u64, p.source) + @as(u32, if (p.count != null) 12 else 8) > extent or
+            p.row == 0 or p.row & 3 != 0 or @as(u64, p.row) + 8 > extent or p.clip.loops or p.count == 0 or (p.count orelse 0) > 32767) return error.InvalidS2ResidentIdle;
+    }
+};
+pub const EnemyIdle = struct {
+    selector: u8,
+    rate: u8,
+    normal: IdleProgram,
+    alternate: ?IdleProgram,
+    pub fn validate(e: EnemyIdle, programs: EnemyPrograms) !void {
+        const b = programs.binding orelse return error.StaleS2ActorPrograms;
+        try e.normal.validate(programs.extent);
+        if (e.normal.source >= b.table and e.normal.source < @as(u64, b.table) + 4 * @as(u64, b.count)) return error.InvalidS2ResidentIdle;
+        if (e.normal.id != 0 or e.rate > 100 or (e.selector != 0 and e.selector & 0xf0 != 0x80) or
+            (e.alternate != null) != (e.selector != 0)) return error.InvalidS2ResidentIdle;
+        if (e.alternate) |alt| {
+            try alt.validate(programs.extent);
+            if (alt.id != e.selector & 15 or alt.id >= b.count or (alt.source >= b.table and alt.source < @as(u64, b.table) + 4 * @as(u64, b.count))) return error.InvalidS2ResidentIdle;
+            for (EnemyPrograms.slots, b.entries) |id, off| if (alt.id == id and off != alt.source) return error.StaleS2ActorPrograms;
+        }
+    }
+};
 pub const EnemyPrograms = struct {
+    idle: ?EnemyIdle = null,
     record: u32,
     lift: ?u8 = null, // C7E34: enemy record+A4 becomes visual row +5
 
@@ -105,6 +137,7 @@ pub const EnemyPrograms = struct {
     pub fn validate(e: EnemyPrograms) !void {
         if (e.record == 0 or e.record >= e.extent) return error.StaleS2ActorPrograms;
         try validateBank(e.acts, e.extent);
+        if (e.idle) |idle| try idle.validate(e);
         if (e.recipient_program) |p| try p.validate(e.extent);
         if (e.knockout) |p| try p.validate(e.extent);
         if (e.binding) |b| {

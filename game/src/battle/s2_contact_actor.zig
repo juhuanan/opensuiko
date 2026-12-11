@@ -148,6 +148,11 @@ pub const Contact = struct {
     anchor: ?*const Contact = null,
     v: *ko.View = undefined,
     rt: *actors.Runtime = undefined,
+    driver: ?*const anyopaque = null,
+    // Only a scheduler-bound idle may be interrupted by BF6C0/BF590.
+    peer_idle: ?[*]const vm.Instruction = null,
+    issuer_detached: bool = false,
+    target_detached: bool = false,
     body: [*]actors.Actor = undefined,
     rows: [*]ko.Row = undefined,
     ticket: forms.actions.Ticket = undefined,
@@ -196,16 +201,16 @@ pub const Contact = struct {
         }
     }
     fn check(p: *Contact) !void {
-        if (p.anchor != p or p.v.list != p.ticket.owner or p.v.list.generation != p.ticket.generation or (p.tail == null and !std.meta.eql(p.v.selected, p.ticket)) or p.v.runtime != p.rt or p.v.rows.ptr != p.rows or p.rt.actors.ptr != p.body or p.v.particles != p.cells or p.pool.cells != p.cells) return error.StaleS2ContactHost;
+        if (p.anchor != p or p.v.list != p.ticket.owner or p.v.list.generation != p.ticket.generation or (p.driver != p.v.list.playback_owner or (p.driver == null and p.tail == null and !std.meta.eql(p.v.selected, p.ticket))) or p.v.runtime != p.rt or p.v.rows.ptr != p.rows or p.rt.actors.ptr != p.body or p.v.particles != p.cells or p.pool.cells != p.cells) return error.StaleS2ContactHost;
         try rowCheck(p.v.list, p.v);
         const a = p.actor();
-        if (a.machine == null or a.machine.?.instructions.ptr != &p.code or a.owner != p.resource.record.target or p.v.rows[p.resource.record.issuer].program_id != @as(u8, if (p.tail != null and p.tail.?.return_at != null) 99 else 1)) return error.StaleS2ContactHost;
+        if (!p.issuer_detached and (a.machine == null or a.machine.?.instructions.ptr != &p.code or a.owner != p.resource.record.target or p.v.rows[p.resource.record.issuer].program_id != @as(u8, if (p.tail != null and p.tail.?.return_at != null) 99 else 1))) return error.StaleS2ContactHost;
         if (p.effects) |x| {
             const bank = if (p.v.list.b.child_bank) |*b| b else return error.StaleS2EffectOwner;
             const rules = if (bank.resident) |*resident| resident else return error.StaleS2EffectOwner;
             if (p.v.effect_banks != x.bank or !x.bank.live(p.v.list) or p.v.resident_fx != x.rules or rules != x.rules or p.v.registered_children != bank or !x.rng.valid() or x.rng.bios_state == null or p.v.list.random_owner != @as(*const anyopaque, @ptrCast(x.rng))) return error.StaleS2EffectOwner;
         }
-        if (p.tail) |t| {
+        if (p.tail) |t| if (!p.target_detached) {
             if ((p.v.rows[p.resource.record.issuer].flags & 3) != 3 or (p.v.rows[p.resource.record.target].flags & 3) != 3) return error.StaleS2ContactHost;
             const a2 = p.recipient();
             const idle = t.target_halt != null;
@@ -213,18 +218,22 @@ pub const Contact = struct {
             if (a2.machine == null or a2.machine.?.instructions.ptr != owned or p.v.rows[p.resource.record.target].program_id != @as(u8, if (idle) 0 else if (p.resource.reaction == .hit) 99 else 3) or
                 a2.owner != @as(u16, if (idle) p.resource.record.target else p.resource.record.issuer)) return error.StaleS2ContactHost;
             _ = try p.v.currentIssuer();
-        }
+        };
         try p.pool.check();
     }
     /// The caller owns BC440/BC528 selection. Do not present a provisional
     /// contact from a held/incomplete numerical list. An old package without
     /// the native surface is still loadable but cannot admit this movement.
     pub fn begin(p: *Contact, v: *ko.View, pool: *FixedPool) !bool {
+        return p.beginOwned(v, pool, null, null, null);
+    }
+    pub fn beginOwned(p: *Contact, v: *ko.View, pool: *FixedPool, owner: ?*const anyopaque, issuer_idle: ?[*]const vm.Instruction, target_idle: ?[*]const vm.Instruction) !bool {
         const q = v.list;
         const t = v.selected;
         if (p.anchor != null or t.owner != q or t.index >= 30 or q.contact_nodes & (@as(u30, 1) << @intCast(t.index)) != 0) return error.StaleS2ContactHost;
         const m = try q.incomingPrograms(t);
-        if (t.index != 0) return error.UnboundS2EarlierPlayback; // no earlier record released by this prefix
+        if (q.playback_owner != owner or (owner == null and (issuer_idle != null or target_idle != null))) return error.StaleS2PlaybackCoordinator;
+        if (t.index != 0 and owner == null) return error.UnboundS2EarlierPlayback; // no earlier record released by this prefix
         if (q.phase != .list_exhausted and q.phase != .no_living_enemies) return error.S2ActionListHeld;
         try rowCheck(q, v);
         try pool.check();
@@ -234,7 +243,7 @@ pub const Contact = struct {
         const a = &v.runtime.actors[i];
         const target = &v.runtime.actors[j];
         if ((v.rows[i].flags & 1) == 0 or a.highlights != 0 or target.highlights != 0) return false;
-        if (a.movement != null or (a.machine != null and !a.machine.?.halted) or (target.machine != null and !target.machine.?.halted)) return error.UnboundS2PriorActorProgram;
+        if (a.movement != null or (a.machine != null and !a.machine.?.halted and a.machine.?.instructions.ptr != issuer_idle) or (target.machine != null and !target.machine.?.halted and target.machine.?.instructions.ptr != target_idle)) return error.UnboundS2PriorActorProgram;
         const e = q.b.area.enemies[(try q.b.encounter.at(m.enemy.ordinal)).slots[m.enemy.physical].?.profile].programs.?;
         const lift = e.lift orelse return error.UnboundS2Ground;
         const g = q.b.area.ground(q.b.encounter.*);
@@ -315,7 +324,7 @@ pub const Contact = struct {
             for (tr.steps, 0..) |st, k| rec_code[k] = instruction(st.cue);
             rec_len = tr.steps.len;
         }
-        p.* = .{ .anchor = p, .v = v, .rt = v.runtime, .body = v.runtime.actors.ptr, .rows = v.rows.ptr, .ticket = t, .resource = m, .pool = pool, .cells = pool.cells, .ground = g, .lift = lift, .phase = .callback };
+        p.* = .{ .driver = owner, .peer_idle = target_idle, .anchor = p, .v = v, .rt = v.runtime, .body = v.runtime.actors.ptr, .rows = v.rows.ptr, .ticket = t, .resource = m, .pool = pool, .cells = pool.cells, .ground = g, .lift = lift, .phase = .callback };
         @memcpy(p.recipient_code[0..rec_len], rec_code[0..rec_len]);
         p.recipient_len = rec_len;
         p.boundary = boundary;
@@ -395,7 +404,8 @@ pub const Contact = struct {
         if (p.issued_signals & 4 == 0) return error.UnownedS2ContactSignal;
         if (p.v.rows[r.issuer].status & 0x800000 != 0) return error.UnboundS2KnockedOutIssuer;
         const camera = p.v.camera orelse return error.UnboundS2ReturnCamera;
-        if (camera.flags & 0x40000 != 0 and camera.issuer == r.issuer) return error.UnboundS2ReturnCamera;
+        const reset_camera = camera.flags & 0x40000 != 0 and camera.issuer == r.issuer;
+        if (reset_camera and (p.driver == null or p.v.return_camera == null or p.driver != p.v.return_camera.?.owner)) return error.UnboundS2ReturnCamera;
         errdefer p.phase = .held;
         // BF31C..354 dispatches the issuer's physical directory[5] directly,
         // keeping the prior peer; the raw current-program ID is therefore 99.
@@ -408,6 +418,7 @@ pub const Contact = struct {
         row.program_id = 99;
         a.machine = vm.Machine.init(.{ .id = "s2.ordinary.return", .instructions = p.code[0..t.back.steps.len] }, r.issuer);
         try a.machine.?.dispatch(p.host());
+        if (reset_camera) try p.v.return_camera.?.apply(p.v.return_camera.?.owner, r.issuer);
     }
     /// The hit receiver is already stopped at the original opcode, not a
     /// second command which a caller may append or execute out of order.
@@ -511,7 +522,7 @@ pub const Contact = struct {
         if (p.phase != .child_boundary or p.effects != null or p.tail != null or p.resource.reaction != .hit) return error.S2ContactNotContinuable;
         const q = p.v.list;
         const m = try q.incomingPrograms(p.ticket);
-        if (m.active != p.resource.active or m.reaction != .hit or m.reaction.hit != p.resource.reaction.hit or !std.meta.eql(p.v.selected, p.ticket)) return error.StaleS2ContactHost;
+        if (m.active != p.resource.active or m.reaction != .hit or m.reaction.hit != p.resource.reaction.hit or (p.driver == null and !std.meta.eql(p.v.selected, p.ticket))) return error.StaleS2ContactHost;
         if (q.random_owner != @as(*const anyopaque, @ptrCast(rng)) or rng.cursor != p.burst.?.after or rng.bios_state == null or rng.bios_state != p.burst_word or !rng.valid() or p.pool.passes != p.burst_fixed_pass) return error.StaleS2ChildDraws;
         const child_bank = if (q.b.child_bank) |*bank| bank else return error.UnboundS2ChildBank;
         if (p.v.registered_children != child_bank) return error.UnboundS2ChildBank;
@@ -627,7 +638,9 @@ pub const Contact = struct {
         if (p.phase == .released) return error.StaleS2ContactHost;
         if (p.phase != .pair_done) return null;
         const t = p.tail.?;
-        if (p.actor().machine == null or !p.actor().machine.?.halted or p.actor().machine.?.pc != t.back.steps.len - 1 or p.actor().movement != null) return error.StaleS2ContactHost;
+        if (p.driver != null) {
+            if (!p.issuer_detached or !p.target_detached) return error.StaleS2ContactHost;
+        } else if (p.actor().machine == null or !p.actor().machine.?.halted or p.actor().machine.?.pc != t.back.steps.len - 1 or p.actor().movement != null) return error.StaleS2ContactHost;
         const mask = @as(u30, 1) << @intCast(p.ticket.index);
         if (p.v.list.released_contacts & mask != 0) return error.StaleS2ContactHost;
         p.v.list.released_contacts |= mask;
@@ -753,7 +766,7 @@ pub const Contact = struct {
     /// advances separately, after the result callback, not at the top here.
     pub fn actorPass(p: *Contact) !void {
         try p.check();
-        if (p.phase != .actor) return error.S2ActorCallbackOrder;
+        if (p.driver != null or p.phase != .actor) return error.S2ActorCallbackOrder;
         // A missing later surface sample is not another tick: never re-run
         // a partially performed actor instruction or position update.
         if (p.tail != null) {
@@ -789,15 +802,7 @@ pub const Contact = struct {
         }
         // CFDA0 writes actor.drawable+18 before BE434 can replace its pose.
         // No camera/known drawable prior means the later op32 must hold.
-        if ((p.tail == null and p.boundary == .recipient_child) or (p.effects != null and p.recipient().machine.?.resuming_command)) {
-            p.depth = null;
-            // C573C..5798: a later P8 install also sets bit 2. It cannot
-            // retroactively manufacture a depth for a prior ineligible row.
-            const target_row = p.v.rows[p.resource.record.target];
-            if (p.v.party_updates == true and target_row.flags & 2 != 0) if (p.v.child_camera) |cam| if (target_row.depth_inputs) |input| {
-                p.depth = try attachment.Sample.capture(cam, p.recipient().position_q12, input, p.callback + 1);
-            };
-        }
+        try p.captureDepth();
         p.callback += 1;
         if (p.tail) |*t| {
             if (p.actor().machine.?.halted) {
@@ -815,6 +820,75 @@ pub const Contact = struct {
         }
         p.phase = .callback;
     }
+    fn captureDepth(p: *Contact) !void {
+        if (!p.target_detached and ((p.tail == null and p.boundary == .recipient_child) or (p.effects != null and p.recipient().machine.?.resuming_command))) {
+            p.depth = null;
+            // C573C..5798: a later P8 install also sets bit 2. It cannot
+            // retroactively manufacture a depth for a prior ineligible row.
+            const target_row = p.v.rows[p.resource.record.target];
+            if (p.v.party_updates == true and target_row.flags & 2 != 0) if (p.v.child_camera) |cam| if (target_row.depth_inputs) |input| {
+                p.depth = try attachment.Sample.capture(cam, p.recipient().position_q12, input, p.callback + 1);
+            };
+        }
+    }
+    // The shared list driver calls these per compact row, never once per
+    // pair: a later action can run while an earlier issuer is still in P5.
+    pub fn updateResidentActor(p: *Contact, id: u8) !void {
+        try p.check();
+        if (p.driver == null or p.phase != .actor) return error.S2ActorCallbackOrder;
+        const issuer = id == p.resource.record.issuer;
+        if (issuer and p.issuer_detached or !issuer and (id != p.resource.record.target or p.tail == null or p.target_detached)) return error.StaleS2ContactHost;
+        if (!p.issuer_detached and (p.actor().signals ^ p.issued_signals) & 6 != 0) return error.UnownedS2ContactSignal;
+        try p.advanceActor(if (issuer) p.actor() else p.recipient(), if (issuer) p.lift else 0);
+    }
+    pub fn residentReadyIdle(p: *Contact, id: u8) !bool {
+        if (p.driver == null or p.phase != .actor) return error.S2ActorCallbackOrder;
+        const issuer = id == p.resource.record.issuer;
+        if (!issuer and id != p.resource.record.target) return error.StaleS2ContactHost;
+        const a = if (issuer) p.actor() else p.recipient();
+        if (a.machine == null or !a.machine.?.halted) return false;
+        if (issuer and (p.tail == null or p.tail.?.return_at == null)) return false; // P1 halt1 waits for +116.
+        const t = &p.tail.?;
+        if (a.movement != null or a.machine.?.pc + 1 != a.machine.?.instructions.len or
+            (if (issuer) !t.cleared_enemy or p.issuer_detached else !t.cleared_party or p.target_detached) or
+            p.v.rows[id].status & ~@as(u32, 0x08000000) != 0) return error.UnboundS2RecipientIdle;
+        if (issuer) {
+            p.issuer_detached = true;
+            t.issuer_halt = p.callback + 1;
+        } else {
+            p.target_detached = true;
+            t.target_halt = p.callback + 1;
+        }
+        return true;
+    }
+    pub fn finishResidentActorPass(p: *Contact) !void {
+        try p.check();
+        if (p.driver == null or p.phase != .actor) return error.S2ActorCallbackOrder;
+        try p.captureDepth();
+        p.callback += 1;
+        p.phase = if (p.target_detached and p.issuer_detached) .pair_done else .callback;
+    }
+    // BBEF0 does not call the BBE08 per-actor +116 loop. A source-owned P5
+    // can nevertheless still be in BF728 when the native busy scan clears.
+    pub fn residentOuterWait(p: *Contact) !void {
+        try p.check();
+        if (p.driver == null or p.phase != .callback or p.tail == null or p.tail.?.return_at == null) return error.UnboundS2PostListCallback;
+        p.phase = .graphics;
+    }
+    pub fn tickResidentSprite(p: *Contact, id: u8) !void {
+        if (p.driver == null or p.phase != .graphics) return error.S2ActorCallbackOrder;
+        const issuer = id == p.resource.record.issuer;
+        if (issuer and p.issuer_detached or !issuer and (id != p.resource.record.target or p.target_detached)) return error.StaleS2ContactHost;
+        const cur = if (issuer) &p.clip else &p.recipient_clip;
+        if (cur.*) |*c| {
+            c.tick();
+            publish(if (issuer) p.actor() else p.recipient(), c.*);
+        }
+    }
+    pub fn finishResidentGraphics(p: *Contact) !void {
+        if (p.driver == null or p.phase != .graphics) return error.S2ActorCallbackOrder;
+        p.phase = .actor;
+    }
     fn advanceActor(p: *Contact, a: *actors.Actor, lift: u8) !void {
         const use_floor = p.v.list.flags & 0x02000000 == 0;
         if (use_floor) {
@@ -830,7 +904,7 @@ pub const Contact = struct {
     }
     pub fn graphicsTail(p: *Contact) !void {
         try p.check();
-        if (p.phase != .graphics) return error.S2ActorCallbackOrder;
+        if (p.driver != null or p.phase != .graphics) return error.S2ActorCallbackOrder;
         if (p.effects) |x| {
             if (p.v.effect_updates != true) return error.UnboundS2ResidentEffects;
             try x.bank.preflightGraphics(x.rng);
@@ -873,7 +947,7 @@ pub const Contact = struct {
         const r = m.record;
         const body = p.recipient();
         const displayed = &p.v.rows[r.target];
-        if (body.movement != null or (body.machine != null and !body.machine.?.halted)) return error.UnboundS2PriorActorProgram;
+        if (body.movement != null or (body.machine != null and !body.machine.?.halted and body.machine.?.instructions.ptr != p.peer_idle)) return error.UnboundS2PriorActorProgram;
         errdefer p.phase = .held;
         const src: u32 = if (m.reaction == .hit) m.reaction.hit.program else m.reaction.miss.source;
         if (m.reaction == .hit) {

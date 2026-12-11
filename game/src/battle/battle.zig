@@ -7,6 +7,7 @@ const camera = @import("battle_camera");
 const unite_systems = battle_systems.unite;
 const combat_effects = @import("combat_systems").effects;
 
+pub const s2_resident_list = @import("s2_resident_list.zig");
 pub const s2_contact = @import("s2_contact_actor.zig");
 pub const s2_ko_playback = @import("s2_knockout_playback.zig");
 pub const actor_host = @import("battle_actor_host.zig");

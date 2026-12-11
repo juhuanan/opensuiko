@@ -35,7 +35,10 @@ pub const View = struct {
     resident_fx: ?*const forms.feedback.child.Resident = null, // actual resident common sprite owner, separately from BF+3508
     effect_banks: ?*@import("s2_recipient_primitives.zig").Bank = null,
     effect_updates: ?bool = null, // enabled C54B8 / number tail, not presumed from actor progress
+    enemy_updates: ?bool = null, // +8613
     party_updates: ?bool = null, // +8612 admits C9CA8 for eligible party rows
+
+    return_camera: ?struct { owner: *anyopaque, apply: *const fn (*anyopaque, u8) anyerror!void } = null,
 
     // The selected list ticket is the native current issuer (+802). It may
     // already have moved on when an earlier actor reaches its program 36.

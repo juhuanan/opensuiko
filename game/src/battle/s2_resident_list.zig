@@ -1,0 +1,493 @@
+//! One resident BBE08 owner for a finished numerical list. Shares the actor
+//! VM, effect banks, camera and native Draws with each contact. This is NOT
+//! a finished battle, list disposal, reward/defeat, or a caller for the field transition.
+const std = @import("std");
+const form = @import("s2_ordinary_formations");
+const f = form.feedback;
+const actions = form.actions;
+const c = @import("s2_contact_actor.zig");
+const ko = @import("s2_knockout_playback.zig");
+const vm = @import("battle_actor_program.zig");
+const host = @import("battle_actor_host.zig");
+const Draws = @import("battle_rules").Draws;
+const Cam = c.attachment.camera;
+const ko_bit: u32 = 0x800000;
+const same = std.meta.eql;
+
+/// An observed current program, not a default at the end of every numeric
+/// round. Each ordinal is an already elapsed update within THIS dispatch;
+/// imports which would cross a restart (and its possible draw) are rejected.
+pub const Prior = struct { program: u8, elapsed: u16 };
+// A runtime view of a verified actor-local cycle. Active PLAY and area
+// programs need different source lookups, but the actor VM is the same.
+const Cycle = struct {
+    id: u8,
+    source: u32,
+    count: ?u16,
+    clip: f.Sequence,
+    fn fromArea(p: f.IdleProgram) Cycle {
+        return .{ .id = p.id, .source = p.source, .count = p.count, .clip = p.clip };
+    }
+};
+const Idle = struct {
+    normal: Cycle,
+    alternate: ?Cycle,
+    selector: u8,
+    rate: u8,
+    code: [4]vm.Instruction = undefined,
+    cursor: f.Cursor = undefined,
+    active: ?u8 = null, // zero-based issued node, NOT local enemy number
+    fn plan(x: *const Idle, id: u8) !Cycle {
+        if (id == 0) return x.normal;
+        if (x.alternate) |p| if (p.id == id) return p;
+        return error.UnboundS2ResidentIdle;
+    }
+    fn prepare(x: *Idle, p: Cycle) !void {
+        x.cursor = try .start(p.clip);
+        x.code[0] = .{ .command = .{ .animation = p.clip.id } };
+        if (p.count) |v| {
+            x.code[1] = .{ .delay = v };
+            x.code[2] = .{ .wait = .animation_done };
+            x.code[3] = .halt;
+        } else {
+            x.code[1] = .{ .wait = .animation_done };
+            x.code[2] = .halt;
+        }
+    }
+    fn present(x: *Idle, a: *host.Actor) void {
+        a.animation = x.cursor.sequence.id;
+        a.frame = x.cursor.index;
+        a.frame_remaining = x.cursor.remaining;
+        a.animating = x.cursor.playing;
+    }
+    fn start(x: *Idle, id: u8, p: Cycle, a: *host.Actor, r: *ko.Row) !void {
+        try x.prepare(p);
+        a.signals &= 0xfff;
+        a.owner = id;
+        r.program_id = p.id;
+        r.flags |= 2;
+        r.target_q12 = a.position_q12;
+        a.machine = vm.Machine.init(.{ .id = "s2.resident.idle", .instructions = x.code[0..@as(usize, if (p.count != null) 4 else 3)] }, id);
+        try a.machine.?.dispatch(x.callbacks());
+        x.present(a);
+    }
+    fn callbacks(x: *Idle) vm.Host {
+        return .{ .context = x, .command = command, .ready = ready };
+    }
+    fn command(ctx: *anyopaque, _: u16, op: vm.Command, resuming: bool) anyerror!bool {
+        const x: *Idle = @ptrCast(@alignCast(ctx));
+        if (resuming or op != .animation or x.cursor.sequence.id != op.animation) return error.UnboundS2ResidentIdle;
+        return true;
+    }
+    fn ready(ctx: *anyopaque, _: u16, op: vm.Condition) anyerror!bool {
+        const x: *Idle = @ptrCast(@alignCast(ctx));
+        if (op != .animation_done) return error.UnboundS2ResidentIdle;
+        return !x.cursor.playing;
+    }
+    fn verify(x: *Idle, id: u8, a: *const host.Actor, r: ko.Row) !void {
+        const m = a.machine orelse return error.StaleS2ResidentList;
+        if (r.flags & 3 != 3 or r.program_id == null or a.owner != id or m.actor != id or m.instructions.ptr != &x.code or
+            a.animation != x.cursor.sequence.id or a.frame != x.cursor.index or a.frame_remaining != x.cursor.remaining or a.animating != x.cursor.playing) return error.StaleS2ResidentList;
+        _ = try x.plan(r.program_id.?);
+    }
+};
+
+pub const RecordTrace = struct {
+    origin: actions.Ticket,
+    popped: u32,
+    started: ?u32 = null,
+    pose: ?u32 = null,
+    returned: ?u32 = null,
+    recipient_done: ?u32 = null,
+    issuer_done: ?u32 = null,
+    released: ?u32 = null,
+};
+pub const Stage = enum { scan, pop, dispatch, clear, outer_wait, before_disposal, held };
+const Controller = @This();
+anchor: ?*const Controller = null,
+view: *ko.View = undefined,
+source: *actions.Actions = undefined,
+generation: u64 = 0,
+body: [*]host.Actor = undefined,
+rows: [*]ko.Row = undefined,
+runtime: *host.Runtime = undefined,
+pool: *c.FixedPool = undefined,
+effects: *c.primitives.Bank = undefined,
+cam: *Cam.ActorController = undefined,
+draws: *Draws = undefined,
+expected_word: u32 = 0,
+expected_draw: usize = 0,
+ordinal: u32 = 0,
+stage: Stage = .scan,
+delay: i16 = 20,
+count: u8 = 0,
+n: u8 = 0,
+m: u8 = 0,
+next: u8 = 0,
+current: ?u8 = null,
+mixed: bool = false,
+idle: [12]Idle = undefined,
+contacts: [30]c.Contact = @splat(.{}),
+traces: [30]?RecordTrace = @splat(null),
+idle_draws: [12]usize = @splat(0),
+actor_restarts: [12]usize = @splat(0),
+shots: u32 = 0,
+drained_at: ?u32 = null,
+hold: ?anyerror = null,
+
+fn bindIdle(q: *const actions.Actions, id: u8) !Idle {
+    if (id < q.n) {
+        const cid = q.people[id].cid;
+        for (q.b.active_programs) |p| if (p.cid == cid) {
+            try p.validate();
+            const src = p.neutral_idle orelse return error.UnboundS2ResidentIdle;
+            const tr = p.evade orelse return error.UnboundS2ResidentIdle;
+            const clip = tr.find(0) orelse return error.UnboundS2ResidentIdle;
+            if (clip.loops) return error.UnboundS2ResidentIdle;
+            return .{ .normal = .{ .id = 0, .source = src, .count = null, .clip = clip }, .alternate = null, .selector = 0, .rate = 0 };
+        };
+        return error.UnboundS2ResidentIdle;
+    }
+    const ref = q.enemies[id - q.n].ref;
+    if (!same(ref, try q.b.actorAt(ref.ordinal, ref.physical))) return error.StaleS2ResidentList;
+    const v = try q.b.encounter.at(ref.ordinal);
+    const profile = q.b.area.enemies[v.slots[ref.physical].?.profile];
+    const p = profile.programs orelse return error.UnboundS2ResidentIdle;
+    try p.checkOwner(ref.region, ref.area, ref.profile, profile.graphics_offset);
+    const idle = p.idle orelse return error.UnboundS2ResidentIdle;
+    return .{ .normal = .fromArea(idle.normal), .alternate = if (idle.alternate) |alt| .fromArea(alt) else null, .selector = idle.selector, .rate = idle.rate };
+}
+
+/// The current offscreen camera must already be at this formation's original
+/// default shot. Reissuing a settled shot really invokes it with 30 updates;
+/// no moving start or unproved tween/flags is approximated by a fixed view.
+fn shotBlock(v: *ko.View, cam: *Cam.ActorController) !Cam.Block {
+    const g = v.list.b.area.ground(v.list.b.encounter.*) orelse return error.UnboundS2Ground;
+    const shot = g.default_shot orelse return error.UnboundS2DefaultShot;
+    try shot.validate();
+    const now = cam.sample();
+    if (shot.flags != 4 or !same(cam.current, cam.target) or !std.meta.eql(cam.velocity, @as(@TypeOf(cam.velocity), @splat(@splat(0))))) return error.UnboundS2MovingCommandCamera;
+    for (0..3) |i| if (now.angles[i] != shot.channels[i] or now.scale[i] != shot.channels[3 + i] or now.focus[i] != shot.channels[6 + i]) return error.UnboundS2MovingCommandCamera;
+    return now;
+}
+fn requestShot(q: *Controller) !void {
+    const block = try shotBlock(q.view, q.cam);
+    try q.cam.requestBlock(block, 30);
+    // D40E4 ORs the data's flags, then D4038 clears 0x80000.
+    q.view.camera.?.flags = (q.view.camera.?.flags | 4) & ~@as(u32, 0x80000);
+    q.shots += 1;
+}
+fn returnShot(ctx: *anyopaque, issuer: u8) anyerror!void {
+    const q: *Controller = @ptrCast(@alignCast(ctx));
+    if (q.anchor != q or q.source.playback_owner != @as(*const anyopaque, @ptrCast(q)) or q.view.camera.?.issuer != issuer or q.view.camera.?.flags & 0x40000 == 0) return error.StaleS2ResidentList;
+    try q.requestShot();
+    q.view.camera.?.flags |= 0x80000;
+}
+
+/// FST FB7C–FC40 selects the playback front & initial signed countdown 20.
+/// The caller must explicitly provide every compact's current neutral
+/// dispatch and checked backing. This does not start an encounter or a round.
+pub fn bind(q: *Controller, v: *ko.View, pool: *c.FixedPool, rng: *Draws, cam: *Cam.ActorController, prior: []const Prior, at: u32) !void {
+    const list = v.list;
+    if (q.anchor != null or list.anchor != list or list.playback_owner != null or list.count == 0 or list.count > 30 or list.contact_nodes != 0 or list.observed_nodes != 0 or list.released_contacts != 0 or
+        list.random_owner != @as(*const anyopaque, @ptrCast(rng)) or !rng.valid() or rng.bios_state == null or list.base.word != rng.bios_state.? or list.base.count != rng.cursor or
+        (list.phase != .list_exhausted and list.phase != .no_living_enemies)) return error.StaleS2ResidentList;
+    // FST 49290 preclassifies the WHOLE list before playback. Only these
+    // original ordinary enemy sources imply family 1 for every node with
+    // no prepass draw. Do not start earlier nodes using a stale cursor if
+    // a later party/forced node still owns an unmodeled prepass.
+    for (list.records(), 0..) |node, i| {
+        if (node != .contact or node.contact.issuer < list.n or node.contact.issuer >= @as(usize, list.n) + list.m or
+            node.contact.target >= list.n or node.contact.affected != node.contact.target or node.contact.kind == .counter) return error.UnboundS2ListPrepass;
+        if (node.contact.origin.index != i or node.contact.origin.owner != list or node.contact.origin.generation != list.generation) return error.StaleS2ResidentList;
+    }
+    if (!same(v.selected, origin(list.records()[0]))) return error.StaleS2ResidentList;
+    const len = @as(usize, list.n) + list.m;
+    if (len == 0 or len > 12 or v.rows.len != len or v.runtime.actors.len != len or prior.len != len or v.particles != pool.cells or
+        v.party_updates != true or v.enemy_updates != true or v.effect_updates != true or v.child_camera != cam or v.camera == null or v.return_camera != null or v.camera.?.flags != 0 or v.camera.?.issuer != -1 or
+        v.effect_banks == null or !v.effect_banks.?.live(list)) return error.UnboundS2ResidentList;
+    if (list.m == 0) return error.UnboundS2ResidentList;
+    const hooks = (try list.b.encounter.at(list.enemies[0].ref.ordinal)).setup.playback_hooks orelse return error.UnboundS2ResidentList;
+    if (hooks.entry != 0) return error.UnboundS2ResidentList;
+    _ = try shotBlock(v, cam);
+    var defs: [12]Idle = undefined;
+    for (prior, v.rows, v.runtime.actors, 0..) |start, row, actor, i| {
+        const id: u8 = @intCast(i);
+        if ((i < list.n and (row.identity != .party or row.identity.party != list.people[i].cid)) or
+            (i >= list.n and (row.identity != .enemy or !same(row.identity.enemy, list.enemies[i - list.n].ref))) or row.flags & ~@as(u16, 3) != 0 or row.flags & 1 == 0 or row.program_id != null or
+            row.status & ~@as(u32, 0x08000000) != 0 or actor.highlights != 0 or actor.movement != null or actor.machine != null) return error.UnboundS2ResidentPrior;
+        defs[i] = try bindIdle(list, id);
+        // Check any explicitly observed prior against the real script+clip.
+        const p = try defs[i].plan(start.program);
+        var sample = actor;
+        var rs = row;
+        try defs[i].start(id, p, &sample, &rs);
+        for (0..start.elapsed) |_| {
+            try sample.machine.?.update(defs[i].callbacks());
+            if (sample.machine.?.halted) return error.UnboundS2ResidentPrior;
+            defs[i].cursor.tick();
+        }
+    }
+    q.* = .{ .anchor = q, .view = v, .source = list, .generation = list.generation, .pool = pool, .runtime = v.runtime, .body = v.runtime.actors.ptr, .rows = v.rows.ptr, .effects = v.effect_banks.?, .draws = rng, .cam = cam, .expected_word = rng.bios_state.?, .expected_draw = rng.cursor, .ordinal = at, .count = list.count, .n = list.n, .m = list.m };
+    list.playback_owner = q;
+    v.return_camera = .{ .owner = q, .apply = returnShot };
+    v.may_advance_record = true;
+    for (prior, 0..) |start, i| {
+        q.idle[i] = defs[i];
+        const x = &q.idle[i];
+        const a = &v.runtime.actors[i];
+        try x.start(@intCast(i), try x.plan(start.program), a, &v.rows[i]);
+        for (0..start.elapsed) |_| {
+            try a.machine.?.update(x.callbacks());
+            x.cursor.tick();
+        }
+        x.present(a);
+    }
+}
+fn check(q: *Controller) !void {
+    const v = q.view;
+    if (q.anchor != q or v.list != q.source or q.source.anchor != q.source or q.source.playback_owner != @as(*const anyopaque, @ptrCast(q)) or q.source.generation != q.generation or q.source.count != q.count or
+        q.source.n != q.n or q.source.m != q.m or v.runtime != q.runtime or v.runtime.actors.ptr != q.body or v.rows.ptr != q.rows or v.rows.len != @as(usize, q.n) + q.m or v.runtime.actors.len != v.rows.len or
+        v.particles != q.pool.cells or v.effect_banks != q.effects or !q.effects.live(q.source) or v.child_camera != q.cam or v.camera == null or v.return_camera == null or v.return_camera.?.owner != @as(*anyopaque, @ptrCast(q)) or
+        v.list.random_owner != @as(*const anyopaque, @ptrCast(q.draws)) or q.draws.bios_state != q.expected_word or q.draws.cursor != q.expected_draw or !q.draws.valid()) return error.StaleS2ResidentList;
+    if (q.current) |i| if (!same(v.selected, q.traces[i].?.origin)) return error.StaleS2ResidentList;
+    if (v.party_updates != true or v.enemy_updates != true or v.effect_updates != true) return error.UnboundS2ResidentPass;
+    _ = try shotBlock(v, q.cam);
+}
+fn origin(node: actions.Node) actions.Ticket {
+    return switch (node) {
+        inline else => |r| r.origin,
+    };
+}
+fn nodeIssuer(node: actions.Node) u8 {
+    return switch (node) {
+        inline else => |r| r.issuer,
+    };
+}
+fn reselect(q: *Controller, id: u8, previous: u8) !void {
+    const v = q.view;
+    const x = &q.idle[id];
+    const row = &v.rows[id];
+    if (row.status & ~@as(u32, 0x08000000) != 0 or row.flags & 0x80 != 0) return error.UnboundS2ResidentStatus;
+    var pick: u8 = 0;
+    // C9F88: the draw precedes the same-program check. It is still owed on
+    // an alternate which cannot directly repeat.
+    if (x.selector != 0) {
+        const u = try q.draws.next();
+        q.idle_draws[id] += 1;
+        if ((@as(u32, u) * 101) >> 15 < x.rate and previous != x.selector & 15) pick = x.selector & 15;
+    }
+    try x.start(id, try x.plan(pick), &v.runtime.actors[id], row);
+    q.actor_restarts[id] += 1;
+    x.active = null;
+}
+fn gate(q: *Controller, frame: u32) !void {
+    const rows = q.view.rows;
+    const bodies = q.runtime.actors;
+    switch (q.stage) {
+        .outer_wait => {
+            // BBE5C installed BEF0 with a fresh 30. BF68 returns immediately
+            // while positive; only the 30th invocation enters node disposal.
+            // A surviving party AND enemy on this normal no-win list cannot
+            // arm BF18's winning preload, even if the input flag is set.
+            if (q.source.phase != .list_exhausted or q.delay <= 1) return error.UnboundS2ListDisposal;
+            if (for (q.source.enemies[0..q.m]) |e| {
+                if (e.hp != 0) break false;
+            } else true) return error.UnboundS2ListDisposal;
+            if (for (q.source.people[0..q.n]) |p| {
+                if (p.hp != 0) break false;
+            } else true) return error.UnboundS2ListDisposal;
+            q.delay -= 1;
+            if (q.delay == 1) q.stage = .before_disposal;
+        },
+        .scan => {
+            q.delay -%= 1;
+            if (q.delay > 0) return;
+            if (q.next == q.count) {
+                q.stage = .clear;
+                q.delay = 30;
+                return;
+            }
+            const who = nodeIssuer(q.source.records()[q.next]);
+            if (who >= rows.len) return error.StaleS2ResidentList;
+            if (bodies[who].highlights != 0) return; // BCDB0 uses the raw +4, including inactive rows
+            const last_party = if (q.current) |j| nodeIssuer(q.source.records()[j]) < q.n else true;
+            if ((who < q.n) != last_party) q.mixed = true;
+            q.stage = .pop;
+        },
+        .pop => {
+            const node = q.source.records()[q.next];
+            const who = nodeIssuer(node);
+            if (rows[who].flags & 1 != 0 and bodies[who].highlights != 0) {
+                q.stage = .scan;
+                return;
+            }
+            if (!q.view.may_advance_record and q.mixed) return;
+            const t = origin(node);
+            if (t.owner != q.source or t.index != q.next or t.generation != q.generation or q.traces[q.next] != null) return error.StaleS2ResidentList;
+            q.view.selected = t;
+            q.view.may_advance_record = false;
+            q.mixed = false;
+            q.current = q.next;
+            q.next += 1;
+            q.traces[t.index] = .{ .origin = t, .popped = frame };
+            q.stage = .dispatch;
+        },
+        .dispatch => {
+            const i = q.current.?;
+            const node = q.source.records()[i];
+            if (node != .contact) return error.UnboundS2ResidentNode;
+            const r = node.contact;
+            if (r.issuer >= bodies.len or r.target >= bodies.len or r.origin.index != i) return error.StaleS2ResidentList;
+            if (r.issuer < q.n or r.target >= q.n or r.affected != r.target or (r.kind != .miss and r.kind != .hit)) return error.UnboundS2ResidentNode;
+            if (bodies[r.target].highlights != 0 or (rows[r.issuer].flags & 1 != 0 and bodies[r.issuer].highlights != 0)) return;
+            if (q.idle[r.issuer].active != null or q.idle[r.target].active != null) return error.UnboundS2PriorActorProgram;
+            try q.idle[r.issuer].verify(r.issuer, &bodies[r.issuer], rows[r.issuer]);
+            try q.idle[r.target].verify(r.target, &bodies[r.target], rows[r.target]);
+            // Our plain source move is original byte +36 == 1. The all-enemy
+            // default hit/miss list uses FST camera family 1 -> shot zero, no
+            // D4C2C draw. Other command classes and prepasses remain unbound.
+            // BDE34 schedules the camera before the native P1 is installed.
+            // Do not consume the shot if a missing clip rejects this attempt.
+            const camera_before = q.cam.*;
+            const prior = q.view.camera.?;
+            const shots = q.shots;
+            if (prior.flags & 0x80000 == 0) try q.requestShot();
+            const accepted = q.contacts[i].beginOwned(q.view, q.pool, q, &q.idle[r.issuer].code, &q.idle[r.target].code) catch |err| {
+                q.cam.* = camera_before;
+                q.view.camera = prior;
+                q.shots = shots;
+                return err;
+            };
+            if (!accepted) {
+                q.cam.* = camera_before;
+                q.view.camera = prior;
+                q.shots = shots;
+                return;
+            }
+            q.traces[i].?.started = frame;
+            q.idle[r.issuer].active = i;
+            if (q.next == q.count) {
+                q.view.camera.?.flags |= 0x40000;
+                q.view.camera.?.issuer = r.issuer;
+            }
+            q.stage = .scan;
+            q.delay = 20;
+        },
+        .clear => {
+            q.delay -%= 1;
+            if (q.delay > 0) return;
+            for (rows, bodies, 0..) |row, a, i| {
+                if (row.flags & 1 != 0 and a.highlights != 0) return;
+                if (i >= q.n and row.status & ko_bit != 0) return error.UnboundS2KillAcknowledgment;
+            }
+            if (q.view.camera.?.flags & 0x80000 == 0) {
+                try q.requestShot();
+                q.view.camera.?.flags |= 0x80000;
+            }
+            q.drained_at = frame;
+            q.stage = .outer_wait; // BC80C returns 1: BBE5C arms a DIFFERENT native countdown.
+            q.delay = 30;
+        },
+        else => unreachable,
+    }
+}
+pub fn advance(q: *Controller, frame: u32) !void {
+    if (q.anchor != q) return error.StaleS2ResidentList;
+    try q.check();
+    if (q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1 or q.stage == .held or q.stage == .before_disposal) return error.StaleS2ResidentFrame;
+    q.perform(frame) catch |err| {
+        q.hold = err;
+        q.stage = .held;
+        q.expected_draw = q.draws.cursor;
+        q.expected_word = q.draws.bios_state.?;
+        return err;
+    };
+}
+fn perform(q: *Controller, frame: u32) !void {
+    const v = q.view;
+    // C5CC4 advances the same camera BEFORE it projects the compact rows.
+    q.cam.advance();
+    // Exact C56C8 ordering: all BF728s first; only then run the ascending
+    // C9CA8 party/enemy reselection. Never suppress a real idle draw just
+    // because another issuer has a live +116 callback.
+    for (v.rows, v.runtime.actors, 0..) |row, *a, k| {
+        const id: u8 = @intCast(k);
+        const x = &q.idle[k];
+        if (x.active) |idx| {
+            try q.contacts[idx].updateResidentActor(id);
+        } else {
+            try x.verify(id, a, row);
+            try a.machine.?.update(x.callbacks());
+        }
+    }
+    for (v.rows, v.runtime.actors, 0..) |*row, *a, k| {
+        const id: u8 = @intCast(k);
+        const x = &q.idle[k];
+        // Both native terminators zero eight scratch words (BF9F8/BFA40).
+        if (a.machine.?.halted) row.scratch = @splat(0);
+        if (x.active) |idx| {
+            const ct = &q.contacts[idx];
+            if (try ct.residentReadyIdle(id)) {
+                const trace = &q.traces[idx].?;
+                if (id == ct.resource.record.issuer) trace.issuer_done = frame else trace.recipient_done = frame;
+                try q.reselect(id, row.program_id.?);
+            }
+        } else if (a.machine.?.halted) try q.reselect(id, row.program_id.?);
+    }
+    for (q.contacts[0..q.count], 0..) |*ct, i| if (ct.anchor != null and ct.phase == .actor) {
+        try ct.finishResidentActorPass();
+        if (ct.phase == .pair_done) {
+            _ = try ct.takePairRelease();
+            q.traces[i].?.released = frame;
+        }
+    };
+    // BBE08 executes one dispatcher then actor+116 in compact order.
+    // Its distinct D45BC prefetch may be pending or completed. The ordinary
+    // SEC init sets +9000/+9008/+8992 and neither draws nor gates these
+    // records; this owner neither acknowledges a CD read nor starts SEC.
+    const in_outer_wait = q.stage == .outer_wait;
+    try q.gate(frame);
+    for (0..v.rows.len) |who| {
+        const id: u8 = @intCast(who);
+        for (q.contacts[0..q.count], 0..) |*ct, index| {
+            if (ct.anchor == null or ct.phase != .callback or ct.resource.record.issuer != id) continue;
+            if (in_outer_wait) {
+                try ct.residentOuterWait();
+                continue;
+            }
+            const r = ct.resource.record;
+            const trace = &q.traces[index].?;
+            if (try ct.callbackPass()) |_| {
+                if (q.idle[r.target].active != null or trace.pose != null) return error.StaleS2ResidentList;
+                q.idle[r.target].active = @intCast(index);
+                trace.pose = frame;
+                if (ct.resource.reaction == .miss) try ct.resumeMiss() else {
+                    if (ct.boundary != .recipient_child) return error.UnboundS2ResidentRecipient;
+                    _ = try ct.resumeChildren(q.draws);
+                    try ct.resumeHit(q.draws);
+                }
+            }
+            if (ct.tail != null and ct.tail.?.return_at != null and trace.returned == null) trace.returned = frame;
+        }
+    }
+    // All displayed sequences advance once. Pools are shared, including on
+    // frames with zero or several active pairs (never one tick per contact).
+    try q.effects.preflightGraphics(q.draws);
+    for (v.runtime.actors, 0..) |*a, id| {
+        const x = &q.idle[id];
+        if (x.active) |idx| {
+            try q.contacts[idx].tickResidentSprite(@intCast(id));
+        } else {
+            x.cursor.tick();
+            x.present(a);
+        }
+    }
+    q.effects.numberTail();
+    try q.pool.graphics();
+    try q.effects.particleTail(q.draws);
+    for (q.contacts[0..q.count]) |*ct| if (ct.anchor != null and ct.phase == .graphics) try ct.finishResidentGraphics();
+    q.ordinal = frame;
+    q.expected_draw = q.draws.cursor;
+    q.expected_word = q.draws.bios_state.?;
+}

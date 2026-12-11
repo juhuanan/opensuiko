@@ -134,6 +134,36 @@ fn tracks(a: std.mem.Allocator, d: []const u8, base: u32, table: usize, sprite: 
 
 const Native = @import("s2_ordinary_formations");
 const recipient = @import("s2_recipient_source.zig");
+// C7D3C and C9F2C: source selector and rate belong to this enemy; both
+// RESELECTION and sequence completion may affect the single shared cursor.
+fn idleProgram(a: std.mem.Allocator, d: []const u8, base: u32, table: usize, sprite: usize, n: usize, id: u8) !feedback.IdleProgram {
+    if (id >= n) return error.InvalidS2ActorSource;
+    const raw = try word(d, table + 4 * @as(usize, id));
+    if (raw < base or raw & 1 != 0) return error.InvalidS2ActorSource;
+    const at: usize = raw - base;
+    if (try half(d, at) != 12) return error.UnboundS2ResidentIdle;
+    const seq = std.math.cast(u8, try half(d, at + 2)) orelse return error.UnboundS2ResidentIdle;
+    var off = at + 4;
+    var wait: ?u16 = null;
+    if (try half(d, off) == 3) {
+        wait = try half(d, off + 2);
+        off += 4;
+    }
+    if (try half(d, off) != 13 or try half(d, off + 2) != 0) return error.UnboundS2ResidentIdle;
+    const src = try art.readSequence(d, base, sprite, seq);
+    if (src.sequence.loops) return error.UnboundS2ResidentIdle;
+    var clip = src.sequence;
+    clip.frames = try a.dupe(feedback.Frame, clip.frames);
+    const out = feedback.IdleProgram{ .id = id, .source = @intCast(at), .row = @intCast(src.row_offset), .count = wait, .clip = clip };
+    try out.validate(@intCast(d.len));
+    return out;
+}
+fn idleBank(a: std.mem.Allocator, d: []const u8, base: u32, record: usize, table: usize, sprite: usize, n: usize) !feedback.EnemyIdle {
+    const sel = d[record + 167];
+    const rate = d[record + 168];
+    if (rate > 100 or (sel != 0 and sel & 0xf0 != 0x80)) return error.UnboundS2ResidentIdle;
+    return .{ .selector = sel, .rate = rate, .normal = try idleProgram(a, d, base, table, sprite, n, 0), .alternate = if (sel == 0) null else try idleProgram(a, d, base, table, sprite, n, sel & 15) };
+}
 pub fn enemy(a: std.mem.Allocator, data: []const u8, base: u32, region: u8, area: u8, record: usize, table: usize, sprite: usize) !?feedback.EnemyPrograms {
     // SLUS 800C7D3C+ constructs the actor from this exact record. Both
     // program and sprite references are physically checked, not actor IDs.
@@ -169,6 +199,10 @@ pub fn enemy(a: std.mem.Allocator, data: []const u8, base: u32, region: u8, area
             else => null,
         },
     };
+    e.idle = idleBank(a, data, base, record, table, sprite, count) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => null,
+    };
     if (art.readSequence(data, base, sprite, 1)) |src| {
         var c = src.sequence;
         c.frames = try a.dupe(@TypeOf(c.frames[0]), c.frames);
@@ -178,11 +212,18 @@ pub fn enemy(a: std.mem.Allocator, data: []const u8, base: u32, region: u8, area
     return e;
 }
 
-// Visit each registered FIELD overlay once while the compiler owns its bytes.
-// The transient index never enters the evidence file or the game. Only the
-// final selected physical profiles receive their own normalized resources.
-// 800C6740: the backdrop supplies a counted vertex grid. Only the actual
-// compressed-copy (0x40) branch is accepted, not the procedural grid.
+// 800C7030/C6618..38 then D40E4: backdrop+20 -> +12 -> shot list+36 -> [0].
+fn defaultShot(d: []const u8, base: u32, bg: usize) !@FieldType(form.Ground, "default_shot") {
+    const display = try groundPtr(d, base, bg + 20);
+    const setup = try groundPtr(d, base, display + 12);
+    const table = try groundPtr(d, base, setup + 36);
+    const entry = try groundPtr(d, base, table);
+    const block = try groundPtr(d, base, entry + 4);
+    var words: [9]i16 = undefined;
+    for (&words, 0..) |*v, i| v.* = try sign(d, block + i * 2);
+    return .{ .table = @intCast(table), .entry = @intCast(entry), .transform = @intCast(block), .flags = try word(d, entry), .channels = words };
+}
+// 800C6740: only the real compressed-copy surface, not a procedural grid.
 fn readGround(a: std.mem.Allocator, d: []const u8, base: u32, bg: usize) !form.Ground {
     const flags = try word(d, bg);
     if (flags & 0x40 == 0 or flags & 0x30 == 0) return error.UnboundS2Ground;
@@ -202,11 +243,13 @@ fn readGround(a: std.mem.Allocator, d: []const u8, base: u32, bg: usize) !form.G
         for (v, 0..) |*n, k| n.* = try sign(decoded.output, i * 8 + k * 2);
         if (origin == null and v[0] == 0 and v[1] == 0) origin = @intCast(i);
     }
-    const out: form.Ground = .{ .source = @intCast(bg), .vertex_source = @intCast(block), .width = @intCast(w), .height = @intCast(h), .origin = origin orelse return error.InvalidS2Ground, .vertices = verts };
+    const out: form.Ground = .{ .default_shot = defaultShot(d, base, bg) catch null, .source = @intCast(bg), .vertex_source = @intCast(block), .width = @intCast(w), .height = @intCast(h), .origin = origin orelse return error.InvalidS2Ground, .vertices = verts };
     try out.validate();
     return out;
 }
 
+// Visit each registered field overlay once; only the final physical profiles
+// enter the output, not the transient lookup index.
 pub const Family = struct {
     const Key = struct { region: u8, area: u8, record: u32 };
     rows: std.AutoHashMapUnmanaged(Key, feedback.EnemyPrograms) = .empty,
