@@ -41,9 +41,9 @@ pub fn action(op: u8) Entry {
         // uses portable presentation; 29 scans bytes, 31 counts child
         // delimiters rather than spawning independently owned fibers.
         // 2A/53 record a typed request; never claim launched combat.
-        0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x23, 0x28...0x2a, 0x31, 0x3e, 0x42, 0x47, 0x53, 0x54, 0x65, 0x71 => .{ .status = .partial },
+        0x05, 0x0c, 0x0d, 0x12, 0x17...0x1a, 0x23, 0x28...0x2a, 0x31, 0x3e, 0x42, 0x47, 0x53, 0x54, 0x65, 0x70, 0x71, 0x86 => .{ .status = .partial },
         // Some have zero operands (15,2C,2D); none are native no-ops.
-        0x07, 0x0b, 0x14...0x16, 0x1f, 0x2c, 0x2d, 0x44, 0x45, 0x48, 0x59, 0x68, 0x70, 0x73 => .{ .status = .consume_only },
+        0x07, 0x0b, 0x14...0x16, 0x1f, 0x2c, 0x2d, 0x44, 0x45, 0x48, 0x59, 0x68, 0x73 => .{ .status = .consume_only },
         else => if (op <= 0x86) .{ .status = .unsupported } else .{ .native = .outside_dispatch, .status = .unsupported },
     };
 }
@@ -85,7 +85,9 @@ pub fn actionRoute(op: u8, operands: []const u8) ?Route {
         // the portable reader would also land at a different next byte.
         0x48 => if (operands.len != 2 + @as(usize, @intFromBool(first != 0))) .runtime_width_mismatch else null,
         0x59 => if (operands.len >= 2 and operands.len != 2 + @as(usize, @intFromBool(operands[1] != 5))) .runtime_width_mismatch else null,
-        0x70 => if (operands.len != 8) .runtime_width_mismatch else null,
+        // Counted staging is modeled for the bounded 14-byte shared prefix.
+        // A literal write does not run the next registered module.
+        0x70, 0x86 => if (operands.len == 1 + @as(usize, first) and @import("s2_program_args").supported(op, first)) .modeled_subset else .unsupported_mode,
         0x47 => statusWriteRoute(first),
         0x54 => if (operands.len >= 2) statusWriteRoute(operands[1]) else null,
         0x53 => if (operands.len < 2)
@@ -133,7 +135,8 @@ test "clean dispatcher categories do not inherit richer work in progress" {
     try std.testing.expectEqual(Status.unsupported, action(0x20).status.?);
     try std.testing.expectEqual(Status.unsupported, action(0x4b).status.?);
     try std.testing.expectEqual(Status.unsupported, predicate(0x1f).status.?);
-    try std.testing.expectEqual(Status.consume_only, action(0x70).status.?);
+    try std.testing.expectEqual(Status.partial, action(0x70).status.?);
+    try std.testing.expectEqual(Status.partial, action(0x86).status.?);
     try std.testing.expectEqual(Status.partial, action(0x2a).status.?);
     try std.testing.expectEqual(Status.partial, action(0x53).status.?);
     try std.testing.expectEqual(Status.modeled, action(0x09).status.?);
@@ -157,7 +160,9 @@ test "portable read-count drift is diagnostic, not a native width or a new runti
     try eq(Route.runtime_width_mismatch, actionRoute(0x59, &.{ 9, 0 }).?);
     try eq(@as(?Route, null), actionRoute(0x59, &.{ 9, 2, 7 }));
     try eq(Route.runtime_width_mismatch, actionRoute(0x48, &.{ 2, 9 }).?);
-    try eq(Route.runtime_width_mismatch, actionRoute(0x70, &.{ 2, 4, 5 }).?);
+    try eq(Route.modeled_subset, actionRoute(0x70, &.{ 2, 4, 5 }).?);
+    try eq(Route.modeled_subset, actionRoute(0x86, &.{ 1, 0 }).?);
+    try eq(Route.unsupported_mode, actionRoute(0x86, &[_]u8{ 8, 0, 0, 0, 0, 0, 0, 0, 0 }).?);
     try eq(Route.runtime_width_mismatch, predicateRoute(0x27, &.{ 2, 0, 1 }).?);
     try eq(@as(?Route, null), predicateRoute(0x27, &.{ 0, 0, 1, 2 }));
     try eq(Status.unsupported, predicate(0x27).status.?);

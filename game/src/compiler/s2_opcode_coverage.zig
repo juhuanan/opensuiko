@@ -2,8 +2,9 @@
 //! original (overlay, logical scene, event ordinal, stream, byte PC), not the
 //! number of rooms a player can reach. Aliased scripts have distinct owners.
 const std = @import("std");
-const grammar = @import("s2_opcode_width.zig");
-const walk = @import("s2_opcode_walk.zig");
+const walk = @import("s2_field_isa");
+const grammar = walk.width;
+const program = @import("s2_program_args");
 const support = @import("s2_opcode_support.zig");
 const zon = @import("zon_fmt.zig");
 const identity = @import("identity.zig");
@@ -108,6 +109,9 @@ pub const Audit = struct {
     module_calls: std.ArrayList(ModuleCall) = .empty,
     roster_calls: std.ArrayList(RosterCall) = .empty,
     route_marks: std.ArrayList(RouteMark) = .empty,
+    // Sparse lowered writes borrow literals from the long-lived emitted room,
+    // never from the short-lived original overlay read.
+    program_writes: std.ArrayList(program.Write) = .empty,
     allocator: std.mem.Allocator,
     qualified: bool,
     totals: Totals = .{},
@@ -127,6 +131,7 @@ pub const Audit = struct {
         a.module_calls.deinit(a.allocator);
         a.roster_calls.deinit(a.allocator);
         a.route_marks.deinit(a.allocator);
+        a.program_writes.deinit(a.allocator);
         a.rows.deinit();
     }
 
@@ -173,6 +178,7 @@ pub const Audit = struct {
                 var sink = Sink{ .audit = a, .overlay = overlay.id, .scene = binding.logical, .event = ordinal, .emitted = emitted, .ns = .predicate, .stream_offset = ev.predicate_offset, .bytes = try fromHex(tmp, ev.predicate_hex) };
                 try sink.scan(tmp);
                 sink.ns = .action;
+                if (emitted) sink.output = .{ .room = packets[packet_idx].room_id, .script = packets[packet_idx].events[ordinal].script_hex };
                 sink.stream_offset = ev.script_offset;
                 sink.bytes = try fromHex(tmp, ev.script_hex);
                 try sink.scan(tmp);
@@ -222,6 +228,7 @@ const Sink = struct {
     ns: Namespace,
     stream_offset: usize,
     bytes: []const u8,
+    output: ?struct { room: []const u8, script: []const u8 } = null,
     staged: ?struct { start: usize, end: usize } = null,
 
     fn scan(s: *Sink, scratch: std.mem.Allocator) !void {
@@ -240,6 +247,9 @@ const Sink = struct {
     }
 
     pub fn site(s: *Sink, pc: usize, w: grammar.Width, edge: walk.Edge, join: ?usize) !void {
+        if (s.output) |o| if (program.lower(o.room, @intCast(s.event), o.script, s.bytes, pc, w, edge)) |row| {
+            try s.audit.program_writes.append(s.audit.allocator, row);
+        };
         // Only the bounded walk may mint a physical callsite, never the
         // diagnostic-only budget/unknown fallback below. Keep no raw bytes.
         if (s.ns == .action and s.bytes[pc] == 0x60 and w == .exact and edge == .flow_barrier) {

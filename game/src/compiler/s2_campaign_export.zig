@@ -1062,6 +1062,7 @@ pub fn exportCampaignPackage(
         .schema = "suikoden2-events/1",
         .areas = reg_zon.items,
         .rooms = ev_rooms.items,
+        .program_writes = if (opcode_audit.qualified) opcode_audit.program_writes.items else null,
     });
     try out_dir.writeFile(io, .{ .sub_path = "s2_events.zon", .data = s2_events_zon });
 

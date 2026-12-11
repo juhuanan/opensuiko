@@ -33,7 +33,7 @@ pub const Request = struct {
 /// SLUS 800A017C..01D4 copies the counted payload into +12CA. This
 /// qualified source slice is the observed mode/count, ordered CID/type
 /// pairs, and exact adjacent A46 A,B. A46 (800A0B28..0B74) reads the
-/// selected staged-address owner; B=0 selects state 0x32, not a commit.
+/// selected staged-address owner; B=0 selects state 0x38 (B=1 selects 0x32), not a commit.
 pub fn decode(hex: []const u8) !Request {
     var bytes: [15]u8 = undefined;
     if (hex.len < 18 or hex.len > 30 or hex.len % 2 != 0) return error.BadS2RosterInstruction;

@@ -21,6 +21,7 @@ const std = @import("std");
 const field = @import("field");
 const validation = @import("validation");
 const zon_load = @import("zon_load");
+pub const program = @import("s2_program_args");
 
 pub const schema_id = "suikoden2-events/1";
 pub const max_bytes = 64 * 1024 * 1024;
@@ -76,6 +77,8 @@ pub const Packet = struct {
     schema: []const u8,
     areas: []const AreaEntry = &.{},
     rooms: []const RoomEvents,
+    // null = legacy or unqualified release; an empty slice certifies no sites.
+    program_writes: ?[]const program.Write = null,
 
     pub fn validate(self: Packet) !void {
         if (!std.mem.eql(u8, self.schema, schema_id)) return error.UnsupportedS2EventsSchema;
@@ -137,6 +140,7 @@ pub fn load(allocator: std.mem.Allocator, bytes: []const u8) !zon_load.Parsed(Pa
     const parsed = try zon_load.parseWire(Packet, allocator, bytes, .{});
     errdefer parsed.deinit();
     try parsed.value.validate();
+    if (parsed.value.program_writes) |rows| try program.verify(allocator, parsed.value.rooms, rows);
     return parsed;
 }
 
@@ -597,6 +601,11 @@ pub const State = struct {
     current_room: ?*const RoomEvents = null,
     character_status: ?CharacterStatus = null,
     // Keep unbound effects pending rather than continuing with fabricated state.
+    // A port observation of native shared scratch, never original card data.
+    // Other routines may use +12CA, so an unobserved owner invalidates
+    // knowledge (null), not physical memory (zero). No module is invoked.
+    program_args: program.Bank = program.unknown,
+    program_hold: ?enum { unbound_write, unbound_callback } = null,
     party_hold: ?PartyHold = null,
     story: [256]u8 = @splat(0),
     event_flags: [256]u8 = @splat(0),
@@ -622,7 +631,7 @@ pub const State = struct {
     }
 
     pub fn hasActiveModal(self: *const State) bool {
-        return self.active_dialogue != null or self.active_choice != null or self.controls_locked or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null;
+        return self.active_dialogue != null or self.active_choice != null or self.controls_locked or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null;
     }
 
     pub fn enterRoom(self: *State, room_id: []const u8) void {
@@ -630,7 +639,7 @@ pub const State = struct {
     }
 
     pub fn enterRoomAt(self: *State, room_id: []const u8, input: TickInput) void {
-        if (self.pending_battle != null) return; // a held field request owns this visit
+        if (self.program_hold != null or self.pending_battle != null) return; // a held field request owns this visit
         self.bindRoom(room_id);
         if (self.current_room == null) return;
         self.scanTriggers(0x02, input);
@@ -639,6 +648,8 @@ pub const State = struct {
 
     fn bindRoom(self: *State, room_id: []const u8) void {
         self.room_visit +%= 1;
+        self.program_args = program.unknown; // change of scope, not a native zero fill
+        self.program_hold = null;
         self.party_hold = null;
         self.local_flags = 0;
         self.controls_locked = false;
@@ -671,6 +682,9 @@ pub const State = struct {
     }
 
     pub fn checkpoint(self: *const State, room_id: []const u8) !Checkpoint {
+        // No part of +12CA is in the native card payload [80AE,9FFE).
+        // Refuse a snapshot that would silently discard an observed prefix.
+        if (self.program_hold != null or !std.meta.eql(self.program_args, program.unknown)) return error.GameBusy;
         if (self.current_room != self.packet.findRoom(room_id)) return error.InvalidSave;
         if (self.hasActiveModal() or self.pending_warp != null or self.pending_bgm != null or
             self.pending_battle != null or self.pending_service != null) return error.GameBusy;
@@ -698,7 +712,12 @@ pub const State = struct {
     }
 
     pub fn tick(self: *State, input: TickInput) void {
-        if (self.current_room == null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null) return;
+        if (self.current_room == null or self.program_hold != null or self.party_hold != null or self.pending_party_change != null or self.pending_battle != null) return;
+
+        // A new host frame may have run a native stat/UI owner. This is
+        // evidence expiry, not an assertion that RAM was cleared. Adjacent
+        // instructions in the same dispatch still share the exact prefix.
+        self.program_args = program.unknown;
 
         // 1. Handle active VM choice menu navigation & confirmation (`op 0x28`).
         if (self.active_choice) |*choice| {
@@ -931,7 +950,7 @@ pub const State = struct {
     fn pumpFibers(self: *State, mask: u8, input: TickInput) void {
         const room = self.current_room orelse return;
         for (0..max_fibers) |fi| {
-            if (self.pending_party_change != null or self.party_hold != null) return;
+            if (self.program_hold != null or self.pending_party_change != null or self.party_hold != null) return;
             var safety: usize = 0;
             while (safety < 256) : (safety += 1) {
                 var f = &self.fibers[fi];
@@ -959,7 +978,7 @@ pub const State = struct {
                     continue;
                 }
                 const keep_running = self.execOpcode(room, @intCast(fi), input);
-                if (self.pending_battle != null) return; // even an immediately following FF FE is the suspended tail
+                if (self.program_hold != null or self.pending_battle != null) return; // even an immediately following FF FE is the suspended tail
                 // Match `0x8009DD50..0x8009DD88`: check for `0xFF 0xFE` immediately after each opcode
                 // (unless dialogue opened and owns this fiber until dismissed).
                 if (f.active and self.active_dialogue == null and self.active_choice == null and f.peekByte(f.pc) == 0xFF) {
@@ -1038,6 +1057,12 @@ pub const State = struct {
         var f = &self.fibers[fiber_idx];
         const opcode_pc = f.pc;
         const op = readByte(f) orelse return false;
+        // These resident operations only touch field flags/fast mode/input
+        // lock/wait. Other implemented or unknown paths may share scratch.
+        switch (op) {
+            0x09, 0x0a, 0x24, 0x25, 0x2e, 0x2f, 0x35, 0x36, 0x39, 0x3a, 0x46, 0x49, 0x70, 0x86 => {},
+            else => self.program_args = program.unknown,
+        }
         switch (op) {
             0x00 => { // Show actor
                 const slot = readByte(f) orelse return false;
@@ -1398,8 +1423,28 @@ pub const State = struct {
                 _ = readByte(f) orelse return false;
                 _ = readByte(f) orelse return false;
             },
-            0x70 => { // Screen/effect wave param (8 bytes)
-                for (0..8) |_| _ = readByte(f) orelse return false;
+            0x70, 0x86 => {
+                const bound_script = self.current_room == room and f.event_index < room.events.len and
+                    std.mem.eql(u8, f.script_hex, room.events[f.event_index].script_hex);
+                const row = if (bound_script and self.packet.program_writes != null) program.lookup(self.packet.program_writes.?, room.room_id, f.event_index, opcode_pc) else null;
+                if (row) |r| {
+                    if (r.apply(&self.program_args, f.script_hex, room.room_id, f.event_index, opcode_pc)) |_| {
+                        f.pc = r.after();
+                        return true;
+                    } else |_| {}
+                }
+                // Missing/corrupt/old/out-of-mode operands: do not advance
+                // or publish any prefix; this is not a default-width opcode.
+                f.pc = opcode_pc;
+                self.program_hold = .unbound_write;
+                return false;
+            },
+            0x46 => {
+                // 800A0AC8 requests the *live* staged program. Argument
+                // bytes are not a registration, completion, or party change.
+                f.pc = opcode_pc;
+                self.program_hold = .unbound_callback;
+                return false;
             },
             0x7C => { // Area flag OR
                 const idx = readByte(f) orelse return false;
@@ -1541,4 +1586,98 @@ test "S2 Event VM queues typed host hooks for battle, party removal, inn service
     vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .scene_ticks = 2 });
     try std.testing.expectEqual(@as(u8, 3), vm.pending_battle.?.site.selector);
     try std.testing.expect(vm.pending_battle.?.site.ordinary());
+}
+
+test "program argument staging belongs to the current fiber script; older packets, callback and checkpoint do not invent a consumer" {
+    const t = std.testing;
+    // Real operand grammar; deliberately constructed a zero halfword after
+    // four bytes to distinguish physical suffix retention from zero-filling.
+    const script = "2e7004017000ff86010009aa01460000fffe";
+    const packet = Packet{ .schema = schema_id, .rooms = &.{.{
+        .room_id = "room",
+        .area_id = "area",
+        .region = 0,
+        .area = 0,
+        .scene_index = 0,
+        .actors = &.{},
+        .events = &.{.{ .trigger_mask = 2, .predicate_hex = "00ff", .script_hex = script }},
+    }}, .program_writes = &.{
+        .{ .room_id = "room", .event = 0, .pc = 1, .encoding = .bytes, .values_hex = "017000ff" },
+        .{ .room_id = "room", .event = 0, .pc = 7, .encoding = .halfwords, .values_hex = "00" },
+    } };
+    try program.verify(t.allocator, packet.rooms, packet.program_writes.?);
+    var vm = State.init(&packet);
+    vm.bindRoom("room");
+    const safe = try vm.checkpoint("room");
+    vm.enterRoom("room");
+    try t.expectEqual([5]?u8{ 0, 0, 0, 0xff, null }, vm.program_args[0..5].*);
+    try t.expect(vm.story[0xaa] == 1 and vm.fibers[0].pc == 13 and vm.program_hold == .unbound_callback);
+    try t.expect(vm.pending_party_change == null and vm.pending_service == null and vm.hasActiveModal());
+    const before = vm.room_visit;
+    vm.enterRoom("other");
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down, .action = true });
+    try t.expect(vm.room_visit == before and vm.fibers[0].pc == 13);
+    try t.expectError(error.GameBusy, vm.checkpoint("room"));
+    try vm.restoreCheckpoint("room", &safe);
+    try t.expect(vm.room_visit > before and vm.program_hold == null and vm.story[0xaa] == 0);
+    try t.expectEqual(program.unknown, vm.program_args);
+    vm.program_args[2] = 17; // even if no job is currently pumping
+    try t.expectError(error.GameBusy, vm.checkpoint("room"));
+    vm.tick(.{ .hero_x = 0, .hero_y = 0, .hero_facing = .down });
+    try t.expectEqual(program.unknown, vm.program_args); // unknown, not a zero write
+    _ = try vm.checkpoint("room");
+
+    const input = TickInput{ .hero_x = 0, .hero_y = 0, .hero_facing = .down };
+    vm.fibers[0] = .{ .active = true, .event_index = 0, .pc = 1, .script_hex = "007004017000ff86010009aa01460000fffe" };
+    try t.expect(!vm.execOpcode(&packet.rooms[0], 0, input));
+    try t.expect(vm.program_hold == .unbound_write and vm.fibers[0].pc == 1);
+    try t.expectEqual(program.unknown, vm.program_args);
+    var old = packet;
+    old.program_writes = null;
+    var legacy = State.init(&old);
+    legacy.enterRoom("room");
+    try t.expect(legacy.program_hold == .unbound_write and legacy.fibers[0].pc == 1 and legacy.story[0xaa] == 0);
+    try t.expectEqual(program.unknown, legacy.program_args);
+    try t.expectError(error.GameBusy, legacy.checkpoint("room"));
+}
+
+test "real VA01 and VD16 event writes at their actual PCs stop at the following A46 without consuming it" {
+    const t = std.testing;
+    const path = t.environ.getAlloc(t.allocator, "SUIKODEN_TEST_S2_PROGRAM_SCOPE") catch |e| switch (e) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return e,
+    };
+    defer t.allocator.free(path);
+    var dir = try std.Io.Dir.cwd().openDir(t.io, path, .{});
+    defer dir.close(t.io);
+    const raw = try dir.readFileAlloc(t.io, "s2_events.zon", t.allocator, .limited(max_bytes));
+    defer t.allocator.free(raw);
+    const pack = try load(t.allocator, raw);
+    defer pack.deinit();
+    const Case = struct { room: []const u8, event: u16, pc: usize, after: usize, dest: []const u8 };
+    for ([_]Case{
+        .{ .room = "va01_room_1", .event = 14, .pc = 0, .after = 6, .dest = &.{ 1, 1, 80, 1 } },
+        .{ .room = "vd16_room_0", .event = 42, .pc = 12, .after = 15, .dest = &.{ 3, 0 } },
+    }) |c| {
+        // Observe the individual dispatch boundary, not campaign reachability.
+        var vm = State.init(&pack.value);
+        vm.bindRoom(c.room);
+        const room = vm.current_room.?;
+        const ev = room.events[c.event];
+        vm.fibers[0] = .{ .active = true, .event_index = c.event, .trigger_mask = ev.trigger_mask, .script_hex = ev.script_hex, .pc = c.pc };
+        const input = TickInput{ .hero_x = 0, .hero_y = 0, .hero_facing = .down };
+        try t.expect(vm.execOpcode(room, 0, input));
+        var expected = program.unknown;
+        for (c.dest, 0..) |n, i| expected[i] = n;
+        try t.expectEqual(expected, vm.program_args);
+        try t.expectEqual(c.after, vm.fibers[0].pc);
+        try t.expectEqual(@as(?u8, 0x46), vm.fibers[0].peekByte(c.after));
+        try t.expect(!vm.execOpcode(room, 0, input));
+        try t.expect(vm.program_hold == .unbound_callback and vm.fibers[0].pc == c.after);
+        vm.tick(input);
+        try t.expectEqual(expected, vm.program_args);
+        try t.expect(vm.pending_party_change == null and vm.pending_service == null and vm.character_status == null);
+        try t.expectEqual(@as([128]u8, @splat(0)), vm.recruit_flags);
+        try t.expectError(error.GameBusy, vm.checkpoint(c.room));
+    }
 }

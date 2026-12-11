@@ -314,7 +314,9 @@ pub fn build(b: *std.Build) !void {
         .{ "field_party", "src/field_party/root.zig", &.{ "field", "zon_load" } },
         .{ "field_events", "src/field/field_events.zig", &.{ "content_identity", "field", "event_runtime", "scene_population", "field_motion", "field_actors", "field_dialogue", "movement_batch", "descriptor_release", "hero_descriptor", "scene_dispatch", "field_events_data", "audience_data", "fade", "field_party", "audio_route", "validation", "zon_load" } },
         .{ "new_game", "src/new_game.zig", &.{ "field", "validation", "zon_load" } },
-        .{ "s2_event_runtime", "src/s2_event_runtime.zig", &.{ "field", "validation", "zon_load" } },
+        .{ "s2_field_isa", "src/content/s2_field_isa/s2_opcode_walk.zig", &.{} },
+        .{ "s2_program_args", "src/content/s2_program_args.zig", &.{"s2_field_isa"} },
+        .{ "s2_event_runtime", "src/s2_event_runtime.zig", &.{ "field", "validation", "zon_load", "s2_program_args" } },
         .{ "field_audio", "src/field/field_audio.zig", &.{"zon_load"} },
         .{ "field_presentation", "src/field/field_presentation.zig", &.{ "field", "field_dialogue" } },
         .{ "opening_ledger", "tests/support/campaign/opening_ledger.zig", &.{ "opening_assets", "zon_load" } },
@@ -778,7 +780,7 @@ pub fn build(b: *std.Build) !void {
     }, &.{}, false);
     compiler_tests.dependOn(pc_tests);
 
-    _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{ "s2_start_party", "s2_ordinary_formations", "s2_war_plan", "s2_duel_wire", "s2_item_catalogue", "s2_merchants", "s2_roster", "s2_roster_sites", "s2_campaign_graph" });
+    _ = r.addHostTool("compile-s2", "Inspect and extract PlayStation Suikoden II assets", "suikoden-s2-compiler", "src/compiler/s2_main.zig", &.{ "s2_program_args", "s2_field_isa", "s2_start_party", "s2_ordinary_formations", "s2_war_plan", "s2_duel_wire", "s2_item_catalogue", "s2_merchants", "s2_roster", "s2_roster_sites", "s2_campaign_graph" });
     const s2_tests = b.step("test-s2", "Run Suikoden II release, LZSS, text, table, play art, and area extractor tests");
     r.addTests(s2_tests, &.{
         "src/compiler/s2_release.zig",
@@ -804,7 +806,9 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/s2_retail_start.zig",
         "src/compiler/s2_field_package.zig",
         "src/compiler/s2_campaign_export.zig",
-    }, &.{ "s2_ordinary_formations", "s2_war_plan" }, false);
+    }, &.{ "s2_ordinary_formations", "s2_war_plan", "s2_field_isa", "s2_program_args" }, false);
+    _ = r.addTest(s2_tests, "src/content/s2_field_isa/s2_opcode_walk.zig", &.{}, false);
+    _ = r.addTest(s2_tests, "src/content/s2_program_args.zig", &.{"s2_field_isa"}, false);
     _ = r.addTest(s2_tests, "src/war/s2_deployment.zig", &.{"content_identity"}, false);
     _ = r.addTest(s2_tests, "src/compiler/s2_service_programs.zig", &.{}, false);
     _ = r.addTest(s2_tests, "src/compiler/s2_route_defaults.zig", &.{"s2_campaign_graph"}, false);
@@ -820,7 +824,7 @@ pub fn build(b: *std.Build) !void {
     compiler_tests.dependOn(s2_tests);
 
     const s2_slice_tests = b.step("test-s2-slice", "Run live OpenSuiko runtime vertical-slice replay on compiled Suikoden II VA01 field package");
-    _ = r.addTest(s2_slice_tests, "src/s2_event_runtime.zig", &.{ "field", "validation", "zon_load" }, false);
+    _ = r.addTest(s2_slice_tests, "src/s2_event_runtime.zig", &.{ "field", "validation", "zon_load", "s2_program_args" }, false);
     _ = r.addTest(s2_slice_tests, "tests/s2_ordinary_enemy_contact.zig", &.{ "battle", "s2_ordinary_formations", "s2_status_vram" }, false);
     // Real software OpenGL target, not a window/original executable. Opt in
     // separately from the portable numerical/field suite.
@@ -830,6 +834,7 @@ pub fn build(b: *std.Build) !void {
 
     _ = r.addTest(s2_slice_tests, "tests/s2_scene_source_package.zig", &.{ "journey_content", "journey_boot", "s2_event_runtime", "zon_load" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_staged_route_package.zig", &.{ "s2_campaign_graph", "journey_content" }, true);
+    _ = r.addTest(s2_slice_tests, "tests/s2_program_args_package.zig", &.{ "s2_event_runtime", "s2_program_args", "journey_content" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_start_party_package.zig", &.{ "journey_content", "journey_boot", "s2_start_party" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_route_graph_package.zig", &.{ "s2_campaign_graph", "journey_content" }, true);
     _ = r.addTest(s2_slice_tests, "tests/s2_roster_package.zig", &.{ "s2_roster", "journey_content" }, true);

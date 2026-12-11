@@ -166,7 +166,7 @@ fn slicePredicate(extent: []const u8) ![]const u8 {
         const op = extent[cursor];
         cursor += 1;
         if (op == 0xFF) return extent[0..cursor];
-        const n = switch (@import("s2_opcode_width.zig").predicate(extent[cursor - 1 ..])) {
+        const n = switch (@import("s2_field_isa").width.predicate(extent[cursor - 1 ..])) {
             .exact => |size| size,
             .truncated => return error.TruncatedFieldPredicate,
             else => return error.UnboundFieldPredicateWidth,
