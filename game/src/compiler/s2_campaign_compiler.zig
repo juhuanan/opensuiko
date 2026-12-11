@@ -27,6 +27,7 @@ const zon_fmt = @import("zon_fmt.zig");
 
 const slus_region_table_ram: u32 = 0x800EBA70;
 const loader_table_ram: u32 = 0x800EB7E0;
+pub const world_region: u8 = 12;
 
 fn exeOffset(exe: []const u8, address: u32, count: usize) ?usize {
     if (exe.len < 2048) return null;
@@ -42,7 +43,7 @@ fn exeOffset(exe: []const u8, address: u32, count: usize) ?usize {
 /// In particular, H's pointer list ends before VH13. Reading five more rows
 /// would silently assign VI01..VI05 to VH13..VH17.
 pub fn loaderMatchesFile(exe: []const u8, region: u8, area: u8, file: catalog.CatalogEntry) bool {
-    if (region >= 11) return false;
+    if (region >= 11 and (region != world_region or area >= 11)) return false;
     const row = exeOffset(exe, loader_table_ram + 4 * @as(u32, region), 8) orelse return false;
     const ptr = std.mem.readInt(u32, exe[row..][0..4], .little);
     const next_ptr = std.mem.readInt(u32, exe[row + 4 ..][0..4], .little);
@@ -75,6 +76,10 @@ pub const ExtractedActor = struct {
 };
 
 pub const ExtractedEvent = struct {
+    source_index: u16,
+    source_offset: usize,
+    predicate_offset: usize,
+    script_offset: usize,
     trigger_mask: u8,
     predicate_hex: []const u8,
     script_hex: []const u8,
@@ -110,6 +115,8 @@ pub const CrossWarpZone = struct {
 };
 
 pub const ExtractedScene = struct {
+    source_offset: usize,
+    declared_scene_count: u8,
     scene_index: u8,
     room_idx: u8,
     actors: []const ExtractedActor,
@@ -141,12 +148,6 @@ fn readU32(data: []const u8, base: u32, ram: u32) ?u32 {
     return std.mem.readInt(u32, data[off..][0..4], .little);
 }
 
-fn readU16(data: []const u8, base: u32, ram: u32) ?u16 {
-    const off = ramToOff(data, base, ram) orelse return null;
-    if (off + 2 > data.len) return null;
-    return std.mem.readInt(u16, data[off..][0..2], .little);
-}
-
 fn hexAlloc(arena: std.mem.Allocator, bytes: []const u8) ![]const u8 {
     const digits = "0123456789abcdef";
     const out = try arena.alloc(u8, bytes.len * 2);
@@ -157,43 +158,37 @@ fn hexAlloc(arena: std.mem.Allocator, bytes: []const u8) ![]const u8 {
     return out;
 }
 
-fn slicePredicate(data: []const u8, off: usize) []const u8 {
-    const max_len = @min(data.len - off, 128);
-    var pos: usize = 0;
-    while (pos < max_len) {
-        const op = data[off + pos];
-        pos += 1;
-        if (op == 0xFF) break;
-        const n_args: usize = switch (op) {
+// The source predicate table has 41 handlers (8006BAC0). P11 is
+// unconditionally false; there is no success cursor to infer a width from.
+fn slicePredicate(extent: []const u8) ![]const u8 {
+    var cursor: usize = 0;
+    while (cursor < extent.len) {
+        const op = extent[cursor];
+        cursor += 1;
+        if (op == 0xFF) return extent[0..cursor];
+        const n: usize = switch (op) {
             0x00 => 0,
-            0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x13, 0x14, 0x15, 0x16, 0x19 => 1,
-            0x01, 0x02, 0x03, 0x04, 0x10, 0x12, 0x17, 0x18, 0x1B, 0x1C, 0x1D, 0x1E, 0x21, 0x22, 0x23, 0x26, 0x28 => 2,
+            0x05...0x0D, 0x13...0x16, 0x19 => 1,
+            0x01...0x04, 0x10, 0x12, 0x17, 0x18, 0x1B...0x1E, 0x21...0x23, 0x26, 0x28 => 2,
             0x0E, 0x0F, 0x24 => 3,
-            0x1F, 0x20, 0x27 => 4,
+            0x1F, 0x20 => 4,
             0x1A, 0x25 => 5,
-            else => 0,
+            // 8009DA48: only range mode consumes the fourth operand.
+            0x27 => if (cursor == extent.len) return error.TruncatedFieldPredicate else if (extent[cursor] == 0) 4 else 3,
+            else => return error.UnboundFieldPredicateWidth,
         };
-        if (pos + n_args > max_len) break;
-        pos += n_args;
+        if (n > extent.len - cursor) return error.TruncatedFieldPredicate;
+        cursor += n;
     }
-    return data[off .. off + pos];
+    return error.UnterminatedFieldPredicate;
 }
 
-fn sliceScript(data: []const u8, off: usize, max_end: usize) []const u8 {
-    const limit = @min(@min(data.len, max_end), off + 4096);
-    if (limit <= off) return &.{ 0xFF, 0xFE };
-    // Trim to the LAST `0xFF 0xFE` within `[off, limit)` so inner `0x31..0x32` fork
-    // sub-scripts and `0x28/0x29` choice branches stay intact while trailing `0x00`
-    // alignment padding before the next script is stripped cleanly.
-    var last_end: ?usize = null;
-    var pos: usize = off;
-    while (pos + 1 < limit) : (pos += 1) {
-        if (data[pos] == 0xFF and data[pos + 1] == 0xFE) {
-            last_end = pos + 2;
-        }
-    }
-    if (last_end) |end_off| return data[off..end_off];
-    return data[off..limit];
+// This is opaque source transport, not instruction decoding. Preserve the
+// last end-marker in this descriptor's object bounds: early FF FE pairs
+// can close a fork child or an alternative, not the entire parent script.
+fn sliceScript(extent: []const u8) ![]const u8 {
+    const end = std.mem.lastIndexOf(u8, extent, &.{ 0xFF, 0xFE }) orelse return error.UnterminatedFieldScript;
+    return extent[0 .. end + 2];
 }
 
 fn tryDecodeWarpZone(pred: []const u8, scr: []const u8) ?WarpZone {
@@ -319,13 +314,17 @@ pub fn extractSlusAreaRegistry(
         var area_idx: usize = 0;
         while (area_idx < 64) : (area_idx += 1) {
             const path = try std.fmt.allocPrint(arena, "{s}{d:0>2}.BIN", .{ dir_prefix, area_idx + 1 });
-            _ = catalog.findEntry(entries, path) catch break;
+            const file = catalog.findEntry(entries, path) catch break;
             const area_id = try std.fmt.allocPrint(arena, "V{c}{d:0>2}", .{ letter, area_idx + 1 });
             const desc_off = reg_off + area_idx * 16;
+            var def_room: u8 = 0;
             var def_x: u16 = 0;
             var def_y: u16 = 0;
             var bgm_id: u16 = 0;
-            if (desc_off + 16 <= slus_exe.len) {
+            // A20/FA (8009EFEC..F028) reads the logical scene byte, not its
+            // graphics selector, from +3 of a registered 16-byte default row.
+            if (desc_off + 16 <= slus_exe.len and loaderMatchesFile(slus_exe, @intCast(reg), @intCast(area_idx), file)) {
+                def_room = slus_exe[desc_off + 3];
                 def_x = std.mem.readInt(u16, slus_exe[desc_off + 4 ..][0..2], .little);
                 def_y = std.mem.readInt(u16, slus_exe[desc_off + 6 ..][0..2], .little);
                 bgm_id = std.mem.readInt(u16, slus_exe[desc_off + 14 ..][0..2], .little);
@@ -335,7 +334,7 @@ pub fn extractSlusAreaRegistry(
                 .area = @intCast(area_idx),
                 .area_id = area_id,
                 .disc_path = path,
-                .default_room = 0,
+                .default_room = def_room,
                 .default_x = def_x,
                 .default_y = def_y,
                 .bgm_id = bgm_id,
@@ -361,99 +360,196 @@ pub fn extractAreaDialogueBanks(arena: std.mem.Allocator, data: []const u8) ![]c
 
 /// Extract all `room_scenes` (actors + events + direct `0x0C` room warp zones)
 /// from any `V*.BIN` area overlay using the exact `SLUS_009.58` layout.
-pub fn extractAreaScenes(
-    arena: std.mem.Allocator,
-    data: []const u8,
-) ![]const ExtractedScene {
-    const base = try s2_area.detectLoadBase(data);
-    const hdr_ram = std.mem.readInt(u32, data[0..4], .little);
-    const room_count: usize = readU32(data, base, hdr_ram + 4) orelse return &.{};
-    const sc_ptr_ptr = readU32(data, base, hdr_ram + 0) orelse return &.{};
-    const sc_tbl = readU32(data, base, sc_ptr_ptr) orelse return &.{};
+pub fn extractAreaScenes(arena: std.mem.Allocator, data: []const u8) ![]const ExtractedScene {
+    return extractScenes(arena, data, try s2_area.detectLoadBase(data), false);
+}
 
-    var scenes: std.ArrayList(ExtractedScene) = .empty;
-    var si: usize = 0;
-    while (si < @max(room_count, 1) and si < 32) : (si += 1) {
-        const sc_ram = sc_tbl + @as(u32, @intCast(si * 24));
-        const sc_off = ramToOff(data, base, sc_ram) orelse break;
-        if (sc_off + 24 > data.len) break;
-        const room_idx = data[sc_off + 0];
-        if (room_idx >= room_count) break;
-        const n_act: usize = data[sc_off + 8];
-        const n_ev: usize = readU16(data, base, sc_ram + 10) orelse 0;
-        const act_ram = readU32(data, base, sc_ram + 16) orelse 0;
-        const ev_ram = readU32(data, base, sc_ram + 20) orelse 0;
+/// WA..WK use the same overlay layout except the relocated compact WF.
+pub fn extractWorldScenes(arena: std.mem.Allocator, data: []const u8) ![]const ExtractedScene {
+    if (s2_area.detectLoadBase(data)) |base| {
+        return extractScenes(arena, data, base, false);
+    } else |_| {
+        return extractScenes(arena, data, 0x80179800, true);
+    }
+}
 
+const Extent = struct {
+    start: usize,
+    end: usize,
+
+    fn contains(self: Extent, offset: usize) bool {
+        return offset >= self.start and offset < self.end;
+    }
+};
+
+fn offWord(data: []const u8, off: usize) u32 {
+    return std.mem.readInt(u32, data[off..][0..4], .little);
+}
+
+fn sceneExtent(data: []const u8, base: u32, ram: u32, count: usize, width: usize) !?Extent {
+    if (count == 0) return null;
+    const start = ramToOff(data, base, ram) orelse return error.InvalidFieldTable;
+    if (count > (data.len - start) / width) return error.InvalidFieldTable;
+    return .{ .start = start, .end = start + count * width };
+}
+
+fn addProtected(areas: *std.ArrayList(Extent), arena: std.mem.Allocator, item: Extent) !void {
+    for (areas.items) |old| {
+        if (@max(old.start, item.start) < @min(old.end, item.end)) return error.OverlappingFieldTables;
+    }
+    try areas.append(arena, item);
+}
+
+fn streamStart(data: []const u8, base: u32, ram: u32, protected: []const Extent) !usize {
+    const off = ramToOff(data, base, ram) orelse return error.InvalidFieldStreamPointer;
+    for (protected) |span| if (span.contains(off)) return error.InvalidFieldStreamPointer;
+    return off;
+}
+
+fn nextObject(bounds: []const StreamMark, start: usize) usize {
+    var lo: usize = 0;
+    var hi: usize = bounds.len;
+    while (lo < hi) {
+        const mid = lo + (hi - lo) / 2;
+        if (bounds[mid].offset <= start) lo = mid + 1 else hi = mid;
+    }
+    // data.len is always a member and start is strictly inside data.
+    return bounds[lo].offset;
+}
+
+fn extractScenes(arena: std.mem.Allocator, data: []const u8, base: u32, compact: bool) ![]const ExtractedScene {
+    if (data.len < 4) return error.InvalidFieldSceneHeader;
+    const header = ramToOff(data, base, offWord(data, 0)) orelse return error.InvalidFieldSceneHeader;
+    if (data.len - header < 12) return error.InvalidFieldSceneHeader;
+    const declared = offWord(data, header + 4);
+    if (declared > 64) return error.InvalidFieldSceneHeader;
+    const pair = ramToOff(data, base, offWord(data, header)) orelse return error.InvalidFieldSceneHeader;
+    if (data.len - pair < 4) return error.InvalidFieldSceneHeader;
+    const table = ramToOff(data, base, offWord(data, pair)) orelse return error.InvalidFieldSceneHeader;
+    const stride: usize = if (compact) 20 else 24;
+    if (table > pair or (pair - table) % stride != 0) return error.InvalidFieldSceneHeader;
+    if (compact and (declared != 1 or pair - table != stride)) return error.InvalidFieldSceneHeader;
+    // VJ14 has two nominal slots but only one physical descriptor before
+    // the pointer pair. Preserve that distinction; never read a phantom row.
+    const count = @min(@as(usize, declared), (pair - table) / stride);
+    if (count == 0) {
+        if (declared != 0 or pair != table) return error.InvalidFieldSceneHeader;
+        return &.{};
+    }
+
+    const Row = struct {
+        start: usize,
+        actors: ?Extent,
+        events: ?Extent,
+    };
+    var rows: [64]Row = undefined;
+    var protected: std.ArrayList(Extent) = .empty;
+    defer protected.deinit(arena);
+    try addProtected(&protected, arena, .{ .start = 0, .end = 4 });
+    try addProtected(&protected, arena, .{ .start = header, .end = header + 12 });
+    try addProtected(&protected, arena, .{ .start = table, .end = pair + 4 });
+    for (rows[0..count], 0..) |*row, si| {
+        const sc = table + si * stride;
+        const actor_count = if (compact) 0 else data[sc + 8];
+        const event_count = std.mem.readInt(u16, data[sc + (if (compact) @as(usize, 8) else 10) ..][0..2], .little);
+        const actor_ram = if (compact) 0 else offWord(data, sc + 16);
+        const actor_table = try sceneExtent(data, base, actor_ram, actor_count, 20);
+        const event_table = try sceneExtent(data, base, offWord(data, sc + stride - 4), event_count, 12);
+        if (compact and (event_table == null or event_table.?.end != sc)) return error.InvalidFieldTable;
+        if (actor_table) |span| try addProtected(&protected, arena, span);
+        if (event_table) |span| try addProtected(&protected, arena, span);
+        row.* = .{ .start = sc, .actors = actor_table, .events = event_table };
+    }
+
+    // The streams are packed across logical scenes. In particular, the
+    // last action script of a scene is often immediately followed by the
+    // first script of the next scene, well before the first event table.
+    // Collect every physical PP/SP and structural fence before trimming any.
+    var marks: std.ArrayList(StreamMark) = .empty;
+    defer marks.deinit(arena);
+    try marks.append(arena, .{ .offset = data.len, .kind = .fence });
+    for (protected.items) |span| try marks.append(arena, .{ .offset = span.start, .kind = .fence });
+    for (rows[0..count]) |row| {
+        const span = row.events orelse continue;
+        var eo = span.start;
+        while (eo < span.end) : (eo += 12) {
+            if (offWord(data, eo) > 0xFF) return error.InvalidFieldTriggerWord;
+            const po = try streamStart(data, base, offWord(data, eo + 4), protected.items);
+            const so = try streamStart(data, base, offWord(data, eo + 8), protected.items);
+            try marks.append(arena, .{ .offset = po, .kind = .predicate });
+            try marks.append(arena, .{ .offset = so, .kind = .script });
+        }
+    }
+    std.mem.sort(StreamMark, marks.items, {}, StreamMark.lessThan);
+    for (marks.items[1..], marks.items[0 .. marks.items.len - 1]) |mark, prev| {
+        if (mark.offset == prev.offset and mark.kind != prev.kind) return error.OverlappingFieldStreams;
+    }
+
+    const scenes = try arena.alloc(ExtractedScene, count);
+    for (rows[0..count], scenes, 0..) |row, *scene, si| {
         var actors: std.ArrayList(ExtractedActor) = .empty;
-        if (act_ram >= base and n_act > 0) {
-            const clamped_act = @min(n_act, 56);
-            for (0..clamped_act) |ai| {
-                const ao = ramToOff(data, base, act_ram + @as(u32, @intCast(ai * 20))) orelse break;
-                if (ao + 20 > data.len) break;
-                const vis = data[ao + 1] != 0;
-                const cid = std.mem.readInt(u16, data[ao + 6 ..][0..2], .little);
-                const dir = data[ao + 8] & 3;
-                const hx = std.mem.readInt(u16, data[ao + 12 ..][0..2], .little);
-                const hy = std.mem.readInt(u16, data[ao + 14 ..][0..2], .little);
+        if (row.actors) |span| {
+            // Preserve the existing actor interpretation in this source
+            // transport change; neither actor count nor graphics selects events.
+            const limit = @min((span.end - span.start) / 20, 56);
+            for (0..limit) |ai| {
+                const ao = span.start + ai * 20;
                 try actors.append(arena, .{
                     .slot = @intCast(8 + ai),
-                    .char_id = cid,
-                    .x = @as(i32, hx) * 8,
-                    .y = @as(i32, hy) * 8,
-                    .facing = dir,
-                    .visible = vis,
+                    .char_id = std.mem.readInt(u16, data[ao + 6 ..][0..2], .little),
+                    .x = @as(i32, std.mem.readInt(u16, data[ao + 12 ..][0..2], .little)) * 8,
+                    .y = @as(i32, std.mem.readInt(u16, data[ao + 14 ..][0..2], .little)) * 8,
+                    .facing = data[ao + 8] & 3,
+                    .visible = data[ao + 1] != 0,
                 });
             }
         }
-
-        var events: std.ArrayList(ExtractedEvent) = .empty;
-        if (ev_ram >= base and n_ev > 0) {
-            const clamped_ev = @min(n_ev, 256);
-            // Collect all valid script offsets in this scene so each script's exact upper bound
-            // is the next script's start offset (preserving `0x31..0x32` forks and `0x28` choices).
-            var sp_offs: [256]usize = undefined;
-            var sp_count: usize = 0;
-            for (0..clamped_ev) |ei| {
-                const eo = ramToOff(data, base, ev_ram + @as(u32, @intCast(ei * 12))) orelse break;
-                if (eo + 12 > data.len) break;
-                const sp = std.mem.readInt(u32, data[eo + 8 ..][0..4], .little);
-                if (ramToOff(data, base, sp)) |so| {
-                    sp_offs[sp_count] = so;
-                    sp_count += 1;
-                }
-            }
-            for (0..clamped_ev) |ei| {
-                const eo = ramToOff(data, base, ev_ram + @as(u32, @intCast(ei * 12))) orelse break;
-                if (eo + 12 > data.len) break;
-                const trig = data[eo];
-                const pp = std.mem.readInt(u32, data[eo + 4 ..][0..4], .little);
-                const sp = std.mem.readInt(u32, data[eo + 8 ..][0..4], .little);
-                const pred_bytes: []const u8 = if (ramToOff(data, base, pp)) |po| slicePredicate(data, po) else &.{0xFF};
-                const scr_bytes: []const u8 = if (ramToOff(data, base, sp)) |so| blk: {
-                    var next_so: usize = data.len;
-                    for (sp_offs[0..sp_count]) |other| {
-                        if (other > so and other < next_so) next_so = other;
-                    }
-                    break :blk sliceScript(data, so, next_so);
-                } else &.{ 0xFF, 0xFE };
-                try events.append(arena, .{
-                    .trigger_mask = trig,
-                    .predicate_hex = try hexAlloc(arena, pred_bytes),
-                    .script_hex = try hexAlloc(arena, scr_bytes),
-                    .warp_zone = tryDecodeWarpZone(pred_bytes, scr_bytes),
-                    .cross_warp = tryDecodeCrossWarpZone(pred_bytes, scr_bytes),
-                });
-            }
-        }
-
-        try scenes.append(arena, .{
+        const events: []const ExtractedEvent = if (row.events) |span| try readSceneEvents(arena, data, base, span, marks.items) else &.{};
+        scene.* = .{
+            .source_offset = row.start,
+            .declared_scene_count = @intCast(declared),
             .scene_index = @intCast(si),
-            .room_idx = room_idx,
+            .room_idx = data[row.start],
             .actors = try actors.toOwnedSlice(arena),
-            .events = try events.toOwnedSlice(arena),
-        });
+            .events = events,
+        };
     }
-    return scenes.toOwnedSlice(arena);
+    return scenes;
+}
+
+const StreamMark = struct {
+    offset: usize,
+    kind: enum { fence, predicate, script },
+
+    fn lessThan(_: void, a: StreamMark, b: StreamMark) bool {
+        return a.offset < b.offset;
+    }
+};
+
+fn readSceneEvents(arena: std.mem.Allocator, data: []const u8, base: u32, table: Extent, bounds: []const StreamMark) ![]const ExtractedEvent {
+    const count = (table.end - table.start) / 12;
+    const events = try arena.alloc(ExtractedEvent, count);
+    for (events, 0..) |*ev, i| {
+        const eo = table.start + i * 12;
+        // All three words were validated in the first pass.
+        const trigger: u8 = @intCast(offWord(data, eo));
+        const po: usize = offWord(data, eo + 4) - base;
+        const so: usize = offWord(data, eo + 8) - base;
+        const pred = try slicePredicate(data[po..nextObject(bounds, po)]);
+        const script = try sliceScript(data[so..nextObject(bounds, so)]);
+        ev.* = .{
+            .source_index = @intCast(i),
+            .source_offset = table.start + i * 12,
+            .predicate_offset = po,
+            .script_offset = so,
+            .trigger_mask = trigger,
+            .predicate_hex = try hexAlloc(arena, pred),
+            .script_hex = try hexAlloc(arena, script),
+            .warp_zone = if (trigger == 1 and script.len == 6) tryDecodeWarpZone(pred, script) else null,
+            .cross_warp = if (trigger == 1 and script.len == 9 and script[7] == 0xFF and script[8] == 0xFE) tryDecodeCrossWarpZone(pred, script) else null,
+        };
+    }
+    return events;
 }
 
 /// Sweep EVERY `V*.BIN` area in the `SLUS_009.58` registry across all 11
@@ -551,15 +647,103 @@ test "SLUS loader slot requires the correct region bounds, LBA and length" {
     const list = load + 0x100;
     const file = load + 0x200;
     std.mem.writeInt(u32, exe[0x18..0x1c], load, .little);
-    const writes = [_][2]u32{ .{ loader_table_ram, list }, .{ loader_table_ram + 4, list + 4 }, .{ list, file }, .{ list + 4, file }, .{ file, 123 }, .{ file + 4, 999 } };
+    const writes = [_][2]u32{ .{ loader_table_ram, list }, .{ loader_table_ram + 4, list + 4 }, .{ list, file }, .{ list + 4, file }, .{ file, 123 }, .{ file + 4, 999 }, .{ loader_table_ram + 48, list }, .{ loader_table_ram + 52, list + 48 } };
     for (writes) |pair| {
         const off = exeOffset(&exe, pair[0], 4) orelse return error.TestUnexpectedResult;
         std.mem.writeInt(u32, exe[off..][0..4], pair[1], .little);
     }
     const entry = catalog.CatalogEntry{ .path = "a", .lba = 999, .size = 123 };
     try std.testing.expect(loaderMatchesFile(&exe, 0, 0, entry));
+    try std.testing.expect(loaderMatchesFile(&exe, world_region, 0, entry));
+    try std.testing.expect(!loaderMatchesFile(&exe, world_region, 0, .{ .path = "a", .lba = 998, .size = 123 }));
+    try std.testing.expect(!loaderMatchesFile(&exe, world_region, 11, entry));
+    try std.testing.expect(!loaderMatchesFile(&exe, 11, 0, entry));
     // Even though the next region's file pointer happens to match!
     try std.testing.expect(!loaderMatchesFile(&exe, 0, 1, entry));
     try std.testing.expect(!loaderMatchesFile(&exe, 0, 0, .{ .path = "a", .lba = 998, .size = 123 }));
     try std.testing.expect(!loaderMatchesFile(&exe, 0, 0, .{ .path = "a", .lba = 999, .size = 124 }));
+}
+
+const SourceReaderFixture = struct {
+    fn word(data: []u8, off: usize, value: u32) void {
+        std.mem.writeInt(u32, data[off..][0..4], value, .little);
+    }
+
+    fn descriptor(data: []u8, off: usize, table: u32, graphics: u8, compact: bool) void {
+        data[off] = graphics;
+        data[off + (if (compact) @as(usize, 8) else 10)] = 1;
+        word(data, off + (if (compact) @as(usize, 16) else 20), table);
+    }
+
+    fn event(data: []u8, off: usize, pred: u32, script: u32) void {
+        word(data, off, 1);
+        word(data, off + 4, pred);
+        word(data, off + 8, script);
+    }
+};
+
+test "native room events retain independent logical descriptors and long opaque scripts" {
+    const f = SourceReaderFixture;
+    var buf: [4800]u8 = @splat(0);
+    const base: u32 = 0x8015dc50;
+    f.word(&buf, 0, base + 12);
+    f.word(&buf, 12, base + 80);
+    f.word(&buf, 16, 2);
+    f.word(&buf, 80, base + 32);
+    f.descriptor(&buf, 32, base + 84, 200, false);
+    f.descriptor(&buf, 56, base + 96, 200, false);
+    f.event(&buf, 84, base + 108, base + 118);
+    f.event(&buf, 96, base + 112, base + 4700);
+    @memcpy(buf[108..112], &[_]u8{ 0x27, 2, 8, 3 });
+    buf[112] = 0xFF;
+    // The first predicate is in this descriptor's own stream extent. Move
+    // the other predicate so it can't own the first's FF marker.
+    f.word(&buf, 100, base + 113);
+    buf[113] = 0xFF;
+    @memcpy(buf[118..122], &[_]u8{ 0x31, 1, 0xFF, 0xFE });
+    @memcpy(buf[4698..4702], &[_]u8{ 0xFF, 0xFE, 0xFF, 0xFE });
+    // A per-scene fence would include the second event's terminator.
+    // The global source-directory fence at 4700 prevents that spill.
+    var allocator = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer allocator.deinit();
+    const a = allocator.allocator();
+    const scenes = try extractAreaScenes(a, &buf);
+    try std.testing.expectEqual(@as(usize, 2), scenes.len);
+    try std.testing.expectEqual(@as(u8, 200), scenes[0].room_idx);
+    try std.testing.expectEqual(scenes[0].room_idx, scenes[1].room_idx);
+    try std.testing.expectEqual(@as(u8, 1), scenes[1].scene_index);
+    try std.testing.expectEqual(@as(usize, 56), scenes[1].source_offset);
+    try std.testing.expectEqualStrings("27020803ff", scenes[0].events[0].predicate_hex);
+    try std.testing.expectEqual(@as(usize, (4700 - 118) * 2), scenes[0].events[0].script_hex.len);
+    try std.testing.expectEqualStrings("fffe", scenes[1].events[0].script_hex);
+
+    buf[85] = 1;
+    try std.testing.expectError(error.InvalidFieldTriggerWord, extractAreaScenes(a, &buf));
+    buf[85] = 0;
+    f.word(&buf, 92, base + 85);
+    try std.testing.expectError(error.InvalidFieldStreamPointer, extractAreaScenes(a, &buf));
+}
+
+test "WF compact world keeps real rows and rejects an unterminated nonempty script" {
+    const f = SourceReaderFixture;
+    const base: u32 = 0x80179800;
+    var buf: [128]u8 = @splat(0);
+    f.word(&buf, 0, base + 8);
+    f.word(&buf, 8, base + 64);
+    f.word(&buf, 12, 1);
+    f.word(&buf, 64, base + 44);
+    f.descriptor(&buf, 44, base + 32, 0, true);
+    f.event(&buf, 32, base + 70, base + 76);
+    @memcpy(buf[70..76], &[_]u8{ 0x27, 0, 10, 0xFF, 30, 0xFF });
+    @memcpy(buf[76..79], &[_]u8{ 0x2E, 0xFF, 0xFE });
+    var allocator = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer allocator.deinit();
+    const a = allocator.allocator();
+    const scene = (try extractWorldScenes(a, &buf))[0];
+    try std.testing.expectEqual(@as(usize, 0), scene.actors.len);
+    try std.testing.expectEqual(@as(usize, 1), scene.events.len);
+    try std.testing.expectEqualStrings("27000aff1eff", scene.events[0].predicate_hex);
+    try std.testing.expectEqualStrings("2efffe", scene.events[0].script_hex);
+    buf[78] = 0;
+    try std.testing.expectError(error.UnterminatedFieldScript, extractWorldScenes(a, &buf));
 }

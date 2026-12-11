@@ -803,6 +803,77 @@ pub fn renderCampaignRoom(arena: std.mem.Allocator, data: []const u8, room_index
     return renderFieldRoom(arena, data, room_index, .default_hero);
 }
 
+/// Scene selector is a native byte indexing a separate graphics table at
+/// V header +8. For example VE12's only logical scene selects graphics 4.
+pub fn renderSceneGeometry(arena: std.mem.Allocator, data: []const u8, graphics_index: usize, default_hero: bool) !RoomRender {
+    const base = try detectLoadBase(data);
+    const graphics = try sceneGeometry(data, base, graphics_index);
+    return renderFieldGeometry(arena, data, base, graphics, if (default_hero) .default_hero else .diagnostic_tiles);
+}
+
+fn fits(data: []const u8, base: u32, ram: u32, bytes: usize) bool {
+    if (ram & 3 != 0 or ram < base) return false;
+    const offset: usize = ram - base;
+    return offset <= data.len and bytes <= data.len - offset;
+}
+
+fn sceneGeometry(data: []const u8, base: u32, index: usize) !u32 {
+    if (data.len < 4 or index > std.math.maxInt(u8)) return error.InvalidRoomHeader;
+    const header = std.mem.readInt(u32, data[0..4], .little);
+    if (!fits(data, base, header, 36)) return error.InvalidAreaHeader;
+    const head: usize = header - base;
+    const table = try readU32Ram(data, base, header + 8);
+    if (!fits(data, base, table, 4)) return error.InvalidRoomHeader;
+    const table_off: usize = table - base;
+
+    // Stop before any known following top-level object: scene descriptor
+    // run, its pointer pair, root header, or another header-owned table.
+    // Unpointed packed tables can follow too; validate the contiguous
+    // row run structurally and never jump over the first invalid row.
+    var stop = data.len;
+    if (head > table_off) stop = head;
+    for ([_]usize{ 0, 12, 20, 24, 28, 32 }) |field| {
+        const p = try readU32Ram(data, base, header + @as(u32, @intCast(field)));
+        if (fits(data, base, p, 4) and p > table) stop = @min(stop, p - base);
+        if (field == 0 and fits(data, base, p, 4)) {
+            const scenes = try readU32Ram(data, base, p);
+            if (fits(data, base, scenes, 24) and scenes > table) stop = @min(stop, scenes - base);
+        }
+    }
+    for (0..index + 1) |i| {
+        const row = table_off + i * 4;
+        if (row + 4 > stop) return error.InvalidRoomHeader;
+        const desc = std.mem.readInt(u32, data[row..][0..4], .little);
+        if (!fits(data, base, desc, 64)) return error.InvalidRoomHeader;
+        if (desc > table) {
+            stop = @min(stop, desc - base);
+            if (row + 4 > stop) return error.InvalidRoomHeader;
+        }
+        const bytes = data[desc - base ..][0..64];
+        const width = std.mem.readInt(u16, bytes[0..2], .little);
+        const height = std.mem.readInt(u16, bytes[2..4], .little);
+        const layers = bytes[4];
+        const pages = std.mem.readInt(u32, bytes[12..16], .little);
+        const cluts = std.mem.readInt(u32, bytes[28..32], .little);
+        if (width == 0 or height == 0 or width % 16 != 0 or height % 16 != 0 or
+            layers == 0 or layers > 16 or bytes[5] > layers or pages == 0 or pages > 256 or cluts == 0 or cluts > 256)
+            return error.InvalidRoomHeader;
+        for ([_]struct { field: u8, length: usize }{
+            .{ .field = 8, .length = @as(usize, layers) * 4 },
+            .{ .field = 16, .length = pages },
+            .{ .field = 20, .length = 4 * @as(usize, pages) },
+            .{ .field = 24, .length = @as(usize, layers) * 4 },
+            .{ .field = 32, .length = 4 * @as(usize, cluts) },
+            .{ .field = 36, .length = 4 * @as(usize, pages) },
+        }) |ref| {
+            if (!fits(data, base, std.mem.readInt(u32, bytes[ref.field..][0..4], .little), ref.length))
+                return error.InvalidRoomHeader;
+        }
+        if (i == index) return desc;
+    }
+    unreachable;
+}
+
 const CollisionView = enum { diagnostic_tiles, default_hero };
 
 /// 0x80099858: 16px field tiles have four 8px quadrants. At the west room
@@ -857,6 +928,10 @@ fn renderFieldRoom(arena: std.mem.Allocator, data: []const u8, room_index: usize
     const rooms_tbl_ram = try readU32Ram(data, base, hdr_ram + 8);
     if (room_index >= declared_rooms) return error.InvalidRoomHeader;
     const room_ram = try readU32Ram(data, base, rooms_tbl_ram + @as(u32, @intCast(room_index * 4)));
+    return renderFieldGeometry(arena, data, base, room_ram, view);
+}
+
+fn renderFieldGeometry(arena: std.mem.Allocator, data: []const u8, base: u32, room_ram: u32, view: CollisionView) !RoomRender {
     const width = try readU16Ram(data, base, room_ram + 0);
     const height = try readU16Ram(data, base, room_ram + 2);
     if (width == 0 or height == 0 or (width % 16) != 0 or (height % 16) != 0) return error.InvalidRoomHeader;
@@ -1253,4 +1328,29 @@ test "retail start ground admits both original shoes at the exact spawn but not 
     try std.testing.expectEqual(@as(u8, '0'), room.walkable[spawn + columns]);
     std.crypto.hash.sha2.Sha256.hash(room.walkable, &hash, .{});
     try std.testing.expectEqualStrings("e8cc63f7e7f1a008f8e990176e7fa13f1c8dff6e80e0fc6af65bf9286db95577", &std.fmt.bytesToHex(hash, .lower));
+}
+
+test "scene geometry extends beyond the logical count but never past a native table boundary" {
+    const base = buffer1_base;
+    var data: [512]u8 = @splat(0);
+    // Two valid graphics slots for one logical scene. A third pointer
+    // resembling a good descriptor sits at the next known object.
+    for ([_][2]u32{
+        .{ 0, base + 32 },   .{ 32, base + 116 },  .{ 36, 1 },           .{ 40, base + 72 },
+        .{ 52, base + 80 },  .{ 72, base + 160 },  .{ 76, base + 160 },  .{ 80, base + 160 },
+        .{ 116, base + 92 }, .{ 160, 0x00100010 }, .{ 164, 0x00000101 }, .{ 168, base + 300 },
+        .{ 172, 1 },         .{ 176, base + 304 }, .{ 180, base + 308 }, .{ 184, base + 312 },
+        .{ 188, 1 },         .{ 192, base + 316 }, .{ 196, base + 320 },
+    }) |kv| std.mem.writeInt(u32, data[kv[0]..][0..4], kv[1], .little);
+    try std.testing.expectEqual(base + 160, try sceneGeometry(&data, base, 1));
+    try std.testing.expectError(error.InvalidRoomHeader, sceneGeometry(&data, base, 2));
+    try std.testing.expectError(error.InvalidRoomHeader, sceneGeometry(&data, base, 256));
+    // Missing first row cannot rebase to the second; a mere in-image
+    // pointer is not evidence of the requisite descriptor structure.
+    data[72..76].* = @splat(0);
+    try std.testing.expectError(error.InvalidRoomHeader, sceneGeometry(&data, base, 1));
+    std.mem.writeInt(u32, data[72..76], base + 340, .little);
+    try std.testing.expectError(error.InvalidRoomHeader, sceneGeometry(&data, base, 0));
+    data[40..44].* = @splat(0);
+    try std.testing.expectError(error.InvalidRoomHeader, sceneGeometry(&data, base, 0));
 }
