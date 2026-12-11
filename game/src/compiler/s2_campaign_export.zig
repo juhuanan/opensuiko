@@ -986,6 +986,7 @@ pub fn exportCampaignPackage(
         if (fst.lba != 96793 or fst.size != 170380) return error.InvalidS2KoSource;
         const program = try image.extract(io, gpa, fst.lba, fst.size);
         defer gpa.free(program);
+        ordinary.continuation = try @import("s2_battle_continuation.zig").acquire(io, gpa, image, entries, slus_bytes, .{ .lba = fst.lba, .size = fst.size, .bytes = program });
         ordinary.ko_observers = try s2_battle_sources.koObservers(arena, fst.lba, program);
         ordinary.child_bank = try @import("s2_recipient_children.zig").acquire(arena, gpa, io, image, entries, slus_bytes, program, ordinary);
     }

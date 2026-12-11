@@ -5,6 +5,7 @@ const std = @import("std");
 pub const actions = @import("s2_ordinary_actions.zig");
 pub const strike = @import("s2_battle_strike.zig");
 pub const Targeting = strike.target.Policy;
+pub const second_pilot = @import("s2_battle_continuation.zig");
 pub const KoRelations = @import("s2_knockout_observers.zig").Relations;
 pub const KoRelation = KoRelations.Pair;
 pub const Kind = enum(u3) { item, armor, rune, farm, trade, key, dish };
@@ -212,8 +213,10 @@ pub const Catalog = struct {
     ko_observers: ?KoRelations = null,
     active_programs: []const feedback.ActivePrograms = &.{},
     child_bank: ?feedback.child.Packet = null,
+    continuation: ?second_pilot.Packet = null,
 
     pub fn validate(c: Catalog) !void {
+        if (c.continuation) |*v| try v.validate();
         if (c.ko_observers) |v| try v.validate();
         if (c.child_bank) |v| try v.validate();
         if (c.active_programs.len > 83) return error.StaleS2ActorPrograms;
@@ -257,7 +260,7 @@ pub const Catalog = struct {
     /// and stop at its selected unfinished ordinal. No rejection sampling.
     pub fn findDiagnostic(c: Catalog, region: u8, area: u8, selector: u8) ?Bound {
         for (c.areas) |*a| if (a.region == region and a.area == area) {
-            for (a.encounters) |*e| if (e.selector == selector) return .{ .area = a, .encounter = e, .ko_observers = c.ko_observers, .active_programs = c.active_programs, .child_bank = c.child_bank };
+            for (a.encounters) |*e| if (e.selector == selector) return .{ .area = a, .encounter = e, .ko_observers = c.ko_observers, .active_programs = c.active_programs, .child_bank = c.child_bank, .continuation = c.continuation };
             return null;
         };
         return null;
@@ -346,6 +349,7 @@ pub const Bound = struct {
 
     active_programs: []const feedback.ActivePrograms = &.{},
     child_bank: ?feedback.child.Packet = null,
+    continuation: ?second_pilot.Packet = null,
 
     pub fn actorAt(b: Bound, ordinal: u8, physical: u8) !EnemyRef {
         const v = try b.encounter.at(ordinal);

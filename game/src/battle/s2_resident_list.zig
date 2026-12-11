@@ -1,6 +1,6 @@
 //! One resident BBE08 owner for a finished numerical list. Shares the actor
 //! VM, effect banks, camera and native Draws with each contact. This is NOT
-//! a finished battle, list disposal, reward/defeat, or a caller for the field transition.
+//! a finished battle, command input, reward/defeat, or a field transition.
 const std = @import("std");
 const form = @import("s2_ordinary_formations");
 const f = form.feedback;
@@ -9,6 +9,8 @@ const c = @import("s2_contact_actor.zig");
 const ko = @import("s2_knockout_playback.zig");
 const vm = @import("battle_actor_program.zig");
 const host = @import("battle_actor_host.zig");
+const succ = @import("s2_round_successor.zig");
+pub const ContinueInput = succ.Control;
 const Draws = @import("battle_rules").Draws;
 const Cam = c.attachment.camera;
 const ko_bit: u32 = 0x800000;
@@ -94,6 +96,7 @@ const Idle = struct {
 
 pub const RecordTrace = struct {
     origin: actions.Ticket,
+    issued: actions.Record, // immutable history; never the reusable node or live effect object
     popped: u32,
     started: ?u32 = null,
     pose: ?u32 = null,
@@ -102,7 +105,7 @@ pub const RecordTrace = struct {
     issuer_done: ?u32 = null,
     released: ?u32 = null,
 };
-pub const Stage = enum { scan, pop, dispatch, clear, outer_wait, before_disposal, held };
+pub const Stage = enum { scan, pop, dispatch, clear, outer_wait, before_disposal, successor, held };
 const Controller = @This();
 anchor: ?*const Controller = null,
 view: *ko.View = undefined,
@@ -134,6 +137,8 @@ actor_restarts: [12]usize = @splat(0),
 shots: u32 = 0,
 drained_at: ?u32 = null,
 hold: ?anyerror = null,
+continuation: ?succ.Next = null,
+pass: enum { outside, main, resource, after_sprites } = .outside,
 
 fn bindIdle(q: *const actions.Actions, id: u8) !Idle {
     if (id < q.n) {
@@ -246,7 +251,7 @@ pub fn bind(q: *Controller, v: *ko.View, pool: *c.FixedPool, rng: *Draws, cam: *
 }
 fn check(q: *Controller) !void {
     const v = q.view;
-    if (q.anchor != q or v.list != q.source or q.source.anchor != q.source or q.source.playback_owner != @as(*const anyopaque, @ptrCast(q)) or q.source.generation != q.generation or q.source.count != q.count or
+    if (q.pass != .outside or q.anchor != q or v.list != q.source or q.source.anchor != q.source or q.source.playback_owner != @as(*const anyopaque, @ptrCast(q)) or q.source.generation != q.generation or q.source.count != (if (q.continuation != null and q.continuation.?.freed != null) @as(u8, 0) else q.count) or
         q.source.n != q.n or q.source.m != q.m or v.runtime != q.runtime or v.runtime.actors.ptr != q.body or v.rows.ptr != q.rows or v.rows.len != @as(usize, q.n) + q.m or v.runtime.actors.len != v.rows.len or
         v.particles != q.pool.cells or v.effect_banks != q.effects or !q.effects.live(q.source) or v.child_camera != q.cam or v.camera == null or v.return_camera == null or v.return_camera.?.owner != @as(*anyopaque, @ptrCast(q)) or
         v.list.random_owner != @as(*const anyopaque, @ptrCast(q.draws)) or q.draws.bios_state != q.expected_word or q.draws.cursor != q.expected_draw or !q.draws.valid()) return error.StaleS2ResidentList;
@@ -290,16 +295,13 @@ fn gate(q: *Controller, frame: u32) !void {
             // while positive; only the 30th invocation enters node disposal.
             // A surviving party AND enemy on this normal no-win list cannot
             // arm BF18's winning preload, even if the input flag is set.
-            if (q.source.phase != .list_exhausted or q.delay <= 1) return error.UnboundS2ListDisposal;
-            if (for (q.source.enemies[0..q.m]) |e| {
-                if (e.hp != 0) break false;
-            } else true) return error.UnboundS2ListDisposal;
-            if (for (q.source.people[0..q.n]) |p| {
-                if (p.hp != 0) break false;
-            } else true) return error.UnboundS2ListDisposal;
+            if (q.source.phase != .list_exhausted or q.delay <= 1 or try q.source.disposition() != .next_commands)
+                return error.UnboundS2ListDisposal;
             q.delay -= 1;
             if (q.delay == 1) q.stage = .before_disposal;
         },
+        .before_disposal => try q.dispose(frame),
+        .successor => if (q.continuation) |*n| try n.main(q, frame) else return error.UnboundS2SecondPilot,
         .scan => {
             q.delay -%= 1;
             if (q.delay > 0) return;
@@ -330,7 +332,7 @@ fn gate(q: *Controller, frame: u32) !void {
             q.mixed = false;
             q.current = q.next;
             q.next += 1;
-            q.traces[t.index] = .{ .origin = t, .popped = frame };
+            q.traces[t.index] = .{ .origin = t, .issued = node.contact, .popped = frame };
             q.stage = .dispatch;
         },
         .dispatch => {
@@ -392,10 +394,74 @@ fn gate(q: *Controller, frame: u32) !void {
         else => unreachable,
     }
 }
+/// Borrow actual current bag, duration/queue priors and opt in before the
+/// first BBE08 poll. Missing material never authorizes the next program.
+pub fn attachContinuation(q: *Controller, current: ContinueInput) !void {
+    if (q.anchor != q or q.continuation != null or q.next != 0 or q.stage != .scan or q.delay != 20) return error.StaleS2SecondPilot;
+    try q.check();
+    q.continuation = try succ.Next.issue(q, current);
+}
+
+fn canDispose(q: *Controller) !void {
+    if (q.continuation == null or q.continuation.?.freed != null or q.stage != .before_disposal or q.delay != 1 or
+        q.drained_at == null or q.ordinal - q.drained_at.? != 29 or q.next != q.count or q.count == 0 or
+        q.source.phase != .list_exhausted or try q.source.disposition() != .next_commands) return error.UnboundS2ListDisposal;
+    const hooks = (try q.source.b.encounter.at(q.source.enemies[0].ref.ordinal)).setup.playback_hooks orelse return error.UnboundS2ListDisposal;
+    if (hooks.ending != 0) return error.UnboundS2EndingHook;
+    const observed: u30 = @truncate((@as(u32, 1) << @intCast(q.count)) - 1);
+    if (q.source.contact_nodes != observed or q.source.released_contacts != observed or q.source.observed_nodes != 0) return error.StaleS2ResidentList;
+    // Our supported actors have relinquished all node borrows. Keep a live
+    // nonbusy return/alternate holder held instead of freeing its object.
+    for (q.idle[0..q.view.rows.len]) |x| if (x.active != null) return error.UnboundS2NodeBorrow;
+    for (q.source.records(), q.traces[0..q.count], q.contacts[0..q.count], 0..) |*node, t, *ct, i| {
+        const tr = t orelse return error.StaleS2ResidentList;
+        if (node.* != .contact or ct.anchor != ct or ct.phase != .released or ct.resource.record != &node.contact or
+            ct.ticket.owner != q.source or ct.ticket.index != i or !same(ct.ticket, tr.origin) or
+            !same(node.contact, tr.issued) or !same(node.contact.origin, tr.origin) or tr.released == null or tr.released.? > q.ordinal)
+            return error.StaleS2ResidentList;
+    }
+}
+fn dispose(q: *Controller, frame: u32) !void {
+    try q.canDispose();
+    const n = &q.continuation.?;
+    // BBF70..BFD4, CE4B8/CE7AC: each of these admitted ordinary nodes
+    // owns one allocated target-effect row. Retire its borrow then its node,
+    // in list order. Port storage is bounded inline, not the PS1 heap.
+    for (q.contacts[0..q.count]) |*ct| {
+        ct.* = .{};
+        n.freed_effects += 1;
+        n.freed_nodes += 1;
+    }
+    q.source.count = 0;
+    q.source.phase = .disposed;
+    q.source.contact_nodes = 0;
+    q.source.released_contacts = 0;
+    q.source.last_observation = null;
+    q.current = null;
+    n.freed = frame;
+    n.phase = .select;
+    q.delay = 0;
+    q.stage = .successor;
+}
+
+/// A deliberately separate entry from the established pre-disposal checkpoint.
+/// Wrong frame, copied controller, missing/unreleased record or wrong ending
+/// hook rejects before advancing any actor, graphics bank, HP or RNG.
+pub fn continueRound(q: *Controller, frame: u32) !void {
+    if (q.anchor != q or q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1) return error.StaleS2ResidentFrame;
+    try q.check();
+    try q.canDispose();
+    try q.drive(frame);
+}
 pub fn advance(q: *Controller, frame: u32) !void {
     if (q.anchor != q) return error.StaleS2ResidentList;
     try q.check();
     if (q.ordinal == std.math.maxInt(u32) or frame != q.ordinal + 1 or q.stage == .held or q.stage == .before_disposal) return error.StaleS2ResidentFrame;
+    if (q.stage == .successor and q.continuation.?.phase == .needs_menu_and_sheet) return error.UnboundS2SecondRoundPresentation;
+    try q.drive(frame);
+}
+fn drive(q: *Controller, frame: u32) !void {
+    defer q.pass = .outside;
     q.perform(frame) catch |err| {
         q.hold = err;
         q.stage = .held;
@@ -443,11 +509,17 @@ fn perform(q: *Controller, frame: u32) !void {
         }
     };
     // BBE08 executes one dispatcher then actor+116 in compact order.
-    // Its distinct D45BC prefetch may be pending or completed. The ordinary
-    // SEC init sets +9000/+9008/+8992 and neither draws nor gates these
-    // records; this owner neither acknowledges a CD read nor starts SEC.
     const in_outer_wait = q.stage == .outer_wait;
+    const resident_poll = switch (q.stage) {
+        .scan, .pop, .dispatch, .clear => true,
+        else => false,
+    };
+    const bbd38 = q.stage == .successor and q.continuation.?.phase == .wait_pilot;
+    q.pass = .main;
     try q.gate(frame);
+    q.pass = .resource;
+    if (resident_poll or bbd38) if (q.continuation) |*n| try n.poll(q, frame);
+
     for (0..v.rows.len) |who| {
         const id: u8 = @intCast(who);
         for (q.contacts[0..q.count], 0..) |*ct, index| {
@@ -483,6 +555,8 @@ fn perform(q: *Controller, frame: u32) !void {
             x.present(a);
         }
     }
+    q.pass = .after_sprites;
+    if (q.continuation) |*n| try n.afterSprites(q, frame);
     q.effects.numberTail();
     try q.pool.graphics();
     try q.effects.particleTail(q.draws);

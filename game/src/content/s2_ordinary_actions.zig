@@ -85,7 +85,7 @@ const Stream = struct {
     }
 };
 pub const Ticket = struct { owner: *const Actions, generation: u64, index: usize, base: Stream };
-pub const Phase = enum { acting, list_exhausted, require_knockout_observer, checked_knockout, require_observer_effect, observer_recorded, no_living_enemies };
+pub const Phase = enum { acting, list_exhausted, require_knockout_observer, checked_knockout, require_observer_effect, observer_recorded, no_living_enemies, disposed, awaiting_commands, second_prepared };
 
 /// SLUS 800BDE94/800BDEEC: begin the issuer's P1. A hit's BE434 waits
 /// for object+128 bit 2 then reads the ISSUER's P8, performed by the
@@ -136,7 +136,7 @@ pub const Actions = struct {
     m: u8 = 0,
     people: [6]form.PartyTarget = undefined,
     enemies: [6]form.Opponent = undefined,
-    choices: [6]Choice = undefined,
+    choices: [6]?Choice = @splat(null),
     party_turns: [6]order.Party = undefined,
     enemy_turns: [6]order.Enemy = undefined,
     uses: [6]?u8 = @splat(null),
@@ -216,6 +216,79 @@ pub const Actions = struct {
 
     pub fn records(self: *const Actions) []const Node {
         return self.list[0..self.count];
+    }
+
+    pub const Exit = enum {
+        next_commands,
+        no_enemy_control,
+        no_party_control,
+        /// FST FB40 / FB70. Selecting the source program is not the award,
+        /// field callback or game-over disposition.
+        pub fn queuedProgram(e: Exit) ?u8 {
+            return switch (e) {
+                .next_commands => 109,
+                .no_enemy_control => 113,
+                .no_party_control => null,
+            };
+        }
+    };
+    /// FST F784 / SEC 3EF3C use working status (+88), not displayed KO or
+    /// even HP alone. Victory/defeat program *selection* is not a result.
+    /// Only ordinary completed actions are represented here, never an escape.
+    pub fn disposition(a: *const Actions) !Exit {
+        if (a.anchor != a or a.n == 0 or a.n > 6 or a.m == 0 or a.m > 6) return error.UnboundS2RoundDisposition;
+        switch (a.phase) {
+            .list_exhausted, .no_living_enemies, .disposed, .awaiting_commands, .second_prepared => {},
+            else => return error.UnboundS2RoundDisposition,
+        }
+        var foe_live = false;
+        for (a.enemies[0..a.m]) |foe| {
+            if ((foe.hp == 0) != (foe.status & knocked_out != 0)) return error.UnboundS2RoundDisposition;
+            if (foe.status & 0x04a00000 == 0) foe_live = true;
+        }
+        if (!foe_live) return .no_enemy_control;
+        for (a.people[0..a.n]) |m| {
+            const bits = m.defender.actor.status;
+            if ((m.hp == 0) != (bits & knocked_out != 0)) return error.UnboundS2RoundDisposition;
+            if (bits & 0x04a04000 == 0) return .next_commands;
+        }
+        return .no_party_control;
+    }
+
+    /// SEC 4B514, on live, healthy, unsocketed, ordinary combatants. Refuse
+    /// unowned ailments/gear/low-health paths rather than refilling the party
+    /// or reusing first-round meter values. No random call on this branch.
+    pub fn secondVitals(a: *Actions, resource: form.second_pilot.Resource, read: anytype, lease: form.second_pilot.Lease) !void {
+        const pilot = resource.packet;
+        if (lease.owner != a.playback_owner or lease.generation != a.generation or !resource.isCompletedFor(read, lease)) return error.StaleS2SecondPilot;
+        if (a.anchor != a or a.phase != .awaiting_commands or a.count != 0 or a.b.continuation == null or
+            pilot != &a.b.continuation.? or try a.disposition() != .next_commands) return error.UnboundS2SecondRoundStatus;
+        var next = a.*;
+        for (next.people[0..next.n], 0..) |*m, i| {
+            const d = &m.defender;
+            const offense = d.offense orelse return error.UnboundS2SecondRoundStatus;
+            if ((m.cid != 1 and m.cid != 80) or offense.cid != m.cid or offense.weapon_rune != 0 or
+                m.hp > m.max_hp or m.hp <= m.max_hp / 3 or d.actor.status & ~@as(u32, 0x18000000) != 0 or
+                !std.mem.allEqual(u8, &d.actor.runes, 0) or !plainEquipment(d.actor, false) or
+                next.party_turns[i].status != d.actor.status or next.party_turns[i].round_flags != 0)
+                return error.UnboundS2SecondRoundStatus;
+            const cl = try pilot.classFor(m.cid);
+            const rates = next.rates[i] orelse return error.MissingS2HitMeterRates;
+            if (rates.cid != m.cid or rates.base != cl.hit_base or rates.scale != cl.hit_scale) return error.UnboundS2SecondRoundStatus;
+            const r = try cl.afterDecay(next.meters[i], d.actor.status & ~@as(u32, 0x18000000), false);
+            next.meters[i] = r.value;
+            d.actor.status = r.status;
+            next.party_turns[i].status = r.status;
+            if (d.counter_state > 0) d.counter_state -= 1;
+        }
+        for (next.enemies[0..next.m]) |e| {
+            if (!std.meta.eql(try next.b.actorAt(e.ref.ordinal, e.ref.physical), e.ref)) return error.StaleS2EnemyActor;
+            const v = try next.b.encounter.at(e.ref.ordinal);
+            const src = next.b.area.enemies[v.slots[e.ref.physical].?.profile];
+            if (e.status != 0 or e.hp > src.max_hp or e.hp <= src.max_hp / 3) return error.UnboundS2SecondRoundStatus;
+        }
+        next.phase = .second_prepared;
+        a.* = next;
     }
 
     fn vitals(a: *const Actions, raw: u8) Vitals {
@@ -362,7 +435,7 @@ pub const Actions = struct {
         var r: Record = .{ .origin = t, .issuer = 0, .target = 0, .affected = 0, .kind = .miss, .amount = 0, .before = undefined, .after = undefined, .draws = .{ .from = self.base.count, .to = undefined } };
         switch (action.slot) {
             .party => |i| {
-                const choice = a.choices[i];
+                const choice = a.choices[i] orelse return error.WrongS2CommandFrame;
                 if (choice != .attack) return error.WrongS2CommandFrame;
                 const ref = choice.attack;
                 const f = form.ActionFrame{ .attempt = self, .random_owner = draws, .generation = a.generation, .issue = @as(u64, a.count) + 1, .actor = .{ .compact = i, .cid = a.people[i].cid } };

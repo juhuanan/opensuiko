@@ -774,6 +774,7 @@ pub fn build(b: *std.Build) !void {
         "src/compiler/s2_battle_encounters.zig",
         "src/compiler/s2_battle_sources.zig",
         "src/compiler/s2_combat_feedback.zig",
+        "src/compiler/s2_battle_continuation.zig",
         "src/compiler/s2_lzss.zig",
         "src/compiler/s2_text.zig",
         "src/compiler/s2_tables.zig",
