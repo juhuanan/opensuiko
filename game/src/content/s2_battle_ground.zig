@@ -21,7 +21,12 @@ pub const Ground = struct {
     origin: u16,
     vertices: []const [3]i16,
     pub fn validate(g: Ground) !void {
-        if (g.material) |m| try m.checkGround(g.source, g.width, g.height);
+        if (g.material) |m| {
+            try m.checkGround(g.source, g.width, g.height);
+            if (m.native_topology) |proof| {
+                if (proof.vertex_source != g.vertex_source) return error.UnboundS2BackdropTopology;
+            }
+        }
         if (g.default_shot) |shot| try shot.validate();
         if (g.source == 0 or g.vertex_source == 0 or g.width == 0 or g.height == 0 or g.width > 64 or g.height > 64 or g.vertices.len != (@as(usize, g.width) + 1) * (@as(usize, g.height) + 1) or g.origin >= g.vertices.len or g.vertices[g.origin][0] != 0 or g.vertices[g.origin][1] != 0) return error.InvalidS2Ground;
         for (g.vertices[0..g.origin]) |v| if (v[0] == 0 and v[1] == 0) return error.InvalidS2Ground;

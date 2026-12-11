@@ -329,3 +329,190 @@ test "published S2 resident pieces and native backdrop cells draw on the shared 
     try @import("s2_ordinary_enemy_contact.zig").observeLossCapture(.{ .context = &probe, .materials = MaterialProbe.inspect });
     try std.testing.expect(probe.samples == 2 and probe.poses == 9 and probe.overlaps > 0);
 }
+
+const ProjectedProbe = struct {
+    dir: std.Io.Dir,
+    samples: u8 = 0,
+    pixels: [2][32]u8 = undefined,
+    fn updateInt(d: *Sha, comptime T: type, value: T) void {
+        var buf: [@sizeOf(T)]u8 = undefined;
+        std.mem.writeInt(T, &buf, value, .little);
+        d.update(&buf);
+    }
+    fn inspect(raw: *anyopaque, q: *Resident, h: *const Resident.loss_phase.Handoff, request: frames.Request) anyerror!void {
+        const self: *ProjectedProbe = @ptrCast(@alignCast(raw));
+        const a = std.testing.allocator;
+        const vb = q.source.b.area.region == 1;
+        const before = q.draws.*;
+        const scene = try material.describe(h, q, request);
+        var assets = try material.Assets.load(&scene, io, self.dir, a);
+        defer assets.deinit();
+        var floor = try fv.Primary.load(a, h, q, request, &assets);
+        defer floor.deinit();
+        const P = material.primary;
+        const got = floor.plan.counts;
+        const want: P.Counts = if (vb) .{ .rectangles = 64, .coarse_rejected = 30, .empty = 44, .culled = 1, .offscreen_x = 3, .gt4 = 84, .gt3 = 4 } else .{ .rectangles = 120, .coarse_rejected = 68, .empty = 16, .offscreen_x = 24, .gt4 = 168 };
+        try std.testing.expectEqualDeep(want, got);
+        var hash = Sha.init(.{});
+        for (floor.plan.packets) |p| {
+            updateInt(&hash, u16, p.cell);
+            updateInt(&hash, u16, p.issued);
+            hash.update(&.{ @intCast(p.kind.count()), p.page, p.clut, p.bucket });
+            for (p.points[0..p.kind.count()]) |pt| {
+                updateInt(&hash, i16, pt.xy[0]);
+                updateInt(&hash, i16, pt.xy[1]);
+                updateInt(&hash, u16, pt.sz);
+                hash.update(&pt.uv);
+            }
+        }
+        // An independent reader of the two original area overlays decoded
+        // their geometry/CLUT independently and walked linked OT buckets.
+        const expected = if (vb) @as([]const u8, "ae27d7e06da61215f97fc212c00138411bd1196856dd696e790dd647ca5b011d") else "cefd040eaf09e420da487c0950d103d7addd1a28ef56a2891d06d1dbcee192ca";
+        try std.testing.expectEqualStrings(expected, &std.fmt.bytesToHex(hash.finalResult(), .lower));
+        var bad = request;
+        bad.generation += 1;
+        try std.testing.expectError(error.StaleS2MaterialPublication, floor.plan.ensureLive(h, q, bad, &assets));
+        const parent = q.cam.current;
+        q.cam.current[0][0] += 1;
+        {
+            defer q.cam.current = parent;
+            try std.testing.expectError(error.UnboundS2GroundCamera, floor.plan.ensureLive(h, q, request, &assets));
+        }
+        var alias = assets;
+        try std.testing.expectError(error.StaleS2MaterialPublication, floor.plan.ensureLive(h, q, request, &alias));
+        const texture = try platform.loadPointCanvas(320, 240);
+        defer rl.unloadRenderTexture(texture);
+        rl.beginTextureMode(texture);
+        {
+            defer rl.endTextureMode();
+            rl.clearBackground(.blank);
+            try floor.drawUnlit(h, q, request, &assets);
+        }
+        var image = try rl.loadImageFromTexture(texture.texture);
+        defer rl.unloadImage(image);
+        rl.imageFlipVertical(&image);
+        const data: [*]const [4]u8 = @ptrCast(image.data);
+        const samples = if (vb) [_][3]u16{ .{ 62, 136, 0x216c }, .{ 153, 150, 0x256b }, .{ 12, 174, 0x0442 }, .{ 41, 174, 0x298c }, .{ 179, 174, 0x298d }, .{ 202, 174, 0x1908 } } else [_][3]u16{ .{ 111, 55, 0x2529 }, .{ 279, 55, 0x1cc6 }, .{ 259, 72, 0x18a5 }, .{ 279, 72, 0x14a5 }, .{ 41, 94, 0x314b }, .{ 232, 94, 0x316a } };
+        for (samples) |s| try std.testing.expectEqual(MaterialProbe.rgba(s[2]), data[@as(usize, s[1]) * 320 + s[0]]);
+        var covered: usize = 0;
+        for (data[0 .. 320 * 240]) |px| {
+            if (px[3] != 0) covered += 1;
+        }
+        try std.testing.expect(covered > 1000 and covered < 320 * 240);
+        // DA33C's 8×4 secondary sheet uses the projected horizon and wraps
+        // horizontally. Check every texel on a separate surface before
+        // composing the same two unlit materials; don't equate that surface
+        // with a completed page of the original game.
+        var back = try fv.Secondary.load(a, &floor, h, q, request, &assets);
+        defer back.deinit();
+        try std.testing.expectEqual([2]i32{ 0, 0 }, back.geometry.xy);
+        try std.testing.expectEqual([2]u8{ 0, 93 }, back.geometry.scroll);
+        try std.testing.expectEqual(@as(u8, 35), back.geometry.height);
+        const backdrop = try platform.loadPointCanvas(320, 240);
+        defer rl.unloadRenderTexture(backdrop);
+        rl.beginTextureMode(backdrop);
+        {
+            defer rl.endTextureMode();
+            rl.clearBackground(.blank);
+            try back.drawUnlit(&floor, h, q, request, &assets);
+        }
+        var back_pixels = try rl.loadImageFromTexture(backdrop.texture);
+        defer rl.unloadImage(back_pixels);
+        rl.imageFlipVertical(&back_pixels);
+        const bg_px: [*]const [4]u8 = @ptrCast(back_pixels.data);
+        for (0..240) |yy| for (0..320) |xx| {
+            const expected_pixel: [4]u8 = if (yy >= 35) @splat(0) else pixel: {
+                const u = xx % 256;
+                const v = yy + 93;
+                const word = (try assets.ground.cellTexel(.secondary, (v / 32) * 8 + u / 32, @intCast(u % 32), @intCast(v % 32))) orelse return error.MissingOriginalTile;
+                break :pixel MaterialProbe.rgba(word);
+            };
+            try std.testing.expectEqual(expected_pixel, bg_px[yy * 320 + xx]);
+        };
+        rl.beginTextureMode(backdrop);
+        {
+            defer rl.endTextureMode();
+            try floor.drawUnlit(h, q, request, &assets);
+        }
+        var layers = try rl.loadImageFromTexture(backdrop.texture);
+        defer rl.unloadImage(layers);
+        rl.imageFlipVertical(&layers);
+        const mixed: [*]const [4]u8 = @ptrCast(layers.data);
+        for (0..320 * 240) |i| try std.testing.expectEqual(if (data[i][3] != 0) data[i] else bg_px[i], mixed[i]);
+        var raw_anchors: [12]P.Plan.Anchor = undefined;
+        for (0..scene.len) |i| {
+            raw_anchors[i] = try floor.plan.actorAnchor(h, q, request, &assets, @intCast(i));
+            try std.testing.expect(raw_anchors[i].depth >= 7 and raw_anchors[i].depth <= 498);
+        }
+        const d0 = q.view.rows[0].depth_inputs;
+        q.view.rows[0].depth_inputs = null;
+        {
+            defer q.view.rows[0].depth_inputs = d0;
+            try std.testing.expectError(error.UnboundS2DrawableAnchor, floor.plan.actorAnchor(h, q, request, &assets, 0));
+        }
+        if (vb) {
+            try std.testing.expectError(error.UnboundS2Decoration, floor.plan.authoredPropAnchor(h, q, request, &assets, 0));
+        } else {
+            const first = try floor.plan.authoredPropAnchor(h, q, request, &assets, 0);
+            const second = try floor.plan.authoredPropAnchor(h, q, request, &assets, 1);
+            try std.testing.expectEqual([2]i16{ 95, 10 }, first.xy);
+            try std.testing.expectEqual(@as(u16, 1272), first.sz);
+            try std.testing.expectEqual([2]i16{ 73, 2 }, second.xy);
+            try std.testing.expectEqual(@as(u16, 1335), second.sz);
+            try std.testing.expectError(error.UnboundS2Decoration, floor.plan.authoredPropAnchor(h, q, request, &assets, 2));
+        }
+        std.debug.print("S2 source geometry: secondary {d}x{d}; {d} published actor anchors {any}; composed unlit RGBA {s} (not native lighting, prop or actor draw)\n", .{ 320, back.geometry.height, scene.len, raw_anchors[0..scene.len], &MaterialProbe.asHex(std.mem.sliceAsBytes(mixed[0 .. 320 * 240])) });
+        Sha.hash(std.mem.sliceAsBytes(data[0 .. 320 * 240]), &self.pixels[self.samples], .{});
+        std.debug.print("S2 primary material {s}: {d} GT4 + {d} GT3, {d}/{d} work blocks, {d} real nontransparent pixels, RGBA {s}; not a completed resident frame\n", .{ if (vb) @as([]const u8, "VB17") else "VC02", got.gt4, got.gt3, got.rectangles - got.coarse_rejected, got.rectangles, covered, std.fmt.bytesToHex(self.pixels[self.samples], .lower) });
+        try std.testing.expect(before.cursor == q.draws.cursor and before.bios_state == q.draws.bios_state and h.phase == .frame_capture and q.stage == .loss_cleanup);
+        self.samples += 1;
+    }
+};
+test "native primary terrain projects actual ordinary mesh on two resident offscreen passes while final scene stays unbound" {
+    if (@import("builtin").os.tag != .macos) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const path = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_PROJECTED_TERRAIN") catch |err| switch (err) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return err,
+    };
+    defer a.free(path);
+    var d = try std.Io.Dir.cwd().openDir(io, path, .{});
+    defer d.close(io);
+    var dir = try d.openDir(io, "battle", .{});
+    defer dir.close(io);
+    const ctx = try CGL.start();
+    defer CGL.stop(ctx);
+    var probe = ProjectedProbe{ .dir = dir };
+    try @import("s2_ordinary_enemy_contact.zig").observeLossCapture(.{ .context = &probe, .materials = ProjectedProbe.inspect });
+    try std.testing.expect(probe.samples == 2 and !std.mem.eql(u8, &probe.pixels[0], &probe.pixels[1]));
+}
+
+test "native primary terrain projection rejects previous material-only packages without rejecting their source actor and cell material" {
+    const a = std.testing.allocator;
+    const path = std.testing.environ.getAlloc(a, "SUIKODEN_TEST_S2_PREVIOUS_TERRAIN") catch |e| switch (e) {
+        error.EnvironmentVariableMissing => return error.SkipZigTest,
+        else => return e,
+    };
+    defer a.free(path);
+    var d = try std.Io.Dir.cwd().openDir(io, path, .{});
+    defer d.close(io);
+    var dir = try d.openDir(io, "battle", .{});
+    defer dir.close(io);
+    const bytes = try dir.readFileAlloc(io, "trial.zon", a, .limited(8 * 1024 * 1024));
+    defer a.free(bytes);
+    var parsed = try battle.load(a, bytes);
+    defer parsed.deinit();
+    const cat = parsed.value.s2_ordinary_formations orelse return error.MissingOriginalMaterial;
+    var count: usize = 0;
+    for (cat.areas) |area| for (area.grounds) |*g| {
+        const m = if (g.material) |*material_source| material_source else continue;
+        const ready = try wf.backdrop.Ready.load(m, io, dir, a);
+        defer a.free(ready.bytes);
+        try std.testing.expect(m.native_cells != null and m.native_topology == null and m.native_secondary == null);
+        try std.testing.expect((try ready.cellTexel(.terrain, 0, 0, 0)) != null);
+        try std.testing.expectError(error.UnboundS2BackdropTopology, ready.face(.terrain, 0));
+        try std.testing.expectError(error.UnboundS2SecondaryProjection, ready.secondaryGeometry(0, 0, .{ 160, 120 }));
+        count += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 2), count);
+}

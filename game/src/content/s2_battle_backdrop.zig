@@ -2,6 +2,9 @@
 //! remain on Ground; neither PS1 GPU placement nor draw order is invented.
 const std = @import("std");
 
+pub const secondary_projection = @import("s2_battle_secondary.zig");
+pub const topology = @import("s2_battle_topology.zig");
+
 pub const Layer = enum { terrain, secondary };
 pub const Span = struct { source: u32, offset: u32, bytes: u32 };
 pub const Resource = struct { span: Span, source_id: u8 };
@@ -83,6 +86,8 @@ pub const Material = struct {
     digest: [32]u8,
     source_digest: [32]u8,
     native_cells: ?NativeCells = null,
+    native_topology: ?topology.Proof = null,
+    native_secondary: ?secondary_projection.Proof = null,
 
     pub fn filename(m: *const Material, buffer: []u8) ![]const u8 {
         return std.fmt.bufPrint(buffer, "backdrop-{d}-{d}-{x}.bin", .{ m.region, m.area, m.source });
@@ -104,6 +109,14 @@ pub const Material = struct {
             if (proof.callback_code == 0 or proof.initializer_code == 0 or proof.terrain_code == 0 or proof.secondary_code == 0 or proof.secondary_edge != 32 or
                 proof.secondary_count == 0 or @as(u32, proof.secondary_count) * 4 != m.secondary.tiles.bytes)
                 return error.UnboundS2Backdrop;
+        }
+        if (m.native_topology) |proof| {
+            const cells = m.native_cells orelse return error.UnboundS2BackdropTopology;
+            try proof.validate(m.width, m.height, cells.initializer_code);
+        }
+        if (m.native_secondary) |proof| {
+            if (m.native_cells == null) return error.UnboundS2SecondaryProjection;
+            try proof.validate(m.secondary.width, m.secondary.height, m.secondary.flags);
         }
         if (m.decoration) |d| {
             if (d.group == 0 or d.sprite_section == 0 or d.list == 0 or d.placements.len == 0 or d.placements.len > 24) return error.UnboundS2Backdrop;
@@ -178,6 +191,44 @@ pub const Ready = struct {
         if (l == .terrain and c.tile & 0x7f == 0) return null;
         const uv = try localCellUv(c, l, x, y);
         return try r.texel(l, c.source_template[0], c.source_template[2], uv[0], uv[1]);
+    }
+
+    /// Secondary is a separate native screen-space tiled band, not a
+    /// Ground face. Use secondaryPlan with the current camera inputs.
+    pub fn face(r: Ready, l: Layer, index: usize) !?topology.Face {
+        if (l != .terrain or r.manifest.native_topology == null) return error.UnboundS2BackdropTopology;
+        const c = try r.cell(l, index);
+        if (c.tile & 0x7f == 0) return null;
+        if (c.source_template[0] >= r.manifest.terrain.pages.len or
+            c.source_template[2] >= r.manifest.terrain.cluts.len) return error.UnboundS2BackdropSample;
+        const cell_index: u16 = @intCast(index);
+        return .{
+            .cell = cell_index,
+            .vertices = topology.vertices(r.manifest.width, cell_index),
+            .uv = .{
+                try localCellUv(c, l, 0, 0),
+                try localCellUv(c, l, 31, 0),
+                try localCellUv(c, l, 0, 31),
+                try localCellUv(c, l, 31, 31),
+            },
+            .page = c.source_template[0],
+            .clut = c.source_template[2],
+        };
+    }
+
+    pub fn secondaryGeometry(r: Ready, yaw: i16, projected_y: i16, draw_offset: [2]i16) !secondary_projection.Geometry {
+        if (r.manifest.native_secondary == null) return error.UnboundS2SecondaryProjection;
+        return secondary_projection.Geometry.fromProjection(yaw, projected_y, draw_offset);
+    }
+
+    pub fn secondaryPlan(r: Ready, inputs: secondary_projection.Inputs) !?secondary_projection.Plan {
+        if (r.manifest.native_secondary == null) return error.UnboundS2SecondaryProjection;
+        return secondary_projection.Plan.open(inputs);
+    }
+
+    pub fn workRect(r: Ready, slot: usize) !topology.WorkRect {
+        if (r.manifest.native_topology == null) return error.UnboundS2BackdropTopology;
+        return topology.rect(r.manifest.width, r.manifest.height, slot);
     }
 
     /// Exposes the original cell and template. This notably does NOT claim

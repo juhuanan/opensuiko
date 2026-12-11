@@ -4,6 +4,22 @@
 const std = @import("std");
 pub const camera = @import("battle_camera");
 const q12 = camera.q12;
+/// Resident S2 rotation coefficients (signed GTE halfwords) and inverse
+/// focus folded into translation, assuming the neutral local backdrop node.
+pub const ViewBasis = struct { rotation: [9]i32, translation: [3]i32 };
+pub fn viewBasis(view: camera.Block) ViewBasis {
+    const rot = q12.rotationMatrix(sincos(view.angles[0]), sincos(view.angles[1]), sincos(view.angles[2]));
+    var scaled: [9]i32 = undefined;
+    for (&scaled, rot, 0..) |*m, r, i| {
+        const x = r * view.scale[i % 3] >> 12;
+        // Resident GTE matrix fields are signed halfwords.
+        m.* = @as(i16, @truncate(x));
+    }
+    const inv = [3]i32{ -view.focus[0], -view.focus[1], -view.focus[2] };
+    const eye = q12.transformPoint(i32, scaled, view.translation, inv);
+    return .{ .rotation = scaled, .translation = eye };
+}
+
 pub const DepthInputs = struct { bias: i8, fixed: u16 };
 pub const Sample = struct {
     owner: *const camera.ActorController,
@@ -17,16 +33,8 @@ pub const Sample = struct {
         const view = controller.sample();
         try view.validate();
         const world = worldOf(pos);
-        const rot = q12.rotationMatrix(sincos(view.angles[0]), sincos(view.angles[1]), sincos(view.angles[2]));
-        var scaled: [9]i32 = undefined;
-        for (&scaled, rot, 0..) |*m, r, i| {
-            const x = r * view.scale[i % 3] >> 12;
-            // Resident GTE matrix fields are signed halfwords.
-            m.* = @as(i16, @truncate(x));
-        }
-        const inv = [3]i32{ -view.focus[0], -view.focus[1], -view.focus[2] };
-        const eye = q12.transformPoint(i32, scaled, view.translation, inv);
-        const pt = q12.transformPoint(i32, scaled, eye, .{ world[0], world[1], world[2] });
+        const basis = viewBasis(view);
+        const pt = q12.transformPoint(i32, basis.rotation, basis.translation, .{ world[0], world[1], world[2] });
         const depth: u16 = if (input.fixed != 0) input.fixed else @intCast(std.math.clamp((std.math.clamp(pt[2], 0, 65535) >> 3) + input.bias, 7, 498));
         return .{ .owner = controller, .pose = view, .world = world, .inputs = input, .depth = depth, .pass = pass };
     }

@@ -111,3 +111,112 @@ pub const Tile = struct {
         return try Texture.init(a, 32, 32, sample);
     }
 };
+
+/// Point-sampled, affine opaque material pass. It intentionally has no route
+/// into completed_canvas: native per-vertex NCCT/NCCS light, actors, secondary
+/// and props are separately scheduled owners, not texture-colored triangles.
+pub const Primary = struct {
+    const Plan = form.primary.Plan;
+    const Binding = struct { page: u8, clut: u8, image: Texture };
+    const PalettePage = struct {
+        r: *const @FieldType(form.Assets, "ground"),
+        page: u8,
+        clut: u8,
+        pub fn word(s: @This(), x: usize, y: usize) !u16 {
+            return s.r.texel(.terrain, s.page, s.clut, @intCast(x), @intCast(y));
+        }
+    };
+    plan: Plan,
+    textures: []Binding,
+    allocator: std.mem.Allocator,
+
+    pub fn load(a: std.mem.Allocator, h: anytype, q: anytype, request: anytype, assets: *const form.Assets) !Primary {
+        var plan = try Plan.prepare(a, h, q, request, assets);
+        errdefer plan.deinit();
+        var bindings: std.ArrayList(Binding) = .empty;
+        defer bindings.deinit(a);
+        errdefer for (bindings.items) |b| b.image.deinit();
+        for (plan.packets) |p| {
+            for (p.points[0..p.kind.count()]) |v| if (v.uv[0] >= 128 or v.uv[1] >= 128) return error.UnboundS2BackdropSample;
+            for (bindings.items) |b| {
+                if (b.page == p.page and b.clut == p.clut) break;
+            } else {
+                try bindings.ensureUnusedCapacity(a, 1);
+                const t = try Texture.init(a, 128, 128, PalettePage{ .r = &assets.ground, .page = p.page, .clut = p.clut });
+                bindings.appendAssumeCapacity(.{ .page = p.page, .clut = p.clut, .image = t });
+            }
+        }
+        return .{ .plan = plan, .textures = try bindings.toOwnedSlice(a), .allocator = a };
+    }
+    const Point = form.primary.Point;
+    fn emit(a: Point, b: Point, c: Point) void {
+        // Preserve the native polygon's triangles, while orienting the same
+        // three points for this host's GL front-face convention. Drawenv
+        // center is (160,120) on the currently selected 320x240 local page.
+        const signed_area = (@as(i32, b.xy[0]) - a.xy[0]) * (@as(i32, c.xy[1]) - a.xy[1]) - (@as(i32, b.xy[1]) - a.xy[1]) * (@as(i32, c.xy[0]) - a.xy[0]);
+        if (signed_area == 0) return;
+        const order = if (signed_area > 0) [3]Point{ a, c, b } else [3]Point{ a, b, c };
+        for (order) |v| {
+            const u: f32 = @floatFromInt(v.uv[0]);
+            const t: f32 = @floatFromInt(v.uv[1]);
+            rl.gl.rlTexCoord2f((u + 0.5) / 128, (t + 0.5) / 128);
+            rl.gl.rlVertex2f(@floatFromInt(@as(i32, v.xy[0]) + 160), @floatFromInt(@as(i32, v.xy[1]) + 120));
+        }
+    }
+    pub fn drawUnlit(p: *const Primary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets) !void {
+        try p.plan.ensureLive(h, q, request, assets);
+        defer rl.gl.rlSetTexture(0);
+        for (p.plan.packets) |row| {
+            const texture = for (p.textures) |b| {
+                if (b.page == row.page and b.clut == row.clut) break b.image.handle.id;
+            } else return error.UnboundS2BackdropSample;
+            rl.gl.rlSetTexture(texture);
+            rl.gl.rlBegin(4);
+            rl.gl.rlColor4ub(255, 255, 255, 255); // expressly material-only
+            emit(row.points[0], row.points[1], row.points[2]);
+            if (row.kind == .gt4) emit(row.points[1], row.points[2], row.points[3]);
+            rl.gl.rlEnd();
+        }
+    }
+    pub fn deinit(p: *Primary) void {
+        for (p.textures) |b| b.image.deinit();
+        p.allocator.free(p.textures);
+        p.plan.deinit();
+        p.* = undefined;
+    }
+};
+
+/// Camera-derived secondary material, independent of its live lighting,
+/// native enable byte, and final frame. DA33C emits screen-space tiles; do
+/// not feed them through the primary terrain triangles a second time.
+pub const Secondary = struct {
+    const B = @TypeOf(@as(form.Assets, undefined).ground);
+    const Geometry = @TypeOf(@as(B, undefined).secondaryGeometry(0, 0, .{ 0, 0 }) catch unreachable);
+    geometry: Geometry,
+    owner: *const Primary,
+    tiles: [32]?Texture,
+    pub fn load(a: std.mem.Allocator, primary: *const Primary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets) !Secondary {
+        const g = try primary.plan.secondaryGeometry(h, q, request, assets);
+        var result: Secondary = .{ .geometry = g, .owner = primary, .tiles = @splat(null) };
+        errdefer result.deinit();
+        const s = try form.describe(h, q, request);
+        var reader = g;
+        while (reader.next()) |part| if (result.tiles[part.cell] == null) {
+            result.tiles[part.cell] = (try Tile.load(a, &s, assets, true, part.cell)) orelse return error.UnboundS2BackdropSample;
+        };
+        return result;
+    }
+    pub fn drawUnlit(s: *const Secondary, primary: *const Primary, h: anytype, q: anytype, request: anytype, assets: *const form.Assets) !void {
+        if (s.owner != primary) return error.StaleS2MaterialPublication;
+        var g = try primary.plan.secondaryGeometry(h, q, request, assets);
+        if (!std.meta.eql(g, s.geometry)) return error.StaleS2MaterialPublication;
+        while (g.next()) |p| {
+            const t = s.tiles[p.cell] orelse return error.UnboundS2BackdropSample;
+            rl.drawTextureRec(t.handle, .{ .x = @floatFromInt(p.local_uv[0]), .y = @floatFromInt(p.local_uv[1]), .width = @floatFromInt(p.width), .height = @floatFromInt(p.height) }, .{ .x = @floatFromInt(p.xy[0]), .y = @floatFromInt(p.xy[1]) }, .white);
+        }
+    }
+    pub fn deinit(s: *Secondary) void {
+        for (s.tiles) |t| if (t) |loaded| loaded.deinit();
+        s.* = undefined;
+    }
+};

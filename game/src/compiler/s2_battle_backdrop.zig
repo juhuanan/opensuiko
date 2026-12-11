@@ -197,6 +197,15 @@ fn project(arena: std.mem.Allocator, data: []const u8, base: u32, region: u8, ar
     const dec = try decoration(arena, s, bg);
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes.items, &digest, .{});
+    const native_cells = certifyCells(s, bg, secondary) catch null;
+    const native_topology = if (native_cells) |proof|
+        @import("s2_battle_topology.zig").certify(data, base, bg, proof.callback_code, proof.initializer_code, terrain.width, terrain.height) catch null
+    else
+        null;
+    const native_secondary = if (native_cells) |proof|
+        @import("s2_battle_topology.zig").certifySecondary(data, base, proof.callback_code, secondary) catch null
+    else
+        null;
     const m = wire.Material{
         .region = region,
         .area = area,
@@ -210,7 +219,9 @@ fn project(arena: std.mem.Allocator, data: []const u8, base: u32, region: u8, ar
         .bytes = @intCast(bytes.items.len),
         .digest = digest,
         .source_digest = source_digest,
-        .native_cells = certifyCells(s, bg, secondary) catch null,
+        .native_cells = native_cells,
+        .native_topology = native_topology,
+        .native_secondary = native_secondary,
     };
     _ = try wire.Ready.open(&m, bytes.items);
     return m;
